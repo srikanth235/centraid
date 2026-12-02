@@ -71,7 +71,7 @@ fn every_type_is_created_edited_trashed_and_restored_with_its_built_in_keys() {
                     Ok(c.query_row(
                         "SELECT kind, value_text, value_sealed, key_id, value_set_at
                            FROM locker_item_field WHERE item_id = ?1 AND field_key = ?2",
-                        [common::bind_param(&item), common::bind_param(&field.key)],
+                        [common::bind_param(&item), common::bind_param(field.key)],
                         |row| {
                             Ok((
                                 common::column(row, 0)?,
@@ -971,7 +971,7 @@ fn an_items_type_can_change_and_a_field_the_new_type_lacks_stays_as_an_extra_fie
                 Ok(c.query_row(
                     "SELECT single, value_text FROM locker_item_field
                       WHERE item_id = ?1 AND lower(label) = ?2",
-                    [common::bind_param(&item), common::bind_param(&key)],
+                    [common::bind_param(&item), common::bind_param(key)],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )?)
             })

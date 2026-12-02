@@ -70,7 +70,7 @@ fn set(vault: &Vault, table: &str, id: &str, at: Option<(f64, f64)>) {
         .commit(|tx| {
             tx.connection().execute(
                 &format!("UPDATE {table} SET lat = ?2, lon = ?3 WHERE id = ?1"),
-                rusqlite::params![common::bind_param(&id), at.map(|p| p.0), at.map(|p| p.1)],
+                rusqlite::params![common::bind_param(id), at.map(|p| p.0), at.map(|p| p.1)],
             )?;
             Ok(())
         })

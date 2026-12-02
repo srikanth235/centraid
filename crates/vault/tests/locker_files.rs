@@ -286,7 +286,7 @@ fn a_file_field_holds_ciphertext_by_hash_and_a_replaced_or_removed_file_stays_re
         .read(|c| {
             Ok(c.query_row(
                 "SELECT value_blob, value_sealed, value_text, value_set_at FROM locker_item_field WHERE id = ?1",
-                [common::bind_id(&field)],
+                [common::bind_id(field)],
                 |r| Ok((common::column(r, 0)?, common::column(r, 1)?, common::column(r, 2)?, common::column(r, 3)?)),
             )?)
         })

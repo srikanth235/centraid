@@ -59,7 +59,7 @@ fn alerts_of(w: &World, event: &str) -> i64 {
         .read(|c| {
             Ok(c.query_row(
                 "SELECT COUNT(*) FROM alert a JOIN reminder r ON r.id = a.reminder_id WHERE r.entity_id = ?1",
-                [common::bind_param(&event)],
+                [common::bind_param(event)],
                 |r| r.get(0),
             )?)
         })
@@ -449,7 +449,7 @@ fn days(w: &World, series: &str) -> Vec<(String, i64, Option<String>)> {
     w.vault()
         .read(|c| {
             Ok(c.prepare("SELECT original_start, cancelled, starts FROM occurrence WHERE series_id = ?1 ORDER BY 1")?
-                .query_map([common::bind_param(&series)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .query_map([common::bind_param(series)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                 .collect::<rusqlite::Result<_>>()?)
         })
         .expect("rows")
@@ -987,7 +987,7 @@ fn a_second_identical_read_writes_no_source_row_and_makes_no_revision() {
         for table in ["source", "revision"] {
             written.push(tx.connection().query_row(
                 "SELECT count(*) FROM temp.probe WHERE what = ?1",
-                [common::bind_param(&table)],
+                [common::bind_param(table)],
                 |row| row.get::<_, i64>(0),
             )?);
         }

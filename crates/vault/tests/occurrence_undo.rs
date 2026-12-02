@@ -36,7 +36,7 @@ fn current(w: &World, id: &str) -> Value {
                     "SELECT (SELECT timing FROM event WHERE id = series_id) AS series_timing, cancelled, starts, ends, timing, zone, title,
                             description, url, location, place_id
                        FROM occurrence WHERE series_id = ?1 AND original_start = ?2",
-                    rusqlite::params![common::bind_param(&id), common::bind_param(&KEY)],
+                    rusqlite::params![common::bind_param(id), common::bind_param(KEY)],
                     |row| {
                         Ok(json!({
                             "exists": true,
@@ -345,8 +345,8 @@ fn undo_of_a_cancelled_occurrence_restores_its_own_metadata() {
                      '2026-03-09T10:30:00.000Z', 'zoned', 'Europe/Paris',
                      'Day title', '', 'https://example.test/day', '  Room 4  ', ?3)",
             rusqlite::params![
-                common::bind_param(&id),
-                common::bind_param(&KEY),
+                common::bind_param(id),
+                common::bind_param(KEY),
                 common::bind_param(&place)
             ],
         )?;
@@ -429,7 +429,7 @@ fn undo_of_a_cancelled_occurrence_restores_its_own_metadata() {
         tx.connection().execute(
             "UPDATE occurrence SET location = '  Side room  '
              WHERE series_id = ?1 AND original_start = ?2",
-            rusqlite::params![common::bind_param(&id), common::bind_param(&KEY)],
+            rusqlite::params![common::bind_param(id), common::bind_param(KEY)],
         )?;
         Ok(())
     });
