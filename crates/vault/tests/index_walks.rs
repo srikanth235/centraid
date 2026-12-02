@@ -155,7 +155,10 @@ fn the_content_listing_walks_the_hash_index_and_never_sorts() {
         &[],
     );
     assert!(
-        plan.contains("USING INDEX") && !plan.contains("TEMP B-TREE"),
+        // `blob` is WITHOUT ROWID keyed by `hash`: its primary key IS the ordered walk, which SQLite
+        // reports as `SCAN blob`.
+        (plan.contains("USING INDEX") || plan.trim() == "SCAN blob")
+            && !plan.contains("TEMP B-TREE"),
         "the listing sorts or does not use the hash index: {plan}"
     );
 }

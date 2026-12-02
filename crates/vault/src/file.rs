@@ -226,6 +226,29 @@ fn remove_founding_leftovers(side: &Path) {
     }
 }
 
+/// **No plaintext copy of the vault stays beside it** (#1191, V16). An earlier build wrote a
+/// gzipped copy of the whole file, `locker_key` included, to `snapshots/` before a migration and
+/// never read or deleted it. Its files are removed at open, and the directory with them when
+/// nothing else is in it.
+fn remove_pre_migration_copies(path: &Path) {
+    let Some(dir) = path.parent().map(|parent| parent.join("snapshots")) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("snapshot-") && name.ends_with(".db.gz")
+            || name.starts_with("snapshot.building")
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let _ = std::fs::remove_dir(&dir);
+}
+
 /// Flush a file's contents and length to the disk.
 fn sync_file(path: &Path) -> Result<()> {
     std::fs::File::open(path)?.sync_all()?;
@@ -439,6 +462,7 @@ impl Vault {
         if !path.exists() {
             return Err(VaultError::Missing { path });
         }
+        remove_pre_migration_copies(&path);
         let connection = Connection::open(&path)?;
 
         // The tag first: `user_version` on a file that is not ours means
