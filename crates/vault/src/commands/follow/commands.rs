@@ -281,7 +281,7 @@ fn pre_pass<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             ));
         }
         let explicit_file_gone = map.command == "follow.files" && map.gone == super::Gone::Trash;
-        if map.gone != super::Gone::Forget && !explicit_file_gone {
+        if !matches!(map.gone, super::Gone::Forget | super::Gone::Mark) && !explicit_file_gone {
             return Ok(Some(format!(
                 "`{}` forgets no deleted record: its rows follow a complete read",
                 map.system

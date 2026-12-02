@@ -653,7 +653,7 @@ fn nothing_to_settle(_: &CommandCtx<'_, '_>, _: &str) -> Result<()> {
 /// The `camera_roll` system (A11): a photograph of the phone's library, over the bytes the phone
 /// staged. The file's own facts are written once (`fixed`); where and when it was taken are the
 /// phone's word until the member corrects them. A photograph gone from the phone stays in the
-/// vault (`Gone::Forget`), one the member trashed stays trashed, one purged is a tombstone and is
+/// vault, its source marked gone (`Gone::Mark`), one the member trashed stays trashed, one purged is a tombstone and is
 /// never added again. Nothing names a match key: two photographs are never "the same".
 pub const ROLL: SystemMap = SystemMap {
     system: "camera_roll",
@@ -688,7 +688,7 @@ pub const ROLL: SystemMap = SystemMap {
     ],
     children: &[],
     match_on: &[],
-    gone: Gone::Forget,
+    gone: Gone::Mark,
     window: Some("taken_at"),
     defaults: no_defaults,
     founds: None,

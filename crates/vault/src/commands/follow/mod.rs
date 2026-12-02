@@ -181,6 +181,11 @@ pub enum Gone {
     /// Forget the source and keep the row, edited or not: the vault is the
     /// copy that outlives the phone's store (R-1129-14).
     Forget,
+    /// Keep the row and its source and mark the source gone (`gone_at`): the phone no longer holds
+    /// the record, which the vault says rather than forgets (the camera roll's "Deleted on your
+    /// phone"). A complete read that lists the record again clears the mark; a doubted read marks
+    /// nothing.
+    Mark,
     /// Nothing: a record's absence says nothing (a statement line is never
     /// removed, a month later's statement does not hold this month's).
     Keep,

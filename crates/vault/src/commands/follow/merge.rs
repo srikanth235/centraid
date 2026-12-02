@@ -1194,9 +1194,17 @@ fn merge_record(
         // record's return, if the member has not touched the row since. The trash
         // the member made stands, and the statement is left where it was so a
         // restore finds a row that still compares as untouched.
-        if gone_at.map(crate::clock::format_iso_ms) != held.deleted_at
+        if map.gone == Gone::Mark
+            || gone_at.map(crate::clock::format_iso_ms) != held.deleted_at
             || edited(connection, map, &entity_id, &stated)?
         {
+            if map.gone == Gone::Mark && gone_at.is_some() {
+                let source_id_bytes = crate::id::parse_id_bytes(&source_id)?;
+                connection.execute(
+                    "UPDATE source SET gone_at = NULL WHERE id = ?1",
+                    [source_id_bytes.as_slice()],
+                )?;
+            }
             spoke_of(ctx, map, &source_id)?;
             tally.unchanged += 1;
             return Ok(());
@@ -1271,6 +1279,7 @@ struct Followed {
     device_id: Option<String>,
     entity_id: Option<String>,
     stated: Json,
+    gone_at: Option<i64>,
 }
 
 /// Whether a row is dated before the read began, so the read could not have held
@@ -1335,7 +1344,7 @@ fn settle_absent(
     let origin_id_bytes = crate::id::parse_id_bytes(&origin.id)?;
     let rows: Vec<Followed> = connection
         .prepare(
-            "SELECT id, external_id, device_id, entity_id, stated FROM source
+            "SELECT id, external_id, device_id, entity_id, stated, gone_at FROM source
               WHERE origin_id = ?1",
         )?
         .query_map([origin_id_bytes.as_slice()], |row| {
@@ -1349,6 +1358,7 @@ fn settle_absent(
                     .as_deref()
                     .and_then(|value| serde_json::from_str(value).ok())
                     .unwrap_or(Json::Null),
+                gone_at: row.get(5)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1366,13 +1376,14 @@ fn settle_absent(
     let other_phone = |row: &Followed| row.device_id.is_some() && row.device_id != origin.device;
 
     // THE ONE GUARD: how much of what this read could have held did it lose?
-    if map.gone == Gone::Trash {
+    if matches!(map.gone, Gone::Trash | Gone::Mark) {
         let (mut followed, mut lost) = (0usize, 0usize);
         for row in &rows {
             let Some(entity_id) = &row.entity_id else {
                 continue;
             };
             if other_phone(row)
+                || (map.gone == Gone::Mark && row.gone_at.is_some())
                 || before_window(connection, map, entity_id, since)?
                 || entity::require(connection, entity_id)?.deleted_at.is_some()
             {
@@ -1434,6 +1445,18 @@ fn settle_absent(
                 [row_id_bytes.as_slice()],
             )?;
             tally.forgotten += 1;
+            continue;
+        }
+        if map.gone == Gone::Mark {
+            // The vault keeps the photograph and says the phone no longer holds it: the source
+            // stays, marked, and a later read that lists it again clears the mark.
+            if row.gone_at.is_none() {
+                connection.execute(
+                    "UPDATE source SET gone_at = ?2 WHERE id = ?1",
+                    rusqlite::params![row_id_bytes.as_slice(), ctx.now_ms],
+                )?;
+                tally.forgotten += 1;
+            }
             continue;
         }
         let held = entity::require(connection, entity_id)?;
@@ -1501,6 +1524,21 @@ fn forget_gone(
             input.get("since").and_then(Json::as_str),
             tally,
         );
+    }
+    if map.gone == Gone::Mark {
+        for id in ids.into_iter().flatten().filter_map(Json::as_str) {
+            tally.forgotten += ctx.connection().execute(
+                "UPDATE source SET gone_at = ?4 WHERE origin_id = ?1 AND external_id = ?2
+                    AND ifnull(device_id, '') = ?3 AND entity_id IS NOT NULL AND gone_at IS NULL",
+                rusqlite::params![
+                    origin_id_bytes.as_slice(),
+                    id,
+                    origin.device.as_deref().unwrap_or_default(),
+                    ctx.now_ms
+                ],
+            )?;
+        }
+        return Ok(());
     }
     for id in ids.into_iter().flatten().filter_map(Json::as_str) {
         tally.forgotten += ctx.connection().execute(
