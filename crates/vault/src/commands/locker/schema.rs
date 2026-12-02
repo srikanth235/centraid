@@ -291,6 +291,26 @@ pub fn is_derived_field_id_for(item_id: &str, id: &str) -> bool {
         .any(|field| field.single && field_id_of(item_id, field.key) == id)
 }
 
+/// Whether `id` is the derived id of a single-instance built-in field of ANY Locker item the vault
+/// holds: such an id is that item's built-in field's, so no other item's custom field may take it.
+///
+/// # Errors
+/// A database error reading the items.
+pub fn is_derived_field_id_of_any_item(
+    connection: &rusqlite::Connection,
+    id: &str,
+) -> crate::error::Result<bool> {
+    let mut statement = connection.prepare_cached("SELECT id FROM locker_item")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let item = crate::id::get_id(row, 0)?;
+        if is_derived_field_id_for(&item, id) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Every built-in key that holds a secret (`sealed`, `otp` or `file`) in any type, each once.
 #[must_use]
 pub fn secret_keys() -> Vec<&'static str> {

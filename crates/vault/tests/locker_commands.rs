@@ -71,14 +71,14 @@ fn every_type_is_created_edited_trashed_and_restored_with_its_built_in_keys() {
                     Ok(c.query_row(
                         "SELECT kind, value_text, value_sealed, key_id, value_set_at
                            FROM locker_item_field WHERE item_id = ?1 AND field_key = ?2",
-                        [&item, field.key],
+                        [common::bind_param(&item), common::bind_param(&field.key)],
                         |row| {
                             Ok((
-                                row.get(0)?,
-                                row.get(1)?,
-                                row.get(2)?,
-                                row.get(3)?,
-                                row.get(4)?,
+                                common::column(row, 0)?,
+                                common::column(row, 1)?,
+                                common::column(row, 2)?,
+                                common::column(row, 3)?,
+                                common::column(row, 4)?,
                             ))
                         },
                     )?)
@@ -426,9 +426,14 @@ fn several_urls_an_alias_held_by_one_item_and_one_of_each_single_key() {
         .vault()
         .commit(|tx| {
             tx.connection().execute(
-                "INSERT INTO locker_item_field (id, item_id, field_key, single, label, kind, value_text, created_at, updated_at)
-                 VALUES ('another', ?1, 'username', 1, 'Username', 'text', 'y', ?2, ?2)",
-                [&two, common::world::AT],
+                "INSERT INTO locker_item_field (id, item_id, item_type, field_key, single, label, kind, value_text, created_at, updated_at)
+                 VALUES (?3, ?1, 'login', 'username', 1, 'Username', 'text', 'y', ?2, ?2)",
+                rusqlite::params![
+                    common::bind_param(&two),
+                    centraid_vault::time::recurrence::parse_instant_ms(common::world::AT)
+                        .expect("an instant"),
+                    common::bind_id("another")
+                ],
             )?;
             Ok(())
         })
@@ -502,7 +507,7 @@ fn an_item_holds_several_passkeys_found_by_their_site_and_a_rename_keeps_the_key
         .read(|c| {
             Ok(c.query_row(
                 "SELECT private_key, key_id FROM locker_item_passkey WHERE id = ?1",
-                [&a],
+                [common::bind_param(&a)],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
         })
@@ -517,7 +522,7 @@ fn an_item_holds_several_passkeys_found_by_their_site_and_a_rename_keeps_the_key
         .read(|c| {
             Ok(c.query_row(
                 "SELECT private_key, key_id FROM locker_item_passkey WHERE id = ?1",
-                [&a],
+                [common::bind_param(&a)],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
         })
@@ -965,8 +970,8 @@ fn an_items_type_can_change_and_a_field_the_new_type_lacks_stays_as_an_extra_fie
             .read(|c| {
                 Ok(c.query_row(
                     "SELECT single, value_text FROM locker_item_field
-                      WHERE item_id = ?1 AND field_key = ?2",
-                    [&item, key],
+                      WHERE item_id = ?1 AND lower(label) = ?2",
+                    [common::bind_param(&item), common::bind_param(&key)],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )?)
             })

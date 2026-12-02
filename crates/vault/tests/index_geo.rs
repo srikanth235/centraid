@@ -29,11 +29,19 @@ fn photo(vault: &Vault, title: &str, at: Option<(f64, f64)>) -> String {
         .commit(|tx| {
             tx.insert_entity(&id, Kind::Photo, title, &now)?;
             let c = tx.connection();
-            c.execute("INSERT INTO blob (hash, size) VALUES (?1, 10)", [&hash])?;
             c.execute(
-                "INSERT INTO photo (id, blob, media_type, form, lat, lon)
-                 VALUES (?1, ?2, 'image/jpeg', 'photo', ?3, ?4)",
-                rusqlite::params![id, hash, at.map(|p| p.0), at.map(|p| p.1)],
+                "INSERT INTO blob (hash, size) VALUES (?1, 10)",
+                [common::bind_param(&hash)],
+            )?;
+            c.execute(
+                "INSERT INTO photo (id, blob, media_type, form, lat, lon, effective_at)
+                 VALUES (?1, ?2, 'image/jpeg', 'photo', ?3, ?4, 0)",
+                rusqlite::params![
+                    common::bind_param(&id),
+                    common::bind_param(&hash),
+                    at.map(|p| p.0),
+                    at.map(|p| p.1)
+                ],
             )?;
             Ok(())
         })
@@ -49,7 +57,7 @@ fn place(vault: &Vault, title: &str, at: Option<(f64, f64)>) -> String {
             tx.insert_entity(&id, Kind::Place, title, &now)?;
             tx.connection().execute(
                 "INSERT INTO place (id, lat, lon, address) VALUES (?1, ?2, ?3, 'a street')",
-                rusqlite::params![id, at.map(|p| p.0), at.map(|p| p.1)],
+                rusqlite::params![common::bind_param(&id), at.map(|p| p.0), at.map(|p| p.1)],
             )?;
             Ok(())
         })
@@ -62,7 +70,7 @@ fn set(vault: &Vault, table: &str, id: &str, at: Option<(f64, f64)>) {
         .commit(|tx| {
             tx.connection().execute(
                 &format!("UPDATE {table} SET lat = ?2, lon = ?3 WHERE id = ?1"),
-                rusqlite::params![id, at.map(|p| p.0), at.map(|p| p.1)],
+                rusqlite::params![common::bind_param(&id), at.map(|p| p.0), at.map(|p| p.1)],
             )?;
             Ok(())
         })

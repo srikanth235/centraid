@@ -111,10 +111,10 @@ fn plant(w: &common::world::World) -> Planted {
     // A custom sealed field, a custom one-time-code field, a passkey and a sealed file, on item 0.
     let item = planted.items[0].clone();
     let (sealed_id, otp_id, passkey_id, file_id) = (
-        "custom-sealed-1".to_owned(),
-        "custom-otp-1".to_owned(),
+        common::id_text("custom-sealed-1"),
+        common::id_text("custom-otp-1"),
         w.mint(),
-        "sealed-file-1".to_owned(),
+        common::id_text("sealed-file-1"),
     );
     let sealed_plain = "PLANTED-CUSTOMFIELD-kp5ny1v1".to_owned();
     let otp_plain = "PLANTED-OTPFIELD-bn8qc3v2".to_owned();
@@ -422,7 +422,7 @@ fn nothing_the_vault_serves_indexes_notifies_or_backs_up_carries_locker_plaintex
                 };
                 Ok(c.query_row(
                     &format!("SELECT {column}, key_id FROM {table} WHERE {pk} = ?1"),
-                    [row_id],
+                    [common::bind_id(row_id)],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )?)
             })
@@ -432,14 +432,14 @@ fn nothing_the_vault_serves_indexes_notifies_or_backs_up_carries_locker_plaintex
             plaintext
         );
     }
+    let file_id = common::id_text("sealed-file-1");
     let opened_file = {
         let hash: String = w.one(
-            "SELECT value_blob FROM locker_item_field WHERE id = 'sealed-file-1'",
-            &[],
+            "SELECT value_blob FROM locker_item_field WHERE id = ?1",
+            &[&file_id],
         );
         let bytes = vault.blobs().unwrap().get(&hash).unwrap();
-        centraid_vault::custody::sealed_file::open_bytes(&bytes, &K, &key_id(&w), "sealed-file-1")
-            .unwrap()
+        centraid_vault::custody::sealed_file::open_bytes(&bytes, &K, &key_id(&w), &file_id).unwrap()
     };
     assert_eq!(opened_file, planted.file_plain);
     // Positive controls: the same guard must fail when handed the planted plaintext itself.

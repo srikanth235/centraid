@@ -107,6 +107,14 @@ fn the_database_refuses_to_delete_what_a_row_still_points_at() {
                 Some(&book),
                 at,
             )?;
+            tx.connection().execute(
+                "INSERT INTO container (id, kind) VALUES (?1, 'notebook')",
+                [common::bind_param(&book)],
+            )?;
+            tx.connection().execute(
+                "INSERT INTO note (id, body) VALUES (?1, '')",
+                [common::bind_param(&note)],
+            )?;
             Ok(())
         })
         .expect("a notebook with a note");

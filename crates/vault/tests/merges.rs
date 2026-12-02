@@ -87,8 +87,13 @@ fn a_kind_of_workout_and_a_kind_of_touch_merged_move_what_was_of_their_kind() {
     let workout = w.bare(Kind::Workout, "", None);
     w.commit(|tx| {
         tx.connection().execute(
-            "INSERT INTO workout (id, type_id, starts) VALUES (?1, ?2, '2026-03-01T09:00:00.000Z')",
-            [&workout, &jog],
+            "UPDATE workout SET type_id = ?2, starts = ?3 WHERE id = ?1",
+            rusqlite::params![
+                common::bind_param(&workout),
+                common::bind_param(&jog),
+                centraid_vault::time::recurrence::parse_instant_ms("2026-03-01T09:00:00.000Z")
+                    .unwrap()
+            ],
         )?;
         Ok(())
     });
@@ -131,7 +136,7 @@ fn a_place_merged_into_another_takes_every_column_that_named_it() {
     w.ok("blob.stage", json!({ "hash": hash, "size": 4 }));
     let photo = w.ok(
         "photo.add",
-        json!({ "blob": hash, "media_type": "image/jpeg", "place_id": &loser }),
+        json!({ "blob": hash, "size": 4, "media_type": "image/jpeg", "place_id": &loser }),
     )["id"]
         .as_str()
         .expect("an id")
@@ -195,25 +200,37 @@ fn a_category_merged_into_another_files_its_parts_budget_and_rules_under_the_oth
     assert!(!exists(&w, "category:food.groceries"));
     assert_eq!(
         w.strings(
-            "SELECT category_id || '|' || amount_minor FROM txn_split WHERE txn_id = ?1",
+            &format!(
+                "SELECT {} || '|' || amount_minor FROM txn_split WHERE txn_id = ?1",
+                common::uuid_sql("category_id")
+            ),
             &[&line]
         ),
-        ["category:food.dining|-800"],
+        [format!(
+            "{}|-800",
+            common::uuid_text("category:food.dining")
+        )],
         "two parts under one category become one and the line still sums"
     );
     assert_eq!(
         w.one::<i64>(
-            "SELECT amount_minor FROM budget WHERE category_id = 'category:food.dining'",
-            &[]
+            "SELECT amount_minor FROM budget WHERE category_id = ?1",
+            &["category:food.dining"]
         ),
         4_000
     );
     assert_eq!(
         w.strings(
-            "SELECT json_extract(pattern, '$.text') || '|' || category_id FROM rule ORDER BY position",
+            &format!(
+                "SELECT match_text || '|' || {} FROM rule ORDER BY position",
+                common::uuid_sql("category_id")
+            ),
             &[]
         ),
-        ["grocer|category:food.dining"],
+        [format!(
+            "grocer|{}",
+            common::uuid_text("category:food.dining")
+        )],
         "the losing category's rule is refiled under the winner"
     );
 }
@@ -236,8 +253,25 @@ fn category_budget_overlaps_require_a_choice_before_any_merge_write_even_when_eq
     assert!(reason.contains("2026-03"), "{reason}");
     assert!(exists(&w, source) && exists(&w, destination));
     assert_eq!(
-        w.strings("SELECT category_id || '|' || amount_minor || '|' || carry FROM budget ORDER BY category_id", &[]),
-        ["category:food.dining|500|1", "category:food.groceries|500|1"]
+        {
+            let mut rows = w.strings(
+                &format!(
+                    "SELECT {} || '|' || amount_minor || '|' || carry FROM budget",
+                    common::uuid_sql("category_id")
+                ),
+                &[],
+            );
+            rows.sort();
+            rows
+        },
+        {
+            let mut rows = vec![
+                format!("{}|500|1", common::uuid_text("category:food.dining")),
+                format!("{}|500|1", common::uuid_text("category:food.groceries")),
+            ];
+            rows.sort();
+            rows
+        }
     );
 }
 

@@ -37,7 +37,7 @@ fn alerts_of(w: &World, task: &str) -> i64 {
         .read(|c| {
             Ok(c.query_row(
                 "SELECT COUNT(*) FROM alert a JOIN reminder r ON r.id = a.reminder_id WHERE r.entity_id = ?1",
-                [task],
+                [common::bind_param(task)],
                 |r| r.get(0),
             )?)
         })

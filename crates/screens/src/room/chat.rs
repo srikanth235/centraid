@@ -1,6 +1,6 @@
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::{chat as reads, entity as entity_reads, locker as locker_reads};
 use centraid_domain::action::MAX_TARGETS;
+use centraid_domain::apps::{chat as reads, entity as entity_reads, locker as locker_reads};
 use centraid_domain::read::{Answer, Args};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -123,18 +123,8 @@ pub(super) fn app_from_route(route: &str) -> (&'static str, String) {
 }
 
 pub(super) fn format_bytes(bytes: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = 1024 * KB;
-    const GB: u64 = 1024 * MB;
-    if bytes >= GB {
-        format!("{:.1} GB", bytes as f64 / GB as f64)
-    } else if bytes >= MB {
-        format!("{} MB", bytes.div_ceil(MB))
-    } else if bytes >= KB {
-        format!("{} KB", bytes.div_ceil(KB))
-    } else {
-        format!("{bytes} B")
-    }
+    crate::kit::quantity::Quantity::bytes(i64::try_from(bytes).unwrap_or(i64::MAX))
+        .words(EN, crate::kit::quantity::UnitsPref::Metric)
 }
 
 pub(super) fn finished_which_for_file(file: &wire::AssistFile) -> wire::AssistFinishedWhich {

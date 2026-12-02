@@ -27,7 +27,7 @@ fn first_revision_state(scratch: &common::Scratch, entity: &str) -> String {
         .read(|connection| {
             Ok(connection.query_row(
                 "SELECT state FROM revision WHERE entity_id = ?1 AND seq = 1",
-                [entity],
+                [common::bind_param(entity)],
                 |row| row.get(0),
             )?)
         })
@@ -43,8 +43,10 @@ fn a_revision_is_never_rewritten_and_goes_with_its_entity_alone() {
         .vault
         .commit(|tx| {
             tx.insert_entity_in(&id, Kind::Note, "Draft", None, AT)?;
-            tx.connection()
-                .execute("INSERT INTO note (id, body) VALUES (?1, 'one')", [&id])?;
+            tx.connection().execute(
+                "INSERT INTO note (id, body) VALUES (?1, 'one')",
+                [common::bind_param(&id)],
+            )?;
             Ok(())
         })
         .expect("a note");
@@ -73,7 +75,7 @@ fn a_revision_is_never_rewritten_and_goes_with_its_entity_alone() {
     for sql in [
         "UPDATE revision SET state = '{}'",
         "UPDATE revision SET body = 'x'",
-        "UPDATE revision SET at = '2026-03-02T09:00:00.000Z'",
+        "UPDATE revision SET at = 1772442000000",
         "UPDATE revision SET actor = 'assistant'",
         "UPDATE revision SET seq = 9",
     ] {

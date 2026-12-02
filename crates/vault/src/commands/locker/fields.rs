@@ -30,7 +30,8 @@ use super::custody::{
 };
 use super::schema::{
     FIELD_KINDS, SEALED_PLACEHOLDER, built_in, field_id_of, is_derived_field_id,
-    is_derived_field_id_for, is_month_key, is_sealed_kind, normalise_date, position_of,
+    is_derived_field_id_for, is_derived_field_id_of_any_item, is_month_key, is_sealed_kind,
+    normalise_date, position_of,
 };
 use super::{count, definition};
 
@@ -291,7 +292,11 @@ pub(super) fn plan(
     if found.is_none() {
         match id.as_deref() {
             Some(new) => {
-                if !single && (is_derived_field_id(new) || is_derived_field_id_for(item_id, new)) {
+                if !single
+                    && (is_derived_field_id(new)
+                        || is_derived_field_id_for(item_id, new)
+                        || is_derived_field_id_of_any_item(ctx.connection(), new)?)
+                {
                     refuse!(
                         "that id is the one a built-in field of an item takes; mint a fresh one"
                     );

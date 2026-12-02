@@ -82,11 +82,14 @@ pub(crate) fn pre_claimable(
     let Some(hash) = ctx.optional_str(key) else {
         return Ok(None);
     };
-    let held: i64 =
-        ctx.connection()
-            .query_row("SELECT COUNT(*) FROM blob WHERE hash = ?1", [hash], |row| {
-                row.get(0)
-            })?;
+    let held: i64 = match crate::blob::decode_hash(hash) {
+        Some(bytes) => ctx.connection().query_row(
+            "SELECT COUNT(*) FROM blob WHERE hash = ?1",
+            [bytes.as_slice()],
+            |row| row.get(0),
+        )?,
+        None => 0,
+    };
     if let Some(blobs) = ctx.blobs() {
         match blobs.has(hash) {
             Ok(true) => {}

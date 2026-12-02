@@ -49,10 +49,10 @@ fn a_line_defaults(
 ) -> centraid_vault::Result<Vec<(&'static str, Sql)>> {
     Ok(vec![(
         "account_id",
-        Sql::Text(
+        super::bind_param(
             origin
                 .fills
-                .clone()
+                .as_deref()
                 .expect("a statement is imported into an account"),
         ),
     )])
@@ -465,7 +465,7 @@ impl Follow {
     pub fn raw(&self, sql: &str) {
         self.vault()
             .commit(|tx| {
-                tx.connection().execute_batch(sql)?;
+                tx.connection().execute_batch(&super::blob_ids(sql))?;
                 Ok(())
             })
             .unwrap_or_else(|error| panic!("{sql}: {error}"));
@@ -475,7 +475,7 @@ impl Follow {
     pub fn raw_result(&self, sql: &str) -> Result<(), String> {
         self.vault()
             .commit(|tx| {
-                tx.connection().execute_batch(sql)?;
+                tx.connection().execute_batch(&super::blob_ids(sql))?;
                 Ok(())
             })
             .map(|_| ())
@@ -491,7 +491,7 @@ impl Follow {
                 tx.insert_entity(&id, Kind::Account, "Everyday", &now)?;
                 tx.connection().execute(
                     "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
-                    [&id],
+                    [super::bind_param(&id)],
                 )?;
                 Ok(())
             })
@@ -509,7 +509,10 @@ impl Follow {
                 tx.insert_entity(&id, kind, title, &now)?;
                 tx.connection().execute(
                     "INSERT INTO container (id, kind) VALUES (?1, ?2)",
-                    [id.as_str(), kind.as_str()],
+                    [
+                        super::bind_param(&id),
+                        rusqlite::types::Value::Text(kind.as_str().to_owned()),
+                    ],
                 )?;
                 Ok(())
             })

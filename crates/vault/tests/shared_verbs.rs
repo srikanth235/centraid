@@ -21,6 +21,11 @@ use serde_json::json;
 
 const AT: &str = "2026-03-01T09:00:00.000Z";
 
+/// An id as the schema stores it.
+fn b(id: &str) -> rusqlite::types::Value {
+    common::bind_id(id)
+}
+
 struct World {
     scratch: common::Scratch,
     registry: Registry,
@@ -30,7 +35,7 @@ fn arrive(ctx: &CommandCtx<'_, '_>) -> centraid_vault::Result<serde_json::Value>
     let id = ctx.insert_entity(Kind::Document, "Scanned")?;
     ctx.connection().execute(
         "INSERT INTO document (id, blob, media_type) VALUES (?1, ?2, 'text/plain')",
-        rusqlite::params![id, ctx.required_str("blob")?],
+        rusqlite::params![b(&id), common::bind_param(ctx.required_str("blob")?)],
     )?;
     arrival::record(ctx, &id, Kind::Document)?;
     Ok(json!({ "id": id }))
@@ -112,8 +117,11 @@ impl World {
     fn one<T: rusqlite::types::FromSql>(&self, sql: &str, params: &[&str]) -> T {
         self.vault()
             .read(|connection| {
-                Ok(connection
-                    .query_row(sql, rusqlite::params_from_iter(params), |row| row.get(0))?)
+                Ok(connection.query_row(
+                    sql,
+                    rusqlite::params_from_iter(params.iter().map(|p| common::bind_param(p))),
+                    common::first_column,
+                )?)
             })
             .unwrap_or_else(|error| panic!("{sql}: {error}"))
     }
@@ -127,8 +135,96 @@ impl World {
     /// An entity of `kind` in `parent`, with no kind row (the shared verbs read only the entity).
     fn bare(&self, kind: Kind, title: &str, parent: Option<&str>) -> String {
         let id = self.mint();
-        self.commit(|tx| tx.insert_entity_in(&id, kind, title, parent, AT));
+        self.commit(|tx| {
+            tx.insert_entity_in(&id, kind, title, parent, AT)?;
+            self.host_row(tx, &id, kind)
+        });
         id
+    }
+
+    /// The smallest kind row the schema accepts for `kind`: the commit guard holds every entity to
+    /// its host table.
+    fn host_row(&self, tx: &CommitTx<'_>, id: &str, kind: Kind) -> centraid_vault::Result<()> {
+        let connection = tx.connection();
+        let id = b(id);
+        let hash = centraid_vault::blob::content_digest(b"host row");
+        let sql = match kind {
+            Kind::Person => "INSERT INTO person (id) VALUES (?1)",
+            Kind::Place => "INSERT INTO place (id) VALUES (?1)",
+            Kind::Event => {
+                "INSERT INTO event (id, starts, timing) VALUES (?1, '2026-03-02T10:00', 'floating')"
+            }
+            Kind::Task => "INSERT INTO task (id) VALUES (?1)",
+            Kind::Workout => {
+                "INSERT INTO workout (id, type_id, starts) VALUES (?1, (SELECT id FROM entity WHERE kind = 'workout_kind' LIMIT 1), 0)"
+            }
+            Kind::Touch => {
+                "INSERT INTO touch (id, type_id, starts) VALUES (?1, (SELECT id FROM entity WHERE kind = 'touch_kind' LIMIT 1), 0)"
+            }
+            Kind::Reading => {
+                "INSERT INTO reading (id, person_id, metric, at, value) VALUES (?1, (SELECT self_id FROM vault WHERE id = 1), 'weight_kg', 0, 60)"
+            }
+            Kind::Note => "INSERT INTO note (id, body) VALUES (?1, '')",
+            Kind::Document => {
+                centraid_vault::blob::stage(connection, &hash, 1)?;
+                connection.execute(
+                    "INSERT INTO document (id, blob, media_type) VALUES (?1, ?2, 'text/plain')",
+                    rusqlite::params![id, common::bind_param(&hash)],
+                )?;
+                return Ok(());
+            }
+            Kind::Photo => {
+                centraid_vault::blob::stage(connection, &hash, 1)?;
+                connection.execute(
+                    "INSERT INTO photo (id, blob, media_type, form, effective_at) VALUES (?1, ?2, 'image/jpeg', 'photo', 0)",
+                    rusqlite::params![id, common::bind_param(&hash)],
+                )?;
+                return Ok(());
+            }
+            Kind::Account => {
+                "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')"
+            }
+            Kind::Txn => {
+                let account = self.mint();
+                tx.insert_entity(&account, Kind::Account, "Holder", AT)?;
+                connection.execute(
+                    "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
+                    [b(&account)],
+                )?;
+                connection.execute(
+                    "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES (?1, ?2, '2026-03-01', -1, 'hand')",
+                    [id, b(&account)],
+                )?;
+                return Ok(());
+            }
+            Kind::Thread => "INSERT INTO thread (id) VALUES (?1)",
+            Kind::LockerItem => "INSERT INTO locker_item (id, type) VALUES (?1, 'login')",
+            Kind::Tag | Kind::Category | Kind::WorkoutKind | Kind::TouchKind | Kind::Relation => {
+                connection.execute(
+                    "INSERT INTO concept (id, kind, key) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![
+                        id,
+                        kind.as_str(),
+                        format!("{}-{}", kind.as_str(), self.mint())
+                    ],
+                )?;
+                return Ok(());
+            }
+            Kind::Notebook
+            | Kind::Folder
+            | Kind::Album
+            | Kind::List
+            | Kind::TaskList
+            | Kind::Calendar => {
+                connection.execute(
+                    "INSERT INTO container (id, kind) VALUES (?1, ?2)",
+                    rusqlite::params![id, kind.as_str()],
+                )?;
+                return Ok(());
+            }
+        };
+        connection.execute(sql, [id])?;
+        Ok(())
     }
 
     /// An entity with the first home named by the founded lookup when its kind requires one.
@@ -153,7 +249,10 @@ impl World {
         let id = self.mint();
         let title = if may_be_named { title } else { "" };
         self.vault()
-            .commit(|tx| tx.insert_entity_in(&id, kind, title, home.as_deref(), AT))
+            .commit(|tx| {
+                tx.insert_entity_in(&id, kind, title, home.as_deref(), AT)?;
+                self.host_row(tx, &id, kind)
+            })
             .unwrap_or_else(|error| panic!("make {} entity for tag test: {error}", kind.as_str()));
         id
     }
@@ -163,7 +262,7 @@ impl World {
         self.commit(|tx| {
             tx.insert_entity_in(&id, Kind::Note, title, notebook, AT)?;
             tx.connection()
-                .execute("INSERT INTO note (id, body) VALUES (?1, '')", [&id])?;
+                .execute("INSERT INTO note (id, body) VALUES (?1, '')", [b(&id)])?;
             Ok(())
         });
         id
@@ -184,7 +283,7 @@ impl World {
         self.commit(|tx| {
             tx.insert_entity_in(&id, Kind::Task, "Task", parent, AT)?;
             tx.connection()
-                .execute("INSERT INTO task (id) VALUES (?1)", [&id])?;
+                .execute("INSERT INTO task (id) VALUES (?1)", [b(&id)])?;
             Ok(())
         });
         id
@@ -196,7 +295,7 @@ impl World {
             tx.insert_entity_in(&id, Kind::Event, "Lunch", Some(calendar), AT)?;
             tx.connection().execute(
                 "INSERT INTO event (id, starts, timing) VALUES (?1, '2026-03-02T10:00', 'floating')",
-                [&id],
+                [b(&id)],
             )?;
             Ok(())
         });
@@ -424,10 +523,11 @@ fn a_holder_takes_its_contents_to_the_trash_naming_itself_and_a_restore_brings_b
         w.one::<String>("SELECT deleted_at FROM entity WHERE id = ?1", &[&early]),
         "the same instant, and still not the same trash"
     );
-    let kept_stamp = w.stamp(&with);
+    let trashed_stamp = w.stamp(&with);
     assert_eq!(
-        kept_stamp, AT,
-        "a trash is not an edit: the note keeps its own date"
+        trashed_stamp,
+        w.one::<String>("SELECT deleted_at FROM entity WHERE id = ?1", &[&with]),
+        "the trash stamps the note at the instant it goes, like every kind"
     );
 
     w.ok("entity.restore", json!({"id": &book}));
@@ -437,7 +537,10 @@ fn a_holder_takes_its_contents_to_the_trash_naming_itself_and_a_restore_brings_b
         w.trashed(&early),
         "the note that was already in the trash stays there"
     );
-    assert_eq!(w.stamp(&with), kept_stamp, "nor is a restore");
+    assert!(
+        w.stamp(&with) > trashed_stamp,
+        "a restore stamps it again, later"
+    );
 }
 
 #[test]
@@ -499,12 +602,12 @@ fn an_account_a_person_and_a_task_hold_what_belongs_to_them() {
         tx.insert_entity(&account, Kind::Account, "Everyday", AT)?;
         tx.connection().execute(
             "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
-            [&account],
+            [b(&account)],
         )?;
         tx.insert_entity(&line, Kind::Txn, "Coffee", AT)?;
         tx.connection().execute(
             "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES (?1, ?2, '2026-03-01', -450, 'hand')",
-            [&line, &account],
+            [b(&line), b(&account)],
         )?;
         Ok(())
     });
@@ -532,7 +635,12 @@ fn an_account_a_person_and_a_task_hold_what_belongs_to_them() {
         ] {
             tx.connection().execute(
                 "INSERT INTO edge (from_id, rel, to_id, created_at) VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![from, rel, to, AT],
+                rusqlite::params![
+                    b(from),
+                    rel,
+                    b(to),
+                    centraid_vault::clock::parse_iso_ms(AT).expect("an instant")
+                ],
             )?;
         }
         Ok(())
@@ -661,7 +769,11 @@ fn a_purge_refuses_only_the_owner_the_founded_calendar_and_a_kind_in_use() {
         tx.insert_entity(&workout, Kind::Workout, "Morning run", AT)?;
         tx.connection().execute(
             "INSERT INTO workout (id, type_id, starts) VALUES (?1, ?2, ?3)",
-            rusqlite::params![workout, run, AT],
+            rusqlite::params![
+                b(&workout),
+                b(run),
+                centraid_vault::clock::parse_iso_ms(AT).expect("an instant")
+            ],
         )?;
         Ok(())
     });
@@ -676,16 +788,19 @@ fn a_purge_refuses_only_the_owner_the_founded_calendar_and_a_kind_in_use() {
         tx.insert_entity(&account, Kind::Account, "Everyday", AT)?;
         tx.connection().execute(
             "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
-            [&account],
+            [b(&account)],
         )?;
         tx.insert_entity(&line, Kind::Txn, "Lunch", AT)?;
         tx.connection().execute(
             "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES (?1, ?2, '2026-03-01', -900, 'hand')",
-            [&line, &account],
+            [b(&line), b(&account)],
         )?;
         tx.connection().execute(
-            "INSERT INTO txn_split (txn_id, position, category_id, amount_minor) VALUES (?1, 0, 'category:food', -900)",
-            [&line],
+            &format!(
+                "INSERT INTO txn_split (txn_id, position, category_id, amount_minor) VALUES (?1, 0, {}, -900)",
+                common::sql_id("category:food")
+            ),
+            [b(&line)],
         )?;
         Ok(())
     });
@@ -711,10 +826,10 @@ fn a_purge_refuses_only_the_owner_the_founded_calendar_and_a_kind_in_use() {
     assert!(!w.exists("category:food"));
     assert_eq!(
         w.one::<String>(
-            "SELECT category_id || amount_minor FROM txn_split WHERE txn_id = ?1",
+            "SELECT hex(category_id) || amount_minor FROM txn_split WHERE txn_id = ?1",
             &[&line]
         ),
-        "category:housing-900"
+        format!("{}-900", common::hex_id("category:housing"))
     );
     // A trash-less kind is deleted, not moved to the trash; a trash kind must be in it first.
     assert!(
@@ -740,18 +855,18 @@ fn what_cannot_outlive_its_target_goes_with_it_and_what_can_lets_go() {
         tx.insert_entity(&account, Kind::Account, "Everyday", AT)?;
         tx.connection().execute(
             "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
-            [&account],
+            [b(&account)],
         )?;
         tx.insert_entity(&line, Kind::Txn, "Coffee", AT)?;
         tx.connection().execute(
             "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES (?1, ?2, '2026-03-01', -450, 'hand')",
-            [&line, &account],
+            [b(&line), b(&account)],
         )?;
         common::add_person(tx, &person, "Ada", AT)?;
         tx.insert_entity(&reading, Kind::Reading, "", AT)?;
         tx.connection().execute(
             "INSERT INTO reading (id, person_id, metric, at, value) VALUES (?1, ?2, 'weight_kg', ?3, 60)",
-            rusqlite::params![reading, person, AT],
+            rusqlite::params![b(&reading), b(&person), centraid_vault::clock::parse_iso_ms(AT).expect("an instant")],
         )?;
         Ok(())
     });
@@ -773,13 +888,13 @@ fn what_cannot_outlive_its_target_goes_with_it_and_what_can_lets_go() {
         centraid_vault::blob::stage(tx.connection(), &hash, 1)?;
         tx.insert_entity(&place, Kind::Place, "Home", AT)?;
         tx.connection()
-            .execute("INSERT INTO place (id) VALUES (?1)", [&place])?;
+            .execute("INSERT INTO place (id) VALUES (?1)", [b(&place)])?;
         for (id, edited_from) in [(&photo, None), (&copy, Some(&photo))] {
             tx.insert_entity(id, Kind::Photo, "p", AT)?;
             tx.connection().execute(
-                "INSERT INTO photo (id, blob, media_type, form, place_id, edited_from)
-                 VALUES (?1, ?2, 'image/jpeg', 'photo', ?3, ?4)",
-                rusqlite::params![id, hash, place, edited_from],
+                "INSERT INTO photo (id, blob, media_type, form, place_id, edited_from, effective_at)
+                 VALUES (?1, ?2, 'image/jpeg', 'photo', ?3, ?4, 0)",
+                rusqlite::params![b(id), common::bind_param(&hash), b(&place), edited_from.map(|e| b(e))],
             )?;
         }
         Ok(())
@@ -863,14 +978,14 @@ fn limited_empty_trash_purges_children_before_a_large_holder_and_counts_rows() {
         tx.insert_entity(&account, Kind::Account, "Large statement", AT)?;
         tx.connection().execute(
             "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
-            [&account],
+            [b(&account)],
         )?;
         for id in &lines {
             tx.insert_entity(id, Kind::Txn, "Statement line", AT)?;
             tx.connection().execute(
                 "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered)
                  VALUES (?1, ?2, '2026-03-01', -1, 'statement')",
-                rusqlite::params![id, account],
+                rusqlite::params![b(id), b(&account)],
             )?;
         }
         Ok(())
@@ -1072,12 +1187,15 @@ fn a_new_entity_id_is_a_uuid_v7_minted_from_the_injected_clock() {
         seen[0].0 < seen[1].0 && seen[1].0 < seen[2].0,
         "v7 sorts by time"
     );
-    // The founding's own slugs are untouched.
+    // The founding's own slugs are named ids, never minted ones.
     assert!(seen.iter().all(|(id, _)| !id.contains(':')));
     let seeded: i64 = vault
         .read(|c| {
             Ok(c.query_row(
-                "SELECT COUNT(*) FROM entity WHERE id LIKE '%:%' AND kind = substr(id, 1, instr(id, ':') - 1)",
+                &format!(
+                    "SELECT COUNT(*) FROM entity WHERE id = {}",
+                    common::sql_id("category:food")
+                ),
                 [],
                 |r| r.get(0),
             )?)
@@ -1512,8 +1630,8 @@ fn grouped_category_rolls_up_but_ungrouped_purge_waits_for_split_reassignment() 
     );
     w.ok("entity.purge", json!({ "id": child }));
     assert_eq!(
-        w.one::<String>("SELECT category_id || amount_minor FROM txn_split WHERE txn_id = ?1 ORDER BY position LIMIT 1", &[&split]),
-        "category:food-700"
+        w.one::<String>("SELECT hex(category_id) || amount_minor FROM txn_split WHERE txn_id = ?1 ORDER BY position LIMIT 1", &[&split]),
+        format!("{}-700", common::hex_id("category:food"))
     );
     assert_eq!(
         w.one::<i64>(
@@ -1554,10 +1672,10 @@ fn grouped_category_rolls_up_but_ungrouped_purge_waits_for_split_reassignment() 
         -500
     );
     let lone_before = w.one::<String>(
-        "SELECT category_id || amount_minor FROM txn_split WHERE txn_id = ?1",
+        "SELECT hex(category_id) || amount_minor FROM txn_split WHERE txn_id = ?1",
         &[&lone],
     );
-    assert_eq!(lone_before, format!("{top}-125"));
+    assert_eq!(lone_before, format!("{}-125", common::hex_id(&top)));
     w.ok(
         "txn.categorize",
         json!({ "ids": [pets, lone], "category_id": "category:health.care" }),
@@ -1565,17 +1683,17 @@ fn grouped_category_rolls_up_but_ungrouped_purge_waits_for_split_reassignment() 
     w.ok("entity.purge", json!({ "id": top }));
     assert_eq!(
         w.one::<String>(
-            "SELECT category_id || amount_minor FROM txn_split WHERE txn_id = ?1",
+            "SELECT hex(category_id) || amount_minor FROM txn_split WHERE txn_id = ?1",
             &[&pets]
         ),
-        "category:health.care-500"
+        format!("{}-500", common::hex_id("category:health.care"))
     );
     assert_eq!(
         w.one::<String>(
-            "SELECT category_id || amount_minor FROM txn_split WHERE txn_id = ?1",
+            "SELECT hex(category_id) || amount_minor FROM txn_split WHERE txn_id = ?1",
             &[&lone]
         ),
-        "category:health.care-125"
+        format!("{}-125", common::hex_id("category:health.care"))
     );
     assert_eq!(
         w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[&lone]),
@@ -1654,10 +1772,10 @@ fn purging_a_group_detaches_its_child_and_the_child_split_is_still_guarded() {
     w.ok("entity.purge", json!({ "id": child }));
     assert_eq!(
         w.one::<String>(
-            "SELECT category_id || amount_minor FROM txn_split WHERE txn_id = ?1",
+            "SELECT hex(category_id) || amount_minor FROM txn_split WHERE txn_id = ?1",
             &[&line]
         ),
-        "category:health.care-500"
+        format!("{}-500", common::hex_id("category:health.care"))
     );
     assert_eq!(
         w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[&line]),

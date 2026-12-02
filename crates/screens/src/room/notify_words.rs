@@ -229,7 +229,10 @@ mod tests {
         let at = |day: &str| format!("{day}T09:00:00.000Z");
         let ev = |day: &str| notice("event", &at(day), "zoned", Some("Home"));
         assert_eq!(body(&ev("2026-12-02"), UTC_NOON), "Today at 09:00 · Home");
-        assert_eq!(body(&ev("2026-12-03"), UTC_NOON), "Tomorrow at 09:00 · Home");
+        assert_eq!(
+            body(&ev("2026-12-03"), UTC_NOON),
+            "Tomorrow at 09:00 · Home"
+        );
         assert_eq!(body(&ev("2026-12-08"), UTC_NOON), "Tuesday at 09:00 · Home");
         assert_eq!(body(&ev("2026-12-09"), UTC_NOON), "9 Dec at 09:00 · Home");
         assert_eq!(body(&ev("2026-12-01"), UTC_NOON), "1 Dec at 09:00 · Home");
@@ -252,7 +255,10 @@ mod tests {
             "Tomorrow at 09:00"
         );
         assert_eq!(
-            body(&notice("task", "2026-12-03T09:00", "floating", None), UTC_NOON),
+            body(
+                &notice("task", "2026-12-03T09:00", "floating", None),
+                UTC_NOON
+            ),
             "Tomorrow at 09:00"
         );
     }
@@ -260,7 +266,10 @@ mod tests {
     #[test]
     fn an_all_day_item_says_the_day_alone() {
         assert_eq!(
-            body(&notice("event", "2026-12-03", "all-day", Some("Home")), UTC_NOON),
+            body(
+                &notice("event", "2026-12-03", "all-day", Some("Home")),
+                UTC_NOON
+            ),
             "Tomorrow · Home"
         );
         assert_eq!(

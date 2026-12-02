@@ -197,8 +197,8 @@ catalog! {
     plain field_reminder = ("Reminder", "Reminder");
     plain field_reminder_second = ("Second reminder", "Second reminder");
     plain all_day_alert_hint = (
-        "An alert for an all-day event sounds at {time} that day. The day itself keeps no time: {time} is when the alert sounds, and Centraid never adds it to the item.",
-        "An alert for an all-day event sounds at {time} that day. The day itself keeps no time: {time} is when the alert sounds, and Centraid never adds it to the item."
+        "An alert for an all-day event sounds at {time} that day.",
+        "An alert for an all-day event sounds at {time} that day."
     );
     plain alert_on_the_day = ("On the day, {time}", "On the day, {time}");
     plain alert_2_hours = ("2 hours before", "2 hours before");

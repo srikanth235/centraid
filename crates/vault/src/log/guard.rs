@@ -519,6 +519,9 @@ impl Vault {
                         .query_row([id_bytes], |r| r.get::<_, i64>(0))
                         .optional()?
                     {
+                        if crate::history::state_unchanged(&connection, &snapshot, id)? {
+                            continue;
+                        }
                         bump_stmt.execute(rusqlite::params![id_bytes, version])?;
                     }
                 }

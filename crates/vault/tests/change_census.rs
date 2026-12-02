@@ -30,6 +30,16 @@ mod common;
 #[test]
 fn a_commit_that_edits_one_table_reports_that_table_only() {
     let scratch = common::Scratch::founded("census-one").expect("a vault is founded");
+    // The first member item also stamps `vault.first_member_item_at`, which is a change a screen
+    // reads; a commit before it makes the one measured below an ordinary one.
+    let prime = scratch.vault.ids().next();
+    scratch
+        .vault
+        .commit(|tx| {
+            common::add_person(tx, &prime, "Prime", "2026-01-01T00:00:00.000Z")?;
+            Ok(())
+        })
+        .expect("the first member item lands");
     let one = scratch.vault.ids().next();
     let outcome = scratch
         .vault
@@ -68,7 +78,7 @@ fn a_commit_that_edits_one_table_reports_that_table_only() {
             // A SECOND TABLE WITH NO HASH COLUMN, no foreign key and no
             // trigger, deliberately.
             tx.connection().execute(
-                "INSERT INTO locker_key (key_id, created_at) VALUES ('one', '2026-01-01T00:00:00.000Z')",
+                "INSERT INTO locker_key (key_id, created_at) VALUES ('one', 1767225600000)",
                 [],
             )?;
             Ok(())
@@ -122,7 +132,7 @@ fn a_rollback_reports_nothing_and_does_not_leak_into_the_next_commit() {
         .commit(|tx| {
             tx.set_producer("test.after-rollback");
             tx.connection().execute(
-                "INSERT INTO locker_key (key_id, created_at) VALUES ('after', '2026-01-01T00:00:00.000Z')",
+                "INSERT INTO locker_key (key_id, created_at) VALUES ('after', 1767225600000)",
                 [],
             )?;
             Ok(())
@@ -159,9 +169,9 @@ fn a_commit_that_writes_a_without_rowid_table_reports_it() {
         .vault
         .commit(|tx| {
             tx.connection().execute(
-                "INSERT INTO measurement (person_id, day, metric, value)
+                "INSERT INTO measurement (person_id, day, metric, manual_value)
                  VALUES (?1, '2026-01-01', 'steps', 8000)",
-                [&days],
+                [common::bind_param(&days)],
             )?;
             Ok(())
         })
@@ -174,11 +184,13 @@ fn a_commit_that_writes_a_without_rowid_table_reports_it() {
         .vault
         .commit(|tx| {
             tx.connection().execute(
-                "UPDATE measurement SET value = 9000 WHERE person_id = ?1",
-                [&days],
+                "UPDATE measurement SET manual_value = 9000 WHERE person_id = ?1",
+                [common::bind_param(&days)],
             )?;
-            tx.connection()
-                .execute("DELETE FROM measurement WHERE person_id = ?1", [&days])?;
+            tx.connection().execute(
+                "DELETE FROM measurement WHERE person_id = ?1",
+                [common::bind_param(&days)],
+            )?;
             Ok(())
         })
         .expect("the measurement changes");
@@ -188,9 +200,9 @@ fn a_commit_that_writes_a_without_rowid_table_reports_it() {
     // A rollback leaves nothing for the next commit to report.
     let refusal = scratch.vault.commit(|tx| {
         tx.connection().execute(
-            "INSERT INTO measurement (person_id, day, metric, value)
-             VALUES ('p-days', '2026-01-02', 'steps', 1)",
-            [],
+            "INSERT INTO measurement (person_id, day, metric, manual_value)
+             VALUES (?1, '2026-01-02', 'steps', 1)",
+            [common::bind_param(&days)],
         )?;
         Err::<(), _>(centraid_vault::VaultError::Invariant {
             context: "the body refuses after writing".to_owned(),
@@ -201,7 +213,7 @@ fn a_commit_that_writes_a_without_rowid_table_reports_it() {
         .vault
         .commit(|tx| {
             tx.connection().execute(
-                "INSERT INTO locker_key (key_id, created_at) VALUES ('after', '2026-01-01T00:00:00.000Z')",
+                "INSERT INTO locker_key (key_id, created_at) VALUES ('after', 1767225600000)",
                 [],
             )?;
             Ok(())

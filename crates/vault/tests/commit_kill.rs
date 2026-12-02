@@ -45,7 +45,7 @@ fn child_commits_and_stops() {
             tx.connection().execute_batch(&format!(
                 "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {ROWS})
                  INSERT INTO entity (id, kind, title, created_at, updated_at)
-                 SELECT printf('%08x-0000-7000-8000-%012x', 25165824, i), 'note', 'T' || i, '2026-03-01T09:00:00.000Z', '2026-03-01T09:00:00.000Z' FROM n;
+                 SELECT unhex(printf('%08x00007000' || '8000' || '%012x', 25165824, i)), 'note', 'T' || i, 1772355600000, 1772355600000 FROM n;
                  INSERT INTO note (id, body)
                  SELECT id, printf('%02000d', rowid) FROM entity WHERE kind = 'note';"
             ))?;

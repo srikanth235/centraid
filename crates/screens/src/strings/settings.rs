@@ -16,8 +16,8 @@ catalog! {
     plain settings_details_on = ("On", "On");
     plain settings_details_off = ("Off", "Off");
     plain settings_details_note = (
-        "On: reminders and events show their title, time and place. Off: they show only that a reminder or an event is due. Locker never appears in a notification.",
-        "On: reminders and events show their title, time and place. Off: they show only that a reminder or an event is due. Locker never appears in a notification."
+        "Off shows only that something is due. Locker is never shown.",
+        "Off shows only that something is due. Locker is never shown."
     );
     plain settings_details_source = ("Centraid · now", "Centraid · now");
     plain settings_details_sample_task = ("Call the dentist", "Call the dentist");

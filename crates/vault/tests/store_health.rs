@@ -180,7 +180,7 @@ fn a_sweep_collects_only_the_replaced_hash() {
             for n in 0..40 {
                 tx.connection().execute(
                     "INSERT INTO blob (hash, size) VALUES (?1, 1)",
-                    [format!("{n:02x}").repeat(32)],
+                    [common::bind_param(&format!("{n:02x}").repeat(32))],
                 )?;
             }
             Ok(())

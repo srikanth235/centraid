@@ -35,7 +35,10 @@ fn world(seed: &str) -> World {
 fn replace_and_collect(ctx: &CommandCtx<'_, '_>) -> centraid_vault::Result<Value> {
     ctx.connection().execute(
         "UPDATE document SET blob = ?2 WHERE id = ?1",
-        [ctx.required_str("id")?, ctx.required_str("blob")?],
+        [
+            common::bind_param(ctx.required_str("id")?),
+            common::bind_param(ctx.required_str("blob")?),
+        ],
     )?;
     let released = centraid_vault::blob::collect(ctx.connection())?;
     Ok(json!({ "released": released }))
@@ -572,7 +575,7 @@ fn a_picked_photograph_is_an_arrival_and_the_form_follows_the_bytes() {
     let shelf = plan(
         &w,
         "SELECT p.id FROM photo p JOIN entity e ON e.id = p.id
-          WHERE p.form = 'video' AND e.deleted_at IS NULL ORDER BY p.taken_at DESC",
+          WHERE p.form = 'video' AND e.deleted_at IS NULL ORDER BY p.effective_at DESC",
     );
     assert!(shelf.contains("photo_by_form"), "{shelf}");
     assert!(!shelf.contains("TEMP B-TREE"), "{shelf}");
@@ -597,8 +600,13 @@ fn an_edit_keeps_the_originals_date_place_coordinates_and_caption() {
         json!({ "blob": bytes(&w, "cropped"), "media_type": "image/jpeg", "edited_from": original }),
     ));
     let read = |col: &str, id: &str| {
+        let plain = col.ends_with("_at") || col.ends_with("_id") || col == "edited_from";
         w.one::<Option<String>>(
-            &format!("SELECT CAST({col} AS TEXT) FROM photo WHERE id = ?1"),
+            &if plain {
+                format!("SELECT {col} FROM photo WHERE id = ?1")
+            } else {
+                format!("SELECT CAST({col} AS TEXT) FROM photo WHERE id = ?1")
+            },
             &[id],
         )
     };
@@ -1010,8 +1018,12 @@ fn an_album_keeps_its_cover_while_the_photograph_is_there() {
     );
     w.ok("album.set_cover", json!({ "id": album, "photo_id": id }));
     assert_eq!(
-        w.one::<String>("SELECT cover FROM container WHERE id = ?1", &[&album]),
-        blob
+        w.one::<String>(
+            "SELECT cover_photo_id FROM container WHERE id = ?1",
+            &[&album]
+        ),
+        id,
+        "the cover is the photograph itself"
     );
     let outsider = id_of(&photo(&w, "city", json!({})));
     assert!(
@@ -1024,7 +1036,10 @@ fn an_album_keeps_its_cover_while_the_photograph_is_there() {
     w.ok("entity.trash", json!({ "id": id }));
     let purged = w.ok("entity.purge", json!({ "id": id }));
     assert_eq!(
-        w.one::<Option<String>>("SELECT cover FROM container WHERE id = ?1", &[&album]),
+        w.one::<Option<String>>(
+            "SELECT cover_photo_id FROM container WHERE id = ?1",
+            &[&album]
+        ),
         None
     );
     // A cover is a view of the photograph's bytes, not the album's content: no version keeps it,
@@ -1114,7 +1129,6 @@ fn restoring_an_album_version_leaves_its_current_cover_as_it_is() {
         id_of(&photo(&w, "first", json!({}))),
         id_of(&photo(&w, "second", json!({}))),
     );
-    let blob = |id: &str| w.one::<String>("SELECT blob FROM photo WHERE id = ?1", &[id]);
     let album = w.container("album", "Summer");
     for p in [&a, &b] {
         w.ok(
@@ -1150,8 +1164,11 @@ fn restoring_an_album_version_leaves_its_current_cover_as_it_is() {
         "the version came back"
     );
     assert_eq!(
-        w.one::<String>("SELECT cover FROM container WHERE id = ?1", &[&album]),
-        blob(&b),
+        w.one::<String>(
+            "SELECT cover_photo_id FROM container WHERE id = ?1",
+            &[&album]
+        ),
+        b,
         "the cover is the album's current one"
     );
 }

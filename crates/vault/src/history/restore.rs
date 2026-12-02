@@ -465,7 +465,13 @@ impl Writer<'_, '_, '_> {
                 crate::clock::parse_iso_ms(&self.ctx.now).unwrap_or_default(),
             ));
         }
-        let marks: Vec<String> = (1..=values.len()).map(|n| format!("?{n}")).collect();
+        let mut marks: Vec<String> = (1..=values.len()).map(|n| format!("?{n}")).collect();
+        // A Locker field's `item_type` is identity, mirrored from its item for the built-in
+        // field check: the state omits it, so the restored row takes the item's own.
+        if part.name == "locker_item_field" {
+            names.push(crate::log::quoted("item_type"));
+            marks.push("(SELECT type FROM locker_item WHERE id = ?1)".to_owned());
+        }
         self.ctx.connection().execute(
             &format!(
                 "INSERT INTO {} ({}) VALUES ({})",

@@ -38,6 +38,14 @@ fn probe_make(ctx: &CommandCtx<'_, '_>) -> centraid_vault::Result<Value> {
     let kind = Kind::parse(ctx.required_str("kind")?).expect("a kind");
     let id =
         ctx.insert_entity_under(kind, ctx.required_str("title")?, ctx.optional_str("parent"))?;
+    let account = if kind == Kind::Txn {
+        let account = ctx.insert_entity_under(Kind::Account, "Fixture account", None)?;
+        common::world::host_row(ctx.connection(), &account, Kind::Account, None)?;
+        Some(account)
+    } else {
+        None
+    };
+    common::world::host_row(ctx.connection(), &id, kind, account.as_deref())?;
     Ok(json!({ "id": id }))
 }
 
@@ -200,7 +208,9 @@ fn mentions(w: &World, note: &str) -> Vec<(String, Option<String>)> {
             Ok(c.prepare(
                 "SELECT wikilink, to_id FROM mention WHERE note_id = ?1 ORDER BY ordinal",
             )?
-            .query_map([note], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .query_map([common::bind_id(note)], |row| {
+                Ok((row.get(0)?, common::column(row, 1)?))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .expect("mentions")

@@ -101,46 +101,9 @@ const SHA256_ALLOWED: &[(&str, &str)] = &[
          published files' SHA-256; same reason as `asset.rs`",
     ),
     (
-        "core/tests/assist_adapter_switch.rs",
-        "tests the adapter switch with a model record and an adapter, whose digests are \
-         the published files' SHA-256; same reason as `assist/src/record.rs`",
-    ),
-    (
-        "core/tests/assist_adapter_reload.rs",
-        "tests the model reloading an adapter, whose digests are the published files' \
-         SHA-256; same reason as `assist/src/record.rs`",
-    ),
-    (
-        "assist/src/record.rs",
-        "the model record states each model file's SHA-256 because that is what its \
-         publisher states for it (Hugging Face's LFS object id): someone else's value, \
-         checked against the bytes that arrived. It names nothing inside a vault",
-    ),
-    (
         "assist/tests/model_record.rs",
         "tests the model record, whose digest is the published file's SHA-256; same \
          reason as `assist/src/record.rs`",
-    ),
-    (
-        "assist/src/adapter.rs",
-        "an adapter names the SHA-256 of the base model file it was trained against \
-         (`base_sha256`) and its own published digest, and both are compared with the \
-         record's; same reason as `assist/src/record.rs`. It hashes nothing inside a vault",
-    ),
-    (
-        "assist/src/host.rs",
-        "its tests build a model record and an adapter, whose digests are the published \
-         files' SHA-256; same reason as `assist/src/record.rs`",
-    ),
-    (
-        "assist-eval/src/report.rs",
-        "an evaluation report states which model and adapter files it scored by their \
-         published SHA-256; same reason as `assist/src/record.rs`",
-    ),
-    (
-        "assist-eval/src/bin/assist-eval.rs",
-        "computes the SHA-256 of the model and adapter files it scores, for the report; \
-         same reason as `assist/src/record.rs`. It hashes nothing inside a vault",
     ),
     (
         "xtask/src/dev_paths.rs",

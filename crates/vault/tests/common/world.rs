@@ -120,28 +120,7 @@ impl World {
             (kind == Kind::Txn).then(|| self.bare(Kind::Account, "Fixture account", None));
         self.commit(|tx| {
             tx.insert_entity_in(&id, kind, title, parent, AT)?;
-            let db = tx.connection();
-            let key = centraid_vault::id::parse_id_bytes(&id)?;
-            match kind {
-                Kind::Document | Kind::Photo => {
-                    db.execute("INSERT OR IGNORE INTO blob(hash,size) VALUES (zeroblob(32),0)",[])?;
-                    if kind == Kind::Photo {
-                        db.execute("INSERT INTO photo(id,blob,media_type,form,effective_at) VALUES (?,zeroblob(32),'image/jpeg','photo',0)",[key])?;
-                    } else {
-                        db.execute("INSERT INTO document(id,blob,media_type) VALUES (?,zeroblob(32),'text/plain')",[key])?;
-                    }
-                }
-                Kind::Txn => { db.execute("INSERT INTO txn(id,account_id,posted_on,amount_minor,entered) VALUES (?,?, '2026-03-01',-1,'hand')",rusqlite::params![key,centraid_vault::id::parse_id_bytes(account.as_deref().unwrap())?])?; }
-                Kind::Account => { db.execute("INSERT INTO account(id,type,currency) VALUES (?,'checking','USD')",[key])?; }
-                Kind::Reading => { db.execute("INSERT INTO reading(id,person_id,metric,at,value) SELECT ?, self_id,'weight_kg',1,1 FROM vault",[key])?; }
-                Kind::Workout | Kind::Touch => { db.execute(&format!("INSERT INTO {} (id,type_id,starts) SELECT ?1,id,1 FROM concept WHERE kind=?2 ORDER BY id LIMIT 1",kind.host()),rusqlite::params![key,format!("{}_kind",kind.as_str())])?; }
-                Kind::Event => { db.execute("INSERT INTO event(id,starts,timing) VALUES (?,'2026-03-01','all-day')",[key])?; }
-                Kind::LockerItem => { db.execute("INSERT INTO locker_item(id,type) VALUES (?,'passport')",[key])?; }
-                _ if kind.host() == "container" => { db.execute("INSERT INTO container(id,kind) VALUES (?,?)",rusqlite::params![key,kind.as_str()])?; }
-                _ if kind.host() == "concept" => { db.execute("INSERT INTO concept(id,kind,key) VALUES (?,?,?)",rusqlite::params![key,kind.as_str(),id])?; }
-                _ => { db.execute(&format!("INSERT INTO {}(id) VALUES (?)",kind.host()),[key])?; }
-            }
-            Ok(())
+            host_row(tx.connection(), &id, kind, account.as_deref())
         });
         id
     }
@@ -209,4 +188,82 @@ impl World {
         .map(|code| Kind::parse(code).expect("a kind the model knows"))
         .collect()
     }
+}
+
+/// The smallest kind row the schema accepts for `kind`, written beside its entity row: the commit
+/// guard holds every entity to its host table. A transaction line names `account`, an account the
+/// caller made first.
+///
+/// # Errors
+/// What SQLite refused.
+pub fn host_row(
+    db: &rusqlite::Connection,
+    id: &str,
+    kind: Kind,
+    account: Option<&str>,
+) -> centraid_vault::Result<()> {
+    let key = centraid_vault::id::parse_id_bytes(id)?;
+    match kind {
+        Kind::Document | Kind::Photo => {
+            db.execute(
+                "INSERT OR IGNORE INTO blob(hash,size) VALUES (zeroblob(32),0)",
+                [],
+            )?;
+            if kind == Kind::Photo {
+                db.execute("INSERT INTO photo(id,blob,media_type,form,effective_at) VALUES (?,zeroblob(32),'image/jpeg','photo',0)", [key])?;
+            } else {
+                db.execute(
+                    "INSERT INTO document(id,blob,media_type) VALUES (?,zeroblob(32),'text/plain')",
+                    [key],
+                )?;
+            }
+        }
+        Kind::Txn => {
+            let account = account.expect("a transaction line names its account");
+            db.execute("INSERT INTO txn(id,account_id,posted_on,amount_minor,entered) VALUES (?,?, '2026-03-01',-1,'hand')", rusqlite::params![key, centraid_vault::id::parse_id_bytes(account)?])?;
+        }
+        Kind::Account => {
+            db.execute(
+                "INSERT INTO account(id,type,currency) VALUES (?,'checking','USD')",
+                [key],
+            )?;
+        }
+        Kind::Reading => {
+            db.execute("INSERT INTO reading(id,person_id,metric,at,value) SELECT ?, self_id,'weight_kg',1,1 FROM vault", [key])?;
+        }
+        Kind::Workout | Kind::Touch => {
+            db.execute(&format!("INSERT INTO {} (id,type_id,starts) SELECT ?1,id,1 FROM concept WHERE kind=?2 ORDER BY id LIMIT 1", kind.host()), rusqlite::params![key, format!("{}_kind", kind.as_str())])?;
+        }
+        Kind::Event => {
+            db.execute(
+                "INSERT INTO event(id,starts,timing) VALUES (?,'2026-03-01','all-day')",
+                [key],
+            )?;
+        }
+        Kind::LockerItem => {
+            db.execute(
+                "INSERT INTO locker_item(id,type) VALUES (?,'passport')",
+                [key],
+            )?;
+        }
+        _ if kind.host() == "container" => {
+            db.execute(
+                "INSERT INTO container(id,kind) VALUES (?,?)",
+                rusqlite::params![key, kind.as_str()],
+            )?;
+        }
+        _ if kind.host() == "concept" => {
+            db.execute(
+                "INSERT INTO concept(id,kind,key) VALUES (?,?,?)",
+                rusqlite::params![key, kind.as_str(), id],
+            )?;
+        }
+        _ => {
+            db.execute(
+                &format!("INSERT INTO {}(id) VALUES (?)", kind.host()),
+                [key],
+            )?;
+        }
+    }
+    Ok(())
 }

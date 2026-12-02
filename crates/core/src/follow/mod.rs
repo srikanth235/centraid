@@ -1256,6 +1256,13 @@ impl crate::handle::HandleState {
             if let Some(origin) = input.get_mut("origin").and_then(Value::as_object_mut) {
                 origin.insert("device_id".to_owned(), Value::String(install.clone()));
             }
+            if let Some(records) = input.get_mut("records").and_then(Value::as_array_mut) {
+                for record in records.iter_mut().filter_map(Value::as_object_mut) {
+                    record
+                        .entry("device_id")
+                        .or_insert_with(|| Value::String(install.clone()));
+                }
+            }
             count += u32::try_from(
                 input
                     .get("records")

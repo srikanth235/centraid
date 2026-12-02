@@ -352,11 +352,12 @@ fn every_revision_a_pass_writes_is_the_stores_and_nothing_is_read_off_a_command_
     let rows = |f: &Follow| -> Vec<String> {
         f.vault()
             .read(|c| {
-                Ok(c.prepare(
-                    "SELECT actor || ':' || ifnull(origin_id, '-') FROM revision
-                      WHERE entity_id = ?1 ORDER BY seq",
-                )?
-                .query_map([&id], |row| row.get(0))?
+                Ok(c.prepare(&format!(
+                    "SELECT actor || ':' || ifnull({}, '-') FROM revision
+                          WHERE entity_id = ?1 ORDER BY seq",
+                    common::uuid_sql("origin_id")
+                ))?
+                .query_map([common::bind_param(&id)], |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?)
             })
             .expect("a read")

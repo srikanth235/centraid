@@ -38,7 +38,7 @@ impl World {
         self.scratch
             .vault
             .commit(|tx| {
-                tx.connection().execute_batch(sql)?;
+                tx.connection().execute_batch(&common::blob_ids(sql))?;
                 Ok(())
             })
             .unwrap_or_else(|error| panic!("{sql}\n{error}"));
@@ -117,11 +117,10 @@ impl World {
 
     fn date(&self, person: &str, n: u64, kind: &str, date: &str, label: Option<&str>) -> String {
         let d = id(n);
-        let single = i32::from(kind == "birthday");
         let label = label.map_or("NULL".to_owned(), |l| format!("'{l}'"));
         self.sql(&format!(
-            "INSERT INTO person_date (id, person_id, kind, single, label, date)
-               VALUES ('{d}', '{person}', '{kind}', {single}, {label}, '{date}');"
+            "INSERT INTO person_date (id, person_id, kind, label, date)
+               VALUES ('{d}', '{person}', '{kind}', {label}, '{date}');"
         ));
         d
     }
@@ -134,13 +133,13 @@ impl World {
             "INSERT INTO entity (id, kind, title, created_at, updated_at)
                VALUES ('{item}', 'locker_item', 'Bank', '{AT}', '{AT}');
              INSERT INTO locker_item (id, type) VALUES ('{item}', 'login');
-             INSERT OR IGNORE INTO locker_key (id, key_id, created_at) VALUES (1, 'k1', '{AT}');
-             INSERT INTO locker_item_field (id, item_id, label, kind, value_sealed, key_id, value_set_at, created_at, updated_at)
-               VALUES ('{sealed}', '{item}', 'Card number', 'sealed', 'lk1:SECRETVALUE', 'k1', '{AT}', '{AT}', '{AT}');
-             INSERT INTO locker_item_field (id, item_id, label, kind, value_text, created_at, updated_at)
-               VALUES ('{text}', '{item}', 'Note', 'text', 'plain words', '{AT}', '{AT}');
-             INSERT INTO locker_item_field (id, item_id, label, kind, value_text, created_at, updated_at)
-               VALUES ('{date}', '{item}', 'Expiry', 'date', '2030-01-31', '{AT}', '{AT}');"
+             INSERT OR IGNORE INTO locker_key (key_id, created_at) VALUES ('k1', '{AT}');
+             INSERT INTO locker_item_field (id, item_id, item_type, label, kind, value_sealed, key_id, value_set_at, created_at, updated_at)
+               VALUES ('{sealed}', '{item}', 'login', 'Card number', 'sealed', 'lk1:SECRETVALUE', 'k1', '{AT}', '{AT}', '{AT}');
+             INSERT INTO locker_item_field (id, item_id, item_type, label, kind, value_text, created_at, updated_at)
+               VALUES ('{text}', '{item}', 'login', 'Note', 'text', 'plain words', '{AT}', '{AT}');
+             INSERT INTO locker_item_field (id, item_id, item_type, label, kind, value_text, created_at, updated_at)
+               VALUES ('{date}', '{item}', 'login', 'Expiry', 'date', '2030-01-31', '{AT}', '{AT}');"
         ));
         (item, sealed, text, date)
     }
@@ -167,47 +166,63 @@ impl World {
         self.add(entity, None, None, offset).expect("a reminder")
     }
 
+    /// The alert index, a file of its own beside the vault, as the commit left it.
+    fn index(&self) -> rusqlite::Connection {
+        common::index::drain(&self.scratch.vault);
+        rusqlite::Connection::open(common::index::index_path(self.scratch.dir()))
+            .expect("the index opens")
+    }
+
     fn key(&self, reminder: &str) -> Option<(String, String)> {
-        self.scratch
-            .vault
-            .read(|c| {
-                Ok(c.query_row(
-                    "SELECT timing, fire_key FROM alert WHERE reminder_id = ?1",
-                    [reminder],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .ok())
-            })
-            .expect("reads")
+        self.index()
+            .query_row(
+                "SELECT timing, fire_key FROM alert WHERE reminder_id = ?1",
+                [common::bind_param(reminder)],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok()
     }
 
     fn snoozes(&self) -> i64 {
         self.scratch
             .vault
-            .read(|c| Ok(c.query_row("SELECT count(*) FROM snooze", [], |r| r.get(0))?))
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT count(DISTINCT entity_id) FROM reminder WHERE snoozed_until IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
             .expect("count")
     }
 
     fn rows(&self) -> Vec<Alert> {
-        self.scratch
-            .vault
-            .read(|c| alerts::next(c, "0000", "0000", 1000))
-            .expect("rows")
+        alerts::next(&self.index(), "0000", "0000", 1000).expect("rows")
     }
 
     fn dump(&self) -> Vec<String> {
-        self.scratch
-            .vault
-            .read(|c| {
-                let mut s = c.prepare(
-                    "SELECT reminder_id || '|' || n || '|' || timing || '|' || fire_key || '|' || repeats
-                       FROM alert ORDER BY reminder_id",
-                )?;
-                Ok(s.query_map([], |r| r.get::<_, String>(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?)
-            })
-            .expect("dump")
+        alert_lines(&self.index())
     }
+}
+
+/// Every alert as one line, its reminder written as the id a test names it by.
+fn alert_lines(index: &rusqlite::Connection) -> Vec<String> {
+    let mut s = index
+        .prepare(
+            "SELECT reminder_id, n || '|' || timing || '|' || fire_key || '|' || repeats
+               FROM alert ORDER BY reminder_id",
+        )
+        .expect("prepares");
+    s.query_map([], |r| {
+        Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?))
+    })
+    .expect("dump")
+    .map(|row| {
+        let (reminder, rest) = row.expect("a row");
+        let reminder = centraid_vault::id::format_id_bytes(&reminder).expect("an id");
+        format!("{reminder}|{rest}")
+    })
+    .collect()
 }
 
 fn is(key: Option<(String, String)>, timing: &str, fire: &str) {
@@ -400,8 +415,8 @@ fn a_cancelled_day_and_a_one_day_override_are_honoured() {
     let r = w.remind(&e, 10);
     // A day moved LATER: today's occurrence is no longer at 10:00, it is at 20:00.
     w.sql(&format!(
-        "INSERT INTO occurrence (series_id, series_timing, original_start, starts)
-           VALUES ('{e}', 'zoned', '2026-01-01T10:00:00.000Z', '2026-01-01T20:00:00.000Z')"
+        "INSERT INTO occurrence (series_id, timing, zone, original_start, starts)
+           VALUES ('{e}', 'zoned', 'UTC', '2026-01-01T10:00:00.000Z', '2026-01-01T20:00:00.000Z')"
     ));
     is(w.key(&r), "fixed", "2026-01-01T19:50:00.000Z");
     // Cancelled: the next is tomorrow's.
@@ -411,8 +426,8 @@ fn a_cancelled_day_and_a_one_day_override_are_honoured() {
     is(w.key(&r), "fixed", "2026-01-02T09:50:00.000Z");
     // Tomorrow moved EARLIER than today would be: the override wins over the rule.
     w.sql(&format!(
-        "INSERT INTO occurrence (series_id, series_timing, original_start, starts)
-           VALUES ('{e}', 'zoned', '2026-01-02T10:00:00.000Z', '2026-01-02T06:00:00.000Z')"
+        "INSERT INTO occurrence (series_id, timing, zone, original_start, starts)
+           VALUES ('{e}', 'zoned', 'UTC', '2026-01-02T10:00:00.000Z', '2026-01-02T06:00:00.000Z')"
     ));
     is(w.key(&r), "fixed", "2026-01-02T05:50:00.000Z");
     // The override removed: the rule again.
@@ -424,7 +439,7 @@ fn a_cancelled_day_and_a_one_day_override_are_honoured() {
     let rd = w.remind(&d, 0);
     is(w.key(&rd), "floating", "2026-01-01T09:00");
     w.sql(&format!(
-        "INSERT INTO occurrence (series_id, series_timing, original_start, cancelled)
+        "INSERT INTO occurrence (series_id, timing, original_start, cancelled)
            VALUES ('{d}', 'all-day', '2026-01-01', 1)"
     ));
     is(w.key(&rd), "floating", "2026-01-02T09:00");
@@ -455,7 +470,13 @@ fn a_repeating_task_holds_its_next_firing_and_a_snooze_is_its_one_alert() {
     let due: String = w
         .scratch
         .vault
-        .read(|c| Ok(c.query_row("SELECT due FROM task WHERE id = ?1", [&s], |r| r.get(0))?))
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT due FROM task WHERE id = ?1",
+                [common::bind_param(&s)],
+                |r| r.get(0),
+            )?)
+        })
         .expect("due");
     assert_eq!(due, "2026-03-01T09:00:00.000Z");
     // A second snooze replaces the first.
@@ -648,7 +669,7 @@ fn alerts_are_queued_in_the_commit_and_written_after_it() {
         .commit(|tx| {
             tx.connection().execute(
                 "INSERT INTO reminder (id, entity_id, entity_kind, offset_min) VALUES (?1, ?2, 'event', 5)",
-                [id(50), e.clone()],
+                [common::bind_param(&id(50)), common::bind_param(&e)],
             )?;
             let inside: i64 =
                 tx.connection()
@@ -705,14 +726,14 @@ fn child_commits_a_reminder_and_stops() {
     centraid_vault::stage::set_hook(Some(pause));
     vault
         .commit(|tx| {
-            tx.connection().execute_batch(&format!(
+            tx.connection().execute_batch(&common::blob_ids(&format!(
                 "INSERT INTO entity (id, kind, title, parent_id, parent_kind, created_at, updated_at)
                    VALUES ('{e}', 'event', 'Far', 'calendar:default', 'calendar', '{AT}', '{AT}');
                  INSERT INTO event (id, starts, timing) VALUES ('{e}', '2099-03-01T10:00', 'floating');
                  INSERT INTO reminder (id, entity_id, entity_kind, offset_min) VALUES ('{r}', '{e}', 'event', 5);",
                 e = id(1),
                 r = id(2)
-            ))?;
+            )))?;
             Ok(())
         })
         .expect("commits");
@@ -749,9 +770,15 @@ fn killed_at(stage: &str) -> std::path::PathBuf {
     dir
 }
 
+/// The alert index, the file beside the vault's own.
+fn alert_index(vault: &Vault) -> rusqlite::Connection {
+    rusqlite::Connection::open(centraid_vault::index::index_file_for(vault.path()))
+        .expect("the index opens")
+}
+
 fn alerts_of(vault: &Vault) -> i64 {
-    vault
-        .read(|c| Ok(c.query_row("SELECT count(*) FROM alert", [], |r| r.get(0))?))
+    alert_index(vault)
+        .query_row("SELECT count(*) FROM alert", [], |r| r.get(0))
         .expect("counts")
 }
 
@@ -778,13 +805,9 @@ fn a_kill_between_the_commit_and_the_index_loses_no_alert() {
     let vault = Vault::open(dir.join("vault.db")).expect("opens");
     assert_eq!(alerts_of(&vault), 1);
     assert!(vault.index_owed().expect("asks"));
-    let before = vault
-        .read(|c| Ok(c.query_row("SELECT fire_key FROM alert", [], |r| r.get::<_, String>(0))?))
-        .expect("key");
+    let before = after_key(&vault);
     while vault.reindex_owed().expect("a batch") > 0 {}
-    let after = vault
-        .read(|c| Ok(c.query_row("SELECT fire_key FROM alert", [], |r| r.get::<_, String>(0))?))
-        .expect("key");
+    let after = after_key(&vault);
     assert_eq!((alerts_of(&vault), before), (1, after));
     assert_eq!(after_key(&vault), "2099-03-01T09:55");
     vault.finish().expect("closes");
@@ -792,8 +815,8 @@ fn a_kill_between_the_commit_and_the_index_loses_no_alert() {
 }
 
 fn after_key(vault: &Vault) -> String {
-    vault
-        .read(|c| Ok(c.query_row("SELECT fire_key FROM alert", [], |r| r.get(0))?))
+    alert_index(vault)
+        .query_row("SELECT fire_key FROM alert", [], |r| r.get(0))
         .expect("key")
 }
 
@@ -809,8 +832,8 @@ fn the_alerts_equal_a_rebuild_from_the_rows() {
     );
     w.remind(&e, 10);
     w.sql(&format!(
-        "INSERT INTO occurrence (series_id, series_timing, original_start, cancelled)
-           VALUES ('{e}', 'zoned', '2026-01-01T10:00:00.000Z', 1)"
+        "INSERT INTO occurrence (series_id, timing, zone, original_start, cancelled)
+           VALUES ('{e}', 'zoned', 'UTC', '2026-01-01T10:00:00.000Z', 1)"
     ));
     let t = w.task(2, "2026-03-01T09:00", "floating", None, None);
     w.remind(&t, 5);
@@ -848,16 +871,7 @@ fn the_alerts_equal_a_rebuild_from_the_rows() {
     )
     .expect("opens");
     while reference.reindex_owed().expect("a batch") > 0 {}
-    let rows: Vec<String> = reference
-        .read(|c| {
-            let mut s = c.prepare(
-                "SELECT reminder_id || '|' || n || '|' || timing || '|' || fire_key || '|' || repeats
-                   FROM alert ORDER BY reminder_id",
-            )?;
-            Ok(s.query_map([], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?)
-        })
-        .expect("rows");
+    let rows: Vec<String> = reference.read(|c| Ok(alert_lines(c))).expect("rows");
     assert_eq!(
         incremental, rows,
         "incremental differs from a rebuild of the rows alone"
@@ -1014,7 +1028,8 @@ fn a_trashed_item_or_one_in_a_trashed_holder_has_no_alert_restore_brings_it_back
     // An event in a holder (a calendar) that is trashed.
     let cal = id(40);
     w.sql(&format!(
-        "INSERT INTO entity (id, kind, title, created_at, updated_at) VALUES ('{cal}', 'calendar', 'Work', '{AT}', '{AT}')"
+        "INSERT INTO entity (id, kind, title, created_at, updated_at) VALUES ('{cal}', 'calendar', 'Work', '{AT}', '{AT}');
+         INSERT INTO container (id, kind) VALUES ('{cal}', 'calendar')"
     ));
     let e = id(41);
     w.sql(&format!(

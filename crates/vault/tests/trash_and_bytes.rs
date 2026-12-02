@@ -61,7 +61,13 @@ impl World {
     fn one<T: rusqlite::types::FromSql>(&self, sql: &str, params: &[&str]) -> T {
         self.scratch
             .vault
-            .read(|c| Ok(c.query_row(sql, rusqlite::params_from_iter(params), |r| r.get(0))?))
+            .read(|c| {
+                Ok(c.query_row(
+                    sql,
+                    rusqlite::params_from_iter(params.iter().map(|p| common::bind_param(p))),
+                    common::first_column,
+                )?)
+            })
             .expect("a row")
     }
 
@@ -92,7 +98,7 @@ impl World {
                 tx.insert_entity(&id, Kind::Document, title, AT)?;
                 tx.connection().execute(
                     "INSERT INTO document (id, blob, media_type) VALUES (?1, ?2, 'application/pdf')",
-                    rusqlite::params![id, blob],
+                    rusqlite::params![common::bind_id(&id), common::bind_param(&blob)],
                 )?;
                 Ok(())
             })
@@ -262,8 +268,14 @@ fn purging_a_calendar_or_a_folder_an_origin_fills_clears_the_origin() {
             .commit(|tx| {
                 tx.connection().execute(
                     "INSERT INTO origin (id, system, ref, label, fills, fills_kind, created_at)
-                     VALUES (?1, ?2, ?1, 'Followed', ?3, ?4, '2026-03-01T09:00:00.000Z')",
-                    rusqlite::params![format!("origin-{system}"), system, holder, kind],
+                     VALUES (?1, ?2, ?5, 'Followed', ?3, ?4, 1772355600000)",
+                    rusqlite::params![
+                        common::bind_id(&format!("origin-{system}")),
+                        system,
+                        common::bind_id(holder),
+                        kind,
+                        format!("origin-{system}")
+                    ],
                 )?;
                 Ok(())
             })
@@ -318,7 +330,7 @@ fn a_clock_far_ahead_purges_nothing() {
 }
 
 #[test]
-fn a_trip_through_the_trash_keeps_the_items_own_dates() {
+fn a_trip_through_the_trash_keeps_created_at_and_stamps_updated_at_each_way() {
     let w = World::new();
     let (id, _) = w.document("Lease", "lease");
     let dates = |w: &World| {
@@ -330,12 +342,15 @@ fn a_trip_through_the_trash_keeps_the_items_own_dates() {
     let before = dates(&w);
     w.scratch.clock.advance_ms(3 * DAY_MS);
     w.ok("entity.trash", json!({ "id": id }));
-    assert_eq!(dates(&w), before, "moving to the trash is not an edit");
+    let trashed = dates(&w);
+    assert_eq!(trashed.0, before.0, "the trash never moves created_at");
+    assert_ne!(
+        trashed.1, before.1,
+        "a change of the trash stamps updated_at"
+    );
     w.scratch.clock.advance_ms(DAY_MS);
     w.ok("entity.restore", json!({ "id": id }));
-    assert_eq!(
-        dates(&w),
-        before,
-        "coming back from the trash is not an edit"
-    );
+    let restored = dates(&w);
+    assert_eq!(restored.0, before.0, "nor does a restore");
+    assert!(restored.1 > trashed.1, "a restore stamps it again, later");
 }

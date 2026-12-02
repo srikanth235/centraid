@@ -81,7 +81,7 @@ catalog! {
     plain connect_resting_hr = ("One reading a day", "One reading a day");
     plain connect_weight = ("Your latest each day", "Your latest each day");
     plain connect_workouts = ("Each one: kind, time, distance", "Each one: kind, time, distance");
-    plain connect_note = ("{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.", "{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.");
+    plain connect_note = ("{store} asks about each one next. Change this any time in More.", "{store} asks about each one next. Change this any time in More.");
     plain connect_action = ("Connect to {store}", "Connect to {store}");
     plain follow_health_note = ("Follow your phone's health store from this phone.", "Follow your phone's health store from this phone.");
     plain export_title = ("Export health data", "Export health data");

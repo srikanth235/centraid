@@ -149,8 +149,8 @@ fn a_turn_is_one_commit_with_its_cards_and_attachments() {
     );
     assert_eq!(
         w.strings(
-            "SELECT ordinal || ':' || CAST(position AS INTEGER) || ':' || entity_id || ':' || qualifier
-               FROM message_card WHERE thread_id = ?1",
+            &format!("SELECT ordinal || ':' || CAST(position AS INTEGER) || ':' || {} || ':' || qualifier
+               FROM message_card WHERE thread_id = ?1", common::uuid_sql("entity_id")),
             &[thread]
         ),
         [format!("1:0:{task}:due")]
@@ -366,7 +366,7 @@ fn a_chat_is_no_link_end_no_title_target_and_takes_no_tag() {
             "expected the linkable-kind guard to refuse a thread, got: {sentence}"
         );
     }
-    assert_eq!(count(&w, "SELECT count(*) FROM link", &[]), 0);
+    assert_eq!(count(&w, "SELECT count(*) FROM edge", &[]), 0);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -401,7 +401,7 @@ fn messages_are_appended_in_order_and_each_outcome_is_kept() {
                 Ok(c.prepare(
                 "SELECT ordinal, role, outcome FROM message WHERE thread_id = ?1 ORDER BY ordinal",
             )?
-            .query_map([&thread], |row| {
+            .query_map([common::bind_param(&thread)], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?)
@@ -616,7 +616,15 @@ fn the_ddl_holds_no_app_word_and_a_threads_scope_is_a_bare_column() {
         .nth(1)
         .and_then(|rest| rest.split(") STRICT;").next())
         .expect("the thread table");
-    assert!(thread.contains("scope TEXT,") && !thread.contains("CHECK"));
+    let scope = thread
+        .lines()
+        .find(|line| line.trim_start().starts_with("scope "))
+        .expect("the scope column");
+    let scope = scope.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        scope.contains("scope TEXT,") && !scope.contains("CHECK"),
+        "{scope}"
+    );
     // `health` is also the word of a phone store a followed origin names; `calendar` of a
     // container kind and of a phone store. Neither is the app there.
     let outside_stores: String = ddl
@@ -724,7 +732,7 @@ fn a_new_turn_dismisses_the_proposal_waiting_and_only_the_last_can_wait() {
     let bypass = w.vault().commit(|tx| {
         tx.connection().execute(
             "UPDATE message SET outcome = 'proposed' WHERE thread_id = ?1 AND outcome = 'dismissed'",
-            [&thread],
+            [common::bind_param(&thread)],
         )?;
         Ok(())
     });
@@ -963,14 +971,14 @@ fn document(w: &World, title: &str, media_type: &str, text: &str) -> String {
     );
     w.commit(|tx| {
         let c = tx.connection();
-        c.execute("INSERT OR IGNORE INTO blob (hash, size) VALUES (?1, 10)", [&hash])?;
+        c.execute("INSERT OR IGNORE INTO blob (hash, size) VALUES (?1, 10)", [common::bind_param(&hash)])?;
         c.execute(
-            "INSERT INTO document (id, blob, media_type) VALUES (?1, ?2, ?3)",
-            [&id, &hash, media_type],
+            "UPDATE document SET blob = ?2, media_type = ?3 WHERE id = ?1",
+            [common::bind_param(&id), common::bind_param(&hash), common::bind_param(&media_type)],
         )?;
         c.execute(
             "INSERT OR IGNORE INTO derivative (blob, variant, text, created_at) VALUES (?1, 'text', ?2, ?3)",
-            [&hash, text, AT],
+            [common::bind_param(&hash), common::bind_param(&text), rusqlite::types::Value::Integer(centraid_vault::time::recurrence::parse_instant_ms(AT).expect("an instant"))],
         )?;
         Ok(())
     });

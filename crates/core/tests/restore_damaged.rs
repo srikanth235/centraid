@@ -131,12 +131,14 @@ fn a_restore_that_dies_before_its_claim_leaves_the_damaged_file_as_it_was() {
     let epoch = gateway.writer(&vault_id()).0;
     let runtime = runtime();
     let killed = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        centraid_core::phone::restore::run_over_damaged_observed(
-            &path,
-            &restore_request(gateway.payload()),
-            runtime.handle(),
-            &mut |_| panic!("the phone dies between the check and the claim"),
-        )
+        common::writer::restore_with_credentials(restore_request(gateway.payload()), |request| {
+            centraid_core::phone::restore::run_over_damaged_observed(
+                &path,
+                request,
+                runtime.handle(),
+                &mut |_| panic!("the phone dies between the check and the claim"),
+            )
+        })
     }));
     assert!(killed.is_err(), "the restore died");
     assert_eq!(hash_of(&path), damaged_bytes, "byte for byte as it was");
