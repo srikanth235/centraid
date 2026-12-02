@@ -184,7 +184,7 @@ class RustRoomReviewCaptureTest {
         assertEquals("calendar", room.key)
         val grid = room.ready?.blocks.orEmpty().mapNotNull(RoomBlock::calendar_grid).firstOrNull()
         assertTrue("Fixture uses real complete-year date rows", grid != null && grid.days.size == 365)
-        assertEquals("Rust owns the month heading", "November 2026", grid!!.days.first { it.day == "2026-11-01" }.month_label)
+        assertEquals("Rust owns the month heading", "November", grid!!.days.first { it.day == "2026-11-01" }.month_label)
 
         val stage = A11yStage()
         rule.setContent { stage.Host() }
