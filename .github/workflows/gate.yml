@@ -159,6 +159,17 @@ jobs:
             mobile/gradle/libs.versions.toml
             mobile/**/*.gradle.kts
             mobile/gradle/wrapper/gradle-wrapper.properties
+      # ROBOLECTRIC'S ANDROID-ALL JARS (and its native runtime) are fetched from Maven Central by the first
+      # Robolectric test of a run, into ~/.m2/repository/org/robolectric. Four runs in an hour failed on that
+      # download, not on code. Cached on the version pin, so a run after the first reads them locally; a miss
+      # still downloads, under `gradle-retry.sh`. The Gradle caches and wrapper are `setup-java`'s `cache: gradle`
+      # above, saved under the same dependency files.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('mobile/gradle/libs.versions.toml', 'mobile/androidApp/build.gradle.kts') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-
       # THE RUNNER'S OWN SDK (ANDROID_HOME, /usr/local/lib/android/sdk): `android-actions/setup-android`
       # failed in sdkmanager ("Failed to find package 'tools'") on top of it. Licences are accepted here
       # so AGP can fetch the platform and build-tools it names.
@@ -166,14 +177,14 @@ jobs:
         run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Compile the Android shell's Kotlin
         working-directory: mobile
-        run: ./gradlew -Pcentraid.android=true :androidApp:compileDebugKotlin --no-daemon --stacktrace
+        run: bash ../.github/scripts/gradle-retry.sh -Pcentraid.android=true :androidApp:compileDebugKotlin --no-daemon --stacktrace
       # The shared fixtures both shells read, run where the Kotlin compiles: no emulator and no Android JNI library.
       - name: Run the shared-fixture tests
         working-directory: mobile
-        run: ./gradlew -Pcentraid.android=true :androidApp:testDebugUnitTest --tests 'dev.centraid.android.kit.BackupCheckControlsTest' --no-daemon --stacktrace
+        run: bash ../.github/scripts/gradle-retry.sh -Pcentraid.android=true :androidApp:testDebugUnitTest --tests 'dev.centraid.android.kit.BackupCheckControlsTest' --no-daemon --stacktrace
       - name: Run the Android unit tests
         working-directory: mobile
-        run: ./gradlew -Pcentraid.android=true :androidApp:testDebugUnitTest --no-daemon --stacktrace
+        run: bash ../.github/scripts/gradle-retry.sh -Pcentraid.android=true :androidApp:testDebugUnitTest --no-daemon --stacktrace
       # Save the full unit-test reports before the filtered review-capture run replaces this task's test-results directory.
       - name: Preserve unit-test results
         if: always()
@@ -198,7 +209,7 @@ jobs:
         working-directory: mobile
         env:
           CENTRAID_REVIEW_CAPTURE: "1"
-        run: ./gradlew -Pcentraid.android=true :androidApp:testDebugUnitTest --tests 'dev.centraid.android.room.RustRoomReviewCaptureTest' -Droborazzi.test.record=true --no-daemon --stacktrace
+        run: bash ../.github/scripts/gradle-retry.sh -Pcentraid.android=true :androidApp:testDebugUnitTest --tests 'dev.centraid.android.room.RustRoomReviewCaptureTest' -Droborazzi.test.record=true --no-daemon --stacktrace
       - name: Write review capture provenance
         if: always()
         env:
