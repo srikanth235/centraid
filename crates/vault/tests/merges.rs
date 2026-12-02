@@ -88,7 +88,7 @@ fn a_kind_of_workout_and_a_kind_of_touch_merged_move_what_was_of_their_kind() {
     w.commit(|tx| {
         tx.connection().execute(
             "INSERT INTO workout (id, type_id, starts) VALUES (?1, ?2, '2026-03-01T09:00:00.000Z')",
-            [&workout, &jog],
+            [common::bind_param(&workout), common::bind_param(&jog)],
         )?;
         Ok(())
     });

@@ -588,13 +588,13 @@ fn an_invitation_names_the_survivor_and_an_event_with_both_keeps_the_survivors_r
             tx.insert_entity_in(&event, Kind::Event, title, Some("calendar:default"), AT)?;
             tx.connection().execute(
                 "INSERT INTO event (id, starts, timing) VALUES (?1, '2030-03-02T19:00', 'floating')",
-                [&event],
+                [common::bind_param(&event)],
             )?;
             for (id, address, person, status) in guests {
                 tx.connection().execute(
                     "INSERT INTO event_guest (id, event_id, address, person_id, status)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
-                    rusqlite::params![id, event, address, person, status],
+                    rusqlite::params![common::bind_id(id), common::bind_param(&event), address, common::bind_param(person), status],
                 )?;
             }
             Ok(())
@@ -698,12 +698,12 @@ fn readings_and_daily_figures_are_the_survivors_and_a_day_both_have_is_the_survi
         tx.insert_entity_in(&reading, Kind::Reading, "", None, AT)?;
         tx.connection().execute(
             "INSERT INTO reading (id, person_id, metric, at, value) VALUES (?1, ?2, 'weight_kg', ?3, 61.5)",
-            [reading.as_str(), bea.as_str(), "2027-01-01T08:00:00.000Z"],
+            [common::bind_param(&reading), common::bind_param(&bea), rusqlite::types::Value::Integer(centraid_vault::time::recurrence::parse_instant_ms("2027-01-01T08:00:00.000Z").unwrap())],
         )?;
         for (person, day, value) in [(&ada, "2027-01-01", 1000), (&bea, "2027-01-01", 2000), (&bea, "2027-01-02", 3000)] {
             tx.connection().execute(
                 "INSERT INTO measurement (person_id, day, metric, value) VALUES (?1, ?2, 'steps', ?3)",
-                rusqlite::params![person, day, value],
+                rusqlite::params![common::bind_param(person), day, value],
             )?;
         }
         Ok(())
