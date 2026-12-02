@@ -304,21 +304,6 @@ fn a_chat_is_renamed_trashed_restored_and_deleted_forever_like_every_kind() {
 }
 
 #[test]
-fn clear_deletes_every_chat_live_or_trashed() {
-    let w = world("chat_clear");
-    let trashed = chat(&w, "one");
-    chat(&w, "two");
-    w.ok("entity.trash", json!({ "id": trashed }));
-    assert_eq!(w.ok("thread.clear", json!({}))["deleted"], 2);
-    assert_eq!(count(&w, "SELECT count(*) FROM thread", &[]), 0);
-    assert_eq!(count(&w, "SELECT count(*) FROM message", &[]), 0);
-    assert_eq!(
-        count(&w, "SELECT count(*) FROM entity WHERE kind = 'thread'", &[]),
-        0
-    );
-}
-
-#[test]
 fn a_chat_is_titled_by_words_and_the_kind_says_it_needs_one() {
     let w = world("chat_title");
     assert_eq!(
@@ -1184,21 +1169,6 @@ fn a_regenerated_turn_releases_the_thumbnail_it_replaced_as_hashes() {
     );
     let kept: String = w.one("SELECT thumb FROM message_attachment", &[]);
     assert!(on_disk(&w, &kept), "the new one is kept");
-}
-
-#[test]
-fn thread_clear_releases_every_thumbnail_it_drops() {
-    let w = world("chat_clear_thumbs");
-    w.ok(
-        "thread.save_turn",
-        json!({ "turn": { "question": { "text": "q", "attachments": [
-            { "form": "image", "label": "pic", "thumbnail_data_uri": PIXEL_A }] },
-            "answer": answered("a") } }),
-    );
-    let thumb: String = w.one("SELECT thumb FROM message_attachment", &[]);
-    let cleared = w.ok("thread.clear", json!({}));
-    assert_eq!(hashes(&cleared["released"]), vec![thumb.clone()]);
-    assert!(!on_disk(&w, &thumb));
 }
 
 // ---------------------------------------------------------------------------------------------

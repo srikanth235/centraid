@@ -1,6 +1,7 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{chat as reads, entity as entity_reads, locker as locker_reads};
-use centraid_domain::read::Args;
+use centraid_domain::action::MAX_TARGETS;
+use centraid_domain::read::{Answer, Args};
 use serde_json::json;
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
@@ -16,7 +17,6 @@ use crate::strings::{Locale, chat as words, fill, home as home_words, shared};
 
 pub const CHAT: &str = "chat";
 pub const THREADS: &str = "chat/threads";
-pub const CLEAR: &str = "chat/clear";
 pub const CONCEPTS: &str = "chat/concepts";
 
 const EN: Locale = Locale::En;
@@ -27,7 +27,6 @@ pub fn registry() -> Registry {
     Registry::new()
         .exact(CHAT, || Box::new(ChatRootRoom::default()))
         .exact(THREADS, || Box::new(ThreadsListRoom::default()))
-        .exact(CLEAR, || Box::new(ClearChatsConfirm))
         .exact(CONCEPTS, || Box::new(ConceptsRoom))
         .with(Box::new(|key| {
             if let Some(rest) = key.strip_prefix("chat/concept/") {
@@ -400,23 +399,26 @@ impl RoomScreen for ThreadsListRoom {
             vec![section.into_block()]
         };
 
-        let mut clear_item = blocks::menu_item(
-            &mut b.sel,
-            "menu/clear",
-            &words::clear_action(EN),
-            Handler::Open(CLEAR.to_owned()),
-        );
-        clear_item.destructive = true;
-        let menu = blocks::menu(
-            "threads/menu",
-            vec![blocks::menu_section("", vec![clear_item])],
-            &mut b.sel,
-        );
-
-        room(wire::RoomKind::PushedPage, THREADS)
+        let all_ids = all_thread_ids(b, &page);
+        let mut frame = room(wire::RoomKind::PushedPage, THREADS)
             .title(&words::threads_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .menu_key(&mut b.sel, "key/menu", &words::threads_title(EN), menu)
+            .back(&mut b.sel, &words::title(EN));
+        if !all_ids.is_empty() {
+            let mut clear_item = blocks::menu_item(
+                &mut b.sel,
+                "menu/clear",
+                &words::clear_action(EN),
+                Handler::Act(Act::new("entity.trash", json!({ "ids": all_ids }))),
+            );
+            clear_item.destructive = true;
+            let menu = blocks::menu(
+                "threads/menu",
+                vec![blocks::menu_section("", vec![clear_item])],
+                &mut b.sel,
+            );
+            frame = frame.menu_key(&mut b.sel, "key/menu", &words::threads_title(EN), menu);
+        }
+        frame
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .ready(blocks_out)
             .build()
@@ -957,42 +959,21 @@ impl RoomScreen for ThreadRenameForm {
     }
 }
 
-struct ClearChatsConfirm;
-
-impl RoomScreen for ClearChatsConfirm {
-    fn key(&self) -> String {
-        CLEAR.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::clear_title(EN),
-                body: &words::clear_body(EN),
-                warning: "",
-                confirm_label: &words::clear_confirm(EN),
-                confirm: Handler::Tag("chat:clear_all".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, CLEAR)
-            .title(&words::clear_title(EN))
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "chat:clear_all" {
-            return Outcome::default();
+fn all_thread_ids(b: &mut Build<'_>, first: &Answer<reads::ThreadSummary>) -> Vec<String> {
+    let mut ids: Vec<String> = first.rows.iter().map(|t| t.id.clone()).collect();
+    let mut cursor = first.next.clone();
+    while let Some(after) = cursor.take() {
+        if ids.len() >= MAX_TARGETS {
+            break;
         }
-        match e.door.act(&Act::new("thread.clear", json!({}))) {
-            Ok(_) => Outcome::pop(),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
+        let Ok(more) = b.run(&reads::THREADS, &Args::new().after(after)) else {
+            break;
+        };
+        ids.extend(more.rows.into_iter().map(|t| t.id));
+        cursor = more.next;
     }
+    ids.truncate(MAX_TARGETS);
+    ids
 }
 
 struct ConceptsRoom;

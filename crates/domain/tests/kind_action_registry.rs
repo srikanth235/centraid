@@ -816,7 +816,6 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
             "person.merge",
             "place.merge",
             "account.edit/currency",
-            "thread.clear",
         ])
     );
     // Every export asks the OS owner check, and every purge, merge and currency change asks first.

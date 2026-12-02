@@ -62,24 +62,6 @@ pub mod act {
                 value.request()
             }
         }
-
-        /// Delete every stored chat in this vault for good through thread.clear.
-        #[derive(Clone, Debug, Default)]
-        pub struct ClearChats {
-        }
-        impl ClearChats {
-            pub const NAME: &str = "clear-chats";
-            pub fn request(self) -> wire::ActRequest {
-                #[allow(unused_mut)]
-                let mut map = std::collections::HashMap::<String, wire::Value>::new();
-                wire::ActRequest { app: APP.to_owned(), action: Self::NAME.to_owned(), input: map, invoke_key: String::new(), autosave: false }
-            }
-        }
-        impl From<ClearChats> for wire::ActRequest {
-            fn from(value: ClearChats) -> Self {
-                value.request()
-            }
-        }
     }
 }
 

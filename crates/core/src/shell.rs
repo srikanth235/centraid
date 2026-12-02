@@ -32,10 +32,9 @@ pub fn manifest() -> &'static Manifest {
 }
 
 /// Which vault command each shell action runs.
-pub const ACTIONS: [ActionRow; 3] = [
+pub const ACTIONS: [ActionRow; 2] = [
     act("rename-chat", "entity.retitle"),
     confirmed("delete-chat", "entity.purge"),
-    confirmed("clear-chats", "thread.clear"),
 ];
 
 #[cfg(test)]

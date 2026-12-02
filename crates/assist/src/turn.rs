@@ -14,6 +14,8 @@ use crate::model::{
 use crate::result::{CARD_CAP, Card, Chip, ChipKind, Guide};
 use crate::state::{EntityHandle, PendingProposal, SessionState, WorkingSet, static_system_prefix};
 
+/// What a read that matches nothing says, in the live chat and in the saved one.
+pub const NOTHING_FOUND: &str = "Nothing in your vault answers that.";
 const BEAM_PROB_THRESHOLD: f32 = 0.85;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -674,9 +676,11 @@ impl TurnEngine {
                         payload: set_handle,
                     });
                 }
-                let text = result
-                    .summary
-                    .unwrap_or_else(|| format!("Found {total} {}.", kind_label(&kind, total)));
+                let text = match result.summary {
+                    Some(summary) => summary,
+                    None if total == 0 => NOTHING_FOUND.to_owned(),
+                    None => format!("Found {total} {}.", kind_label(&kind, total)),
+                };
                 TurnOutcome::Answered {
                     text,
                     cards: result.cards,
