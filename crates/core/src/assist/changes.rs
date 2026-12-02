@@ -36,15 +36,13 @@ pub(super) fn snapshot(conn: &Connection, id: &str) -> centraid_vault::Result<Va
     if centraid_domain::chat::KINDS
         .iter()
         .any(|k| k.entity == kind && k.app == "health")
+        && kind == "workout"
+        && let Some(store) = centraid_vault::commands::workout::followed_by(conn, id)?
     {
-        if kind == "workout"
-            && let Some(store) = centraid_vault::commands::workout::followed_by(conn, id)?
-        {
-            return Err(VaultError::InvalidInput {
-                name: "assist.preview".into(),
-                detail: format!("This workout comes from {store}. Change it in {store}."),
-            });
-        }
+        return Err(VaultError::InvalidInput {
+            name: "assist.preview".into(),
+            detail: format!("This workout comes from {store}. Change it in {store}."),
+        });
     }
     let mut state = centraid_vault::history::current_state(conn, id)?.unwrap_or_else(|| json!({}));
     state["kind"] = kind.into();
