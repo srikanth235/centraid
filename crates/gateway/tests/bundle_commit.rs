@@ -122,8 +122,9 @@ async fn child_stages_a_bundle_and_stalls() {
 }
 
 /// A PROCESS KILLED WITH `SIGKILL` BETWEEN PACK RENAME AND SQLITE COMMIT leaves
-/// zero rows in `object` and one orphan `.pack` file on disk; `orphans_once`
-/// leaves it alone while young and removes it once `ORPHAN_MIN_AGE_MS` passes.
+/// zero rows in `object` and one orphan `.pack` file on disk. The reopened gateway finds an
+/// unindexed pack, so it starts in read-only recovery mode: `orphans_once` removes nothing, young
+/// or old, and the pack stays until `rebuild-catalog` (never delete an unindexed pack by itself).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_process_killed_between_a_rename_and_its_row_leaves_only_a_file() {
     let dir = tempfile::tempdir().expect("a temp dir");
@@ -185,17 +186,21 @@ async fn a_process_killed_between_a_rename_and_its_row_leaves_only_a_file() {
         1,
         "the vault and its state survived the kill"
     );
+    assert!(
+        gateway.shared().is_recovery_mode(),
+        "an unindexed pack puts the reopened gateway in recovery mode"
+    );
+    assert_eq!(orphans_once(gateway.shared()).expect("sweeps"), 0);
+    gateway.advance_clock(TWO_HOURS_MS);
     assert_eq!(
         orphans_once(gateway.shared()).expect("sweeps"),
         0,
-        "the packfile is younger than ORPHAN_MIN_AGE_MS"
+        "recovery mode never sweeps, however old the pack"
     );
-    gateway.advance_clock(TWO_HOURS_MS);
-    assert_eq!(orphans_once(gateway.shared()).expect("sweeps"), 1);
     assert_eq!(
         gateway.shared().store().pack_files().expect("lists").len(),
-        0,
-        "the orphan .pack file was cleaned up"
+        1,
+        "the unindexed .pack file stays until rebuild-catalog"
     );
     gateway.shutdown().await;
 }
