@@ -75,7 +75,6 @@ pub(crate) struct Slot {
     pub(crate) last_tz: Mutex<String>,
     pub(crate) cancel: Mutex<CancelFlag>,
     pub(crate) running: AtomicBool,
-    pub(crate) allow_health: Arc<AtomicBool>,
     pub(crate) thread: Mutex<Option<String>>,
     pub(crate) last_attachments: Mutex<Vec<store::AttachmentRef>>,
     pub(crate) last_saved: AtomicBool,
@@ -177,7 +176,6 @@ impl Hub {
                 last_tz: Mutex::new("UTC".to_owned()),
                 cancel: Mutex::new(CancelFlag::new()),
                 running: AtomicBool::new(false),
-                allow_health: Arc::new(AtomicBool::new(false)),
                 last_saved: AtomicBool::new(thread.is_some()),
                 last_ordinal: AtomicI64::new(-1),
                 thread: Mutex::new(thread),
@@ -566,28 +564,6 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 wire::AssistAck {},
             )))
         }
-        K::HealthAccess(asked) => {
-            let slot = hub
-                .slot(asked.session_id)
-                .ok_or_else(|| invalid("no such chat"))?;
-            let previous = slot.allow_health.swap(asked.allow, Ordering::SeqCst);
-            if previous && !asked.allow {
-                locked(&slot.cancel).cancel();
-                let mut state = locked(&slot.state);
-                *state = SessionState {
-                    scope_app: state.scope_app.clone(),
-                    ..Default::default()
-                };
-                locked(&slot.last_chips).clear();
-                *locked(&slot.last_pending_wire) = None;
-                locked(&slot.last_attachments).clear();
-            } else if asked.allow {
-                locked(&slot.state).health_context = true;
-            }
-            Ok(response(wire::assist_response::Kind::Ack(
-                wire::AssistAck {},
-            )))
-        }
         K::Clear(asked) => {
             let slot = hub
                 .slot(asked.session_id)
@@ -604,7 +580,6 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
             *locked(&slot.thread) = None;
             slot.last_saved.store(false, Ordering::SeqCst);
             locked(&slot.last_attachments).clear();
-            slot.allow_health.store(false, Ordering::SeqCst);
             *locked(&slot.cancel) = CancelFlag::new();
             Ok(response(wire::assist_response::Kind::Ack(
                 wire::AssistAck {},
@@ -790,7 +765,6 @@ fn send(
 
     let door = handle
         .assist_door()
-        .for_session(&slot)
         .with_focus(&asked.focused_entity_id, &asked.visible_entity_ids);
     let engine = TurnEngine::compiled();
     let vision = resolved_attachments.vision_input();
@@ -1012,7 +986,7 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         asked.tz.clone()
     };
 
-    let door = handle.assist_door().for_session(&slot);
+    let door = handle.assist_door();
     let mut state = locked(&slot.state);
 
     let outcome =
@@ -1154,7 +1128,7 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
         ));
     };
     let tz = locked(&slot.last_tz).clone();
-    let door = handle.assist_door().for_session(&slot);
+    let door = handle.assist_door();
     let committed = door
         .commit_pending_detailed(&proposal, &tz)
         .map_err(invalid)?;

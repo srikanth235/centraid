@@ -204,5 +204,5 @@ message SettingsRoute {}
 // screen that takes it.
 message ShellAskRoute {
   string question = 1;
-  string scope = 2;
+  reserved 2;
 }

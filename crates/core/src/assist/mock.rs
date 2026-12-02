@@ -85,10 +85,7 @@ fn question(prompt: &str) -> &str {
 /// prompt's `VALUES:` line, so a number the member typed reaches the title as typed.
 fn resolved(prompt: &str) -> String {
     let mut asked = question(prompt).to_owned();
-    let Some(values) = prompt
-        .lines()
-        .find_map(|line| line.strip_prefix("VALUES:"))
-    else {
+    let Some(values) = prompt.lines().find_map(|line| line.strip_prefix("VALUES:")) else {
         return asked;
     };
     for pair in values.split(" @").map(|p| p.trim_start_matches('@')) {

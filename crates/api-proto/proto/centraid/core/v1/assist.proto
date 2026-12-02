@@ -131,9 +131,8 @@ message AssistRequest {
     AssistOpenedRequest opened = 14;
     // 0-ms chip execution: resolve a PendingDraft slot, advance a [Show more] cursor, or open a route.
     AssistChipTapRequest chip_tap = 15;
-    // Explicit per-chat permission for manually entered Health records. Answers with ack.
-    AssistHealthAccessRequest health_access = 16;
   }
+  reserved 16;
 }
 
 message AssistResponse {
@@ -248,11 +247,6 @@ enum AssistVisionState {
 message AssistStartRequest {
   string app = 1;
   string thread_id = 2;
-}
-
-message AssistHealthAccessRequest {
-  uint64 session_id = 1;
-  bool allow = 2;
 }
 
 message AssistStarted {

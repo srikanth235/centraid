@@ -4,7 +4,7 @@
 //! Locker zero-secret enforcement.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
@@ -142,7 +142,6 @@ pub struct CoreDoor {
     focused: String,
     visible: Vec<String>,
     pub(super) pending: Mutex<Option<wire::AssistPending>>,
-    allow_health: Arc<AtomicBool>,
 }
 
 impl CoreDoor {
@@ -165,7 +164,6 @@ impl CoreDoor {
             focused: String::new(),
             visible: Vec::new(),
             pending: Mutex::default(),
-            allow_health: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -173,15 +171,6 @@ impl CoreDoor {
         self.focused = focused.to_owned();
         self.visible = visible.iter().take(CARD_CAP).cloned().collect();
         self
-    }
-
-    pub(super) fn for_session(mut self, slot: &super::Slot) -> Self {
-        self.allow_health = Arc::clone(&slot.allow_health);
-        self
-    }
-
-    fn health(&self) -> bool {
-        self.allow_health.load(Ordering::SeqCst)
     }
 
     fn with<T>(&self, body: impl FnOnce(&Vault) -> Result<T, String>) -> Result<T, String> {
@@ -256,11 +245,6 @@ impl CoreDoor {
                         break;
                     }
                     let (app, action_name, command) = resolve_op(&call.op);
-                    if app == "health" && !self.health() {
-                        dry_run_error =
-                            Some("Open Health to change a private health record.".into());
-                        break;
-                    }
                     if needs_owner_confirmation(&command, &action_name) {
                         dry_run_error =
                             Some("This action requires owner confirmation in its app.".to_owned());
@@ -280,12 +264,7 @@ impl CoreDoor {
                         }
                     };
 
-                    super::changes::protect_measurement(
-                        outer.connection(),
-                        &command,
-                        &input_map,
-                        self.health(),
-                    )?;
+                    super::changes::protect_measurement(outer.connection(), &command, &input_map)?;
                     if let Some(target_id) = input_map.get("id").and_then(Value::as_str)
                         && !target_id.is_empty()
                         && !created_in_chain.contains(target_id)
@@ -294,7 +273,6 @@ impl CoreDoor {
                         let digest = super::changes::digest(&super::changes::snapshot(
                             outer.connection(),
                             target_id,
-                            self.health(),
                         )?);
                         pre_images.insert(target_id.to_owned(), digest);
                     }
@@ -369,8 +347,8 @@ impl CoreDoor {
                     let mut row_changes =
                         super::changes::auxiliary_changes(&out_json, &mut pre_images);
                     outer.observe_changes(vault, &mut cursor, |id, committed, writer| {
-                        let before = super::changes::snapshot(committed, id, self.health())?;
-                        let after = super::changes::snapshot(writer, id, self.health())?;
+                        let before = super::changes::snapshot(committed, id)?;
+                        let after = super::changes::snapshot(writer, id)?;
                         pre_images
                             .entry(id.to_owned())
                             .or_insert_with(|| super::changes::digest(&before));
@@ -496,11 +474,8 @@ impl CoreDoor {
             let changes = ChangeFeed::new(Arc::clone(&self.events));
             let res = vault.commit(|outer| {
                 for (id, expected) in &proposal.pre_images {
-                    let current = super::changes::digest(&super::changes::snapshot(
-                        outer.connection(),
-                        id,
-                        self.health(),
-                    )?);
+                    let current =
+                        super::changes::digest(&super::changes::snapshot(outer.connection(), id)?);
                     if &current != expected {
                         stale = true;
                         return Err(atomic_abort());
@@ -518,11 +493,6 @@ impl CoreDoor {
                         return Err(atomic_abort());
                     }
                     let (app, action_name, command) = resolve_op(&call.op);
-                    if app == "health" && !self.health() {
-                        refused_reason =
-                            Some("Open Health to change a private health record.".into());
-                        return Err(atomic_abort());
-                    }
                     if needs_owner_confirmation(&command, &action_name) {
                         refused_reason =
                             Some("This action requires owner confirmation in its app.".to_owned());
@@ -540,12 +510,7 @@ impl CoreDoor {
                             return Err(atomic_abort());
                         }
                     };
-                    super::changes::protect_measurement(
-                        outer.connection(),
-                        &command,
-                        &input_map,
-                        self.health(),
-                    )?;
+                    super::changes::protect_measurement(outer.connection(), &command, &input_map)?;
                     let is_create = mints_id(&command);
                     if is_create && !input_map.contains_key("id") {
                         input_map.insert("id".to_owned(), Value::String(vault.ids().next()));
@@ -721,7 +686,7 @@ impl VaultDoor for CoreDoor {
         tz: &str,
     ) -> Result<QueryResult, String> {
         self.with(|v| {
-            v.read(|conn| Ok(super::query::run(conn, query, state, tz, self.health())))
+            v.read(|conn| Ok(super::query::run(conn, query, state, tz)))
                 .map_err(|e| e.to_string())?
         })
     }
@@ -740,7 +705,6 @@ impl VaultDoor for CoreDoor {
                     state,
                     &self.focused,
                     &self.visible,
-                    self.health(),
                 ))
             })
             .map_err(|e| e.to_string())?
@@ -754,16 +718,8 @@ impl VaultDoor for CoreDoor {
         tz: &str,
     ) -> Result<Vec<Card>, String> {
         self.with(|v| {
-            v.read(|conn| {
-                Ok(super::query::grounded_cards(
-                    conn,
-                    context,
-                    state,
-                    tz,
-                    self.health(),
-                ))
-            })
-            .map_err(|e| e.to_string())?
+            v.read(|conn| Ok(super::query::grounded_cards(conn, context, state, tz)))
+                .map_err(|e| e.to_string())?
         })
     }
 
@@ -779,12 +735,7 @@ impl VaultDoor for CoreDoor {
                             entity.deleted = true;
                             continue;
                         }
-                        match super::query::trusted_card(
-                            conn,
-                            &entity.kind,
-                            &entity.entity_id,
-                            self.health(),
-                        ) {
+                        match super::query::trusted_card(conn, &entity.kind, &entity.entity_id) {
                             Ok(Some(live)) => {
                                 entity.kind = live.entity;
                                 entity.title = live.title;

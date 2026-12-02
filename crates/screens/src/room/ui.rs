@@ -69,7 +69,6 @@ pub struct Ui {
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct ChatOrigin {
-    pub app: Option<String>,
     pub focused: String,
     pub visible: Vec<String>,
 }
@@ -150,16 +149,7 @@ impl Ui {
                 .cloned()
                 .collect()
         };
-        let app = match app {
-            "home" => None,
-            "person" => Some("people".to_owned()),
-            app => Some(app.to_owned()),
-        };
-        ChatOrigin {
-            app,
-            focused,
-            visible,
-        }
+        ChatOrigin { focused, visible }
     }
     #[must_use]
     pub fn search_open(&self) -> bool {

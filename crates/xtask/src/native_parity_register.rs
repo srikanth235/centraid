@@ -138,13 +138,6 @@ pub const REGISTER: &[Entry] = &[
         ),
     ),
     (
-        "AssistHealthAccessRequest.allow",
-        rust_only_named(
-            "Rust screens/core handle AssistHealthAccessRequest.allow; a shell's `allow` is another symbol",
-            Missing::Both,
-        ),
-    ),
-    (
         "AssistSendRequest.focused_entity_id",
         rust_only_named(
             "Rust screens/core handle AssistSendRequest.focused_entity_id; a shell's spelling of the name is another symbol",

@@ -566,7 +566,7 @@ fn everything() -> (wire::Room, Sel) {
         ],
         composer: Some(wire::RoomChatComposer {
             placeholder: "Ask your vault".into(),
-            scope_label: "All apps".into(),
+
             note: "Not yet.".into(),
             ..wire::RoomChatComposer::default()
         }),

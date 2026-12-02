@@ -1,12 +1,11 @@
 import SwiftUI
 
 /// The chat composer (`Chat`, `ChatStreaming`, `ChatDictation` boards): attach, a field that grows
-/// with what is typed, dictation, the scope pill, and a send key that is Stop while a reply streams.
+/// with what is typed, dictation, and a send key that is Stop while a reply streams.
 /// Every word is Rust's; the shell owns only the draft and the keys.
 struct ChatComposerView: View {
     struct Words: Equatable {
         var placeholder = ""
-        var scope = ""
         var attach = ""
         var send = ""
         var stop = ""
@@ -21,7 +20,6 @@ struct ChatComposerView: View {
     var onSend: () -> Void = {}
     var onStop: (() -> Void)?
     var onAttach: (() -> Void)?
-    var onScope: (() -> Void)?
     var onDictate: (() -> Void)?
 
     @FocusState private var focused: Bool
@@ -51,21 +49,6 @@ struct ChatComposerView: View {
                 if let onDictate, !words.dictate.isEmpty {
                     roundKey(icon: "Mic", tint: Surface.ink, fill: .clear, label: words.dictate, id: "chat-dictate", action: onDictate)
                         .disabled(!enabled)
-                }
-                if !words.scope.isEmpty {
-                    Button { onScope?() } label: {
-                        Text(words.scope)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Surface.ink)
-                            .padding(.horizontal, 10)
-                            .frame(height: 32)
-                            .background(Surface.card, in: Capsule())
-                            .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(onScope == nil)
-                    .padding(.bottom, 6)
-                    .accessibilityIdentifier("chat-scope")
                 }
                 if streaming, let onStop {
                     roundKey(icon: "Stop", tint: AppAccent("").onFill, fill: Surface.tile, label: words.stop, id: "chat-stop", action: onStop)

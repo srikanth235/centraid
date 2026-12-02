@@ -6,8 +6,8 @@ use serde_json::Value as Json;
 
 use super::blocks;
 use super::chat::{
-    app_from_route, app_of_kind, assist_route_to_room_key, chat_item, finished_which_for_file,
-    format_bytes, scope_words,
+    app_from_route, app_of_kind, app_words, assist_route_to_room_key, chat_item,
+    finished_which_for_file, format_bytes,
 };
 use super::door::Door;
 use super::field::Fields;
@@ -61,8 +61,6 @@ struct Change {
 #[derive(Clone, Debug)]
 struct LiveTurn {
     turn_id: u64,
-    used_health_grant: bool,
-    grant_revoked: bool,
     question: String,
     attachments: Vec<wire::AssistAttachment>,
     text: String,
@@ -102,8 +100,6 @@ pub(super) struct AssistChatState {
     download_gen: u64,
     paused: bool,
     ask_cellular: bool,
-    health_allowed: bool,
-    scope: Option<String>,
     deletes: Vec<String>,
     session_id: Option<u64>,
     next_turn_id: u64,
@@ -139,6 +135,11 @@ fn action(sel: &mut Sel, id: &str, label: &str, handler: Handler) -> wire::RoomA
         enabled: true,
         ..wire::RoomAction::default()
     }
+}
+
+fn iconic(mut action: wire::RoomAction, icon: &str) -> wire::RoomAction {
+    action.icon = icon.to_owned();
+    action
 }
 
 fn tag(sel: &mut Sel, id: &str, label: &str, tag: String) -> wire::RoomAction {
@@ -282,12 +283,12 @@ impl AssistChatState {
         }
     }
 
-    pub(super) fn suggestions(&mut self, door: &dyn Door, scope: Option<&str>) -> &[String] {
+    pub(super) fn suggestions(&mut self, door: &dyn Door) -> &[String] {
         if self.suggestions.is_none() {
             let prompts = match assist_call(
                 door,
                 wire::assist_request::Kind::Suggest(wire::AssistSuggestRequest {
-                    app: scope.unwrap_or_default().to_owned(),
+                    app: String::new(),
                     tz: tz(door),
                 }),
             ) {
@@ -552,10 +553,8 @@ impl AssistChatState {
         sel: &mut Sel,
         fields: &mut Fields,
         door: &dyn Door,
-        scope: Option<&str>,
         empty_thread: bool,
     ) -> Option<wire::RoomChatComposer> {
-        self.scope = scope.map(str::to_owned);
         if !self.is_ready() || self.phase(door).is_some() {
             return None;
         }
@@ -563,7 +562,7 @@ impl AssistChatState {
         let (text_selector_id, draft) = draft(sel, fields);
         let streaming = self.streaming();
         let suggestions = if empty_thread && !streaming {
-            self.suggestions(door, scope)
+            self.suggestions(door)
                 .to_vec()
                 .iter()
                 .enumerate()
@@ -593,24 +592,14 @@ impl AssistChatState {
             .unwrap_or_default();
         Some(wire::RoomChatComposer {
             placeholder: words::composer_placeholder(EN),
-            scope_label: scope.map_or_else(|| words::composer_scope_all(EN), scope_words),
             attach_label: words::composer_attach(EN),
             send_label: words::composer_send(EN),
             enabled: !streaming,
             note: if self.too_long {
                 words::too_long(EN)
-            } else if photos {
-                words::capability_photos(EN)
             } else {
-                words::capability_text(EN)
+                String::new()
             },
-            health_access: Some(tag(
-                sel,
-                "composer/health",
-                &words::health_in_chat(EN),
-                "chat:health".into(),
-            )),
-            health_allowed: self.health_allowed,
             text_selector_id,
             draft: Some(draft),
             send_selector_id: sel.on("composer/send", Handler::Tag("chat:send".to_owned())),
@@ -650,18 +639,24 @@ impl AssistChatState {
         for turn in &self.live_turns {
             let id = turn.turn_id;
             let is_newest = Some(id) == newest && turn.end != End::Streaming;
-            let mut q_actions = vec![tag(
-                sel,
-                &format!("live/{id}/q/copy"),
-                &words::copy(EN),
-                format!("chat:copy:q:{id}"),
+            let mut q_actions = vec![iconic(
+                tag(
+                    sel,
+                    &format!("live/{id}/q/copy"),
+                    &words::copy(EN),
+                    format!("chat:copy:q:{id}"),
+                ),
+                "Copy",
             )];
             if is_newest {
-                q_actions.push(tag(
-                    sel,
-                    &format!("live/{id}/q/edit"),
-                    &words::edit(EN),
-                    format!("chat:edit:{id}"),
+                q_actions.push(iconic(
+                    tag(
+                        sel,
+                        &format!("live/{id}/q/edit"),
+                        &words::edit(EN),
+                        format!("chat:edit:{id}"),
+                    ),
+                    "Pencil",
                 ));
             }
             out.push(wire::RoomChatMessage {
@@ -781,19 +776,25 @@ impl AssistChatState {
         }
         if turn.end != End::Streaming {
             if !turn.text.is_empty() {
-                message.actions.push(tag(
-                    sel,
-                    &format!("live/{id}/a/copy"),
-                    &words::copy(EN),
-                    format!("chat:copy:a:{id}"),
+                message.actions.push(iconic(
+                    tag(
+                        sel,
+                        &format!("live/{id}/a/copy"),
+                        &words::copy(EN),
+                        format!("chat:copy:a:{id}"),
+                    ),
+                    "Copy",
                 ));
             }
             if is_newest {
-                message.actions.push(tag(
-                    sel,
-                    &format!("live/{id}/a/retry"),
-                    &words::try_again(EN),
-                    format!("chat:retry:{id}"),
+                message.actions.push(iconic(
+                    tag(
+                        sel,
+                        &format!("live/{id}/a/retry"),
+                        &words::try_again(EN),
+                        format!("chat:retry:{id}"),
+                    ),
+                    "Refresh",
                 ));
             }
         }
@@ -838,14 +839,11 @@ impl AssistChatState {
             return Some(Outcome::default());
         }
         let turn = self.turn_mut(event.turn_id)?;
-        if turn.grant_revoked {
-            return None;
-        }
         match event.kind.as_ref()? {
             K::Activity(activity) => {
                 let (_, app) = app_of_kind(&activity.app);
                 let app = if app.is_empty() {
-                    scope_words(&activity.app)
+                    app_words(&activity.app)
                 } else {
                     app
                 };
@@ -1115,7 +1113,7 @@ impl AssistChatState {
         let resp = assist_call(
             door,
             wire::assist_request::Kind::Start(wire::AssistStartRequest {
-                app: self.scope.clone().unwrap_or_default(),
+                app: String::new(),
                 thread_id: thread_id.unwrap_or_default().to_owned(),
             }),
         );
@@ -1151,8 +1149,6 @@ impl AssistChatState {
         self.too_long = false;
         self.live_turns.push(LiveTurn {
             turn_id,
-            used_health_grant: self.health_allowed,
-            grant_revoked: false,
             question: question.clone(),
             attachments: attachments.clone(),
             text: String::new(),
@@ -1317,43 +1313,6 @@ impl AssistChatState {
                 );
                 return Some(Outcome::default());
             }
-            "chat:health" => {
-                let Some(session_id) = self.ensure_session(door, thread) else {
-                    return Some(Outcome::refuse(&words::failed_notice(EN)));
-                };
-                let allow = !self.health_allowed;
-                let granted = assist_call(
-                    door,
-                    wire::assist_request::Kind::HealthAccess(wire::AssistHealthAccessRequest {
-                        session_id,
-                        allow,
-                    }),
-                );
-                if matches!(granted, Some(wire::assist_response::Kind::Ack(_))) {
-                    self.health_allowed = allow;
-                    if !allow {
-                        for turn in self.live_turns.iter_mut().filter(|t| t.used_health_grant) {
-                            turn.grant_revoked = true;
-                            if turn.end == End::Streaming {
-                                turn.end = End::Stopped;
-                                turn.activity.clear();
-                            }
-                            if let Some(answer) = &mut turn.answer {
-                                answer.chips.clear();
-                                answer.pending = None;
-                            }
-                            if let Some(change) = &mut turn.change {
-                                change.undo.clear();
-                                if change.state == ChangeState::Proposed {
-                                    change.state = ChangeState::Dismissed;
-                                }
-                            }
-                        }
-                    }
-                    return Some(Outcome::default());
-                }
-                return Some(Outcome::refuse(&words::failed_notice(EN)));
-            }
             "chat:attach" => {
                 return Some(Outcome::effect(
                     "chat:picked",
@@ -1442,14 +1401,7 @@ impl AssistChatState {
                 .parse::<usize>()
                 .ok()
                 .and_then(|i| self.suggestions.as_ref()?.get(i).cloned())?;
-            return Some(self.send(
-                door,
-                thread,
-                prompt,
-                Vec::new(),
-                false,
-                &e.ui.chat_origin,
-            ));
+            return Some(self.send(door, thread, prompt, Vec::new(), false, &e.ui.chat_origin));
         }
         if let Some(rest) = tag.strip_prefix("chat:copy:") {
             let (which, id) = rest.split_once(':')?;
@@ -1796,11 +1748,14 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
                 .get(idx)
                 .is_some_and(|inverse| !inverse.action.is_empty())
             {
-                row.undo = Some(tag(
-                    sel,
-                    &format!("live/{turn_id}/change/{idx}/undo"),
-                    &words::undo(EN),
-                    format!("chat:undo:{turn_id}:{idx}"),
+                row.undo = Some(iconic(
+                    tag(
+                        sel,
+                        &format!("live/{turn_id}/change/{idx}/undo"),
+                        &words::undo(EN),
+                        format!("chat:undo:{turn_id}:{idx}"),
+                    ),
+                    "Reset",
                 ));
             }
         }

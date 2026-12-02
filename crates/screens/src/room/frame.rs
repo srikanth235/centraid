@@ -62,6 +62,15 @@ impl Frame {
     }
 
     #[must_use]
+    pub fn back_to(mut self, sel: &mut Sel, label: &str, handler: Handler) -> Self {
+        self.header().back = Some(wire::RoomBack {
+            label: label.to_owned(),
+            selector_id: sel.on("back", handler),
+        });
+        self
+    }
+
+    #[must_use]
     pub fn key(
         mut self,
         sel: &mut Sel,

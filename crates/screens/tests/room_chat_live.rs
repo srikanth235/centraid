@@ -344,55 +344,16 @@ fn a_picked_image_crosses_the_room_boundary_and_the_core_decodes_it() {
 }
 
 #[test]
-fn health_requires_a_tap_and_starts_off_again_for_a_new_chat() {
-    let phone = phone(true);
-    let _ = phone.open();
-    let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
-    let composer = thread(shown.room.as_ref().expect("room"))
-        .composer
-        .expect("composer");
-    assert!(!composer.health_allowed);
-    let switch = composer.health_access.expect("visible Health permission");
-    let result = phone.tap(shown.instance, &switch.selector_id);
-    let allowed = result.shown.last().expect("redrawn");
-    assert!(
-        thread(allowed.room.as_ref().expect("room"))
-            .composer
-            .expect("composer")
-            .health_allowed
-    );
-    let revoked = phone.tap(shown.instance, &switch.selector_id);
-    assert!(
-        !thread(
-            revoked
-                .shown
-                .last()
-                .expect("redrawn")
-                .room
-                .as_ref()
-                .expect("room")
-        )
-        .composer
-        .expect("composer")
-        .health_allowed
-    );
-    let _ = phone.tap(shown.instance, &switch.selector_id);
-    let fresh = phone.open();
-    assert!(
-        !thread(fresh.room.as_ref().expect("room"))
-            .composer
-            .expect("composer")
-            .health_allowed
-    );
-}
-
-#[test]
 fn a_proposed_reminder_is_added_by_a_tap_and_taken_back_by_undo() {
     let mut phone = phone(true);
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
     let done = phone.ask(&shown, "Remind me to bring Ana a card");
-    assert_eq!(answer(&done).text, "", "the card stands alone, with no raw summary");
+    assert_eq!(
+        answer(&done).text,
+        "",
+        "the card stands alone, with no raw summary"
+    );
     let change = answer(&done).change.expect("a change card");
     assert_eq!(change.state(), wire::RoomChatChangeState::Proposed);
     assert_eq!(change.heading, "Proposed change");
@@ -485,7 +446,9 @@ fn waiting_for_wifi_never_lets_the_transfer_use_mobile_data() {
     let setup = thread(shown.room.as_ref().expect("room"))
         .setup
         .expect("the offer shows");
-    let mobile = action(&setup.actions, "Use mobile data instead").selector_id.clone();
+    let mobile = action(&setup.actions, "Use mobile data instead")
+        .selector_id
+        .clone();
     let asked = phone.tap(shown.instance, &mobile);
     let asked = asked.shown.last().expect("redrawn");
     let ask = thread(asked.room.as_ref().expect("room"))

@@ -1067,7 +1067,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     "composer",
                     &[
                         ("", q(&composer.placeholder)),
-                        ("scope", q(&composer.scope_label)),
                         ("enabled", flag(composer.enabled)),
                         ("note", q(&composer.note)),
                         ("text", sel(&composer.text_selector_id)),
