@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Run `./gradlew <args>` from mobile/, retrying only when the failure is a download that did not
-# arrive (a Maven or plugin-portal fetch, Robolectric's android-all jars): a real compile or test
-# failure fails on the first attempt. Three attempts, 20 s then 40 s apart. `--refresh-dependencies`
-# is not used: it re-downloads what is already cached and adds load to the repository that failed.
+# Run `./gradlew <args>` from mobile/, retrying only when a download did not arrive: a log line that
+# says so (a failed Maven or plugin-portal GET, a status 4xx or 5xx, a timeout, a reset connection,
+# a missing Gradle plugin, Robolectric's artifact fetcher failing) AND no test failure or compile
+# error anywhere in the log. A real failure fails on the first attempt; failing tests are never
+# re-run until they pass. Three attempts, 20 s then 40 s apart. `--refresh-dependencies` is not
+# used: it re-downloads what is already cached and adds load to the repository that failed.
 set -uo pipefail
 
 attempts=3
