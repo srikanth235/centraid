@@ -47,7 +47,12 @@ fn email(w: &World, person: &str, address: &str) {
         tx.connection().execute(
             "INSERT INTO contact_point (id, person_id, kind, value, normalized, position)
              VALUES (?1, ?2, 'email', ?3, ?4, 0)",
-            rusqlite::params![common::bind_param(&id), common::bind_param(&person), common::bind_param(&address), common::bind_param(&address.to_lowercase())],
+            rusqlite::params![
+                common::bind_param(&id),
+                common::bind_param(&person),
+                common::bind_param(&address),
+                common::bind_param(&address.to_lowercase())
+            ],
         )?;
         Ok(())
     });
@@ -60,7 +65,9 @@ fn days(w: &World, series: &str) -> Vec<(String, i64, Option<String>)> {
                 "SELECT original_start, cancelled, starts FROM occurrence
                   WHERE series_id = ?1 ORDER BY 1",
             )?
-            .query_map([common::bind_param(&series)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .query_map([common::bind_param(&series)], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
             .collect::<rusqlite::Result<_>>()?)
         })
         .expect("rows")
@@ -247,11 +254,6 @@ fn where_it_is_is_words_and_never_makes_a_place() {
     assert!(text(&w, "SELECT place_id FROM event WHERE id = ?1", &[&id]).is_none());
     // A place is only one the member has.
     let place = w.made(Kind::Place, "Home");
-    w.commit(|tx| {
-        tx.connection()
-            .execute("INSERT INTO place (id) VALUES (?1)", [common::bind_param(&place)])?;
-        Ok(())
-    });
     w.ok(
         "event.edit",
         json!({ "id": &id, "place_id": &place, "location": null }),
@@ -495,8 +497,11 @@ fn a_person_with_no_email_is_a_guest_and_their_purge_leaves_no_orphan_row() {
     );
     let rows = |w: &World| {
         w.strings(
-            "SELECT ifnull(address, '-') || '|' || ifnull(person_id, '-') FROM event_guest
-              WHERE event_id = ?1 ORDER BY id",
+            &format!(
+                "SELECT ifnull(address, '-') || '|' || ifnull({}, '-') FROM event_guest
+                  WHERE event_id = ?1 ORDER BY id",
+                common::uuid_sql("person_id")
+            ),
             &[&id],
         )
     };
@@ -783,11 +788,25 @@ fn this_and_following_splits_the_series_and_a_change_of_timing_to_the_future_is_
     // The new one starts on the split day, at the new time, in the same calendar, with what was carried.
     assert_eq!(
         w.strings(
-            "SELECT v.starts || '|' || v.ends || '|' || v.zone || '|' || e.title || '|' || e.parent_id
-               FROM event v JOIN entity e ON e.id = v.id WHERE v.id = ?1",
+            &format!(
+                "SELECT v.starts || '|' || v.ends || '|' || v.zone || '|' || e.title || '|' || {}
+                   FROM event v JOIN entity e ON e.id = v.id WHERE v.id = ?1",
+                common::uuid_sql("e.parent_id")
+            ),
             &[&new_id]
         ),
-        vec!["2026-03-16T09:00:00.000Z|2026-03-16T09:45:00.000Z|Europe/Paris|Late standup|calendar:default"]
+        vec![format!(
+            "2026-03-16T09:00:00.000Z|2026-03-16T09:45:00.000Z|Europe/Paris|Late standup|{}",
+            text(
+                &w,
+                &format!(
+                    "SELECT {} FROM entity WHERE id = ?1",
+                    common::uuid_sql("parent_id")
+                ),
+                &[&id]
+            )
+            .expect("the old half's calendar")
+        )]
     );
     let new_rule = text(&w, "SELECT rule FROM event WHERE id = ?1", &[&new_id]).expect("a rule");
     assert!(

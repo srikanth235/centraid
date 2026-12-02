@@ -23,6 +23,20 @@ pub fn hex_id(id: &str) -> String {
     hex::encode_upper(centraid_vault::id::parse_id_bytes(id).expect("an id"))
 }
 
+/// The SQL expression that spells a BLOB id column as the canonical text a test names it by.
+pub fn uuid_sql(column: &str) -> String {
+    format!(
+        "CASE WHEN {c} IS NULL THEN NULL ELSE lower(substr(hex({c}),1,8)||'-'||substr(hex({c}),9,4)||'-'||substr(hex({c}),13,4)||'-'||substr(hex({c}),17,4)||'-'||substr(hex({c}),21)) END",
+        c = column
+    )
+}
+
+/// The canonical text a seeded `kind:slug` id (or a uuid) is stored under.
+pub fn id_text(id: &str) -> String {
+    centraid_vault::id::format_id_bytes(&centraid_vault::id::parse_id_bytes(id).expect("an id"))
+        .expect("an id")
+}
+
 pub fn sql_id(id: &str) -> String {
     format!("x'{}'", hex_id(id))
 }
@@ -295,7 +309,10 @@ pub fn first_column<T: rusqlite::types::FromSql>(row: &rusqlite::Row<'_>) -> rus
             }
             // An instant column holds epoch milliseconds; a test reads it as the ISO text it names.
             if let ValueRef::Integer(ms) = row.get_ref(0)?
-                && row.as_ref().column_name(0).is_ok_and(|name| name.ends_with("_at"))
+                && row
+                    .as_ref()
+                    .column_name(0)
+                    .is_ok_and(|name| name.ends_with("_at"))
             {
                 let iso = centraid_vault::clock::format_iso_ms(ms);
                 return T::column_result(ValueRef::Text(iso.as_bytes())).map_err(|_| error);
