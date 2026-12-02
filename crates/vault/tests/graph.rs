@@ -64,7 +64,12 @@ fn an_edge_is_added_exactly_where_a_shape_joins_the_two_kinds() {
         })
     };
     let (mut accepted, mut refused) = (0, 0);
-    for rel in Rel::ALL {
+    // `linked` is paired by `link.add`, never by `edge.add`, whose schema does not list it.
+    for rel in Rel::ALL
+        .iter()
+        .copied()
+        .filter(|rel| rel.as_str() != "linked")
+    {
         // A relation that wears a label is given one; no other is.
         let labelled = SHAPES.iter().any(|s| s.0 == rel.as_str() && s.3.is_some());
         for (i, from) in kinds.iter().enumerate() {
@@ -136,7 +141,10 @@ fn purging_an_item_takes_its_edges_with_it_by_the_tables_own_cascade() {
         ),
         0
     );
-    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM link", &[]), 0);
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM edge WHERE rel = 'linked'", &[]),
+        0
+    );
     // What did not touch Ada stays.
     assert_eq!(
         w.one::<i64>("SELECT COUNT(*) FROM edge WHERE rel = 'contains'", &[]),
@@ -291,7 +299,7 @@ fn merging_one_item_into_another_moves_its_edges_keeping_places_and_anchors_with
     w.commit(|tx| {
         tx.connection().execute(
             "INSERT INTO mention (note_id, ordinal, wikilink, to_id) VALUES (?1, 0, 'Alex', ?2)",
-            [&n1, &third],
+            [common::bind_param(&n1), common::bind_param(&third)],
         )?;
         Ok(())
     });
@@ -299,7 +307,7 @@ fn merging_one_item_into_another_moves_its_edges_keeping_places_and_anchors_with
     w.commit(|tx| {
         tx.connection().execute(
             "UPDATE mention SET to_id = ?1 WHERE note_id = ?2",
-            [&again, &n1],
+            [common::bind_param(&again), common::bind_param(&n1)],
         )?;
         Ok(())
     });
