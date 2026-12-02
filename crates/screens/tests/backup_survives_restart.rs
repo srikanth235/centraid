@@ -323,11 +323,12 @@ fn a_phone_the_backup_device_does_not_know_offers_pair_again_on_the_status_card(
     };
     assert_eq!(card(&mut phone), (String::new(), None), "a healthy phone");
 
-    // THE UPGRADE: the process comes back with the device store holding no gateway token.
+    // THE UPGRADE: the process comes back with the device store holding no gateway credential: not
+    // the token, and not the pending copy a grant keeps beside it (the core is handed either).
     let mut shell = phone.shell.clone();
-    shell
-        .device
-        .retain(|key, _| !key.starts_with("gateway-token."));
+    shell.device.retain(|key, _| {
+        !key.starts_with("gateway-token.") && !key.starts_with("gateway-pending.")
+    });
     drop(core);
     drop(phone);
     let mut phone = launched(&dir, &id, shell);
