@@ -22,14 +22,8 @@ fn open(path: &Path) -> Handle {
     .expect("the core opens");
     handle
         .with_vault(|vault| {
-            let founded = vault.read(|connection| {
-                Ok(connection.query_row("SELECT count(*) FROM vault", [], |row| {
-                    row.get::<_, i64>(0)
-                })? > 0)
-            })?;
-            if !founded {
-                vault.found("Household", "Ada")?;
-            }
+            // Reopening a founded vault refuses a second founding; the vault stays as it was.
+            let _ = vault.found("Household", "Ada");
             Ok(())
         })
         .expect("the test vault is founded once");
