@@ -1,9 +1,10 @@
 room app_place key="notes"
   header title="Notes" subtitle="0 notes"
     key add sym="Plus" "New note" #header/add
-    key tool sym="Check" "Select" #header/select
     filter clear=#filter/clear
       menu #notes-filter-menu
+        section
+          item "Select" #filter/select
         section "Show"
           item "Pinned" #filter/pinned
           item "About people" #filter/about-people

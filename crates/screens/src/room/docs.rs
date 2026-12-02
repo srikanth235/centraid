@@ -794,7 +794,7 @@ impl RoomScreen for DocsList {
             } else {
                 String::new()
             })
-            .filter(&mut b.sel, filter_menu, b.ui);
+            .filter_select(&mut b.sel, filter_menu, b.ui);
         let mut built = add_key(place, &mut b.sel, ADD_SHEET.to_owned())
             .band(band)
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))

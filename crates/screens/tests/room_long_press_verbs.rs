@@ -1,5 +1,5 @@
 //! R7 (#1219): a verb that a row offers on a long-press is never only there. Every verb in a row's
-//! menu is also on the item's own page, on the list's own header (Select, a mode of the list), or the
+//! menu is also on the item's own page, on the list's own header or its funnel menu (Select, a mode of the list), or the
 //! row draws a trailing "…" key (`menu_key`). The demo
 //! world is every app's list with real rows; each offender is named, not counted.
 
@@ -12,15 +12,16 @@ use centraid_demo::{DEMO_VAULT_INDEX, Options, demo_seed, seed_with};
 use centraid_screens::room::snapshot;
 use wire::room_block::Kind as B;
 
-const APPS: &[&str] = &[
-    "calendar",
-    "reminders",
-    "notes",
-    "people",
-    "docs",
-    "money",
-    "health",
-    "photos",
+const APPS: &[(&str, &str)] = &[
+    ("calendar", "calendar"),
+    ("reminders", "reminders"),
+    ("notes", "notes"),
+    ("notes/journal", "notes"),
+    ("people", "people"),
+    ("docs", "docs"),
+    ("money", "money"),
+    ("health", "health"),
+    ("photos", "photos"),
 ];
 
 /// Verbs whose home is the tap itself or a mode of the list, not the item's page.
@@ -103,12 +104,12 @@ fn every_long_press_verb_is_also_on_the_items_page_or_a_trailing_key() {
     let handle = phone(dir.path());
     let mut offenders: BTreeSet<String> = BTreeSet::new();
     let mut checked = 0_usize;
-    for app in APPS {
+    for (app, tab) in APPS {
         let root = room_call(
             &handle,
             wire::room_request::Kind::Open(wire::RoomOpen {
                 key: (*app).to_owned(),
-                tab: (*app).to_owned(),
+                tab: (*tab).to_owned(),
                 root: true,
                 ..Default::default()
             }),
@@ -123,7 +124,18 @@ fn every_long_press_verb_is_also_on_the_items_page_or_a_trailing_key() {
             .room
             .as_ref()
             .and_then(|room| room.header.as_ref())
-            .map(|header| header.keys.iter().map(|key| key.label.clone()).collect())
+            .map(|header| {
+                let mut seen: Vec<String> =
+                    header.keys.iter().map(|key| key.label.clone()).collect();
+                if let Some(menu) = header
+                    .filter
+                    .as_ref()
+                    .and_then(|filter| filter.menu.as_ref())
+                {
+                    seen.extend(labels(menu));
+                }
+                seen
+            })
             .unwrap_or_default();
         let mut rows = Vec::new();
         rows_of(&ready.blocks, &mut rows);

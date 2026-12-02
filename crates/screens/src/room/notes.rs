@@ -887,7 +887,7 @@ impl RoomScreen for NotesList {
         let mut built = room(wire::RoomKind::AppPlace, NOTES)
             .title(&words::title(EN))
             .subtitle(&count_str)
-            .filter(&mut b.sel, filter_menu, b.ui)
+            .filter_select(&mut b.sel, filter_menu, b.ui)
             .key(
                 &mut b.sel,
                 "header/add",
@@ -895,14 +895,6 @@ impl RoomScreen for NotesList {
                 "Plus",
                 &words::add_note(EN),
                 Handler::Open(NEW_NOTE.to_owned()),
-            )
-            .key(
-                &mut b.sel,
-                "header/select",
-                wire::RoomKeyRole::Tool,
-                "Check",
-                &words::menu_select(EN),
-                Handler::SelectMode(true),
             )
             .band(band)
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
@@ -1503,9 +1495,11 @@ impl RoomScreen for JournalList {
         }
 
         let band = notes_band(&mut b.sel, JOURNAL);
+        let journal_menu = blocks::menu("journal-filter-menu", Vec::new(), &mut b.sel);
         room(wire::RoomKind::AppPlace, JOURNAL)
             .title(&words::title(EN))
             .subtitle(&count_str)
+            .filter_select(&mut b.sel, journal_menu, b.ui)
             .key(
                 &mut b.sel,
                 "header/add",
