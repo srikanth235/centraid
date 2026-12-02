@@ -567,6 +567,14 @@ fn an_earlier_version_with_three_guests_restores_three_and_keeps_no_copy_of_the_
         ),
         0
     );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM pragma_table_info('event_guest') WHERE name = 'starts'",
+            &[]
+        ),
+        0,
+        "a guest row has no column to copy the event's start into"
+    );
     w.ok(
         "history.restore_version",
         json!({ "id": &id, "seq": three }),
@@ -575,14 +583,6 @@ fn an_earlier_version_with_three_guests_restores_three_and_keeps_no_copy_of_the_
         count(&w),
         3,
         "an earlier version with three guests restores three"
-    );
-    assert_eq!(
-        w.one::<i64>(
-            "SELECT COUNT(*) FROM event_guest WHERE event_id = ?1 AND starts = '2026-03-05T12:00'",
-            &[&id]
-        ),
-        3,
-        "the restored rows copy the event's start again"
     );
 }
 
