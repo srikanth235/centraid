@@ -4,7 +4,7 @@ room app_place key="notes"
     filter clear=#filter/clear
       menu #notes-filter-menu
         section "Show"
-          item "Pinned" #filter/pinned
+          item "Starred" #filter/starred
           item "About people" #filter/about-people
           item "About events" #filter/about-events
         section "Sort"

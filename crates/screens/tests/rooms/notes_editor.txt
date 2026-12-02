@@ -4,7 +4,7 @@ room editor key="notes/note/01900000-0000-7000-8000-000000001020"
     key menu sym="MoreHoriz" "More" #header/more
       menu title="Trip Plan" sheet #header/menu
         section
-          item "Unpin" sym="Pin" #header/menu/pin
+          item "Unstar" sym="Star" #header/menu/star
           item "Attachments" secondary="2" sym="Paperclip" chevron #header/menu/attachments
           item "Linked to" sym="Link" chevron #header/menu/linked
           item "Earlier versions" secondary="1" sym="History" chevron #header/menu/versions
