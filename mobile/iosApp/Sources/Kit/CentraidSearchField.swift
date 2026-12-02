@@ -232,7 +232,7 @@ struct CentraidSearchField: View {
                 }
                 .padding(.leading, BandMetrics.searchGlyphLead)
                 .padding(.trailing, 4)
-                .frame(height: 40)
+                .frame(minHeight: 40)
                 .background(Capsule().fill(Theme.color("bgSunken", scheme)))
                 .contentShape(Capsule())
                 .onTapGesture { focused = true }
@@ -387,7 +387,7 @@ struct BandSearchField: View {
         }
         .padding(.leading, BandMetrics.searchGlyphLead)
         .padding(.trailing, 4)
-        .frame(height: BandMetrics.searchHeight)
+        .frame(minHeight: BandMetrics.searchHeight)
         .bandGround(Capsule(), solid: "bgElev")
         .contentShape(Capsule())
         // A tap anywhere on the capsule, not only on the text run, starts typing again.

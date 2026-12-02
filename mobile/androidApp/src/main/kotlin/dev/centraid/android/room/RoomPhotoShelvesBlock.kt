@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,9 +76,9 @@ internal fun RoomPhotoShelvesBlock(strip: RoomPhotoShelves, onTap: (String) -> U
 @Composable
 private fun ShelfCard(shelf: RoomPhotoShelf, resolved: Map<String, String>, onTap: (String) -> Unit) {
     val shape = RoundedCornerShape(16.dp)
+    val stacked = rememberLargestText()
     Column(
-        Modifier
-            .width(SHELF_SIDE)
+        (if (stacked) Modifier.fillMaxWidth() else Modifier.width(SHELF_SIDE))
             .clickable { onTap(shelf.selector_id) }
             .semantics { contentDescription = shelf.a11y_label }
             .testTag(shelf.selector_id),
@@ -107,7 +108,7 @@ private fun ShelfCard(shelf: RoomPhotoShelf, resolved: Map<String, String>, onTa
                 shelf.title,
                 style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
                 color = Surface.ink,
-                maxLines = 1,
+                maxLines = if (stacked) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(shelf.count_label, style = kitTextStyle(KitType.Meta), color = Surface.meta)

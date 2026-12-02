@@ -88,7 +88,7 @@ struct RoomCategoryGridBlock: View {
                     .kitType(.row)
                     .fontWeight(.semibold)
                     .foregroundStyle(.white)
-                    .lineLimit(1)
+                    .lineLimit(2)
             }
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
@@ -100,19 +100,26 @@ struct RoomCategoryGridBlock: View {
     }
 
     private func bar(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
-        Button { onTap(list.selectorID) } label: {
-            HStack(spacing: 12) {
+        let stacked = dynamicTypeSize >= Theme.reflowSize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return Button { onTap(list.selectorID) } label: {
+            layout {
                 CentraidIconView(iconKey: list.glyph.icon, tint: .white, size: 20)
                 Text(list.label)
                     .kitType(.row)
                     .fontWeight(.semibold)
                     .foregroundStyle(.white)
-                Spacer(minLength: 8)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !stacked { Spacer(minLength: 8) }
                 Text(list.trailing)
                     .kitType(.meta)
                     .foregroundStyle(.white.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 14)
+            .padding(.vertical, stacked ? 12 : 0)
             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
             .background(fill(list), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }

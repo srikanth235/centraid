@@ -129,19 +129,25 @@ private fun SmartTile(list: RoomCategoryTile, onTap: (String) -> Unit, modifier:
 
 @Composable
 private fun CompletedBar(list: RoomCategoryTile, onTap: (String) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(smartFill(list))
-            .smartTarget(list, onTap)
-            .padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = 22.dp)
-        Spacer(Modifier.width(14.dp))
-        KitText(list.label, KitType.Section, Color.White, Modifier.weight(1f), maxLines = 1)
-        KitText(list.trailing, KitType.Meta, Color.White.copy(alpha = 0.85f), maxLines = 1)
+    val stacked = rememberLargestText()
+    val frame = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 64.dp)
+        .clip(RoundedCornerShape(28.dp))
+        .background(smartFill(list))
+        .smartTarget(list, onTap)
+    if (stacked) {
+        Column(frame.padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = 22.dp)
+            KitText(list.label, KitType.Section, Color.White)
+            KitText(list.trailing, KitType.Meta, Color.White.copy(alpha = 0.85f))
+        }
+    } else {
+        Row(frame.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = 22.dp)
+            Spacer(Modifier.width(14.dp))
+            KitText(list.label, KitType.Section, Color.White, Modifier.weight(1f), maxLines = 1)
+            KitText(list.trailing, KitType.Meta, Color.White.copy(alpha = 0.85f), maxLines = 1)
+        }
     }
 }
