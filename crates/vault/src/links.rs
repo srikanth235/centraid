@@ -1,17 +1,17 @@
 //! THE GENERAL LINK (#1185, #1214 A4): "what is this linked to" and "what can I link it to", for
 //! every app, and the merge hook that moves one item's whole graph onto another.
 //!
-//! A link is one `link` row between two items of any **linkable** kind (`entity_kind.linkable`: a
-//! Locker item, like any other item, is both a link end and a `[[title]]` target; a reading, a chat,
-//! a container and a label are neither). It has no direction a member can see, so the table keeps
-//! none: the lower id is `a`, a pair is one row whichever end is asked about, and a duplicate in
-//! either direction is impossible (the key and `CHECK (a < b)`). A note's `[[title]]` links are not
-//! this table: they are `mention` rows, owned by the note and rebuilt on every save; they are read
-//! here only so a page lists everything it is linked to.
+//! A link is two mirror `linked` edges between two items of any **linkable** kind
+//! (`entity_kind.linkable`: a Locker item, like any other item, is both a link end and a `[[title]]`
+//! target; a reading, a chat, a container and a label are neither). It has no direction a member can
+//! see, so it is written from both ends and removed from both, and a duplicate in either direction
+//! is the same pair. A note's `[[title]]` links are not these edges: they are `mention` rows, owned
+//! by the note and rebuilt on every save; they are read here only so a page lists everything it is
+//! linked to.
 //!
 //! **Both reads are bounded by construction**: a picker answers at most [`MAX_CANDIDATES`] rows, from
 //! `entity_by_title_nocase` in name order, and a page of links reads at most [`MAX_LINKED`] rows from
-//! each of the four places a link lives (`link` by `a`, by `b`, a note's mentions, mentions of it).
+//! each of the three places a link lives (`linked` edges from it, a note's mentions, mentions of it).
 
 use rusqlite::{Connection, OptionalExtension};
 
@@ -193,8 +193,8 @@ pub fn candidates(
 }
 
 /// What the entity `id` is linked to, from either end, in name order, each thing once: at most
-/// [`MAX_LINKED`] from each place. A hand-made link is read from `link` (the pair is one row, so a
-/// page asks `a = id` and `b = id`); a `[[title]]` is read from `mention` both ways (the notes the
+/// [`MAX_LINKED`] from each place. A hand-made link is read from its `linked` edges (the mirror edge means
+/// one read from `id`); a `[[title]]` is read from `mention` both ways (the notes the
 /// page mentions, the notes that mention it) and says `in_text`. A trashed item is left out.
 ///
 /// # Errors
