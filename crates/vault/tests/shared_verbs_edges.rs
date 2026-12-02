@@ -176,7 +176,7 @@ fn an_ordered_relation_keeps_a_place_and_an_item_is_moved_by_one_update() {
             .read(|c| {
                 let mut s =
                     c.prepare("SELECT position FROM edge WHERE from_id = ?1 ORDER BY position")?;
-                Ok(s.query_map([&holder], |r| r.get(0))?
+                Ok(s.query_map([common::bind_id(&holder)], |r| r.get(0))?
                     .collect::<rusqlite::Result<Vec<f64>>>()?)
             })
             .expect("reads");
