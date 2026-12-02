@@ -132,7 +132,7 @@ task.reopen
 task_list.section_add
 task_list.section_edit
 task_list.section_remove
-thread.clear
+thread.rename
 thread.save_turn
 thread.settle_proposal
 touch.edit
