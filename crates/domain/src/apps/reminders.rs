@@ -1,0 +1,692 @@
+//! Reminders: tasks, and the lists that hold them.
+
+use rusqlite::Row;
+
+use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
+use crate::read::{
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc_id, desc_int, param, read,
+};
+
+use super::calendar::{AlertRow, SnoozeRow};
+use super::{Item, Trashed, id, instant, instant_or_text, opt_id, opt_instant, trash};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskSummary {
+    pub id: String,
+    pub title: String,
+    pub parent_id: Option<String>,
+    pub status: String,
+    pub priority: i64,
+    pub due: Option<String>,
+    pub due_timing: Option<String>,
+    pub zone: Option<String>,
+    pub scheduled_on: Option<String>,
+    pub done_at: Option<String>,
+    pub rule: Option<String>,
+    pub series_id: Option<String>,
+    pub section_id: Option<String>,
+    pub starred_at: Option<String>,
+    pub at: String,
+}
+
+impl TaskSummary {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            parent_id: opt_id(row, "parent_id")?,
+            status: row.get("status")?,
+            priority: row.get("priority")?,
+            due: row.get("due")?,
+            due_timing: row.get("due_timing")?,
+            zone: row.get("zone")?,
+            scheduled_on: row.get("scheduled_on")?,
+            done_at: opt_instant(row, "done_at")?,
+            rule: row.get("rule")?,
+            series_id: opt_id(row, "series_id")?,
+            section_id: opt_id(row, "section_id")?,
+            starred_at: opt_instant(row, "starred_at")?,
+            at: instant_or_text(row, "at")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskDetail {
+    pub id: String,
+    pub title: String,
+    pub parent_id: Option<String>,
+    pub status: String,
+    pub priority: i64,
+    pub due: Option<String>,
+    pub due_timing: Option<String>,
+    pub zone: Option<String>,
+    pub scheduled_on: Option<String>,
+    pub done_at: Option<String>,
+    pub rule: Option<String>,
+    pub anchor: String,
+    pub series_id: Option<String>,
+    pub section_id: Option<String>,
+    pub url: Option<String>,
+    pub description: Option<String>,
+    pub starred_at: Option<String>,
+    pub arrived_via: Option<String>,
+    pub arrived_label: Option<String>,
+    pub created_at: String,
+}
+
+impl TaskDetail {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            parent_id: opt_id(row, "parent_id")?,
+            status: row.get("status")?,
+            priority: row.get("priority")?,
+            due: row.get("due")?,
+            due_timing: row.get("due_timing")?,
+            zone: row.get("zone")?,
+            scheduled_on: row.get("scheduled_on")?,
+            done_at: opt_instant(row, "done_at")?,
+            rule: row.get("rule")?,
+            anchor: row.get("anchor")?,
+            series_id: opt_id(row, "series_id")?,
+            section_id: opt_id(row, "section_id")?,
+            url: row.get("url")?,
+            description: row.get("description")?,
+            starred_at: opt_instant(row, "starred_at")?,
+            arrived_via: row.get("arrived_via")?,
+            arrived_label: row.get("arrived_label")?,
+            created_at: instant(row, "created_at")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskListRow {
+    pub id: String,
+    pub title: String,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+}
+
+pub const INBOX: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.inbox",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, \
+                coalesce(t.due, t.scheduled_on, '') AS at \
+              FROM entity e INDEXED BY entity_by_title \
+                CROSS JOIN task t ON t.id = e.id \
+              WHERE e.kind = 'task' AND t.status = 'open' \
+                AND e.deleted_at IS NULL AND e.parent_id IS NULL \
+                AND (e.title, e.id) > (:a, :b) \
+              ORDER BY e.title ASC, e.id ASC LIMIT :n",
+        params: &[],
+        reads: &["task", "entity"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("title", "a"), asc_id("id", "b")],
+    },
+    TaskSummary::of,
+);
+
+pub const INBOX_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "reminders.inbox_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id = t.id \
+              WHERE t.status = 'open' AND e.deleted_at IS NULL AND e.parent_id IS NULL",
+        params: &[],
+        reads: &["task"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("count"),
+);
+
+/// The smart lists' counts (`AndroidReminders.dc.html`): open tasks due or scheduled by `:today`,
+/// open tasks with a due, every open task, open starred tasks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SmartCounts {
+    pub today: i64,
+    pub scheduled: i64,
+    pub all: i64,
+    pub starred: i64,
+}
+
+pub const SMART_COUNTS: Read<SmartCounts> = read(
+    ReadDecl {
+        name: "reminders.smart_counts",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS all_open, \
+                ifnull(sum(t.due IS NOT NULL), 0) AS scheduled, \
+                ifnull(sum(e.starred_at IS NOT NULL), 0) AS starred, \
+                ifnull(sum((t.due IS NOT NULL AND substr(t.due, 1, 10) <= :today) \
+                  OR t.scheduled_on = :today), 0) AS today \
+              FROM task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id = t.id \
+              WHERE t.status = 'open' AND e.deleted_at IS NULL",
+        params: &[param("today", ParamTy::Day)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(SmartCounts {
+            today: row.get("today")?,
+            scheduled: row.get("scheduled")?,
+            all: row.get("all_open")?,
+            starred: row.get("starred")?,
+        })
+    },
+);
+
+/// Open tasks in one list: the count beside it under My Lists.
+pub const LIST_OPEN_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "reminders.list_open_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_by_home \
+                CROSS JOIN task t ON t.id = e.id \
+              WHERE e.parent_id = :list_id AND e.kind = 'task' AND e.deleted_at IS NULL \
+                AND t.status = 'open'",
+        params: &[param("list_id", ParamTy::Id)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("count"),
+);
+
+pub const TRASH_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "reminders.trash_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM entity \
+              WHERE deleted_at IS NOT NULL AND trashed_by IS NULL \
+                AND kind IN ('task', 'task_list')",
+        params: &[],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("count"),
+);
+
+impl TaskListRow {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            color: row.get("color")?,
+            icon: row.get("icon")?,
+        })
+    }
+}
+
+pub const TRASH: Read<Trashed> = trash!("reminders.trash", "'task', 'task_list'");
+
+pub const TODAY_DUE: Read<Item> = read(
+    ReadDecl {
+        name: "reminders.today_due",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id, n.title, t.due AS at \
+              FROM task t INDEXED BY task_by_due CROSS JOIN entity n ON n.id = t.id \
+              WHERE n.deleted_at IS NULL AND t.status = 'open' \
+                AND t.due >= :low AND t.due <= :high \
+                AND (t.due, t.id) > (:a, :b) \
+                AND ((t.due_timing = 'zoned' AND t.due >= :from AND t.due < :to) \
+                  OR (t.due_timing = 'floating' AND t.due >= :floating_from AND t.due <= :floating_to) \
+                  OR (t.due_timing = 'all-day' AND t.due = :day)) \
+              ORDER BY t.due ASC, t.id ASC LIMIT :n",
+        params: &[
+            param("day", ParamTy::Day),
+            param("from", ParamTy::Text),
+            param("to", ParamTy::Text),
+            param("floating_from", ParamTy::Text),
+            param("floating_to", ParamTy::Text),
+            param("low", ParamTy::Text),
+            param("high", ParamTy::Text),
+        ],
+        reads: &["task"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("at", "a"), asc_id("id", "b")],
+    },
+    Item::of,
+);
+
+pub const TODAY_SCHEDULED: Read<Item> = read(
+    ReadDecl {
+        name: "reminders.today_scheduled",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id, n.title, ifnull(t.due, '') AS at \
+              FROM task t INDEXED BY task_by_scheduled CROSS JOIN entity n ON n.id = t.id \
+              WHERE n.deleted_at IS NULL AND t.status = 'open' \
+                AND t.scheduled_on = :day AND t.id > :a \
+              ORDER BY t.id ASC LIMIT :n",
+        params: &[param("day", ParamTy::Day)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "a")],
+    },
+    Item::of,
+);
+
+pub const OPEN_BY_DUE: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.open_by_due",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, t.due AS at \
+              FROM task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id = t.id \
+              WHERE t.status = 'open' AND t.due IS NOT NULL AND e.deleted_at IS NULL \
+                AND (t.due, t.id) > (:a, :b) \
+              ORDER BY t.due ASC, t.id ASC LIMIT :n",
+        params: &[],
+        reads: &["task"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("at", "a"), asc_id("id", "b")],
+    },
+    TaskSummary::of,
+);
+
+pub const OPEN_UNDATED: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.open_undated",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, '' AS at \
+              FROM task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id = t.id \
+              WHERE t.status = 'open' AND t.due IS NULL AND e.deleted_at IS NULL \
+                AND t.id > :a \
+              ORDER BY t.id ASC LIMIT :n",
+        params: &[],
+        reads: &["task"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "a")],
+    },
+    TaskSummary::of,
+);
+
+pub const COMPLETED: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.completed",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, t.done_at AS at \
+              FROM task t INDEXED BY task_by_done CROSS JOIN entity e ON e.id = t.id \
+              WHERE t.status = 'done' AND t.done_at IS NOT NULL AND e.deleted_at IS NULL \
+                AND (t.done_at, t.id) < (:a, :b) \
+              ORDER BY t.done_at DESC, t.id DESC LIMIT :n",
+        params: &[],
+        reads: &["task"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    TaskSummary::of,
+);
+
+pub const STARRED: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.starred",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, e.starred_at AS at \
+              FROM entity e INDEXED BY entity_starred JOIN task t ON t.id = e.id \
+              WHERE e.kind = 'task' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
+                AND (e.starred_at, e.id) < (:a, :b) \
+              ORDER BY e.starred_at DESC, e.id DESC LIMIT :n",
+        params: &[],
+        reads: &["task"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    TaskSummary::of,
+);
+
+pub const IN_LIST: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.in_list",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
+              FROM entity e INDEXED BY entity_by_home JOIN task t ON t.id = e.id \
+              WHERE e.parent_id = :list_id AND e.kind = 'task' AND e.deleted_at IS NULL \
+                AND t.status = 'open' AND (e.updated_at, e.id) < (:a, :b) \
+              ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
+        params: &[param("list_id", ParamTy::Id)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    TaskSummary::of,
+);
+
+/// A list's completed tasks, apart from its open ones (the "N completed · Show · Clear" foot).
+pub const IN_LIST_DONE: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.in_list_done",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
+              FROM entity e INDEXED BY entity_by_home JOIN task t ON t.id = e.id \
+              WHERE e.parent_id = :list_id AND e.kind = 'task' AND e.deleted_at IS NULL \
+                AND t.status = 'done' AND (e.updated_at, e.id) < (:a, :b) \
+              ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
+        params: &[param("list_id", ParamTy::Id)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    TaskSummary::of,
+);
+
+/// Completed tasks in one list: the count at its foot.
+pub const LIST_DONE_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "reminders.list_done_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_by_home \
+                CROSS JOIN task t ON t.id = e.id \
+              WHERE e.parent_id = :list_id AND e.kind = 'task' AND e.deleted_at IS NULL \
+                AND t.status = 'done'",
+        params: &[param("list_id", ParamTy::Id)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("count"),
+);
+
+/// The subtasks of a list's tasks, one read for the whole list: drawn under their parents.
+pub const LIST_SUBTASKS: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.list_subtasks",
+        shape: Shape::BoundedChild,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
+              FROM entity p INDEXED BY entity_by_home \
+                CROSS JOIN entity e INDEXED BY entity_by_home ON e.parent_id = p.id AND e.kind = 'task' \
+                CROSS JOIN task t ON t.id = e.id \
+              WHERE p.parent_id = :list_id AND p.kind = 'task' AND p.deleted_at IS NULL \
+                AND e.deleted_at IS NULL LIMIT 201",
+        params: &[param("list_id", ParamTy::Id)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: 200,
+        cursor: &[],
+    },
+    TaskSummary::of,
+);
+
+/// What a task is about and tagged with: the "@ person" and "#tag" of its meta line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskMark {
+    pub kind: String,
+    pub title: String,
+}
+
+impl TaskMark {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            kind: row.get("kind")?,
+            title: row.get("title")?,
+        })
+    }
+}
+
+pub const TASK_MARKS: Read<TaskMark> = read(
+    ReadDecl {
+        name: "reminders.task_marks",
+        shape: Shape::BoundedChild,
+        sql: "SELECT e.kind AS kind, e.title AS title FROM edge x \
+                JOIN entity e ON e.id = x.to_id \
+              WHERE x.from_id = :id AND x.rel IN ('about', 'tagged') \
+                AND e.kind IN ('person', 'tag') AND e.deleted_at IS NULL \
+              ORDER BY x.rel, x.to_id LIMIT 9",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["edge"],
+        across: &["entity"],
+        bound: 8,
+        cursor: &[],
+    },
+    TaskMark::of,
+);
+
+pub const SUBTASKS: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.subtasks",
+        shape: Shape::BoundedChild,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
+              FROM entity e INDEXED BY entity_by_home JOIN task t ON t.id = e.id \
+              WHERE e.parent_id = :task_id AND e.kind = 'task' AND e.deleted_at IS NULL \
+              ORDER BY e.updated_at DESC, e.id DESC LIMIT 101",
+        params: &[param("task_id", ParamTy::Id)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: 100,
+        cursor: &[],
+    },
+    TaskSummary::of,
+);
+
+pub const SERIES: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.series",
+        shape: Shape::BoundedChild,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, ifnull(t.due, '') AS at \
+              FROM task t INDEXED BY task_by_series JOIN entity e ON e.id = t.id \
+              WHERE t.series_id = :series_id AND e.deleted_at IS NULL \
+              ORDER BY t.due ASC, t.id ASC LIMIT 51",
+        params: &[param("series_id", ParamTy::Id)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: 50,
+        cursor: &[],
+    },
+    TaskSummary::of,
+);
+
+pub const BY_ID: Read<TaskDetail> = read(
+    ReadDecl {
+        name: "reminders.by_id",
+        shape: Shape::ByKey,
+        sql: "SELECT task.id AS id, entity.title AS title, entity.parent_id AS parent_id, \
+                task.status AS status, task.priority AS priority, task.due AS due, \
+                task.due_timing AS due_timing, task.zone AS zone, \
+                task.scheduled_on AS scheduled_on, task.done_at AS done_at, \
+                task.rule AS rule, task.anchor AS anchor, task.series_id AS series_id, \
+                task.section_id AS section_id, \
+                task.url AS url, task.description AS description, \
+                entity.starred_at AS starred_at, entity.arrived_via AS arrived_via, \
+                entity.arrived_label AS arrived_label, entity.created_at AS created_at \
+              FROM task JOIN entity ON entity.id = task.id \
+              WHERE task.id = :id AND entity.deleted_at IS NULL",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    TaskDetail::of,
+);
+
+/// A heading inside a task list (O-13).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SectionRow {
+    pub id: String,
+    pub title: String,
+    pub position: f64,
+}
+
+impl SectionRow {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            position: row.get("position")?,
+        })
+    }
+}
+
+/// A list's sections, in their order.
+pub const SECTIONS: Read<SectionRow> = read(
+    ReadDecl {
+        name: "reminders.sections",
+        shape: Shape::BoundedChild,
+        sql: "SELECT id, title, position FROM task_section INDEXED BY task_section_by_list \
+              WHERE list_id = :list_id \
+              ORDER BY position ASC, id ASC LIMIT 101",
+        params: &[param("list_id", ParamTy::Id)],
+        reads: &["task_section"],
+        across: &[],
+        bound: 100,
+        cursor: &[],
+    },
+    SectionRow::of,
+);
+
+pub const LISTS: Read<TaskListRow> = read(
+    ReadDecl {
+        name: "reminders.lists",
+        shape: Shape::PagedList,
+        sql: "SELECT c.id, e.title, c.color, c.icon \
+              FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
+              WHERE c.kind = 'task_list' AND e.deleted_at IS NULL AND c.id > :a \
+              ORDER BY c.id ASC LIMIT :n",
+        params: &[],
+        reads: &[],
+        across: &["container", "entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "a")],
+    },
+    TaskListRow::of,
+);
+
+pub const LIST_BY_ID: Read<TaskListRow> = read(
+    ReadDecl {
+        name: "reminders.list_by_id",
+        shape: Shape::ByKey,
+        sql: "SELECT entity.id AS id, entity.title AS title, container.color AS color, \
+                container.icon AS icon \
+              FROM entity CROSS JOIN container INDEXED BY sqlite_autoindex_container_1 \
+                ON container.id = entity.id \
+              WHERE entity.id = :id AND entity.kind = 'task_list' AND entity.deleted_at IS NULL",
+        params: &[param("id", ParamTy::Id)],
+        reads: &[],
+        across: &["container", "entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    TaskListRow::of,
+);
+
+pub const REMINDERS: Read<AlertRow> = read(
+    ReadDecl {
+        name: "reminders.reminders",
+        shape: Shape::BoundedChild,
+        sql: "SELECT id, offset_min FROM reminder \
+              WHERE entity_id = :task_id AND ifnull(date_id, x'') = x'' AND ifnull(field_id, x'') = x'' \
+              ORDER BY offset_min ASC LIMIT 21",
+        params: &[param("task_id", ParamTy::Id)],
+        reads: &["reminder"],
+        across: &[],
+        bound: 20,
+        cursor: &[],
+    },
+    AlertRow::of,
+);
+
+pub const SNOOZE: Read<SnoozeRow> = read(
+    ReadDecl {
+        name: "reminders.snooze",
+        shape: Shape::BoundedChild,
+        sql: "SELECT snoozed_until AS until FROM reminder \
+              WHERE entity_id = :id AND ifnull(date_id, x'') = x'' AND ifnull(field_id, x'') = x'' \
+                AND snoozed_until IS NOT NULL LIMIT 17",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["reminder"],
+        across: &[],
+        bound: 16,
+        cursor: &[],
+    },
+    SnoozeRow::of,
+);
+
+pub const READS: &[ReadDecl] = &[
+    TRASH.decl,
+    TODAY_DUE.decl,
+    TODAY_SCHEDULED.decl,
+    OPEN_BY_DUE.decl,
+    OPEN_UNDATED.decl,
+    INBOX.decl,
+    INBOX_COUNT.decl,
+    SMART_COUNTS.decl,
+    LIST_OPEN_COUNT.decl,
+    TRASH_COUNT.decl,
+    COMPLETED.decl,
+    STARRED.decl,
+    IN_LIST.decl,
+    IN_LIST_DONE.decl,
+    LIST_DONE_COUNT.decl,
+    LIST_SUBTASKS.decl,
+    TASK_MARKS.decl,
+    SUBTASKS.decl,
+    SERIES.decl,
+    BY_ID.decl,
+    LISTS.decl,
+    LIST_BY_ID.decl,
+    SECTIONS.decl,
+    REMINDERS.decl,
+    SNOOZE.decl,
+];
+
+pub const KINDS: &[KindDecl] = &[
+    KindDecl::new(
+        "task",
+        "reminders",
+        "task",
+        "tasks",
+        Trash::Listed("reminders.trash"),
+    )
+    .sits_in(&["task_list", "task"])
+    .takes_captures()
+    .holds(&["task", "photo", "document"], &["entity.held_counts"])
+    .footers(&[
+        Footer::Attachments,
+        Footer::Linked,
+        Footer::MentionedIn,
+        Footer::Origin,
+        Footer::Says,
+    ])
+    .exports(Export::File {
+        header: "centraid.tasks.v1",
+        format: exported,
+    })
+    .shares(Share::Payload(plain)),
+    KindDecl::new(
+        "task_list",
+        "reminders",
+        "task list",
+        "task lists",
+        Trash::Listed("reminders.trash"),
+    )
+    .holds(&["task"], &["entity.held_counts"])
+    .exports(Export::Within("task")),
+];

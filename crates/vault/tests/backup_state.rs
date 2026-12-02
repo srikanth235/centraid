@@ -2,7 +2,7 @@
 //! constraint the code states written with raw SQL, and the crash a rename leaves behind.
 //! Counts and rows, never durations.
 
-use centraid_media::sealed::{Class, Digest, Name, PlaintextHash, Ref};
+use centraid_media::sealed::{Class, Digest, EncodingProfile, Name, PlaintextHash, Ref};
 use centraid_vault::backup::PlaneError;
 use centraid_vault::backup::staging::{self, Staging};
 use centraid_vault::backup::state::{
@@ -20,7 +20,8 @@ fn paired(id: &str, epoch: u64) -> Gateway {
     Gateway::paired(
         id.to_owned(),
         vec!["192.168.1.5:7443".to_owned()],
-        vec![1, 2, 3],
+        Some("https://relay.example.com".to_owned()),
+        false,
         "the desk".to_owned(),
         epoch,
         100,
@@ -40,7 +41,7 @@ fn refused(connection: &Connection, sql: &str, params: impl rusqlite::Params) ->
 }
 
 #[test]
-fn the_schema_has_no_outbox_and_one_rung() {
+fn the_device_ladder_keeps_pending_discovery_removals() {
     let (_dir, state) = open();
     let connection = state.connection();
     let mut tables: Vec<String> = connection
@@ -57,14 +58,16 @@ fn the_schema_has_no_outbox_and_one_rung() {
             "blob_chunk",
             "device",
             "dirty_range",
+            "discovery_removal",
             "gateway",
             "local_bytes",
             "node",
-            "os_bundle",
+            "pinned_checkpoint",
+            "sqlite_sequence",
             "staged",
             "undone"
         ],
-        "pairings, what each confirmed, the node cache, staging, the device row, folded dirty ranges, undone names, local bytes, blob chunk refs and OS bundles"
+        "pairings, what each confirmed, the node cache, pinned checkpoints, staging, the device row, folded dirty ranges, undone names, local bytes and blob chunk refs"
     );
     assert!(!tables.iter().any(|table| table.contains("outbox")));
     let (application_id, version): (i64, i64) = (
@@ -75,7 +78,7 @@ fn the_schema_has_no_outbox_and_one_rung() {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("version"),
     );
-    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 1));
+    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 2));
     assert_eq!(STATE_APPLICATION_ID, 0x4342_5332);
 }
 
@@ -84,13 +87,14 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
     let (_dir, state) = open();
     let c = state.connection();
     state.add_gateway(&paired(GATEWAY, 1)).expect("pairs");
-    let hex = "ab".repeat(32);
+    let raw = [0xab_u8; 32];
+    let blob: &[u8] = &raw;
 
     // gateway
     assert!(
         refused(
             c,
-            "INSERT INTO gateway (gateway_id, addrs, cert_der, label, epoch, paired_ms) VALUES ('g', '[]', x'', 'l', 0, 1)",
+            "INSERT INTO gateway (gateway_id, addrs, label, epoch, paired_ms) VALUES ('g', '[]', 'l', 0, 1)",
             []
         ),
         "epoch >= 1"
@@ -98,10 +102,26 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
     assert!(
         refused(
             c,
-            "INSERT INTO gateway (gateway_id, addrs, cert_der, label, epoch, paired_ms) VALUES ('', '[]', x'', 'l', 1, 1)",
+            "INSERT INTO gateway (gateway_id, addrs, label, epoch, paired_ms) VALUES ('', '[]', 'l', 1, 1)",
             []
         ),
         "an id"
+    );
+    assert!(
+        refused(
+            c,
+            "INSERT INTO gateway (gateway_id, addrs, relay_url, label, epoch, paired_ms) VALUES ('g2', '[]', '', 'l', 1, 1)",
+            []
+        ),
+        "relay_url is null or non-empty"
+    );
+    assert!(
+        refused(
+            c,
+            "INSERT INTO gateway (gateway_id, addrs, relay_url, relay_custom, label, epoch, paired_ms) VALUES ('g3', '[]', NULL, 1, 'l', 1, 1)",
+            []
+        ),
+        "relay_custom requires a relay_url"
     );
     assert!(
         refused(c, "UPDATE gateway SET reach = 'asleep'", []),
@@ -116,25 +136,21 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         "an epoch needs moved"
     );
     assert!(
-        refused(c, "UPDATE gateway SET conf = ?1", [&hex]),
+        refused(c, "UPDATE gateway SET conf = ?1", [blob]),
         "a confirmation needs its time"
     );
     assert!(
-        refused(
-            c,
-            "UPDATE gateway SET troot = ?1, troot_ms = 1",
-            ["NOT-HEX"]
-        ),
-        "a name is 64 hex"
+        refused(c, "UPDATE gateway SET troot = x'0102', troot_ms = 1", []),
+        "a name is 32 bytes"
     );
     assert!(
-        refused(c, "UPDATE gateway SET oroot = ?1", [&hex]),
+        refused(c, "UPDATE gateway SET oroot = ?1", [blob]),
         "a confirmation needs its time"
     );
     assert!(refused(c, "UPDATE gateway SET sample_counter = -1", []));
     assert!(refused(c, "UPDATE gateway SET generation = -1", []));
     assert!(refused(c, "UPDATE gateway SET directory_dirty = 2", []));
-    assert!(refused(c, "UPDATE gateway SET scrub_cursor = 'x'", []));
+    assert!(refused(c, "UPDATE gateway SET scrub_cursor = x'01'", []));
     assert!(refused(c, "UPDATE gateway SET regressed = 2", []));
     assert!(
         refused(c, "UPDATE gateway SET collected_ms = -1", []),
@@ -151,14 +167,14 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
     // node
     assert!(refused(
         c,
-        "INSERT INTO node (name, plaintext) VALUES ('short', x'01')",
+        "INSERT INTO node (name, plaintext) VALUES (x'0102', x'01')",
         []
     ));
     assert!(
         refused(
             c,
             "INSERT INTO node (name, plaintext) VALUES (?1, x'')",
-            [&hex]
+            [blob]
         ),
         "a node has bytes"
     );
@@ -166,12 +182,12 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
     assert!(refused(
         c,
         "INSERT INTO staged (name, path, size) VALUES (?1, 'p', -1)",
-        [&hex]
+        [blob]
     ));
     assert!(refused(
         c,
         "INSERT INTO staged (name, path, size) VALUES (?1, '', 1)",
-        [&hex]
+        [blob]
     ));
     // device
     assert!(
@@ -179,7 +195,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         "one row"
     );
     assert!(
-        refused(c, "UPDATE device SET newest = ?1", [&hex]),
+        refused(c, "UPDATE device SET newest = ?1", [blob]),
         "a root needs its time"
     );
     assert!(
@@ -199,7 +215,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
     assert!(
         c.execute(
             "INSERT INTO undone (gateway_id, name, until_ms) VALUES ('nobody', ?1, 1)",
-            [&hex]
+            [blob]
         )
         .is_err(),
         "an undone name belongs to a paired gateway"
@@ -209,7 +225,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         refused(
             c,
             "INSERT INTO local_bytes (hash, source) VALUES (?1, 'os')",
-            [&hex]
+            [blob]
         ),
         "a library row needs its reference"
     );
@@ -217,7 +233,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         refused(
             c,
             "INSERT INTO local_bytes (hash, source, ref) VALUES (?1, 'store', 'x')",
-            [&hex]
+            [blob]
         ),
         "a store row has none"
     );
@@ -225,33 +241,16 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         refused(
             c,
             "INSERT INTO local_bytes (hash, source, edited) VALUES (?1, 'store', 1)",
-            [&hex]
+            [blob]
         ),
         "only a library item is edited"
-    );
-    // os_bundle
-    assert!(
-        refused(
-            c,
-            "INSERT INTO os_bundle (name, path) VALUES ('short', '/tmp/x')",
-            []
-        ),
-        "an os_bundle name is 64 hex"
-    );
-    assert!(
-        refused(
-            c,
-            "INSERT INTO os_bundle (name, path) VALUES (?1, '')",
-            [&hex]
-        ),
-        "an os_bundle path is non-empty"
     );
     // blob_chunk
     assert!(
         refused(
             c,
             "INSERT INTO blob_chunk (hash, class, idx, name, digest, len) VALUES (?1, 1, 0, ?1, ?1, 100)",
-            [&hex]
+            [blob]
         ),
         "blob_chunk class is only 2 (Thumbnails) or 3 (Originals)"
     );
@@ -259,7 +258,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         refused(
             c,
             "INSERT INTO blob_chunk (hash, class, idx, name, digest, len) VALUES (?1, 4, 0, ?1, ?1, 100)",
-            [&hex]
+            [blob]
         ),
         "blob_chunk class rejects out-of-range values"
     );
@@ -267,7 +266,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         refused(
             c,
             "INSERT INTO blob_chunk (hash, class, idx, name, digest, len) VALUES (?1, 2, -1, ?1, ?1, 100)",
-            [&hex]
+            [blob]
         ),
         "blob_chunk idx >= 0"
     );
@@ -275,7 +274,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         refused(
             c,
             "INSERT INTO blob_chunk (hash, class, idx, name, digest, len) VALUES (?1, 3, 0, ?1, ?1, 0)",
-            [&hex]
+            [blob]
         ),
         "blob_chunk len > 0"
     );
@@ -394,7 +393,7 @@ fn a_file_that_is_not_ours_or_is_newer_is_refused() {
     drop(DeviceState::open(&newer).expect("founds"));
     Connection::open(&newer)
         .expect("opens")
-        .pragma_update(None, "user_version", 2)
+        .pragma_update(None, "user_version", 3)
         .expect("a later rung");
     assert!(DeviceState::open(&newer).is_err());
 }
@@ -556,38 +555,42 @@ fn a_crash_between_fsync_and_rename_leaves_only_a_partial_which_open_sweeps() {
 }
 
 #[test]
-fn os_bundles_persist_across_reopen_and_rotate_by_set_difference() {
-    use std::path::PathBuf;
+fn gateway_relay_fields_round_trip_and_update_on_re_pair() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let db = dir.path().join("v.state.db");
-    let p1 = PathBuf::from("/tmp/bundle-1");
-    let p2 = PathBuf::from("/tmp/bundle-2");
-    let p3 = PathBuf::from("/tmp/bundle-3");
     {
         let state = DeviceState::open(&db).expect("opens");
         state
-            .put_os_bundle(&name(1), "/tmp/bundle-1")
-            .expect("puts");
-        let gone = state
-            .rotate_os_bundles(&[(name(1), p1.clone()), (name(2), p2.clone())])
-            .expect("rotates");
-        assert!(gone.is_empty(), "p1 is still in current: {gone:?}");
+            .add_gateway(&Gateway::paired(
+                GATEWAY.to_owned(),
+                vec!["192.168.1.5:7443".to_owned()],
+                Some("https://relay.example.com".to_owned()),
+                true,
+                "home".to_owned(),
+                1,
+                100,
+            ))
+            .expect("pairs");
     }
     let state = DeviceState::open(&db).expect("reopens");
-    assert_eq!(
-        state.os_bundles().expect("lists"),
-        vec![(name(1), p1.clone()), (name(2), p2.clone())]
-    );
-    // Rotating with overlapping p2 and new p3 retires only p1.
-    let gone = state
-        .rotate_os_bundles(&[(name(2), p2.clone()), (name(3), p3.clone())])
-        .expect("rotates");
-    assert_eq!(gone, vec![p1]);
-    // Rotating to empty retires p2 and p3.
-    let mut gone = state.rotate_os_bundles(&[]).expect("clears");
-    gone.sort();
-    assert_eq!(gone, vec![p2, p3]);
-    assert!(state.os_bundles().expect("empty").is_empty());
+    let gw = state.gateway(GATEWAY).expect("reads").expect("present");
+    assert_eq!(gw.relay_url.as_deref(), Some("https://relay.example.com"));
+    assert!(gw.relay_custom);
+
+    state
+        .add_gateway(&Gateway::paired(
+            GATEWAY.to_owned(),
+            vec!["192.168.1.6:7443".to_owned()],
+            None,
+            false,
+            "home".to_owned(),
+            1,
+            200,
+        ))
+        .expect("re-pairs");
+    let updated = state.gateway(GATEWAY).expect("reads").expect("present");
+    assert_eq!(updated.relay_url, None);
+    assert!(!updated.relay_custom);
 }
 
 #[test]
@@ -632,12 +635,14 @@ fn gateway_notes_blob_chunks_and_dirty_ranges_round_trip() {
         digest: Digest::of(b"thumb"),
         len: 120,
         class: Class::Thumbnails,
+        profile: EncodingProfile::Raw,
     };
     let orig_ref = Ref {
         name: name(11),
         digest: Digest::of(b"orig"),
         len: 4096,
         class: Class::Originals,
+        profile: EncodingProfile::Raw,
     };
     assert!(
         state

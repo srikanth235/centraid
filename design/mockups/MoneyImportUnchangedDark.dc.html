@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Statement import has no changes (dark)</title>
+<script src="./support.js"></script>
+<style>
+body{margin:0;font-family:Geist,system-ui,sans-serif;color:var(--text-ink);background:var(--surface-page)}
+</style>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+</helmet>
+<div data-theme="dark" style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);">
+  <header style="display:flex;align-items:center;padding:56px 16px 0;">
+    <button aria-label="Back to Money" style="width:44px;height:44px;border-radius:22px;background:var(--glass-bar);border:1px solid var(--surface-border);box-shadow:0 6px 20px var(--shadow-card);display:grid;place-items:center;color:var(--text-ink);font-size:20px;">‹</button>
+  </header>
+  <h1 style="font-size:30px;line-height:36px;margin:12px 16px 12px;">Import statement</h1>
+  <main style="padding:4px 16px 110px;">
+    <section style="background:var(--surface-card);border:1px solid var(--surface-border);border-radius:16px;padding:14px;">
+      <div style="font-size:13px;color:var(--text-meta);">File</div>
+      <div style="font-size:16px;font-weight:600;margin-top:3px;">HDFC_Oct2026.csv</div>
+      <div style="font-size:13px;color:var(--text-meta);margin-top:10px;">Into · HDFC Savings ····4821</div>
+    </section>
+    <section style="margin-top:12px;background:var(--app-money-tint);border:1px solid var(--app-money-line);border-radius:16px;padding:16px;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span aria-hidden="true" style="width:28px;height:28px;border-radius:14px;background:var(--app-money-fill);color:var(--on-fill);display:grid;place-items:center;font-weight:700;">✓</span>
+        <h2 style="font-size:17px;line-height:23px;margin:0;">No transactions changed</h2>
+      </div>
+      <div style="font-size:14px;line-height:21px;color:var(--text-body);margin-top:8px;">This statement is already up to date.</div>
+    </section>
+    <section style="margin-top:12px;background:var(--surface-card);border:1px solid var(--surface-border);border-radius:16px;padding:14px;">
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px;">
+        <div><div style="font-size:22px;font-weight:700;">0</div><div style="font-size:13px;color:var(--text-meta);">Added</div></div>
+        <div><div style="font-size:22px;font-weight:700;">0</div><div style="font-size:13px;color:var(--text-meta);">Matched</div></div>
+        <div><div style="font-size:22px;font-weight:700;">0</div><div style="font-size:13px;color:var(--text-meta);">Updated</div></div>
+        <div><div style="font-size:22px;font-weight:700;">1</div><div style="font-size:13px;color:var(--text-meta);">Unchanged</div></div>
+      </div>
+    </section>
+  </main>
+  <footer style="position:absolute;left:0;right:0;bottom:0;padding:12px 16px 30px;background:var(--surface-page);">
+    <div style="font-size:13px;line-height:19px;color:var(--text-meta);text-align:center;">0 added, 0 matched, 0 updated, 1 unchanged</div>
+  </footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>class Component extends DCLogic { renderVals() { return {}; } }</script>
+</body>
+</html>

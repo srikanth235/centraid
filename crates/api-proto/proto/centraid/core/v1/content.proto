@@ -191,6 +191,9 @@ enum StageSource {
   // One OS original streamed into a core-owned whole-vault ZIP job. It is
   // hashed and checked against that job's snapshot, never stored in ByteStore.
   STAGE_SOURCE_EXPORT_ARCHIVE = 3;
+  // Streams only through Rust's BLAKE3 hasher. It returns measured hash and
+  // length without writing the byte store or backup ledger.
+  STAGE_SOURCE_HASH_ONLY = 4;
 }
 
 message StageChunk {

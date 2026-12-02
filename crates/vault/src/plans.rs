@@ -40,45 +40,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::Result;
 use crate::file::Vault;
-use crate::page::RawPage;
 use crate::value::Value;
 
-/// A page read the tap kept: the spec's name (`(raw)` for a statement a caller
-/// composed) and the statement the vault composed from it, with its binds.
-#[derive(Debug, Clone)]
-pub struct TappedPage {
-    pub name: String,
-    pub page: RawPage,
-}
-
 impl Vault {
-    /// Start keeping the statement of every page read, until
-    /// [`Self::take_tapped_pages`]. A second call starts over.
-    ///
-    /// **A measurement hook, for the plan sweep and nothing else.** It is read-only (it
-    /// keeps the text and binds of statements that run anyway and changes no read's
-    /// answer), and it is not reachable from `crates/core-ffi`: the shell's
-    /// surface is `Handle::call`, and `with_vault`, the only way to a [`Vault`], is
-    /// used there by its tests and fixture binaries, never exported.
-    pub fn tap_pages(&self) {
-        *self.page_tap.borrow_mut() = Some(Vec::new());
-    }
-
-    /// The page reads since [`Self::tap_pages`], and stop keeping them.
-    pub fn take_tapped_pages(&self) -> Vec<TappedPage> {
-        self.page_tap.borrow_mut().take().unwrap_or_default()
-    }
-
-    /// Keep a page read, if a test is tapping.
-    pub(crate) fn tapped(&self, name: &str, page: &RawPage) {
-        if let Some(tap) = self.page_tap.borrow_mut().as_mut() {
-            tap.push(TappedPage {
-                name: name.to_owned(),
-                page: page.clone(),
-            });
-        }
-    }
-
     /// The plan SQLite chooses for `sql`, one line of `detail` per step.
     ///
     /// A parameter the caller left unbound is bound to `NULL`.
@@ -494,7 +458,8 @@ impl Vault {
 
 /// Is `index` an index whose leading columns are a foreign key's child columns of `table` (whole,
 /// or partial on `<column> IS NOT NULL`)? A partial index serves the key when its predicate is the
-/// one a lookup by the key implies.
+/// one a lookup by the key implies. A vocabulary key's `<col>_domain` is a constant, so only its code
+/// column counts.
 fn serves_a_foreign_key(
     connection: &rusqlite::Connection,
     index: &str,
@@ -516,7 +481,8 @@ fn serves_a_foreign_key(
         .collect::<std::result::Result<_, _>>()?;
     let mut keys: std::collections::BTreeMap<i64, Vec<(i64, String)>> = Default::default();
     let mut foreign = connection.prepare(&format!(
-        "SELECT id, seq, \"from\" FROM pragma_foreign_key_list('{table}')"
+        "SELECT id, seq, \"from\" FROM pragma_foreign_key_list('{table}')
+          WHERE NOT (\"table\" = 'vocab' AND \"from\" LIKE '%\\_domain' ESCAPE '\\')"
     ))?;
     for row in foreign.query_map([], |row| {
         Ok((
@@ -654,20 +620,8 @@ mod tests {
     }
 
     #[test]
-    fn a_tapped_page_read_keeps_its_statement() {
+    fn table_rows_counts_real_tables_and_skips_virtual_tables() {
         let (dir, vault) = founded();
-        vault.tap_pages();
-        vault
-            .page_raw(&RawPage {
-                sql: "SELECT id FROM entity LIMIT 5".to_owned(),
-                binds: Vec::new(),
-                limit: 5,
-            })
-            .expect("it pages");
-        let tapped = vault.take_tapped_pages();
-        assert_eq!(tapped.len(), 1);
-        assert_eq!(tapped[0].name, "(raw)");
-        assert!(vault.take_tapped_pages().is_empty(), "taking stops the tap");
         let counts = vault.table_rows().expect("it counts");
         assert!(counts["entity"] >= 1, "{counts:?}");
         assert!(

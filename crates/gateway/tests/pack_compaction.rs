@@ -75,7 +75,12 @@ async fn sparse_pack_compaction_after_purge_rewrites_live_slices_and_unlinks_old
     let initial_packs = gateway.shared().store().pack_files().expect("lists");
     assert_eq!(initial_packs.len(), 1);
     let initial_pack_id = initial_packs[0].pack_id;
-    assert_eq!(initial_packs[0].len, 4 * 128 * 1024);
+    let pack_magic = centraid_gateway::server::store::PACK_MAGIC.len() as u64;
+    let entry_hdr = centraid_gateway::server::store::PACK_ENTRY_HEADER_BYTES;
+    assert_eq!(
+        initial_packs[0].len,
+        pack_magic + 4 * (entry_hdr + 128 * 1024)
+    );
 
     // Soft-delete frames[0] and frames[2] (256 KiB = 50% of 512 KiB).
     member.generation += 1;
@@ -136,8 +141,8 @@ async fn sparse_pack_compaction_after_purge_rewrites_live_slices_and_unlinks_old
     );
     assert_eq!(
         after_packs[0].len,
-        2 * 128 * 1024,
-        "new packfile holds only the 256 KiB of live objects"
+        pack_magic + 2 * (entry_hdr + 128 * 1024),
+        "new packfile holds only the 256 KiB of live objects plus pack headers"
     );
 
     // Every surviving object's bytes, subranges, and digests remain exact.
@@ -215,7 +220,13 @@ async fn small_pack_coalescing_merges_multiple_small_packs_and_preserves_bytes()
         4,
         "four small packfiles before coalescing"
     );
-    let expected_total_bytes: u64 = all_frames.iter().map(|f| f.bytes.len() as u64).sum();
+    let pack_magic = centraid_gateway::server::store::PACK_MAGIC.len() as u64;
+    let entry_hdr = centraid_gateway::server::store::PACK_ENTRY_HEADER_BYTES;
+    let expected_total_bytes: u64 = pack_magic
+        + all_frames
+            .iter()
+            .map(|f| entry_hdr + f.bytes.len() as u64)
+            .sum::<u64>();
 
     let coalesced = compact_packs_once(gateway.shared()).expect("coalesces small packs");
     assert_eq!(
@@ -278,17 +289,11 @@ async fn small_pack_coalescing_merges_multiple_small_packs_and_preserves_bytes()
 /// `NOT_FOUND`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn get_and_fetch_complete_cleanly_when_compaction_unlinks_old_packfile_mid_stream() {
-    use http_body_util::BodyExt as _;
-    use hyper_util::rt::TokioIo;
-    use tokio_rustls::TlsConnector;
-    use tokio_rustls::rustls::pki_types::ServerName;
+    use centraid_gateway::rules::wire::{ALPN, RpcOp, RpcRequest, RpcResponse};
 
     let dir = tempfile::tempdir().expect("a temp dir");
     let gateway = spawn(dir.path()).await.expect("spawned");
 
-    // Upload two separate small bundles so `compact_packs_once` will coalesce
-    // them into a new packfile and unlink the originals. Use > 256 KiB per
-    // object so streaming takes multiple chunks after the response headers.
     let f0 = make_frame("stream-0", 512 * 1024);
     let f1 = make_frame("stream-1", 512 * 1024);
 
@@ -326,68 +331,70 @@ async fn get_and_fetch_complete_cleanly_when_compaction_unlinks_old_packfile_mid
         .expect("lists raw vault packs");
     assert_eq!(raw_old_packs.len(), 2);
 
-    let tls_config = centraid_gateway::client::tls::client_config(
-        centraid_gateway::client::tls::Trust::Certificate(gateway.cert_der.clone()),
-    );
-
-    // 1. Start GET /o/<f0.name>, read headers (200 OK), then run compaction so
-    //    both old packfiles are unlinked while GET body is still unread.
-    let get_socket = tokio::net::TcpStream::connect(gateway.addr)
+    let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(iroh::RelayMode::Disabled)
+        .bind()
+        .await
+        .expect("client ep");
+    let conn = ep
+        .connect(gateway.endpoint_addr(), ALPN)
         .await
         .expect("connects");
-    let get_tls = TlsConnector::from(tls_config.clone())
-        .connect(ServerName::try_from("localhost").expect("name"), get_socket)
-        .await
-        .expect("handshakes");
-    let (mut get_sender, get_conn) = hyper::client::conn::http1::handshake(TokioIo::new(get_tls))
-        .await
-        .expect("http1");
-    tokio::spawn(get_conn);
-    let get_req = hyper::Request::builder()
-        .method("GET")
-        .uri(format!("/v1/v/{raw_vault}/o/{}", f0.name))
-        .header("host", gateway.addr.to_string())
-        .header("authorization", format!("Bearer {}", raw_paired.token))
-        .body(http_body_util::Empty::<bytes::Bytes>::new())
-        .expect("request");
-    let get_resp = get_sender.send_request(get_req).await.expect("GET headers");
-    assert_eq!(get_resp.status(), 200);
 
-    // 2. Also start POST /fetch for both f0 and f1, receive headers (200 OK)
-    //    before reading the body.
-    let fetch_socket = tokio::net::TcpStream::connect(gateway.addr)
-        .await
-        .expect("connects");
-    let fetch_tls = TlsConnector::from(tls_config)
-        .connect(
-            ServerName::try_from("localhost").expect("name"),
-            fetch_socket,
-        )
-        .await
-        .expect("handshakes");
-    let (mut fetch_sender, fetch_conn) =
-        hyper::client::conn::http1::handshake(TokioIo::new(fetch_tls))
-            .await
-            .expect("http1");
-    tokio::spawn(fetch_conn);
-    let fetch_body = serde_json::to_vec(&serde_json::json!({
-        "names": [f0.name.to_string(), f1.name.to_string()],
-    }))
+    // 1. Start Get for f0 and read its RpcResponse::Object header before compaction.
+    let (mut get_send, mut get_recv) = conn.open_bi().await.expect("get open_bi");
+    let get_req = serde_json::to_vec(&RpcRequest {
+        op: RpcOp::Get {
+            vault: raw_vault,
+            name: f0.name,
+            range: None,
+        },
+        token: Some(raw_paired.token),
+    })
     .expect("json");
-    let fetch_req = hyper::Request::builder()
-        .method("POST")
-        .uri(format!("/v1/v/{raw_vault}/fetch"))
-        .header("host", gateway.addr.to_string())
-        .header("authorization", format!("Bearer {}", raw_paired.token))
-        .header("content-type", "application/json")
-        .header("content-length", fetch_body.len())
-        .body(http_body_util::Full::new(bytes::Bytes::from(fetch_body)))
-        .expect("request");
-    let fetch_resp = fetch_sender
-        .send_request(fetch_req)
+    get_send
+        .write_all(&u32::try_from(get_req.len()).expect("len").to_be_bytes())
         .await
-        .expect("POST fetch headers");
-    assert_eq!(fetch_resp.status(), 200);
+        .expect("len");
+    get_send.write_all(&get_req).await.expect("req");
+    let _ = get_send.finish();
+    let mut hdr_len = [0_u8; 4];
+    get_recv
+        .read_exact(&mut hdr_len)
+        .await
+        .expect("get hdr len");
+    let mut hdr_buf = vec![0_u8; u32::from_be_bytes(hdr_len) as usize];
+    get_recv.read_exact(&mut hdr_buf).await.expect("get hdr");
+    let get_hdr: RpcResponse = serde_json::from_slice(&hdr_buf).expect("parse get hdr");
+    assert!(matches!(get_hdr, RpcResponse::Object { size, .. } if size == f0.bytes.len() as u64));
+
+    // 2. Start Fetch for f0 + f1 and read its RpcResponse::FetchStream header before compaction.
+    let (mut fetch_send, mut fetch_recv) = conn.open_bi().await.expect("fetch open_bi");
+    let fetch_req = serde_json::to_vec(&RpcRequest {
+        op: RpcOp::Fetch {
+            vault: raw_vault,
+            names: vec![f0.name, f1.name],
+        },
+        token: Some(raw_paired.token),
+    })
+    .expect("json");
+    fetch_send
+        .write_all(&u32::try_from(fetch_req.len()).expect("len").to_be_bytes())
+        .await
+        .expect("len");
+    fetch_send.write_all(&fetch_req).await.expect("req");
+    let _ = fetch_send.finish();
+    fetch_recv
+        .read_exact(&mut hdr_len)
+        .await
+        .expect("fetch hdr len");
+    let mut fetch_hdr_buf = vec![0_u8; u32::from_be_bytes(hdr_len) as usize];
+    fetch_recv
+        .read_exact(&mut fetch_hdr_buf)
+        .await
+        .expect("fetch hdr");
+    let fetch_hdr: RpcResponse = serde_json::from_slice(&fetch_hdr_buf).expect("parse fetch hdr");
+    assert!(matches!(fetch_hdr, RpcResponse::FetchStream { .. }));
 
     // Compact while both response streams are open; old packfiles are unlinked.
     let shared_for_compact = gateway.shared().clone();
@@ -408,23 +415,17 @@ async fn get_and_fetch_complete_cleanly_when_compaction_unlinks_old_packfile_mid
         );
     }
 
-    // Both GET and POST /fetch finish streaming every byte intact.
-    let get_bytes = get_resp
-        .into_body()
-        .collect()
-        .await
-        .expect("GET body")
-        .to_bytes();
-    assert_eq!(get_bytes.as_ref(), f0.bytes.as_slice());
+    // Both Get and Fetch finish streaming every byte intact.
+    let mut get_bytes = vec![0_u8; f0.bytes.len()];
+    get_recv.read_exact(&mut get_bytes).await.expect("GET body");
+    assert_eq!(get_bytes.as_slice(), f0.bytes.as_slice());
 
-    let fetch_bytes = fetch_resp
-        .into_body()
-        .collect()
-        .await
-        .expect("fetch body")
-        .to_bytes();
     let expected_fetch_len = (HEADER_LEN + f0.bytes.len()) + (HEADER_LEN + f1.bytes.len());
-    assert_eq!(fetch_bytes.len(), expected_fetch_len);
+    let mut fetch_bytes = vec![0_u8; expected_fetch_len];
+    fetch_recv
+        .read_exact(&mut fetch_bytes)
+        .await
+        .expect("fetch body");
     assert_eq!(
         &fetch_bytes[HEADER_LEN..HEADER_LEN + f0.bytes.len()],
         f0.bytes.as_slice()
@@ -434,6 +435,7 @@ async fn get_and_fetch_complete_cleanly_when_compaction_unlinks_old_packfile_mid
         f1.bytes.as_slice()
     );
 
+    ep.close().await;
     gateway.shutdown().await;
 }
 

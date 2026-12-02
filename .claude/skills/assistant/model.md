@@ -1,33 +1,36 @@
-# The model pin, the adapter, the debug-only loaders
+# The assistant: unified bundles, lineage & pins (v0)
 
-The assistant is the pinned model (the base) plus, when the release names one, a small adapter that is on for vault turns only. Cloud and upload rules are in [safety.md](./safety.md).
+## Unified Bundle Manifest (`crates/assist/model.json`)
 
-## The record
+[`crates/assist/model.json`](../../../crates/assist/model.json) pins `current` and `compatible: []` bundles (`ModelManifest` in [`crates/assist/src/bundle.rs`](../../../crates/assist/src/bundle.rs)):
 
-- [`crates/assist/model.json`](../../../crates/assist/model.json) holds `current`, `previous` (the two-model window) and an optional `adapter`. [`record.rs`](../../../crates/assist/src/record.rs) reads it, and nothing else types a URL, hash or size.
-- An entry has: a Hugging Face URL pinned to a 40-character commit, file name, SHA-256, size in bytes, `tools_mode`, `tools_hash`, `prompt_hash`, the sorted `special_tokens` and where they came from (`file` or `declared`), and a score.
-- An adapter entry has the URL, SHA-256 and size, `base_sha256` (the base it was trained against), the same two hashes, and a score.
-- The release profile refuses a token list that is `declared`, so a record a release ships is pinned from the file.
-- Only `cargo xtask model-pin` writes it ([`model_pin.rs`](../../../crates/xtask/src/model_pin.rs)). It fetches and uploads nothing.
-  - Base: `--url --file --tools-mode [--score] [--replace]`. Size and SHA-256 come from the file. The hashes come from `cargo run -p centraid-assist --example runtime_hashes`. The tokens are read from the GGUF metadata. The standing entry becomes `previous` unless `--replace`.
-  - Adapter: `--adapter-url --adapter-file [--adapter-score]`, written against the base the record then pins. `--no-adapter` removes it. Pinning a new base drops an adapter made for the old one.
-- The gate step `model-record` runs [`tests/model_record.rs`](../../../crates/assist/tests/model_record.rs). It refuses a hash that differs from the runtime's, a URL that is not a commit, an adapter made for another base or catalogue, and the same file pinned twice. On the `release` profile it also refuses a declared token list. What moves the hashes: [contract.md](./contract.md).
+- `current.protocol_hash`: must equal compiled `centraid_assist::manifest::PROTOCOL_HASH`.
+- `current.base`: `Qwen3.5-0.8B-Q4_0.gguf` commit-pinned Hugging Face URL, SHA-256, byte size, and `special_tokens` read directly from the GGUF tokenizer (`special_tokens_source: "file"`).
+- `current.mmproj`: `Qwen3.5-0.8B-mmproj-F16.gguf` commit-pinned Hugging Face URL, SHA-256, and byte size (unified text + vision from day 1).
+- `current.adapter`: `null` (zero-shot) or an `AdapterLineage` object carrying `asset` plus `dataset_tag`, `dataset_sha256`, `heldout_tag`, `trained_catalog_hash`, `protocol_hash`, `base_sha256`, `git_commit`, `seed`, and measured `eval` rates.
 
-## What the phone does with it
+Assets are stored on disk by SHA-256 digest. Setup and updates compute `digests(current) \ digests_on_disk` (`0 B` on schema-only updates, ~12–24 MB on adapter updates, ~780 MB on fresh setup).
 
-- The shell fetches a pinned file only when the member asks. A phone holding `previous` keeps chatting and is offered `current` in a row above the composer. The new file is fetched beside the old, loaded, then the old one is deleted. An older model says an update is needed.
-- [`adapter::decide`](../../../crates/assist/src/adapter.rs) is the one rule. The adapter is used only while the release names one, it was trained against the base in use, it was trained on this build's catalogue and prompt, and its file is on the phone at the recorded size. Anything else is the stock model under the same grammar, with no error shown.
-- The local name is `centraid-adapter-<first 12 hex of the SHA-256>.gguf`, so a newer adapter is a different file. Cases are in `contracts/assist/adapter-cases.json` and `adapter-offer-cases.json`.
-- `adapter::for_vault_turn` is the per-turn switch. The core wraps the model in `Switched` for a native turn only. An attached or free reply never turns it on.
-- The download quotes base plus adapter as one size and runs through one `ModelDownload` effect. An adapter that does not arrive or will not load leaves the base alone.
-- The engine reads the adapter header first ([`assist-llama/src/adapter.rs`](../../../crates/assist-llama/src/adapter.rs)) and refuses a file that is not an adapter or is for another architecture. The host then loads the base alone.
-- A model loaded before its adapter arrived counts as not ready. It reloads when no turn is running, or the next time the tab opens.
-- An adapter file the release does not name is removed as a leftover when the model in use is the current one.
+## Dual-Stamped Lineage & Atomic Activation
 
-## Debug-only loaders that cannot ship
+Every adapter stamps its lineage into both `model.json` and the `.gguf` header (`centraid.*` metadata keys). The model-record gate checks the digest, byte count and all nine GGUF lineage values for each published adapter. Set `CENTRAID_ASSIST_ASSET_DIR` to a verified download directory for offline checks. Both `cargo xtask model-pin` and runtime load (`crates/assist-llama/src/adapter.rs`) verify exact equality.
 
-- `CENTRAID_DEV_MODEL=<repo>@<commit>/<file>`, with `CENTRAID_DEV_MODEL_SHA256` and `CENTRAID_DEV_MODEL_BYTES`, swaps in a named file for the pin. It keeps the pinned entry's hashes and clears `previous` and the adapter. It lives in `record.rs`.
-- `CENTRAID_DEV_CHAT_SCRIPT=<json>`, or on Android the file `/data/local/tmp/centraid-dev-chat-script.json`, puts a scripted model in the slot with no weights. It lives in [`assist-llama/src/lib.rs`](../../../crates/assist-llama/src/lib.rs). The mobile Maestro flows use both.
-- Each read sits in a function under `debug_assertions`, with a release twin that looks at nothing.
-- [`dev_paths.rs`](../../../crates/xtask/src/dev_paths.rs) proves it two ways. `source_gaps` fails when any name in `NEEDLES` is read in a function that is not gated. The `release-build` step then scans the release build's linked outputs for the names, and fails when it finds no core library to look in.
-- A new debug-only name goes into `NEEDLES` in the same change.
+On device, bundle activation follows: free-space check -> resumable `.part` download -> SHA-256 check -> text/tool + image self-test -> atomic pointer flip -> retain prior working bundle across one cold reopen -> automatic fallback to prior bundle or `(base, mmproj)` at `lora_scale = 0.0` on failure.
+
+## Commands
+
+- Pin or update a bundle (computes SHA-256, bytes, tokenizer specials, and GGUF lineage offline):
+  ```bash
+  cargo xtask model-pin --url <HF_COMMIT_URL> --file <BASE_GGUF> \
+    --mmproj-url <HF_COMMIT_URL> --mmproj-file <MMPROJ_GGUF> \
+    [--adapter-url <HF_COMMIT_URL> --adapter-file <ADAPTER_GGUF>]
+  ```
+- Inspect protocol/catalog drift against `model.json`:
+  ```bash
+  cargo xtask assist-drift [--strict]
+  ```
+- Gate check: `cargo xtask gate --profile pr --lane model-record`.
+
+## Debug-Only Loaders
+
+Debug builds support `CENTRAID_DEV_MODEL` and `CENTRAID_DEV_CHAT_SCRIPT` solely under `#[cfg(debug_assertions)]`. [`crates/xtask/src/dev_paths.rs`](../../../crates/xtask/src/dev_paths.rs) scans both source and release artifacts to ensure none of those strings can ship in a release build.

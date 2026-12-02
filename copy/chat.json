@@ -17,6 +17,8 @@
     "SAID_NOTHING": "Nothing found.",
     "SAID_NOTHING_WAITING": "Nothing is waiting on that.",
     "SAID_NOT_DONE": "Not done. {reason}",
+    "SAID_OWNER_CHECK": "Couldn't confirm it's you. Nothing was done.",
+    "SAID_PARTIAL": "{landed} earlier step(s) applied before the refusal: {reason} {undoable} step(s) have Undo.",
     "SAID_OFFER_CODE": "Tap to show the code for \"{title}\".",
     "SAID_OFFER_EDIT_SECRET": "Tap to set the {field} of \"{title}\".",
     "SAID_OFFER_REVEAL": "Tap to show the {field} of \"{title}\".",

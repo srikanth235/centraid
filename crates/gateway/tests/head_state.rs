@@ -2,22 +2,20 @@
 //!
 //! The client verifies the head's signature and the standing claim's against
 //! the vault's key and the gateway id the phone learned at pairing, and only
-//! then takes the greater epoch. A stub gateway answers `GET head` with a
-//! genuine signed head and claim, and then with each field lied about in turn,
-//! and the wrong gateway's id, and the wrong vault: every lie is a typed
-//! `Unverified`, the genuine answer is believed.
+//! then takes the greater epoch. A stub gateway answers `Head` with a genuine
+//! signed head and claim, and then with each field lied about in turn, and the
+//! wrong gateway's id, and the wrong vault: every lie is a typed `Unverified`,
+//! the genuine answer is believed.
 
 use std::sync::{Arc, Mutex};
 
-use axum::Router;
-use axum::response::IntoResponse as _;
-use axum::routing::get;
-use centraid_gateway::client::{Client, ClientError};
-use centraid_gateway::rules::ids::{GatewayId, Name, Nonce, Signature, Token, VaultId};
+use centraid_gateway::client::{Client, ClientError, Destination};
+use centraid_gateway::rules::ids::{GatewayId, Name, Nonce, Signature, Token, TokenHash, VaultId};
 use centraid_gateway::rules::signing::{HeadFields, sign_claim, sign_head};
-use centraid_gateway::rules::wire::{ClaimView, HeadView};
-use centraid_gateway::server::serve::{TlsListener, bind, run_router};
-use centraid_gateway::server::tls::Identity;
+use centraid_gateway::rules::wire::{ClaimView, HeadView, RpcResponse};
+use centraid_gateway::server::identity::Identity;
+use centraid_gateway::server::rpc::{read_request_header, write_response_header};
+use centraid_gateway::server::serve::{Cable, GatewayEndpoint, RelayConfig, run_custom};
 
 fn genuine(key: &ed25519_dalek::SigningKey, gateway: &GatewayId) -> HeadView {
     let manifest = Name::from_bytes([3; 32]);
@@ -30,6 +28,7 @@ fn genuine(key: &ed25519_dalek::SigningKey, gateway: &GatewayId) -> HeadView {
         prev: Some(Name::from_bytes([4; 32])),
     };
     let nonce = Nonce::from_bytes([6; 40]);
+    let token_hash = TokenHash::from_bytes([8; 32]);
     HeadView {
         name: manifest,
         prev: fields.prev,
@@ -43,7 +42,8 @@ fn genuine(key: &ed25519_dalek::SigningKey, gateway: &GatewayId) -> HeadView {
             epoch: 3,
             head_seen: Some(manifest),
             nonce,
-            signature: sign_claim(key, gateway, 3, Some(&manifest), &nonce),
+            token_hash,
+            signature: sign_claim(key, gateway, 3, Some(&manifest), &nonce, &token_hash),
         }),
     }
 }
@@ -52,30 +52,53 @@ fn genuine(key: &ed25519_dalek::SigningKey, gateway: &GatewayId) -> HeadView {
 async fn a_gateway_that_lies_in_any_field_is_not_believed() {
     let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
     let vault = VaultId::from_bytes(key.verifying_key().to_bytes());
-    let gateway = GatewayId::from_bytes([5; 16]);
+    let gateway = GatewayId::from_bytes([5; 32]);
     let head = genuine(&key, &gateway);
 
     let dir = tempfile::tempdir().expect("a temp dir");
-    let identity =
-        Identity::load_or_mint(dir.path(), || GatewayId::from_bytes([1; 16])).expect("identity");
-    let listener = TlsListener::new(
-        bind("127.0.0.1:0").await.expect("binds"),
-        identity.server_config().expect("TLS"),
+    let identity = Identity::load_or_mint(dir.path()).expect("identity");
+    let cable = Arc::new(Cable::default());
+    let endpoint = GatewayEndpoint::bind(
+        identity.secret_key().clone(),
+        Some("127.0.0.1:0".parse().expect("addr")),
+        RelayConfig::Off,
+        Arc::clone(&cable),
     )
-    .expect("listener");
-    let addr = listener.local();
+    .await
+    .expect("binds");
+    let addrs: Vec<String> = endpoint
+        .local_addrs()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     let serving: Arc<Mutex<HeadView>> = Arc::new(Mutex::new(head));
     let answer = Arc::clone(&serving);
-    let router = Router::new().route(
-        "/v1/v/{vault}/head",
-        get(move || {
-            let answer = Arc::clone(&answer);
-            async move { axum::Json(*answer.lock().expect("answer")).into_response() }
-        }),
+    let handler_cable = Arc::clone(&cable);
+    let handler = Arc::new(move |mut send, mut recv| {
+        let answer = Arc::clone(&answer);
+        let cable = Arc::clone(&handler_cable);
+        async move {
+            if read_request_header(&mut recv, &cable).await.is_err() {
+                return;
+            }
+            let current = *answer.lock().expect("answer");
+            let resp = RpcResponse::Ok {
+                body: Some(serde_json::to_value(current).expect("json")),
+            };
+            let _ = write_response_header(&mut send, &cable, &resp).await;
+            let _ = send.finish();
+        }
+    });
+    let server = tokio::spawn(run_custom(endpoint, handler, std::future::pending()));
+    let phone = Client::new(
+        &Destination {
+            gateway_id: identity.gateway_id(),
+            relay_url: None,
+            addrs,
+            custom_relay: false,
+        },
+        Token::from_bytes([7; 32]),
     );
-    let server = tokio::spawn(run_router(listener, router, std::future::pending()));
-    let phone = Client::trusting(vec![addr.to_string()], identity.cert_der().to_vec());
-    phone.set_token(Token::from_bytes([7; 32]));
 
     // The truth is believed, and the epoch is the greater verified one.
     let state = phone.head_state(&vault, &gateway).await.expect("believed");
@@ -143,7 +166,7 @@ async fn a_gateway_that_lies_in_any_field_is_not_believed() {
 
     // The right answer for another gateway, or another vault, is a lie here.
     *serving.lock().expect("answer") = head;
-    let other_gateway = GatewayId::from_bytes([6; 16]);
+    let other_gateway = GatewayId::from_bytes([6; 32]);
     assert!(matches!(
         phone.head_state(&vault, &other_gateway).await,
         Err(ClientError::Unverified(_))

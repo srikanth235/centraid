@@ -1,0 +1,32 @@
+room editor key="notes/note/01900000-0000-7000-8000-000000004030"
+  header title="Lisbon trip" subtitle="Edited today"
+    back "Notes" #back
+    key menu sym="MoreHoriz" "More" #header/more
+      menu title="Lisbon trip" sheet #header/menu
+        section
+          item "Pin" sym="Pin" #header/menu/pin
+          item "Attachments" sym="Paperclip" chevron #header/menu/attachments
+          item "Linked to" sym="Link" chevron #header/menu/linked
+          item "Earlier versions" sym="History" chevron #header/menu/versions
+        section
+          item "Share" sym="Share" #header/menu/share
+          item "Move to trash" sym="Trash" destructive #header/menu/trash
+  ready
+    note_editor #editor base="0"
+      body "# Lisbon trip\nDay by day is in [[Lisbon itinerary]]\nStill to write: [[Packing list]].\n- [x] Book the flights\n- [ ] Ask [[Ana Díaz]] to water the plants"
+        heading level=1
+          text "Lisbon trip"
+        para
+          text "Day by day is in "
+          link "Lisbon itinerary" hue=notes #link/01900000-0000-7000-8000-000000004020
+        para
+          text "Still to write: "
+          missing "Packing list" #missing/1
+          text "."
+        check done #check/3
+          text "Book the flights"
+        check #check/4
+          text "Ask "
+          mention "Ana Díaz" hue=people #link/01900000-0000-7000-8000-000000004010
+          text " to water the plants"
+      autosave clean

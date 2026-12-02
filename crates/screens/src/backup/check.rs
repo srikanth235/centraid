@@ -57,6 +57,12 @@ pub struct Check {
     kept: Option<KeptCheck>,
     /// Whether a backup device is paired; unknown until the page has asked.
     paired: Option<bool>,
+    /// When the newest backup device was paired (phone clock): a verdict from before it is about
+    /// devices that are not all the ones paired now, so the foot does not say it.
+    paired_since: Option<i64>,
+    /// The verdict's write while the store has not answered it, so its answer lands in the shared
+    /// cache Backup's row reads.
+    writing: Option<wire::SecretOp>,
 }
 
 #[cfg(test)]
@@ -69,12 +75,23 @@ impl Check {
         page
     }
 
+    pub(super) fn sharing(secrets: VaultSecrets) -> Self {
+        let mut page = Self::new(secrets);
+        page.paired = Some(true);
+        page
+    }
+
     pub(super) fn running(progress: wire::CheckProgress) -> Self {
         let mut page = Self::new(VaultSecrets::new());
         page.paired = Some(true);
         page.running = true;
         page.progress = Some(progress);
         page
+    }
+
+    pub(super) fn paired_since(mut self, at_ms: Option<i64>) -> Self {
+        self.paired_since = at_ms;
+        self
     }
 
     pub(super) fn kept(mut self, kept: Option<KeptCheck>) -> Self {
@@ -102,6 +119,8 @@ impl Check {
             failed: false,
             kept: None,
             paired: None,
+            paired_since: None,
+            writing: None,
         }
     }
 
@@ -114,9 +133,22 @@ impl Check {
     }
 
     fn open(&mut self, ctx: &Ctx) {
-        self.paired = super::reading::load(ctx)
-            .data()
-            .map(|standing| !standing.reading.destinations.is_empty());
+        let standing = super::reading::load(ctx);
+        let reading = standing.data().map(|standing| &standing.reading);
+        self.paired = reading.map(|reading| !reading.destinations.is_empty());
+        self.paired_since = reading.and_then(|reading| {
+            reading
+                .destinations
+                .iter()
+                .filter_map(|d| d.paired_at_ms)
+                .max()
+        });
+    }
+
+    /// The kept verdict, unless it is older than the newest pairing.
+    fn kept_now(&self) -> Option<KeptCheck> {
+        self.kept
+            .filter(|kept| self.paired_since.is_none_or(|paired| kept.at_ms >= paired))
     }
 
     /// Ask the core. The rule is the member's and the link is the platform's, as the conductor
@@ -202,7 +234,9 @@ impl Check {
             Some(kind) => {
                 let kept = KeptCheck { kind, at_ms };
                 self.kept = Some(kept);
-                vec![secrets::effect(vec![rule::write_check(kept)])]
+                let write = rule::write_check(kept);
+                self.writing = Some(write.clone());
+                vec![secrets::effect(vec![write])]
             }
             None => Vec::new(),
         }
@@ -227,7 +261,7 @@ impl Check {
 
     /// The page's foot for a verdict kept earlier, before anything was checked on this visit.
     fn kept_foot(&self, locale: Locale) -> Option<String> {
-        let kept = self.kept?;
+        let kept = self.kept_now()?;
         let when = line::ago(locale, kept.at_ms, Self::now_ms()).to_lowercase();
         let sentence = match kept.kind {
             CheckKind::Opens => words::check_foot_done(locale),
@@ -250,14 +284,14 @@ impl Check {
         let stamp = format!("{day}T{:02}:{:02}", wall.hour, wall.minute);
         format!(
             "{}, {}",
-            crate::kit::schedule::rule_words::long_day(locale, &day),
+            crate::kit::civil::long_day(locale, &day),
             crate::kit::civil::clock_for(locale, &stamp, ctx.hour_cycle())
         )
     }
 
     fn held(locale: Locale, device: &wire::DeviceCheck) -> String {
         let opened = device.files_opened.to_string();
-        if device.files_held == 1 {
+        let files = if device.files_held == 1 {
             fill(&words::check_held_one(locale), &[("opened", &opened)])
         } else {
             fill(
@@ -267,7 +301,18 @@ impl Check {
                     ("opened", &opened),
                 ],
             )
+        };
+        if device.checked_bytes == 0 {
+            return files;
         }
+        let evidence = fill(
+            &words::check_original_bytes(locale),
+            &[
+                ("bytes", &super::claim::bytes(device.checked_bytes)),
+                ("sampled", &device.files_sampled.to_string()),
+            ],
+        );
+        format!("{files} {evidence}")
     }
 
     fn row(ctx: &Ctx, device: &wire::DeviceCheck) -> wire::BackupCheckRow {
@@ -433,7 +478,7 @@ impl Check {
                     self.kept_foot(locale)
                         .unwrap_or_else(|| words::check_foot_never(locale)),
                 );
-                state.action_label = if self.kept.is_some() {
+                state.action_label = if self.kept_now().is_some() {
                     words::check_again(locale)
                 } else {
                     words::check_start(locale)
@@ -454,8 +499,20 @@ impl Screen for Check {
             }
             Some(E::EffectResult(result)) => {
                 if let Some(wire::effect_result::Outcome::Secrets(batched)) = result.outcome {
-                    // A VERDICT THIS VISIT ALREADY MADE is newer than what the store held.
-                    if self.done.is_none() {
+                    if let Some(write) = self.writing.take() {
+                        self.secrets.absorb(&[write], &batched.answers);
+                        // A POP SENDS THE PAGE BENEATH NOTHING: Backup is told here, once the
+                        // store holds the verdict, so its row does not keep "Never checked".
+                        ctx.post(
+                            super::HOME,
+                            wire::ScreenEvent {
+                                kind: Some(E::DataChanged(wire::DataChanged {
+                                    tables: Vec::new(),
+                                })),
+                            },
+                        );
+                    } else if self.done.is_none() {
+                        // A VERDICT THIS VISIT ALREADY MADE is newer than what the store held.
                         self.kept = rule::kept_check(batched.answers.first());
                     }
                 }

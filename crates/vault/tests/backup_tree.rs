@@ -9,8 +9,8 @@ use centraid_media::sealed::{self, BackupKeys, Class, Name, PlaintextHash, Ref};
 use centraid_vault::backup::Result;
 use centraid_vault::backup::directory::Directory;
 use centraid_vault::backup::tree::{
-    self, Assembled, BlobsBody, BlobsNode, BlobsStats, Entry, EntryKind, Header, LEAF_ENTRIES,
-    LEAF_RANGES, Node, NodeSource, RangeLeaf, Root,
+    self, Assembled, BlobsBody, BlobsNode, BlobsStats, ChunksRef, Entry, EntryKind, Header,
+    INLINE_CHUNKS, LEAF_ENTRIES, LEAF_RANGES, LeafEntry, Node, NodeSource, RangeLeaf, Root,
 };
 
 fn keys() -> BackupKeys {
@@ -88,6 +88,8 @@ fn header() -> Header {
         taken_at_ms: 1_000,
         census: BTreeMap::from([("core_party".to_owned(), 3_u64)]),
         db_hash: None,
+        parent_root: None,
+        ancestors: Vec::new(),
     }
 }
 
@@ -294,7 +296,7 @@ fn a_node_the_encoder_would_not_write_is_refused() {
         depth: 0,
         prefix: Vec::new(),
         stats: pair_stats,
-        body: BlobsBody::Entries(pair.clone()),
+        body: BlobsBody::Entries(pair.iter().cloned().map(LeafEntry::from).collect()),
     })
     .encode();
     assert!(Node::decode(&unsorted).is_err());
@@ -317,7 +319,7 @@ fn a_node_the_encoder_would_not_write_is_refused() {
         depth: 0,
         prefix: Vec::new(),
         stats: bad_orig.stats(),
-        body: BlobsBody::Entries(vec![bad_orig]),
+        body: BlobsBody::Entries(vec![LeafEntry::from(bad_orig)]),
     })
     .encode();
     assert!(Node::decode(&bad_orig_node).is_err());
@@ -328,7 +330,7 @@ fn a_node_the_encoder_would_not_write_is_refused() {
         depth: 0,
         prefix: Vec::new(),
         stats: bad_thumb.stats(),
-        body: BlobsBody::Entries(vec![bad_thumb]),
+        body: BlobsBody::Entries(vec![LeafEntry::from(bad_thumb)]),
     })
     .encode();
     assert!(Node::decode(&bad_thumb_node).is_err());
@@ -339,7 +341,7 @@ fn a_node_the_encoder_would_not_write_is_refused() {
         depth: 0,
         prefix: Vec::new(),
         stats: bad_excluded.stats(),
-        body: BlobsBody::Entries(vec![bad_excluded]),
+        body: BlobsBody::Entries(vec![LeafEntry::from(bad_excluded)]),
     })
     .encode();
     assert!(Node::decode(&bad_excluded_node).is_err());
@@ -359,9 +361,7 @@ fn a_missing_node_is_a_typed_refusal_not_a_guess() {
 }
 
 #[test]
-fn a_blobs_leaf_with_large_entries_splits_before_hitting_four_mib() {
-    // Each entry carries 1200 chunk refs (~87 KiB encoded), so 50 entries (~4.3 MiB)
-    // is well under LEAF_ENTRIES (256) but over 3 MiB and over CHUNK_BYTES (4 MiB).
+fn a_blobs_leaf_with_large_entries_stays_compact_via_indirect_chunks_nodes() {
     let shared_ref = chunk_ref(Class::Originals, 1, 0);
     let entries = sorted(
         (0..50_u64)
@@ -377,7 +377,7 @@ fn a_blobs_leaf_with_large_entries_splits_before_hitting_four_mib() {
             .collect(),
     );
     let mut made = Vec::new();
-    let root = tree::build_blobs(&keys(), &entries, &mut made).expect("splits before 4 MiB");
+    let root = tree::build_blobs(&keys(), &entries, &mut made).expect("builds with ChunksNode");
     assert!(
         made.iter()
             .all(|node| node.plaintext.len() <= centraid_media::sealed::CHUNK_BYTES),
@@ -387,21 +387,27 @@ fn a_blobs_leaf_with_large_entries_splits_before_hitting_four_mib() {
         .iter()
         .map(|node| (node.sealed.name, node.plaintext.clone()))
         .collect();
-    let top = Node::decode(&source[&root.name]).expect("decodes");
     assert!(
-        matches!(
-            top,
-            Node::Blobs(BlobsNode {
-                body: BlobsBody::Children(_),
-                ..
-            })
-        ),
-        "top blobs node split into children instead of exceeding 4 MiB"
+        source[&root.name].len() < 32 * 1024,
+        "blobs leaf stays compact ({} bytes) instead of bloating to 4 MiB",
+        source[&root.name].len()
+    );
+    let Node::Blobs(BlobsNode {
+        body: BlobsBody::Entries(leaf_entries),
+        ..
+    }) = Node::decode(&source[&root.name]).expect("decodes")
+    else {
+        panic!("50 entries with indirect chunks fit in a single compact leaf");
+    };
+    assert!(
+        leaf_entries
+            .iter()
+            .all(|e| matches!(e.original, ChunksRef::Indirect(_)))
     );
     assert_eq!(
         tree::entries_of(&source, &root).expect("walks"),
         entries,
-        "all entries round-trip through the split tree"
+        "all entries round-trip through indirect ChunksNode"
     );
 }
 
@@ -492,7 +498,7 @@ fn blobs_stats_roll_up_across_splits_and_tampered_leaf_stats_fail_decode() {
         depth: 0,
         prefix: Vec::new(),
         stats: bad_stats,
-        body: BlobsBody::Entries(vec![leaf_entry]),
+        body: BlobsBody::Entries(vec![LeafEntry::from(leaf_entry)]),
     })
     .encode();
     assert!(Node::decode(&encoded).is_err());
@@ -529,7 +535,7 @@ fn negative_taken_at_ms_round_trips_byte_for_byte() {
         depth: 0,
         prefix: Vec::new(),
         stats: moon.stats(),
-        body: BlobsBody::Entries(vec![moon.clone()]),
+        body: BlobsBody::Entries(vec![LeafEntry::from(moon.clone())]),
     });
     let bytes = node.encode();
     let decoded = Node::decode(&bytes).expect("decodes negative timestamp");
@@ -623,5 +629,183 @@ fn collect_everything_into_visits_shared_subtrees_once() {
             .union(&tree::everything_of(&combined, &after.root).expect("after"))
             .copied()
             .collect::<BTreeSet<_>>()
+    );
+}
+
+#[test]
+fn an_entry_over_inline_chunks_uses_indirect_chunks_node_and_round_trips() {
+    let chunk_count = u32::try_from(INLINE_CHUNKS + 136).expect("fits u32");
+    let big_video = entry(777, chunk_count);
+    let small_photo = entry(778, 3);
+    let entries = sorted(vec![big_video.clone(), small_photo.clone()]);
+    let assembled = build(&[range_ref(0)], &entries);
+    for made in &assembled.nodes {
+        let node = Node::decode(&made.plaintext).expect("decodes");
+        assert_eq!(node.encode(), made.plaintext, "canonical encoding");
+    }
+
+    let source = assembled.source();
+    let root = tree::root_of(&source, &assembled.root).expect("root");
+    let Node::Blobs(BlobsNode {
+        body: BlobsBody::Entries(leaf_entries),
+        ..
+    }) = Node::decode(&source[&root.blobs.name]).expect("blobs leaf")
+    else {
+        panic!("2 entries fit in one leaf");
+    };
+    let stored_video = leaf_entries
+        .iter()
+        .find(|e| e.h == big_video.h)
+        .expect("video leaf entry");
+    let ChunksRef::Indirect(chunks_ref) = stored_video.original else {
+        panic!("entry with > INLINE_CHUNKS chunks must use ChunksRef::Indirect");
+    };
+    let stored_photo = leaf_entries
+        .iter()
+        .find(|e| e.h == small_photo.h)
+        .expect("photo leaf entry");
+    assert!(matches!(stored_photo.original, ChunksRef::Inline(_)));
+
+    assert_eq!(
+        tree::entries_of(&source, &root.blobs).expect("entries_of"),
+        entries
+    );
+    assert_eq!(
+        tree::lookup_entry(&source, &root.blobs, &big_video.h).expect("lookup_entry"),
+        Some(big_video.clone())
+    );
+    let media = tree::media_of(&source, &assembled.root, Class::Originals).expect("media_of");
+    assert_eq!(media.len(), usize::try_from(chunk_count + 3).unwrap());
+    let records = tree::records_of(&source, &assembled.root).expect("records_of");
+    assert!(
+        records.contains_key(&chunks_ref.name),
+        "records_of includes indirect ChunksNode"
+    );
+    let nodes = tree::nodes_of(&source, &assembled.root).expect("nodes_of");
+    assert!(
+        nodes.contains(&chunks_ref.name),
+        "nodes_of includes indirect ChunksNode"
+    );
+    let everything = tree::everything_of(&source, &assembled.root).expect("everything_of");
+    assert!(everything.contains(&chunks_ref.name));
+    for chunk in &big_video.original {
+        assert!(everything.contains(&chunk.name));
+    }
+}
+
+#[test]
+fn assemble_incremental_reuses_unchanged_subtrees_in_o_delta() {
+    let ranges: Vec<Ref> = (0..2500).map(range_ref).collect();
+    let before_entries = sorted((0..2000_u64).map(|seed| entry(seed, 1)).collect());
+    let dir = directory();
+    let before = tree::assemble(&keys(), header(), &ranges, &before_entries, dir).expect("full");
+    let before_source = before.source();
+    let before_root = tree::root_of(&before_source, &before.root).expect("before root");
+
+    // 1. Zero blob/range changes: only the root node itself is sealed.
+    let empty_dirty = BTreeSet::new();
+    let counting_zero = CountingSource::new(&before_source);
+    let same_inc = tree::assemble_incremental(
+        &keys(),
+        header(),
+        &ranges,
+        &before_entries,
+        dir,
+        Some((&counting_zero, &before_root)),
+        Some(&empty_dirty),
+    )
+    .expect("incremental 0-change");
+    assert_eq!(same_inc.root, before.root);
+    assert_eq!(same_inc.nodes.len(), 1, "only root is sealed on 0-change");
+
+    // 2. One changed entry and one changed range: matches full assemble identically while sealing
+    //    only the changed path (1 range leaf + 1 blobs leaf + 1 blobs branch + 1 root = 4 nodes).
+    let mut after_ranges = ranges;
+    after_ranges[0] = range_ref(99_999);
+    let mut after_entries = before_entries;
+    let added = entry(999_999, 1);
+    let dirty = BTreeSet::from([added.h]);
+    after_entries.push(added);
+    let after_entries = sorted(after_entries);
+
+    let full_after =
+        tree::assemble(&keys(), header(), &after_ranges, &after_entries, dir).expect("full after");
+    let inc_after = tree::assemble_incremental(
+        &keys(),
+        header(),
+        &after_ranges,
+        &after_entries,
+        dir,
+        Some((&before_source, &before_root)),
+        Some(&dirty),
+    )
+    .expect("incremental 1-change");
+
+    assert_eq!(
+        inc_after.root, full_after.root,
+        "incremental root ref must match full assemble identically"
+    );
+    assert!(
+        inc_after.nodes.len() <= 5,
+        "expected O(depth) sealed nodes, got {} (full was {})",
+        inc_after.nodes.len(),
+        full_after.nodes.len()
+    );
+
+    let mut combined = before_source;
+    combined.extend(inc_after.source());
+    let inc_root = tree::root_of(&combined, &inc_after.root).expect("inc root");
+    assert_eq!(
+        tree::entries_of(&combined, &inc_root.blobs).expect("entries"),
+        after_entries
+    );
+    assert_eq!(
+        tree::ranges_of(&combined, &inc_root).expect("ranges"),
+        after_ranges
+    );
+}
+
+#[test]
+fn directory_v2_entries_seal_into_root_and_round_trip() {
+    use centraid_vault::backup::directory::{DIRECTORY_VERSION, Entry as DirectoryEntry};
+
+    let k = keys();
+    let gw_a = "aa".repeat(32);
+    let gw_b = "bb".repeat(32);
+    let directory = Directory::new(vec![
+        DirectoryEntry {
+            relay_custom: None,
+            gateway_id: gw_b.clone(),
+            relay_url: Some("https://relay.example.com".to_owned()),
+            addrs: vec!["192.168.1.20:7000".to_owned()],
+            label: "office".to_owned(),
+        },
+        DirectoryEntry {
+            relay_custom: None,
+            gateway_id: gw_a.clone(),
+            relay_url: None,
+            addrs: vec!["192.168.1.10:7000".to_owned()],
+            label: "home".to_owned(),
+        },
+    ])
+    .expect("directory builds");
+    assert_eq!(directory.v, DIRECTORY_VERSION);
+    let sealed_dir = directory.seal(&k).expect("directory seals");
+    let assembled =
+        tree::assemble(&k, header(), &[range_ref(0)], &[], sealed_dir.reference()).expect("tree");
+    let source = assembled.source();
+    let root = tree::root_of(&source, &assembled.root).expect("root");
+    assert_eq!(root.directory, sealed_dir.reference());
+
+    let opened =
+        centraid_media::sealed::open(&k, &root.directory, &sealed_dir.object).expect("opens");
+    let decoded = Directory::from_json(&opened).expect("decodes");
+    assert_eq!(decoded, directory);
+    assert_eq!(decoded.gateways[0].gateway_id, gw_a);
+    assert_eq!(decoded.gateways[0].relay_url, None);
+    assert_eq!(decoded.gateways[1].gateway_id, gw_b);
+    assert_eq!(
+        decoded.gateways[1].relay_url.as_deref(),
+        Some("https://relay.example.com")
     );
 }

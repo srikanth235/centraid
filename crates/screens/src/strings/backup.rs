@@ -24,6 +24,7 @@ catalog! {
     counted backup_photos_icloud = ("{count} photo waiting in iCloud", "{count} photos waiting in iCloud");
     counted backup_photos_bytes = ("{count} photo being prepared", "{count} photos being prepared");
     counted backup_photos_window = ("{count} photo waiting for background time", "{count} photos waiting for background time");
+    counted backup_photos_relayed = ("{count} photo waiting for a direct connection", "{count} photos waiting for a direct connection");
     plain backup_class_records = ("Records", "Records");
     plain backup_class_previews = ("Photo previews", "Photo previews");
     plain backup_class_originals = ("Photos and files", "Photos and files");
@@ -49,14 +50,14 @@ catalog! {
     plain backup_card_pair_again = ("Pair again", "Pair again");
     plain backup_dest_pair_again = ("Pair it again", "Pair it again");
     plain backup_devices_heading = ("Backup devices", "Backup devices");
-    plain backup_held = ("Holds {size} \u{b7} can't open it", "Holds {size} \u{b7} can't open it");
+    plain backup_held = ("Holds {size}", "Holds {size}");
     plain backup_key_summary_phone = ("Only on this phone", "Only on this phone");
     plain backup_key_summary_saved = ("Saved elsewhere", "Saved elsewhere");
     plain backup_key_summary_synced = ("Saved in {place}", "Saved in {place}");
     plain backup_last_good = ("Last good backup {when}", "Last good backup {when}");
-    plain backup_over = ("Back up over", "Back up over");
     plain backup_unreachable = ("{name} hasn't answered. Check it's awake and on the same network as this phone.", "{name} hasn't answered. Check it's awake and on the same network as this phone.");
-    plain backup_travel_heading = ("What travels when", "What travels when");
+    plain backup_travel_heading = ("Wi-Fi and cellular", "Wi-Fi and cellular");
+    plain backup_recovery_heading = ("Recovery", "Recovery");
     plain backup_forget = ("Forget", "Forget");
     plain backup_forget_failed = ("Couldn't forget {name}. Try again.", "Couldn't forget {name}. Try again.");
     plain backup_forgotten_not_revoked = ("Forgot {name}, but couldn't tell it. It may still accept this phone until you remove this phone on {name}.", "Forgot {name}, but couldn't tell it. It may still accept this phone until you remove this phone on {name}.");
@@ -117,4 +118,5 @@ catalog! {
     plain backup_wait_untrusted = ("{count} waiting. Wrong device answered.", "{count} waiting. Wrong device answered.");
     plain backup_wait_wifi = ("{count} waiting for Wi-Fi", "{count} waiting for Wi-Fi");
     plain backup_wait_window = ("{count} waiting for background time", "{count} waiting for background time");
+    plain backup_wait_relayed = ("{count} waiting for a direct connection", "{count} waiting for a direct connection");
 }

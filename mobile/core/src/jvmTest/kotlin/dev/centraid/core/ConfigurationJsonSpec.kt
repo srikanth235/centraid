@@ -41,6 +41,8 @@ class ConfigurationJsonSpec : StringSpec({
         demo.create shouldBe false
         // A SEED NEVER PRINTS.
         demo.toString().contains("ab".repeat(64)) shouldBe false
+        val pinned = CoreConfiguration.shelf("/data/vaults", expectedDigest = "sha256:abc123")
+        pinned.toJson("main") shouldBe """{"shelf":"/data/vaults","uiThreadName":"main","expectedIdentity":"sha256:abc123"}"""
     }
 
     "no open carries a device secret: a gateway knows the phone by its token (#1080 A21)" {

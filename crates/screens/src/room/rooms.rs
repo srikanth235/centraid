@@ -1,0 +1,1924 @@
+//! THE ROOM RUNTIME (app-plane §1, §6): one stack of room instances per tab. Rust keeps each
+//! instance's kept state, builds its room, routes each `RoomEvent` through the handler map,
+//! saves a room's place when another is pushed over it and restores it on pop, and reloads the
+//! rooms whose read context a commit reaches.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_domain::read::ReadContext;
+use wire::room_event::Kind as E;
+use zeroize::Zeroize;
+
+use super::door::Door;
+use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen, Status};
+use super::selector::{Handler, HandlerMap, RoomError};
+use super::ui::{Place, Scroll, Ui};
+
+/// How the shell should move to the room it is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Move {
+    Replace,
+    Push,
+    Pop,
+    Reload,
+}
+
+/// The room on top of a tab, as the shell draws it.
+#[derive(Debug, Clone)]
+pub struct Shown {
+    pub tab: String,
+    pub instance: u64,
+    pub depth: u32,
+    pub movement: Move,
+    pub revision: u64,
+    pub room: wire::Room,
+}
+
+impl Shown {
+    #[must_use]
+    pub fn wire(&self) -> wire::RoomShown {
+        wire::RoomShown {
+            instance: self.instance,
+            depth: self.depth,
+            transition: match self.movement {
+                Move::Replace => wire::RoomTransition::Replace,
+                Move::Push => wire::RoomTransition::Push,
+                Move::Pop => wire::RoomTransition::Pop,
+                Move::Reload => wire::RoomTransition::Reload,
+            } as i32,
+            room: Some(self.room.clone()),
+            tab: self.tab.clone(),
+            secure_epoch: 0,
+            revision: self.revision,
+        }
+    }
+}
+
+/// What the runtime refuses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// No room is registered under this key.
+    NoRoom(String),
+    /// The instance is not an open room.
+    NoInstance(u64),
+    /// A room built a selector twice, or named an action the catalogue lacks.
+    Room(RoomError),
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoRoom(key) => write!(f, "no room is registered as `{key}`"),
+            Self::NoInstance(id) => write!(f, "room instance {id} is not open"),
+            Self::Room(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+impl From<RoomError> for Refusal {
+    fn from(error: RoomError) -> Self {
+        Self::Room(error)
+    }
+}
+
+const SEARCH_FIELD: &str = "search";
+
+/// The new-item editors whose versioned drafts may be reopened after a cold launch. Locker is
+/// intentionally absent: its values are never kept in a draft.
+const RESUMABLE_DRAFTS: &[(&str, &str)] = &[
+    ("notebook", "notes/notebooks/new"),
+    ("folder", "docs/folders/new"),
+    ("document", "docs/new-text"),
+    ("person", "people/new"),
+    ("task", "reminders/new"),
+    ("event", "calendar/new"),
+    ("calendar", "calendar/calendars/new"),
+    ("txn", "money/new"),
+    ("album", "photos/albums/new"),
+    ("account", "money/account/new"),
+    ("checkpoint", "money/account/"),
+    ("category", "money/categories/new"),
+    ("rule", "money/rules/new"),
+    ("list", "people/lists/new"),
+    ("task_list", "reminders/lists/new"),
+    ("place", "photos/places/new"),
+    ("workout", "health/workouts/new"),
+    ("reading", "health/reading/new"),
+];
+
+fn one_route_segment(value: &str) -> bool {
+    !value.is_empty()
+        && !value.contains('/')
+        && !value.contains('\\')
+        && !value.chars().any(char::is_control)
+}
+
+fn valid_iso_day(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let Ok(year) = value[..4].parse::<u32>() else {
+        return false;
+    };
+    let Ok(month) = value[5..7].parse::<u32>() else {
+        return false;
+    };
+    let Ok(day) = value[8..10].parse::<u32>() else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let max = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=max).contains(&day)
+}
+
+/// A saved route is screen-authored, but device data can be malformed or stale. Keep it inside
+/// the editor family for the record kind; the shell never chooses or guesses a route.
+fn draft_route(kind: &str, fields: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    let (_, base) = RESUMABLE_DRAFTS.iter().find(|(known, _)| *known == kind)?;
+    if let Some(route) = fields.get("route").and_then(serde_json::Value::as_str) {
+        let valid = match kind {
+            "folder" => {
+                route == *base
+                    || route
+                        .strip_prefix("docs/folders/new/in/")
+                        .is_some_and(one_route_segment)
+            }
+            "document" => {
+                route == *base
+                    || route
+                        .strip_prefix("docs/new-text/in/")
+                        .is_some_and(one_route_segment)
+            }
+            "task" => {
+                route == *base
+                    || route
+                        .strip_prefix("reminders/new/list/")
+                        .is_some_and(one_route_segment)
+            }
+            "event" => {
+                route == *base
+                    || route
+                        .strip_prefix("calendar/new/")
+                        .is_some_and(valid_iso_day)
+            }
+            "checkpoint" => route
+                .strip_prefix("money/account/")
+                .and_then(|tail| tail.strip_suffix("/checkpoint"))
+                .is_some_and(one_route_segment),
+            _ => route == *base,
+        };
+        if valid {
+            return Some(route.to_owned());
+        }
+    }
+    match kind {
+        "task" => fields
+            .get("parent_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| one_route_segment(id))
+            .map(|id| format!("reminders/new/list/{id}"))
+            .or_else(|| Some((*base).to_owned())),
+        // A checkpoint editor belongs to one account. Never open the incomplete route family
+        // root when a saved draft has lost its account context.
+        "checkpoint" => fields
+            .get("account_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| one_route_segment(id))
+            .map(|id| format!("money/account/{id}/checkpoint")),
+        _ => Some((*base).to_owned()),
+    }
+}
+
+fn newest_draft_route(door: &dyn Door) -> Option<String> {
+    let vault = door.vault_id();
+    if vault.is_empty() {
+        return None;
+    }
+    RESUMABLE_DRAFTS
+        .iter()
+        .filter_map(|(kind, _)| {
+            let raw = door.device_get(&format!("draft.{vault}.{kind}"))?;
+            let value = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+            if value.get("v").and_then(serde_json::Value::as_i64) != Some(1)
+                || value.get("kind").and_then(serde_json::Value::as_str) != Some(kind)
+            {
+                return None;
+            }
+            let fields = value.get("fields")?.as_object()?;
+            let saved_at = value.get("saved_at")?.as_i64()?;
+            Some((saved_at, *kind, draft_route(kind, fields)?))
+        })
+        .max_by(|(time_a, kind_a, _), (time_b, kind_b, _)| {
+            time_a.cmp(time_b).then_with(|| kind_a.cmp(kind_b))
+        })
+        .map(|(_, _, route)| route)
+}
+
+struct Entry {
+    id: u64,
+    revision: AtomicU64,
+    depth: usize,
+    hue_key: String,
+    screen: Box<dyn RoomScreen>,
+    ui: Ui,
+    handlers: HandlerMap,
+    reads: ReadContext,
+    watched: std::collections::BTreeSet<&'static str>,
+    covered: Option<Place>,
+    restore: Option<Place>,
+    status: Option<Status>,
+    status_undo_generation: Option<u64>,
+    preserve_status_on_read_failure: bool,
+    last: Option<wire::Room>,
+    pending: BTreeMap<u64, String>,
+    deferred_effect_results: Vec<wire::ShellEffectResult>,
+    outbox: Vec<wire::ShellEffect>,
+    asked: u64,
+}
+
+pub struct Rooms {
+    registry: Registry,
+    stacks: BTreeMap<String, Vec<Entry>>,
+    next: u64,
+    transitions: Vec<Shown>,
+    cold_home_draft_checked: bool,
+    active_tab: Option<String>,
+}
+
+/// What the rest of an event leaves to do after a handler ran.
+enum Then {
+    Rebuild,
+    RebuildAfterCommit,
+    Nothing,
+    Go(Nav),
+}
+
+impl Rooms {
+    #[must_use]
+    pub fn new(registry: Registry) -> Self {
+        Self {
+            registry,
+            stacks: BTreeMap::new(),
+            next: 1,
+            transitions: Vec::new(),
+            cold_home_draft_checked: false,
+            active_tab: None,
+        }
+    }
+
+    /// Open the room `key` on `tab`: it is pushed over the tab's top room, or, with `root`, it
+    /// replaces the whole stack.
+    ///
+    /// # Errors
+    /// No room under the key, or a room that cannot be built.
+    pub fn open(
+        &mut self,
+        door: &dyn Door,
+        key: &str,
+        tab: &str,
+        root: bool,
+    ) -> Result<Shown, Refusal> {
+        let source_tab = self.active_tab.clone();
+        if self
+            .active_tab
+            .as_deref()
+            .is_some_and(|active| active != tab)
+        {
+            for stack in self.stacks.values_mut() {
+                for entry in stack {
+                    if entry.screen.key().starts_with("chat/") {
+                        clear_chat_entry(entry, None);
+                    } else if entry.screen.key().starts_with("locker") {
+                        clear_locker_entry(entry, None);
+                    }
+                }
+            }
+        }
+        self.active_tab = Some(tab.to_owned());
+        let shown = self.open_with_question(door, key, tab, root, None, source_tab.as_deref())?;
+        // Home may initially render the welcome stage. Do not consume the cold-start check until
+        // the actual Home room is shown (the welcome action replaces the same stack entry).
+        if key == "home" && shown.room.key == super::shell::HOME && !self.cold_home_draft_checked {
+            self.cold_home_draft_checked = true;
+            if let Some(route) = newest_draft_route(door) {
+                let resumed = self.open_with_question(door, &route, tab, false, None, None)?;
+                self.transitions.push(resumed);
+            }
+        }
+        Ok(shown)
+    }
+
+    fn open_with_question(
+        &mut self,
+        door: &dyn Door,
+        key: &str,
+        tab: &str,
+        root: bool,
+        question: Option<&str>,
+        source_tab: Option<&str>,
+    ) -> Result<Shown, Refusal> {
+        let key = if key.starts_with("locker/") && !door.locker_unlocked() {
+            super::locker::LOCKER
+        } else {
+            key
+        };
+        let screen = self
+            .registry
+            .make(key)
+            .ok_or_else(|| Refusal::NoRoom(key.to_owned()))?;
+        let held = self.stacks.get(tab).map_or(0, Vec::len);
+        let replace = root || held == 0;
+        let inherited_hue = (!replace)
+            .then(|| self.stacks.get(tab).and_then(|stack| stack.last()))
+            .flatten()
+            .map(|entry| entry.hue_key.as_str())
+            .unwrap_or_default();
+        let hue_key = hue_key_for_room(key, inherited_hue);
+        let id = self.next;
+        let mut ui = Ui::default();
+        if key == super::chat::CHAT
+            && let Some(source) = source_tab
+                .and_then(|tab| self.stacks.get(tab))
+                .and_then(|stack| stack.last())
+            && source
+                .last
+                .as_ref()
+                .is_some_and(|room| matches!(room.state, Some(wire::room::State::Ready(_))))
+        {
+            ui.chat_origin = source
+                .ui
+                .origin_for_chat(&source.screen.key(), &source.handlers);
+        }
+        if let Some(question) = question {
+            ui.set_term(question);
+        }
+        let mut entry = Entry {
+            id,
+            revision: AtomicU64::new(0),
+            depth: if replace { 1 } else { held + 1 },
+            hue_key,
+            screen,
+            ui,
+            handlers: HandlerMap::default(),
+            reads: ReadContext::new(),
+            watched: std::collections::BTreeSet::new(),
+            covered: None,
+            restore: None,
+            status: None,
+            status_undo_generation: None,
+            preserve_status_on_read_failure: false,
+            last: None,
+            pending: BTreeMap::new(),
+            deferred_effect_results: Vec::new(),
+            outbox: Vec::new(),
+            asked: 0,
+        };
+        rebuild(&mut entry, door)?;
+        self.next += 1;
+        if !replace && let Some(stack) = self.stacks.get_mut(tab) {
+            for old in stack {
+                if old.screen.key().starts_with("chat/") {
+                    clear_chat_entry(old, None);
+                } else if old.screen.key().starts_with("locker") {
+                    clear_locker_entry(old, None);
+                }
+            }
+        }
+        let stack = self.stacks.entry(tab.to_owned()).or_default();
+        let movement = if replace {
+            let locker_checks = stack
+                .iter()
+                .flat_map(|old| old.pending.values())
+                .filter(|tag| is_owner_prompt(tag))
+                .count();
+            for entry in stack.iter() {
+                for tag in entry.pending.values() {
+                    super::export::cleanup_pending(door, tag);
+                }
+            }
+            for entry in stack.iter_mut() {
+                if entry.screen.key().starts_with("chat/") {
+                    clear_chat_entry(entry, None);
+                } else if entry.screen.key().starts_with("locker") {
+                    entry.screen.clear_ephemeral();
+                    scrub_locker_snapshot(entry);
+                }
+                entry.pending.clear();
+                entry.deferred_effect_results.clear();
+            }
+            for _ in 0..locker_checks {
+                entry.asked += 1;
+                let effect_id = (entry.id << 32) | entry.asked;
+                entry.outbox.push(wire::ShellEffect {
+                    effect_id,
+                    kind: Some(wire::shell_effect::Kind::OwnerCheck(
+                        wire::ShellOwnerCheck {
+                            cancel: true,
+                            ..wire::ShellOwnerCheck::default()
+                        },
+                    )),
+                });
+            }
+            stack.clear();
+            Move::Replace
+        } else {
+            if let Some(top) = stack.last_mut() {
+                top.covered = Some(top.ui.place());
+            }
+            Move::Push
+        };
+        stack.push(entry);
+        Ok(self.shown(tab, movement))
+    }
+
+    fn shown(&self, tab: &str, movement: Move) -> Shown {
+        let stack = &self.stacks[tab];
+        self.shown_at(tab, stack.len() - 1, movement)
+    }
+
+    fn shown_at(&self, tab: &str, at: usize, movement: Move) -> Shown {
+        let stack = &self.stacks[tab];
+        let entry = &stack[at];
+        Shown {
+            tab: tab.to_owned(),
+            instance: entry.id,
+            depth: u32::try_from(at + 1).unwrap_or(u32::MAX),
+            movement,
+            revision: entry
+                .revision
+                .fetch_add(1, Ordering::Relaxed)
+                .saturating_add(1),
+            room: entry.last.clone().unwrap_or_default(),
+        }
+    }
+
+    /// The effects the rooms asked for since the last call, in order.
+    pub fn take_effects(&mut self) -> Vec<wire::ShellEffect> {
+        self.stacks
+            .values_mut()
+            .flatten()
+            .flat_map(|entry| std::mem::take(&mut entry.outbox))
+            .collect()
+    }
+
+    /// Ordered additional navigation emitted by a deferred effect result during Back.
+    pub fn take_transitions(&mut self) -> Vec<Shown> {
+        std::mem::take(&mut self.transitions)
+    }
+
+    /// Drop every room instance before another vault is allowed to render through this runtime.
+    ///
+    /// This intentionally does not call room close actions: entries belong to the outgoing
+    /// vault, while `door` already points at the incoming one. Pending exports are only removed
+    /// through the core's generated-path cleanup, which checks the owning awake vault.
+    pub fn reset_for_vault(&mut self, door: &dyn Door, old_vault_id: &str) -> Vec<Shown> {
+        // Draft resumes are a cold-start behavior. A foreground vault switch already owns the
+        // Home rebuild and outgoing-vault draft cleanup, so it must not trigger the incoming
+        // vault's editor as a navigation side effect.
+        self.cold_home_draft_checked = true;
+        let tabs: Vec<String> = if self.stacks.is_empty() {
+            vec![super::host::DEFAULT_TAB.to_owned()]
+        } else {
+            self.stacks.keys().cloned().collect()
+        };
+        let pending_owner_checks = self
+            .stacks
+            .values()
+            .flatten()
+            .flat_map(|entry| entry.pending.iter())
+            .filter(|(_, tag)| is_owner_prompt(tag))
+            .count();
+
+        for entry in self.stacks.values().flatten() {
+            for tag in entry.pending.values() {
+                super::export::cleanup_pending(door, tag);
+            }
+        }
+        self.stacks.clear();
+
+        let mut shown = Vec::with_capacity(tabs.len());
+        for tab in tabs {
+            shown.push(
+                self.open(door, "home", &tab, true)
+                    .expect("Home is registered"),
+            );
+        }
+
+        let Some(tab) = shown.first().map(|room| room.tab.as_str()) else {
+            return shown;
+        };
+        let entry = self
+            .stacks
+            .get_mut(tab)
+            .and_then(|stack| stack.last_mut())
+            .expect("reset created a Home entry");
+        for _ in 0..pending_owner_checks {
+            queue_boundary_effect(
+                entry,
+                wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
+                    cancel: true,
+                    ..Default::default()
+                }),
+            );
+        }
+        if !old_vault_id.is_empty() {
+            queue_boundary_effect(
+                entry,
+                wire::shell_effect::Kind::ClipboardCopy(wire::ShellClipboardCopy {
+                    owner_vault_id: old_vault_id.to_owned(),
+                    clear_owned: true,
+                    ..Default::default()
+                }),
+            );
+        }
+        shown
+    }
+
+    /// The depth of a tab's stack.
+    #[must_use]
+    pub fn depth(&self, tab: &str) -> usize {
+        self.stacks.get(tab).map_or(0, Vec::len)
+    }
+
+    /// The room now on top of `tab`.
+    #[must_use]
+    pub fn top(&self, tab: &str) -> Option<Shown> {
+        self.stacks
+            .get(tab)
+            .is_some_and(|stack| !stack.is_empty())
+            .then(|| self.shown(tab, Move::Reload))
+    }
+
+    fn locate(&self, instance: u64) -> Result<(String, usize), Refusal> {
+        self.stacks
+            .iter()
+            .find_map(|(tab, stack)| {
+                stack
+                    .iter()
+                    .position(|entry| entry.id == instance)
+                    .map(|at| (tab.clone(), at))
+            })
+            .ok_or(Refusal::NoInstance(instance))
+    }
+
+    /// One event from the shell. `None` when nothing the shell draws changed (a scroll report, a
+    /// stale selector, an edit the field already holds).
+    ///
+    /// # Errors
+    /// An instance that is not open, or a room that cannot be built.
+    pub fn event(
+        &mut self,
+        door: &dyn Door,
+        instance: u64,
+        event: &wire::RoomEvent,
+    ) -> Result<Option<Shown>, Refusal> {
+        let (tab, at) = match self.locate(instance) {
+            Ok(located) => located,
+            Err(Refusal::NoInstance(_))
+                if instance < self.next || matches!(&event.kind, Some(E::EffectResult(_))) =>
+            {
+                // A page the core already closed (a Save that popped its editor) still hears the
+                // shell's last field edit or scroll; it has nothing left to change.
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let top = self.stacks[&tab].len() - 1;
+        if at != top {
+            if let Some(E::EffectResult(result)) = &event.kind
+                && let Some(entry) = self
+                    .stacks
+                    .get_mut(&tab)
+                    .and_then(|stack| stack.get_mut(at))
+                && entry.pending.contains_key(&result.effect_id)
+                && !entry
+                    .deferred_effect_results
+                    .iter()
+                    .any(|queued| queued.effect_id == result.effect_id)
+            {
+                entry.deferred_effect_results.push(result.clone());
+            }
+            return Ok(None);
+        }
+        let undo_generation = door.undo_generation();
+        let (prior_status, prior_status_generation, undo_tap) = {
+            let entry = &self.stacks[&tab][at];
+            let undo_tap = matches!(
+                event.kind.as_ref(),
+                Some(E::Tap(tap))
+                    if matches!(entry.handlers.get(&tap.selector_id), Some(Handler::Undo))
+            );
+            (entry.status.clone(), entry.status_undo_generation, undo_tap)
+        };
+        let then = {
+            let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
+            handle(entry, event, door)
+        };
+        let next_undo_generation = door.undo_generation();
+        if next_undo_generation != undo_generation {
+            let committing = self.stacks[&tab][at].id;
+            for entry in self.stacks.values_mut().flatten() {
+                if entry.id != committing
+                    && let Some(status) = entry.status.as_mut()
+                {
+                    status.undo = false;
+                    entry.status_undo_generation = None;
+                }
+            }
+            let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
+            entry.status_undo_generation = entry
+                .status
+                .as_ref()
+                .is_some_and(|status| status.undo)
+                .then_some(next_undo_generation);
+        } else if !undo_tap {
+            let prior_undo_is_current = prior_status.as_ref().is_some_and(|status| status.undo)
+                && prior_status_generation == Some(undo_generation);
+            let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
+            if prior_undo_is_current {
+                // A navigation or no-op interaction cannot consume the current undo slot.
+                if let Some(status) = entry.status.as_mut() {
+                    status.undo = true;
+                } else {
+                    entry.status.clone_from(&prior_status);
+                }
+                entry.status_undo_generation = prior_status_generation;
+            } else if let Some(status) = entry.status.as_mut()
+                && status.undo
+            {
+                // A screen must not attach an older host inverse to a status that lacks a
+                // matching generation on this room instance.
+                status.undo = false;
+                entry.status_undo_generation = None;
+            }
+        } else if prior_status.as_ref().is_some_and(|status| status.undo)
+            && prior_status_generation == Some(undo_generation)
+            && self.stacks[&tab][at]
+                .status
+                .as_ref()
+                .is_some_and(|status| status.refused)
+        {
+            // A refused Undo leaves Core's inverse eligible. Keep the retry
+            // attached to this refusal, but only while the generation still
+            // matches the status that offered it.
+            self.stacks.get_mut(&tab).expect("located")[at].status_undo_generation =
+                prior_status_generation;
+        }
+        // The line is dismissed by navigation the member made (owner, W-8); only a line this
+        // event wrote travels with it. The Undo slot itself stays in the core.
+        if let Then::Go(nav) = &then
+            && !matches!(nav, Nav::Stay)
+            && next_undo_generation == undo_generation
+            && self.stacks[&tab][at].status == prior_status
+        {
+            let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
+            entry.status = None;
+            entry.status_undo_generation = None;
+        }
+        match then {
+            Then::Nothing => Ok(None),
+            Then::RebuildAfterCommit => {
+                let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
+                // The committing action owns the new Undo status it just produced.
+                rebuild(entry, door)?;
+                Ok(Some(self.shown(&tab, Move::Reload)))
+            }
+            Then::Rebuild => {
+                let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
+                rebuild(entry, door)?;
+                Ok(Some(self.shown(&tab, Move::Reload)))
+            }
+            Then::Go(Nav::Stay) => Ok(None),
+            Then::Go(nav) => self.navigate(door, &tab, at, nav).map(Some),
+        }
+    }
+
+    fn navigate(
+        &mut self,
+        door: &dyn Door,
+        tab: &str,
+        from: usize,
+        nav: Nav,
+    ) -> Result<Shown, Refusal> {
+        // A handler can ask for an effect and navigation in the same outcome (Locker Lock clears
+        // its owned clipboard copy while replacing the stack with the wall). Carry those effects
+        // onto the room the shell will actually show; the source entry may be dropped by Replace
+        // or Pop before `take_effects` runs.
+        let replace_status = if matches!(&nav, Nav::Replace(_)) {
+            self.stacks
+                .get(tab)
+                .and_then(|stack| stack.get(from))
+                .map(|entry| (entry.status.clone(), entry.status_undo_generation))
+        } else {
+            None
+        };
+        let effects = self
+            .stacks
+            .get_mut(tab)
+            .and_then(|stack| stack.get_mut(from))
+            .map(|entry| std::mem::take(&mut entry.outbox))
+            .unwrap_or_default();
+        let shown = match nav {
+            Nav::Push(key) => self.open(door, &key, tab, false)?,
+            Nav::Ask(question) => self.open_with_question(
+                door,
+                super::chat::CHAT,
+                tab,
+                false,
+                Some(&question),
+                Some(tab),
+            )?,
+            Nav::Replace(key) => self.open(door, &key, tab, true)?,
+            Nav::Pop => self.pop(door, tab)?,
+            Nav::Stay => self
+                .top(tab)
+                .ok_or_else(|| Refusal::NoRoom("the active tab has no room".to_owned()))?,
+        };
+        let shown = if let Some((Some(status), undo_generation)) = replace_status {
+            if let Some(entry) = self
+                .stacks
+                .get_mut(tab)
+                .and_then(|stack| stack.iter_mut().find(|entry| entry.id == shown.instance))
+            {
+                entry.status = Some(status);
+                entry.status_undo_generation = undo_generation;
+                entry.preserve_status_on_read_failure = true;
+                rebuild(entry, door)?;
+            }
+            self.shown(tab, Move::Replace)
+        } else {
+            shown
+        };
+        if !effects.is_empty()
+            && let Some(entry) = self
+                .stacks
+                .get_mut(tab)
+                .and_then(|stack| stack.iter_mut().find(|entry| entry.id == shown.instance))
+        {
+            entry.outbox.extend(effects);
+        }
+        Ok(shown)
+    }
+
+    fn pop(&mut self, door: &dyn Door, tab: &str) -> Result<Shown, Refusal> {
+        let stack = self.stacks.get_mut(tab).expect("popped tab exists");
+        if stack.len() > 1 {
+            let cancel = stack.last_mut().map_or_else(Vec::new, |entry| {
+                if entry.screen.key().starts_with("chat/") {
+                    for tag in entry.pending.values() {
+                        super::export::cleanup_pending(door, tag);
+                    }
+                    entry.screen.clear_ephemeral();
+                    scrub_secret_snapshot(entry);
+                    entry.deferred_effect_results.clear();
+                    cancel_owner_prompts(entry)
+                } else if entry.screen.key().starts_with("locker") {
+                    for tag in entry.pending.values() {
+                        super::export::cleanup_pending(door, tag);
+                    }
+                    entry.screen.clear_ephemeral();
+                    scrub_locker_snapshot(entry);
+                    entry.deferred_effect_results.clear();
+                    cancel_owner_prompts(entry)
+                } else {
+                    Vec::new()
+                }
+            });
+            if let Some(entry) = stack.last() {
+                for tag in entry.pending.values() {
+                    super::export::cleanup_pending(door, tag);
+                }
+            }
+            let popped = stack.pop();
+            let popped_status = popped.as_ref().and_then(|entry| entry.status.clone());
+            let popped_undo_generation = popped
+                .as_ref()
+                .and_then(|entry| entry.status_undo_generation);
+            if let Some(entry) = stack.last_mut() {
+                if popped_status.is_some() {
+                    entry.status = popped_status;
+                    entry.status_undo_generation = popped_undo_generation;
+                    entry.preserve_status_on_read_failure = true;
+                }
+                entry.restore = entry.covered.take();
+                if let Some(place) = entry.restore.clone() {
+                    entry.ui.restore(&place);
+                }
+                entry.outbox.extend(cancel);
+                rebuild(entry, door)?;
+            }
+            let uncovered = stack
+                .last()
+                .map(|entry| entry.id)
+                .expect("pop reveals a parent");
+            let replayed = self.replay_deferred_effect_results(door, tab)?;
+            let stack = &self.stacks[tab];
+            let parent_at = stack
+                .iter()
+                .position(|entry| entry.id == uncovered)
+                .expect("the revealed room remains open");
+            let shown = self.shown_at(tab, parent_at, Move::Pop);
+            self.transitions.extend(
+                replayed
+                    .into_iter()
+                    .skip_while(|updated| updated.movement == Move::Reload),
+            );
+            return Ok(shown);
+        }
+        if let Some(entry) = stack.last_mut() {
+            // A root editor can commit and return Pop in one event. Keep that outcome's status
+            // (including Undo) visible by rebuilding the still-root room before showing it.
+            entry.preserve_status_on_read_failure = entry.status.is_some();
+            rebuild(entry, door)?;
+        }
+        Ok(self.shown(tab, Move::Reload))
+    }
+
+    fn replay_deferred_effect_results(
+        &mut self,
+        door: &dyn Door,
+        tab: &str,
+    ) -> Result<Vec<Shown>, Refusal> {
+        let mut shown = Vec::new();
+        loop {
+            let Some((instance, result)) = self.stacks.get_mut(tab).and_then(|stack| {
+                let entry = stack.last_mut()?;
+                let result = entry.deferred_effect_results.first()?.clone();
+                entry.deferred_effect_results.remove(0);
+                Some((entry.id, result))
+            }) else {
+                return Ok(shown);
+            };
+            let event = wire::RoomEvent {
+                kind: Some(E::EffectResult(result)),
+            };
+            let transitions_at = self.transitions.len();
+            if let Some(updated) = self.event(door, instance, &event)? {
+                shown.push(updated);
+            }
+            shown.extend(self.transitions.split_off(transitions_at));
+        }
+    }
+
+    /// A commit wrote `tables`: every top room whose reads reach them is built again and shown;
+    /// a covered room is built again when it is uncovered, as every popped room is.
+    pub fn changed<'a>(
+        &mut self,
+        door: &dyn Door,
+        tables: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<Shown> {
+        let written: Vec<&str> = tables.into_iter().collect();
+        let mut shown = Vec::new();
+        let tabs: Vec<String> = self.stacks.keys().cloned().collect();
+        for tab in tabs {
+            let stack = self.stacks.get_mut(&tab).expect("listed");
+            let Some(last) = stack.len().checked_sub(1) else {
+                continue;
+            };
+            let mut top_changed = false;
+            for (index, entry) in stack.iter_mut().enumerate() {
+                let secret_source_changed = entry.screen.key().starts_with("chat/")
+                    && written
+                        .iter()
+                        .any(|table| matches!(*table, "locker_item_field" | "message_card"));
+                if secret_source_changed {
+                    clear_chat_entry(entry, Some(door));
+                }
+                if entry.reads.intersects(written.iter().copied())
+                    || entry.watched.iter().any(|table| written.contains(table))
+                    || secret_source_changed
+                {
+                    // A covered screen keeps its UI cache. Invalidate it too so returning
+                    // to an open search cannot resurrect a row that another room changed.
+                    entry.ui.refresh_search();
+                    top_changed |= index == last;
+                }
+            }
+            if top_changed {
+                let entry = stack.last_mut().expect("nonempty stack");
+                if rebuild(entry, door).is_ok() {
+                    shown.push(self.shown(&tab, Move::Reload));
+                }
+            }
+        }
+        shown
+    }
+
+    /// The assistant's stream: every room that hears it is told, and each top room that asks is
+    /// drawn again.
+    pub fn assist(&mut self, door: &dyn Door, event: &wire::AssistEvent) -> Vec<Shown> {
+        self.tell_each(door, |screen, e| screen.on_assist(e, event))
+    }
+
+    /// The phone's facts or a transfer's progress moved.
+    pub fn device(&mut self, door: &dyn Door) -> Vec<Shown> {
+        self.tell_each(door, |screen, e| screen.on_device(e))
+    }
+
+    fn tell_each(
+        &mut self,
+        door: &dyn Door,
+        mut tell: impl FnMut(&mut dyn RoomScreen, &mut Event<'_>) -> Option<Outcome>,
+    ) -> Vec<Shown> {
+        let mut shown = Vec::new();
+        let tabs: Vec<String> = self.stacks.keys().cloned().collect();
+        for tab in tabs {
+            let stack = self.stacks.get_mut(&tab).expect("listed");
+            let Some(last) = stack.len().checked_sub(1) else {
+                continue;
+            };
+            let mut top_changed = false;
+            for (index, entry) in stack.iter_mut().enumerate() {
+                let outcome = {
+                    let mut e = Event {
+                        ui: &mut entry.ui,
+                        door,
+                    };
+                    tell(entry.screen.as_mut(), &mut e)
+                };
+                if let Some(outcome) = outcome {
+                    take_outcome(entry, outcome);
+                    top_changed |= index == last;
+                }
+            }
+            if top_changed {
+                let entry = stack.last_mut().expect("nonempty stack");
+                if rebuild(entry, door).is_ok() {
+                    shown.push(self.shown(&tab, Move::Reload));
+                }
+            }
+        }
+        shown
+    }
+
+    fn wipe_locker_rooms(&mut self, door: &dyn Door) -> Vec<String> {
+        let tabs: Vec<String> = self.stacks.keys().cloned().collect();
+        for tab in &tabs {
+            let Some(stack) = self.stacks.get_mut(tab) else {
+                continue;
+            };
+            let Some(first_locker) = stack
+                .iter()
+                .position(|entry| entry.screen.key().starts_with("locker"))
+            else {
+                continue;
+            };
+            for entry in &mut stack[first_locker..] {
+                for tag in entry.pending.values() {
+                    super::export::cleanup_pending(door, tag);
+                }
+                entry.screen.clear_ephemeral();
+                scrub_locker_snapshot(entry);
+                entry.deferred_effect_results.clear();
+            }
+            let owner_checks: usize = stack[first_locker..]
+                .iter()
+                .flat_map(|entry| entry.pending.iter())
+                .filter(|(_, tag)| is_owner_prompt(tag))
+                .count();
+            let mut suffix = stack.split_off(first_locker);
+            let Some(mut entry) = suffix.drain(..1).next() else {
+                continue;
+            };
+            let mut preserved = Vec::new();
+            for removed in suffix.drain(..) {
+                if !removed.screen.key().starts_with("locker") {
+                    preserved.push(removed);
+                }
+            }
+            entry.pending.clear();
+            entry.outbox.clear();
+            for _ in 0..owner_checks {
+                entry.asked += 1;
+                let effect_id = (entry.id << 32) | entry.asked;
+                entry.outbox.push(wire::ShellEffect {
+                    effect_id,
+                    kind: Some(wire::shell_effect::Kind::OwnerCheck(
+                        wire::ShellOwnerCheck {
+                            cancel: true,
+                            ..wire::ShellOwnerCheck::default()
+                        },
+                    )),
+                });
+            }
+            let Some(screen) = self.registry.make(super::locker::LOCKER) else {
+                stack.push(entry);
+                stack.extend(preserved);
+                continue;
+            };
+            entry.screen = screen;
+            entry.ui = Ui::default();
+            entry.handlers = HandlerMap::default();
+            entry.reads = ReadContext::new();
+            entry.watched.clear();
+            entry.status = None;
+            entry.last = None;
+            stack.push(entry);
+            stack.extend(preserved);
+        }
+        tabs
+    }
+
+    fn rebuild_locker_rooms(
+        &mut self,
+        door: &dyn Door,
+        tabs: &[String],
+        force_wall: bool,
+    ) -> Vec<Shown> {
+        for tab in tabs {
+            if let Some(entry) = self
+                .stacks
+                .get_mut(tab)
+                .and_then(|stack| stack.last_mut())
+                .filter(|entry| entry.screen.key().starts_with("locker"))
+            {
+                if force_wall {
+                    entry.screen.force_locked_wall();
+                }
+                let _ = rebuild(entry, door);
+            }
+        }
+        tabs.iter()
+            .filter(|tab| {
+                self.stacks.get(*tab).is_some_and(|stack| {
+                    stack
+                        .last()
+                        .is_some_and(|entry| entry.screen.key().starts_with("locker"))
+                })
+            })
+            .map(|tab| self.shown(tab, Move::Reload))
+            .collect()
+    }
+
+    /// Forget what every Locker room revealed, keeping each room where it is: Locker locked
+    /// itself (the idle minutes ran out) while a request was on its way, and the request is
+    /// still handled.
+    pub fn forget_locker_reveals(&mut self, door: &dyn Door) {
+        self.clear_chat_ephemeral(door);
+        for stack in self.stacks.values_mut() {
+            for entry in stack
+                .iter_mut()
+                .filter(|entry| entry.screen.key().starts_with("locker"))
+            {
+                for tag in entry.pending.values() {
+                    super::export::cleanup_pending(door, tag);
+                }
+                entry.screen.clear_ephemeral();
+                scrub_locker_snapshot(entry);
+                entry.deferred_effect_results.clear();
+            }
+        }
+    }
+
+    pub fn lock_locker(&mut self, door: &dyn Door) -> Vec<Shown> {
+        self.clear_chat_ephemeral(door);
+        let tabs = self.wipe_locker_rooms(door);
+        self.rebuild_locker_rooms(door, &tabs, false)
+    }
+
+    /// Keep the already locked wall visible if the core reports a background relock failure.
+    pub fn report_locker_lock_failure(&mut self) -> Vec<Shown> {
+        let tabs: Vec<String> = self.stacks.keys().cloned().collect();
+        for tab in &tabs {
+            let Some(entry) = self
+                .stacks
+                .get_mut(tab)
+                .and_then(|stack| stack.last_mut())
+                .filter(|entry| entry.screen.key().starts_with("locker"))
+            else {
+                continue;
+            };
+            let sentence = crate::strings::room::act_refused(crate::strings::Locale::En);
+            entry.status = Some(Status {
+                sentence: sentence.clone(),
+                undo: false,
+                refused: true,
+            });
+            if let Some(room) = entry.last.as_mut() {
+                room.status_line = Some(wire::RoomStatusLine {
+                    sentence,
+                    refused: true,
+                    ..wire::RoomStatusLine::default()
+                });
+            }
+        }
+        tabs.into_iter()
+            .filter_map(|tab| {
+                self.stacks
+                    .get(&tab)
+                    .is_some_and(|stack| {
+                        stack
+                            .last()
+                            .is_some_and(|entry| entry.screen.key().starts_with("locker"))
+                    })
+                    .then(|| self.shown(&tab, Move::Reload))
+            })
+            .collect()
+    }
+
+    /// Drop Locker room state before attempting the core lock, and keep its wall on failure.
+    pub fn background_lock_locker<E>(
+        &mut self,
+        door: &dyn Door,
+        lock: impl FnOnce() -> Result<(), E>,
+    ) -> Vec<Shown> {
+        self.clear_chat_ephemeral(door);
+        let tabs = self.wipe_locker_rooms(door);
+        let failed = lock().is_err();
+        let mut shown = self.rebuild_locker_rooms(door, &tabs, failed);
+        if failed {
+            // Refresh the refusal onto the just-rebuilt forced wall. This remains closed even
+            // when a failing test Door (or a future forwarding error) still reports unlocked.
+            shown = self.report_locker_lock_failure();
+        }
+        shown
+    }
+
+    /// Rebuild each tab's authoritative top room after a shell returns to the foreground.
+    pub fn foreground(&mut self, door: &dyn Door) -> Vec<Shown> {
+        self.clear_chat_ephemeral(door);
+        self.clear_locker_ephemeral(door);
+        let tabs: Vec<String> = self.stacks.keys().cloned().collect();
+        for tab in &tabs {
+            let Some(stack) = self.stacks.get_mut(tab) else {
+                continue;
+            };
+            let Some(entry) = stack.last_mut() else {
+                continue;
+            };
+            let _ = rebuild(entry, door);
+        }
+        tabs.into_iter()
+            .filter_map(|tab| {
+                self.stacks
+                    .get(&tab)
+                    .is_some_and(|stack| !stack.is_empty())
+                    .then(|| self.shown(&tab, Move::Reload))
+            })
+            .collect()
+    }
+
+    fn clear_chat_ephemeral(&mut self, door: &dyn Door) {
+        for stack in self.stacks.values_mut() {
+            for entry in stack {
+                if entry.screen.key().starts_with("chat/") {
+                    clear_chat_entry(entry, Some(door));
+                }
+            }
+        }
+    }
+
+    fn clear_locker_ephemeral(&mut self, door: &dyn Door) {
+        for stack in self.stacks.values_mut() {
+            for entry in stack {
+                if entry.screen.key().starts_with("locker") {
+                    clear_locker_entry(entry, Some(door));
+                }
+            }
+        }
+    }
+}
+
+fn queue_boundary_effect(entry: &mut Entry, kind: wire::shell_effect::Kind) {
+    entry.asked += 1;
+    entry.outbox.push(wire::ShellEffect {
+        effect_id: (entry.id << 32) | entry.asked,
+        kind: Some(kind),
+    });
+}
+
+fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
+    match &event.kind {
+        Some(E::Scrolled(scrolled)) => {
+            entry.ui.scrolled(Scroll {
+                anchor: scrolled.anchor_selector_id.clone(),
+                fraction_milli: scrolled.anchor_fraction_milli.min(999),
+            });
+            Then::Nothing
+        }
+        Some(E::EffectResult(result)) => match entry.pending.remove(&result.effect_id) {
+            Some(tag) => own(entry, &tag, &Input::Effect(result.clone()), door),
+            None => Then::Nothing,
+        },
+        Some(E::Tap(tap)) => dispatch(entry, &tap.selector_id, &Input::Tap, door),
+        Some(E::Dismissed(_)) => Then::Go(Nav::Pop),
+        Some(E::Change(change)) => {
+            let input = match &change.value {
+                Some(wire::room_change::Value::Text(text)) => Input::Text(text.clone()),
+                Some(wire::room_change::Value::Integer(n)) => Input::Integer(*n),
+                Some(wire::room_change::Value::Flag(flag)) => Input::Flag(*flag),
+                Some(wire::room_change::Value::Option(option)) => Input::Option(option.clone()),
+                Some(wire::room_change::Value::Moment(moment)) => Input::Moment(moment.clone()),
+                None => return Then::Nothing,
+            };
+            let name = match entry.handlers.get(&change.selector_id) {
+                Some(Handler::Field(name)) => Some(name.clone()),
+                Some(Handler::SearchTerm) => Some(SEARCH_FIELD.to_owned()),
+                _ => None,
+            };
+            if let (Input::Text(text), Some(name)) = (&input, name)
+                && entry.ui.fields.change(&name, change.seq, text) == super::field::Taken::Stale
+            {
+                return Then::Nothing;
+            }
+            dispatch(entry, &change.selector_id, &input, door)
+        }
+        Some(E::Canvas(canvas)) => match &canvas.kind {
+            Some(kind) => dispatch(
+                entry,
+                &canvas.selector_id,
+                &Input::Canvas(kind.clone()),
+                door,
+            ),
+            None => Then::Nothing,
+        },
+        None => Then::Nothing,
+    }
+}
+
+fn is_owner_prompt(tag: &str) -> bool {
+    tag == "locker:unlock"
+        || tag.starts_with("locker:history-reveal:")
+        || tag.starts_with("chat:reveal:")
+}
+
+fn clear_chat_entry(entry: &mut Entry, door: Option<&dyn Door>) {
+    if !entry.screen.key().starts_with("chat/") {
+        return;
+    }
+    if let Some(door) = door {
+        for tag in entry.pending.values() {
+            super::export::cleanup_pending(door, tag);
+        }
+    }
+    cancel_owner_prompts_into_outbox(entry);
+    entry.screen.clear_ephemeral();
+    scrub_secret_snapshot(entry);
+    entry.deferred_effect_results.clear();
+}
+
+fn clear_locker_entry(entry: &mut Entry, door: Option<&dyn Door>) {
+    if !entry.screen.key().starts_with("locker") {
+        return;
+    }
+    if let Some(door) = door {
+        for tag in entry.pending.values() {
+            super::export::cleanup_pending(door, tag);
+        }
+    }
+    cancel_owner_prompts_into_outbox(entry);
+    entry.screen.clear_ephemeral();
+    scrub_locker_snapshot(entry);
+    entry.deferred_effect_results.clear();
+}
+
+fn cancel_owner_prompts_into_outbox(entry: &mut Entry) {
+    let cancel = cancel_owner_prompts(entry);
+    entry.outbox.extend(cancel);
+}
+
+fn cancel_owner_prompts(entry: &mut Entry) -> Vec<wire::ShellEffect> {
+    let ids: Vec<u64> = entry
+        .pending
+        .iter()
+        .filter_map(|(id, tag)| is_owner_prompt(tag).then_some(*id))
+        .collect();
+    for id in &ids {
+        entry.pending.remove(id);
+    }
+    entry
+        .deferred_effect_results
+        .retain(|result| !ids.contains(&result.effect_id));
+    entry
+        .outbox
+        .retain(|effect| !ids.contains(&effect.effect_id));
+    ids.into_iter()
+        .map(|_| {
+            entry.asked += 1;
+            wire::ShellEffect {
+                effect_id: (entry.id << 32) | entry.asked,
+                kind: Some(wire::shell_effect::Kind::OwnerCheck(
+                    wire::ShellOwnerCheck {
+                        cancel: true,
+                        ..wire::ShellOwnerCheck::default()
+                    },
+                )),
+            }
+        })
+        .collect()
+}
+
+fn scrub_locker_snapshot(entry: &mut Entry) {
+    if !entry.screen.key().starts_with("locker") {
+        return;
+    }
+    let Some(room) = entry.last.as_mut() else {
+        return;
+    };
+    room.secure = true;
+    let Some(wire::room::State::Ready(ready)) = room.state.as_mut() else {
+        return;
+    };
+    for block in &mut ready.blocks {
+        scrub_secret_block(block);
+    }
+}
+
+fn scrub_secret_snapshot(entry: &mut Entry) {
+    let Some(room) = entry.last.as_mut() else {
+        return;
+    };
+    room.secure = false;
+    let Some(wire::room::State::Ready(ready)) = room.state.as_mut() else {
+        return;
+    };
+    for block in &mut ready.blocks {
+        scrub_secret_block(block);
+    }
+}
+
+fn scrub_secret_block(block: &mut wire::RoomBlock) {
+    match block.kind.as_mut() {
+        Some(wire::room_block::Kind::Facts(facts)) => {
+            for fact in &mut facts.facts {
+                if fact.kind == wire::RoomFactKind::Secret as i32 {
+                    fact.value.zeroize();
+                    fact.sealed = true;
+                }
+            }
+        }
+        Some(wire::room_block::Kind::Section(section)) => {
+            for nested in &mut section.blocks {
+                scrub_secret_block(nested);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -> Then {
+    let Some(handler) = entry.handlers.get(selector).cloned() else {
+        return Then::Nothing;
+    };
+    let undo_allowed = entry.status.as_ref().is_some_and(|status| status.undo)
+        && entry.status_undo_generation == Some(door.undo_generation());
+    entry.status = None;
+    entry.status_undo_generation = None;
+    match handler {
+        Handler::Act(act) => match door.act(&act) {
+            Ok(done) => {
+                let supersedes_undo = done.supersedes_undo;
+                if supersedes_undo {
+                    entry.status = Some(Status {
+                        sentence: done.sentence,
+                        undo: done.undo,
+                        refused: false,
+                    });
+                    entry.status_undo_generation = None;
+                } else if !undo_allowed {
+                    entry.status = Some(Status {
+                        sentence: done.sentence,
+                        undo: false,
+                        refused: false,
+                    });
+                    entry.status_undo_generation = None;
+                }
+                if act.back {
+                    Then::Go(Nav::Pop)
+                } else if supersedes_undo {
+                    Then::RebuildAfterCommit
+                } else {
+                    Then::Rebuild
+                }
+            }
+            Err(refused) => {
+                entry.status = Some(Status {
+                    sentence: refused.0,
+                    undo: false,
+                    refused: true,
+                });
+                Then::Rebuild
+            }
+        },
+        Handler::Undo => {
+            entry.status = None;
+            entry.status_undo_generation = None;
+            entry.status = Some(
+                match if undo_allowed {
+                    door.undo()
+                } else {
+                    Err(crate::room::door::Refused(
+                        crate::strings::room::act_refused(crate::strings::Locale::En),
+                    ))
+                } {
+                    Ok(done) => Status {
+                        sentence: done.sentence,
+                        undo: false,
+                        refused: false,
+                    },
+                    Err(refused) => Status {
+                        sentence: refused.0,
+                        undo: undo_allowed,
+                        refused: true,
+                    },
+                },
+            );
+            Then::Rebuild
+        }
+        Handler::Open(key) => Then::Go(Nav::Push(key)),
+        Handler::Ask(question) => Then::Go(Nav::Ask(question)),
+        Handler::Back => Then::Go(Nav::Pop),
+        Handler::Pick(id) => {
+            entry.status = entry.ui.pick(&id).then(|| Status {
+                sentence: super::super::strings::shared::selection_limit(
+                    super::super::strings::Locale::En,
+                ),
+                undo: false,
+                refused: true,
+            });
+            Then::Rebuild
+        }
+        Handler::SelectMode(on) => {
+            entry.ui.select_mode(on);
+            Then::Rebuild
+        }
+        Handler::SelectWith(id) => {
+            entry.ui.select_mode(true);
+            entry.status = entry.ui.pick(&id).then(|| Status {
+                sentence: super::super::strings::shared::selection_limit(
+                    super::super::strings::Locale::En,
+                ),
+                undo: false,
+                refused: true,
+            });
+            Then::Rebuild
+        }
+        Handler::SelectAll => {
+            entry.status = entry.ui.pick_all().then(|| Status {
+                sentence: super::super::strings::shared::selection_limit(
+                    super::super::strings::Locale::En,
+                ),
+                undo: false,
+                refused: true,
+            });
+            Then::Rebuild
+        }
+        Handler::SearchOpen => {
+            entry.ui.open_search();
+            Then::Rebuild
+        }
+        Handler::SearchClose => {
+            entry.ui.close_search();
+            Then::Rebuild
+        }
+        Handler::SearchTerm => {
+            if let Input::Text(term) = input {
+                entry.ui.set_term(term);
+            }
+            Then::Rebuild
+        }
+        Handler::Filter(id) => {
+            entry.ui.toggle_filter(&id);
+            Then::Rebuild
+        }
+        Handler::FilterClear => {
+            entry.ui.clear_filters();
+            Then::Rebuild
+        }
+        Handler::Lens(lens) => {
+            entry.ui.set_lens(&lens);
+            Then::Rebuild
+        }
+        Handler::Field(name) => own(entry, &name, input, door),
+        Handler::Tag(tag) if tag == "system:read-retry" => Then::Rebuild,
+        Handler::Tag(tag) => own(entry, &tag, input, door),
+        Handler::NextPage(section) if is_search_section(&section) => {
+            entry.ui.advance_search_page();
+            Then::Rebuild
+        }
+        Handler::NextPage(section) => own(entry, &format!("next:{section}"), input, door),
+    }
+}
+
+fn is_search_section(section: &str) -> bool {
+    section.starts_with("search/section/")
+}
+
+fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
+    let outcome: Outcome = {
+        let mut event = Event {
+            ui: &mut entry.ui,
+            door,
+        };
+        super::follow::handle(&mut event, tag)
+            .unwrap_or_else(|| entry.screen.on(&mut event, tag, input))
+    };
+    match take_outcome(entry, outcome) {
+        Nav::Stay => Then::Rebuild,
+        other => Then::Go(other),
+    }
+}
+
+fn take_outcome(entry: &mut Entry, outcome: Outcome) -> Nav {
+    if let Some(status) = outcome.status {
+        entry.status = Some(status);
+    }
+    if let Some((tag, kind)) = outcome.effect {
+        entry.asked += 1;
+        let effect_id = (entry.id << 32) | entry.asked;
+        entry.pending.insert(effect_id, tag);
+        entry.outbox.push(wire::ShellEffect {
+            effect_id,
+            kind: Some(kind),
+        });
+    }
+    outcome.nav
+}
+
+fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
+    if entry.status.as_ref().is_some_and(|status| status.undo)
+        && entry.status_undo_generation != Some(door.undo_generation())
+    {
+        if let Some(status) = entry.status.as_mut() {
+            status.undo = false;
+        }
+        entry.status_undo_generation = None;
+    }
+    let mut build = Build::new(&mut entry.ui, door, entry.depth);
+    let mut room = entry.screen.build(&mut build);
+    if room.hue_key.is_empty() {
+        room.hue_key.clone_from(&entry.hue_key);
+    }
+    let (mut sel, reads, watched, read_failed) = build.into_parts();
+    let preserve_status_on_read_failure =
+        std::mem::take(&mut entry.preserve_status_on_read_failure);
+    if read_failed {
+        if !preserve_status_on_read_failure {
+            entry.status = None;
+        }
+        sel.fail_closed();
+        if let Some(header) = room.header.as_mut() {
+            header.keys.clear();
+            header.filter = None;
+        }
+        room.state = Some(wire::room::State::Failed(wire::RoomFailed {
+            sentence: crate::strings::shared::read_failed(crate::strings::Locale::En),
+            retry_label: crate::strings::shared::kit_retry(crate::strings::Locale::En),
+            retry_selector_id: sel.on(
+                "system/read-retry",
+                Handler::Tag("system:read-retry".to_owned()),
+            ),
+        }));
+    }
+    if let Some(status) = &entry.status {
+        room.status_line = Some(wire::RoomStatusLine {
+            sentence: status.sentence.clone(),
+            action_label: String::new(),
+            action_selector_id: String::new(),
+            refused: status.refused,
+        });
+        if status.undo {
+            let id = sel.on("status/undo", Handler::Undo);
+            if let Some(line) = room.status_line.as_mut() {
+                line.action_label = crate::strings::shared::undo_label(crate::strings::Locale::En);
+                line.action_selector_id = id;
+            }
+        }
+    }
+    let handlers = sel.finish()?;
+    let loading = matches!(room.state, Some(wire::room::State::Loading(_)));
+    if loading && entry.last.is_some() {
+        return Ok(());
+    }
+    if !loading && let Some(place) = entry.restore.take() {
+        room.restore = Some(place.wire());
+    }
+    entry.handlers = handlers;
+    entry.reads = reads;
+    entry.watched = watched;
+    entry.last = Some(room);
+    Ok(())
+}
+
+/// The app hue is explicit Rust room authority, resolved from registered route families.
+/// Generic child pages have no match and inherit the hue captured from their caller on open.
+fn app_hue_for_room_key(key: &str) -> Option<&'static str> {
+    let route = key.split('/').next()?;
+    match route {
+        "people" | "person" => Some("people"),
+        "money" => Some("money"),
+        "photos" | "photo" => Some("photos"),
+        "locker" => Some("locker"),
+        "docs" => Some("docs"),
+        "calendar" => Some("calendar"),
+        "reminders" => Some("reminders"),
+        "notes" => Some("notes"),
+        "health" => Some("health"),
+        _ => None,
+    }
+}
+
+fn hue_key_for_room(key: &str, inherited: &str) -> String {
+    app_hue_for_room_key(key).unwrap_or(inherited).to_owned()
+}
+
+#[cfg(test)]
+mod hue_tests {
+    use super::{Rooms, hue_key_for_room};
+    use crate::room::{
+        Build, Done, Door, Event, Input, Outcome, Refused, Registry, RoomScreen, Status,
+        selector::{Act, Handler},
+    };
+    use centraid_api_proto::core_v1 as wire;
+
+    struct EffectRoom {
+        child: bool,
+        push_after_result: bool,
+    }
+
+    impl RoomScreen for EffectRoom {
+        fn key(&self) -> String {
+            if self.child { "child" } else { "effect" }.to_owned()
+        }
+
+        fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+            if self.child {
+                b.sel.on("back", Handler::Back);
+            } else {
+                b.sel.on("ask", Handler::Tag("ask".to_owned()));
+            }
+            wire::Room::default()
+        }
+
+        fn on(&mut self, _: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+            match (tag, input) {
+                ("ask", Input::Tap) => Outcome::effect(
+                    "picked",
+                    wire::shell_effect::Kind::PickFile(wire::ShellPickFile::default()),
+                ),
+                ("picked", Input::Effect(_)) if self.push_after_result => Outcome::push("child"),
+                ("picked", Input::Effect(_)) => Outcome {
+                    status: Some(Status {
+                        sentence: "effect completed".to_owned(),
+                        undo: false,
+                        refused: false,
+                    }),
+                    ..Outcome::default()
+                },
+                _ => Outcome::default(),
+            }
+        }
+    }
+
+    struct TestDoor;
+
+    impl Door for TestDoor {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _: &Act) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn undo(&self) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn now_ms(&self) -> i64 {
+            0
+        }
+    }
+
+    #[test]
+    fn a_covered_room_replays_its_pending_effect_result_when_uncovered() {
+        let registry = Registry::new()
+            .exact("effect", || {
+                Box::new(EffectRoom {
+                    child: false,
+                    push_after_result: false,
+                })
+            })
+            .exact("child", || {
+                Box::new(EffectRoom {
+                    child: true,
+                    push_after_result: false,
+                })
+            });
+        let door = TestDoor;
+        let mut rooms = Rooms::new(registry);
+        let parent = rooms
+            .open(&door, "effect", "main", true)
+            .expect("parent opens");
+        let asked = rooms
+            .event(
+                &door,
+                parent.instance,
+                &wire::RoomEvent {
+                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                        selector_id: "ask".to_owned(),
+                    })),
+                },
+            )
+            .expect("ask is routed")
+            .expect("ask rebuilds parent");
+        let effect = rooms
+            .take_effects()
+            .into_iter()
+            .next()
+            .expect("parent requested one effect");
+        let child = rooms
+            .open(&door, "child", "main", false)
+            .expect("child covers parent");
+
+        assert!(
+            rooms
+                .event(
+                    &door,
+                    asked.instance,
+                    &wire::RoomEvent {
+                        kind: Some(wire::room_event::Kind::EffectResult(
+                            wire::ShellEffectResult {
+                                effect_id: effect.effect_id,
+                                outcome: Some(wire::shell_effect_result::Outcome::Failed(
+                                    wire::ShellFailed::default(),
+                                ),),
+                            },
+                        )),
+                    },
+                )
+                .expect("covered result is retained")
+                .is_none()
+        );
+
+        let returned = rooms
+            .event(
+                &door,
+                child.instance,
+                &wire::RoomEvent {
+                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                        selector_id: "back".to_owned(),
+                    })),
+                },
+            )
+            .expect("back uncovers parent")
+            .expect("parent is shown after replay");
+        assert_eq!(returned.movement, super::Move::Pop);
+        assert_eq!(
+            returned
+                .room
+                .status_line
+                .as_ref()
+                .map(|status| status.sentence.as_str()),
+            Some("effect completed")
+        );
+        assert!(rooms.stacks["main"][0].pending.is_empty());
+        assert!(rooms.stacks["main"][0].deferred_effect_results.is_empty());
+    }
+
+    #[test]
+    fn an_ordinary_back_keeps_the_pop_transition() {
+        let registry = Registry::new()
+            .exact("effect", || {
+                Box::new(EffectRoom {
+                    child: false,
+                    push_after_result: false,
+                })
+            })
+            .exact("child", || {
+                Box::new(EffectRoom {
+                    child: true,
+                    push_after_result: false,
+                })
+            });
+        let door = TestDoor;
+        let mut rooms = Rooms::new(registry);
+        rooms.open(&door, "effect", "main", true).unwrap();
+        let child = rooms.open(&door, "child", "main", false).unwrap();
+        let back = rooms
+            .event(
+                &door,
+                child.instance,
+                &wire::RoomEvent {
+                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                        selector_id: "back".to_owned(),
+                    })),
+                },
+            )
+            .unwrap()
+            .expect("back shows the parent");
+        assert_eq!(back.movement, super::Move::Pop);
+        assert_eq!(back.depth, 1);
+    }
+
+    #[test]
+    fn a_covered_effect_navigation_follows_the_back_transition_in_order() {
+        let registry = Registry::new()
+            .exact("effect", || {
+                Box::new(EffectRoom {
+                    child: false,
+                    push_after_result: true,
+                })
+            })
+            .exact("child", || {
+                Box::new(EffectRoom {
+                    child: true,
+                    push_after_result: false,
+                })
+            });
+        let door = TestDoor;
+        let mut rooms = Rooms::new(registry);
+        let parent = rooms.open(&door, "effect", "main", true).unwrap();
+        let asked = rooms
+            .event(
+                &door,
+                parent.instance,
+                &wire::RoomEvent {
+                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                        selector_id: "ask".to_owned(),
+                    })),
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let effect = rooms.take_effects().remove(0);
+        let covered = rooms.open(&door, "child", "main", false).unwrap();
+        rooms
+            .event(
+                &door,
+                asked.instance,
+                &wire::RoomEvent {
+                    kind: Some(wire::room_event::Kind::EffectResult(
+                        wire::ShellEffectResult {
+                            effect_id: effect.effect_id,
+                            outcome: Some(wire::shell_effect_result::Outcome::Failed(
+                                wire::ShellFailed::default(),
+                            )),
+                        },
+                    )),
+                },
+            )
+            .unwrap();
+        let popped = rooms
+            .event(
+                &door,
+                covered.instance,
+                &wire::RoomEvent {
+                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                        selector_id: "back".to_owned(),
+                    })),
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let followup = rooms.take_transitions();
+        assert_eq!(popped.movement, super::Move::Pop);
+        assert_eq!(followup.len(), 1);
+        assert_eq!(followup[0].movement, super::Move::Push);
+        assert_eq!(followup[0].depth, 2);
+        assert_eq!(rooms.depth("main"), 2);
+    }
+
+    #[test]
+    fn rust_assigns_each_app_hue_and_generic_pages_inherit_their_parent() {
+        for (route, expected) in [
+            ("person/00000000-0000-7000-8000-000000000001", "people"),
+            ("people/list/00000000-0000-7000-8000-000000000001", "people"),
+            ("money/txn/00000000-0000-7000-8000-000000000001", "money"),
+            (
+                "photos/photo/00000000-0000-7000-8000-000000000001",
+                "photos",
+            ),
+            ("locker/item/00000000-0000-7000-8000-000000000001", "locker"),
+            ("docs/doc/00000000-0000-7000-8000-000000000001", "docs"),
+            (
+                "calendar/event/00000000-0000-7000-8000-000000000001",
+                "calendar",
+            ),
+            (
+                "reminders/task/00000000-0000-7000-8000-000000000001",
+                "reminders",
+            ),
+            ("notes/note/00000000-0000-7000-8000-000000000001", "notes"),
+            (
+                "health/workout/00000000-0000-7000-8000-000000000001",
+                "health",
+            ),
+        ] {
+            assert_eq!(hue_key_for_room(route, ""), expected, "{route}");
+        }
+        assert_eq!(hue_key_for_room("organize/picker", "people"), "people");
+        assert_eq!(hue_key_for_room("home", ""), "");
+    }
+}

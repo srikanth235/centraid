@@ -1,0 +1,1388 @@
+//! THE ROOM RUNTIME ON A CORE (app-plane §1): the one object the core's `RoomHost` door is. It
+//! holds the stacks of rooms behind a lock and, for each call, a door over the core's own
+//! context, through which a tap runs a catalogue action and a room reads the backup status.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_core::error::{CoreError, Result};
+use centraid_core::rooms::{RoomCtx, RoomHost};
+use centraid_domain::action::{ActionDecl, Inverse};
+use centraid_domain::catalogue::ACTIONS;
+use centraid_vault::CommandStatus;
+
+use super::door::{Done, Door, Refused};
+use super::rooms::{Refusal, Rooms};
+use super::screen::Registry;
+use super::selector::Act;
+use crate::strings::{Locale, room as words};
+
+/// The tab a request with none names.
+pub const DEFAULT_TAB: &str = "home";
+
+enum UndoRecord {
+    Pair {
+        command: String,
+        input: serde_json::Value,
+        heads: Vec<(String, Option<i64>)>,
+    },
+    Restore(Vec<(String, i64, i64)>),
+}
+
+pub struct RoomRuntime {
+    rooms: Mutex<Rooms>,
+    keys: AtomicU64,
+    undo_generation: AtomicU64,
+    last: Mutex<Option<UndoRecord>>,
+    vault: Mutex<Option<VaultBinding>>,
+    platform: Mutex<String>,
+    biometry: Mutex<String>,
+    photo_delete_supported: AtomicBool,
+    time_zone: Mutex<Option<String>>,
+    facts: Mutex<Option<wire::RoomDeviceFacts>>,
+    progress: Mutex<BTreeMap<String, wire::RoomDownloadProgress>>,
+}
+
+type RoomDevice = Arc<centraid_core::device::Checked<centraid_core::device::DirStore>>;
+
+struct VaultBinding {
+    id: String,
+    device: Option<RoomDevice>,
+}
+
+impl RoomRuntime {
+    #[must_use]
+    pub fn new(registry: Registry) -> Self {
+        Self {
+            rooms: Mutex::new(Rooms::new(registry)),
+            keys: AtomicU64::new(1),
+            undo_generation: AtomicU64::new(0),
+            last: Mutex::new(None),
+            vault: Mutex::new(None),
+            platform: Mutex::new(String::new()),
+            biometry: Mutex::new(String::new()),
+            photo_delete_supported: AtomicBool::new(false),
+            time_zone: Mutex::new(None),
+            facts: Mutex::new(None),
+            progress: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// Detect a shelf foreground change while the room lock serializes all runtime entry points.
+    /// Kept drafts are device data, so clear only the outgoing vault's registered D1 family.
+    fn transition_vault(
+        &self,
+        ctx: &dyn RoomCtx,
+        rooms: &mut Rooms,
+    ) -> Option<Vec<super::rooms::Shown>> {
+        let current_id = ctx.vault_id();
+        let current_device = ctx.device().ok();
+        let old = {
+            let mut binding = self.vault.lock().unwrap_or_else(PoisonError::into_inner);
+            match binding.as_mut() {
+                None => {
+                    *binding = Some(VaultBinding {
+                        id: current_id,
+                        device: current_device,
+                    });
+                    return None;
+                }
+                Some(previous) if previous.id == current_id => {
+                    if previous.device.is_none() {
+                        previous.device = current_device;
+                    }
+                    return None;
+                }
+                Some(_) => binding.replace(VaultBinding {
+                    id: current_id,
+                    device: current_device,
+                }),
+            }
+        };
+        let old = old.expect("a changed vault binding had a previous value");
+        if !old.id.is_empty()
+            && let Some(device) = old.device
+            && let Ok(keys) = device.list(&format!("draft.{}.", old.id))
+        {
+            for key in keys {
+                let _ = device.delete(&key);
+            }
+        }
+        self.last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        Some(rooms.reset_for_vault(&CtxDoor { ctx, runtime: self }, &old.id))
+    }
+}
+
+struct CtxDoor<'a> {
+    ctx: &'a dyn RoomCtx,
+    runtime: &'a RoomRuntime,
+}
+
+fn decl_of(name: &str) -> Option<&'static ActionDecl> {
+    ACTIONS.iter().find(|decl| decl.name() == name)
+}
+
+fn target_ids(input: &serde_json::Value, output: &serde_json::Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut push = |id: &str| {
+        if !id.is_empty() && !ids.iter().any(|existing| existing == id) {
+            ids.push(id.to_owned());
+        }
+    };
+    for source in [input, output] {
+        for field in ["id", "entity_id", "item_id"] {
+            if let Some(id) = source.get(field).and_then(serde_json::Value::as_str) {
+                push(id);
+            }
+        }
+        if let Some(list) = source.get("ids").and_then(serde_json::Value::as_array) {
+            for item in list {
+                if let Some(id) = item.as_str() {
+                    push(id);
+                }
+            }
+        }
+    }
+    ids
+}
+
+/// Build the inverse command's own payload. Forward inputs often contain creation fields that
+/// the inverse schema rejects (and may contain fields that must never be retained in an undo
+/// record); only declared inverse fields are copied. Commands that remove an entity receive the
+/// IDs actually produced by the forward commit when it reports them.
+fn inverse_input(
+    inverse: &ActionDecl,
+    input: &serde_json::Value,
+    output: &serde_json::Value,
+) -> serde_json::Value {
+    let mut result = serde_json::Map::new();
+    let deletion = matches!(inverse.command, "entity.trash" | "entity.purge");
+    if deletion {
+        let produced = ["created_ids", "ids", "id", "restored", "trashed"]
+            .iter()
+            .find_map(|key| output.get(*key).filter(|value| !value.is_null()));
+        let ids = produced
+            .map(|value| match value {
+                serde_json::Value::Array(ids) => ids.clone(),
+                serde_json::Value::String(id) => vec![serde_json::Value::String(id.clone())],
+                _ => Vec::new(),
+            })
+            .or_else(|| {
+                let ids = target_ids(input, &serde_json::Value::Null);
+                (!ids.is_empty()).then(|| ids.into_iter().map(serde_json::Value::String).collect())
+            })
+            .unwrap_or_default();
+        if inverse.input.iter().any(|field| field.name == "ids") {
+            result.insert("ids".to_owned(), serde_json::Value::Array(ids));
+        } else if inverse.input.iter().any(|field| field.name == "id")
+            && let Some(id) = ids.first()
+        {
+            result.insert("id".to_owned(), id.clone());
+        }
+        return serde_json::Value::Object(result);
+    }
+    let changed_ids = output
+        .get("changed_ids")
+        .and_then(serde_json::Value::as_array);
+    let replaced = output.get("replaced");
+    for field in inverse.input {
+        let value = if field.name == "ids" {
+            changed_ids
+                .map(|changed| serde_json::Value::Array(changed.clone()))
+                .or_else(|| {
+                    let key = match inverse.command {
+                        "entity.restore" => "trashed",
+                        "entity.trash" => "restored",
+                        _ => "",
+                    };
+                    (!key.is_empty())
+                        .then(|| output.get(key).cloned())
+                        .flatten()
+                })
+                .or_else(|| output.get(field.name).cloned())
+                .or_else(|| input.get(field.name).cloned())
+        } else {
+            let replaced_value = replaced.and_then(|value| value.get(field.name)).cloned();
+            if inverse.command == "checkpoint.record"
+                && field.name == "balance_minor"
+                && output
+                    .get("replaced")
+                    .is_some_and(serde_json::Value::is_null)
+            {
+                Some(serde_json::Value::Null)
+            } else if field.name == "value"
+                && let Some(value) = replaced.filter(|value| value.is_number())
+            {
+                Some(value.clone())
+            } else {
+                replaced_value
+                    .or_else(|| output.get(field.name).cloned())
+                    .or_else(|| input.get(field.name).cloned())
+            }
+        };
+        if let Some(value) = value {
+            result.insert(field.name.to_owned(), value);
+        }
+    }
+    serde_json::Value::Object(result)
+}
+
+fn restore_many_receipts(
+    output: &serde_json::Value,
+) -> (
+    Vec<serde_json::Value>,
+    Vec<serde_json::Value>,
+    Vec<serde_json::Value>,
+) {
+    let mut checkpoints = output
+        .get("checkpoints")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(checkpoint) = output
+        .get("checkpoint_undo")
+        .filter(|value| !value.is_null())
+    {
+        checkpoints.push(checkpoint.clone());
+    }
+    let singleton = |key: &str| {
+        output
+            .get(key)
+            .filter(|value| !value.is_null())
+            .cloned()
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    (
+        singleton("measurement_undo"),
+        singleton("budget_undo"),
+        checkpoints,
+    )
+}
+
+fn inverse_decl(
+    decl: &ActionDecl,
+    inverse_name: &str,
+    output: &serde_json::Value,
+) -> Option<&'static ActionDecl> {
+    // A logged measurement replaces an existing daily figure without creating history rows.
+    // Restore that value with another log; clear is correct only for a newly created figure.
+    if decl.command == "measurement.log"
+        && output
+            .get("replaced")
+            .and_then(serde_json::Value::as_f64)
+            .is_some()
+    {
+        decl_of("measurement.log")
+    } else {
+        decl_of(inverse_name)
+    }
+}
+
+fn latest_revision(
+    ctx: &dyn RoomCtx,
+    entity_id: &str,
+) -> std::result::Result<Option<i64>, Refused> {
+    let reader = ctx.reader().map_err(|error| Refused(error.to_string()))?;
+    let answer = reader
+        .run(
+            &centraid_domain::apps::entity::REVISION_HEAD,
+            &centraid_domain::read::Args::new().text("id", entity_id),
+        )
+        .map_err(|error| Refused(error.to_string()))?;
+    Ok(answer.rows.first().map(|row| row.seq))
+}
+
+/// The title a toast names one record by, while it is live; `None` for none or an untitled one.
+fn live_title(ctx: &dyn RoomCtx, entity_id: &str) -> Option<String> {
+    let reader = ctx.reader().ok()?;
+    reader
+        .run(
+            &centraid_domain::apps::entity::META_BY_ID,
+            &centraid_domain::read::Args::new().text("id", entity_id),
+        )
+        .ok()?
+        .rows
+        .into_iter()
+        .next()
+        .map(|row| row.title)
+        .filter(|title| !title.trim().is_empty())
+}
+
+impl CtxDoor<'_> {
+    fn key(&self) -> String {
+        format!(
+            "room:{}:{}",
+            self.ctx.now_ms(),
+            self.runtime.keys.fetch_add(1, Ordering::Relaxed)
+        )
+    }
+
+    fn run_command_outcome(
+        &self,
+        command: &str,
+        input: &serde_json::Value,
+    ) -> std::result::Result<centraid_vault::commands::CommandOutcome, Refused> {
+        Self::settle(self.ctx.command(command, input, &self.key()))
+    }
+
+    fn settle(
+        outcome: Result<centraid_vault::commands::CommandOutcome>,
+    ) -> std::result::Result<centraid_vault::commands::CommandOutcome, Refused> {
+        match outcome {
+            Ok(outcome) if outcome.status == CommandStatus::Executed => Ok(outcome),
+            Ok(outcome) => Err(Refused(
+                outcome
+                    .reason
+                    .unwrap_or_else(|| words::act_refused(Locale::En)),
+            )),
+            Err(error) => Err(Refused(error.to_string())),
+        }
+    }
+
+    fn run_command(
+        &self,
+        command: &str,
+        input: &serde_json::Value,
+    ) -> std::result::Result<serde_json::Value, Refused> {
+        self.run_command_outcome(command, input)
+            .map(|outcome| outcome.output)
+    }
+}
+
+impl Door for CtxDoor<'_> {
+    fn undo_generation(&self) -> u64 {
+        self.runtime.undo_generation.load(Ordering::Acquire)
+    }
+
+    fn photo_delete_supported(&self) -> bool {
+        self.runtime.photo_delete_supported.load(Ordering::Acquire)
+    }
+
+    fn biometry(&self) -> String {
+        let told = self
+            .runtime
+            .biometry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if told.is_empty() {
+            "face".to_owned()
+        } else {
+            told.clone()
+        }
+    }
+
+    fn time_zone(&self) -> Option<centraid_vault::time::FireZone> {
+        self.runtime
+            .time_zone
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_deref()
+            .and_then(|name| centraid_vault::time::FireZone::named(name).ok())
+    }
+
+    fn reminders_source(&self) -> bool {
+        let platform = self
+            .runtime
+            .platform
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if platform.is_empty() {
+            self.ctx.reminders_source()
+        } else {
+            *platform != "android"
+        }
+    }
+
+    fn command_result(
+        &self,
+        command: &str,
+        input: &serde_json::Value,
+    ) -> std::result::Result<serde_json::Value, Refused> {
+        self.run_command(command, input)
+    }
+
+    fn stage_export(&self, bytes: &[u8]) -> std::result::Result<String, Refused> {
+        self.ctx
+            .stage_room_file(bytes)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn stage_archive(&self) -> std::result::Result<String, Refused> {
+        self.ctx
+            .stage_room_archive()
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn held_bytes(&self, hash: &str, max_bytes: u64) -> std::result::Result<Vec<u8>, Refused> {
+        self.ctx
+            .held_bytes(hash, max_bytes)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn remove_export(&self, path: &str) {
+        self.ctx.remove_room_file(path);
+    }
+
+    fn locker_unlocked(&self) -> bool {
+        self.ctx.locker_unlocked()
+    }
+
+    fn locker_unlock(&self) -> std::result::Result<(u32, Option<String>), Refused> {
+        self.ctx
+            .locker_unlock()
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn locker_unlock_failed(&self) -> std::result::Result<u32, Refused> {
+        self.ctx
+            .locker_unlock_failed()
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn locker_failed_unlocks(&self) -> std::result::Result<(u32, Option<String>), Refused> {
+        self.ctx
+            .locker_failed_unlocks()
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn locker_lock(&self) -> std::result::Result<(), Refused> {
+        self.ctx
+            .locker_lock()
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn locker_reveal_field(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> std::result::Result<zeroize::Zeroizing<String>, Refused> {
+        self.ctx
+            .locker_reveal_field(item_id, field_id)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn locker_otp_code(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> std::result::Result<centraid_core::rooms::LockerCode, Refused> {
+        self.ctx
+            .locker_otp_code(item_id, field_id)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn locker_reveal_earlier_field(
+        &self,
+        item_id: &str,
+        seq: i64,
+        field_id: &str,
+    ) -> std::result::Result<zeroize::Zeroizing<String>, Refused> {
+        self.ctx
+            .locker_reveal_earlier_field(item_id, seq, field_id)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn locker_earlier_preview(
+        &self,
+        item_id: &str,
+        seq: i64,
+    ) -> std::result::Result<super::door::LockerEarlierPreview, Refused> {
+        self.ctx
+            .locker_earlier_preview(item_id, seq)
+            .map(|preview| super::door::LockerEarlierPreview {
+                title: preview.title,
+                item_type: preview.item_type,
+                fields: preview
+                    .fields
+                    .into_iter()
+                    .map(|field| super::door::LockerEarlierFieldPreview {
+                        id: field.id,
+                        field_key: field.field_key,
+                        section: field.section,
+                        label: field.label,
+                        kind: field.kind,
+                        position: field.position,
+                        value: field.value,
+                        revealable: field.revealable,
+                        changed: field.changed,
+                    })
+                    .collect(),
+                passkeys: preview
+                    .passkeys
+                    .into_iter()
+                    .map(|passkey| super::door::LockerEarlierPasskeyPreview {
+                        rp_id: passkey.rp_id,
+                        display_name: passkey.display_name,
+                    })
+                    .collect(),
+            })
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn locker_seal_field(
+        &self,
+        field_id: &str,
+        plaintext: &str,
+    ) -> std::result::Result<(String, String), Refused> {
+        self.ctx
+            .locker_seal_field(field_id, plaintext)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn undo_assist_receipt(&self, input: &serde_json::Value) -> std::result::Result<(), Refused> {
+        self.run_command("history.restore_many", input).map(|_| ())
+    }
+
+    fn act(&self, act: &Act) -> std::result::Result<Done, Refused> {
+        let decl = decl_of(&act.name).ok_or_else(|| Refused(words::act_refused(Locale::En)))?;
+        let only_id = act
+            .input
+            .get("ids")
+            .and_then(serde_json::Value::as_array)
+            .filter(|ids| ids.len() == 1)
+            .and_then(|ids| ids[0].as_str())
+            .map(str::to_owned);
+        let trashed_title = (decl.verb == "trash")
+            .then(|| only_id.as_deref().and_then(|id| live_title(self.ctx, id)))
+            .flatten();
+        let outcome = if act.quiet {
+            Self::settle(
+                self.ctx
+                    .autosave_command(decl.command, &act.input, &self.key()),
+            )?
+        } else {
+            self.run_command_outcome(decl.command, &act.input)?
+        };
+        let reported_inverse_change = [
+            "changed_ids",
+            "updated_items",
+            "created_items",
+            "created_ids",
+            "statement_layouts",
+            "checkpoints",
+        ]
+        .iter()
+        .any(|key| {
+            outcome
+                .output
+                .get(*key)
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|rows| !rows.is_empty())
+        }) || ["measurement_undo", "budget_undo", "checkpoint_undo"]
+            .iter()
+            .any(|key| {
+                outcome
+                    .output
+                    .get(*key)
+                    .is_some_and(|value| !value.is_null())
+            });
+        let reports_no_inverse_changes = [
+            "changed_ids",
+            "updated_items",
+            "created_items",
+            "created_ids",
+            "statement_layouts",
+            "checkpoints",
+        ]
+        .iter()
+        .any(|key| {
+            outcome
+                .output
+                .get(*key)
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(Vec::is_empty)
+        });
+        let authoritative_change = reported_inverse_change || !outcome.settled_entities.is_empty();
+        let explicit_noop = !authoritative_change
+            && (outcome
+                .output
+                .get("changed")
+                .and_then(serde_json::Value::as_bool)
+                == Some(false)
+                || outcome
+                    .output
+                    .get("written")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(false)
+                || reports_no_inverse_changes);
+        let user_table_change = outcome.tables.iter().any(|table| {
+            !matches!(
+                table.as_str(),
+                "action_key" | "command_receipt" | "source" | "search_owed"
+            )
+        });
+        let supersedes_undo = !outcome.replayed
+            && !explicit_noop
+            && (!outcome.settled_entities.is_empty()
+                || reported_inverse_change
+                || user_table_change
+                || outcome
+                    .output
+                    .get("changed")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true)
+                || outcome
+                    .output
+                    .get("written")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true));
+        let settled_entities = outcome.settled_entities;
+        let output = outcome.output;
+        let record = match decl.inverse {
+            Inverse::Pair(inverse_name) => {
+                let inverse = inverse_decl(decl, inverse_name, &output)
+                    .ok_or_else(|| Refused(words::act_refused(Locale::En)))?;
+                // `changed`/`written` are command-level hints. The settled transaction receipt
+                // and nonempty importer inverse lists are authoritative when a command's hint is
+                // stale; conversely, an explicitly empty inverse list or a false hint prevents
+                // incidental SQL tables (for example seen-at bookkeeping) from superseding Undo.
+                let no_changes = !supersedes_undo || explicit_noop;
+                if no_changes {
+                    None
+                } else if decl.command == "task.complete" && inverse.command == "task.reopen" {
+                    // Reopening a recurring task is a typed pair inverse. It must receive the
+                    // exact successor receipt from task.complete so Vault can guard and trash
+                    // that untouched row atomically with reopening the source.
+                    let input = inverse_input(inverse, &act.input, &output);
+                    let target = input.get("id").and_then(serde_json::Value::as_str);
+                    let successor = input.get("next_id").and_then(serde_json::Value::as_str);
+                    let heads = settled_entities
+                        .iter()
+                        .filter(|entity| {
+                            (!entity.created && Some(entity.id.as_str()) == target)
+                                || (entity.created
+                                    && Some(entity.id.as_str()) == successor
+                                    && entity.edit_version == 0)
+                        })
+                        .map(|entity| (entity.id.clone(), Some(entity.edit_version)))
+                        .collect();
+                    Some(UndoRecord::Pair {
+                        command: inverse.command.to_owned(),
+                        input,
+                        heads,
+                    })
+                } else {
+                    let settled_by_id: BTreeMap<&str, &centraid_vault::SettledEntity> =
+                        settled_entities
+                            .iter()
+                            .map(|entity| (entity.id.as_str(), entity))
+                            .collect();
+                    let updated_report = output
+                        .get("updated_items")
+                        .and_then(serde_json::Value::as_array);
+                    let mut restore_items = if let Some(items) = updated_report {
+                        items
+                            .iter()
+                            .filter_map(|item| {
+                                let id = item.get("id")?.as_str()?;
+                                let settled = settled_by_id.get(id)?;
+                                (!settled.created).then(|| {
+                                    serde_json::json!({
+                                        "id": id,
+                                        "seq": settled.revision_head,
+                                        "expected_rev": settled.edit_version,
+                                    })
+                                })
+                            })
+                            .collect::<Vec<_>>()
+                    } else {
+                        let targets: BTreeSet<String> =
+                            target_ids(&act.input, &output).into_iter().collect();
+                        settled_entities
+                            .iter()
+                            .filter(|entity| !entity.created && targets.contains(&entity.id))
+                            .map(|entity| {
+                                serde_json::json!({
+                                    "id": entity.id,
+                                    "seq": entity.revision_head,
+                                    "expected_rev": entity.edit_version,
+                                })
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    if updated_report.is_none() && matches!(inverse.command, "history.restore_many")
+                    {
+                        let targets: BTreeSet<String> =
+                            target_ids(&act.input, &output).into_iter().collect();
+                        restore_items.extend(
+                            settled_entities
+                                .iter()
+                                .filter(|entity| !entity.created && !targets.contains(&entity.id))
+                                .map(|entity| {
+                                    serde_json::json!({
+                                        "id": entity.id,
+                                        "seq": entity.revision_head,
+                                        "expected_rev": entity.edit_version,
+                                    })
+                                }),
+                        );
+                    }
+                    let created_report = output
+                        .get("created_items")
+                        .and_then(serde_json::Value::as_array);
+                    let created_items =
+                        if !matches!(inverse.command, "entity.trash" | "entity.purge") {
+                            Vec::new()
+                        } else if let Some(items) = created_report {
+                            items
+                                .iter()
+                                .filter_map(|item| {
+                                    let id = item.get("id")?.as_str()?;
+                                    settled_by_id
+                                        .get(id)
+                                        .is_some_and(|settled| settled.created)
+                                        .then(|| serde_json::json!({"id": id, "expected_rev": 0}))
+                                })
+                                .collect::<Vec<_>>()
+                        } else {
+                            let output_ids = ["created_ids", "ids", "id"]
+                                .iter()
+                                .find_map(|key| output.get(*key).filter(|value| !value.is_null()));
+                            output_ids
+                                .into_iter()
+                                .flat_map(|value| match value {
+                                    serde_json::Value::Array(ids) => ids
+                                        .iter()
+                                        .filter_map(serde_json::Value::as_str)
+                                        .map(str::to_owned)
+                                        .collect::<Vec<_>>(),
+                                    serde_json::Value::String(id) => vec![id.clone()],
+                                    _ => Vec::new(),
+                                })
+                                .filter(|id| {
+                                    settled_by_id
+                                        .get(id.as_str())
+                                        .is_some_and(|settled| settled.created)
+                                })
+                                .map(|id| serde_json::json!({"id": id, "expected_rev": 0}))
+                                .collect::<Vec<_>>()
+                        };
+                    let statement_layouts = output
+                        .get("statement_layouts")
+                        .and_then(serde_json::Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let (measurements, budgets, checkpoints) = restore_many_receipts(&output);
+                    if !restore_items.is_empty()
+                        || !created_items.is_empty()
+                        || !statement_layouts.is_empty()
+                        || !checkpoints.is_empty()
+                        || !measurements.is_empty()
+                        || !budgets.is_empty()
+                    {
+                        let mut input = serde_json::Map::new();
+                        if !restore_items.is_empty() {
+                            input.insert(
+                                "items".to_owned(),
+                                serde_json::Value::Array(restore_items),
+                            );
+                        }
+                        if !created_items.is_empty()
+                            && matches!(inverse.command, "entity.trash" | "entity.purge")
+                        {
+                            input.insert(
+                                "trash_items".to_owned(),
+                                serde_json::Value::Array(created_items),
+                            );
+                        }
+                        if !statement_layouts.is_empty() {
+                            input.insert(
+                                "statement_layouts".to_owned(),
+                                serde_json::Value::Array(statement_layouts),
+                            );
+                        }
+                        if !checkpoints.is_empty() {
+                            input.insert(
+                                "checkpoints".to_owned(),
+                                serde_json::Value::Array(checkpoints),
+                            );
+                        }
+                        if !measurements.is_empty() {
+                            input.insert(
+                                "measurements".to_owned(),
+                                serde_json::Value::Array(measurements),
+                            );
+                        }
+                        if !budgets.is_empty() {
+                            input.insert("budgets".to_owned(), serde_json::Value::Array(budgets));
+                        }
+                        Some(UndoRecord::Pair {
+                            command: "history.restore_many".to_owned(),
+                            input: serde_json::Value::Object(input),
+                            heads: Vec::new(),
+                        })
+                    } else {
+                        let input = inverse_input(inverse, &act.input, &output);
+                        let has_targets = input
+                            .get("ids")
+                            .and_then(serde_json::Value::as_array)
+                            .is_some_and(|ids| !ids.is_empty())
+                            || input
+                                .get("id")
+                                .and_then(serde_json::Value::as_str)
+                                .is_some();
+                        let heads = settled_entities
+                            .iter()
+                            .filter(|entity| !entity.created)
+                            .map(|entity| (entity.id.clone(), Some(entity.edit_version)))
+                            .collect();
+                        (!no_changes
+                            && (has_targets
+                                || !matches!(inverse.command, "entity.trash" | "entity.purge")))
+                        .then_some(UndoRecord::Pair {
+                            command: inverse.command.to_owned(),
+                            input,
+                            heads,
+                        })
+                    }
+                }
+            }
+            Inverse::Restore => {
+                if decl.command == "event.split" {
+                    let items = settled_entities
+                        .iter()
+                        .filter(|entity| !entity.created)
+                        .map(|entity| {
+                            serde_json::json!({
+                                "id": entity.id,
+                                "seq": entity.revision_head,
+                                "expected_rev": entity.edit_version,
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    let trash_items = settled_entities
+                        .iter()
+                        .filter(|entity| entity.created)
+                        .map(|entity| {
+                            serde_json::json!({
+                                "id": entity.id,
+                                "expected_rev": 0,
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    (!items.is_empty() && !trash_items.is_empty()).then(|| UndoRecord::Pair {
+                        command: "history.restore_many".to_owned(),
+                        input: serde_json::json!({
+                            "items": items,
+                            "trash_items": trash_items,
+                        }),
+                        heads: Vec::new(),
+                    })
+                } else {
+                    let pairs = settled_entities
+                        .iter()
+                        .filter(|entity| !entity.created)
+                        .map(|entity| {
+                            (entity.id.clone(), entity.revision_head, entity.edit_version)
+                        })
+                        .collect::<Vec<_>>();
+                    (!pairs.is_empty()).then_some(UndoRecord::Restore(pairs))
+                }
+            }
+            Inverse::None => None,
+        };
+        // An autosave folds into its session's version, so no revision head names what it
+        // replaced; the session is taken back from Earlier versions instead.
+        let record = record.filter(|_| !act.quiet);
+        let undo = record.is_some();
+        if supersedes_undo {
+            *self
+                .runtime
+                .last
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = record;
+            let _ = self.runtime.undo_generation.fetch_update(
+                Ordering::AcqRel,
+                Ordering::Acquire,
+                |generation| Some(generation.saturating_add(1)),
+            );
+        }
+        let named = |template: String, title: Option<String>, generic: String| {
+            title.map_or(generic, |title| {
+                crate::strings::fill(&template, &[("title", &title)])
+            })
+        };
+        let sentence = match decl.verb {
+            "trash" => named(
+                crate::strings::shared::trash_moved(Locale::En),
+                trashed_title,
+                words::act_trashed(Locale::En),
+            ),
+            "restore" => named(
+                crate::strings::shared::trash_restored(Locale::En),
+                only_id.as_deref().and_then(|id| live_title(self.ctx, id)),
+                words::act_restored(Locale::En),
+            ),
+            _ => words::act_done(Locale::En),
+        };
+        Ok(Done {
+            sentence,
+            undo,
+            supersedes_undo,
+            output: Some(output),
+        })
+    }
+
+    fn undo(&self) -> std::result::Result<Done, Refused> {
+        let record = self
+            .runtime
+            .last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let Some(record) = record else {
+            return Err(Refused(words::act_refused(Locale::En)));
+        };
+        let result = match &record {
+            UndoRecord::Pair {
+                command,
+                input,
+                heads,
+            } => {
+                let mut changed = false;
+                for (id, expected) in heads {
+                    // A failed revision read is not evidence that the row still matches the
+                    // command's receipt. Propagate the refusal so the inverse remains available.
+                    if latest_revision(self.ctx, id)? != *expected {
+                        changed = true;
+                        break;
+                    }
+                }
+                if changed {
+                    Err(Refused(words::act_changed_since(Locale::En)))
+                } else {
+                    self.run_command(command, input).map(|_| ())
+                }
+            }
+            UndoRecord::Restore(pairs) => self
+                .run_command(
+                    "history.restore_many",
+                    &serde_json::json!({
+                        "items": pairs.iter().rev().map(|(id, seq, version)| {
+                            serde_json::json!({ "id": id, "seq": seq, "expected_rev": version })
+                        }).collect::<Vec<_>>()
+                    }),
+                )
+                .map(|_| ()),
+        };
+        if let Err(refused) = result {
+            let mut last = self
+                .runtime
+                .last
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if last.is_none() {
+                *last = Some(record);
+            }
+            return Err(refused);
+        }
+        Ok(Done {
+            sentence: words::act_undone(Locale::En),
+            undo: false,
+            supersedes_undo: false,
+            output: None,
+        })
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.ctx.now_ms()
+    }
+
+    fn call(&self, request: &wire::Request) -> std::result::Result<wire::Response, Refused> {
+        self.ctx
+            .call(request)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn device_get(&self, key: &str) -> Option<String> {
+        self.ctx.device().ok()?.get(key).ok().flatten()
+    }
+
+    fn search(
+        &self,
+        request: &centraid_search::EachRequest,
+    ) -> std::result::Result<Vec<centraid_search::Target>, Refused> {
+        self.ctx
+            .search(request)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn search_page(
+        &self,
+        request: &centraid_search::SearchRequest,
+    ) -> std::result::Result<centraid_search::Answer, Refused> {
+        self.ctx
+            .search_page(request)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn search_correction(
+        &self,
+        kinds: &[String],
+        query: &str,
+        thin: bool,
+    ) -> std::result::Result<Option<String>, Refused> {
+        self.ctx
+            .search_correction(kinds, query, thin)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn device_put(&self, key: &str, value: &str) -> std::result::Result<(), Refused> {
+        self.ctx
+            .device_core_write(key, Some(value))
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn device_delete(&self, key: &str) -> std::result::Result<(), Refused> {
+        self.ctx
+            .device_core_write(key, None)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn reader(&self) -> std::result::Result<centraid_domain::read::Reader, Refused> {
+        self.ctx
+            .reader()
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn vault_id(&self) -> String {
+        self.ctx.vault_id()
+    }
+
+    fn founded(&self) -> bool {
+        self.ctx.founded()
+    }
+
+    fn device_facts(&self) -> Option<wire::RoomDeviceFacts> {
+        self.runtime
+            .facts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn download_progress(&self, file_name: &str) -> Option<wire::RoomDownloadProgress> {
+        self.runtime
+            .progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(file_name)
+            .cloned()
+    }
+}
+
+fn refused(refusal: &Refusal) -> CoreError {
+    CoreError::InvalidRequest {
+        detail: refusal.to_string(),
+    }
+}
+
+impl RoomHost for RoomRuntime {
+    fn call(&self, ctx: &dyn RoomCtx, request: &wire::RoomRequest) -> Result<wire::RoomResponse> {
+        use wire::room_request::Kind as K;
+        let door = CtxDoor { ctx, runtime: self };
+        let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(shown) = self.transition_vault(ctx, &mut rooms) {
+            for effect in rooms.take_effects() {
+                ctx.push_effect(effect);
+            }
+            if !matches!(&request.kind, Some(K::Open(_))) {
+                return Ok(response(ctx, shown, Vec::new()));
+            }
+        }
+        // Locker's idle lock fires inside the core when it is next asked; when that ask is this
+        // request, forget what Locker rooms revealed before anything is drawn.
+        let epoch = ctx.locker_epoch();
+        if !ctx.locker_unlocked() && ctx.locker_epoch() != epoch {
+            rooms.forget_locker_reveals(&door);
+        }
+        let shown = match &request.kind {
+            Some(K::Open(open)) => {
+                if !open.platform.is_empty() {
+                    open.platform.clone_into(
+                        &mut self.platform.lock().unwrap_or_else(PoisonError::into_inner),
+                    );
+                    self.photo_delete_supported.store(
+                        matches!(open.platform.as_str(), "ios" | "android")
+                            && open.photo_delete_supported,
+                        Ordering::Release,
+                    );
+                }
+                if !open.biometry.is_empty() {
+                    open.biometry.clone_into(
+                        &mut self.biometry.lock().unwrap_or_else(PoisonError::into_inner),
+                    );
+                }
+                if !open.time_zone.is_empty() {
+                    centraid_vault::time::FireZone::named(&open.time_zone).map_err(|_| {
+                        CoreError::InvalidRequest {
+                            detail: "The phone's time zone is not recognized.".to_owned(),
+                        }
+                    })?;
+                    *self
+                        .time_zone
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = Some(open.time_zone.clone());
+                }
+                let tab = if open.tab.is_empty() {
+                    DEFAULT_TAB
+                } else {
+                    &open.tab
+                };
+                let mut shown = vec![
+                    rooms
+                        .open(&door, &open.key, tab, open.root)
+                        .map_err(|r| refused(&r))?,
+                ];
+                shown.extend(rooms.take_transitions());
+                shown
+            }
+            Some(K::Send(send)) => {
+                let event = send.event.clone().unwrap_or_default();
+                let mut shown: Vec<_> = rooms
+                    .event(&door, send.instance, &event)
+                    .map_err(|r| refused(&r))?
+                    .into_iter()
+                    .collect();
+                shown.extend(rooms.take_transitions());
+                shown
+            }
+            Some(K::Facts(facts)) => {
+                *self.facts.lock().unwrap_or_else(PoisonError::into_inner) = Some(facts.clone());
+                rooms.device(&door)
+            }
+            Some(K::Progress(progress)) => {
+                self.progress
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(progress.file_name.clone(), progress.clone());
+                rooms.device(&door)
+            }
+            Some(K::Lifecycle(lifecycle)) => {
+                match wire::room_lifecycle::Phase::try_from(lifecycle.phase).ok() {
+                    Some(wire::room_lifecycle::Phase::Background) => {
+                        rooms.background_lock_locker(&door, || ctx.locker_lock())
+                    }
+                    Some(wire::room_lifecycle::Phase::Foreground) => rooms.foreground(&door),
+                    _ => Vec::new(),
+                }
+            }
+            None => {
+                return Err(CoreError::InvalidRequest {
+                    detail: "a room request names open or send".to_owned(),
+                });
+            }
+        };
+        let effects = rooms.take_effects();
+        if effects.iter().any(|effect| {
+            effect.kind.as_ref().is_some_and(
+                |kind| matches!(kind, wire::shell_effect::Kind::OwnerCheck(check) if check.cancel),
+            )
+        }) {
+            ctx.locker_cancel_check();
+        }
+        Ok(response(ctx, shown, effects))
+    }
+
+    fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
+        let door = CtxDoor { ctx, runtime: self };
+        let (shown, effects) = {
+            let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(shown) = self.transition_vault(ctx, &mut rooms) {
+                (shown, rooms.take_effects())
+            } else {
+                let shown = rooms.changed(&door, tables.iter().map(String::as_str));
+                (shown, Vec::new())
+            }
+        };
+        for effect in effects {
+            ctx.push_effect(effect);
+        }
+        for each in shown {
+            let mut shown = each.wire();
+            shown.secure_epoch = ctx.locker_epoch();
+            ctx.push(shown);
+        }
+    }
+
+    fn assist(&self, ctx: &dyn RoomCtx, event: &wire::AssistEvent) {
+        let door = CtxDoor { ctx, runtime: self };
+        let (shown, effects) = {
+            let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
+            let shown = rooms.assist(&door, event);
+            (shown, rooms.take_effects())
+        };
+        for effect in effects {
+            ctx.push_effect(effect);
+        }
+        for each in shown {
+            let mut shown = each.wire();
+            shown.secure_epoch = ctx.locker_epoch();
+            ctx.push(shown);
+        }
+    }
+}
+
+fn response(
+    ctx: &dyn RoomCtx,
+    shown: Vec<super::rooms::Shown>,
+    effects: Vec<wire::ShellEffect>,
+) -> wire::RoomResponse {
+    let secure_epoch = ctx.locker_epoch();
+    wire::RoomResponse {
+        shown: shown
+            .iter()
+            .map(|entry| {
+                let mut shown = entry.wire();
+                shown.secure_epoch = secure_epoch;
+                shown
+            })
+            .collect(),
+        effects,
+        secure_epoch,
+    }
+}
+
+#[cfg(test)]
+mod inverse_tests {
+    use super::*;
+
+    #[test]
+    fn a_created_row_uses_the_deletion_inverse_schema_and_the_created_id() {
+        let inverse = decl_of("entity.trash").expect("trash is declared");
+        let actual = inverse_input(
+            inverse,
+            &serde_json::json!({ "title": "New note", "body": "words" }),
+            &serde_json::json!({ "id": "created-note" }),
+        );
+        assert_eq!(actual, serde_json::json!({ "ids": ["created-note"] }));
+    }
+
+    #[test]
+    fn a_reimport_with_no_created_ids_does_not_fall_back_to_forward_targets() {
+        let inverse = decl_of("entity.trash").expect("trash is declared");
+        let actual = inverse_input(
+            inverse,
+            &serde_json::json!({ "ids": ["existing-contact"] }),
+            &serde_json::json!({ "created_ids": [] }),
+        );
+        assert_eq!(actual, serde_json::json!({ "ids": [] }));
+    }
+
+    #[test]
+    fn partial_flag_inverse_uses_only_the_ids_the_forward_write_changed() {
+        let inverse = decl_of("flag.clear/starred").expect("unstar is declared");
+        let actual = inverse_input(
+            inverse,
+            &serde_json::json!({ "flag": "starred", "ids": ["already", "new"] }),
+            &serde_json::json!({ "changed_ids": ["new"] }),
+        );
+        assert_eq!(
+            actual,
+            serde_json::json!({ "flag": "starred", "ids": ["new"] })
+        );
+    }
+
+    #[test]
+    fn recurring_task_inverse_carries_the_exact_successor_receipt() {
+        let inverse = decl_of("task.reopen").expect("task reopen is declared");
+        let actual = inverse_input(
+            inverse,
+            &serde_json::json!({ "id": "source-task" }),
+            &serde_json::json!({
+                "id": "source-task",
+                "next_id": "created-successor",
+                "next_due": "2026-06-16"
+            }),
+        );
+        assert_eq!(
+            actual,
+            serde_json::json!({
+                "id": "source-task",
+                "next_id": "created-successor",
+                "next_due": "2026-06-16"
+            })
+        );
+    }
+
+    #[test]
+    fn inverse_self_pair_uses_the_vaults_reported_previous_value() {
+        let inverse = decl_of("budget.set").expect("budget set is declared");
+        let actual = inverse_input(
+            inverse,
+            &serde_json::json!({ "category_id": "food", "month": "2026-11", "amount_minor": 900 }),
+            &serde_json::json!({ "changed": true, "replaced": { "amount_minor": 250, "carry": true } }),
+        );
+        assert_eq!(
+            actual,
+            serde_json::json!({
+                "category_id": "food", "month": "2026-11", "amount_minor": 250, "carry": true
+            })
+        );
+    }
+
+    #[test]
+    fn a_measurement_overwrite_logs_the_previous_value_on_undo() {
+        let forward = decl_of("measurement.log").expect("log is declared");
+        let output = serde_json::json!({
+            "day": "2026-11-28", "metric": "steps", "value": 9000, "replaced": 7200
+        });
+        let inverse = inverse_decl(forward, "measurement.clear", &output)
+            .expect("measurement restore is declared");
+        assert_eq!(inverse.command, "measurement.log");
+        assert_eq!(
+            inverse_input(inverse, &serde_json::json!({ "value": 9000 }), &output),
+            serde_json::json!({
+                "day": "2026-11-28", "metric": "steps", "value": 7200
+            })
+        );
+    }
+
+    #[test]
+    fn a_new_measurement_undo_clears_only_its_new_value() {
+        let forward = decl_of("measurement.log").expect("log is declared");
+        let output = serde_json::json!({
+            "day": "2026-11-28", "metric": "steps", "value": 9000, "replaced": null
+        });
+        let inverse = inverse_decl(forward, "measurement.clear", &output)
+            .expect("measurement clear is declared");
+        assert_eq!(inverse.command, "measurement.clear");
+        assert_eq!(
+            inverse_input(inverse, &serde_json::json!({ "value": 9000 }), &output),
+            serde_json::json!({ "day": "2026-11-28", "metric": "steps" })
+        );
+    }
+
+    #[test]
+    fn self_pair_receipts_keep_null_absence_and_expected_current_guards() {
+        let (measurements, budgets, checkpoints) = restore_many_receipts(&serde_json::json!({
+            "measurement_undo": {
+                "person_id":"self", "day":"2026-11-28", "metric":"steps",
+                "expected_current_value":9000.0, "restore_value":null
+            },
+            "budget_undo": {
+                "category_id":"food", "month":"2026-11", "expected_current":{
+                    "amount_minor":900, "carry":false
+                }, "restore":null
+            },
+            "checkpoint_undo": {
+                "account_id":"checking", "day":"2026-11-28",
+                "expected_balance_minor":10000, "restore_balance_minor":null
+            }
+        }));
+        assert_eq!(measurements.len(), 1);
+        assert_eq!(measurements[0]["expected_current_value"], 9000.0);
+        assert!(measurements[0]["restore_value"].is_null());
+        assert_eq!(budgets.len(), 1);
+        assert!(budgets[0]["restore"].is_null());
+        assert_eq!(checkpoints.len(), 1);
+        assert_eq!(checkpoints[0]["expected_balance_minor"], 10000);
+        assert!(checkpoints[0]["restore_balance_minor"].is_null());
+    }
+}

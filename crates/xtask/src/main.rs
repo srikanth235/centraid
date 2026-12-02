@@ -17,20 +17,23 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand, ValueEnum};
 
 mod artifact;
+mod assist_drift;
 mod ci;
-mod data_pin;
+mod copy_rules;
 mod ddl_rules;
+mod design_approve;
+mod design_boards;
 #[cfg(test)]
 mod design_checks;
-mod design_dark;
 mod design_emit;
-mod design_glance;
 mod design_icon;
+mod design_render;
 mod design_site;
 mod design_words;
 mod dev_paths;
 mod doc_links;
 mod gate;
+mod journey_rules;
 mod ledger;
 mod lists;
 mod model_pin;
@@ -38,10 +41,12 @@ mod native_parity;
 mod native_parity_register;
 mod native_rules;
 mod page_state;
-mod promises;
+mod release;
+mod room_promises;
 mod rules;
 mod screens_catalog;
 mod select;
+mod skill_rules;
 #[cfg(test)]
 mod testing;
 
@@ -70,8 +75,16 @@ enum Command {
         #[arg(long)]
         lane: Option<String>,
     },
-    /// Run only the structural rules (the cheap half of every profile).
-    Rules,
+    /// Run only the structural rules (the cheap half of every profile), or one named rule.
+    Rules {
+        #[command(subcommand)]
+        sub: Option<RulesCommand>,
+    },
+    /// Release management tasks (classify, matrix, prepare, publish, restamp, sync-versions, verify-secrets, notes).
+    Release {
+        #[command(subcommand)]
+        sub: release::ReleaseCommand,
+    },
     /// Check that every relative markdown link and in-repo anchor resolves —
     /// the `doc-links` step on its own. See `crates/xtask/src/doc_links.rs`
     /// for what it checks, what it skips and why.
@@ -100,12 +113,25 @@ enum Command {
     /// every dark mockup (`design/mockups/XDark.dc.html`, from its light screen).
     /// With `--check`, regenerate into memory and fail listing every file that
     /// differs, and every authored site file that names a face, theme or
-    /// custom property the sheet does not have. The gate's `design` step is
-    /// that check.
+    /// custom property the sheet does not have, and every light board whose
+    /// hash differs from `design/mockups/APPROVED.toml` (once that file exists).
+    /// The gate's `design` step is that check. `--check --render` also loads
+    /// every light board in headless Chrome (the gate's `design-render` step);
+    /// `--approve` records boards' hashes; `render` draws boards to PNGs.
+    #[command(args_conflicts_with_subcommands = true)]
     Design {
+        #[command(subcommand)]
+        action: Option<DesignAction>,
         /// Compare instead of write.
         #[arg(long)]
         check: bool,
+        /// With `--check`, also load each light board headless and fail on overlapping
+        /// header or band controls, a sheet off the frame, clipped text or a band off the foot.
+        #[arg(long, requires = "check")]
+        render: bool,
+        /// Record the SHA-256 of these light boards in `design/mockups/APPROVED.toml`.
+        #[arg(long, num_args = 1.., value_name = "NAME", conflicts_with_all = ["check", "render"])]
+        approve: Vec<String>,
     },
     /// Write the lists the gateway and the phone must agree on (#1191, L1): the `edge_shape` seed
     /// the vault's trigger test holds against, generated from the schema. `--check` compares.
@@ -114,40 +140,17 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
-    /// Write the model record (`crates/assist/model.json`, #1188): the file this release
-    /// ships by Hugging Face URL at a commit, its size and SHA-256 (read from the file you
-    /// name), the runtime's tool-catalogue and prompt hashes, and its score. The record that
-    /// stood becomes `previous` unless `--replace`. Nothing is fetched.
-    ModelPin {
-        /// `https://huggingface.co/<repo>/resolve/<commit>/<file>`: a commit, never a branch.
-        #[arg(long, requires_all = ["file", "tools_mode"])]
-        url: Option<String>,
-        /// The local copy of that exact file.
-        #[arg(long, requires = "url")]
-        file: Option<PathBuf>,
-        /// The catalogue the model learned: sig, s2, compact or full.
-        #[arg(long, requires = "url")]
-        tools_mode: Option<String>,
-        /// The score it earned, 0 to 1.
-        #[arg(long, requires = "url")]
-        score: Option<f64>,
-        /// Do not keep the standing record as `previous`.
-        #[arg(long, requires = "url")]
-        replace: bool,
-        /// The adapter made for the base the record then pins (a commit URL, as for the base).
-        /// Written beside `current`, against its SHA-256 and the runtime's hashes. Given alone it
-        /// leaves the base untouched; given with a new base it is the adapter for that base.
-        #[arg(long, requires = "adapter_file")]
-        adapter_url: Option<String>,
-        /// The local copy of the adapter file.
-        #[arg(long, requires = "adapter_url")]
-        adapter_file: Option<PathBuf>,
-        /// The adapter's score, 0 to 1.
-        #[arg(long, requires = "adapter_url")]
-        adapter_score: Option<f64>,
-        /// Remove the adapter: the release ships the stock model alone.
-        #[arg(long, conflicts_with = "adapter_url")]
-        no_adapter: bool,
+    /// Write the v0 unified bundle manifest (`crates/assist/model.json`): base, mmproj,
+    /// and optional LoRA adapter with embedded GGUF lineage, validated against `PROTOCOL_HASH`.
+    /// Nothing is fetched or uploaded.
+    ModelPin(Box<ModelPinArgs>),
+    /// Compare live `centraid_assist::manifest::{PROTOCOL_HASH, CATALOG_HASH}` against
+    /// `crates/assist/model.json` and print zero-shot vs trained/drifted status.
+    AssistDrift {
+        /// Fail with non-zero exit when a pinned adapter's `trained_catalog_hash` differs from
+        /// the live `CATALOG_HASH`.
+        #[arg(long)]
+        strict: bool,
     },
     /// Print the repository root every path-based rule will scan.
     ///
@@ -178,13 +181,129 @@ enum Command {
     },
 }
 
+#[derive(clap::Args)]
+struct ModelPinArgs {
+    /// Base GGUF commit-pinned Hugging Face URL.
+    #[arg(long, requires = "file")]
+    url: Option<String>,
+    /// Local copy of the base GGUF file.
+    #[arg(long, requires = "url")]
+    file: Option<PathBuf>,
+    /// Vision projector (mmproj) commit-pinned Hugging Face URL.
+    #[arg(long, requires = "mmproj_file")]
+    mmproj_url: Option<String>,
+    /// Local copy of the mmproj GGUF file.
+    #[arg(long, requires = "mmproj_url")]
+    mmproj_file: Option<PathBuf>,
+    /// LoRA adapter commit-pinned Hugging Face URL.
+    #[arg(long, requires = "adapter_file")]
+    adapter_url: Option<String>,
+    /// Local copy of the adapter GGUF file.
+    #[arg(long, requires = "adapter_url")]
+    adapter_file: Option<PathBuf>,
+    /// Override `dataset_tag` (otherwise read from GGUF `centraid.dataset_tag`).
+    #[arg(long, requires = "adapter_url")]
+    dataset_tag: Option<String>,
+    /// Override `dataset_sha256` (otherwise read from GGUF `centraid.dataset_sha256`).
+    #[arg(long, requires = "adapter_url")]
+    dataset_sha256: Option<String>,
+    /// Override `heldout_tag` (otherwise read from GGUF `centraid.heldout_tag`).
+    #[arg(long, requires = "adapter_url")]
+    heldout_tag: Option<String>,
+    /// Override `trained_catalog_hash` (otherwise read from GGUF or live `CATALOG_HASH`).
+    #[arg(long, requires = "adapter_url")]
+    trained_catalog_hash: Option<String>,
+    /// Override `git_commit` (otherwise read from GGUF `centraid.git_commit`).
+    #[arg(long, requires = "adapter_url")]
+    git_commit: Option<String>,
+    /// Override training seed (otherwise read from GGUF `centraid.seed`).
+    #[arg(long, requires = "adapter_url")]
+    seed: Option<u64>,
+    /// Optional eval ID exact-match score (0..=1).
+    #[arg(long, requires_all = ["adapter_url", "eval_unseen_em", "eval_schema_mutation_em"])]
+    eval_id_em: Option<f64>,
+    /// Optional eval unseen exact-match score (0..=1).
+    #[arg(long, requires_all = ["adapter_url", "eval_id_em", "eval_schema_mutation_em"])]
+    eval_unseen_em: Option<f64>,
+    /// Optional eval zero-retrain schema-mutation exact-match score (0..=1).
+    #[arg(long, requires_all = ["adapter_url", "eval_id_em", "eval_unseen_em"])]
+    eval_schema_mutation_em: Option<f64>,
+    /// Remove the adapter: ship base + mmproj zero-shot.
+    #[arg(long, conflicts_with = "adapter_url")]
+    no_adapter: bool,
+    /// Retain the standing `current` bundle in `compatible` when rotating base weights.
+    #[arg(long, requires = "url")]
+    keep_compatible: bool,
+}
+
+#[derive(Subcommand)]
+enum DesignAction {
+    /// Draw light boards at full height to `target/design-render/<Name>.png`:
+    /// every light board but the Android ones, or the ones named.
+    Render {
+        /// Only these boards (`Calendar` or `Calendar.dc.html`).
+        #[arg(long, num_args = 1.., value_name = "NAME")]
+        only: Vec<String>,
+    },
+}
+
+fn run_design(
+    root: &std::path::Path,
+    action: Option<DesignAction>,
+    check: bool,
+    render: bool,
+    approve: &[String],
+) -> anyhow::Result<()> {
+    if let Some(DesignAction::Render { only }) = action {
+        let written = design_render::render(root, &only)?;
+        for path in &written {
+            println!("{}", path.display());
+        }
+        eprintln!("design render: {} board(s)", written.len());
+        return Ok(());
+    }
+    if !approve.is_empty() {
+        design_approve::approve(root, approve)?;
+        eprintln!(
+            "design: {} board(s) approved in design/mockups/APPROVED.toml",
+            approve.len()
+        );
+        return Ok(());
+    }
+    let generated = design_emit::run(root, check);
+    if render && let Err(rendered) = design_render::run_check(root) {
+        if let Err(error) = &generated {
+            eprintln!("xtask: {error:#}");
+        }
+        return Err(rendered);
+    }
+    generated
+}
+
+#[derive(Subcommand)]
+enum RulesCommand {
+    /// Copy ratchet gate over Rust string catalogues and copy/*.json.
+    Copy {
+        /// Emit the measured counts as TOML.
+        #[arg(long)]
+        print: bool,
+        /// List every offending key.
+        #[arg(long)]
+        list: bool,
+    },
+    /// Check the journey ledger (`tests/journeys.json`).
+    Journeys,
+    /// Check `.claude/skills/*/SKILL.md` frontmatter, links and router tables.
+    Skills,
+}
+
 /// The four profiles, in ascending cost. Each is a superset of the one before.
 #[derive(Copy, Clone, Eq, PartialEq, ValueEnum)]
 pub enum Profile {
     /// The edit-run loop: format, lint, test, structural rules, ledgers.
     Local,
     /// What every pull request must satisfy. `local` plus supply chain, a
-    /// release build, and the v1 tree's TypeScript.
+    /// release build, and the documentation-site build.
     Pr,
     /// `pr` plus the deeper simulation sweep, the display-bound e2e runs and
     /// the device lanes.
@@ -217,7 +336,7 @@ impl Profile {
 /// COMPILED — and wave 3's lanes share one `CARGO_TARGET_DIR` because disk is
 /// tight, so the cached binary belonged to whichever worktree compiled it last
 /// and every path-based rule scanned THAT worktree. `sql-confinement`,
-/// `no-listening-socket`, `abi-five-symbols` and `ts-static` are all
+/// `no-listening-socket`, `abi-five-symbols` and `commonmain-no-platform-import` are all
 /// path-based, and the failure direction is **reports clean**, which is the
 /// worst one: two lanes saw three different answers from the same command in
 /// the same tree (#1020 wave 3, lane E finding 8 and lane F finding 1).
@@ -305,7 +424,39 @@ fn main() -> ExitCode {
                 false
             }
         },
-        Command::Rules => rules::print_report(&root),
+        Command::Rules { sub } => match sub {
+            None => rules::print_report(&root),
+            Some(RulesCommand::Copy { print, list }) => {
+                match copy_rules::run_cli(&root, print, list) {
+                    Ok(ok) => ok,
+                    Err(error) => {
+                        eprintln!("xtask: {error:#}");
+                        false
+                    }
+                }
+            }
+            Some(RulesCommand::Journeys) => match journey_rules::run_cli(&root) {
+                Ok(ok) => ok,
+                Err(error) => {
+                    eprintln!("xtask: {error:#}");
+                    false
+                }
+            },
+            Some(RulesCommand::Skills) => match skill_rules::run_cli(&root) {
+                Ok(ok) => ok,
+                Err(error) => {
+                    eprintln!("xtask: {error:#}");
+                    false
+                }
+            },
+        },
+        Command::Release { sub } => match release::run(&root, sub) {
+            Ok(ok) => ok,
+            Err(error) => {
+                eprintln!("xtask: {error:#}");
+                false
+            }
+        },
         Command::ScreensCatalog { check } => match screens_catalog::run(&root, check) {
             Ok(()) => true,
             Err(error) => {
@@ -320,47 +471,85 @@ fn main() -> ExitCode {
                 false
             }
         },
-        Command::Design { check } => match design_emit::run(&root, check) {
+        Command::Design {
+            action,
+            check,
+            render,
+            approve,
+        } => match run_design(&root, action, check, render, &approve) {
             Ok(()) => true,
             Err(error) => {
                 eprintln!("xtask: {error:#}");
                 false
             }
         },
-        Command::ModelPin {
-            url,
-            file,
-            tools_mode,
-            score,
-            replace,
-            adapter_url,
-            adapter_file,
-            adapter_score,
-            no_adapter,
-        } => match model_pin::run(
-            &root,
-            &model_pin::Pin {
-                base: match (&url, &file, &tools_mode) {
-                    (Some(url), Some(file), Some(tools_mode)) => Some(model_pin::Base {
-                        url,
-                        file,
-                        tools_mode,
-                        score,
-                        replace,
-                    }),
-                    _ => None,
-                },
-                adapter: match (&adapter_url, &adapter_file) {
-                    (Some(url), Some(file)) => Some(model_pin::AdapterPin {
-                        url,
-                        file,
-                        score: adapter_score,
-                    }),
-                    _ => None,
-                },
+        Command::ModelPin(args) => {
+            let ModelPinArgs {
+                url,
+                file,
+                mmproj_url,
+                mmproj_file,
+                adapter_url,
+                adapter_file,
+                dataset_tag,
+                dataset_sha256,
+                heldout_tag,
+                trained_catalog_hash,
+                git_commit,
+                seed,
+                eval_id_em,
+                eval_unseen_em,
+                eval_schema_mutation_em,
                 no_adapter,
-            },
-        ) {
+                keep_compatible,
+            } = *args;
+            let eval = match (eval_id_em, eval_unseen_em, eval_schema_mutation_em) {
+                (Some(id_em), Some(unseen_em), Some(schema_mutation_em)) => {
+                    Some(centraid_assist::bundle::AdapterEval {
+                        id_em,
+                        unseen_em,
+                        schema_mutation_em,
+                    })
+                }
+                _ => None,
+            };
+            match model_pin::run(
+                &root,
+                &model_pin::Pin {
+                    base: match (&url, &file) {
+                        (Some(url), Some(file)) => Some(model_pin::AssetInput { url, file }),
+                        _ => None,
+                    },
+                    mmproj: match (&mmproj_url, &mmproj_file) {
+                        (Some(url), Some(file)) => Some(model_pin::AssetInput { url, file }),
+                        _ => None,
+                    },
+                    adapter: match (&adapter_url, &adapter_file) {
+                        (Some(url), Some(file)) => Some(model_pin::AdapterInput {
+                            url,
+                            file,
+                            dataset_tag: dataset_tag.as_deref(),
+                            dataset_sha256: dataset_sha256.as_deref(),
+                            heldout_tag: heldout_tag.as_deref(),
+                            trained_catalog_hash: trained_catalog_hash.as_deref(),
+                            git_commit: git_commit.as_deref(),
+                            seed,
+                            eval,
+                        }),
+                        _ => None,
+                    },
+                    no_adapter,
+                    keep_compatible,
+                },
+            ) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("xtask: {error:#}");
+                    false
+                }
+            }
+        }
+        Command::AssistDrift { strict } => match assist_drift::run(&root, strict) {
             Ok(()) => true,
             Err(error) => {
                 eprintln!("xtask: {error:#}");

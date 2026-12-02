@@ -9,16 +9,30 @@ import XCTest
 /// type runs on every screen, and an issue is a failure unless it is listed in
 /// `Exemptions` with the design rule that allows it.
 ///
-/// Chat is not visited (it needs the on-device model), and Locker stops at its
-/// wall: the demo seed unlocks it only under a passcode the simulator lacks.
+/// Every room is a Rust `Room` drawn by `RoomView`, addressed by its selector ids
+/// (`tile/<app>`, `band/more`, `key/add`). Chat is not visited (it needs the
+/// on-device model), and Locker stops at its wall: the demo seed unlocks it only
+/// under a passcode the simulator lacks.
 final class AccessibilityAuditTests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = true
         found = [:]
+        visualProofs = [:]
+        homeTitle = ""
     }
 
     /// Issues found in this run, by `mode | screen | audit type`.
     private var found: [String: Int] = [:]
+
+    /// Required durable canvas attachments per visual mode. This ratchets coverage
+    /// independently of the export script's nonempty-PNG check.
+    private var visualProofs: [String: Set<String>] = [:]
+    /// Home's title identifies the active root during navigation transitions without asking
+    /// XCTest for a band's transient activation point.
+    private var homeTitle = ""
+    private static let requiredVisualProofs: Set<String> = [
+        "calendar_grid", "note_editor", "photo_grid", "people_root", "money_root"
+    ]
 
     /// THE RATCHET (`audit-baseline.json`): how many issues of each kind the audit
     /// reports TODAY, per mode, screen and audit type. The count may fall and may
@@ -35,6 +49,14 @@ final class AccessibilityAuditTests: XCTestCase {
 
     /// Settles the run against the ratchet. Called last in every audit test.
     private func settle(mode: String) {
+        if mode == "light" || mode == "dark" {
+            let captured = visualProofs[mode] ?? []
+            XCTAssertEqual(
+                captured,
+                Self.requiredVisualProofs,
+                "\(mode) visual tour must attach every required canvas screenshot"
+            )
+        }
         for key in Set(found.keys).union(Self.baseline.keys.filter { $0.hasPrefix("\(mode)|") }).sorted() {
             let now = found[key] ?? 0
             let allowed = Self.baseline[key] ?? 0
@@ -66,27 +88,24 @@ final class AccessibilityAuditTests: XCTestCase {
 
     // MARK: The tour
 
-    /// What the tour visits: the tile on Home, then the ids of the root's own
-    /// sheets. `more` is the band's More key and `add` the header's Add, where the
-    /// app has one.
+    /// What the tour visits: the tile on Home, then the app's band More key and
+    /// the header's add key, where the app has them.
     private struct Root {
         let name: String
         let tile: String
-        let more: String?
-        let add: String?
-        /// An element only the Add screen has, which proves it is up before it is audited.
-        var addProof: String? = nil
+        let more: Bool
+        let add: [String]
     }
 
     private static let roots: [Root] = [
-        Root(name: "Calendar", tile: "home-tile-calendar", more: "calendar-band-more", add: "agenda-new-event"),
-        Root(name: "Reminders", tile: "home-tile-reminders", more: "reminders-band-more", add: "agenda-add-task"),
-        Root(name: "Notes", tile: "home-tile-notes", more: "notes-band-more", add: "notes-new-note"),
-        Root(name: "People", tile: "home-tile-people", more: "people-band-more", add: "people-add-person", addProof: "kit-editor-close"),
-        Root(name: "Docs", tile: "home-tile-docs", more: "docs-band-more", add: "docs-add"),
-        Root(name: "Money", tile: "home-tile-money", more: "money-band-more", add: "money-add"),
-        Root(name: "Health", tile: "home-tile-health", more: "health-band-more", add: nil),
-        Root(name: "Photos", tile: "home-tile-photos", more: nil, add: nil),
+        Root(name: "Calendar", tile: "tile/calendar", more: true, add: ["key/add", "header/add"]),
+        Root(name: "Reminders", tile: "tile/reminders", more: true, add: ["key/add", "header/add"]),
+        Root(name: "Notes", tile: "tile/notes", more: true, add: ["key/add", "header/add"]),
+        Root(name: "People", tile: "tile/people", more: true, add: ["key/add", "header/add"]),
+        Root(name: "Docs", tile: "tile/docs", more: true, add: ["key/add", "header/add"]),
+        Root(name: "Money", tile: "tile/money", more: true, add: ["key/add", "header/add"]),
+        Root(name: "Health", tile: "tile/health", more: true, add: []),
+        Root(name: "Photos", tile: "tile/photos", more: true, add: []),
     ]
 
     @MainActor private func tour(mode: String, appearance: XCUIDevice.Appearance, textSize: String?) throws {
@@ -101,39 +120,46 @@ final class AccessibilityAuditTests: XCTestCase {
         // `CENTRAID_UI_ONLY` (comma-separated screen names) narrows a run to those roots, to iterate on one
         // screen; unset, the whole tour runs, which is what the gate does.
         let only = ProcessInfo.processInfo.environment["CENTRAID_UI_ONLY"].flatMap { $0.isEmpty ? nil : $0 }.map { Set($0.split(separator: ",").map(String.init)) }
-        if only == nil { audit(app, mode: mode, screen: "Home") {} }
+        if only == nil {
+            audit(app, mode: mode, screen: "Home") {}
+            if mode == "accessibility-xxxl" { assertHomeTilesScrollClearOfBand(app) }
+        }
 
         for root in Self.roots where only?.contains(root.name) ?? true {
             try open(app, tile: root.tile)
             // A TAP THAT OPENED NOTHING must not file Home's issues under this screen's name.
-            let end = Date().addingTimeInterval(15)
-            while homeShowing(app) && Date() < end { Thread.sleep(forTimeInterval: 0.3) }
-            guard !(homeShowing(app)) else {
+            let opened = waitUntil(timeout: 15) { !self.homeShowing(app) }
+            guard opened else {
+                print("OPEN-DIAG|\(root.name)|\(String(app.debugDescription.prefix(5000)))")
                 XCTFail("\(mode) / \(root.name): the page did not open (Home is still showing)")
                 continue
             }
             audit(app, mode: mode, screen: root.name)
-            if let more = root.more, app.el(more).exists {
-                // CALENDAR MORE, WITH THE DEMO'S 2 PM BLOCK AT THE TOP OF THE PAGE (#1202): where the hour grid sits
-                // depends on the clock, and CI reached the state where a block shows above the sheet; the audit
-                // puts it there every time, so that state is audited whatever time the run starts.
-                if root.name == "Calendar" { scrollFocusBlockToTop(app) }
-                app.el(more).tap()
+            if root.more, app.el("band/more").exists {
+                app.el("band/more").tap()
+                let moreTitle = app.el("kit-sheet-title")
+                guard moreTitle.waitForExistence(timeout: 10) else {
+                    XCTFail("\(root.name) More sheet opens")
+                    try goHome(app)
+                    continue
+                }
+                XCTAssertEqual(moreTitle.label, "More", "\(root.name) More sheet has its own title")
+                guard moreTitle.label == "More" else {
+                    dismissSheet(app)
+                    try goHome(app)
+                    continue
+                }
                 audit(app, mode: mode, screen: "\(root.name) More")
                 dismissSheet(app)
+                XCTAssertTrue(
+                    waitUntil(timeout: 10) { app.el("kit-header-title").exists && app.el("kit-header-title").label == root.name },
+                    "dismissing \(root.name) More returns to the \(root.name) root"
+                )
             }
-            if let add = root.add, app.el(add).exists {
-                app.el(add).tap()
-                // AN ADD THAT OPENED NOTHING must not file the page's issues under "Add" (People Add once
-                // audited the roster, 23 issues of a screen that was not up: the editor opens through the core).
-                // Waits are bounded: one retap, then a failure that names the screen.
-                var up = true
-                if let proof = root.addProof, !app.el(proof).waitForExistence(timeout: 10) {
-                    if app.hittable(app.el(add)) { app.el(add).tap() }
-                    up = app.el(proof).waitForExistence(timeout: 20)
-                    if !up { XCTFail("\(mode) / \(root.name): Add did not open its screen (\(proof) is not there)") }
-                }
-                if up { audit(app, mode: mode, screen: "\(root.name) Add") }
+            if let add = root.add.map({ app.el($0) }).first(where: { $0.exists }) {
+                add.tap()
+                dismissKeyboardBeforeFormAudit(app, screen: "\(root.name) Add")
+                audit(app, mode: mode, screen: "\(root.name) Add")
                 dismissSheet(app)
             }
             try goHome(app)
@@ -142,12 +168,12 @@ final class AccessibilityAuditTests: XCTestCase {
         // `CENTRAID_UI_ONLY=Locker` goes on to the wall and stops there; any other narrowing stops here.
         if let only, !only.contains("Locker") { settle(mode: mode); return }
         // LOCKER, UP TO ITS WALL: the wall is what a member sees first.
-        try open(app, tile: "home-tile-locker")
-        var wall = app.el("locker-wall").waitForExistence(timeout: 15)
+        try open(app, tile: "tile/locker")
+        var wall = app.el("wall/unlock").waitForExistence(timeout: 15)
         if !wall {
             // At the largest sizes the tile can still be moving when the first tap lands.
-            try open(app, tile: "home-tile-locker")
-            wall = app.el("locker-wall").waitForExistence(timeout: 30)
+            try open(app, tile: "tile/locker")
+            wall = app.el("wall/unlock").waitForExistence(timeout: 30)
         }
         if !wall { print("LOCKER-DIAG|app: \(outline(app))|springboard: \(springboardOutline())") }
         XCTAssertTrue(wall, "Locker shows its wall")
@@ -157,40 +183,280 @@ final class AccessibilityAuditTests: XCTestCase {
         // state (-902). A member who leaves the app under that prompt comes back to the locked wall
         // (the prompt is cancelled by the system), which is what is audited.
         settleLockerWall(app)
-        XCTAssertTrue(app.el("locker-unlock").exists, "the Locker wall is settled (locked) before it is audited")
+        XCTAssertTrue(app.el("wall/unlock").exists, "the Locker wall is settled (locked) before it is audited")
         audit(app, mode: mode, screen: "Locker wall") {
             self.openLockerWall(app)
         }
         try goHome(app)
         if only != nil { settle(mode: mode); return }
 
-        try open(app, tile: nil, id: "home-settings-open")
+        try open(app, tile: nil, id: "tile/settings")
         audit(app, mode: mode, screen: "Settings")
         try goHome(app)
 
-        try open(app, tile: nil, id: "home-band-backup")
+        try open(app, tile: nil, id: "tab/backup")
         audit(app, mode: mode, screen: "Backup")
         try goHome(app)
         settle(mode: mode)
+    }
+
+    /// The Add-room tour audits the form itself, not iOS's keyboard suggestion strip. A downward
+    /// scroll is the normal ScrollView keyboard-dismiss interaction; keep the form open and its
+    /// Save/Cancel controls present so the audit still covers the complete app surface.
+    @MainActor private func dismissKeyboardBeforeFormAudit(_ app: XCUIApplication, screen: String) {
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.exists else { return }
+        if screen == "Notes Add" {
+            let title = app.el("editor-title")
+            let body = app.el("editor-body")
+            XCTAssertTrue(title.exists, "Notes Add: the autosave editor is open")
+            XCTAssertTrue(body.exists, "Notes Add: the editor body is open")
+            let originalTitle = title.value as? String
+            let originalBody = body.value as? String
+            let scroll = formScrollView(
+                app,
+                containing: "editor-title",
+                field: title,
+                keyboard: keyboard,
+                screen: "Notes Add"
+            )
+            guard let scroll else { return }
+            dragScrollAboveKeyboard(app, scroll: scroll, field: title, keyboard: keyboard, screen: "Notes Add")
+            XCTAssertTrue(waitUntil(timeout: 5) { !keyboard.exists }, "Notes Add: scrolling dismisses the keyboard")
+            XCTAssertTrue(title.exists && body.exists, "Notes Add: the same autosave editor remains open")
+            XCTAssertEqual(title.value as? String, originalTitle, "Notes Add: keyboard dismissal preserves the title")
+            XCTAssertEqual(body.value as? String, originalBody, "Notes Add: keyboard dismissal preserves the body")
+            return
+        }
+        let primaryField = app.el(screen == "People Add" ? "field/name" : "field/title")
+        XCTAssertTrue(primaryField.exists, "\(screen): the intended Add form is open")
+        let originalValue = primaryField.value as? String
+        let fieldIdentifier = screen == "People Add" ? "field/name" : "field/title"
+        let scroll = formScrollView(
+            app,
+            containing: fieldIdentifier,
+            field: primaryField,
+            keyboard: keyboard,
+            screen: screen
+        )
+        guard let scroll else { return }
+        dragScrollAboveKeyboard(app, scroll: scroll, field: primaryField, keyboard: keyboard, screen: screen)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !keyboard.exists },
+            "\(screen): scrolling the open form dismisses the keyboard before auditing app content"
+        )
+        XCTAssertTrue(primaryField.exists, "\(screen): the intended Add form remains open")
+        XCTAssertEqual(primaryField.value as? String, originalValue, "\(screen): keyboard dismissal leaves the draft unchanged")
+        XCTAssertTrue(app.el("form/save").exists, "\(screen): form remains open after keyboard dismissal")
+        XCTAssertTrue(app.el("form/cancel").exists, "\(screen): Cancel remains available; the audit did not commit")
+    }
+
+    private struct KeyboardDismissPlan {
+        let start: CGPoint
+        let end: CGPoint
+        let scrollFrame: CGRect
+        let fieldFrame: CGRect
+        let keyboardFrame: CGRect
+        let safeTop: CGFloat
+        let safeBottom: CGFloat
+        let horizontalGutter: CGFloat
+        let isWindowSized: Bool
+
+        var diagnostic: String {
+            "scroll=\(scrollFrame), field=\(fieldFrame), keyboard=\(keyboardFrame), " +
+                "safeVertical=\(safeTop)...\(safeBottom), gutterX=\(horizontalGutter), " +
+                "windowSized=\(isWindowSized)"
+        }
+    }
+
+    /// Reuse one geometry calculation for scroll selection and the actual gesture. Its
+    /// viewport begins below the real status/navigation chrome and no earlier than the active
+    /// field's top; its x coordinate stays in a noneditable gutter beside that field.
+    @MainActor private func keyboardDismissPlan(
+        _ app: XCUIApplication,
+        scroll: XCUIElement,
+        field: XCUIElement,
+        keyboard: XCUIElement
+    ) -> (plan: KeyboardDismissPlan?, diagnostic: String) {
+        let appFrame = app.frame
+        let scrollFrame = scroll.frame
+        let fieldFrame = field.frame
+        let keyboardFrame = keyboard.frame
+        func visibleFrames(_ query: XCUIElementQuery) -> [CGRect] {
+            query.allElementsBoundByIndex.compactMap { element in
+                guard element.exists else { return nil }
+                let frame = element.frame
+                return frame.width > 0 && frame.height > 0 && frame.intersects(appFrame) ? frame : nil
+            }
+        }
+        let statusFrames = visibleFrames(app.statusBars)
+        let navigationFrames = visibleFrames(app.navigationBars)
+        let headerFrames = ["kit-header-title", "kit-sheet-title"].compactMap { identifier -> CGRect? in
+            let element = app.el(identifier)
+            guard element.exists else { return nil }
+            let frame = element.frame
+            return frame.width > 0 && frame.height > 0 && frame.intersects(appFrame) ? frame : nil
+        }
+
+        // On devices where XCTest does not expose a status-bar element, reserve the
+        // conventional status area as a floor; visible nav/header frames can only move
+        // the boundary lower. This prevents a full-window ScrollView from starting at y=12.
+        let statusBottom = max(statusFrames.map(\.maxY).max() ?? (appFrame.minY + 44), appFrame.minY + 44)
+        let chromeBottom = max(statusBottom, max(navigationFrames.map(\.maxY).max() ?? 0, headerFrames.map(\.maxY).max() ?? 0))
+        let safeTop = max(scrollFrame.minY + 12, max(chromeBottom + 12, fieldFrame.minY + 12))
+        let safeBottom = min(scrollFrame.maxY - 12, min(appFrame.maxY - 12, keyboardFrame.minY - 12))
+
+        let visibleViewport = scrollFrame.intersection(appFrame)
+        let leftGutter = fieldFrame.minX - visibleViewport.minX
+        let rightGutter = visibleViewport.maxX - fieldFrame.maxX
+        let gutter: CGFloat?
+        if leftGutter >= 14 {
+            gutter = fieldFrame.minX - 7
+        } else if rightGutter >= 14 {
+            gutter = fieldFrame.maxX + 7
+        } else {
+            gutter = nil
+        }
+
+        let isWindowSized = scrollFrame.width >= appFrame.width - 8 && scrollFrame.height >= appFrame.height - 40
+        let diagnostics = "app=\(appFrame), scroll=\(scrollFrame), field=\(fieldFrame), keyboard=\(keyboardFrame), " +
+            "statusBars=\(statusFrames), navigationBars=\(navigationFrames), headers=\(headerFrames), " +
+            "safeVertical=\(safeTop)...\(safeBottom), leftGutter=\(leftGutter), rightGutter=\(rightGutter), " +
+            "windowSized=\(isWindowSized)"
+
+        guard !visibleViewport.isNull, visibleViewport.width > 0, visibleViewport.height > 0,
+              fieldFrame.width > 0, fieldFrame.height > 0, visibleViewport.intersects(fieldFrame),
+              let gutter, gutter >= visibleViewport.minX + 8, gutter <= visibleViewport.maxX - 8,
+              gutter < fieldFrame.minX || gutter > fieldFrame.maxX,
+              safeBottom - safeTop >= 60
+        else {
+            return (nil, diagnostics)
+        }
+
+        // Start level with the focused field in its horizontal gutter and finish above the
+        // keyboard. Both endpoints remain inside the app/scroll intersection and outside the
+        // field's horizontal hit area.
+        let plan = KeyboardDismissPlan(
+            start: CGPoint(x: gutter, y: safeTop),
+            end: CGPoint(x: gutter, y: safeBottom),
+            scrollFrame: scrollFrame,
+            fieldFrame: fieldFrame,
+            keyboardFrame: keyboardFrame,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            horizontalGutter: gutter,
+            isWindowSized: isWindowSized
+        )
+        return (plan, plan.diagnostic)
+    }
+
+    /// Prefer the smallest usable field-containing scroll view, so a window-sized parent
+    /// cannot outrank a local form scroll just because it is first in XCTest's query order.
+    @MainActor private func formScrollView(
+        _ app: XCUIApplication,
+        containing identifier: String,
+        field: XCUIElement,
+        keyboard: XCUIElement,
+        screen: String
+    ) -> XCUIElement? {
+        let candidates = app.scrollViews.allElementsBoundByIndex.filter {
+            $0.descendants(matching: .any).matching(identifier: identifier).firstMatch.exists
+        }
+        let assessments = candidates.map { candidate in
+            (candidate, keyboardDismissPlan(app, scroll: candidate, field: field, keyboard: keyboard))
+        }
+        let usable = assessments.compactMap { candidate, assessment -> (XCUIElement, KeyboardDismissPlan)? in
+            guard let plan = assessment.plan else { return nil }
+            return (candidate, plan)
+        }
+        let chosen = usable.min { lhs, rhs in
+            if lhs.1.isWindowSized != rhs.1.isWindowSized { return !lhs.1.isWindowSized }
+            let lhsArea = lhs.1.scrollFrame.width * lhs.1.scrollFrame.height
+            let rhsArea = rhs.1.scrollFrame.width * rhs.1.scrollFrame.height
+            return lhsArea < rhsArea
+        }
+        let descriptions = assessments.map { _, assessment in assessment.diagnostic }.joined(separator: "; ")
+        XCTAssertNotNil(
+            chosen,
+            "\(screen): no field-containing scroll has a safe 60-point form-body gutter above the keyboard; " +
+                "field=\(field.frame), keyboard=\(keyboard.frame), candidates: \(descriptions)"
+        )
+        return chosen?.0
+    }
+
+    /// Scroll downward only inside the visible part of the app, ending above the keyboard. A
+    /// broad `swipeDown()` on a scroll view can cross the software keyboard while a field is
+    /// focused; iOS interprets that path as QuickPath input (for example, inserting “The only”).
+    /// The bounded drag exercises the room's interactive keyboard dismissal without crossing
+    /// the keyboard or touching a field's text-selection region.
+    @MainActor private func dragScrollAboveKeyboard(
+        _ app: XCUIApplication,
+        scroll: XCUIElement,
+        field: XCUIElement,
+        keyboard: XCUIElement,
+        screen: String
+    ) {
+        let assessment = keyboardDismissPlan(app, scroll: scroll, field: field, keyboard: keyboard)
+        guard let plan = assessment.plan else {
+            XCTFail("\(screen): no safe keyboard-dismiss gesture after selecting the form scroll; \(assessment.diagnostic)")
+            return
+        }
+        let origin = scroll.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: plan.start.x - plan.scrollFrame.minX, dy: plan.start.y - plan.scrollFrame.minY))
+        let end = origin.withOffset(CGVector(dx: plan.end.x - plan.scrollFrame.minX, dy: plan.end.y - plan.scrollFrame.minY))
+        start.press(forDuration: 0.05, thenDragTo: end)
+    }
+
+    /// Home's one-column cards remain scrollable to a position clear of the glass band.
+    @MainActor private func assertHomeTilesScrollClearOfBand(_ app: XCUIApplication) {
+        let scroll = app.scrollViews.firstMatch
+        let lastTile = app.el("tile/docs")
+        // Home's bottom band is the Home/Chat/Backup tab set. `band/home` is
+        // the Home key shown inside an app, so it is absent on the Home screen.
+        let homeTab = app.el("tab/home")
+        let backupTab = app.el("tab/backup")
+        XCTAssertTrue(scroll.exists, "largest-text Home has a scrolling card column")
+        XCTAssertTrue(homeTab.exists && backupTab.exists, "largest-text Home retains its fixed Home tabs")
+        guard scroll.exists, homeTab.exists, backupTab.exists else { return }
+        let fixedBandTop = homeTab.frame.minY
+        let fixedBandFrame = homeTab.frame
+        XCTAssertEqual(homeTab.frame.minY, backupTab.frame.minY, accuracy: 1, "Home tabs share one fixed band")
+        for _ in 0..<10 {
+            if lastTile.exists && lastTile.frame.maxY <= fixedBandTop { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(lastTile.exists, "scrolling Home loads the final app card")
+        XCTAssertTrue(app.hittable(lastTile), "the final Home card can be reached by scrolling")
+        XCTAssertLessThanOrEqual(lastTile.frame.maxY, fixedBandTop, "the final card scrolls clear of the band")
+        XCTAssertEqual(homeTab.frame.minY, fixedBandFrame.minY, accuracy: 1, "scrolling the cards leaves the Home band fixed")
+
+        let screenshot = app.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = "HomeScrolled"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        if let dir = ProcessInfo.processInfo.environment["CENTRAID_UI_PROOF_DIR"] {
+            try? screenshot.pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/HomeScrolled.png"))
+        }
     }
 
     /// Brings the wall out of "Unlocking" to its settled state: send the app to the Home Screen and
     /// back, which the system answers by cancelling the owner check, and wait for the Unlock key.
     @MainActor private func settleLockerWall(_ app: XCUIApplication) {
         dismissSystemPrompt(app)
-        if app.el("locker-unlock").waitForExistence(timeout: 5) { return }
+        if app.el("wall/unlock").waitForExistence(timeout: 5) { return }
         for _ in 0..<3 {
             XCUIDevice.shared.press(.home)
-            Thread.sleep(forTimeInterval: 2)
             app.activate()
-            if app.el("locker-unlock").waitForExistence(timeout: 10) { return }
+            _ = app.wait(for: .runningForeground, timeout: 10)
+            if app.el("wall/unlock").waitForExistence(timeout: 10) { return }
         }
     }
 
     /// Back on the Locker wall from Home (a relaunch of the audit), settled.
     @MainActor private func openLockerWall(_ app: XCUIApplication) {
-        app.el("home-tile-locker").tap()
-        _ = app.el("locker-wall").waitForExistence(timeout: 30)
+        app.el("tile/locker").tap()
+        _ = app.el("wall/unlock").waitForExistence(timeout: 30)
         settleLockerWall(app)
     }
 
@@ -232,75 +498,81 @@ final class AccessibilityAuditTests: XCTestCase {
 
     // MARK: VoiceOver order of four flows
 
-    /// Add a reminder: the page, its Add key, the smart lists, then the open quick-add
-    /// bar's keys and its field, the visual order from the top.
+    /// Add a reminder: the room's header, its add key, the choice chips, then the band.
     @MainActor func testFocusOrderAddReminder() throws {
         let app = launch(textSize: nil)
-        try open(app, tile: "home-tile-reminders")
-        app.el("agenda-add-task").tap()
-        XCTAssertTrue(app.el("agenda-quick-add").waitForExistence(timeout: 10) || app.textFields.firstMatch.waitForExistence(timeout: 10))
+        try open(app, tile: "tile/reminders")
+        XCTAssertTrue(app.el("key/add").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Reminders$", "^Filter and sort$", "^Add task$", "^Today", "^Scheduled", "^All", "^Flagged", "^Logbook", "^My Lists",
-             "^Date$", "^Tag$", "^Flag$", "^Link$", "^Photo$", "^Add to Inbox$"],
-            flow: "add a reminder"
+            ["^Reminders$", "^New reminder$", "^Today", "^Scheduled", "^All", "^Starred", "^Completed", "^My Lists", "^Home$", "^Reminders, current place$", "^More$"],
+            flow: "reminders room"
         )
     }
 
-    /// THE QUICK-ADD BAR SURVIVES A TEXT-SIZE SWEEP (#1202). With the bar open the keyboard leaves
-    /// the page a few hundred points, and a change of text size under it (the audit's sweep, or a
-    /// member's turn of the slider) brought the app down: the Reminders home's smart-list tiles were a
-    /// `LazyVGrid` in a row of the page's `List`, and UIKit trapped in `_updateVisibleCellsNow` while
-    /// the two sized each other. `performAccessibilityAudit(for: .dynamicType)` walks every text size.
-    @MainActor func testQuickAddBarSurvivesTextSizeSweep() throws {
-        let app = launch(textSize: nil)
-        try open(app, tile: "home-tile-reminders")
-        app.el("agenda-add-task").tap()
-        XCTAssertTrue(app.el("agenda-quick-add").waitForExistence(timeout: 10) || app.textFields.firstMatch.waitForExistence(timeout: 10))
-        try app.performAccessibilityAudit(for: .dynamicType) { _ in true }
-        XCTAssertEqual(app.state, .runningForeground, "the app is still up after the sweep")
-        XCTAssertTrue(app.el("agenda-todo-list").exists || app.textFields.firstMatch.exists, "and still on the page")
-    }
-
-    /// Open a note: Done, the actions, the line over the title, the title, the tag
-    /// field, the body, then the toolbar.
+    /// An opened note: back, the two editable values, then the editor's formatting controls.
     @MainActor func testFocusOrderOpenNote() throws {
         let app = launch(textSize: nil)
-        try open(app, tile: "home-tile-notes")
-        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'notes-row-'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "the demo vault has notes")
+        try open(app, tile: "tile/notes")
+        let title = app.el("kit-header-title")
+        XCTAssertTrue(title.waitForExistence(timeout: 10), "the Notes page is open")
+        XCTAssertEqual(title.label, "Notes", "the Notes page, rather than another Notes tab, is open")
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "(identifier BEGINSWITH 'pinned/' OR identifier BEGINSWITH 'note/') AND NOT identifier CONTAINS '/menu' AND NOT identifier CONTAINS '/swipe'"))
+            .firstMatch
+        guard row.waitForExistence(timeout: 10) else {
+            XCTFail("the seeded Notes room has an openable note")
+            return
+        }
+        let scroll = app.scrollViews.firstMatch
+        var rowIsHittable = app.hittable(row)
+        for _ in 0..<8 where !rowIsHittable {
+            scroll.swipeUp()
+            rowIsHittable = app.hittable(row)
+        }
+        XCTAssertTrue(rowIsHittable, "the seeded note row is visible and can be opened")
+        guard rowIsHittable else { return }
         row.tap()
-        XCTAssertTrue(app.el("note-body-field").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.el("editor-body").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Done$", "^Note actions$", "Edited", "^note-title-field$", "^note-tag-field$", "^Write something$", "^Checklist$", "^Add link$", "^Add a tag$", "^Hide keyboard$"],
+            ["^Back to Notes$", "^Title$", "^Note$", "^Heading$", "^Bold$"],
             flow: "open a note"
         )
     }
 
-    /// The Locker wall: its title, the state, the sentence, then the band.
+    /// THE ADD ROOM SURVIVES A TEXT-SIZE SWEEP (#1202): `performAccessibilityAudit(for: .dynamicType)`
+    /// walks every text size, and a room's lazy blocks must not bring the app down while they resize.
+    @MainActor func testAddRoomSurvivesTextSizeSweep() throws {
+        let app = launch(textSize: nil)
+        try open(app, tile: "tile/reminders")
+        XCTAssertTrue(app.el("key/add").waitForExistence(timeout: 10))
+        app.el("key/add").tap()
+        try app.performAccessibilityAudit(for: .dynamicType) { _ in true }
+        XCTAssertEqual(app.state, .runningForeground, "the app is still up after the sweep")
+    }
+
+    /// The Locker wall: its title, the state, the wall's words, the key, then the band.
     @MainActor func testFocusOrderLockerWall() throws {
         let app = launch(textSize: nil)
-        try open(app, tile: "home-tile-locker")
-        XCTAssertTrue(app.el("locker-wall").waitForExistence(timeout: 10))
+        try open(app, tile: "tile/locker")
+        XCTAssertTrue(app.el("wall/unlock").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Locker$", "^(Unlocking|Unlock)", "hidden until you unlock", "^Home$", "^Items$", "^Review$", "^Generate$", "^More$"],
+            ["^Locker$", "Locker is locked", "Unlock Locker", "^Home$", "^Items, current place$", "^Starred$", "^More$"],
             flow: "Locker unlock wall"
         )
     }
 
-    /// The Backup pair page: the title, the command to run, the field, then the verbs.
+    /// The Backup room with no device: its title, the empty state, the pair key.
     @MainActor func testFocusOrderBackupPair() throws {
         let app = launch(textSize: nil)
-        try open(app, tile: nil, id: "home-band-backup")
-        XCTAssertTrue(app.el("backup-add-destination").waitForExistence(timeout: 10))
-        app.el("backup-add-destination").tap()
-        XCTAssertTrue(app.staticTexts["Pair with your backup device"].waitForExistence(timeout: 10))
+        try open(app, tile: nil, id: "tab/backup")
+        XCTAssertTrue(app.el("action/pair").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Pair with your backup device$", "^Run$", "pair", "^Pairing code$", "^Cancel$", "^Scan QR code$", "^Pair$"],
-            flow: "Backup pair page"
+            ["^Backup$", "No backup device yet", "^Add backup device$"],
+            flow: "Backup room"
         )
     }
 
@@ -338,7 +610,11 @@ final class AccessibilityAuditTests: XCTestCase {
             app.launchEnvironment["CENTRAID_DEV_SEED"] = seed
         }
         app.launch()
-        XCTAssertTrue(app.el("home-grid").waitForExistence(timeout: 60), "Home draws its grid")
+        XCTAssertTrue(app.el("tile/people").waitForExistence(timeout: 60), "Home draws its tiles")
+        let title = app.el("kit-header-title")
+        XCTAssertTrue(title.waitForExistence(timeout: 10), "Home header appears after its tiles")
+        XCTAssertTrue(waitUntil(timeout: 10) { title.exists && !title.label.isEmpty }, "Home header has a title")
+        homeTitle = title.label
         return app
     }
 
@@ -353,40 +629,57 @@ final class AccessibilityAuditTests: XCTestCase {
         return (Double(bytes[0]) + Double(bytes[1]) + Double(bytes[2])) / 765 < 0.4
     }
 
-    /// Drags the Day grid up (at most 10 steps) until the "Focus block" title is near the top of the page.
-    @MainActor private func scrollFocusBlockToTop(_ app: XCUIApplication) {
-        let title = app.descendants(matching: .any).matching(identifier: "agenda-grid-block-title")
-            .matching(NSPredicate(format: "label == 'Focus block'")).firstMatch
-        for step in 0..<10 {
-            print("FOCUS-BLOCK|\(step)|exists=\(title.exists)|frame=\(title.exists ? title.frame : .zero)")
-            if title.exists, title.frame.minY < 220 { return }
-            app.swipeUp()
-        }
-    }
-
     @MainActor private func open(_ app: XCUIApplication, tile: String?, id: String? = nil) throws {
         let key = app.el(tile ?? id ?? "")
-        // The grid is lazy: at the largest sizes a tile off the screen is not in the
-        // hierarchy at all, above the fold or below it. Home keeps its scroll position
-        // between visits, so go to the top, then down a screen at a time.
+        let title = key.staticTexts.firstMatch
+        let homeScroll = app.scrollViews.firstMatch
+
+        // A lazy Home tile can exist and report hittable while most of its frame is
+        // clipped by the ScrollView. Choose its actual visible title inside the
+        // ScrollView's viewport and above the floating band.
+        func visibleTargetFrame() -> CGRect? {
+            if tile == nil {
+                guard key.exists else { return nil }
+                let frame = key.frame
+                let visible = frame.intersection(app.frame)
+                return frame.width > 0 && frame.height > 0 && !visible.isNull && visible.width > 0 && visible.height > 0
+                    ? visible
+                    : nil
+            }
+            guard title.exists, homeScroll.exists else { return nil }
+            let scrollFrame = homeScroll.frame
+            let homeTab = app.el("tab/home")
+            let contentBottom = homeTab.exists ? min(scrollFrame.maxY, homeTab.frame.minY - 12) : min(scrollFrame.maxY, app.frame.maxY - 96)
+            let content = CGRect(
+                x: scrollFrame.minX,
+                y: scrollFrame.minY + 8,
+                width: scrollFrame.width,
+                height: max(0, contentBottom - (scrollFrame.minY + 8))
+            )
+            let titleFrame = title.frame
+            let visible = titleFrame.intersection(content)
+            let requiredHeight = min(18, titleFrame.height * 0.6)
+            return titleFrame.height > 0 && !visible.isNull && visible.width > 0 && visible.height >= requiredHeight
+                ? visible
+                : nil
+        }
+
+        // Home keeps its scroll position between visits. Reset near the top, then
+        // page toward the title until it is inside the real content viewport.
         func scrollTo() {
-            if app.hittable(key) { return }
+            if tile == nil || visibleTargetFrame() != nil { return }
             for _ in 0..<4 { app.swipeDown() }
             var swipes = 0
-            while !app.hittable(key) && swipes < 8 {
-                app.swipeUp()
+            while visibleTargetFrame() == nil && swipes < 8 {
+                if title.exists && title.frame.midY < homeScroll.frame.minY {
+                    app.swipeDown()
+                } else {
+                    app.swipeUp()
+                }
                 swipes += 1
             }
         }
         scrollTo()
-        // A TILE UNDER THE FLOATING BAND IS "HITTABLE" AND A TAP ON IT LANDS ON THE BAND (at the largest
-        // sizes the Locker tile stops there and the tap opened Chat): bring it above the band.
-        var nudges = 0
-        while key.exists, key.frame.midY > app.frame.height - 150, nudges < 4 {
-            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-            from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
-            nudges += 1
-        }
         if !key.exists {
             // The audit's text-size sweep can leave Home's lazy grid short of a tile it
             // had before (seen at the largest size, after Photos): a fresh launch is Home as
@@ -394,47 +687,55 @@ final class AccessibilityAuditTests: XCTestCase {
             print("NAV-FALLBACK|\(tile ?? id ?? "") missing; relaunching")
             app.terminate()
             app.launch()
-            XCTAssertTrue(app.el("home-grid").waitForExistence(timeout: 60), "Home draws its grid after a relaunch")
+            XCTAssertTrue(app.el("tile/people").waitForExistence(timeout: 60), "Home draws its tiles after a relaunch")
             scrollTo()
         }
         XCTAssertTrue(key.waitForExistence(timeout: 10), "\(tile ?? id ?? "") is on Home")
-        // A tile the grid reports as hittable can lie wholly above the screen or under the band (at
-        // the largest sizes a tile is taller than the screen): scroll until a strip of it is clear of the
-        // header and the band, and press there.
-        let top: CGFloat = 130, bottom: CGFloat = app.frame.maxY - 120
-        func clear() -> (CGFloat, CGFloat)? {
-            let f = key.frame
-            let lo = max(f.minY, top), hi = min(f.maxY, bottom)
-            return hi - lo >= 30 ? (lo, hi) : nil
-        }
         func press() {
-            if tile == nil { key.tap(); return }
-            for _ in 0..<8 where clear() == nil {
-                if key.frame.minY >= bottom { app.swipeUp() } else { app.swipeDown() }
+            guard let visible = visibleTargetFrame() else {
+                XCTFail("\(tile ?? id ?? "") has a visible target inside the Home content viewport")
+                return
             }
-            let f = key.frame
-            let (lo, hi) = clear() ?? (max(f.minY, top), min(f.maxY, bottom))
-            let point = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: (lo + min(hi, lo + 60)) / 2))
-            point.tap()
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: visible.midX, dy: visible.midY))
+                .tap()
         }
         press()
         // At the largest sizes a tap can land while the grid is still settling and open nothing:
         // an audit of "the app" would then read Home under another screen's name.
         for _ in 0..<3 {
-            let end = Date().addingTimeInterval(6)
-            while homeShowing(app) && Date() < end { Thread.sleep(forTimeInterval: 0.3) }
-            if !(homeShowing(app)) { return }
-            if app.hittable(key) { press() }
+            if waitUntil(timeout: 6, { !self.homeShowing(app) }) { return }
+            if visibleTargetFrame() != nil { press() }
         }
     }
 
-    /// WHETHER HOME IS THE PAGE ON SCREEN, asked of a key, never of the grid (#1202): `isHittable` of the
-    /// grid (a scroll container as tall as the screen) throws "Activation point invalid" while a cover is
-    /// sliding over or off it, and the throw fails the run whatever it was asked for. The band's Backup
-    /// key is small, always on Home's glass, and not hittable under any page or sheet that covers Home.
+    /// The active Room's navigation title identifies the top screen. Comparing
+    /// it avoids asking XCTest for a tab's activation point while a NavigationStack
+    /// cover is animating.
     @MainActor private func homeShowing(_ app: XCUIApplication) -> Bool {
-        let key = app.el("home-band-backup")
-        return app.hittable(key)
+        let title = app.el("kit-header-title")
+        guard title.exists, !title.label.isEmpty, title.label == homeTitle else { return false }
+        return title.frame.intersects(app.frame)
+    }
+
+    @MainActor private func waitUntil(timeout: TimeInterval, _ condition: @escaping @MainActor () -> Bool) -> Bool {
+        var last = false
+        let predicate = NSPredicate { _, _ in
+            last = MainActor.assumeIsolated { condition() }
+            return last
+        }
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    @MainActor private func waitForStableHierarchy(_ app: XCUIApplication, timeout: TimeInterval = 5) -> Bool {
+        var previous: String?
+        var stable = 0
+        return waitUntil(timeout: timeout) {
+            let current = app.debugDescription
+            if current == previous { stable += 1 } else { stable = 0; previous = current }
+            return stable >= 2
+        }
     }
 
     /// Back to Home by the way a member goes: the home capsule of an app's band,
@@ -444,24 +745,22 @@ final class AccessibilityAuditTests: XCTestCase {
     @MainActor private func goHome(_ app: XCUIApplication) throws {
         for _ in 0..<4 {
             if homeShowing(app) { return }
-            let capsule = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "identifier ENDSWITH '-band-home'"))
-                .firstMatch
+            let capsule = app.el("band/home")
             if app.hittable(capsule) { capsule.tap(); continue }
             if !dismissSheet(app) && app.navigationBars.buttons.firstMatch.exists {
                 app.navigationBars.buttons.firstMatch.tap()
             }
         }
-        if app.el("home-grid").waitForExistence(timeout: 3) && homeShowing(app) { return }
+        if app.el("tile/people").waitForExistence(timeout: 3) && homeShowing(app) { return }
         print("NAV-FALLBACK|\(outline(app))")
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.el("home-grid").waitForExistence(timeout: 60), "back on Home after a relaunch")
+        XCTAssertTrue(app.el("tile/people").waitForExistence(timeout: 60), "back on Home after a relaunch")
     }
 
     /// Ends the sheet that is up: its own close key, else a drag down from its top.
     @MainActor @discardableResult private func dismissSheet(_ app: XCUIApplication) -> Bool {
-        let pushed = app.el("kit-pushed-back")
+        let pushed = app.el("back")
         if app.hittable(pushed) { pushed.tap(); return true }
         for label in ["Close", "Done", "Cancel", "Back"] {
             let key = app.buttons[label].firstMatch
@@ -515,7 +814,7 @@ final class AccessibilityAuditTests: XCTestCase {
                 .map { alert.buttons[$0] }
                 .first { $0.exists }
             (decline ?? alert.buttons.firstMatch).tap()
-            Thread.sleep(forTimeInterval: 1)
+            _ = waitUntil(timeout: 3) { !alert.exists }
         }
     }
 
@@ -533,34 +832,21 @@ final class AccessibilityAuditTests: XCTestCase {
         var frame: (@Sendable (CGRect, CGRect) -> Bool)? = nil
         /// Match the screen's name exactly, not its sheets (`Money`, not `Money More`).
         var exactScreen = false
-        /// Only an element that reaches down into the quick-add bar (its keys' top, when it is open).
-        var underBar = false
         /// Only an element under the floating band (its frame reaches into the strip the band's glass covers).
         var underBand = false
-        /// Only an element that starts above the foot of the Calendar's all-day lane (its fade included, 32pt): the hour grid scrolls
-        /// under that lane's wash, so what sits there is covered, not shown.
-        var underLane = false
-        /// Only an element the Day grid's now line passes through (its minute lies within the element's frame, 2pt either side).
-        var underNow = false
-        /// The element's identifier starts with this (a family of ids that end in a key).
-        var idPrefix: String? = nil
         /// The element's identifier matches this expression (a few ids of one kind).
         var idRegex: String? = nil
         /// The audit's own description of the element (its class, for a system view).
         var detail: String? = nil
-        func matches(screen: String, type: XCUIAccessibilityAuditType, id: String, label: String, frame: CGRect, in screenFrame: CGRect, barTop: CGFloat?, underBand under: Bool, laneBottom: CGFloat?, nowY: CGFloat?, detail text: String) -> Bool {
+        func matches(screen: String, type: XCUIAccessibilityAuditType, id: String, label: String, frame: CGRect, in screenFrame: CGRect, underBand under: Bool, detail text: String) -> Bool {
             (!underBand || under)
                 && (self.detail.map { text.range(of: $0, options: .regularExpression) != nil } ?? true)
                 && (self.screen.map { exactScreen ? $0 == screen : ($0 == screen || screen.hasPrefix($0 + " ")) } ?? true)
                 && self.type == type
                 && (self.id.map { $0 == id } ?? true)
-                && (idPrefix.map { id.hasPrefix($0) } ?? true)
                 && (idRegex.map { id.range(of: $0, options: .regularExpression) != nil } ?? true)
-                && (!underLane || (laneBottom.map { frame.minY < $0 + 32 } ?? false))
-                && (!underNow || (nowY.map { frame.minY - 2 <= $0 && $0 <= frame.maxY + 2 } ?? false))
                 && (self.label.map { label.range(of: $0, options: .regularExpression) != nil } ?? true)
                 && (self.frame.map { $0(frame, screenFrame) } ?? true)
-                && (!underBar || (barTop.map { frame.maxY > $0 } ?? false))
         }
     }
 
@@ -592,9 +878,6 @@ final class AccessibilityAuditTests: XCTestCase {
         // fails the thinnest glyphs (T, F, S) of the same face, colour and size, whose 8-pixel stems it
         // reads at a blended grey. They are one-letter labels of a button that says the whole day.
         Exemption(screen: "Calendar", type: .contrast, id: "", label: "^[MTWFS]$"),
-        // CALENDAR ADD, JOINING LINK: the field's frame is 201 x 54 pt, over the 44 floor both ways, so the hit read
-        // is not about its size (the one-line field it replaced was 22 pt tall and was not flagged).
-        Exemption(screen: "Calendar Add", type: .hitRegion, id: "agenda-editor-link", label: nil),
         // CALENDAR ADD, THE "Title" KEY: `text` ink, 14:1 on the page, in the semibold face; it sits just under the
         // bar's blurred scroll edge, which the audit samples with it.
         Exemption(screen: "Calendar Add", type: .contrast, id: "", label: "^Title$"),
@@ -607,36 +890,9 @@ final class AccessibilityAuditTests: XCTestCase {
         // labels) show blurred through it; the audit reads each smear as text with no element. Nothing is
         // there to label: the screenshot shows only blur.
         Exemption(screen: "Calendar More", type: .elementDetection, id: nil, label: nil),
-        // CALENDAR ADD, SAVE: the key is off until the event has a title, and an inactive control is outside
-        // the contrast rule (WCAG 1.4.3); the bar draws it dimmed. Its Dynamic Type read is the bar item's:
-        // the system bar sizes its own items.
-        Exemption(screen: "Calendar Add", type: .contrast, id: "agenda-editor-save", label: nil),
-        Exemption(screen: "Calendar Add", type: .dynamicType, id: "agenda-editor-save", label: nil),
         // CALENDAR, THE MONTH CHIP: a bar item too (the Day and Week bar's leading key, "November"; its frame grew
         // 96 -> 111 pt across the whole range).
         Exemption(screen: "Calendar", type: .dynamicType, id: "", label: "^(January|February|March|April|May|June|July|August|September|October|November|December)$"),
-        // CALENDAR, A BLOCK'S TITLE AND TIME: the hour grid holds at `xxxLarge` by design (behaviour.md,
-        // Accessibility: "like the calendar's seven-day grids"; AgendaCalendarViews: "THE HOUR GRID HOLDS"),
-        // and a block's words are inside it, so the audit reads them as partly scaling. They do grow to
-        // `xxxLarge`: s4-proof/calendar-block-default.png and calendar-block-xxxl.png.
-        Exemption(screen: "Calendar", type: .dynamicType, id: "agenda-grid-block-title", label: nil),
-        Exemption(screen: "Calendar", type: .dynamicType, id: "agenda-grid-block-detail", label: nil),
-        // CALENDAR, THE HOUR GRID UNDER THE ALL-DAY LANE: the grid scrolls beneath the lane's chips, which are
-        // drawn over it, so a block's title or time that sits there is covered (its ink is read against the
-        // chips' wash). The same words pass once scrolled into the grid: s4-proof/calendar-lane-covers-grid.png.
-        Exemption(screen: "Calendar", type: .contrast, id: "agenda-grid-block-title", label: nil, underLane: true),
-        Exemption(screen: "Calendar", type: .contrast, id: "agenda-grid-block-detail", label: nil, underLane: true),
-        // CALENDAR, THE NOW LINE THROUGH A BLOCK'S WORDS: for the first minutes of an event the accent's 2pt now rule
-        // is drawn across the head of its block, over the title and time, and the audit reads the rule's pixels as
-        // the words' ground. It is the clock's doing (the demo's events sit at fixed hours, the run at whatever
-        // time it starts), and it is the design (the line is over the blocks, as in every calendar); only the block
-        // the line is inside is excused, by its minute. The words are whole: s4-proof/dark-Calendar.png ("Design
-        // review" with the line through its head, read in full).
-        Exemption(screen: "Calendar", type: .contrast, id: nil, label: nil, exactScreen: true, underNow: true, idRegex: "^agenda-grid-block-(title|detail)$"),
-        // CALENDAR, THE FOOT GRIP OF A MOVABLE BLOCK: a drag on the foot moves the block's end, over a 16pt
-        // strip of the block's own foot. It is not a control to aim at: the block is the target, and VoiceOver
-        // adjusts the end through the grip's adjustable action (`agenda-grid-block-resize-*`, "Change end time").
-        Exemption(screen: "Calendar", type: .hitRegion, id: nil, label: "^Change end time$", idPrefix: "agenda-grid-block-resize-"),
         // CALENDAR, TEXT PEEKING FROM UNDER THE BAND: the hour grid runs under the band's glass, and a label cut
         // by it (the "18:00" mark half-drawn at the foot) is text the audit finds with no element.
         // Proof: s4-proof/calendar-lane-covers-grid.png, foot of the page.
@@ -684,10 +940,6 @@ final class AccessibilityAuditTests: XCTestCase {
         // band over the page), and the audit reads the glass and the blur as the text's ground. These
         // are the elements that reach into the band's zone (the bottom 120 pt) or lie below the screen. Every
         // other element of the page is audited, and the same rows pass when scrolled clear of the band.
-        // REMINDERS ADD: the quick-add bar and its keys sit over the foot of the page (the page is
-        // clipped at the bar), so whatever the page has down there ("My Lists", the lower tiles at the
-        // largest sizes) is in the hierarchy and under the bar's plate, not on screen as drawn.
-        Exemption(screen: "Reminders Add", type: .contrast, id: nil, label: nil, exactScreen: true, underBar: true),
         // PEOPLE AND REMINDERS: ROWS OF A LAZY LIST. The roster (a `LazyVStack`) and the Reminders page
         // (a `List`) recycle their rows, and the audit's text-size sweep loses a recycled row as the
         // text grows and reports its text as "partially unsupported". The same roster drawn eagerly
@@ -833,8 +1085,9 @@ final class AccessibilityAuditTests: XCTestCase {
     @MainActor private func audit(_ app: XCUIApplication, mode: String, screen: String, restore: (() -> Void)? = nil) {
         // Let the screen settle: the audit reads a hierarchy, not a transition.
         _ = app.wait(for: .runningForeground, timeout: 5)
-        Thread.sleep(forTimeInterval: 1)
+        _ = waitForStableHierarchy(app)
         clearSystemAlerts(app)
+        attachVisualProofIfRequired(app, mode: mode, screen: screen)
         // PROOF ON REQUEST: `CENTRAID_UI_PROOF_DIR` (a directory) takes a screenshot of each audited
         // screen, as the audit finds it, for the exemptions that cite one. Unset, nothing is written.
         if let dir = ProcessInfo.processInfo.environment["CENTRAID_UI_PROOF_DIR"] {
@@ -847,15 +1100,9 @@ final class AccessibilityAuditTests: XCTestCase {
             flagged = []
             // BOUNDED BY CONSTRUCTION (#1202): every read of the app or of an issue's element is a query over
             // XCUITest's channel to the app (`app.frame` was read once per exemption, ~70 times an issue, so
-            // a screen with 60 issues cost minutes). The frame and the two anchors are read ONCE per audit,
-            // and an issue's element is read ONCE, as a snapshot.
+            // a screen with 60 issues cost minutes). The screen frame is read once per audit, and each issue's
+            // element is read once as a snapshot.
             let appFrame = app.frame
-            var barTop: CGFloat?
-            if screen.hasPrefix("Reminders Add") { let bar = app.el("agenda-quick-tool-date"); barTop = bar.exists ? bar.frame.minY - 8 : nil }
-            var laneBottom: CGFloat?
-            if screen == "Calendar" { let lane = app.el("agenda-all-day-lane"); laneBottom = lane.exists ? lane.frame.maxY : nil }
-            var nowY: CGFloat?
-            if screen == "Calendar" { let now = app.el("agenda-now-line"); nowY = now.exists ? now.frame.midY : nil }
             do {
                 try app.performAccessibilityAudit { issue in
                     let snap = try? issue.element?.snapshot()
@@ -864,7 +1111,7 @@ final class AccessibilityAuditTests: XCTestCase {
                     let frame = snap?.frame ?? .zero
                     print("A11Y-ISSUE|\(mode)|\(screen)|\(issue.auditType.rawValue)|\(issue.compactDescription)|id=\(id)|label=\(label)|type=\(snap?.elementType.rawValue ?? 0)|frame=\(frame)|\(issue.detailedDescription)")
                     let under = snap.map { $0.frame.height > 0 && $0.frame.maxY > appFrame.height - 96 } ?? true // no element: the audit could not place it, and the only unplaced contrast reads are of the blurred page under the band
-                    if Self.exemptions.contains(where: { $0.matches(screen: screen, type: issue.auditType, id: id, label: label, frame: frame, in: appFrame, barTop: barTop, underBand: under, laneBottom: laneBottom, nowY: nowY, detail: issue.detailedDescription) }) {
+                    if Self.exemptions.contains(where: { $0.matches(screen: screen, type: issue.auditType, id: id, label: label, frame: frame, in: appFrame, underBand: under, detail: issue.detailedDescription) }) {
                         return true
                     }
                     print("A11Y-OPEN|\(mode)|\(screen)|\(issue.auditType.rawValue)|id=\(id)|label=\(label)|frame=\(frame)|\(issue.detailedDescription)")
@@ -881,11 +1128,12 @@ final class AccessibilityAuditTests: XCTestCase {
                     // forward, and from the third refusal on start the app afresh and
                     // walk back to this screen.
                     app.activate()
-                    Thread.sleep(forTimeInterval: 8)
+                    _ = app.wait(for: .runningForeground, timeout: 8)
+                    _ = waitForStableHierarchy(app, timeout: 8)
                     if attempt >= 2, let restore {
                         app.terminate()
                         app.launch()
-                        XCTAssertTrue(app.el("home-grid").waitForExistence(timeout: 60), "Home draws its grid after a relaunch")
+                        XCTAssertTrue(app.el("tile/people").waitForExistence(timeout: 60), "Home draws its tiles after a relaunch")
                         restore()
                     }
                     continue
@@ -903,7 +1151,7 @@ final class AccessibilityAuditTests: XCTestCase {
         var again = 0
         while !sweep.isEmpty, again < 2 {
             again += 1
-            Thread.sleep(forTimeInterval: 3)
+            _ = waitForStableHierarchy(app)
             let appFrame = app.frame
             var seen: [String] = []
             _ = try? app.performAccessibilityAudit(for: .dynamicType) { issue in
@@ -912,7 +1160,7 @@ final class AccessibilityAuditTests: XCTestCase {
                 let label = snap?.label ?? ""
                 let frame = snap?.frame ?? .zero
                 let under = snap.map { $0.frame.height > 0 && $0.frame.maxY > appFrame.height - 96 } ?? true
-                if !Self.exemptions.contains(where: { $0.matches(screen: screen, type: issue.auditType, id: id, label: label, frame: frame, in: appFrame, barTop: nil, underBand: under, laneBottom: nil, nowY: nil, detail: issue.detailedDescription) }) {
+                if !Self.exemptions.contains(where: { $0.matches(screen: screen, type: issue.auditType, id: id, label: label, frame: frame, in: appFrame, underBand: under, detail: issue.detailedDescription) }) {
                     seen.append("\(id)|\(label)")
                 }
                 return true
@@ -922,11 +1170,44 @@ final class AccessibilityAuditTests: XCTestCase {
             print("A11Y-CONFIRM|\(mode)|\(screen)|sweep \(again + 1): \(before) -> \(sweep.count)")
         }
         let standing = Set(sweep)
+        if !standing.isEmpty, let dir = ProcessInfo.processInfo.environment["CENTRAID_UI_PROOF_DIR"] {
+            let name = "\(mode)-\(screen)-after-audit".replacingOccurrences(of: " ", with: "-")
+            try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+        }
         for (type, key) in flagged where type != .dynamicType || standing.contains(key) {
             issues += 1
             found["\(mode)|\(screen)|\(Self.typeName(type))", default: 0] += 1
         }
         print(issues == 0 ? "A11Y-PASS|\(mode)|\(screen)" : "A11Y-FAIL|\(mode)|\(screen)|\(issues)")
+    }
+
+    /// Durable screenshots for the native surfaces reviewed with the app-plane change.
+    /// Assert the canvas/root selector first so a transition or empty wrapper cannot masquerade
+    /// as a successful capture. Light and dark cover the visual system; the largest-text audit
+    /// retains its existing accessibility focus and doesn't duplicate these artifacts.
+    @MainActor private func attachVisualProofIfRequired(_ app: XCUIApplication, mode: String, screen: String) {
+        guard mode == "light" || mode == "dark" else { return }
+        let proof: (file: String, identifier: String)?
+        switch screen {
+        case "Calendar": proof = ("calendar_grid", "cal/grid")
+        case "Notes Add": proof = ("note_editor", "editor")
+        case "Photos": proof = ("photo_grid", "photo-grid")
+        case "People": proof = ("people_root", "key/add")
+        case "Money": proof = ("money_root", "key/add")
+        default: proof = nil
+        }
+        guard let proof else { return }
+        let expected = app.el(proof.identifier)
+        XCTAssertTrue(
+            expected.waitForExistence(timeout: 15),
+            "\(mode) \(screen) visual proof requires canvas/root selector \(proof.identifier)"
+        )
+        guard expected.exists else { return }
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Centraid-\(mode)-\(proof.file)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        visualProofs[mode, default: []].insert(proof.file)
     }
 }
 

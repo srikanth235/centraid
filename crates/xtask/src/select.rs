@@ -1436,7 +1436,7 @@ mod tests {
         write("copy/chat.json", "{}");
         write("docs/decisions.md", "# d");
         write("README.md", "# r");
-        write("crates/assist/src/native.rs", "pub fn a() {}");
+        write("crates/assist/src/turn.rs", "pub fn a() {}");
         write("crates/assist/tests/fixtures/local.json", "{}");
         write(
             "crates/vault/tests/time.rs",
@@ -1464,7 +1464,7 @@ mod tests {
             "crates/leaf/src/words.rs",
             r#"
             const COPY: &str = include_str!("../../../copy/chat.json");
-            const SRC: &str = include_str!("../../assist/src/native.rs");
+            const SRC: &str = include_str!("../../assist/src/turn.rs");
             "#,
         );
         write(
@@ -1539,7 +1539,7 @@ mod tests {
             &workspace,
             &reads,
             "abc",
-            &changed(&["crates/assist/src/native.rs"]),
+            &changed(&["crates/assist/src/turn.rs"]),
         );
         assert_eq!(
             names(&source),

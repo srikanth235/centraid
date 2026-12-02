@@ -16,9 +16,9 @@
 //!
 //! ## One module per app, one file per screen that needs its own
 //!
-//! `strings::agenda` is the app's shared sentences, `strings::shared` the kit's
+//! `strings::calendar` is the app's shared sentences, `strings::shared` the kit's
 //! (civil words, trash, autosave, search). A screen with sentences of its own
-//! puts them in a file next to its machine's name (`strings::agenda_home`), so
+//! puts them in a file next to its machine's name, so
 //! two lanes never append to the same file. A sentence with a hole in it
 //! (`{name}`) is filled with [`fill`]; one with a count is `counted`.
 //!
@@ -122,50 +122,29 @@ macro_rules! catalog {
     };
 }
 
-pub mod agenda;
-pub mod agenda_calendar;
-pub mod agenda_editor;
-pub mod agenda_event;
-pub mod agenda_glance;
-pub mod agenda_grid;
-pub mod agenda_home;
-pub mod agenda_lists;
-pub mod agenda_notify;
-pub mod agenda_reminders;
-pub mod agenda_repeat;
-pub mod agenda_tasks;
-pub mod agenda_todo;
 pub mod backup;
 pub mod backup_check;
 pub mod backup_home;
+pub mod calendar;
 pub mod chat;
-pub mod chat_confirm;
 pub mod custody;
 pub mod docs;
 pub mod follow;
 pub mod health;
-pub mod health_glance;
-pub mod history;
 pub mod home;
-pub mod imports;
-pub mod links;
 pub mod locker;
 pub mod money;
 pub mod notes;
 pub mod pairing;
 pub mod passes;
 pub mod people;
-pub mod people_lists;
 pub mod permission;
 pub mod photos;
-pub mod photos_home;
-pub mod photos_lightbox;
-pub mod photos_shelf;
 pub mod quantity;
-pub mod reads;
+pub mod reminders;
+pub mod room;
 pub mod settings;
 pub mod shared;
-pub mod task;
 pub mod vault;
 
 /// A sentence with holes (`{name}`) filled in, once, by name. A hole the
@@ -178,6 +157,17 @@ pub fn fill(template: &str, holes: &[(&str, &str)]) -> String {
         .fold(template.to_owned(), |text, (name, value)| {
             text.replace(&format!("{{{name}}}"), value)
         })
+}
+
+/// A stored code a member may still meet (`credit_card`, `in_progress`) as words: `Credit card`.
+/// Only a fallback for a code no table names yet; never the code itself.
+#[must_use]
+pub fn enum_words(code: &str) -> String {
+    let spaced = code.replace(['_', '-'], " ");
+    let mut chars = spaced.trim().chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 // The proof screen's sentences (`proof.counter`), kept with the runtime's own
@@ -203,6 +193,13 @@ mod tests {
         assert_eq!(counter_count(Locale::En, 1), "1 upcoming event");
         assert_eq!(counter_count(Locale::En, 0), "0 upcoming events");
         assert_eq!(counter_count(Locale::En, 12), "12 upcoming events");
+    }
+
+    #[test]
+    fn a_code_reads_as_words() {
+        assert_eq!(enum_words("credit_card"), "Credit card");
+        assert_eq!(enum_words("in-progress"), "In progress");
+        assert_eq!(enum_words(""), "");
     }
 
     #[test]

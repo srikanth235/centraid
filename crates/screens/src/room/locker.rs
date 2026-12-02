@@ -1,0 +1,3044 @@
+use centraid_api_proto::core_v1 as wire;
+use centraid_domain::apps::{entity as entity_reads, locker as reads};
+use centraid_domain::read::Args;
+use rand::RngCore as _;
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use zeroize::Zeroizing;
+
+use super::blocks::{self, Confirm, glyph};
+use super::first;
+use super::form::{self, Explicit, Save};
+use super::frame::{self, room};
+use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
+use super::selector::{Act, Handler, Sel};
+use crate::strings::{Locale, fill, home as home_words, locker as words, shared};
+use centraid_vault::commands::locker::schema::BuiltIn;
+
+pub const LOCKER: &str = "locker";
+pub const NEW_ITEM: &str = "locker/new";
+pub const ALERTS: &str = "locker/alerts";
+pub const TRASH: &str = "locker/trash";
+
+const EN: Locale = Locale::En;
+const MAX_TEXT: usize = 200;
+
+const ITEM_TYPES: [&str; 15] = [
+    "login",
+    "card",
+    "note",
+    "identity",
+    "wifi",
+    "password",
+    "ssh_key",
+    "api_credential",
+    "passport",
+    "bank_account",
+    "driving_licence",
+    "software_licence",
+    "crypto_wallet",
+    "membership",
+    "document",
+];
+
+const FIELD_KINDS: [&str; 5] = ["text", "url", "date", "sealed", "otp"];
+
+fn committed_pop(done: super::door::Done, sentence: &str) -> Outcome {
+    if !done.supersedes_undo {
+        return Outcome::pop();
+    }
+    let mut outcome = Outcome::done(sentence, done.undo);
+    outcome.nav = super::screen::Nav::Pop;
+    outcome
+}
+
+#[must_use]
+pub fn registry() -> Registry {
+    Registry::new()
+        .exact(LOCKER, || Box::new(LockerItemsRoom::locked()))
+        .exact(NEW_ITEM, || Box::new(LockerItemForm::new_item()))
+        .exact(ALERTS, || Box::new(ExpiryAlertsRoom))
+        .exact(TRASH, || Box::new(LockerTrash::default()))
+        .exact("locker/trash/empty", || Box::new(EmptyTrashConfirm))
+        .with(Box::new(|key| {
+            if let Some(id) = key.strip_prefix("locker/trash/purge/") {
+                return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
+            }
+            if let Some(rest) = key.strip_prefix("locker/item/") {
+                if let Some(id) = rest.strip_suffix("/link") {
+                    return Some(Box::new(super::link_picker::LinkPicker::new(
+                        id.to_owned(),
+                        format!("locker/item/{id}"),
+                        words::title(EN),
+                    )));
+                }
+                if let Some(id) = rest.strip_suffix("/field/new") {
+                    return Some(Box::new(AddFieldForm::new(id.to_owned())));
+                }
+                if let Some((item_id, field_id)) = rest.split_once("/field/")
+                    && let Some(field_id) = field_id.strip_suffix("/edit")
+                {
+                    return Some(Box::new(AddFieldForm::edit(
+                        item_id.to_owned(),
+                        field_id.to_owned(),
+                    )));
+                }
+                if let Some(id) = rest.strip_suffix("/edit") {
+                    return Some(Box::new(LockerItemForm::edit_item(id.to_owned())));
+                }
+                if let Some(id) = rest.strip_suffix("/type") {
+                    return Some(Box::new(ChangeTypeRoom::new(id.to_owned())));
+                }
+                if let Some(id) = rest.strip_suffix("/fields") {
+                    return Some(Box::new(LockerFieldsRoom::new(id.to_owned())));
+                }
+                if let Some((item_id, passkey_id)) = rest.split_once("/passkey/")
+                    && let Some(passkey_id) = passkey_id.strip_suffix("/rename")
+                {
+                    return Some(Box::new(PasskeyRenameForm::new(
+                        item_id.to_owned(),
+                        passkey_id.to_owned(),
+                    )));
+                }
+                if let Some((id, seq)) = rest.rsplit_once("/versions/")
+                    && let Ok(seq) = seq.parse::<i64>()
+                {
+                    return Some(Box::new(LockerVersionPreviewRoom {
+                        id: id.to_owned(),
+                        seq,
+                    }));
+                }
+                if let Some(id) = rest.strip_suffix("/versions") {
+                    return Some(Box::new(EarlierVersionsRoom::new(id.to_owned())));
+                }
+                return Some(Box::new(LockerDetailRoom::new(rest.to_owned())));
+            }
+            None
+        }))
+}
+
+fn mint_uuid_v7(now_ms: i64) -> String {
+    let mut bytes = [0u8; 16];
+    let ts = u64::try_from(now_ms.max(0)).unwrap_or(0);
+    bytes[0] = ((ts >> 40) & 0xff) as u8;
+    bytes[1] = ((ts >> 32) & 0xff) as u8;
+    bytes[2] = ((ts >> 24) & 0xff) as u8;
+    bytes[3] = ((ts >> 16) & 0xff) as u8;
+    bytes[4] = ((ts >> 8) & 0xff) as u8;
+    bytes[5] = (ts & 0xff) as u8;
+    rand::rng().fill_bytes(&mut bytes[6..]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x70;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15],
+    )
+}
+
+fn type_label(code: &str) -> String {
+    match code {
+        "login" => words::type_login(EN),
+        "card" => words::type_card(EN),
+        "note" => words::type_note(EN),
+        "identity" => words::type_identity(EN),
+        "wifi" => words::type_wifi(EN),
+        "password" => words::type_password(EN),
+        "ssh_key" => words::type_ssh_key(EN),
+        "api_credential" => words::type_api_credential(EN),
+        "passport" => words::type_passport(EN),
+        "bank_account" => words::type_bank_account(EN),
+        "driving_licence" => words::type_driving_licence(EN),
+        "software_licence" => words::type_software_licence(EN),
+        "crypto_wallet" => words::type_crypto_wallet(EN),
+        "membership" => words::type_membership(EN),
+        "document" => words::type_document(EN),
+        other => other.to_owned(),
+    }
+}
+
+fn field_kind_label(kind: &str) -> String {
+    match kind {
+        "url" => words::field_kind_url(EN),
+        "date" => words::field_kind_date(EN),
+        "sealed" => words::field_kind_sealed(EN),
+        "otp" => words::field_kind_otp(EN),
+        _ => words::field_kind_text(EN),
+    }
+}
+
+/// The address a login's website opens at: `https://` unless it names its own web scheme.
+fn website(address: &str) -> Option<String> {
+    let address = address.trim();
+    if address.is_empty() || address.contains(char::is_whitespace) {
+        return None;
+    }
+    let lower = address.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        return Some(address.to_owned());
+    }
+    if address.contains("://") || !address.contains('.') {
+        return None;
+    }
+    Some(format!("https://{address}"))
+}
+
+fn clipboard_clear(door: &dyn super::door::Door) -> wire::shell_effect::Kind {
+    wire::shell_effect::Kind::ClipboardCopy(wire::ShellClipboardCopy {
+        sealed: true,
+        owner_vault_id: door.vault_id(),
+        clear_owned: true,
+        ..wire::ShellClipboardCopy::default()
+    })
+}
+
+pub(super) fn clipboard_copy(door: &dyn super::door::Door, text: &str) -> wire::shell_effect::Kind {
+    wire::shell_effect::Kind::ClipboardCopy(wire::ShellClipboardCopy {
+        text: text.to_owned(),
+        sealed: true,
+        lease_s: 30,
+        owner_vault_id: door.vault_id(),
+        ..wire::ShellClipboardCopy::default()
+    })
+}
+
+fn locker_band(
+    sel: &mut Sel,
+    active_tab: &str,
+    allow_search: bool,
+    allow_lock: bool,
+) -> wire::RoomBand {
+    let tabs = vec![frame::tab(
+        sel,
+        "tab/items",
+        &words::tab_items(EN),
+        "Key",
+        active_tab == LOCKER,
+    )];
+    let mut more_items = vec![super::more::trash(sel, Handler::Open(TRASH.to_owned()))];
+    if allow_lock {
+        more_items.push(super::more::row(
+            sel,
+            "more/export",
+            &shared::export_entry(EN),
+            &words::more_export_meta(EN),
+            "Upload",
+            Handler::Tag("more:export".to_owned()),
+        ));
+    }
+    more_items.push(super::more::row(
+        sel,
+        "more/alerts",
+        &words::more_alerts(EN),
+        &words::more_alerts_meta(EN),
+        "Bell",
+        Handler::Open(ALERTS.to_owned()),
+    ));
+    if allow_lock {
+        let mut lock = super::more::row(
+            sel,
+            "more/lock",
+            &words::lock_action(EN),
+            &words::more_lock_meta(EN),
+            "Lock",
+            Handler::Tag("locker:lock".to_owned()),
+        );
+        lock.chevron = false;
+        more_items.push(lock);
+    }
+    let more_menu = super::more::sheet(sel, &words::title(EN), Vec::new(), more_items);
+    let search_handler = allow_search.then_some(Handler::SearchOpen);
+    let mut band = frame::band(
+        tabs,
+        Some(Handler::Tag("nav:home".to_owned())),
+        search_handler,
+        sel,
+    );
+    band.more_selector_id = sel.anchor("band/more");
+    band.more = Some(more_menu);
+    band
+}
+
+fn handle_band_nav(tag: &str) -> Option<Outcome> {
+    match tag {
+        "nav:home" => Some(Outcome::replace(super::shell::HOME)),
+        "tab:tab/items" => Some(Outcome::replace(LOCKER)),
+        _ => None,
+    }
+}
+
+fn lock_outcome(e: &Event<'_>) -> Outcome {
+    if e.door.locker_lock().is_err() {
+        return Outcome::refuse(&words::wall_unlock_failed(EN));
+    }
+    Outcome::replace(LOCKER).and_effect("locker:clipboard_clear", clipboard_clear(e.door))
+}
+
+fn item_row(
+    sel: &mut Sel,
+    item: &reads::LockerItemSummary,
+    selecting: bool,
+    selected: bool,
+) -> wire::RoomBlock {
+    let id = &item.id;
+    let starred = item.starred_at.is_some();
+    let star_act = if starred {
+        Act::new(
+            "flag.clear/starred",
+            json!({ "flag": "starred", "ids": [id] }),
+        )
+    } else {
+        Act::new(
+            "flag.set/starred",
+            json!({ "flag": "starred", "ids": [id] }),
+        )
+    };
+    let mut trash_item = blocks::menu_item(
+        sel,
+        &format!("row/{id}/menu/trash"),
+        &shared::trash_move(EN),
+        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
+    );
+    trash_item.destructive = true;
+    let menu = blocks::menu(
+        &format!("row/{id}/menu"),
+        vec![blocks::menu_section(
+            "",
+            vec![
+                blocks::menu_item(
+                    sel,
+                    &format!("row/{id}/menu/open"),
+                    &shared::kit_open(EN),
+                    Handler::Open(format!("locker/item/{id}")),
+                ),
+                blocks::menu_item(
+                    sel,
+                    &format!("row/{id}/menu/edit"),
+                    &words::item_menu_edit(EN),
+                    Handler::Open(format!("locker/item/{id}/edit")),
+                ),
+                blocks::menu_item(
+                    sel,
+                    &format!("row/{id}/menu/type"),
+                    &words::item_change_type(EN),
+                    Handler::Open(format!("locker/item/{id}/type")),
+                ),
+                blocks::menu_item(
+                    sel,
+                    &format!("row/{id}/menu/star"),
+                    &if starred {
+                        words::item_menu_unstar(EN)
+                    } else {
+                        words::item_menu_star(EN)
+                    },
+                    Handler::Act(star_act),
+                ),
+                blocks::menu_item(
+                    sel,
+                    &format!("row/{id}/menu/select"),
+                    &words::menu_select(EN),
+                    Handler::SelectMode(true),
+                ),
+                trash_item,
+            ],
+        )],
+        sel,
+    );
+    let tap = if selecting {
+        Handler::Pick(id.clone())
+    } else {
+        Handler::Open(format!("locker/item/{id}"))
+    };
+    let meta = match item.username.as_deref().filter(|name| !name.is_empty()) {
+        Some(name) => format!("{} · {name}", type_label(&item.item_type)),
+        None => type_label(&item.item_type),
+    };
+    let mut row = blocks::row(sel, &format!("row/{id}"), &item.title, tap)
+        .mark(blocks::initials_mark(&initial_of(&item.title), "", false))
+        .meta(&meta)
+        .selected(selected);
+    if item.has_code {
+        row = row.chip(blocks::chip(&words::chip_code(EN), wire::RoomTone::Neutral));
+    }
+    if !selecting {
+        row = row.menu(menu).swipe(
+            sel,
+            &format!("row/{id}/swipe"),
+            &shared::trash_move(EN),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
+        );
+    }
+    if item.compromised {
+        row = row.chip(blocks::chip(
+            &words::chip_compromised(EN),
+            wire::RoomTone::Warning,
+        ));
+    }
+    row.into_block()
+}
+
+fn selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wire::RoomMenuItem> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let mut trash = blocks::menu_item(
+        sel,
+        "selection/trash",
+        &shared::trash_move(EN),
+        Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
+    );
+    trash.destructive = true;
+    vec![
+        blocks::menu_item(
+            sel,
+            "selection/organize",
+            &shared::organize(EN),
+            Handler::Open(super::organize::route(ids)),
+        ),
+        blocks::menu_item(
+            sel,
+            "selection/star",
+            &if unstar {
+                words::item_menu_unstar(EN)
+            } else {
+                words::item_menu_star(EN)
+            },
+            Handler::Act(Act::new(
+                if unstar {
+                    "flag.clear/starred"
+                } else {
+                    "flag.set/starred"
+                },
+                json!({ "flag": "starred", "ids": ids }),
+            )),
+        ),
+        trash,
+    ]
+}
+
+struct LockerItemsRoom {
+    filter_type: Option<String>,
+    loaded: usize,
+    unlock_failure: String,
+    forced_wall: bool,
+}
+
+impl LockerItemsRoom {
+    fn locked() -> Self {
+        Self {
+            filter_type: None,
+            loaded: 50,
+            unlock_failure: String::new(),
+            forced_wall: false,
+        }
+    }
+
+    fn page_size(&self) -> usize {
+        if self.loaded == 0 { 50 } else { self.loaded }
+    }
+}
+
+impl RoomScreen for LockerItemsRoom {
+    fn key(&self) -> String {
+        LOCKER.to_owned()
+    }
+
+    fn force_locked_wall(&mut self) {
+        self.forced_wall = true;
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if self.forced_wall || !b.door.locker_unlocked() {
+            let persisted_failure = b
+                .door
+                .locker_failed_unlocks()
+                .ok()
+                .filter(|(count, _)| *count > 0)
+                .map(|(count, at)| {
+                    let at = at.unwrap_or_default();
+                    fill(
+                        &words::wall_failed(EN),
+                        &[("count", &count.to_string()), ("at", &at)],
+                    )
+                });
+            let failure = match (persisted_failure, self.unlock_failure.as_str()) {
+                (Some(persisted), "") => persisted,
+                (Some(persisted), latest) => format!("{persisted}\n{latest}"),
+                (None, latest) => latest.to_owned(),
+            };
+            let (wall_body, wall_unlock, wall_icon) = match b.door.biometry().as_str() {
+                "fingerprint" | "touch" => (
+                    words::wall_body_fingerprint(EN),
+                    words::wall_unlock_fingerprint(EN),
+                    "Fingerprint",
+                ),
+                "optic" => (
+                    words::wall_body_optic(EN),
+                    words::wall_unlock_optic(EN),
+                    "ScanFace",
+                ),
+                "passcode" => (
+                    words::wall_body_passcode(EN),
+                    words::wall_unlock_passcode(EN),
+                    "Lock",
+                ),
+                _ => (words::wall_body(EN), words::wall_unlock(EN), "ScanFace"),
+            };
+            let unlock = blocks::action(
+                &mut b.sel,
+                "wall/unlock",
+                &wall_unlock,
+                wall_icon,
+                Handler::Tag("locker:unlock".to_owned()),
+            );
+            let first_use = !first::holds(b, "locker_item");
+            let wall = if first_use {
+                let confirm = wire::RoomAction {
+                    label: home_words::locker_step_one_action(EN),
+                    icon: String::new(),
+                    ..unlock
+                };
+                blocks::wall(
+                    &home_words::locker_step_one_title(EN),
+                    &home_words::locker_step_one_body(EN),
+                    "",
+                    confirm,
+                    &failure,
+                )
+            } else {
+                blocks::wall(
+                    &words::wall_title(EN),
+                    &wall_body,
+                    &words::wall_relock(EN),
+                    unlock,
+                    &failure,
+                )
+            };
+            return room(wire::RoomKind::AppPlace, LOCKER)
+                .title(&words::title(EN))
+                .subtitle(&if first_use {
+                    home_words::locker_step_one(EN)
+                } else {
+                    words::locked_subtitle(EN)
+                })
+                .secure()
+                .band(locker_band(&mut b.sel, LOCKER, false, false))
+                .ready(vec![wall])
+                .build();
+        }
+
+        let page = match &self.filter_type {
+            Some(every) if every == "codes" || every == "all" => {
+                b.reload(&reads::ITEMS, &Args::new(), self.page_size())
+            }
+            Some(item_type) => b.reload(
+                &reads::ITEMS_BY_TYPE,
+                &Args::new().text("item_type", item_type),
+                self.page_size(),
+            ),
+            None => b.reload(&reads::ITEMS, &Args::new(), self.page_size()),
+        };
+        let page = match page {
+            Ok(ans) => ans,
+            Err(refused) => {
+                return room(wire::RoomKind::AppPlace, LOCKER)
+                    .title(&words::title(EN))
+                    .secure()
+                    .band(locker_band(&mut b.sel, LOCKER, true, true))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+
+        // Search only unlocked, indexed plaintext metadata. Never query the index from the wall.
+        let term = b.ui.search_term().trim().to_owned();
+        if !term.is_empty()
+            && let Err(sentence) = super::search_view::load(b.ui, b.door, &["locker_item"], &term)
+        {
+            return room(wire::RoomKind::AppPlace, LOCKER)
+                .title(&words::title(EN))
+                .secure()
+                .band(locker_band(&mut b.sel, LOCKER, true, true))
+                .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                .build();
+        }
+        let searching = !term.is_empty();
+        let filtered: Vec<&reads::LockerItemSummary> = if searching {
+            Vec::new()
+        } else {
+            page.rows
+                .iter()
+                .filter(|item| self.filter_type.as_deref() != Some("codes") || item.has_code)
+                .collect()
+        };
+
+        let filtered_empty_first = filtered.is_empty()
+            && term.is_empty()
+            && self
+                .filter_type
+                .as_deref()
+                .is_none_or(|filter| filter == "all");
+        b.ui.list(filtered.iter().map(|item| item.id.clone()));
+        let selecting = b.ui.selecting();
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let blocks_out = if searching {
+            super::search_view::rows(&mut b.sel, b.ui, selecting)
+        } else if filtered.is_empty() {
+            vec![blocks::empty(
+                glyph("Lock", "app.locker"),
+                &home_words::locker_step_two_title(EN),
+                &home_words::locker_step_two_body(EN),
+                Some(blocks::action(
+                    &mut b.sel,
+                    "empty/add",
+                    &words::item_add(EN),
+                    "Plus",
+                    Handler::Open(NEW_ITEM.to_owned()),
+                )),
+            )]
+        } else {
+            let mut out = Vec::new();
+            if let Ok(counts) = b.run(&reads::COUNTS, &Args::new())
+                && let Some(counts) = counts.rows.into_iter().next()
+            {
+                out.push(super::locker_tiles::grid(&mut b.sel, EN, counts, TRASH));
+            }
+            if self.filter_type.is_none() {
+                // Home is the tiles and Starred; every item is one tap away under All.
+                let starred_rows = b
+                    .reload(&reads::STARRED, &Args::new(), 50)
+                    .map(|answer| answer.rows)
+                    .unwrap_or_default();
+                if !starred_rows.is_empty() {
+                    let rows: Vec<wire::RoomBlock> = starred_rows
+                        .iter()
+                        .map(|item| item_row(&mut b.sel, item, selecting, b.ui.is_picked(&item.id)))
+                        .collect();
+                    out.push(
+                        blocks::section(&mut b.sel, "section/starred", &words::tab_starred(EN))
+                            .count_label(&words::starred_note(EN))
+                            .blocks(rows)
+                            .into_block(),
+                    );
+                }
+            } else {
+                let rows: Vec<wire::RoomBlock> = filtered
+                    .iter()
+                    .map(|item| item_row(&mut b.sel, item, selecting, b.ui.is_picked(&item.id)))
+                    .collect();
+                let mut section =
+                    blocks::section(&mut b.sel, "section/items", &words::tab_items(EN))
+                        .blocks(rows);
+                if page.next.is_some() {
+                    section = section.next_page(&mut b.sel, "section/items/next");
+                }
+                out.push(section.into_block());
+            }
+            out
+        };
+
+        let selected_count = words::selected_count(EN, picked.len() as u64);
+        let selection = selection_actions(&mut b.sel, &picked, false);
+
+        let mut built = room(wire::RoomKind::AppPlace, LOCKER)
+            .title(&words::title(EN))
+            .subtitle(&if filtered_empty_first {
+                home_words::locker_step_two(EN)
+            } else {
+                words::unlocked_subtitle(EN)
+            })
+            .secure()
+            .key(
+                &mut b.sel,
+                "key/lock",
+                wire::RoomKeyRole::Tool,
+                "Lock",
+                &words::lock_now(EN),
+                Handler::Tag("locker:lock".to_owned()),
+            )
+            .key(
+                &mut b.sel,
+                "key/add",
+                wire::RoomKeyRole::Add,
+                "Plus",
+                &words::item_add(EN),
+                Handler::Open(NEW_ITEM.to_owned()),
+            )
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+            .selection(&mut b.sel, b.ui, &selected_count, selection)
+            .band(locker_band(&mut b.sel, LOCKER, true, true))
+            .ready(blocks_out)
+            .build();
+        if let Some(search) = built.search.as_mut() {
+            super::search_view::decorate(&mut b.sel, search, b.ui);
+        }
+        built
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = handle_band_nav(tag) {
+            return outcome;
+        }
+        if let Some(outcome) = super::export::handle(e, tag, input) {
+            return outcome;
+        }
+        if tag == "more:export" {
+            return super::export::ask(
+                "locker.export",
+                serde_json::json!({ "confirm": true, "device_passcode": true }),
+                &shared::owner_reason_export(EN),
+            );
+        }
+        if tag == "locker:lock" {
+            return lock_outcome(e);
+        }
+        if tag == "locker:unlock" {
+            if let Input::Effect(result) = input {
+                return match &result.outcome {
+                    Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.cancelled => {
+                        Outcome::default()
+                    }
+                    Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.no_passcode => {
+                        self.unlock_failure = words::wall_no_passcode(EN);
+                        Outcome::refuse(&self.unlock_failure)
+                    }
+                    Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.passed => {
+                        match e.door.locker_unlock() {
+                            Ok((cleared, _)) => {
+                                self.forced_wall = false;
+                                self.unlock_failure.clear();
+                                if cleared > 0 {
+                                    Outcome::say(&fill(
+                                        &words::wall_unlock_cleared(EN),
+                                        &[("count", &cleared.to_string())],
+                                    ))
+                                } else {
+                                    Outcome::default()
+                                }
+                            }
+                            Err(_) => Outcome::refuse(&words::wall_unlock_failed(EN)),
+                        }
+                    }
+                    Some(wire::shell_effect_result::Outcome::Failed(failed))
+                        if failed.cancelled =>
+                    {
+                        Outcome::default()
+                    }
+                    Some(wire::shell_effect_result::Outcome::Owner(_)) => {
+                        match e.door.locker_unlock_failed() {
+                            Ok(_) => {
+                                self.unlock_failure = words::wall_unlock_failed(EN);
+                                Outcome::refuse(&self.unlock_failure)
+                            }
+                            Err(_) => Outcome::refuse(&words::wall_unlock_failed(EN)),
+                        }
+                    }
+                    _ => Outcome::refuse(&words::wall_unlock_failed(EN)),
+                };
+            }
+            if matches!(input, Input::Tap) {
+                return Outcome::effect(
+                    "locker:unlock",
+                    wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
+                        reason: words::wall_reason(EN),
+                        ..wire::ShellOwnerCheck::default()
+                    }),
+                );
+            }
+            return Outcome::default();
+        }
+        if let Some(code) = tag.strip_prefix("type:") {
+            self.filter_type = Some(code.to_owned());
+            self.loaded = 50;
+            return Outcome::default();
+        }
+        if tag.starts_with("next:") {
+            self.loaded = self.page_size().saturating_add(50);
+        }
+        Outcome::default()
+    }
+}
+
+struct LockerDetailRoom {
+    id: String,
+    revealed: BTreeMap<String, Zeroizing<String>>,
+    otp_fields: std::collections::BTreeSet<String>,
+    plain_values: BTreeMap<String, String>,
+    revision_seq: Option<i64>,
+}
+
+impl LockerDetailRoom {
+    fn new(id: String) -> Self {
+        Self {
+            id,
+            revealed: BTreeMap::new(),
+            otp_fields: std::collections::BTreeSet::new(),
+            plain_values: BTreeMap::new(),
+            revision_seq: None,
+        }
+    }
+
+    /// A sealed value: dots until revealed, then the value with its Hide key. Nothing hides it
+    /// on a timer; it goes on Hide, on leaving the item, or when Locker locks (O-8).
+    fn secret_fact(&self, sel: &mut Sel, field_id: &str, label: &str) -> wire::RoomFact {
+        if let Some(value) = self.revealed.get(field_id) {
+            let mut fact = blocks::fact(label, value.as_str(), wire::RoomFactKind::Secret);
+            fact.sealed = false;
+            let mut fact = blocks::fact_actions(
+                sel,
+                fact,
+                &format!("field/{field_id}"),
+                None,
+                Some(Handler::Tag(format!("copy:{field_id}"))),
+            );
+            fact.reveal_selector_id = sel.on(
+                format!("field/{field_id}/hide"),
+                Handler::Tag(format!("hide:{field_id}")),
+            );
+            return fact;
+        }
+        let mut fact = blocks::sealed_fact(
+            sel,
+            label,
+            &format!("field/{field_id}"),
+            Handler::Tag(format!("reveal:{field_id}")),
+        );
+        fact.value = words::item_hidden(EN);
+        fact.copy_selector_id = sel.on(
+            format!("field/{field_id}/copy"),
+            Handler::Tag(format!("copy:{field_id}")),
+        );
+        fact
+    }
+}
+
+impl RoomScreen for LockerDetailRoom {
+    fn clear_ephemeral(&mut self) {
+        self.revealed.clear();
+    }
+
+    fn key(&self) -> String {
+        format!("locker/item/{}", self.id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let item = match b.run(&reads::ITEM_BY_ID, &Args::new().text("id", &self.id)) {
+            Ok(ans) => match ans.rows.into_iter().next() {
+                Some(row) => row,
+                None => {
+                    return room(wire::RoomKind::PushedPage, &self.key())
+                        .title(&words::title(EN))
+                        .secure()
+                        .back(&mut b.sel, &words::title(EN))
+                        .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                        .build();
+                }
+            },
+            Err(refused) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&words::title(EN))
+                    .secure()
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+
+        let revisions = b
+            .run(
+                &entity_reads::REVISION_HEAD,
+                &Args::new().text("id", &self.id),
+            )
+            .map(|answer| answer.rows)
+            .unwrap_or_default();
+        let revision_seq = revisions.first().map(|head| head.seq);
+        if self.revision_seq != revision_seq {
+            self.revealed.clear();
+            self.revision_seq = revision_seq;
+        }
+
+        let fields = b
+            .run(
+                &reads::FIELDS_OF_ITEM,
+                &Args::new().text("item_id", &self.id),
+            )
+            .map(|a| a.rows)
+            .unwrap_or_default();
+        self.plain_values = fields
+            .iter()
+            .filter_map(|field| {
+                field
+                    .value_text
+                    .as_ref()
+                    .map(|value| (field.id.clone(), value.clone()))
+            })
+            .collect();
+        self.otp_fields = fields
+            .iter()
+            .filter(|field| field.kind == "otp")
+            .map(|field| field.id.clone())
+            .collect();
+        let passkeys = b
+            .run(
+                &reads::PASSKEYS_OF_ITEM,
+                &Args::new().text("item_id", &self.id),
+            )
+            .map(|a| a.rows)
+            .unwrap_or_default();
+
+        let type_name = type_label(&item.item_type);
+        let mut hero = blocks::hero(&item.title).mark(blocks::initials_mark(
+            &initial_of(&item.title),
+            "",
+            false,
+        ));
+        if item.compromised {
+            hero = hero.chip(blocks::chip(
+                &words::chip_compromised(EN),
+                wire::RoomTone::Warning,
+            ));
+        }
+        let used_line = item.last_used_at.as_deref().map_or_else(
+            || fill(&words::item_never_used_line(EN), &[("type", &type_name)]),
+            |at| {
+                fill(
+                    &words::item_used_line(EN),
+                    &[
+                        ("type", &type_name),
+                        ("day", &super::said::day_in_line(EN, b.door, at)),
+                    ],
+                )
+            },
+        );
+        hero = hero.line(&used_line);
+
+        let mut blocks_out = vec![hero.block()];
+
+        // The board's two cards: the item's own fields, then what it carries besides.
+        let mut code_blocks = Vec::new();
+        let mut own_facts = Vec::new();
+        let mut other_facts = Vec::new();
+        let mut file_facts = Vec::new();
+        let mut memo = None;
+        let mut holds_secret = false;
+        for f in &fields {
+            if f.field_key.as_deref() == Some("notes") {
+                memo = f.value_text.clone().filter(|text| !text.trim().is_empty());
+                continue;
+            }
+            let own = f.field_key.as_deref().is_some_and(|key| key != "alias");
+            let label = if f.field_key.as_deref() == Some("url") {
+                words::item_address(EN)
+            } else {
+                f.label.clone()
+            };
+            let fact = match f.kind.as_str() {
+                "otp" => {
+                    holds_secret = true;
+                    if let Ok(code) = b.door.locker_otp_code(&self.id, &f.id) {
+                        code_blocks.push(code_block(&mut b.sel, &f.id, &code));
+                        continue;
+                    }
+                    blocks::fact(&label, &shared::read_failed(EN), wire::RoomFactKind::Text)
+                }
+                "sealed" => {
+                    holds_secret = true;
+                    self.secret_fact(&mut b.sel, &f.id, &label)
+                }
+                "file" => {
+                    // A sealed capture file has no plaintext name or bytes to show.
+                    let mut fact =
+                        blocks::fact(&words::item_file_hidden(EN), "", wire::RoomFactKind::Secret);
+                    fact.sealed = true;
+                    file_facts.push(fact);
+                    continue;
+                }
+                "date" => blocks::fact(
+                    &label,
+                    f.value_text.as_deref().unwrap_or_default(),
+                    wire::RoomFactKind::Date,
+                ),
+                kind => blocks::fact_actions(
+                    &mut b.sel,
+                    blocks::fact(
+                        &label,
+                        f.value_text.as_deref().unwrap_or_default(),
+                        if kind == "url" {
+                            wire::RoomFactKind::Link
+                        } else {
+                            wire::RoomFactKind::Text
+                        },
+                    ),
+                    &format!("field/{}", f.id),
+                    None,
+                    Some(Handler::Tag(format!("copy:{}", f.id))),
+                ),
+            };
+            if own {
+                own_facts.push(fact);
+            } else {
+                other_facts.push(fact);
+            }
+        }
+        blocks_out.extend(code_blocks);
+        if !own_facts.is_empty() {
+            blocks_out.push(blocks::facts(own_facts));
+        }
+        if holds_secret {
+            blocks_out.push(blocks::prose(&words::item_reveal_hint(EN)));
+        }
+
+        let passkey_menus: Vec<wire::RoomMenuItem> = passkeys
+            .iter()
+            .map(|pk| {
+                let mut remove = blocks::menu_item(
+                    &mut b.sel,
+                    &format!("pk/{}/remove", pk.id),
+                    &words::item_passkey_remove(EN),
+                    Handler::Act(Act::new(
+                        "locker.remove_passkey",
+                        json!({ "item_id": self.id, "passkey_id": pk.id }),
+                    )),
+                );
+                remove.destructive = true;
+                let rename = blocks::menu_item(
+                    &mut b.sel,
+                    &format!("pk/{}/rename", pk.id),
+                    &words::item_passkey_rename(EN),
+                    Handler::Open(format!("locker/item/{}/passkey/{}/rename", self.id, pk.id)),
+                );
+                blocks::submenu(
+                    &fill(&words::item_passkey_for(EN), &[("site", &pk.rp_id)]),
+                    vec![rename, remove],
+                )
+            })
+            .collect();
+        let passkey_facts: Vec<wire::RoomFact> = passkeys
+            .iter()
+            .map(|pk| {
+                let value = match pk.display_name.as_deref().filter(|name| !name.is_empty()) {
+                    Some(name) => fill(&words::item_passkey_stored_on(EN), &[("name", name)]),
+                    None => words::item_passkey_stored(EN),
+                };
+                blocks::fact(&words::item_passkey(EN), &value, wire::RoomFactKind::Text)
+            })
+            .collect();
+        let mut tags = b
+            .run(&reads::ITEM_TAGS, &Args::new().text("id", &self.id))
+            .map(|answer| answer.rows)
+            .unwrap_or_default();
+        tags.sort_by_key(|tag| tag.title.to_lowercase());
+        let mut carried: Vec<wire::RoomFact> = Vec::new();
+        if let Some(address) = fields.iter().find(|f| {
+            f.field_key.as_deref() == Some("url")
+                && f.value_text
+                    .as_deref()
+                    .is_some_and(|url| website(url).is_some())
+        }) {
+            carried.push(blocks::fact_actions(
+                &mut b.sel,
+                blocks::fact(
+                    &words::item_change_password(EN),
+                    "",
+                    wire::RoomFactKind::Link,
+                ),
+                "website",
+                Some(Handler::Tag(format!("website:{}", address.id))),
+                None,
+            ));
+        }
+        carried.extend(passkey_facts);
+        carried.extend(other_facts);
+        if let Some(joined) = tags
+            .iter()
+            .map(|tag| tag.title.clone())
+            .reduce(|first, second| {
+                fill(
+                    &words::item_tags_joined(EN),
+                    &[("first", &first), ("second", &second)],
+                )
+            })
+        {
+            carried.push(blocks::fact(
+                &words::item_tags(EN),
+                &joined,
+                wire::RoomFactKind::Text,
+            ));
+        }
+        if !carried.is_empty() {
+            blocks_out.push(blocks::inline_facts(carried));
+        }
+
+        if let Some(memo) = memo {
+            blocks_out.push(
+                blocks::section(&mut b.sel, "section/memo", &words::item_memo(EN))
+                    .block(blocks::prose(&memo))
+                    .into_block(),
+            );
+        }
+
+        if !file_facts.is_empty() {
+            blocks_out.push(
+                blocks::section(&mut b.sel, "section/files", &words::item_files_heading(EN))
+                    .block(blocks::facts(file_facts))
+                    .into_block(),
+            );
+        }
+
+        if let Ok(atts) = b.run(
+            &entity_reads::ATTACHMENTS,
+            &Args::new().text("id", &self.id),
+        ) && !atts.rows.is_empty()
+        {
+            let rows = atts
+                .rows
+                .iter()
+                .map(|a| {
+                    super::attachments::item(
+                        &mut b.sel,
+                        a,
+                        Handler::Open(super::home::route_for_entity(&a.kind, &a.id)),
+                        "locker",
+                    )
+                })
+                .collect();
+            blocks_out.push(blocks::attachments(rows, None));
+        }
+
+        if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &self.id)) {
+            let mut rows = Vec::new();
+            for other_id in &links.rows {
+                if let Ok(meta) =
+                    b.run(&entity_reads::META_BY_ID, &Args::new().text("id", other_id))
+                    && let Some(meta) = meta.rows.into_iter().next()
+                {
+                    rows.push(
+                        blocks::row(
+                            &mut b.sel,
+                            &format!("link/{}", meta.id),
+                            &meta.title,
+                            Handler::Tag(format!("open:{}:{}", meta.kind, meta.id)),
+                        )
+                        .menu(super::link_picker::unlink_menu(&mut b.sel, &meta.id))
+                        .build(),
+                    );
+                }
+            }
+            let add = blocks::action(
+                &mut b.sel,
+                "footer/linked/add",
+                &shared::link_add(EN),
+                "",
+                Handler::Tag("link:add".to_owned()),
+            );
+            blocks_out.push(blocks::linked(rows, Some(add)));
+        }
+
+        if let Ok(mentions) = b.run(
+            &entity_reads::MENTIONED_IN,
+            &Args::new().text("id", &self.id),
+        ) && !mentions.rows.is_empty()
+        {
+            let rows = mentions
+                .rows
+                .iter()
+                .map(|m| {
+                    blocks::still_row(&mut b.sel, &format!("mention/{}", m.id), &m.title).build()
+                })
+                .collect();
+            blocks_out.push(blocks::mentioned_in(&words::mentioned_heading(EN), rows));
+        }
+
+        if let Some(head) = revisions.first().filter(|head| head.count > 0) {
+            blocks_out.push(blocks::earlier_versions(
+                &mut b.sel,
+                &words::earlier_versions_summary(EN),
+                u32::try_from(head.count).unwrap_or(u32::MAX),
+                Handler::Open(format!("locker/item/{}/versions", self.id)),
+            ));
+        }
+
+        if let Some(label) = item.arrived_label.as_deref() {
+            let line = fill(&shared::origin_line(EN), &[("label", label)]);
+            blocks_out.push(blocks::origin(&mut b.sel, &line, None));
+        }
+
+        let created = fill(
+            &words::item_created(EN),
+            &[("date", &dated_with_year(b.door, &item.created_at))],
+        );
+        let footer = match fields
+            .iter()
+            .find(|field| field.field_key.as_deref() == Some("password"))
+            .and_then(|field| field.value_set_at.as_deref())
+        {
+            Some(set_at) => fill(
+                &words::item_footer_joined(EN),
+                &[
+                    ("created", &created),
+                    (
+                        "changed",
+                        &fill(
+                            &words::item_password_changed(EN),
+                            &[("date", &dated_with_year(b.door, set_at))],
+                        ),
+                    ),
+                ],
+            ),
+            None => created,
+        };
+        blocks_out.push(blocks::prose(&footer));
+
+        let starred = item.starred_at.is_some();
+        let star_act = if starred {
+            Act::new(
+                "flag.clear/starred",
+                json!({ "flag": "starred", "ids": [self.id] }),
+            )
+        } else {
+            Act::new(
+                "flag.set/starred",
+                json!({ "flag": "starred", "ids": [self.id] }),
+            )
+        };
+        let mut trash_item = blocks::menu_item(
+            &mut b.sel,
+            "menu/trash",
+            &shared::trash_move(EN),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
+        );
+        trash_item.destructive = true;
+        let menu = blocks::menu(
+            "header/menu",
+            vec![blocks::menu_section(
+                "",
+                vec![
+                    blocks::menu_item(
+                        &mut b.sel,
+                        "menu/field_add",
+                        &words::item_field_add(EN),
+                        Handler::Open(format!("locker/item/{}/field/new", self.id)),
+                    ),
+                    blocks::menu_item(
+                        &mut b.sel,
+                        "menu/fields",
+                        &words::item_field_manage(EN),
+                        Handler::Open(format!("locker/item/{}/fields", self.id)),
+                    ),
+                    blocks::menu_item(
+                        &mut b.sel,
+                        "menu/type",
+                        &words::item_change_type(EN),
+                        Handler::Open(format!("locker/item/{}/type", self.id)),
+                    ),
+                    blocks::menu_item(
+                        &mut b.sel,
+                        "menu/star",
+                        &if starred {
+                            words::item_menu_unstar(EN)
+                        } else {
+                            words::item_menu_star(EN)
+                        },
+                        Handler::Act(star_act),
+                    ),
+                    blocks::menu_item(
+                        &mut b.sel,
+                        "menu/lock",
+                        &words::lock_action(EN),
+                        Handler::Tag("locker:lock".to_owned()),
+                    ),
+                ]
+                .into_iter()
+                .chain(passkey_menus)
+                .chain([trash_item])
+                .collect(),
+            )],
+            &mut b.sel,
+        );
+
+        room(wire::RoomKind::PushedPage, &self.key())
+            .title(&item.title)
+            .secure()
+            .back(&mut b.sel, &words::title(EN))
+            .menu_key(&mut b.sel, "key/menu", &shared::kit_details(EN), menu)
+            .key(
+                &mut b.sel,
+                "key/edit",
+                wire::RoomKeyRole::Verb,
+                "",
+                &words::item_menu_edit(EN),
+                Handler::Open(format!("locker/item/{}/edit", self.id)),
+            )
+            .ready(blocks_out)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+            return outcome;
+        }
+        if tag == "link:add" {
+            return Outcome::push(&format!("locker/item/{}/link", self.id));
+        }
+        if let Some((kind, id)) = tag
+            .strip_prefix("open:")
+            .and_then(|value| value.split_once(':'))
+        {
+            let route = match kind {
+                "person" => format!("person/{id}"),
+                "event" => format!("calendar/event/{id}"),
+                "task" => format!("reminders/task/{id}"),
+                "workout" => format!("health/workout/{id}"),
+                "note" => format!("notes/note/{id}"),
+                "document" => format!("docs/doc/{id}"),
+                "photo" => format!("photos/photo/{id}"),
+                "account" => format!("money/account/{id}"),
+                "txn" => format!("money/txn/{id}"),
+                "locker_item" => format!("locker/item/{id}"),
+                _ => return Outcome::default(),
+            };
+            return Outcome::push(&route);
+        }
+        if tag == "locker:lock" {
+            return lock_outcome(e);
+        }
+        if tag == "locker:copy" {
+            return match input {
+                Input::Effect(result) => match &result.outcome {
+                    Some(wire::shell_effect_result::Outcome::Done(_)) => {
+                        Outcome::say(&words::item_copied(EN))
+                    }
+                    _ => Outcome::refuse(&words::item_copy_failed(EN)),
+                },
+                _ => Outcome::default(),
+            };
+        }
+        if let Some(id) = tag.strip_prefix("website:") {
+            return match self.plain_values.get(id).and_then(|url| website(url)) {
+                Some(url) => Outcome::effect(
+                    "locker:website",
+                    wire::shell_effect::Kind::OpenUrl(wire::ShellOpenUrl { url }),
+                ),
+                None => Outcome::refuse(&words::item_website_failed(EN)),
+            };
+        }
+        if tag == "locker:website" {
+            return match input {
+                Input::Effect(result) => match &result.outcome {
+                    Some(wire::shell_effect_result::Outcome::Done(_)) => Outcome::default(),
+                    _ => Outcome::refuse(&words::item_website_failed(EN)),
+                },
+                _ => Outcome::default(),
+            };
+        }
+        if tag == "code:refresh" {
+            return Outcome::default();
+        }
+        if let Some(id) = tag.strip_prefix("reveal:") {
+            match e.door.locker_reveal_field(&self.id, id) {
+                Ok(value) => {
+                    self.revealed.insert(id.to_owned(), value);
+                    return Outcome::default();
+                }
+                Err(_) => return Outcome::refuse(&words::wall_unlock_failed(EN)),
+            }
+        }
+        if let Some(id) = tag.strip_prefix("hide:") {
+            self.revealed.remove(id);
+            return Outcome::default();
+        }
+        if let Some(id) = tag.strip_prefix("copy:") {
+            if let Some(value) = self.plain_values.get(id) {
+                if e.door
+                    .command_result("locker.mark_used", &json!({ "item_id": self.id }))
+                    .is_err()
+                {
+                    return Outcome::refuse(&words::item_copy_failed(EN));
+                }
+                return Outcome::effect("locker:copy", clipboard_copy(e.door, value));
+            }
+            if self.otp_fields.contains(id) {
+                if e.door
+                    .command_result("locker.mark_used", &json!({ "item_id": self.id }))
+                    .is_err()
+                {
+                    return Outcome::refuse(&words::item_copy_failed(EN));
+                }
+                return match e.door.locker_otp_code(&self.id, id) {
+                    Ok(code) => Outcome::effect("locker:copy", clipboard_copy(e.door, &code.code)),
+                    Err(_) => Outcome::refuse(&words::item_copy_failed(EN)),
+                };
+            }
+            return match e.door.locker_reveal_field(&self.id, id) {
+                Ok(value) => Outcome::effect("locker:copy", clipboard_copy(e.door, value.as_str())),
+                Err(_) => Outcome::refuse(&words::item_copy_failed(EN)),
+            };
+        }
+        Outcome::default()
+    }
+}
+
+/// One form with every field the item's type keeps (O-9). Secrets never come to it: a secret
+/// field starts empty and only what the member types replaces the saved value.
+struct LockerItemForm {
+    id: Option<String>,
+    item_type: String,
+    loaded: bool,
+    dirty: bool,
+    expected_rev: Option<i64>,
+    compromised: bool,
+    was_compromised: bool,
+    /// Each plain field's value when the form opened, by its key.
+    plain: BTreeMap<String, String>,
+    /// The secrets that hold a saved value, by key.
+    stored: std::collections::BTreeSet<String>,
+    /// The item's first address: its row id and value.
+    address: Option<(String, String)>,
+    tags: Vec<String>,
+}
+
+struct PasskeyRenameForm {
+    item_id: String,
+    passkey_id: String,
+    dirty: bool,
+}
+
+impl PasskeyRenameForm {
+    fn new(item_id: String, passkey_id: String) -> Self {
+        Self {
+            item_id,
+            passkey_id,
+            dirty: false,
+        }
+    }
+}
+
+impl RoomScreen for PasskeyRenameForm {
+    fn key(&self) -> String {
+        format!(
+            "locker/item/{}/passkey/{}/rename",
+            self.item_id, self.passkey_id
+        )
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let passkey = b
+            .run(
+                &reads::PASSKEYS_OF_ITEM,
+                &Args::new().text("item_id", &self.item_id),
+            )
+            .ok()
+            .and_then(|answer| {
+                answer
+                    .rows
+                    .into_iter()
+                    .find(|row| row.id == self.passkey_id)
+            });
+        let Some(passkey) = passkey else {
+            return room(wire::RoomKind::Editor, &self.key())
+                .title(&words::item_passkey_rename(EN))
+                .secure()
+                .back(&mut b.sel, &words::title(EN))
+                .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                .build();
+        };
+        let field = form::text(
+            &mut b.sel,
+            &mut b.ui.fields,
+            "display_name",
+            &words::item_passkey_name(EN),
+            wire::RoomTextKind::Line,
+            passkey.display_name.as_deref().unwrap_or_default(),
+            MAX_TEXT,
+        )
+        .focused()
+        .build();
+        let save = form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &shared::kit_save(EN),
+                save: Handler::Tag("passkey:save".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Back,
+                save_enabled: true,
+                dirty: self.dirty,
+                drafted: false,
+            },
+        );
+        room(wire::RoomKind::Editor, &self.key())
+            .title(&words::item_passkey_rename(EN))
+            .secure()
+            .back(&mut b.sel, &words::title(EN))
+            .ready(vec![form::form(
+                vec![field],
+                Vec::new(),
+                Save::Explicit(save),
+            )])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if matches!(input, Input::Text(_)) {
+            self.dirty = true;
+            return Outcome::default();
+        }
+        if tag != "passkey:save" {
+            return Outcome::default();
+        }
+        let display_name =
+            e.ui.fields
+                .value("display_name")
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+        let passkey = match e.door.reader().and_then(|reader| {
+            reader
+                .run(
+                    &reads::PASSKEYS_OF_ITEM,
+                    &Args::new().text("item_id", &self.item_id),
+                )
+                .map_err(|error| super::door::Refused(error.to_string()))
+        }) {
+            Ok(answer) => answer
+                .rows
+                .into_iter()
+                .find(|row| row.id == self.passkey_id),
+            Err(refused) => return Outcome::refuse(&refused.0),
+        };
+        let Some(passkey) = passkey else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        match e.door.act(&Act::new(
+            "locker.set_passkey",
+            json!({
+                "item_id": self.item_id,
+                "passkey_id": self.passkey_id,
+                "rp_id": passkey.rp_id,
+                "display_name": display_name,
+            }),
+        )) {
+            Ok(_) => Outcome::pop(),
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
+impl LockerItemForm {
+    fn new_item() -> Self {
+        Self::of(None)
+    }
+
+    fn edit_item(id: String) -> Self {
+        Self::of(Some(id))
+    }
+
+    fn of(id: Option<String>) -> Self {
+        Self {
+            loaded: id.is_none(),
+            id,
+            item_type: "login".to_owned(),
+            dirty: false,
+            expected_rev: None,
+            compromised: false,
+            was_compromised: false,
+            plain: BTreeMap::new(),
+            stored: std::collections::BTreeSet::new(),
+            address: None,
+            tags: Vec::new(),
+        }
+    }
+
+    fn load(&mut self, b: &mut Build<'_>, id: &str) {
+        let item = b
+            .run(&reads::ITEM_BY_ID, &Args::new().text("id", id))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next());
+        let head = b
+            .run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))
+            .ok()
+            .and_then(|answer| answer.rows.first().map(|row| row.seq));
+        let fields = b.run(&reads::FIELDS_OF_ITEM, &Args::new().text("item_id", id));
+        let tags = b.run(&reads::ITEM_TAGS, &Args::new().text("id", id));
+        let (Some(item), Some(head), Ok(fields), Ok(tags)) = (item, head, fields, tags) else {
+            return;
+        };
+        self.item_type = item.item_type;
+        self.compromised = item.compromised;
+        self.was_compromised = item.compromised;
+        self.expected_rev = Some(head);
+        b.ui.fields.reset("title", &item.title);
+        for field in fields.rows {
+            let Some(key) = field.field_key else {
+                continue;
+            };
+            if key == "url" {
+                if self.address.is_none() {
+                    let value = field.value_text.unwrap_or_default();
+                    b.ui.fields.reset("url", &value);
+                    self.address = Some((field.id, value));
+                }
+            } else if centraid_vault::commands::locker::is_sealed_kind(&field.kind) {
+                self.stored.insert(key);
+            } else if let Some(value) = field.value_text {
+                b.ui.fields.reset(&key, &value);
+                self.plain.insert(key, value);
+            }
+        }
+        self.tags = tags.rows.into_iter().map(|tag| tag.title).collect();
+        self.tags.sort_by_key(|tag| tag.to_lowercase());
+        b.ui.fields.reset("tags", self.tags.join(", "));
+        self.loaded = true;
+    }
+
+    /// The type's own fields in the board's order: plain and secret values, the address, then
+    /// one-time codes and the notes.
+    fn own_fields(&self) -> (Vec<BuiltIn>, Vec<BuiltIn>) {
+        centraid_vault::commands::locker::schema::built_ins(&self.item_type)
+            .into_iter()
+            .filter(|field| field.single && field.key != "notes" && field.kind != "file")
+            .partition(|field| field.kind != "otp")
+    }
+
+    /// What the save sends: the fields to write and the field ids to remove.
+    fn changes(
+        &self,
+        e: &mut Event<'_>,
+        item_id: &str,
+    ) -> Result<(Vec<Value>, Vec<String>), String> {
+        let (before, codes) = self.own_fields();
+        let notes = centraid_vault::commands::locker::schema::built_in(&self.item_type, "notes");
+        let mut writes = Vec::new();
+        let mut removes = Vec::new();
+        for field in before.iter().chain(&codes).chain(notes.iter()) {
+            let typed = e.ui.fields.value(field.key).unwrap_or_default();
+            if centraid_vault::commands::locker::is_sealed_kind(field.kind) {
+                if typed.is_empty() {
+                    continue;
+                }
+                let value = Zeroizing::new(if field.kind == "otp" {
+                    centraid_core::locker_totp::seed_of(typed)
+                        .map_err(|refusal| refusal.sentence().to_owned())?
+                } else {
+                    typed.to_owned()
+                });
+                let field_id = centraid_vault::commands::locker::field_id_of(item_id, field.key);
+                let (sealed, key_id) = e
+                    .door
+                    .locker_seal_field(&field_id, &value)
+                    .map_err(|_| shared::write_refused(EN))?;
+                writes.push(json!({
+                    "field_id": field_id,
+                    "field_key": field.key,
+                    "value": sealed,
+                    "key_id": key_id,
+                    "changed": true,
+                }));
+                continue;
+            }
+            let value = typed.trim();
+            let before = self.plain.get(field.key).map_or("", String::as_str);
+            if value == before {
+                continue;
+            }
+            if value.len() > centraid_vault::commands::locker::PLAIN_VALUE_BUDGET_BYTES {
+                return Err(shared::write_refused(EN));
+            }
+            if value.is_empty() {
+                removes.push(centraid_vault::commands::locker::field_id_of(
+                    item_id, field.key,
+                ));
+            } else {
+                writes.push(json!({ "field_key": field.key, "value": value }));
+            }
+        }
+        let address =
+            e.ui.fields
+                .value("url")
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+        match &self.address {
+            Some((id, before)) if *before != address => {
+                if address.is_empty() {
+                    removes.push(id.clone());
+                } else {
+                    writes.push(json!({ "field_id": id, "field_key": "url", "value": address }));
+                }
+            }
+            None if !address.is_empty() => writes.push(json!({
+                "field_id": mint_uuid_v7(e.door.now_ms()),
+                "field_key": "url",
+                "value": address,
+            })),
+            _ => {}
+        }
+        Ok((writes, removes))
+    }
+
+    /// The tags the member typed: comma-separated, trimmed, each once.
+    fn typed_tags(e: &Event<'_>) -> Vec<String> {
+        let mut tags: Vec<String> = Vec::new();
+        for tag in e.ui.fields.value("tags").unwrap_or_default().split(',') {
+            let tag = tag.trim();
+            if !tag.is_empty() && !tags.iter().any(|seen| seen.eq_ignore_ascii_case(tag)) {
+                tags.push(tag.to_owned());
+            }
+        }
+        tags
+    }
+}
+
+impl RoomScreen for LockerItemForm {
+    fn key(&self) -> String {
+        match &self.id {
+            Some(id) => format!("locker/item/{id}/edit"),
+            None => NEW_ITEM.to_owned(),
+        }
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if !self.loaded
+            && let Some(id) = self.id.clone()
+        {
+            self.load(b, &id);
+        }
+
+        let mut blocks_out = vec![blocks::prose(&words::editor_note(EN))];
+        if self.id.is_none() {
+            let type_options: Vec<wire::RoomOption> = ITEM_TYPES
+                .iter()
+                .map(|code| blocks::option(code, &type_label(code), *code == self.item_type))
+                .collect();
+            blocks_out.push(blocks::choice_block(blocks::choice(
+                &mut b.sel,
+                "choice/type",
+                &words::item_type_label(EN),
+                wire::RoomChoiceStyle::Menu,
+                false,
+                type_options,
+                "item:type",
+            )));
+        }
+
+        let mut entries = vec![
+            form::text(
+                &mut b.sel,
+                &mut b.ui.fields,
+                "title",
+                &words::item_title_label(EN),
+                wire::RoomTextKind::Line,
+                "",
+                MAX_TEXT,
+            )
+            .focused()
+            .build(),
+        ];
+        let (before, codes) = self.own_fields();
+        let entry = |b: &mut Build<'_>, field: &BuiltIn, label: &str, kind| {
+            if centraid_vault::commands::locker::is_sealed_kind(field.kind) {
+                let secret = form::secret_entry(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    field.key,
+                    &format!("field/{}", field.key),
+                    label,
+                );
+                let hint = match (field.kind, self.stored.contains(field.key)) {
+                    ("otp", true) => words::editor_secret_stored(EN),
+                    ("otp", false) => words::editor_code_hint(EN),
+                    _ => String::new(),
+                };
+                return if hint.is_empty() {
+                    secret.build()
+                } else {
+                    secret.hint(&hint).build()
+                };
+            }
+            form::text(
+                &mut b.sel,
+                &mut b.ui.fields,
+                field.key,
+                label,
+                kind,
+                "",
+                centraid_vault::commands::locker::PLAIN_VALUE_BUDGET_BYTES,
+            )
+            .build()
+        };
+        for field in &before {
+            entries.push(entry(b, field, field.label, wire::RoomTextKind::Line));
+        }
+        if let Some(url) =
+            centraid_vault::commands::locker::schema::built_in(&self.item_type, "url")
+        {
+            entries.push(entry(
+                b,
+                &url,
+                &words::item_address(EN),
+                wire::RoomTextKind::Url,
+            ));
+        }
+        for field in &codes {
+            entries.push(entry(b, field, field.label, wire::RoomTextKind::Line));
+        }
+        if let Some(notes) =
+            centraid_vault::commands::locker::schema::built_in(&self.item_type, "notes")
+        {
+            entries.push(entry(
+                b,
+                &notes,
+                &words::editor_notes(EN),
+                wire::RoomTextKind::Paragraph,
+            ));
+        }
+        entries.push(
+            form::text(
+                &mut b.sel,
+                &mut b.ui.fields,
+                "tags",
+                &words::item_tags(EN),
+                wire::RoomTextKind::Line,
+                "",
+                MAX_TEXT,
+            )
+            .hint(&words::editor_tags_hint(EN))
+            .build(),
+        );
+        entries.push(
+            form::toggle(
+                &mut b.sel,
+                "compromised",
+                &words::editor_compromised(EN),
+                self.compromised,
+            )
+            .build(),
+        );
+
+        // Locker forms keep edits in memory until an explicit save.
+        let save = form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &shared::kit_save(EN),
+                save: Handler::Tag("item:save".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Back,
+                save_enabled: true,
+                dirty: self.dirty,
+                drafted: false,
+            },
+        );
+        blocks_out.push(form::form(entries, Vec::new(), Save::Explicit(save)));
+
+        let title = if self.id.is_some() {
+            words::item_edit(EN)
+        } else {
+            words::item_add(EN)
+        };
+        room(wire::RoomKind::Editor, &self.key())
+            .title(&title)
+            .secure()
+            .ready(blocks_out)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "item:type" {
+            if let Input::Option(code) = input {
+                self.item_type = code.clone();
+                self.dirty = true;
+            }
+            return Outcome::default();
+        }
+        if let Input::Flag(on) = input {
+            if tag == "compromised" {
+                self.compromised = *on;
+                self.dirty = true;
+            }
+            return Outcome::default();
+        }
+        if matches!(input, Input::Text(_)) {
+            self.dirty = true;
+            return Outcome::default();
+        }
+        if tag != "item:save" {
+            return Outcome::default();
+        }
+        let title =
+            e.ui.fields
+                .value("title")
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+        if title.is_empty() {
+            return Outcome::refuse(&words::item_title_required(EN));
+        }
+        let item_id = self
+            .id
+            .clone()
+            .unwrap_or_else(|| mint_uuid_v7(e.door.now_ms()));
+        let (writes, removes) = match self.changes(e, &item_id) {
+            Ok(changes) => changes,
+            Err(sentence) => return Outcome::refuse(&sentence),
+        };
+        let act = if self.id.is_some() {
+            let mut obj = Map::new();
+            obj.insert("item_id".to_owned(), Value::String(item_id.clone()));
+            obj.insert("title".to_owned(), Value::String(title));
+            if self.compromised != self.was_compromised {
+                obj.insert("compromised".to_owned(), Value::Bool(self.compromised));
+            }
+            if !writes.is_empty() {
+                obj.insert("fields".to_owned(), Value::Array(writes));
+            }
+            if !removes.is_empty() {
+                obj.insert("remove".to_owned(), json!(removes));
+            }
+            if let Some(rev) = self.expected_rev {
+                obj.insert("expected_rev".to_owned(), json!(rev));
+            }
+            Act::new("locker.edit_item", Value::Object(obj))
+        } else {
+            Act::new(
+                "locker.add_item",
+                json!({
+                    "item_id": item_id,
+                    "type": self.item_type,
+                    "title": title,
+                    "compromised": self.compromised,
+                    "fields": writes,
+                }),
+            )
+        };
+        let done = match e.door.act(&act) {
+            Ok(done) => done,
+            Err(refused) => return Outcome::refuse(&refused.0),
+        };
+        let typed = Self::typed_tags(e);
+        let added = typed
+            .iter()
+            .filter(|tag| !self.tags.iter().any(|had| had.eq_ignore_ascii_case(tag)))
+            .map(|tag| ("tag.add", tag));
+        let removed = self
+            .tags
+            .iter()
+            .filter(|had| !typed.iter().any(|tag| tag.eq_ignore_ascii_case(had)))
+            .map(|tag| ("tag.remove", tag));
+        for (verb, label) in added.chain(removed) {
+            if let Err(refused) = e
+                .door
+                .act(&Act::new(verb, json!({ "ids": [item_id], "label": label })))
+            {
+                return Outcome::refuse(&refused.0);
+            }
+        }
+        committed_pop(done, &words::item_saved(EN))
+    }
+}
+
+struct ChangeTypeRoom {
+    id: String,
+    current_type: String,
+    loaded: bool,
+}
+
+impl ChangeTypeRoom {
+    fn new(id: String) -> Self {
+        Self {
+            id,
+            current_type: "login".to_owned(),
+            loaded: false,
+        }
+    }
+}
+
+impl RoomScreen for ChangeTypeRoom {
+    fn key(&self) -> String {
+        format!("locker/item/{}/type", self.id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if !self.loaded {
+            if let Ok(ans) = b.run(&reads::ITEM_BY_ID, &Args::new().text("id", &self.id))
+                && let Some(item) = ans.rows.into_iter().next()
+            {
+                self.current_type = item.item_type;
+            }
+            self.loaded = true;
+        }
+        let rows: Vec<wire::RoomBlock> = ITEM_TYPES
+            .iter()
+            .map(|code| {
+                blocks::row(
+                    &mut b.sel,
+                    &format!("type/{code}"),
+                    &type_label(code),
+                    Handler::Tag(format!("set_type:{code}")),
+                )
+                .selected(*code == self.current_type)
+                .into_block()
+            })
+            .collect();
+        room(wire::RoomKind::PushedPage, &self.key())
+            .title(&words::item_change_type(EN))
+            .secure()
+            .back(&mut b.sel, &words::title(EN))
+            .ready(vec![
+                blocks::section(&mut b.sel, "section/types", &words::item_type_label(EN))
+                    .blocks(rows)
+                    .into_block(),
+            ])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        let Some(new_type) = tag.strip_prefix("set_type:") else {
+            return Outcome::default();
+        };
+        match e.door.act(&Act::new(
+            "locker.edit_item",
+            json!({ "item_id": self.id, "type": new_type }),
+        )) {
+            Ok(done) => committed_pop(done, &words::item_type_changed(EN)),
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
+struct LockerFieldsRoom {
+    item_id: String,
+}
+
+impl LockerFieldsRoom {
+    fn new(item_id: String) -> Self {
+        Self { item_id }
+    }
+}
+
+impl RoomScreen for LockerFieldsRoom {
+    fn key(&self) -> String {
+        format!("locker/item/{}/fields", self.item_id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let fields = match b.run(
+            &reads::FIELDS_OF_ITEM,
+            &Args::new().text("item_id", &self.item_id),
+        ) {
+            Ok(answer) => answer.rows,
+            Err(refused) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&words::item_fields_heading(EN))
+                    .secure()
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let rows: Vec<wire::RoomBlock> = fields
+            .iter()
+            .map(|field| {
+                let label = if field.kind == "sealed" || field.kind == "otp" {
+                    format!("{} · ••••••", field.label)
+                } else {
+                    field.label.clone()
+                };
+                let edit = blocks::menu_item(
+                    &mut b.sel,
+                    &format!("field/{}/edit", field.id),
+                    &words::item_field_edit(EN),
+                    Handler::Open(format!(
+                        "locker/item/{}/field/{}/edit",
+                        self.item_id, field.id
+                    )),
+                );
+                let mut remove = blocks::menu_item(
+                    &mut b.sel,
+                    &format!("field/{}/remove", field.id),
+                    &words::item_field_remove(EN),
+                    Handler::Act(Act::new(
+                        "locker.remove_field",
+                        json!({ "item_id": self.item_id, "field_id": field.id }),
+                    )),
+                );
+                remove.destructive = true;
+                let menu = blocks::menu(
+                    &format!("field/{}/menu", field.id),
+                    vec![blocks::menu_section("", vec![edit, remove])],
+                    &mut b.sel,
+                );
+                blocks::still_row(&mut b.sel, &format!("field/{}", field.id), &label)
+                    .meta(&field_kind_label(&field.kind))
+                    .menu(menu)
+                    .into_block()
+            })
+            .collect();
+        room(wire::RoomKind::PushedPage, &self.key())
+            .title(&words::item_fields_heading(EN))
+            .secure()
+            .back(&mut b.sel, &words::title(EN))
+            .ready(vec![
+                blocks::section(
+                    &mut b.sel,
+                    "section/fields",
+                    &words::item_fields_heading(EN),
+                )
+                .blocks(rows)
+                .into_block(),
+            ])
+            .build()
+    }
+
+    fn on(&mut self, _: &mut Event<'_>, _: &str, _: &Input) -> Outcome {
+        Outcome::default()
+    }
+}
+
+struct AddFieldForm {
+    item_id: String,
+    field_id: Option<String>,
+    kind: String,
+    original_kind: Option<String>,
+    label: String,
+    value: String,
+    loaded: bool,
+    dirty: bool,
+}
+
+impl AddFieldForm {
+    fn new(item_id: String) -> Self {
+        Self {
+            item_id,
+            field_id: None,
+            kind: "text".to_owned(),
+            original_kind: None,
+            label: String::new(),
+            value: String::new(),
+            loaded: true,
+            dirty: false,
+        }
+    }
+
+    fn edit(item_id: String, field_id: String) -> Self {
+        Self {
+            item_id,
+            field_id: Some(field_id),
+            kind: "text".to_owned(),
+            original_kind: None,
+            label: String::new(),
+            value: String::new(),
+            loaded: false,
+            dirty: false,
+        }
+    }
+}
+
+impl RoomScreen for AddFieldForm {
+    fn key(&self) -> String {
+        match &self.field_id {
+            Some(field_id) => format!("locker/item/{}/field/{field_id}/edit", self.item_id),
+            None => format!("locker/item/{}/field/new", self.item_id),
+        }
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if !self.loaded {
+            if let Ok(answer) = b.run(
+                &reads::FIELDS_OF_ITEM,
+                &Args::new().text("item_id", &self.item_id),
+            ) && let Some(field) = answer
+                .rows
+                .into_iter()
+                .find(|field| Some(field.id.as_str()) == self.field_id.as_deref())
+            {
+                self.kind = field.kind;
+                self.original_kind = Some(self.kind.clone());
+                self.label = field.label;
+                if !matches!(self.kind.as_str(), "sealed" | "otp") {
+                    self.value = field.value_text.unwrap_or_default();
+                }
+            }
+            self.loaded = true;
+        }
+        let kind_options: Vec<wire::RoomOption> = FIELD_KINDS
+            .iter()
+            .map(|kind| blocks::option(kind, &field_kind_label(kind), *kind == self.kind))
+            .collect();
+        let kind_choice = blocks::choice_block(blocks::choice(
+            &mut b.sel,
+            "choice/kind",
+            &words::item_field_kind(EN),
+            wire::RoomChoiceStyle::Segmented,
+            false,
+            kind_options,
+            "field:kind",
+        ));
+        let label = form::text(
+            &mut b.sel,
+            &mut b.ui.fields,
+            "label",
+            &words::item_field_label(EN),
+            wire::RoomTextKind::Line,
+            &self.label,
+            MAX_TEXT,
+        )
+        .focused()
+        .build();
+        let value_label =
+            if self.field_id.is_some() && matches!(self.kind.as_str(), "sealed" | "otp") {
+                words::item_field_secret_replacement(EN)
+            } else {
+                words::item_field_value(EN)
+            };
+        let value_selector = format!("field/value/{}", self.kind);
+        let value = if matches!(self.kind.as_str(), "sealed" | "otp") {
+            form::secret_entry(
+                &mut b.sel,
+                &mut b.ui.fields,
+                "value",
+                &value_selector,
+                &value_label,
+            )
+        } else {
+            form::text_with_selector(
+                &mut b.sel,
+                &mut b.ui.fields,
+                form::TextEntry {
+                    name: "value",
+                    selector: &value_selector,
+                    label: &value_label,
+                    kind: wire::RoomTextKind::Line,
+                    initial: &self.value,
+                    max_chars: centraid_vault::commands::locker::PLAIN_VALUE_BUDGET_BYTES,
+                },
+            )
+        }
+        .build();
+        let save = form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &shared::kit_save(EN),
+                save: Handler::Tag("field:save".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Back,
+                save_enabled: true,
+                dirty: self.dirty,
+                drafted: false,
+            },
+        );
+        let form_block = form::form(vec![label, value], Vec::new(), Save::Explicit(save));
+        let title = if self.field_id.is_some() {
+            words::item_field_edit(EN)
+        } else {
+            words::item_field_add(EN)
+        };
+        room(wire::RoomKind::Editor, &self.key())
+            .title(&title)
+            .secure()
+            .ready(vec![kind_choice, form_block])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "field:kind" {
+            if let Input::Option(kind) = input {
+                if kind != &self.kind {
+                    e.ui.fields.reset("value", "");
+                }
+                self.kind = kind.clone();
+                self.dirty = true;
+            }
+            return Outcome::default();
+        }
+        if matches!(input, Input::Text(_)) {
+            self.dirty = true;
+            return Outcome::default();
+        }
+        if tag != "field:save" {
+            return Outcome::default();
+        }
+        let label =
+            e.ui.fields
+                .value("label")
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+        let raw_value = e.ui.fields.value("value").unwrap_or_default();
+        let value = Zeroizing::new(if self.kind == "otp" && !raw_value.is_empty() {
+            match centraid_core::locker_totp::seed_of(raw_value) {
+                Ok(seed) => seed,
+                Err(refusal) => return Outcome::refuse(refusal.sentence()),
+            }
+        } else if self.kind == "sealed" {
+            raw_value.to_owned()
+        } else {
+            raw_value.trim().to_owned()
+        });
+        if label.is_empty() {
+            return Outcome::refuse(&shared::write_refused(EN));
+        }
+        if !matches!(self.kind.as_str(), "sealed" | "otp")
+            && value.len() > centraid_vault::commands::locker::PLAIN_VALUE_BUDGET_BYTES
+        {
+            return Outcome::refuse(&shared::write_refused(EN));
+        }
+        let field_id = self
+            .field_id
+            .clone()
+            .unwrap_or_else(|| mint_uuid_v7(e.door.now_ms()));
+        let mut input = json!({
+            "item_id": self.item_id,
+            "field_id": field_id,
+            "label": label,
+            "kind": self.kind,
+        });
+        if value.is_empty() && matches!(self.kind.as_str(), "sealed" | "otp") {
+            if self.field_id.is_none()
+                || self
+                    .original_kind
+                    .as_deref()
+                    .is_none_or(|kind| kind != self.kind.as_str())
+            {
+                return Outcome::refuse(&shared::write_refused(EN));
+            }
+        } else if matches!(self.kind.as_str(), "sealed" | "otp") {
+            let (sealed, key_id) = match e.door.locker_seal_field(&field_id, &value) {
+                Ok(sealed) => sealed,
+                Err(_) => return Outcome::refuse(&shared::write_refused(EN)),
+            };
+            input["value"] = Value::String(sealed);
+            input["key_id"] = Value::String(key_id);
+            input["changed"] = Value::Bool(true);
+        } else {
+            input["value"] = Value::String(value.to_string());
+        }
+        match e.door.act(&Act::new("locker.set_field", input)) {
+            Ok(done) => committed_pop(done, &words::item_field_saved(EN)),
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
+struct ExpiryAlertsRoom;
+
+impl RoomScreen for ExpiryAlertsRoom {
+    fn key(&self) -> String {
+        ALERTS.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let alerts = match b.run(&reads::EXPIRY_ALERTS, &Args::new()) {
+            Ok(ans) => ans.rows,
+            Err(refused) => {
+                return room(wire::RoomKind::PushedPage, ALERTS)
+                    .title(&words::alerts_title(EN))
+                    .secure()
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let blocks_out = if alerts.is_empty() {
+            vec![blocks::empty(
+                glyph("Bell", "app.locker"),
+                &words::alerts_empty_title(EN),
+                &words::alerts_empty_body(EN),
+                None,
+            )]
+        } else {
+            let until = centraid_vault::clock::format_iso_ms(b.door.now_ms() + 3_600_000);
+            let rows: Vec<wire::RoomBlock> = alerts
+                .iter()
+                .map(|a| {
+                    // The alert stays masked and can only be snoozed.
+                    let snooze_menu = blocks::menu(
+                        &format!("alert/{}/menu", a.id),
+                        vec![blocks::menu_section(
+                            "",
+                            vec![blocks::menu_item(
+                                &mut b.sel,
+                                &format!("alert/{}/snooze", a.id),
+                                &words::alert_snooze(EN),
+                                Handler::Act(Act::new(
+                                    "alert.snooze",
+                                    json!({
+                                        "entity_id": a.item_id,
+                                        "field_id": a.field_id,
+                                        "until": until,
+                                    }),
+                                )),
+                            )],
+                        )],
+                        &mut b.sel,
+                    );
+                    let mut row = blocks::row(
+                        &mut b.sel,
+                        &format!("alert/{}", a.id),
+                        &words::alert_masked_title(EN),
+                        Handler::Act(Act::new(
+                            "alert.snooze",
+                            json!({
+                                "entity_id": a.item_id,
+                                "field_id": a.field_id,
+                                "until": until,
+                            }),
+                        )),
+                    )
+                    .menu(snooze_menu);
+                    if a.snoozed_until.is_some() {
+                        row = row.meta(&words::alert_snoozed_meta(EN));
+                    }
+                    row.into_block()
+                })
+                .collect();
+            vec![
+                blocks::section(&mut b.sel, "section/alerts", &words::alerts_title(EN))
+                    .blocks(rows)
+                    .into_block(),
+            ]
+        };
+
+        room(wire::RoomKind::PushedPage, ALERTS)
+            .title(&words::alerts_title(EN))
+            .secure()
+            .back(&mut b.sel, &words::title(EN))
+            .ready(blocks_out)
+            .build()
+    }
+}
+
+struct EarlierVersionsRoom {
+    id: String,
+    live_revision_seq: Option<i64>,
+    revealed: BTreeMap<(i64, String), Zeroizing<String>>,
+    reveal_targets: std::collections::BTreeSet<(i64, String)>,
+}
+
+impl EarlierVersionsRoom {
+    fn new(id: String) -> Self {
+        Self {
+            id,
+            live_revision_seq: None,
+            revealed: BTreeMap::new(),
+            reveal_targets: std::collections::BTreeSet::new(),
+        }
+    }
+}
+
+impl RoomScreen for EarlierVersionsRoom {
+    fn key(&self) -> String {
+        format!("locker/item/{}/versions", self.id)
+    }
+
+    fn clear_ephemeral(&mut self) {
+        self.revealed.clear();
+        self.reveal_targets.clear();
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let versions = match b.run(
+            &entity_reads::EARLIER_VERSIONS,
+            &Args::new().text("id", &self.id),
+        ) {
+            Ok(ans) => ans.rows,
+            Err(refused) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&words::versions_title(EN))
+                    .secure()
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let live_revision_seq = b
+            .run(
+                &entity_reads::REVISION_HEAD,
+                &Args::new().text("id", &self.id),
+            )
+            .ok()
+            .and_then(|answer| answer.rows.first().map(|row| row.seq));
+        if self.live_revision_seq != live_revision_seq {
+            self.revealed.clear();
+            self.live_revision_seq = live_revision_seq;
+        }
+        self.reveal_targets.clear();
+        let blocks_out = if versions.is_empty() {
+            vec![blocks::empty(
+                glyph("History", "app.locker"),
+                &words::versions_empty_title(EN),
+                &words::versions_empty_body(EN),
+                None,
+            )]
+        } else {
+            let created = b
+                .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
+                .ok()
+                .and_then(|answer| answer.rows.into_iter().next())
+                .map(|meta| meta.created_at);
+            let mut rows = vec![
+                blocks::still_row(
+                    &mut b.sel,
+                    "rev/current",
+                    &super::versions::when(b.door, &versions[0].at),
+                )
+                .trailing(&shared::version_current(EN), wire::RoomTone::Neutral)
+                .into_block(),
+            ];
+            for (at, version) in versions.iter().enumerate() {
+                let since = super::versions::began(&versions, at, created.as_deref())
+                    .unwrap_or_else(|| version.at.clone());
+                let preview = match b.door.locker_earlier_preview(&self.id, version.seq) {
+                    Ok(preview) => preview,
+                    Err(refused) => {
+                        return room(wire::RoomKind::PushedPage, &self.key())
+                            .title(&words::versions_title(EN))
+                            .secure()
+                            .back(&mut b.sel, &words::title(EN))
+                            .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                            .build();
+                    }
+                };
+                let route = format!("locker/item/{}/versions/{}", self.id, version.seq);
+                let meta = preview
+                    .fields
+                    .iter()
+                    .filter(|field| field.changed)
+                    .map(|field| format!("{} changed", field.label))
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                rows.push(
+                    blocks::row(
+                        &mut b.sel,
+                        &format!("rev/{}", version.seq),
+                        &super::versions::when(b.door, &since),
+                        Handler::Open(route),
+                    )
+                    .meta(&meta)
+                    .trailing(&words::version_restore(EN), wire::RoomTone::Accent)
+                    .into_block(),
+                );
+                for field in preview.fields.iter().filter(|field| {
+                    field.changed
+                        && field.revealable
+                        && matches!(field.kind.as_str(), "sealed" | "otp")
+                }) {
+                    let target = (version.seq, field.id.clone());
+                    self.reveal_targets.insert(target.clone());
+                    let label = format!("{} changed", field.label);
+                    let fact = if let Some(value) = self.revealed.get(&target) {
+                        let mut fact =
+                            blocks::fact(&label, value.as_str(), wire::RoomFactKind::Secret);
+                        fact.sealed = false;
+                        fact.reveal_selector_id = b.sel.on(
+                            format!("history/{}/{}/hide", version.seq, field.id),
+                            Handler::Tag(format!(
+                                "locker:history-hide:{}:{}",
+                                version.seq, field.id
+                            )),
+                        );
+                        fact
+                    } else {
+                        blocks::sealed_fact(
+                            &mut b.sel,
+                            &label,
+                            &format!("history/{}/{}", version.seq, field.id),
+                            Handler::Tag(format!(
+                                "locker:history-reveal:{}:{}",
+                                version.seq, field.id
+                            )),
+                        )
+                    };
+                    rows.push(blocks::facts(vec![fact]));
+                }
+            }
+            vec![
+                blocks::section(&mut b.sel, "section/versions", "")
+                    .blocks(rows)
+                    .into_block(),
+                blocks::prose(&words::versions_hidden_note(EN)),
+            ]
+        };
+
+        room(wire::RoomKind::PushedPage, &self.key())
+            .title(&words::versions_title(EN))
+            .secure()
+            .back(&mut b.sel, &words::title(EN))
+            .ready(blocks_out)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(rest) = tag.strip_prefix("locker:history-reveal:") {
+            let Some((seq, field_id)) = rest.split_once(':') else {
+                return Outcome::default();
+            };
+            let Ok(seq) = seq.parse::<i64>() else {
+                return Outcome::default();
+            };
+            let target = (seq, field_id.to_owned());
+            if !self.reveal_targets.contains(&target) {
+                return Outcome::default();
+            }
+            if let Input::Effect(result) = input {
+                return match &result.outcome {
+                    Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.cancelled => {
+                        Outcome::default()
+                    }
+                    Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.no_passcode => {
+                        Outcome::refuse(&words::wall_no_passcode(EN))
+                    }
+                    Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.passed => {
+                        if e.door.locker_unlock().is_err() {
+                            return Outcome::refuse(&words::wall_unlock_failed(EN));
+                        }
+                        match e.door.locker_reveal_earlier_field(&self.id, seq, field_id) {
+                            Ok(value) => {
+                                self.revealed.insert(target, value);
+                                Outcome::default()
+                            }
+                            Err(_) => Outcome::refuse(&words::wall_unlock_failed(EN)),
+                        }
+                    }
+                    Some(wire::shell_effect_result::Outcome::Failed(failed))
+                        if failed.cancelled =>
+                    {
+                        Outcome::default()
+                    }
+                    Some(wire::shell_effect_result::Outcome::Owner(_)) => {
+                        let _ = e.door.locker_unlock_failed();
+                        Outcome::refuse(&words::wall_unlock_failed(EN))
+                    }
+                    _ => Outcome::refuse(&words::wall_unlock_failed(EN)),
+                };
+            }
+            if matches!(input, Input::Tap) {
+                return Outcome::effect(
+                    tag,
+                    wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
+                        reason: words::item_reveal_note(EN),
+                        ..wire::ShellOwnerCheck::default()
+                    }),
+                );
+            }
+        }
+        if let Some(rest) = tag.strip_prefix("locker:history-hide:")
+            && let Some((seq, field_id)) = rest.split_once(':')
+            && let Ok(seq) = seq.parse::<i64>()
+        {
+            self.revealed.remove(&(seq, field_id.to_owned()));
+        }
+        Outcome::default()
+    }
+}
+
+struct LockerVersionPreviewRoom {
+    id: String,
+    seq: i64,
+}
+
+impl RoomScreen for LockerVersionPreviewRoom {
+    fn key(&self) -> String {
+        format!("locker/item/{}/versions/{}", self.id, self.seq)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let preview = match b.door.locker_earlier_preview(&self.id, self.seq) {
+            Ok(preview) => preview,
+            Err(refused) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&words::versions_title(EN))
+                    .secure()
+                    .back(&mut b.sel, &words::versions_title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let versions = b
+            .run(
+                &entity_reads::EARLIER_VERSIONS,
+                &Args::new().text("id", &self.id),
+            )
+            .map(|answer| answer.rows)
+            .unwrap_or_default();
+        let created = b
+            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next())
+            .map(|meta| meta.created_at);
+        let mut hero = blocks::hero(&preview.title).noun(&type_label(&preview.item_type));
+        if let Some(since) = versions
+            .iter()
+            .position(|version| version.seq == self.seq)
+            .and_then(|at| super::versions::began(&versions, at, created.as_deref()))
+        {
+            hero = hero.line(&crate::strings::fill(
+                &shared::version_as_it_was(EN),
+                &[("when", &super::versions::when(b.door, &since))],
+            ));
+        }
+        hero = hero
+            .line(&words::version_read_only(EN))
+            .primary(blocks::action(
+                &mut b.sel,
+                "restore",
+                &shared::version_restore_this(EN),
+                "",
+                Handler::Act(
+                    Act::new(
+                        "history.restore_version",
+                        json!({ "id": self.id, "seq": self.seq }),
+                    )
+                    .then_back(),
+                ),
+            ));
+        let mut content = vec![hero.block()];
+        let mut fields = Vec::new();
+        let protected_file = words::item_file_hidden(EN);
+        for field in &preview.fields {
+            let sealed = matches!(field.kind.as_str(), "sealed" | "otp");
+            let has_secret = sealed && field.revealable;
+            let secret_file = field.kind == "file";
+            let mut fact = blocks::fact(
+                &field.label,
+                if has_secret {
+                    "••••••"
+                } else if secret_file {
+                    &protected_file
+                } else {
+                    field.value.as_deref().unwrap_or_default()
+                },
+                if has_secret || secret_file {
+                    wire::RoomFactKind::Secret
+                } else if field.kind == "date" {
+                    wire::RoomFactKind::Date
+                } else if field.kind == "url" {
+                    wire::RoomFactKind::Link
+                } else {
+                    wire::RoomFactKind::Text
+                },
+            );
+            fact.sealed = has_secret || secret_file;
+            fields.push(fact);
+        }
+        if !fields.is_empty() {
+            content.push(
+                blocks::section(
+                    &mut b.sel,
+                    "section/fields",
+                    &words::item_fields_heading(EN),
+                )
+                .block(blocks::facts(fields))
+                .into_block(),
+            );
+        }
+        if !preview.passkeys.is_empty() {
+            let rows = preview
+                .passkeys
+                .iter()
+                .map(|passkey| {
+                    blocks::still_row(
+                        &mut b.sel,
+                        &format!("passkey/{}", passkey.rp_id),
+                        &passkey.rp_id,
+                    )
+                    .meta(passkey.display_name.as_deref().unwrap_or_default())
+                    .into_block()
+                })
+                .collect::<Vec<_>>();
+            content.push(
+                blocks::section(
+                    &mut b.sel,
+                    "section/passkeys",
+                    &words::item_passkeys_heading(EN),
+                )
+                .blocks(rows)
+                .into_block(),
+            );
+        }
+        content.push(
+            blocks::row(
+                &mut b.sel,
+                "close",
+                &shared::version_close(EN),
+                Handler::Back,
+            )
+            .into_block(),
+        );
+        room(wire::RoomKind::PushedPage, &self.key())
+            .title(&shared::version_title(EN))
+            .secure()
+            .back(&mut b.sel, &words::versions_title(EN))
+            .ready(content)
+            .build()
+    }
+}
+
+#[derive(Default)]
+struct LockerTrash {
+    loaded: usize,
+}
+
+impl LockerTrash {
+    fn page_size(&self) -> usize {
+        if self.loaded == 0 { 50 } else { self.loaded }
+    }
+}
+
+impl RoomScreen for LockerTrash {
+    fn key(&self) -> String {
+        TRASH.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let page = match b.reload(&reads::TRASH, &Args::new(), self.page_size()) {
+            Ok(ans) => ans,
+            Err(refused) => {
+                return room(wire::RoomKind::PushedPage, TRASH)
+                    .title(&shared::trash_title(EN))
+                    .secure()
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let count = page.rows.len() as u64;
+        let heading = if count == 0 {
+            shared::trash_title(EN)
+        } else {
+            shared::trash_count(EN, count)
+        };
+        let blocks_out = if page.rows.is_empty() {
+            vec![blocks::empty(
+                glyph("Trash", ""),
+                &shared::trash_empty_headline(EN),
+                &shared::trash_empty_state_body(EN),
+                None,
+            )]
+        } else {
+            let rows: Vec<wire::RoomTrashRow> = page
+                .rows
+                .iter()
+                .map(|item| {
+                    let title = if item.title.is_empty() {
+                        shared::trash_untitled(EN)
+                    } else {
+                        item.title.clone()
+                    };
+                    let meta =
+                        super::said::trash_line(EN, b.door, &item.deleted_at, &item.purge_at);
+                    blocks::trash_row(
+                        &mut b.sel,
+                        &format!("trash/{}", item.id),
+                        &title,
+                        &meta,
+                        Handler::Act(Act::new("entity.restore", json!({ "ids": [item.id] }))),
+                        Handler::Open(format!("locker/trash/purge/{}", item.id)),
+                    )
+                })
+                .collect();
+            let empty_action = Some(blocks::destructive(
+                &mut b.sel,
+                "trash/empty",
+                &shared::trash_empty_action(EN),
+                "Trash",
+                Handler::Open("locker/trash/empty".to_owned()),
+            ));
+            let mut trash =
+                blocks::trash(&heading, blocks::glyph("Key", "locker"), rows, empty_action);
+            if page.next.is_some() {
+                trash.next_page_selector_id = b
+                    .sel
+                    .on("trash/next", Handler::NextPage("trash".to_owned()));
+            }
+            vec![blocks::trash_block(trash)]
+        };
+
+        room(wire::RoomKind::PushedPage, TRASH)
+            .title(&shared::trash_title(EN))
+            .secure()
+            .back(&mut b.sel, &words::title(EN))
+            .ready(blocks_out)
+            .build()
+    }
+
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.page_size().saturating_add(50);
+        }
+        Outcome::default()
+    }
+}
+
+struct PurgeConfirm {
+    id: String,
+}
+
+impl RoomScreen for PurgeConfirm {
+    fn key(&self) -> String {
+        format!("locker/trash/purge/{}", self.id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let title = fill(
+            &shared::trash_purge_title(EN),
+            &[("noun", &shared::trash_noun_item(EN))],
+        );
+        let confirm = blocks::confirm(
+            &mut b.sel,
+            Confirm {
+                class: wire::RoomConfirmClass::Outlined,
+                title: &title,
+                body: &words::trash_purge_body(EN),
+                warning: "",
+                confirm_label: &shared::trash_purge(EN),
+                confirm: Handler::Tag("purge:confirm".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Back,
+            },
+        );
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&title)
+            .secure()
+            .ready(vec![confirm])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag != "purge:confirm" {
+            return Outcome::default();
+        }
+        match e
+            .door
+            .act(&Act::new("entity.purge", json!({ "id": self.id })))
+        {
+            Ok(_) => Outcome::pop(),
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
+struct EmptyTrashConfirm;
+
+impl RoomScreen for EmptyTrashConfirm {
+    fn key(&self) -> String {
+        "locker/trash/empty".to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let confirm = blocks::confirm(
+            &mut b.sel,
+            Confirm {
+                class: wire::RoomConfirmClass::Outlined,
+                title: &shared::trash_empty_title(EN),
+                body: &shared::trash_empty_body(EN),
+                warning: "",
+                confirm_label: &shared::trash_empty_action(EN),
+                confirm: Handler::Tag("empty:confirm".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Back,
+            },
+        );
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&shared::trash_empty_title(EN))
+            .secure()
+            .ready(vec![confirm])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag != "empty:confirm" {
+            return Outcome::default();
+        }
+        match e.door.act(&Act::new(
+            "entity.empty_trash",
+            json!({ "kind": "locker_item" }),
+        )) {
+            Ok(_) => Outcome::pop(),
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
+fn code_block(
+    sel: &mut Sel,
+    field_id: &str,
+    code: &centraid_core::rooms::LockerCode,
+) -> wire::RoomBlock {
+    let digits = grouped_code(&code.code);
+    let label = words::code_label(EN);
+    let spoken: String = code
+        .code
+        .chars()
+        .map(String::from)
+        .collect::<Vec<_>>()
+        .join(" ");
+    blocks::block(wire::room_block::Kind::LockerCode(wire::RoomLockerCode {
+        a11y_label: fill(
+            &words::code_said(EN),
+            &[
+                ("label", &label),
+                ("digits", &spoken),
+                ("seconds", &code.remaining_seconds.to_string()),
+            ],
+        ),
+        label,
+        code: digits,
+        seconds_left: code.remaining_seconds,
+        period_seconds: 30,
+        copy_label: words::code_copy(EN),
+        copy_selector_id: sel.on(
+            format!("field/{field_id}/copy"),
+            Handler::Tag(format!("copy:{field_id}")),
+        ),
+        refresh_selector_id: sel.on(
+            format!("field/{field_id}/refresh"),
+            Handler::Tag("code:refresh".to_owned()),
+        ),
+    }))
+}
+
+/// `26 Nov 2026`: the footer's day, in the vault's own time zone.
+fn dated_with_year(door: &dyn super::door::Door, instant: &str) -> String {
+    let local = door
+        .wall_time(instant)
+        .unwrap_or_else(|| instant.to_owned());
+    match (local.get(..10), local.get(..4)) {
+        (Some(day), Some(year)) => fill(
+            &words::item_day_year(EN),
+            &[
+                ("day", &crate::kit::civil::short_date(EN, day)),
+                ("year", year),
+            ],
+        ),
+        _ => instant.to_owned(),
+    }
+}
+
+fn initial_of(title: &str) -> String {
+    title
+        .chars()
+        .find(|character| character.is_alphanumeric())
+        .map(|character| character.to_uppercase().collect())
+        .unwrap_or_default()
+}
+
+fn grouped_code(code: &str) -> String {
+    if code.len() == 6 && code.is_ascii() {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_owned()
+    }
+}

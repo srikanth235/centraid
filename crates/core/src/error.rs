@@ -95,7 +95,7 @@ pub enum CoreError {
     ///
     /// A loader walks its joins to a declared fan-out and expands a series to a
     /// declared instance cap, and stops here rather than answering what it
-    /// had: a short agenda that reads as a whole one is the truncation flag
+    /// had: a short calendar list that reads as a whole one is the truncation flag
     /// again (D-1020-D3-12). `query` is the statement that reached it and `cap`
     /// the rows it reached, so the log names the bound and not a guess at it.
     #[error("`{query}` reached its stated ceiling of {cap} rows; ask for a narrower range")]
@@ -167,16 +167,11 @@ impl CoreError {
             Self::Closed | Self::Poisoned { .. } | Self::Invariant { .. } => ErrorCode::Internal,
             Self::BackupFromNewerBuild { .. } => ErrorCode::BackupFromNewerBuild,
             Self::BackupUnreadable { .. } => ErrorCode::BackupUnreadable,
-            // THE VERSION WINDOW, not `Internal`. "This app and that core are
-            // not the same build" is the same remedy as "these two are too far
-            // apart to talk" — update the one the diagnostics screen names —
-            // and a shell that branched on `Internal` would offer a restart,
-            // which cannot fix it (#1020 wave 3).
             Self::StaleCore { .. } => ErrorCode::VersionWindow,
             Self::Unavailable { .. } => ErrorCode::PeerUnreachable,
             Self::GatewayRefused { .. } => ErrorCode::Unauthorized,
             Self::VaultMoved { .. } => ErrorCode::VaultMoved,
-            Self::Unpaired => ErrorCode::RebootstrapRequired,
+            Self::Unpaired => ErrorCode::NoVault,
             Self::VaultAlreadyHeld { .. } => ErrorCode::VaultAlreadyHeld,
             Self::InvalidRequest { .. } | Self::NotCancellable { .. } | Self::Decode(_) => {
                 ErrorCode::InvalidRequest
@@ -199,21 +194,7 @@ impl CoreError {
         }
     }
 
-    /// THE OWNER-FACING SENTENCE, derived from [`Self::code`] and nothing else.
-    ///
-    /// Lane E's shell showed a member
-    /// `entity id is already held by another kind: core_party (#916)` — a
-    /// SQLite `RAISE(ABORT)` from a trigger, carried out through `detail`
-    /// because that was the only string on the message (#1020 wave 3, lane E
-    /// finding 2). `error.proto` already said that no free-text reason reaches
-    /// a member; it just gave a shell nothing else to render.
-    ///
-    /// So this function reads the CODE, never `self`'s own `Display`. That is
-    /// the whole mechanism: a database message, a file path, a SQL fragment or
-    /// a panic payload cannot reach a member through a function that does not
-    /// look at them. `to_wire` keeps the raw text in `detail` for the audit
-    /// trail, which is where `action.proto`'s rule for `ActResponse.reason` says
-    /// a predicate belongs.
+    /// Builds member-facing words from the error code, never its diagnostic detail.
     #[must_use]
     pub fn sentence(&self) -> String {
         sentence_for_code(self.code()).to_owned()
@@ -251,13 +232,7 @@ impl CoreError {
     }
 }
 
-/// THE OWNER-FACING SENTENCE for a code.
-///
-/// One table, reached by `CoreError::sentence` and by any path that produces a
-/// code without a `CoreError` variant of its own. A shell may render it
-/// verbatim or branch on the code and use its own words;
-/// what it must not do is render `Error.detail`, which is where the raw
-/// predicate lives (#1020 wave 3, lane E finding 2).
+/// Member-facing sentence for a wire error code.
 #[must_use]
 pub fn sentence_for_code(code: ErrorCode) -> &'static str {
     use ErrorCode as C;
@@ -267,13 +242,12 @@ pub fn sentence_for_code(code: ErrorCode) -> &'static str {
         C::VersionWindow => "Centraid and the backup device are out of step. Update the older one.",
         C::MalformedFrame => "The connection sent something unreadable and was closed.",
         C::UnsupportedMessage => "This version of Centraid can't do that.",
-        C::NoRelayReachable => "Can't reach your backup device. Check the network.",
         C::PeerUnreachable => "Your backup device didn't answer.",
         C::Timeout => "Timed out. Try again.",
         C::Cancelled => "Cancelled.",
         C::RebootstrapRequired => "This phone needs a fresh copy of the vault to catch up.",
         C::InvalidRequest => "That request wasn't valid.",
-        C::SnapshotUnavailable => "The backup device can't copy the vault right now.",
+        C::NoVault => "There is no vault here yet. Create one or restore from backup.",
         // The sentence says the true reason no part of the answer is shown: a
         // part would read as the whole (#1046, D-1020-D3-12).
         C::ReadBoundReached => "Too much to show at once. Try a shorter range.",
@@ -281,14 +255,8 @@ pub fn sentence_for_code(code: ErrorCode) -> &'static str {
         // rarely renders it — `Shelf.found` founds into a fresh file every
         // time (#1025 S7-9, #1029 W5).
         C::VaultAlreadyHeld => "That file already holds a vault. Make a new one.",
-        C::IntentHashMismatch => "That request didn't match what was sent, so it didn't run.",
         C::IntentIdReused => "That request was already answered differently. Start it again.",
         C::IntentOutcomeExpired => "That answer is too old to reuse. Send the request again.",
-        C::ReadSetIncomplete => "That change didn't list everything it reads, so it didn't run.",
-        C::Denied => "This app isn't allowed to do that.",
-        // RETRYABLE: the write is queued and its bytes are on this phone; the
-        // next window carries them (#1025 S3).
-        C::BytesNotYetHeld => "That file hasn't finished sending.",
         C::DowngradeRefused => "A newer Centraid wrote this vault. Update Centraid.",
         C::UpgradeRequired => "This vault needs a newer Centraid.",
         C::NotYetAvailable => "Not available yet.",
@@ -387,8 +355,8 @@ mod tests {
     }
 
     #[test]
-    fn a_vault_that_must_be_replaced_carries_the_rebootstrap_code() {
-        assert_eq!(CoreError::Unpaired.code(), ErrorCode::RebootstrapRequired);
+    fn unpaired_carries_no_vault_and_rebootstrap_stays_rebootstrap() {
+        assert_eq!(CoreError::Unpaired.code(), ErrorCode::NoVault);
         assert_eq!(
             CoreError::Vault(centraid_vault::VaultError::RebootstrapRequired {
                 reason: centraid_vault::RebootstrapReason::EpochMismatch,
@@ -422,14 +390,6 @@ mod tests {
         assert!(error.to_string().contains("wave 3"));
     }
 
-    /// **NO REFUSAL PAYLOAD SHIPS SQL.** The demonstrated red for lane E
-    /// finding 2 (#1020 wave 3).
-    ///
-    /// The refusal a member actually saw was a SQLite `RAISE(ABORT)` from an
-    /// entity-kind trigger, reaching the screen through `Error.detail` because
-    /// that was the only string the message carried. The sentence is now built
-    /// from the code, so the trigger's words cannot get into it — and `detail`
-    /// still carries them, because the audit trail is what they are for.
     #[test]
     fn the_owner_facing_sentence_carries_no_database_text_and_the_detail_still_does() {
         // Verbatim, from `contracts/schema/vault-ddl.sql`'s trigger and from
@@ -486,24 +446,20 @@ mod tests {
 
     /// Every code the enum carries, so the sweep above cannot miss one: a new
     /// code with no sentence is a code whose refusal renders as nothing.
-    const EVERY_CODE: [ErrorCode; 23] = [
+    const EVERY_CODE: [ErrorCode; 19] = [
         ErrorCode::Unspecified,
         ErrorCode::Unauthorized,
         ErrorCode::VersionWindow,
         ErrorCode::MalformedFrame,
         ErrorCode::UnsupportedMessage,
-        ErrorCode::NoRelayReachable,
         ErrorCode::PeerUnreachable,
         ErrorCode::Timeout,
         ErrorCode::Cancelled,
         ErrorCode::RebootstrapRequired,
         ErrorCode::InvalidRequest,
-        ErrorCode::SnapshotUnavailable,
-        ErrorCode::IntentHashMismatch,
+        ErrorCode::NoVault,
         ErrorCode::IntentIdReused,
         ErrorCode::IntentOutcomeExpired,
-        ErrorCode::ReadSetIncomplete,
-        ErrorCode::Denied,
         ErrorCode::DowngradeRefused,
         ErrorCode::UpgradeRequired,
         ErrorCode::NotYetAvailable,

@@ -12,9 +12,8 @@
 //! common` gives for the same allowance.
 #![allow(dead_code)]
 
-// The chat's half (#1078): the scenario in a vault behind a real handle, and the chat's
-// calls over the wire. Its own module because nothing in it is the backup's.
 pub mod chat;
+mod writer;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -205,7 +204,9 @@ pub fn phone(dir: &Path) -> Handle {
 pub fn phone_with(dir: &Path, configure: impl FnOnce(CoreConfig) -> CoreConfig) -> Handle {
     std::fs::create_dir_all(dir).expect("a directory");
     let handle = Core::open(configure(
-        CoreConfig::new(dir.join("vault.db")).with_seed(seed(), 0),
+        CoreConfig::new(dir.join("vault.db"))
+            .with_seed(seed(), 0)
+            .with_pkarr_relays(Vec::new()),
     ))
     .expect("the core opens");
     handle
@@ -220,7 +221,12 @@ pub fn phone_with(dir: &Path, configure: impl FnOnce(CoreConfig) -> CoreConfig) 
 /// The same phone after a crash or a relaunch: a new core over the files a
 /// dropped one left, the vault already founded.
 pub fn reopen(path: &Path) -> Handle {
-    let handle = Core::open(CoreConfig::new(path).with_seed(seed(), 0)).expect("the core reopens");
+    let handle = Core::open(
+        CoreConfig::new(path)
+            .with_seed(seed(), 0)
+            .with_pkarr_relays(Vec::new()),
+    )
+    .expect("the core reopens");
     handle
         .open_own_bytes(path.with_extension("bytes"))
         .expect("the store opens");
@@ -237,9 +243,13 @@ pub fn try_ask(
     handle: &Handle,
     kind: wire::request::Kind,
 ) -> centraid_core::Result<wire::response::Kind> {
-    handle
-        .call(&wire::Request { kind: Some(kind) })
-        .map(|response| response.kind.expect("an answer has a kind"))
+    writer::with_writer_credentials(kind, |request| {
+        handle
+            .call(&wire::Request {
+                kind: Some(request),
+            })
+            .map(|response| response.kind.expect("an answer has a kind"))
+    })
 }
 
 pub fn ask(handle: &Handle, kind: wire::request::Kind) -> wire::response::Kind {
@@ -255,7 +265,9 @@ pub fn pair_with(handle: &Handle, payload: &str) -> wire::PairResponse {
     let wire::response::Kind::PairPhone(paired) = ask(
         handle,
         wire::request::Kind::PairPhone(wire::PairRequest {
+            credentials: None,
             payload: payload.to_owned(),
+            short_code: String::new(),
         }),
     ) else {
         panic!("a pairing answers");
@@ -382,6 +394,56 @@ pub fn library(media_type: &str, os_ref: &str, bytes: &[u8], edited: bool) -> wi
     }
 }
 
+/// Import an item through the camera-roll source: the OS-library stage records its install-scoped
+/// reference, and the followed-source command creates the row without claiming local bytes.
+pub fn followed_library_photo(
+    handle: &Handle,
+    os_ref: &str,
+    media_type: &str,
+    bytes: &[u8],
+) -> wire::StageHandle {
+    let staged = stage(handle, library(media_type, os_ref, bytes, false), bytes);
+    let hash = blake3::hash(bytes).to_hex().to_string();
+    command(
+        handle,
+        "follow.camera_roll",
+        &serde_json::json!({
+            "origin": {"ref": "camera-roll", "label": "Camera roll", "device_id": "this-phone"},
+            "records": [{
+                "external_id": os_ref,
+                "device_id": "this-phone",
+                "size": bytes.len(),
+                "fields": {"blob": hash, "media_type": media_type}
+            }],
+            "complete": false
+        }),
+        &format!("camera-roll:{os_ref}:{hash}"),
+    );
+    staged
+}
+
+/// Create a live asset from real Core-owned bytes, then record an OS-library reference to that
+/// same hash. This is specifically for `library_assets`, which answers only when a live photo row
+/// wraps the bytes most recently staged under the OS ref.
+pub fn library_photo_with_live_asset(
+    handle: &Handle,
+    os_ref: &str,
+    media_type: &str,
+    bytes: &[u8],
+) -> wire::StageHandle {
+    let owned = stage(handle, owned(media_type, bytes), bytes);
+    add_asset(
+        handle,
+        &owned,
+        if media_type.starts_with("video/") {
+            "video"
+        } else {
+            "photo"
+        },
+    );
+    stage(handle, library(media_type, os_ref, bytes, false), bytes)
+}
+
 pub fn thumb_of(parent: &wire::StageHandle, bytes: &[u8]) -> wire::StageBegin {
     wire::StageBegin {
         for_hash: hex::decode(&parent.content_hash).expect("hex"),
@@ -456,7 +518,6 @@ pub fn at_home() -> wire::DrainRequest {
         wants_snapshot: true,
         exclude_videos: false,
         asked: false,
-        os_uploads: false,
     }
 }
 
@@ -524,8 +585,12 @@ pub fn rows(path: &Path) -> BTreeMap<String, Vec<String>> {
 /// A core with no vault, which is what a phone restoring from its words is.
 pub fn shelf(dir: &Path) -> Handle {
     std::fs::create_dir_all(dir).expect("a directory");
-    let shelf = Core::open(CoreConfig::new(dir.join("custody.db")).opening_existing())
-        .expect("a core with no vault opens");
+    let shelf = Core::open(
+        CoreConfig::new(dir.join("custody.db"))
+            .opening_existing()
+            .with_pkarr_relays(Vec::new()),
+    )
+    .expect("a core with no vault opens");
     assert!(!shelf.holds_a_replica());
     shelf
 }
@@ -609,41 +674,6 @@ pub fn chunk_names(handle: &Handle) -> BTreeSet<Name> {
             Ok(names)
         })
         .expect("reads")
-}
-
-/// **THE OS UPLOADS WHAT THE PHONE HANDED IT, AND ONLY WAKES A PASS** (#1209, §6.5): every bundle
-/// file a pass named is `POST`ed to its gateway by the test under the headers it was handed, as
-/// iOS's background session or WorkManager would. The test records nothing as stored: the next
-/// pass re-reads the head and diffs. Answers how many bundle files the OS moved.
-pub fn the_os_uploads(gateway: &Gateway, bundles: &[wire::HandoffPart]) -> usize {
-    use centraid_gateway::rules::bundle;
-    let mut moved = 0;
-    for part in bundles {
-        let token: centraid_gateway::rules::ids::Token = part
-            .headers
-            .iter()
-            .find(|header| header.name == "authorization")
-            .and_then(|header| header.value.strip_prefix("Bearer "))
-            .expect("a bearer token")
-            .parse()
-            .expect("a token");
-        let vault = centraid_gateway::rules::ids::VaultId::from_bytes(
-            hex::decode(&part.vault_id)
-                .expect("hex")
-                .try_into()
-                .expect("32 bytes"),
-        );
-        let body = std::fs::read(&part.path).expect("the bundle file is there");
-        assert_eq!(part.method, "POST");
-        assert_eq!(part.size, body.len() as u64);
-        let frames = bundle::decode(&body).expect("the bundle file is a bundle");
-        gateway
-            .runtime
-            .block_on(gateway.spawned.client(token).bundle(&vault, &frames))
-            .expect("the gateway takes the bundle");
-        moved += 1;
-    }
-    moved
 }
 
 /// The root the phone last confirmed at `id` (`conf`), from its device state.

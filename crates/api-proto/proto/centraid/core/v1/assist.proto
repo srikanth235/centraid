@@ -124,7 +124,15 @@ message AssistRequest {
     // Both answer `settled`.
     AssistConfirmRequest confirm = 10;
     AssistDismissRequest dismiss = 11;
+    // THE MODEL'S FILES (app-plane §6, the chat's download): what to fetch, what to load and what
+    // to delete, decided here from the files on the phone and what the phone says of itself.
+    AssistPlanRequest plan = 12;
+    AssistFinishedRequest finished = 13;
+    AssistOpenedRequest opened = 14;
+    // 0-ms chip execution: resolve a PendingDraft slot, advance a [Show more] cursor, or open a route.
+    AssistChipTapRequest chip_tap = 15;
   }
+  reserved 16;
 }
 
 message AssistResponse {
@@ -138,6 +146,8 @@ message AssistResponse {
     AssistDocuments documents = 9;
     // Answers `confirm` and `dismiss`.
     AssistSettled settled = 10;
+    // Answers `plan`, `finished` and `opened`.
+    AssistPlan plan = 12;
   }
 }
 
@@ -164,6 +174,13 @@ message AssistLoadRequest {
   // error: the answer's `vision` is then not `READY`, and the shell draws the
   // download step again.
   string projector_path = 2;
+  // Optional LoRA adapter path for the unified (base, mmproj, adapter) bundle.
+  string adapter_path = 3;
+  // Optional directory for disk-backed KV-Cartridge static-prefix snapshots.
+  string cache_dir = 4;
+  // Answer at once with `ASSIST_MODEL_STATE_LOADING` and load on the core's own thread; the
+  // result arrives as `AssistEvent.loaded`. A room asks this way so the load holds no room.
+  bool detach = 5;
 }
 
 // Free the model's memory. A shell does this under memory pressure; the next
@@ -264,6 +281,14 @@ message AssistSendRequest {
   // What rides on this question. At most one image (`vault_photo` or
   // `image_bytes`) and one `vault_doc`; more is `ERROR_CODE_INVALID_REQUEST`.
   repeated AssistAttachment attachments = 6;
+  // Answer at once and run the turn on the core's own thread. The outcome then arrives ONLY as
+  // events (`saved` when the turn was stored, then exactly one of `answer` and `failed`, a busy
+  // session included), and the response is an `AssistSent` with no outcome. A room sends this way:
+  // a blocking send would hold every room until the turn ends and no token could be drawn.
+  bool detach = 7;
+  // Room context captured when opening Chat. Core resolves permitted, live rows itself.
+  string focused_entity_id = 8;
+  repeated string visible_entity_ids = 9;
 }
 
 message AssistAttachment {
@@ -275,6 +300,16 @@ message AssistAttachment {
   // What the member's chip said (a title or a file name), kept with the
   // question when the turn is saved. May be empty.
   string label = 4;
+  // On-device Vision / ML Kit OCR lines extracted from an image attachment.
+  repeated string ocr_lines = 5;
+}
+
+// 0-ms Rust execution of a quick-tap chip (PendingDraft slot merge or [Show more] pagination).
+message AssistChipTapRequest {
+  uint64 session_id = 1;
+  uint64 turn_id = 2;
+  string chip_id = 3;
+  string tz = 4;
 }
 
 // A photograph in the vault's Photos, by asset id. The core reads its preview
@@ -370,6 +405,32 @@ message AssistAnswer {
   // The write this turn parked, waiting for the member's tap. Absent on a turn
   // that wrote nothing.
   AssistPending pending = 4;
+  // Quick-tap chips for 0-ms PendingDraft slot completion, [Show more] pagination, or route jumps.
+  repeated AssistChip chips = 5;
+  // Deep-link guide card when the assistant routes to a screen (including Locker).
+  AssistGuide guide = 6;
+  // The read ran and matched no row: the shell says "Nothing in your vault answers that."
+  bool found_nothing = 7;
+}
+
+enum AssistChipKind {
+  ASSIST_CHIP_KIND_UNSPECIFIED = 0;
+  ASSIST_CHIP_KIND_RESOLVE_SLOT = 1;
+  ASSIST_CHIP_KIND_SHOW_MORE = 2;
+  ASSIST_CHIP_KIND_OPEN_ROUTE = 3;
+}
+
+message AssistChip {
+  string id = 1;
+  string label = 2;
+  AssistChipKind kind = 3;
+  string payload = 4;
+}
+
+message AssistGuide {
+  string id = 1;
+  string title = 2;
+  string route = 3;
 }
 
 enum AssistNotice {
@@ -413,8 +474,7 @@ enum AssistRefusalReason {
   ASSIST_REFUSAL_REASON_MODEL_FAILED = 6;
   // A turn is already running on this session.
   ASSIST_REFUSAL_REASON_BUSY = 7;
-  // A photo was attached and no vision projector is loaded: the shell draws
-  // its download (or load) step.
+  // The active bundle cannot process the attached image.
   ASSIST_REFUSAL_REASON_VISION_ABSENT = 8;
   // The attachment is a kind the chat does not read (a PDF, a Word file, a
   // video).
@@ -452,7 +512,18 @@ message AssistEvent {
     AssistReading reading = 8;
     // A write was parked: the card to draw. After `cards`, before `answer`.
     AssistPending pending = 9;
+    // The turn was stored: a new chat's first turn names its thread here. Before `answer`.
+    AssistSaved saved = 10;
+    // A detached load ended (`AssistLoadRequest.detach`): where the model stands now.
+    // `session_id` and `turn_id` are 0.
+    AssistStatus loaded = 11;
   }
+}
+
+message AssistSaved {
+  string thread_id = 1;
+  // The thread's title, as stored.
+  string thread_title = 2;
 }
 
 // The model is reading an attachment before it answers: "Reading the photo".
@@ -568,9 +639,10 @@ message AssistSettled {
   // The one line to say, composed by the runtime from the chat's copy
   // ("Done.", "That changed since. Ask again.").
   string line = 4;
-  // What takes each applied write back, in the order the writes ran: one Undo per write, run
-  // by the kit's one Undo door (`history.undo` through an `ActRequest`). Empty unless `outcome`
-  // is applied; a write with no inverse has no entry.
+  // What takes each landed write back, in order. On an applied outcome this covers every step;
+  // on a refusal after partial progress it covers only the earlier steps that landed. Each Undo
+  // runs through the kit's one Undo door (`history.undo` through an `ActRequest`); a write with no
+  // inverse has an empty action entry.
   repeated AssistUndo undo = 5;
 }
 
@@ -580,4 +652,136 @@ message AssistUndo {
   string app = 1;
   string action = 2;
   map<string, Value> input = 3;
+}
+
+// ---------------------------------------------------------------------------
+// The model's files: the transfer is the shell's, every decision about it is here.
+// ---------------------------------------------------------------------------
+
+enum AssistNetwork {
+  ASSIST_NETWORK_UNSPECIFIED = 0;
+  ASSIST_NETWORK_WIFI = 1;
+  ASSIST_NETWORK_CELLULAR = 2;
+  ASSIST_NETWORK_OFFLINE = 3;
+}
+
+// What the phone says of itself. A zero is "not said", never "none".
+message AssistFacts {
+  AssistNetwork network = 1;
+  uint64 free_bytes = 2;
+  uint64 memory_bytes = 3;
+}
+
+enum AssistIntent {
+  ASSIST_INTENT_UNSPECIFIED = 0;
+  // Where the files stand: what is in use, what is on offer, what goes.
+  ASSIST_INTENT_STATUS = 1;
+  // The first download, or the download of a model this release needs.
+  ASSIST_INTENT_DOWNLOAD = 2;
+  // The update row: the current model beside the one in use, or the adapter alone.
+  ASSIST_INTENT_UPDATE = 3;
+}
+
+enum AssistMobileData {
+  ASSIST_MOBILE_DATA_UNSPECIFIED = 0;
+  // Keep what the member chose before (Wi-Fi unless they allowed mobile data).
+  ASSIST_MOBILE_DATA_KEEP = 1;
+  ASSIST_MOBILE_DATA_ALLOW = 2;
+  ASSIST_MOBILE_DATA_WAIT_FOR_WIFI = 3;
+}
+
+message AssistPlanRequest {
+  string models_dir = 1;
+  AssistFacts facts = 2;
+  AssistIntent intent = 3;
+  AssistMobileData mobile_data = 4;
+}
+
+enum AssistStand {
+  ASSIST_STAND_UNSPECIFIED = 0;
+  // No model this release supports is on the phone: the current one is needed.
+  ASSIST_STAND_NEEDS_MODEL = 1;
+  ASSIST_STAND_USE_CURRENT = 2;
+  // The model before the current one still works; the chat uses it and offers the new one.
+  ASSIST_STAND_USE_PREVIOUS = 3;
+}
+
+enum AssistOffer {
+  ASSIST_OFFER_UNSPECIFIED = 0;
+  // The current model, and its adapter in the same download.
+  ASSIST_OFFER_MODEL = 1;
+  // The adapter alone: the model in use is the current one.
+  ASSIST_OFFER_ADAPTER_ONLY = 2;
+  // Unified (base, mmproj, adapter) bundle diff: quotes only digests missing on disk.
+  ASSIST_OFFER_BUNDLE = 3;
+}
+
+enum AssistPlanRefusal {
+  ASSIST_PLAN_REFUSAL_UNSPECIFIED = 0;
+  ASSIST_PLAN_REFUSAL_NO_SPACE = 1;
+  ASSIST_PLAN_REFUSAL_NO_MEMORY = 2;
+  // On mobile data the member has not allowed: ask first.
+  ASSIST_PLAN_REFUSAL_ASK_MOBILE_DATA = 3;
+}
+
+// One file for the shell to fetch, resumably, checking the SHA-256 the publisher states.
+message AssistFile {
+  string url = 1;
+  string file_name = 2;
+  string sha256 = 3;
+  uint64 bytes = 4;
+  bool allow_mobile_data = 5;
+  // On mobile data or offline without permission: the transfer is held until Wi-Fi comes.
+  bool waits_for_wifi = 6;
+  // Content-addressed SHA-256 digest used for bundle deduplication and atomic activation.
+  string digest = 7;
+}
+
+message AssistPlan {
+  AssistStand stand = 1;
+  // The model to load now, as a path in `models_dir`; empty when none is to be loaded.
+  string load_path = 2;
+  AssistOffer offer = 3;
+  // What the offer quotes: the model and its adapter, or the adapter alone.
+  uint64 offer_bytes = 4;
+  // Files in `models_dir` to delete: the model before the current one once the current one is in
+  // use, an older model, and an adapter the release does not name.
+  repeated string delete = 5;
+  repeated AssistFile fetch = 6;
+  AssistPlanRefusal refusal = 7;
+  // With NO_SPACE: what is needed and what is free.
+  uint64 need_bytes = 8;
+  uint64 free_bytes = 9;
+  // The model reloads now: an adapter landed and no turn is running.
+  bool reload = 10;
+  // The chat needs the current model and an older one is still on the phone.
+  bool update_needed = 11;
+  // A deterministic stand-in model answers instead of a file: a debug build run with
+  // `CENTRAID_MOCK_MODEL=1`, or a test. Nothing is fetched or loaded; the chat is ready.
+  bool mock = 12;
+  // Files belonging to the selected bundle. An empty adapter path selects stock inference.
+  string projector_path = 13;
+  string adapter_path = 14;
+}
+
+enum AssistFinishedWhich {
+  ASSIST_FINISHED_WHICH_UNSPECIFIED = 0;
+  ASSIST_FINISHED_WHICH_MODEL = 1;
+  ASSIST_FINISHED_WHICH_ADAPTER = 2;
+  ASSIST_FINISHED_WHICH_VISION = 3;
+}
+
+// A transfer the shell ran ended. Answered with the next plan: the adapter to fetch after its
+// model, the load, a reload held back by a running turn, or the retry of a model that did not
+// arrive. A missing adapter is never an error: the model runs alone.
+message AssistFinishedRequest {
+  string models_dir = 1;
+  AssistFinishedWhich which = 2;
+  bool ok = 3;
+  AssistFacts facts = 4;
+}
+
+// The chat opened again: a reload held back by a running turn happens now.
+message AssistOpenedRequest {
+  string models_dir = 1;
 }

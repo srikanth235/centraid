@@ -1,0 +1,11 @@
+room pushed_page key="money/rules"
+  header title="Rules" subtitle="1 rule"
+    back "Money" #back
+    key add sym="Plus" "New rule" #key/add
+  ready
+    section #section/rules
+      trailing "Apply to earlier rows" sym="CheckCircle" #rules/apply
+      row #rule/01900000-0000-7000-8000-000000000401 "MKT FRESH" meta="contains · files under Groceries · shown as Market Fresh" chevron swipe="Delete" #rule/01900000-0000-7000-8000-000000000401/delete
+        menu #rule/01900000-0000-7000-8000-000000000401/menu
+          section
+            item "Edit" #rule/01900000-0000-7000-8000-000000000401/edit

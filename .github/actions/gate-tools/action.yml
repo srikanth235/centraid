@@ -1,6 +1,6 @@
 name: Install the gate's external tools
 description: >-
-  cargo-deny, cargo-nextest, actionlint and buf at the pins below. The ONE place these versions are stated: `gate.yml`'s lanes and `nightly.yml`'s `gate` job both use this action, so a bump is one edit. Under CI a missing tool FAILS its step rather than skipping, so a broken install reds the lane. Requires the Rust toolchain on PATH (the `setup` action with `rust: "true"` first).
+  cargo-deny, cargo-nextest, actionlint and buf at the pins below, and the runner's headless Chrome for `design-render`. The ONE place these versions are stated: `gate.yml`'s lanes and `nightly.yml`'s `gate` job both use this action, so a bump is one edit. Under CI a missing tool FAILS its step rather than skipping, so a broken install reds the lane. Requires the Rust toolchain on PATH (the `setup` action with `rust: "true"` first).
 
 runs:
   using: composite
@@ -23,3 +23,19 @@ runs:
         curl -sSfL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" | tar -xz -C /usr/local/bin actionlint
         curl -sSfL "https://github.com/bufbuild/buf/releases/download/v${BUF_VERSION}/buf-Linux-x86_64" -o /usr/local/bin/buf
         chmod +x /usr/local/bin/buf
+    # Ubuntu 24.04's AppArmor can deny Chrome's sandbox a user namespace; the runner allows it.
+    - shell: bash
+      run: |
+        set -euo pipefail
+        chrome="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+        if [ -z "${chrome}" ]; then
+          echo "::error::gate-tools: no Chrome on the runner; design-render needs one"
+          exit 1
+        fi
+        smoke() { [[ "$("${chrome}" --headless=new --disable-gpu --no-first-run --dump-dom "data:text/html,<p>ok</p>" 2>/dev/null || true)" == *"<p>ok</p>"* ]]; }
+        if ! smoke; then
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          smoke || { echo "::error::gate-tools: ${chrome} cannot render headless"; exit 1; }
+        fi
+        "${chrome}" --version
+        echo "CENTRAID_CHROME=${chrome}" >> "${GITHUB_ENV}"

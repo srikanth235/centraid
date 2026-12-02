@@ -31,6 +31,9 @@ CREATE TABLE token (
 
 CREATE INDEX token_by_vault ON token (vault, created_at_ms, token_hash);
 
+-- The prune of abandoned read-only restore tokens by age.
+CREATE INDEX token_read_by_time ON token (created_at_ms) WHERE kind = 'read';
+
 -- What a takeover leaves of a token it revoked: the hash, so the old phone
 -- still hears "moved". Never the token.
 CREATE TABLE revoked_token (
@@ -55,9 +58,24 @@ CREATE TABLE claim (
   epoch         INTEGER NOT NULL CHECK (epoch >= 2),
   head_seen     BLOB    CHECK (head_seen IS NULL OR length(head_seen) = 32),
   nonce         BLOB    NOT NULL CHECK (length(nonce) = 40),
+  token_hash    BLOB    NOT NULL CHECK (length(token_hash) = 32),
   signature     BLOB    NOT NULL CHECK (length(signature) = 64),
   claimed_at_ms INTEGER NOT NULL
 ) STRICT;
+
+-- Provenance of every accepted pair/claim/read grant so an exact retry after
+-- a dropped reply can answer with the token's current status.
+CREATE TABLE grant_receipt (
+  vault         BLOB    NOT NULL REFERENCES vault (vault) ON DELETE CASCADE,
+  request_sig   BLOB    NOT NULL CHECK (length(request_sig) = 64),
+  token_hash    BLOB    NOT NULL CHECK (length(token_hash) = 32),
+  kind          TEXT    NOT NULL CHECK (kind IN ('secret', 'claim', 'read')),
+  epoch         INTEGER NOT NULL CHECK (epoch >= 0),
+  created_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (vault, request_sig)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX grant_receipt_by_time ON grant_receipt (created_at_ms);
 
 -- A nonce is stateless (R2): POST nonce writes nothing, and a row exists only
 -- for a nonce a request with a valid signature spent. It names no vault.
@@ -136,16 +154,19 @@ CREATE TABLE snapshot (
 -- The held snapshots of a vault.
 CREATE INDEX snapshot_held ON snapshot (vault, name) WHERE held_at_ms IS NOT NULL;
 
--- The head, as the phone signed it. Keys run head -> snapshot -> object.
+-- The head points at its snapshot; signed fields live in snapshot alone.
 CREATE TABLE head (
   vault         BLOB    PRIMARY KEY REFERENCES vault (vault) ON DELETE CASCADE,
   name          BLOB    NOT NULL CHECK (length(name) = 32),
-  prev          BLOB    CHECK (prev IS NULL OR length(prev) = 32),
-  taken_at_ms   INTEGER NOT NULL,
-  epoch         INTEGER NOT NULL,
-  generation    INTEGER NOT NULL,
-  writes        INTEGER NOT NULL,
   set_at_ms     INTEGER NOT NULL,
-  signature     BLOB    NOT NULL CHECK (length(signature) = 64),
   FOREIGN KEY (vault, name) REFERENCES snapshot (vault, name)
+) STRICT;
+
+-- One opaque signed Pkarr discovery packet per vault, re-announced hourly by
+-- the gateway without holding any signing or decryption key.
+CREATE TABLE discovery_packet (
+  vault         BLOB    PRIMARY KEY REFERENCES vault (vault) ON DELETE CASCADE,
+  slot          INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 7),
+  packet        BLOB    NOT NULL CHECK (length(packet) <= 1000),
+  updated_ms    INTEGER NOT NULL
 ) STRICT;

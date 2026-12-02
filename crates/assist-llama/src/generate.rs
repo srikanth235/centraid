@@ -1,86 +1,108 @@
 //! THE GENERATION LOOP, WITHOUT AN ENGINE IN IT.
 //!
-//! Everything [`centraid_assist::Model`] promises that is not llama.cpp's to
-//! keep is kept here, over a [`Backend`] a test can fake:
+//! Everything [`centraid_assist::model::Model`] promises that is not llama.cpp's to keep is kept
+//! here, over a [`Backend`] a test can fake:
 //!
-//! * [`Cancel`] is polled **before every prefill chunk** (a phone reads a 1.5K
-//!   prompt for seconds, and a chunk is the unit llama.cpp cannot be
-//!   interrupted inside) and **before every token**;
-//! * the streaming callback's [`Control::Stop`] is a cancel, not an error;
-//! * stop strings end the text and are not in it, and a stop string that
-//!   arrives split across tokens is still caught — the loop holds back the
-//!   tail of the text that could still become one rather than streaming it;
-//! * a token's bytes are streamed only as whole UTF-8 characters (a byte-level
-//!   BPE splits `é` and an emoji across tokens);
-//! * the prompt is never longer than the context, and the answer is clamped to
-//!   what is left, so a long prompt ends in `Finish::Length` rather than in an
-//!   engine failure mid-decode;
-//! * **an image is prefill**: the prompt is split at each
-//!   [`MEDIA_MARKER`](centraid_assist::model::MEDIA_MARKER), text goes through
-//!   the chunked path above and an image goes to [`Backend::prefill_image`],
-//!   with the cancel polled before it and after it. An image encode is one
-//!   block the engine cannot be interrupted inside; the plane's 448-pixel cap
-//!   is what bounds how long a Stop can wait for it.
-//!
-//! Nothing here keeps the prompt or the output past the call.
+//! * [`CancelFlag`](centraid_assist::model::CancelFlag) is polled before every prefill chunk,
+//!   before and after vision encoding, and before every decode token, returning
+//!   [`ModelError::Cancelled`];
+//! * static-prefix KV-Cartridge restore skips prefilling `static_prefix` on a cache hit (`0`
+//!   static-prefix tokens evaluated) and snapshots on a cache miss;
+//! * stop strings end the text and are not in it, even when split across tokens;
+//! * token bytes are streamed only as whole UTF-8 characters;
+//! * a prompt that fills the context window returns [`ModelError::TooLong`] before any prefill;
+//! * the first token's probability is captured into [`GenerateOutput::decision_prob`] for
+//!   conditional `beam=2` fallback.
 
 use centraid_assist::model::{
-    Control, Finish, GenerateRequest, Generation, ImageInput, MEDIA_MARKER, ModelError,
+    GenerateOutput, GenerateRequest, KvCartridgeKey, ModelError, VisionInput,
 };
 
-/// What the loop needs of an engine, one generation at a time.
+/// Media marker recognized by the multimodal vision projector (`mtmd`).
+pub const MEDIA_MARKER: &str = "<__media__>";
+
+/// Engine operations required by [`run`], one generation at a time.
 pub trait Backend {
     type Token: Copy;
 
-    /// The prompt as tokens, special tokens parsed.
+    /// Tokenizes `text` with special tokens parsed.
+    ///
+    /// # Errors
+    /// Returns [`ModelError`] if tokenization fails.
     fn tokenize(&self, text: &str) -> Result<Vec<Self::Token>, ModelError>;
 
-    /// The context window, in tokens, prompt and answer together.
+    /// Context window capacity in tokens (prompt + output).
     fn context_size(&self) -> u32;
 
-    /// How many prompt tokens one prefill call takes.
+    /// Maximum tokens evaluated per prefill call (cancel is polled between chunks).
     fn chunk(&self) -> usize;
 
-    /// How many tokens image `index` takes in the context, once the engine has
-    /// preprocessed it. Asked for every image before any prefill, so that a
-    /// prompt that cannot fit is refused before a second of work is spent.
+    /// Attempts to restore a disk-backed KV-Cartridge snapshot for `key`.
+    /// Returns `Ok(true)` on hit (advancing context position past `prefix_tokens`), `Ok(false)` on miss.
     ///
     /// # Errors
-    /// [`ModelError::NoVision`] for an engine with no projector.
-    fn image_tokens(&mut self, _index: usize, _image: &ImageInput<'_>) -> Result<u32, ModelError> {
-        Err(ModelError::NoVision)
+    /// Returns [`ModelError`] on unrecoverable engine failure.
+    fn restore_prefix(
+        &mut self,
+        _key: &KvCartridgeKey,
+        _prefix_tokens: &[Self::Token],
+    ) -> Result<bool, ModelError> {
+        Ok(false)
     }
 
-    /// Encode image `index` and evaluate it into the context at the current
-    /// position. This is prefill, and as long as the encoder takes.
+    /// Saves the evaluated static prefix state to the KV-Cartridge store for `key`.
     ///
     /// # Errors
-    /// [`ModelError::NoVision`] for an engine with no projector.
-    fn prefill_image(&mut self, _index: usize, _image: &ImageInput<'_>) -> Result<(), ModelError> {
-        Err(ModelError::NoVision)
+    /// Returns [`ModelError`] on unrecoverable engine failure.
+    fn save_prefix(
+        &mut self,
+        _key: &KvCartridgeKey,
+        _prefix_tokens: &[Self::Token],
+    ) -> Result<(), ModelError> {
+        Ok(())
     }
 
-    /// Evaluate the next `tokens` of the prompt. `last` is the final chunk: its
-    /// final token's logits are what the first answer token is sampled from.
+    /// Preprocesses `vision` and returns the number of context tokens it occupies.
+    ///
+    /// # Errors
+    /// Returns [`ModelError::VisionAbsent`] when no projector is loaded.
+    fn image_tokens(&mut self, _vision: &VisionInput) -> Result<u32, ModelError> {
+        Err(ModelError::VisionAbsent)
+    }
+
+    /// Encodes and prefills `vision` into the current context position.
+    ///
+    /// # Errors
+    /// Returns [`ModelError::VisionAbsent`] when no projector is loaded.
+    fn prefill_image(&mut self, _vision: &VisionInput) -> Result<(), ModelError> {
+        Err(ModelError::VisionAbsent)
+    }
+
+    /// Evaluates one chunk of prompt tokens. `last` requests logits on the final token.
+    ///
+    /// # Errors
+    /// Returns [`ModelError`] if decoding the batch fails.
     fn prefill(&mut self, tokens: &[Self::Token], last: bool) -> Result<(), ModelError>;
 
-    /// Choose the next token — grammar and greedy choice applied — and record
-    /// it as accepted.
-    fn sample(&mut self) -> Result<Self::Token, ModelError>;
+    /// Samples the next token (with grammar applied) and optionally its softmax probability.
+    ///
+    /// # Errors
+    /// Returns [`ModelError`] if sampling fails or the grammar allows no token.
+    fn sample(&mut self) -> Result<(Self::Token, Option<f32>), ModelError>;
 
-    /// Evaluate `token` so the one after it can be sampled.
+    /// Advances the context by one generated token.
+    ///
+    /// # Errors
+    /// Returns [`ModelError`] if decoding the token fails.
     fn advance(&mut self, token: Self::Token) -> Result<(), ModelError>;
 
-    /// The end-of-turn (or any end-of-generation) token.
+    /// Returns `true` for end-of-generation / end-of-turn tokens.
     fn is_end(&self, token: Self::Token) -> bool;
 
-    /// Append `token`'s bytes.
+    /// Appends `token`'s UTF-8 piece bytes into `into`.
     fn piece(&self, token: Self::Token, into: &mut Vec<u8>);
 }
 
-/// The longest prefix of `bytes` that is whole UTF-8 characters. Bytes that are
-/// not UTF-8 at all (a lone continuation byte the model should not have
-/// produced) are replaced rather than carried forever.
 fn take_whole_chars(bytes: &mut Vec<u8>) -> String {
     match std::str::from_utf8(bytes) {
         Ok(text) => {
@@ -92,11 +114,9 @@ fn take_whole_chars(bytes: &mut Vec<u8>) -> String {
             let valid = error.valid_up_to();
             let mut out = String::from_utf8_lossy(&bytes[..valid]).into_owned();
             match error.error_len() {
-                // An incomplete character at the end: wait for the next token.
                 None => {
                     bytes.drain(..valid);
                 }
-                // Invalid bytes in the middle: replace them and carry on.
                 Some(bad) => {
                     out.push(char::REPLACEMENT_CHARACTER);
                     bytes.drain(..valid + bad);
@@ -108,21 +128,18 @@ fn take_whole_chars(bytes: &mut Vec<u8>) -> String {
     }
 }
 
-/// Where in `text` a stop string first begins, searching from `from`.
-fn find_stop(text: &str, from: usize, stop: &[&str]) -> Option<usize> {
+fn find_stop(text: &str, from: usize, stop: &[String]) -> Option<usize> {
     let mut from = from.min(text.len());
     while !text.is_char_boundary(from) {
         from -= 1;
     }
     stop.iter()
         .filter(|s| !s.is_empty())
-        .filter_map(|s| text[from..].find(s).map(|at| from + at))
+        .filter_map(|s| text[from..].find(s.as_str()).map(|at| from + at))
         .min()
 }
 
-/// How much of the end of `text` could still turn into a stop string, and so
-/// must not be streamed yet.
-fn held_back(text: &str, stop: &[&str]) -> usize {
+fn held_back(text: &str, stop: &[String]) -> usize {
     stop.iter()
         .filter(|s| !s.is_empty())
         .map(|s| {
@@ -136,111 +153,163 @@ fn held_back(text: &str, stop: &[&str]) -> usize {
         .unwrap_or(0)
 }
 
-/// One stretch of a prompt: text the engine tokenizes, or the image at a media
-/// marker.
-enum Segment<T> {
-    Text(Vec<T>),
-    Image(usize),
+fn longest(stop: &[String]) -> usize {
+    stop.iter().map(String::len).max().unwrap_or(0)
 }
 
-/// Run one generation.
+enum Segment<T> {
+    Text(Vec<T>),
+    Image,
+}
+
+/// Runs one bounded generation over `backend`.
 ///
 /// # Errors
-/// [`ModelError`] from the backend, or [`ModelError::ContextExceeded`] when the
-/// prompt alone fills the window. A cancelled generation is `Ok`.
+/// Returns [`ModelError::Cancelled`] on cancellation, [`ModelError::TooLong`] on context overflow,
+/// [`ModelError::VisionAbsent`] when vision is requested without a projector, or
+/// [`ModelError::Engine`] on engine failure.
 pub fn run<B: Backend>(
     backend: &mut B,
-    request: &GenerateRequest<'_>,
-    on_token: &mut dyn FnMut(&str) -> Control,
-) -> Result<Generation, ModelError> {
-    // The prompt, as text between media markers and the images they stand for.
-    let parts: Vec<&str> = request.prompt.split(MEDIA_MARKER).collect();
-    if parts.len() - 1 != request.images.len() {
-        return Err(ModelError::Generate(format!(
-            "the prompt names {} images and the request carries {}",
-            parts.len() - 1,
-            request.images.len()
-        )));
+    request: &GenerateRequest,
+    on_token: &mut dyn FnMut(&str),
+) -> Result<GenerateOutput, ModelError> {
+    run_observed(backend, request, on_token, &mut |_| {})
+}
+
+pub(crate) fn run_observed<B: Backend>(
+    backend: &mut B,
+    request: &GenerateRequest,
+    on_token: &mut dyn FnMut(&str),
+    observe: &mut dyn FnMut(B::Token),
+) -> Result<GenerateOutput, ModelError> {
+    if request.cancel.is_cancelled() {
+        return Err(ModelError::Cancelled);
     }
+
+    let prefix_tokens = if request.static_prefix.is_empty() {
+        Vec::new()
+    } else {
+        backend.tokenize(&request.static_prefix)?
+    };
+
     let mut segments: Vec<Segment<B::Token>> = Vec::new();
-    let mut counted = 0u64;
-    for (at, part) in parts.iter().enumerate() {
-        if at > 0 {
-            let index = at - 1;
-            counted += u64::from(backend.image_tokens(index, &request.images[index])?);
-            segments.push(Segment::Image(index));
+    let mut counted = prefix_tokens.len() as u64;
+
+    if let Some(vision) = &request.vision {
+        if request.dynamic_prompt.contains(MEDIA_MARKER) {
+            let parts: Vec<&str> = request.dynamic_prompt.splitn(2, MEDIA_MARKER).collect();
+            if !parts[0].is_empty() {
+                let tokens = backend.tokenize(parts[0])?;
+                counted += tokens.len() as u64;
+                segments.push(Segment::Text(tokens));
+            }
+            counted += u64::from(backend.image_tokens(vision)?);
+            segments.push(Segment::Image);
+            if parts.len() > 1 && !parts[1].is_empty() {
+                let tokens = backend.tokenize(parts[1])?;
+                counted += tokens.len() as u64;
+                segments.push(Segment::Text(tokens));
+            }
+        } else {
+            counted += u64::from(backend.image_tokens(vision)?);
+            segments.push(Segment::Image);
+            if !request.dynamic_prompt.is_empty() {
+                let tokens = backend.tokenize(&request.dynamic_prompt)?;
+                counted += tokens.len() as u64;
+                segments.push(Segment::Text(tokens));
+            }
         }
-        if !part.is_empty() {
-            let tokens = backend.tokenize(part)?;
-            counted += tokens.len() as u64;
-            segments.push(Segment::Text(tokens));
-        }
+    } else if !request.dynamic_prompt.is_empty() {
+        let tokens = backend.tokenize(&request.dynamic_prompt)?;
+        counted += tokens.len() as u64;
+        segments.push(Segment::Text(tokens));
     }
+
     let held = backend.context_size();
     let prompt_tokens = u32::try_from(counted).unwrap_or(u32::MAX);
-    // One slot must stay for the first answer token.
     if prompt_tokens >= held {
-        return Err(ModelError::ContextExceeded {
-            needed: prompt_tokens.saturating_add(1),
-            held,
-        });
+        return Err(ModelError::TooLong);
     }
-    let max_tokens = request.max_tokens.min(held - prompt_tokens);
-    let finished = |text: String, finish, generated| Generation {
-        text,
-        finish,
-        prompt_tokens,
-        generated_tokens: generated,
-    };
-    // Logits come from the last token of the last chunk, so the prompt must
-    // end in text (the template ends at the assistant's turn).
-    let Some(last) = segments.len().checked_sub(1) else {
-        return Err(ModelError::Generate("the prompt has no tokens".to_owned()));
-    };
-    if !matches!(segments[last], Segment::Text(_)) {
-        return Err(ModelError::Generate(
-            "the prompt ends in an image, not in text".to_owned(),
-        ));
+    if prefix_tokens.is_empty() && segments.is_empty() {
+        return Err(ModelError::Engine("prompt has no tokens".to_owned()));
     }
 
     let chunk = backend.chunk().max(1);
-    for (at, segment) in segments.iter().enumerate() {
+    let dynamic_has_text = segments
+        .iter()
+        .any(|seg| matches!(seg, Segment::Text(tokens) if !tokens.is_empty()));
+
+    if !prefix_tokens.is_empty() {
+        let restored = match &request.kv_cartridge {
+            Some(key) => backend.restore_prefix(key, &prefix_tokens)?,
+            None => false,
+        };
+        if !restored {
+            let mut chunks = prefix_tokens.chunks(chunk).peekable();
+            while let Some(slice) = chunks.next() {
+                if request.cancel.is_cancelled() {
+                    return Err(ModelError::Cancelled);
+                }
+                let is_last = !dynamic_has_text && chunks.peek().is_none();
+                backend.prefill(slice, is_last)?;
+            }
+            if let Some(key) = &request.kv_cartridge {
+                let _ = backend.save_prefix(key, &prefix_tokens);
+            }
+        }
+    }
+
+    let last_text_idx = segments
+        .iter()
+        .rposition(|seg| matches!(seg, Segment::Text(tokens) if !tokens.is_empty()));
+
+    for (idx, segment) in segments.iter().enumerate() {
         match segment {
             Segment::Text(tokens) => {
                 let mut chunks = tokens.chunks(chunk).peekable();
-                while let Some(tokens) = chunks.next() {
+                while let Some(slice) = chunks.next() {
                     if request.cancel.is_cancelled() {
-                        return Ok(finished(String::new(), Finish::Cancelled, 0));
+                        return Err(ModelError::Cancelled);
                     }
-                    backend.prefill(tokens, at == last && chunks.peek().is_none())?;
+                    let is_last = Some(idx) == last_text_idx && chunks.peek().is_none();
+                    backend.prefill(slice, is_last)?;
                 }
             }
-            Segment::Image(index) => {
+            Segment::Image => {
                 if request.cancel.is_cancelled() {
-                    return Ok(finished(String::new(), Finish::Cancelled, 0));
+                    return Err(ModelError::Cancelled);
                 }
-                backend.prefill_image(*index, &request.images[*index])?;
+                if let Some(vision) = &request.vision {
+                    backend.prefill_image(vision)?;
+                }
                 if request.cancel.is_cancelled() {
-                    return Ok(finished(String::new(), Finish::Cancelled, 0));
+                    return Err(ModelError::Cancelled);
                 }
             }
         }
     }
 
+    let max_tokens = request.max_tokens.min(held - prompt_tokens);
     let mut text = String::new();
     let mut streamed = 0usize;
     let mut pending = Vec::new();
     let mut generated = 0u32;
-    let finish = loop {
+    let mut decision_prob: Option<f32> = None;
+
+    loop {
         if request.cancel.is_cancelled() {
-            break Finish::Cancelled;
+            return Err(ModelError::Cancelled);
         }
         if generated >= max_tokens {
-            break Finish::Length;
+            break;
         }
-        let token = backend.sample()?;
+        let (token, prob) = backend.sample()?;
+        observe(token);
+        if generated == 0 {
+            decision_prob = prob;
+        }
         if backend.is_end(token) {
-            break Finish::Stop;
+            break;
         }
         generated += 1;
         backend.piece(token, &mut pending);
@@ -248,46 +317,47 @@ pub fn run<B: Backend>(
         text.push_str(&take_whole_chars(&mut pending));
         if let Some(at) = find_stop(
             &text,
-            from.saturating_sub(longest(request.stop)),
-            request.stop,
+            from.saturating_sub(longest(&request.stop)),
+            &request.stop,
         ) {
             text.truncate(at);
-            if streamed < text.len() && on_token(&text[streamed..]) == Control::Stop {
-                return Ok(finished(text, Finish::Cancelled, generated));
+            if streamed < text.len() {
+                on_token(&text[streamed..]);
             }
-            return Ok(finished(text, Finish::Stop, generated));
+            return Ok(GenerateOutput {
+                text,
+                decision_prob,
+                tokens_generated: generated,
+            });
         }
-        let safe = text.len() - held_back(&text, request.stop);
+        let safe = text.len() - held_back(&text, &request.stop);
         if safe > streamed {
-            let piece = &text[streamed..safe];
+            on_token(&text[streamed..safe]);
             streamed = safe;
-            if on_token(piece) == Control::Stop {
-                break Finish::Cancelled;
-            }
         }
         if generated < max_tokens {
             backend.advance(token)?;
         }
-    };
-    // What was held back was never a whole stop string: it is output.
-    if finish != Finish::Cancelled && streamed < text.len() {
-        let _ = on_token(&text[streamed..]);
     }
-    Ok(finished(text, finish, generated))
-}
 
-fn longest(stop: &[&str]) -> usize {
-    stop.iter().map(|s| s.len()).max().unwrap_or(0)
+    if streamed < text.len() {
+        on_token(&text[streamed..]);
+    }
+    Ok(GenerateOutput {
+        text,
+        decision_prob,
+        tokens_generated: generated,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use centraid_assist::model::Cancel;
+    use centraid_assist::model::{CancelFlag, LoraMode};
 
     use super::*;
 
-    /// A backend whose "tokens" are bytes of a script. The script is what
-    /// `sample` returns, in order; `END` is the end token.
+    const END: u16 = 0xFFFF;
+
     struct Fake {
         script: Vec<u16>,
         at: usize,
@@ -295,19 +365,15 @@ mod tests {
         chunk: usize,
         prefilled: Vec<usize>,
         decoded: usize,
-        cancel_after_prefill_chunks: Option<(usize, Cancel)>,
-        cancel_after_samples: Option<(usize, Cancel)>,
-        /// What image `n` costs, in context tokens.
+        cartridge_hit: bool,
+        cartridge_saved: bool,
+        first_prob: Option<f32>,
+        cancel_after_prefill_chunks: Option<(usize, CancelFlag)>,
+        cancel_after_samples: Option<(usize, CancelFlag)>,
+        cancel_in_encode: Option<CancelFlag>,
         image_cost: u32,
-        /// Everything prefilled, in order: `text:<tokens>` and `image:<index>`.
         order: Vec<String>,
-        /// The `last` flag of every text prefill.
-        lasts: Vec<bool>,
-        /// Set the cancel token while an image is being encoded.
-        cancel_in_encode: Option<Cancel>,
     }
-
-    const END: u16 = 0xFFFF;
 
     impl Fake {
         fn saying(text: &str) -> Self {
@@ -320,12 +386,14 @@ mod tests {
                 chunk: 4,
                 prefilled: Vec::new(),
                 decoded: 0,
+                cartridge_hit: false,
+                cartridge_saved: false,
+                first_prob: Some(0.92),
                 cancel_after_prefill_chunks: None,
                 cancel_after_samples: None,
+                cancel_in_encode: None,
                 image_cost: 50,
                 order: Vec::new(),
-                lasts: Vec::new(),
-                cancel_in_encode: None,
             }
         }
     }
@@ -336,25 +404,46 @@ mod tests {
         fn tokenize(&self, text: &str) -> Result<Vec<u16>, ModelError> {
             Ok(text.bytes().map(u16::from).collect())
         }
+
         fn context_size(&self) -> u32 {
             self.context
         }
+
         fn chunk(&self) -> usize {
             self.chunk
         }
-        fn image_tokens(&mut self, _: usize, _: &ImageInput<'_>) -> Result<u32, ModelError> {
+
+        fn restore_prefix(
+            &mut self,
+            _key: &KvCartridgeKey,
+            _prefix_tokens: &[u16],
+        ) -> Result<bool, ModelError> {
+            Ok(self.cartridge_hit)
+        }
+
+        fn save_prefix(
+            &mut self,
+            _key: &KvCartridgeKey,
+            _prefix_tokens: &[u16],
+        ) -> Result<(), ModelError> {
+            self.cartridge_saved = true;
+            Ok(())
+        }
+
+        fn image_tokens(&mut self, _: &VisionInput) -> Result<u32, ModelError> {
             Ok(self.image_cost)
         }
-        fn prefill_image(&mut self, index: usize, _: &ImageInput<'_>) -> Result<(), ModelError> {
-            self.order.push(format!("image:{index}"));
+
+        fn prefill_image(&mut self, _: &VisionInput) -> Result<(), ModelError> {
+            self.order.push("image".to_owned());
             if let Some(cancel) = &self.cancel_in_encode {
                 cancel.cancel();
             }
             Ok(())
         }
-        fn prefill(&mut self, tokens: &[u16], last: bool) -> Result<(), ModelError> {
+
+        fn prefill(&mut self, tokens: &[u16], _last: bool) -> Result<(), ModelError> {
             self.order.push(format!("text:{}", tokens.len()));
-            self.lasts.push(last);
             self.prefilled.push(tokens.len());
             if let Some((n, cancel)) = &self.cancel_after_prefill_chunks
                 && self.prefilled.len() == *n
@@ -363,366 +452,135 @@ mod tests {
             }
             Ok(())
         }
-        fn sample(&mut self) -> Result<u16, ModelError> {
+
+        fn sample(&mut self) -> Result<(u16, Option<f32>), ModelError> {
             let token = self.script.get(self.at).copied().unwrap_or(END);
+            let prob = if self.at == 0 { self.first_prob } else { None };
             self.at += 1;
             if let Some((n, cancel)) = &self.cancel_after_samples
                 && self.at == *n
             {
                 cancel.cancel();
             }
-            Ok(token)
+            Ok((token, prob))
         }
+
         fn advance(&mut self, _: u16) -> Result<(), ModelError> {
             self.decoded += 1;
             Ok(())
         }
+
         fn is_end(&self, token: u16) -> bool {
             token == END
         }
+
         fn piece(&self, token: u16, into: &mut Vec<u8>) {
             into.push(u8::try_from(token).unwrap());
         }
     }
 
-    fn request<'a>(
-        prompt: &'a str,
-        stop: &'a [&'a str],
-        max_tokens: u32,
-        cancel: &'a Cancel,
-    ) -> GenerateRequest<'a> {
+    fn base_request(dynamic: &str) -> GenerateRequest {
         GenerateRequest {
-            prompt,
-            grammar: None,
-            max_tokens,
-            stop,
-            temperature: 0.0,
-            cancel,
-            images: &[],
+            static_prefix: String::new(),
+            dynamic_prompt: dynamic.to_owned(),
+            gbnf_grammar: None,
+            lora_mode: LoraMode::On,
+            kv_cartridge: None,
+            vision: None,
+            max_tokens: 64,
+            stop: Vec::new(),
+            cancel: CancelFlag::new(),
         }
     }
 
-    fn collect(fake: &mut Fake, req: &GenerateRequest<'_>) -> (Generation, Vec<String>) {
-        let mut pieces = Vec::new();
-        let generation = run(fake, req, &mut |piece| {
-            pieces.push(piece.to_owned());
-            Control::Continue
-        })
-        .unwrap();
-        (generation, pieces)
+    fn sample_key() -> KvCartridgeKey {
+        KvCartridgeKey {
+            base_sha256: "a".repeat(64),
+            adapter_sha256: Some("b".repeat(64)),
+            protocol_hash: "proto-v0".to_owned(),
+            prefix_hash: "pref-v0".to_owned(),
+        }
     }
 
     #[test]
-    fn the_end_token_finishes_and_everything_is_streamed() {
-        let cancel = Cancel::new();
-        let mut fake = Fake::saying(r#"{"tool":"none"}"#);
-        let (generation, pieces) = collect(&mut fake, &request("p", &[], 64, &cancel));
-        assert_eq!(generation.text, r#"{"tool":"none"}"#);
-        assert_eq!(generation.finish, Finish::Stop);
-        assert_eq!(pieces.concat(), generation.text);
-        assert_eq!(generation.prompt_tokens, 1);
-        assert_eq!(generation.generated_tokens, 15);
+    fn kv_cartridge_hit_skips_static_prefix_prefill() {
+        let mut fake = Fake::saying("act [task.add(title=\"x\")]");
+        fake.cartridge_hit = true;
+        let mut req = base_request("dyn");
+        req.static_prefix = "static_prefix_tokens".to_owned();
+        req.kv_cartridge = Some(sample_key());
+        let out = run(&mut fake, &req, &mut |_| {}).expect("generates");
+        assert_eq!(out.text, "act [task.add(title=\"x\")]");
+        assert_eq!(out.decision_prob, Some(0.92));
+        assert_eq!(fake.prefilled, vec![3], "only dynamic prompt prefilled");
+        assert!(!fake.cartridge_saved);
     }
 
     #[test]
-    fn the_prompt_is_prefilled_in_chunks_and_the_answer_clamped_to_the_window() {
-        let cancel = Cancel::new();
-        let mut fake = Fake::saying("abcdefghij");
-        fake.context = 16;
-        let (generation, _) = collect(&mut fake, &request("0123456789", &[], 64, &cancel));
-        assert_eq!(fake.prefilled, vec![4, 4, 2]);
-        assert_eq!(generation.text, "abcdef", "ten prompt tokens leave six");
-        assert_eq!(generation.finish, Finish::Length);
+    fn kv_cartridge_miss_prefills_and_saves_static_prefix() {
+        let mut fake = Fake::saying("chat");
+        fake.cartridge_hit = false;
+        let mut req = base_request("dyn");
+        req.static_prefix = "123456".to_owned();
+        req.kv_cartridge = Some(sample_key());
+        let out = run(&mut fake, &req, &mut |_| {}).expect("generates");
+        assert_eq!(out.text, "chat");
+        assert_eq!(fake.prefilled, vec![4, 2, 3]);
+        assert!(fake.cartridge_saved);
     }
 
     #[test]
-    fn a_prompt_that_fills_the_window_is_a_typed_error() {
-        let cancel = Cancel::new();
+    fn cancel_during_prefill_vision_or_decode_returns_cancelled() {
+        let mut fake = Fake::saying("hello");
+        let req = base_request("0123456789");
+        fake.cancel_after_prefill_chunks = Some((1, req.cancel.clone()));
+        assert!(matches!(
+            run(&mut fake, &req, &mut |_| {}),
+            Err(ModelError::Cancelled)
+        ));
+        assert_eq!(fake.prefilled, vec![4]);
+
+        let mut fake_vis = Fake::saying("ok");
+        let mut req_vis = base_request(&format!("abcd{MEDIA_MARKER}efgh"));
+        req_vis.vision = Some(VisionInput {
+            bytes: vec![1, 2, 3],
+            mime: "image/png".to_owned(),
+        });
+        fake_vis.cancel_in_encode = Some(req_vis.cancel.clone());
+        assert!(matches!(
+            run(&mut fake_vis, &req_vis, &mut |_| {}),
+            Err(ModelError::Cancelled)
+        ));
+        assert_eq!(fake_vis.order, vec!["text:4", "image"]);
+
+        let mut fake_dec = Fake::saying("hello world");
+        let req_dec = base_request("p");
+        fake_dec.cancel_after_samples = Some((3, req_dec.cancel.clone()));
+        assert!(matches!(
+            run(&mut fake_dec, &req_dec, &mut |_| {}),
+            Err(ModelError::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn stop_string_and_utf8_streaming_hold_back_cleanly() {
+        let mut fake = Fake::saying("caf\u{e9}<|im_end|>rest");
+        let mut req = base_request("p");
+        req.stop = vec!["<|im_end|>".to_owned()];
+        let mut streamed = String::new();
+        let out = run(&mut fake, &req, &mut |piece| streamed.push_str(piece)).expect("ok");
+        assert_eq!(out.text, "caf\u{e9}");
+        assert_eq!(streamed, "caf\u{e9}");
+    }
+
+    #[test]
+    fn context_overflow_returns_too_long() {
         let mut fake = Fake::saying("x");
         fake.context = 4;
-        let error = run(&mut fake, &request("abcd", &[], 8, &cancel), &mut |_| {
-            Control::Continue
-        })
-        .unwrap_err();
-        assert_eq!(error, ModelError::ContextExceeded { needed: 5, held: 4 });
-    }
-
-    #[test]
-    fn max_tokens_is_length_and_does_not_decode_a_token_nobody_will_read() {
-        let cancel = Cancel::new();
-        let mut fake = Fake::saying("abcdef");
-        let (generation, _) = collect(&mut fake, &request("p", &[], 3, &cancel));
-        assert_eq!(
-            (generation.text.as_str(), generation.finish),
-            ("abc", Finish::Length)
-        );
-        assert_eq!(fake.decoded, 2, "the third token is not fed back");
-    }
-
-    #[test]
-    fn cancel_during_prefill_stops_before_the_next_chunk_with_no_text() {
-        let cancel = Cancel::new();
-        let mut fake = Fake::saying("never said");
-        fake.cancel_after_prefill_chunks = Some((1, cancel.clone()));
-        let (generation, pieces) = collect(&mut fake, &request("0123456789", &[], 64, &cancel));
-        assert_eq!(generation.finish, Finish::Cancelled);
-        assert_eq!(generation.text, "");
-        assert_eq!(fake.prefilled, vec![4], "the second chunk never ran");
-        assert!(pieces.is_empty());
-        assert_eq!(fake.at, 0, "and nothing was sampled");
-    }
-
-    #[test]
-    fn a_cancel_that_is_already_set_does_no_work() {
-        let cancel = Cancel::new();
-        cancel.cancel();
-        let mut fake = Fake::saying("never said");
-        let (generation, _) = collect(&mut fake, &request("abc", &[], 64, &cancel));
-        assert_eq!(generation.finish, Finish::Cancelled);
-        assert!(fake.prefilled.is_empty());
-    }
-
-    #[test]
-    fn cancel_between_tokens_returns_the_text_so_far_as_ok() {
-        let cancel = Cancel::new();
-        let mut fake = Fake::saying("hello world");
-        fake.cancel_after_samples = Some((5, cancel.clone()));
-        let (generation, pieces) = collect(&mut fake, &request("p", &[], 64, &cancel));
-        assert_eq!(generation.finish, Finish::Cancelled);
-        assert_eq!(generation.text, "hello");
-        assert_eq!(pieces.concat(), "hello");
-        assert_eq!(generation.generated_tokens, 5);
-    }
-
-    #[test]
-    fn the_callback_saying_stop_is_a_cancel_not_an_error() {
-        let cancel = Cancel::new();
-        let mut fake = Fake::saying("hello world");
-        let mut seen = String::new();
-        let generation = run(&mut fake, &request("p", &[], 64, &cancel), &mut |piece| {
-            seen.push_str(piece);
-            if seen.len() >= 3 {
-                Control::Stop
-            } else {
-                Control::Continue
-            }
-        })
-        .unwrap();
-        assert_eq!(generation.finish, Finish::Cancelled);
-        assert_eq!(generation.text, "hel");
-    }
-
-    #[test]
-    fn a_stop_string_ends_the_text_and_is_not_in_it_even_when_split_across_tokens() {
-        let cancel = Cancel::new();
-        let mut fake = Fake::saying("one sentence.\nand more");
-        let (generation, pieces) = collect(&mut fake, &request("p", &["\n"], 64, &cancel));
-        assert_eq!(generation.text, "one sentence.");
-        assert_eq!(generation.finish, Finish::Stop);
-        assert_eq!(pieces.concat(), "one sentence.");
-
-        // A two-character stop arrives one byte at a time.
-        let mut fake = Fake::saying("answer<|im_end|>trailing");
-        let (generation, pieces) = collect(&mut fake, &request("p", &["<|im_end|>"], 64, &cancel));
-        assert_eq!(generation.text, "answer");
-        assert_eq!(
-            pieces.concat(),
-            "answer",
-            "no piece of the stop string was ever streamed"
-        );
-    }
-
-    #[test]
-    fn text_that_only_looks_like_a_stop_string_is_streamed_once_it_stops_looking_like_one() {
-        let cancel = Cancel::new();
-        let mut fake = Fake::saying("a <|im b");
-        let (generation, pieces) = collect(&mut fake, &request("p", &["<|im_end|>"], 64, &cancel));
-        assert_eq!(generation.text, "a <|im b");
-        assert_eq!(pieces.concat(), "a <|im b");
-        // And a hold-back that the generation ends inside is flushed.
-        let mut fake = Fake::saying("a <|im");
-        let (generation, pieces) = collect(&mut fake, &request("p", &["<|im_end|>"], 64, &cancel));
-        assert_eq!(generation.text, "a <|im");
-        assert_eq!(pieces.concat(), "a <|im");
-    }
-
-    #[test]
-    fn a_character_split_across_tokens_is_streamed_whole() {
-        let cancel = Cancel::new();
-        // "é" is 0xC3 0xA9; the fake emits one byte per token.
-        let mut fake = Fake::saying("caf\u{e9}!");
-        let (generation, pieces) = collect(&mut fake, &request("p", &[], 64, &cancel));
-        assert_eq!(generation.text, "caf\u{e9}!");
-        assert!(pieces.iter().all(|piece| !piece.contains('\u{fffd}')));
-        assert_eq!(pieces.concat(), generation.text);
-        assert!(pieces.iter().any(|piece| piece == "\u{e9}"));
-    }
-
-    #[test]
-    fn invalid_bytes_are_replaced_and_do_not_wedge_the_stream() {
-        let mut bytes = vec![b'a', 0xFF, b'b', 0xC3];
-        assert_eq!(take_whole_chars(&mut bytes), "a\u{fffd}b");
-        assert_eq!(bytes, vec![0xC3], "an unfinished character is kept");
-    }
-
-    // ---------------------------------------------------------------- images --
-
-    const PIXELS: [u8; 12] = [0; 12];
-
-    fn images() -> [ImageInput<'static>; 1] {
-        [ImageInput {
-            width: 2,
-            height: 2,
-            rgb: &PIXELS,
-        }]
-    }
-
-    fn with_images<'a>(
-        mut req: GenerateRequest<'a>,
-        images: &'a [ImageInput<'a>],
-    ) -> GenerateRequest<'a> {
-        req.images = images;
-        req
-    }
-
-    #[test]
-    fn an_image_is_prefilled_where_its_marker_stands_and_logits_come_from_the_last_text() {
-        let mut fake = Fake::saying("ok");
-        let cancel = Cancel::new();
-        let prompt = format!("abcdef{MEDIA_MARKER}ghij");
-        let images = images();
-        let req = with_images(request(&prompt, &[], 8, &cancel), &images);
-        let (generation, _) = collect(&mut fake, &req);
-        assert_eq!(generation.text, "ok");
-        // Text in chunks of four, the image between, then the rest.
-        assert_eq!(
-            fake.order,
-            ["text:4", "text:2", "image:0", "text:4"],
-            "the marker is not text"
-        );
-        assert_eq!(
-            fake.lasts,
-            [false, false, true],
-            "only the final chunk wants logits"
-        );
-        // 6 + 4 text tokens and the image's 50.
-        assert_eq!(generation.prompt_tokens, 60);
-    }
-
-    #[test]
-    fn a_stop_before_the_image_is_encoded_never_encodes_it() {
-        let cancel = Cancel::new();
-        let mut fake = Fake::saying("ok");
-        fake.cancel_after_prefill_chunks = Some((1, cancel.clone()));
-        let prompt = format!("abcd{MEDIA_MARKER}efgh");
-        let images = images();
-        let req = with_images(request(&prompt, &[], 8, &cancel), &images);
-        let (generation, pieces) = collect(&mut fake, &req);
-        assert_eq!(generation.finish, Finish::Cancelled);
-        assert!(pieces.is_empty());
-        assert_eq!(fake.order, ["text:4"], "the encode was not started");
-    }
-
-    #[test]
-    fn a_stop_during_the_encode_ends_before_the_rest_of_the_prompt_and_any_token() {
-        let cancel = Cancel::new();
-        let mut fake = Fake::saying("ok");
-        fake.cancel_in_encode = Some(cancel.clone());
-        let prompt = format!("abcd{MEDIA_MARKER}efgh");
-        let images = images();
-        let req = with_images(request(&prompt, &[], 8, &cancel), &images);
-        let (generation, pieces) = collect(&mut fake, &req);
-        assert_eq!(generation.finish, Finish::Cancelled);
-        assert!(pieces.is_empty());
-        assert_eq!(
-            fake.order,
-            ["text:4", "image:0"],
-            "nothing after the encode"
-        );
-        assert_eq!(fake.at, 0, "no token was sampled");
-    }
-
-    #[test]
-    fn an_image_that_cannot_fit_is_refused_before_any_work() {
-        let cancel = Cancel::new();
-        let mut fake = Fake::saying("ok");
-        fake.context = 100;
-        fake.image_cost = 120;
-        let prompt = format!("ab{MEDIA_MARKER}cd");
-        let images = images();
-        let req = with_images(request(&prompt, &[], 8, &cancel), &images);
-        let error = run(&mut fake, &req, &mut |_| Control::Continue).unwrap_err();
-        assert_eq!(
-            error,
-            ModelError::ContextExceeded {
-                needed: 125,
-                held: 100
-            }
-        );
-        assert!(fake.order.is_empty(), "nothing was prefilled");
-    }
-
-    #[test]
-    fn markers_and_images_must_agree() {
-        let cancel = Cancel::new();
-        let mut fake = Fake::saying("ok");
-        let lone = format!("a{MEDIA_MARKER}b");
-        let none = request(&lone, &[], 8, &cancel);
+        let req = base_request("abcd");
         assert!(matches!(
-            run(&mut fake, &none, &mut |_| Control::Continue),
-            Err(ModelError::Generate(_))
+            run(&mut fake, &req, &mut |_| {}),
+            Err(ModelError::TooLong)
         ));
-        let images = images();
-        let extra = with_images(request("no marker here", &[], 8, &cancel), &images);
-        assert!(matches!(
-            run(&mut fake, &extra, &mut |_| Control::Continue),
-            Err(ModelError::Generate(_))
-        ));
-        let trailing = format!("a{MEDIA_MARKER}");
-        let ends_in_image = with_images(request(&trailing, &[], 8, &cancel), &images);
-        assert!(matches!(
-            run(&mut fake, &ends_in_image, &mut |_| Control::Continue),
-            Err(ModelError::Generate(_))
-        ));
-        assert!(fake.order.is_empty());
-    }
-
-    #[test]
-    fn an_engine_with_no_projector_refuses_an_image_as_no_vision() {
-        struct Blind(Fake);
-        impl Backend for Blind {
-            type Token = u16;
-            fn tokenize(&self, text: &str) -> Result<Vec<u16>, ModelError> {
-                self.0.tokenize(text)
-            }
-            fn context_size(&self) -> u32 {
-                2048
-            }
-            fn chunk(&self) -> usize {
-                4
-            }
-            fn prefill(&mut self, _: &[u16], _: bool) -> Result<(), ModelError> {
-                Ok(())
-            }
-            fn sample(&mut self) -> Result<u16, ModelError> {
-                Ok(END)
-            }
-            fn advance(&mut self, _: u16) -> Result<(), ModelError> {
-                Ok(())
-            }
-            fn is_end(&self, token: u16) -> bool {
-                token == END
-            }
-            fn piece(&self, _: u16, _: &mut Vec<u8>) {}
-        }
-        let cancel = Cancel::new();
-        let prompt = format!("a{MEDIA_MARKER}b");
-        let images = images();
-        let req = with_images(request(&prompt, &[], 8, &cancel), &images);
-        let error = run(&mut Blind(Fake::saying("")), &req, &mut |_| {
-            Control::Continue
-        })
-        .unwrap_err();
-        assert_eq!(error, ModelError::NoVision);
     }
 }

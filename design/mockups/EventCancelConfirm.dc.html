@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Confirm cancelling a calendar event</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}button{font:inherit;color:inherit}</style>
+</helmet>
+<div style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--chip-stone);font-family:Geist,system-ui,sans-serif;color:var(--text-ink);">
+  <div style="position:absolute;left:0;right:0;top:40px;bottom:0;background:var(--surface-page);border-radius:28px 28px 0 0;padding:10px 16px 0;box-sizing:border-box;overflow:hidden;">
+    <div style="display:flex;align-items:center;justify-content:space-between;height:48px;">
+      <button aria-label="Back to Calendar" style="width:44px;height:44px;border-radius:22px;border:1px solid var(--surface-border);background:var(--surface-card);display:flex;align-items:center;justify-content:center;color:var(--app-calendar);font-size:22px;">‹</button>
+      <span style="font-size:17px;font-weight:600;">Calendar</span>
+      <button aria-label="More event actions" style="width:44px;height:44px;border:0;border-radius:22px;background:transparent;font-size:22px;">···</button>
+    </div>
+    <div style="margin:16px 4px 0;padding:18px;border-radius:18px;background:var(--surface-card);border:1px solid var(--surface-line);">
+      <div style="font-size:13px;color:var(--app-calendar);font-weight:600;">EVENT</div>
+      <div style="font-size:24px;font-weight:700;margin-top:8px;">Weekly planning</div>
+      <div style="font-size:15px;color:var(--text-meta);margin-top:6px;">Monday, June 22 · 9:00–9:30</div>
+      <div style="display:inline-flex;margin-top:14px;padding:5px 10px;border-radius:14px;background:var(--app-calendar-fill);color:var(--on-fill);font-size:13px;font-weight:600;">Repeats weekly</div>
+      <div style="height:1px;background:var(--surface-line);margin:18px 0 14px;"></div>
+      <div style="font-size:14px;color:var(--text-meta);">Calendar</div>
+      <div style="font-size:16px;margin-top:4px;">Work</div>
+    </div>
+    <div style="position:absolute;left:20px;right:20px;bottom:58px;height:48px;border-radius:24px;background:var(--surface-card);border:1px solid var(--surface-line);display:flex;align-items:center;justify-content:center;color:var(--app-calendar);font-size:15px;font-weight:600;">Open event menu</div>
+  </div>
+  <div aria-hidden="true" style="position:absolute;inset:0;background:var(--scrim-soft);"></div>
+  <div role="dialog" aria-label="Cancel event?" style="position:absolute;left:0;right:0;bottom:0;background:var(--surface-page);border-radius:28px 28px 0 0;padding:0 20px 30px;box-sizing:border-box;border-top:1px solid var(--surface-border);">
+    <div aria-hidden="true" style="width:32px;height:4px;border-radius:2px;background:var(--stroke-strong);margin:14px auto 18px;"></div>
+    <div style="font-size:22px;font-weight:600;line-height:28px;padding:0 4px;">Cancel event?</div>
+    <div style="font-size:15px;color:var(--text-body);line-height:22px;margin:10px 4px 22px;">Cancel the entire “Weekly planning” series? Every occurrence will be marked cancelled. Undo brings it back.</div>
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      <button data-selector="confirm/yes" style="min-height:50px;border-radius:25px;border:1.5px solid var(--state-red);background:transparent;color:var(--state-red);font-size:15px;font-weight:600;">Cancel series</button>
+      <button data-selector="confirm/no" style="min-height:50px;border-radius:25px;border:0;background:transparent;color:var(--text-ink);font-size:15px;font-weight:600;">Keep event</button>
+    </div>
+  </div>
+  <div aria-hidden="true" style="position:absolute;left:141px;bottom:6px;width:108px;height:4px;border-radius:2px;background:var(--chip-ink);"></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic { renderVals(){return{};} }
+</script>
+</body>
+</html>

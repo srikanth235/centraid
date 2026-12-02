@@ -26,8 +26,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.Confirm
+import centraid.core.v1.RoomConfirm
+import centraid.core.v1.RoomConfirmClass
 import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidType
 
@@ -80,6 +84,49 @@ public fun ConfirmSheet(
                 color = Surface.body,
                 modifier = Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp),
             )
+        }
+    }
+}
+
+/** Current RoomConfirm renderer. The owning room (or RoomKind sheet) supplies modal hosting. */
+@Composable
+internal fun ConfirmSheet(
+    confirm: RoomConfirm,
+    onTap: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    showTitle: Boolean = true,
+) {
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+    ) {
+        if (showTitle && confirm.title.isNotEmpty()) {
+            KitText(confirm.title, KitType.Section, Surface.ink, Modifier.semantics { heading() })
+        }
+        if (confirm.warning.isNotEmpty()) {
+            KitText(confirm.warning, KitType.Row, StateColor.Amber.text, Modifier.testTag("confirm-warning"))
+        }
+        if (confirm.body.isNotEmpty()) KitText(confirm.body, KitType.Row, Surface.body)
+        ChoiceStack(Modifier.padding(top = 6.dp)) {
+            InkButton(
+                label = confirm.confirm_label,
+                destructive = confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_OUTLINED,
+                testTag = confirm.confirm_selector_id.ifEmpty { "confirm-primary" },
+                onPress = { onTap(confirm.confirm_selector_id) },
+            )
+            if (confirm.cancel_label.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = KitGeometry.ROW_MIN)
+                        .clickable { onTap(confirm.cancel_selector_id) }
+                        .testTag(confirm.cancel_selector_id.ifEmpty { "confirm-cancel" })
+                        .semantics { role = Role.Button },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KitText(confirm.cancel_label, KitType.Row, Surface.ink)
+                }
+            }
         }
     }
 }

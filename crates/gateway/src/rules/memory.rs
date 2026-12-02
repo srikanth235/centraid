@@ -12,11 +12,13 @@ use crate::rules::bundle::Frame;
 use crate::rules::code::Refusal;
 use crate::rules::conformance::{Failure, ScrubCounts, Target};
 use crate::rules::engine::{Arrival, Finding, Gateway, Operated, PutOutcome, examine};
-use crate::rules::ids::{Digest, GatewayId, Name, Secret, SecretHash, Token, TokenHash, VaultId};
+use crate::rules::ids::{
+    Digest, GatewayId, Name, Secret, SecretHash, Signature, Token, TokenHash, VaultId,
+};
 use crate::rules::range::{ByteRange, resolve};
 use crate::rules::state::{
-    ClaimRecord, Fault, HeadRecord, Hold, ObjectRecord, RevokedToken, SecretRecord, SnapshotRecord,
-    State, StoreFault, TokenRecord, VaultRecord,
+    ClaimRecord, DiscoveryPacketRecord, Fault, GrantReceipt, HeadRecord, Hold, ObjectRecord,
+    RevokedToken, SecretRecord, SnapshotRecord, State, StoreFault, TokenRecord, VaultRecord,
 };
 use crate::rules::wire::{
     BundleAnswer, DeleteAnswer, DeleteRequest, FrameResult, HeadView, HeldEntry, Info, NonceAnswer,
@@ -30,6 +32,8 @@ pub struct MemoryState {
     tokens: BTreeMap<TokenHash, TokenRecord>,
     revoked: BTreeMap<TokenHash, RevokedToken>,
     claims: BTreeMap<VaultId, ClaimRecord>,
+    grant_receipts: BTreeMap<(VaultId, Signature), GrantReceipt>,
+    discovery_packets: BTreeMap<VaultId, DiscoveryPacketRecord>,
     nonces: BTreeMap<[u8; 16], i64>,
     secrets: BTreeMap<SecretHash, SecretRecord>,
     heads: BTreeMap<VaultId, HeadRecord>,
@@ -119,6 +123,8 @@ impl State for MemoryState {
         self.tokens.retain(|_, token| token.vault != *vault);
         self.revoked.retain(|_, token| token.vault != *vault);
         self.claims.remove(vault);
+        self.grant_receipts.retain(|(owner, _), _| owner != vault);
+        self.discovery_packets.remove(vault);
         self.heads.remove(vault);
         self.snapshots.retain(|(owner, _), _| owner != vault);
         self.objects.retain(|(owner, _), _| owner != vault);
@@ -168,6 +174,19 @@ impl State for MemoryState {
         taken.sort_by_key(|token| (token.created_at_ms, token.hash));
         self.tokens.retain(|_, token| token.vault != *vault);
         Ok(taken)
+    }
+
+    fn prune_read_tokens(&mut self, before_ms: i64) -> Result<u64, StoreFault> {
+        let before = self.tokens.len();
+        let vaults = &self.vaults;
+        self.tokens.retain(|_, token| {
+            token.kind != crate::rules::wire::PairKind::Read
+                || token.created_at_ms > before_ms
+                || vaults
+                    .get(&token.vault)
+                    .is_some_and(|vault| vault.frozen_at_ms.is_some())
+        });
+        Ok((before - self.tokens.len()) as u64)
     }
 
     fn revoked_token(&self, hash: &TokenHash) -> Result<Option<RevokedToken>, StoreFault> {
@@ -533,6 +552,54 @@ impl State for MemoryState {
         }
         Ok(())
     }
+
+    fn grant_receipt(
+        &self,
+        vault: &VaultId,
+        request_sig: &Signature,
+    ) -> Result<Option<GrantReceipt>, StoreFault> {
+        Ok(self.grant_receipts.get(&(*vault, *request_sig)).copied())
+    }
+
+    fn put_grant_receipt(&mut self, receipt: &GrantReceipt) -> Result<(), StoreFault> {
+        self.grant_receipts
+            .entry((receipt.vault, receipt.request_sig))
+            .or_insert(*receipt);
+        Ok(())
+    }
+
+    fn prune_grant_receipts(&mut self, before_ms: i64) -> Result<u64, StoreFault> {
+        let before = self.grant_receipts.len();
+        self.grant_receipts
+            .retain(|_, receipt| receipt.created_at_ms > before_ms);
+        Ok((before - self.grant_receipts.len()) as u64)
+    }
+
+    fn discovery_packet(
+        &self,
+        vault: &VaultId,
+    ) -> Result<Option<DiscoveryPacketRecord>, StoreFault> {
+        Ok(self.discovery_packets.get(vault).cloned())
+    }
+
+    fn put_discovery_packet(&mut self, record: &DiscoveryPacketRecord) -> Result<(), StoreFault> {
+        self.discovery_packets.insert(record.vault, record.clone());
+        Ok(())
+    }
+
+    fn discovery_packets(
+        &self,
+        after: Option<&VaultId>,
+        limit: usize,
+    ) -> Result<Vec<DiscoveryPacketRecord>, StoreFault> {
+        Ok(self
+            .discovery_packets
+            .values()
+            .filter(|record| after.is_none_or(|after| record.vault > *after))
+            .take(limit)
+            .cloned()
+            .collect())
+    }
 }
 
 /// The reference gateway: the rules over memory, as a [`Target`].
@@ -562,7 +629,7 @@ impl MemoryTarget {
         Self {
             gateway: Gateway::new(
                 MemoryState::default(),
-                GatewayId::from_bytes([0x6a; 16]),
+                GatewayId::from_bytes([0x6a; 32]),
                 [0x4e; 32],
             ),
             bytes: BTreeMap::new(),
@@ -706,10 +773,7 @@ impl Target for MemoryTarget {
     }
 
     async fn pair(&mut self, request: &PairRequest) -> Result<Paired, Failure> {
-        let token = Token::from_bytes(self.draw());
-        self.gateway
-            .pair(request, &token, self.now_ms)
-            .map_err(failure)
+        self.gateway.pair(request, self.now_ms).map_err(failure)
     }
 
     async fn head(&mut self, token: &Token, vault: &VaultId) -> Result<HeadView, Failure> {

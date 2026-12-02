@@ -1,13 +1,12 @@
-//! THE KIT'S FIXED WORDS, LOWERED NATIVELY (#1135, moved to Rust by #1173).
+//! The kit's fixed words and OS-entry copy, lowered natively (#1135, moved to Rust by #1173).
 //!
 //! Native views write no copy: every sentence a screen shows is a finished
-//! string in its Rust `ViewState`. What is left is the handful of words the
-//! native KIT itself draws with no view to carry them (a read state's retry
-//! verb, a sheet's cancel, a pushed page's spoken back), which are parameters
-//! of the kit composables and SwiftUI views, defaulting to these.
+//! string in its Rust `ViewState`. The native kit's fixed controls use this
+//! catalogue, as do the Health Connect system rationale entry and dynamic
+//! accessibility labels that are needed outside a Rust `ViewState`.
 //!
 //! Their one source is the Rust catalogue, `crates/screens/src/strings/shared.rs`
-//! (and one word from `home.rs`). This module reads each file's `catalog!`
+//! (and the owning screen catalogues). This module reads each file's `catalog!`
 //! block, which is data: one `plain key = ("one", "other");` row per word. It
 //! is a port of the TypeScript reader it replaced and keeps its strictness:
 //! a row this reader cannot parse, an escape it does not lower, a word missing
@@ -26,35 +25,119 @@ pub const WORDS_SOURCE: &str = "crates/screens/src/strings/shared.rs";
 
 /// A word the kit shares with one screen's own catalogue is read from there,
 /// as `<module>::<key>`, rather than spelled twice in Rust.
-pub const OTHER_SOURCES: [(&str, &str); 2] = [
+pub const OTHER_SOURCES: [(&str, &str); 10] = [
+    ("calendar", "crates/screens/src/strings/calendar.rs"),
+    ("docs", "crates/screens/src/strings/docs.rs"),
     ("home", "crates/screens/src/strings/home.rs"),
     ("backup", "crates/screens/src/strings/backup.rs"),
+    ("notes", "crates/screens/src/strings/notes.rs"),
+    ("follow", "crates/screens/src/strings/follow.rs"),
+    ("health", "crates/screens/src/strings/health.rs"),
+    ("photos", "crates/screens/src/strings/photos.rs"),
+    ("reminders", "crates/screens/src/strings/reminders.rs"),
+    ("room", "crates/screens/src/strings/room.rs"),
 ];
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 25] = [
+const CONSTANTS: [(&str, &str); 80] = [
+    ("ADD_ATTACHMENT", "kit_add_attachment"),
+    ("ALL_DAY", "all_day"),
     ("BACK", "back"),
     ("BAND_CURRENT", "home::band_current_spoken"),
     ("BAND_HOME", "kit_band_home"),
     ("BAND_MORE", "kit_band_more"),
     ("CANCEL", "kit_cancel"),
+    ("CALENDAR_STATE_OVERDUE", "calendar::calendar_state_overdue"),
+    (
+        "CALENDAR_STATE_TENTATIVE",
+        "calendar::calendar_state_tentative",
+    ),
+    ("CAMERA_ROLL_LABEL", "follow::store_camera_roll"),
+    ("CLEAR_FILTERS", "kit_clear_filters"),
+    ("CLEAR_SEARCH", "kit_clear_search"),
     ("CLOSE_SEARCH", "kit_close_search"),
+    ("CONTACTS_LABEL", "follow::store_contacts"),
+    ("CORE_REQUEST_FAILED", "core_request_failed"),
     ("DELETE", "kit_delete"),
     ("DETAILS", "kit_details"),
     ("DISMISS", "kit_dismiss"),
+    ("DOC_SCAN_DEFAULT_FILENAME", "docs::scan_default_filename"),
     ("DONE", "kit_done"),
     ("FLAG", "kit_flag"),
+    ("FILTER", "kit_filter"),
+    ("FOLDER_FALLBACK", "follow::folder_fallback"),
+    (
+        "FIRST_OPEN_HEALTH_CONNECT",
+        "home::first_open_health_connect",
+    ),
+    (
+        "HEALTH_CONNECT_RATIONALE_TITLE",
+        "home::health_connect_rationale_title",
+    ),
+    (
+        "HEALTH_CONNECT_RATIONALE_CONTINUE",
+        "home::health_connect_rationale_continue",
+    ),
+    ("HEALTH_LABEL", "home::app_health"),
+    ("FOLLOW_HEALTH_NOTE", "health::follow_health_note"),
     ("LOADING_MORE", "kit_loading_more"),
+    ("NEXT", "kit_next"),
+    ("NOTE_FORMAT_BOLD", "notes::format_bold"),
+    ("NOTE_FORMAT_HEADING", "notes::format_heading"),
+    ("NOTE_FORMAT_BULLET_LIST", "notes::format_bullet_list"),
+    ("NOTE_FORMAT_CHECKLIST", "notes::format_checklist"),
+    ("NOTE_FORMAT_CODE", "notes::format_code"),
+    ("NOTE_FORMAT_ITALIC", "notes::format_italic"),
+    ("NOTE_FORMAT_LINK", "notes::format_link"),
+    ("NOTE_FORMAT_MENTION", "notes::format_mention"),
+    ("NOTE_EDITOR_TITLE", "notes::field_title"),
+    ("NOTE_EDITOR_BODY", "notes::field_body"),
+    ("NOTE_EDITOR_BODY_HINT", "notes::field_body_hint"),
     ("OPEN", "kit_open"),
+    ("OPEN_CENTRAID", "room::widget_open_centraid"),
+    ("OPEN_DAY_PROMPT", "room::open_day_prompt"),
     ("OPENING", "kit_opening"),
     ("PENDING", "kit_pending"),
+    ("PHOTO_ALL", "photos::zoom_all"),
+    ("PHOTO_MONTHS", "photos::zoom_months"),
+    ("PHOTO_YEARS", "photos::zoom_years"),
+    ("PHOTO_NEXT", "photos::viewer_next"),
+    ("PHOTO_PREVIOUS", "photos::viewer_previous"),
+    ("PHOTO_KIND_PHOTO", "photos::kind_photo"),
+    ("PHOTO_KIND_SCAN", "photos::kind_scan"),
+    ("PHOTO_KIND_VIDEO", "photos::kind_video"),
+    ("PREVIOUS", "kit_previous"),
     ("RETRY", "kit_retry"),
+    ("REMINDERS_LABEL", "home::app_reminders"),
+    ("REMINDERS_QUICK_ADD", "reminders::quick_add_title"),
     ("SAVE", "kit_save"),
     ("SEARCH", "kit_search"),
     ("SELECT", "kit_select"),
+    ("SELECTION_LIMIT", "selection_limit"),
+    ("SHARE_IN_FAILED_ONE", "share_in_failed_one"),
     ("SHOW_MORE", "kit_show_more"),
+    ("SNOOZE", "room::notify_snooze"),
+    ("TODAY", "today"),
+    ("TRASH_PURGE", "trash_purge"),
+    ("TRASH_RESTORE", "trash_restore"),
     ("UNFLAG", "kit_unflag"),
+    ("WHATS_NEXT_INTENT_TITLE", "room::whats_next_intent_title"),
+    ("WIDGET_HEALTH", "home::app_health"),
+    (
+        "WIDGET_HEALTH_DESCRIPTION",
+        "room::widget_health_description",
+    ),
+    ("WIDGET_REMINDERS", "home::app_reminders"),
+    (
+        "WIDGET_REMINDERS_DESCRIPTION",
+        "room::widget_reminders_description",
+    ),
+    ("WIDGET_TODAY", "room::widget_today"),
+    (
+        "WIDGET_UP_NEXT_DESCRIPTION",
+        "room::widget_up_next_description",
+    ),
     // THE LAUNCH SCREEN FOR A DAMAGED VAULT (#1191): no core is open, so no Rust screen can carry
     // these words. They are the Backup screen's own sentences, said once.
     ("VAULT_DAMAGED_TITLE", "backup::backup_status_damaged"),
@@ -66,6 +149,16 @@ const CONSTANTS: [(&str, &str); 25] = [
 /// The two templates the kit fills, each with its one slot.
 const BACK_TO: (&str, &str) = ("back_to", "parent");
 const SEARCH_CORRECTED: (&str, &str) = ("search_corrected", "corrected");
+const REMOVE_CHIP: (&str, &str) = ("remove_chip", "label");
+const DELETE_ITEM: (&str, &str) = ("delete_item", "label");
+const REVEAL: (&str, &str) = ("reveal", "label");
+const HIDE: (&str, &str) = ("hide", "label");
+const COPY: (&str, &str) = ("copy", "label");
+const SET_MOMENT: (&str, &str) = ("set_moment", "label");
+const TOGGLE_MARK: (&str, &str) = ("toggle_mark", "label");
+const CREATE_EVENT_ON_DAY: (&str, &str) = ("create_event_on_day", "day");
+const CREATE_EVENT_AT_TIME: (&str, &str, &str) = ("create_event_at_time", "day", "time");
+const PHOTO_COUNTER: (&str, &str, &str, &str) = ("photos", "photo_counter", "index", "count");
 
 /// The words the two shells' `KitWords` carry.
 #[derive(Debug, PartialEq, Eq)]
@@ -74,6 +167,17 @@ pub struct KitWords {
     pub constants: Vec<(String, String)>,
     pub back_to: String,
     pub search_corrected: String,
+    pub remove_chip: String,
+    pub delete_item: String,
+    pub reveal: String,
+    pub hide: String,
+    pub copy: String,
+    pub set_moment: String,
+    pub toggle_mark: String,
+    pub create_event_on_day: String,
+    pub create_event_at_time: String,
+    pub photo_counter: String,
+    pub share_in_failed_many: String,
 }
 
 /// Undo a Rust string literal's escapes (the subset a catalogue row uses).
@@ -239,6 +343,38 @@ pub fn resolve(shared: &str, others: &BTreeMap<String, String>) -> Result<KitWor
         };
         constants.push((name.to_owned(), text));
     }
+    let calendar = tables
+        .get("calendar")
+        .expect("calendar source was checked above");
+    let create_event_at_time = lookup(calendar, CREATE_EVENT_AT_TIME.0, WORDS_SOURCE)?;
+    if !create_event_at_time.contains(&format!("{{{}}}", CREATE_EVENT_AT_TIME.1))
+        || !create_event_at_time.contains(&format!("{{{}}}", CREATE_EVENT_AT_TIME.2))
+    {
+        bail!(
+            "design: `{}` must have both {{{}}} and {{{}}} slots: {create_event_at_time}",
+            CREATE_EVENT_AT_TIME.0,
+            CREATE_EVENT_AT_TIME.1,
+            CREATE_EVENT_AT_TIME.2
+        );
+    }
+    let photos = tables
+        .get(PHOTO_COUNTER.0)
+        .expect("photos source was checked above");
+    let photo_counter = lookup(photos, PHOTO_COUNTER.1, WORDS_SOURCE)?;
+    if !photo_counter.contains(&format!("{{{}}}", PHOTO_COUNTER.2))
+        || !photo_counter.contains(&format!("{{{}}}", PHOTO_COUNTER.3))
+    {
+        bail!(
+            "design: `photo_counter` must have both {{{}}} and {{{}}} slots: {photo_counter}",
+            PHOTO_COUNTER.2,
+            PHOTO_COUNTER.3
+        );
+    }
+    let share_in_failed_many = slotted(
+        lookup(&words, "share_in_failed_many", WORDS_SOURCE)?,
+        "n",
+        "share_in_failed_many",
+    )?;
     Ok(KitWords {
         constants,
         back_to: slotted(
@@ -251,6 +387,37 @@ pub fn resolve(shared: &str, others: &BTreeMap<String, String>) -> Result<KitWor
             SEARCH_CORRECTED.1,
             SEARCH_CORRECTED.0,
         )?,
+        remove_chip: slotted(
+            lookup(&words, REMOVE_CHIP.0, WORDS_SOURCE)?,
+            REMOVE_CHIP.1,
+            REMOVE_CHIP.0,
+        )?,
+        delete_item: slotted(
+            lookup(&words, DELETE_ITEM.0, WORDS_SOURCE)?,
+            DELETE_ITEM.1,
+            DELETE_ITEM.0,
+        )?,
+        reveal: slotted(lookup(&words, REVEAL.0, WORDS_SOURCE)?, REVEAL.1, REVEAL.0)?,
+        hide: slotted(lookup(&words, HIDE.0, WORDS_SOURCE)?, HIDE.1, HIDE.0)?,
+        copy: slotted(lookup(&words, COPY.0, WORDS_SOURCE)?, COPY.1, COPY.0)?,
+        set_moment: slotted(
+            lookup(&words, SET_MOMENT.0, WORDS_SOURCE)?,
+            SET_MOMENT.1,
+            SET_MOMENT.0,
+        )?,
+        toggle_mark: slotted(
+            lookup(&words, TOGGLE_MARK.0, WORDS_SOURCE)?,
+            TOGGLE_MARK.1,
+            TOGGLE_MARK.0,
+        )?,
+        create_event_on_day: slotted(
+            lookup(calendar, CREATE_EVENT_ON_DAY.0, WORDS_SOURCE)?,
+            CREATE_EVENT_ON_DAY.1,
+            CREATE_EVENT_ON_DAY.0,
+        )?,
+        create_event_at_time,
+        photo_counter,
+        share_in_failed_many,
     })
 }
 
@@ -321,10 +488,87 @@ pub fn kotlin(words: &KitWords) -> String {
             "        {}.replace(\"{{corrected}}\", corrected)",
             kotlin_quote(&words.search_corrected)
         ),
+        String::new(),
+        "    public fun removeChip(label: String): String =".to_owned(),
+        format!("        {}.replace(\"{{label}}\", label)", kotlin_quote(&words.remove_chip)),
+        String::new(),
+        "    public fun deleteItem(label: String): String =".to_owned(),
+        format!("        {}.replace(\"{{label}}\", label)", kotlin_quote(&words.delete_item)),
+        String::new(),
+        "    public fun reveal(label: String): String =".to_owned(),
+        format!("        {}.replace(\"{{label}}\", label)", kotlin_quote(&words.reveal)),
+        String::new(),
+        "    public fun hide(label: String): String =".to_owned(),
+        format!("        {}.replace(\"{{label}}\", label)", kotlin_quote(&words.hide)),
+        String::new(),
+        "    public fun copy(label: String): String =".to_owned(),
+        format!("        {}.replace(\"{{label}}\", label)", kotlin_quote(&words.copy)),
+        String::new(),
+        "    public fun setMoment(label: String): String =".to_owned(),
+        format!("        {}.replace(\"{{label}}\", label)", kotlin_quote(&words.set_moment)),
+        String::new(),
+        "    public fun toggleMark(label: String): String =".to_owned(),
+        format!("        {}.replace(\"{{label}}\", label)", kotlin_quote(&words.toggle_mark)),
+        String::new(),
+        "    public fun createCalendarEvent(day: String): String =".to_owned(),
+        format!("        {}.replace(\"{{day}}\", day)", kotlin_quote(&words.create_event_on_day)),
+        String::new(),
+        "    public fun createCalendarEventAt(day: String, time: String): String =".to_owned(),
+        format!("        {}.replace(\"{{day}}\", day).replace(\"{{time}}\", time)", kotlin_quote(&words.create_event_at_time)),
+        String::new(),
+        "    public fun photoCounter(index: String, count: String): String =".to_owned(),
+        format!("        {}.replace(\"{{index}}\", index).replace(\"{{count}}\", count)", kotlin_quote(&words.photo_counter)),
+        String::new(),
+        "    public fun shareInFailed(count: Int): String =".to_owned(),
+        format!("        if (count == 1) SHARE_IN_FAILED_ONE else {}.replace(\"{{n}}\", count.toString())", kotlin_quote(&words.share_in_failed_many)),
         "}".to_owned(),
         String::new(),
     ]);
     lines.join("\n")
+}
+
+/// Android manifest and AppWidget metadata are parsed before Kotlin runs, so
+/// their labels and descriptions are emitted as XML resources from Rust copy.
+#[must_use]
+pub fn android_xml(words: &KitWords) -> String {
+    const RESOURCES: [(&str, &str); 6] = [
+        ("widget_today", "WIDGET_TODAY"),
+        ("widget_today_description", "WIDGET_UP_NEXT_DESCRIPTION"),
+        ("widget_reminders", "WIDGET_REMINDERS"),
+        (
+            "widget_reminders_description",
+            "WIDGET_REMINDERS_DESCRIPTION",
+        ),
+        ("widget_health", "WIDGET_HEALTH"),
+        ("widget_health_description", "WIDGET_HEALTH_DESCRIPTION"),
+    ];
+    let mut lines = vec![
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>".to_owned(),
+        "<!-- GENERATED by `cargo xtask design` from the Rust string catalogues. -->".to_owned(),
+        "<resources>".to_owned(),
+    ];
+    for (resource, constant) in RESOURCES {
+        let value = words
+            .constants
+            .iter()
+            .find_map(|(name, value)| (name == constant).then_some(value))
+            .expect("widget XML word is in the generated constant set");
+        lines.push(format!(
+            "    <string name=\"{resource}\">{}</string>",
+            xml_escape(value)
+        ));
+    }
+    lines.push("</resources>".to_owned());
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\'', "\\'")
 }
 
 /// `Words.swift`.
@@ -337,7 +581,9 @@ pub fn swift(words: &KitWords) -> String {
         "public enum KitWords {".to_owned(),
     ]);
     for (name, text) in &words.constants {
-        lines.push(format!("    public static let {name} = {}", quote(text)));
+        if name != "WHATS_NEXT_INTENT_TITLE" {
+            lines.push(format!("    public static let {name} = {}", quote(text)));
+        }
     }
     lines.extend([
         String::new(),
@@ -359,10 +605,84 @@ pub fn swift(words: &KitWords) -> String {
             quote(&words.search_corrected)
         ),
         "    }".to_owned(),
+        String::new(),
+        "    public static func removeChip(label: String) -> String {".to_owned(),
+        format!("        {}.replacingOccurrences(of: \"{{label}}\", with: label)", quote(&words.remove_chip)),
+        "    }".to_owned(),
+        String::new(),
+        "    public static func deleteItem(label: String) -> String {".to_owned(),
+        format!("        {}.replacingOccurrences(of: \"{{label}}\", with: label)", quote(&words.delete_item)),
+        "    }".to_owned(),
+        String::new(),
+        "    public static func reveal(label: String) -> String {".to_owned(),
+        format!("        {}.replacingOccurrences(of: \"{{label}}\", with: label)", quote(&words.reveal)),
+        "    }".to_owned(),
+        String::new(),
+        "    public static func hide(label: String) -> String {".to_owned(),
+        format!("        {}.replacingOccurrences(of: \"{{label}}\", with: label)", quote(&words.hide)),
+        "    }".to_owned(),
+        String::new(),
+        "    public static func copy(label: String) -> String {".to_owned(),
+        format!("        {}.replacingOccurrences(of: \"{{label}}\", with: label)", quote(&words.copy)),
+        "    }".to_owned(),
+        String::new(),
+        "    public static func setMoment(label: String) -> String {".to_owned(),
+        format!("        {}.replacingOccurrences(of: \"{{label}}\", with: label)", quote(&words.set_moment)),
+        "    }".to_owned(),
+        String::new(),
+        "    public static func toggleMark(label: String) -> String {".to_owned(),
+        format!("        {}.replacingOccurrences(of: \"{{label}}\", with: label)", quote(&words.toggle_mark)),
+        "    }".to_owned(),
+        String::new(),
+        "    public static func createCalendarEvent(day: String) -> String {".to_owned(),
+        format!("        {}.replacingOccurrences(of: \"{{day}}\", with: day)", quote(&words.create_event_on_day)),
+        "    }".to_owned(),
+        String::new(),
+        "    public static func createCalendarEventAt(day: String, time: String) -> String {".to_owned(),
+        format!("        {}.replacingOccurrences(of: \"{{day}}\", with: day).replacingOccurrences(of: \"{{time}}\", with: time)", quote(&words.create_event_at_time)),
+        "    }".to_owned(),
+        String::new(),
+        "    public static func photoCounter(index: String, count: String) -> String {".to_owned(),
+        format!("        {}.replacingOccurrences(of: \"{{index}}\", with: index).replacingOccurrences(of: \"{{count}}\", with: count)", quote(&words.photo_counter)),
+        "    }".to_owned(),
+        String::new(),
+        "    public static func shareInFailed(count: Int) -> String {".to_owned(),
+        format!("        count == 1 ? SHARE_IN_FAILED_ONE : {}.replacingOccurrences(of: \"{{n}}\", with: String(count))", quote(&words.share_in_failed_many)),
+        "    }".to_owned(),
         "}".to_owned(),
         String::new(),
     ]);
     lines.join("\n")
+}
+
+/// `WhatsNextIntentMetadata.swift`. App Intents metadata extraction requires
+/// the title literal at the declaration site; referencing a generated static
+/// word alias is not accepted by the SDK.
+#[must_use]
+pub fn whats_next_intent_swift(words: &KitWords) -> String {
+    let title = words
+        .constants
+        .iter()
+        .find_map(|(name, value)| (name == "WHATS_NEXT_INTENT_TITLE").then_some(value))
+        .expect("the intent title is in the resolved Rust catalogue");
+    [
+        "// GENERATED by `cargo xtask design` from `crates/screens/src/strings/room.rs`."
+            .to_owned(),
+        "// Do not edit: change the Rust catalogue.".to_owned(),
+        "import AppIntents".to_owned(),
+        "import Foundation".to_owned(),
+        String::new(),
+        "struct WhatsNextIntent: AppIntent {".to_owned(),
+        format!(
+            "    static let title: LocalizedStringResource = {}",
+            quote(title)
+        ),
+        "    static let openAppWhenRun: Bool = false".to_owned(),
+        "    init() {}".to_owned(),
+        "}".to_owned(),
+        String::new(),
+    ]
+    .join("\n")
 }
 
 #[cfg(test)]
@@ -381,6 +701,38 @@ mod tests {
         BTreeMap::from([
             ("home".to_owned(), home.to_owned()),
             ("backup".to_owned(), backup),
+            (
+                "notes".to_owned(),
+                include_str!("../../screens/src/strings/notes.rs").to_owned(),
+            ),
+            (
+                "health".to_owned(),
+                include_str!("../../screens/src/strings/health.rs").to_owned(),
+            ),
+            (
+                "calendar".to_owned(),
+                include_str!("../../screens/src/strings/calendar.rs").to_owned(),
+            ),
+            (
+                "docs".to_owned(),
+                include_str!("../../screens/src/strings/docs.rs").to_owned(),
+            ),
+            (
+                "follow".to_owned(),
+                include_str!("../../screens/src/strings/follow.rs").to_owned(),
+            ),
+            (
+                "photos".to_owned(),
+                include_str!("../../screens/src/strings/photos.rs").to_owned(),
+            ),
+            (
+                "reminders".to_owned(),
+                include_str!("../../screens/src/strings/reminders.rs").to_owned(),
+            ),
+            (
+                "room".to_owned(),
+                include_str!("../../screens/src/strings/room.rs").to_owned(),
+            ),
         ])
     }
 
@@ -411,8 +763,17 @@ mod tests {
 
     #[test]
     fn a_word_the_catalogue_lacks_is_named() {
-        let error = resolve("catalog! {\n}\n", &others("catalog! {\n}\n")).expect_err("refused");
-        assert!(error.to_string().contains("`back`"), "{error}");
+        let shared = include_str!("../../screens/src/strings/shared.rs")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("plain all_day ="))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = resolve(
+            &shared,
+            &others(include_str!("../../screens/src/strings/home.rs")),
+        )
+        .expect_err("refused");
+        assert!(error.to_string().contains("`all_day`"), "{error}");
     }
 
     #[test]
@@ -425,9 +786,41 @@ mod tests {
         }
         shared.push_str("    plain back_to = (\"Back\", \"Back\");\n");
         shared.push_str("    plain search_corrected = (\"{corrected}\", \"{corrected}\");\n}\n");
-        let home = "catalog! {\n    plain band_current_spoken = (\"here\", \"here\");\n    plain restore_first_action = (\"Restore\", \"Restore\");\n}\n";
+        shared = shared.replace("}\n", "    plain share_in_failed_many = (\"{n} shared items\", \"{n} shared items\");\n    plain remove_chip = (\"Remove {label}\", \"Remove {label}\");\n    plain delete_item = (\"Delete {label}\", \"Delete {label}\");\n    plain reveal = (\"Reveal {label}\", \"Reveal {label}\");\n    plain hide = (\"Hide {label}\", \"Hide {label}\");\n    plain copy = (\"Copy {label}\", \"Copy {label}\");\n    plain set_moment = (\"Set {label}\", \"Set {label}\");\n    plain toggle_mark = (\"Toggle {label}\", \"Toggle {label}\");\n}\n");
+        let home = include_str!("../../screens/src/strings/home.rs");
         let error = resolve(&shared, &others(home)).expect_err("no {parent}");
         assert!(error.to_string().contains("{parent}"), "{error}");
+    }
+
+    #[test]
+    fn calendar_event_accessibility_templates_require_day_and_time_slots() {
+        let home = include_str!("../../screens/src/strings/home.rs").to_owned();
+        let mut others = others(&home);
+        let calendar = others.get_mut("calendar").expect("calendar catalogue");
+        *calendar = calendar.replace(" at {time}", " at");
+        let shared = include_str!("../../screens/src/strings/shared.rs");
+        let error = resolve(shared, &others).expect_err("missing time slot is refused");
+        assert!(error.to_string().contains("{time}"), "{error}");
+    }
+
+    #[test]
+    fn android_widget_xml_uses_catalogue_words_and_escapes_resources() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let read = |file: &str| std::fs::read_to_string(root.join(file)).expect("reads");
+        let others: BTreeMap<String, String> = OTHER_SOURCES
+            .iter()
+            .map(|(module, file)| ((*module).to_owned(), read(file)))
+            .collect();
+        let words = resolve(&read(WORDS_SOURCE), &others).expect("resolves");
+        let xml = android_xml(&words);
+        assert!(xml.contains("<string name=\"widget_today\">Today</string>"));
+        assert!(xml.contains(
+            "<string name=\"widget_today_description\">Today\\'s events and reminders.</string>"
+        ));
+        assert_eq!(
+            xml_escape("A & B < C > D 'E' \"F\""),
+            "A &amp; B &lt; C &gt; D \\'E\\' \"F\""
+        );
     }
 
     #[test]
@@ -441,5 +834,52 @@ mod tests {
         let words = resolve(&read(WORDS_SOURCE), &others).expect("resolves");
         assert_eq!(words.constants.len(), CONSTANTS.len());
         assert!(words.back_to.contains("{parent}"));
+        assert!(words.remove_chip.contains("{label}"));
+        assert!(words.delete_item.contains("{label}"));
+        assert!(words.reveal.contains("{label}"));
+        assert!(words.hide.contains("{label}"));
+        assert!(words.copy.contains("{label}"));
+        assert!(words.set_moment.contains("{label}"));
+        assert!(words.toggle_mark.contains("{label}"));
+        assert!(words.create_event_on_day.contains("{day}"));
+        assert!(words.create_event_at_time.contains("{day}"));
+        assert!(words.create_event_at_time.contains("{time}"));
+        assert!(words.photo_counter.contains("{index}"));
+        assert!(words.photo_counter.contains("{count}"));
+        assert!(
+            words
+                .constants
+                .iter()
+                .any(|(key, _)| key == "SHARE_IN_FAILED_ONE")
+        );
+        assert!(words.share_in_failed_many.contains("{n}"));
+        assert!(kotlin(&words).contains("shareInFailed(count: Int)"));
+        assert!(swift(&words).contains("shareInFailed(count: Int)"));
+        assert!(swift(&words).contains("createCalendarEventAt(day: String, time: String)"));
+        assert!(kotlin(&words).contains("createCalendarEventAt(day: String, time: String)"));
+        assert!(swift(&words).contains("photoCounter(index: String, count: String)"));
+        assert!(kotlin(&words).contains("photoCounter(index: String, count: String)"));
+        let intent = whats_next_intent_swift(&words);
+        assert!(intent.contains("static let title: LocalizedStringResource = \"What's next\""));
+        assert!(intent.contains("struct WhatsNextIntent: AppIntent {"));
+        assert!(intent.contains("static let openAppWhenRun: Bool = false"));
+        assert!(intent.contains("    init() {}"));
+        assert!(!swift(&words).contains("WHATS_NEXT_INTENT_TITLE"));
+        assert!(words.constants.contains(&(
+            "FIRST_OPEN_HEALTH_CONNECT".to_owned(),
+            "Steps, sleep and workouts, read from Health Connect.".to_owned()
+        )));
+        assert!(words.constants.contains(&(
+            "HEALTH_CONNECT_RATIONALE_TITLE".to_owned(),
+            "Health Connect".to_owned()
+        )));
+        assert!(words.constants.contains(&(
+            "HEALTH_CONNECT_RATIONALE_CONTINUE".to_owned(),
+            "Continue".to_owned()
+        )));
+        assert!(words.constants.contains(&(
+            "FOLLOW_HEALTH_NOTE".to_owned(),
+            "Follow your phone's health store from this phone.".to_owned()
+        )));
     }
 }

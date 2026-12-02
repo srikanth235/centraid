@@ -1,0 +1,26 @@
+room app_place key="notes"
+  header title="Notes" subtitle="0 notes"
+    key add sym="Plus" "New note" #header/add
+    filter clear=#filter/clear
+      menu #notes-filter-menu
+        section "Show"
+          item "Pinned" #filter/pinned
+          item "About people" #filter/about-people
+          item "About events" #filter/about-events
+        section "Sort"
+          item "Recently updated" checked #sort/updated
+          item "Title" #sort/title
+  band home=#band/home search=#band/search more=#band/more
+    tab "Notes" sym="FileText" selected #tab/notes
+    tab "Notebooks" sym="Book" #tab/notebooks
+    tab "Journal" sym="PenLine" #tab/journal
+    menu title="Notes" sheet #band/more/menu
+      section
+        item "Import" sym="Download" chevron #more/import
+        item "Tags" secondary="Every tag and its notes" sym="Tag" chevron #more/tags
+        item "Export" sym="Upload" chevron #more/export
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
+  ready
+    empty glyph="Journal" body="Write down what you want to keep. Tap + to write one."
+  search placeholder="Search notes" #search
+  selection

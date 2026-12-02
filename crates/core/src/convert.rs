@@ -21,7 +21,7 @@
 //! a protobuf field.
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_vault::value::{RowImage, Value};
+use centraid_vault::value::Value;
 
 use crate::error::{CoreError, Result};
 
@@ -67,42 +67,6 @@ pub fn key_to_wire(key: &[Value]) -> wire::RecordKey {
     wire::RecordKey {
         values: key.iter().map(value_to_wire).collect(),
     }
-}
-
-/// A row image as the wire spells it.
-#[must_use]
-pub fn image_to_wire(image: &RowImage) -> wire::RowImage {
-    wire::RowImage {
-        columns: image
-            .iter()
-            .map(|(column, value)| (column.clone(), value_to_wire(value)))
-            .collect(),
-    }
-}
-
-/// A prior delta as the wire spells it.
-///
-/// Separate from [`image_to_wire`] because the two are different claims with
-/// the same shape: an image is a whole row and a delta is the touched columns'
-/// OLD values. `PriorDelta` being its own message is what keeps a consumer from
-/// treating one as the other.
-#[must_use]
-pub fn prior_to_wire(prior: &RowImage) -> wire::PriorDelta {
-    wire::PriorDelta {
-        columns: prior
-            .iter()
-            .map(|(column, value)| (column.clone(), value_to_wire(value)))
-            .collect(),
-    }
-}
-
-/// A row image read back off the wire.
-pub fn image_from_wire(image: &wire::RowImage) -> Result<RowImage> {
-    let mut out = RowImage::new();
-    for (column, value) in &image.columns {
-        out.insert(column.clone(), value_from_wire(value)?);
-    }
-    Ok(out)
 }
 
 #[cfg(test)]

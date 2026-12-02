@@ -10,7 +10,7 @@ use std::rc::Rc;
 use backup_support::{Rig, T0};
 use centraid_media::sealed::{Class, Name};
 use centraid_vault::backup::engine::{
-    self, Env, GatewayPass, Link, Policy, Scheduler, Step, head_recheck_every,
+    self, Env, GatewayPass, Link, Policy, Scheduler, Step, WaitReason, head_recheck_every,
 };
 use centraid_vault::backup::retention::{self, Collected};
 use centraid_vault::backup::store::{
@@ -449,7 +449,6 @@ fn nothing_an_os_reports_marks_anything_stored() {
             .expect("standing")
             .originals
     );
-    assert!(engine::os_event_wakes_a_pass());
 }
 
 #[test]
@@ -799,24 +798,159 @@ fn a_member_who_undid_a_delete_keeps_those_names_for_a_week() {
 }
 
 #[test]
-fn os_bundles_are_at_most_four_files_of_at_most_32_mib() {
-    let rig = Rig::new("osbundles");
-    photos(&rig, 6);
-    let (store, _) = front(&rig);
-    let env = rig.env(T0);
-    let bundles = engine::write_os_bundles(&env, &store, Class::Originals).expect("writes");
-    assert!(!bundles.is_empty() && bundles.len() <= engine::OS_BUNDLES);
-    assert!(
-        bundles
-            .iter()
-            .all(|bundle| bundle.bytes <= engine::OS_BUNDLE_BYTES)
+fn public_relayed_path_confirms_records_and_thumbnails_while_holding_originals() {
+    let rig = Rig::new("relayed");
+    photos(&rig, 3);
+    let store = MemoryStore::new("relayed-gw");
+    store.set_clock_ms(T0 * 2);
+    store.set_relayed(true);
+    rig.pair_with_relay(&store, Some("https://relay.iroh.network".to_owned()), false);
+    let root = rig.snapshot(T0).root;
+
+    let env = Env::new(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &rig.staging,
+        Policy::WIFI,
+        T0,
     );
-    let listed: usize = bundles.iter().map(|bundle| bundle.names.len()).sum();
-    assert_eq!(listed, 6, "every owed original is in a file");
-    // A file is the gateway's own bundle framing, so the shell can upload it as it is.
-    let body = std::fs::read(&bundles[0].path).expect("reads");
-    let frames = centraid_gateway::rules::bundle::decode(&body).expect("decodes");
-    assert_eq!(frames.len(), bundles[0].names.len());
+    let mut scheduler = Scheduler::new(vec![GatewayPass::new(&env, &store).expect("a pass")], 8);
+    scheduler.run(10_000).expect("runs");
+
+    let gw = gateway(&rig, &store);
+    assert!(gw.conf.is_some(), "records confirm over public relay");
+    assert!(gw.troot.is_some(), "thumbnails confirm over public relay");
+    assert!(gw.oroot.is_none(), "originals wait on a public relay");
+    assert_eq!(scheduler.passes[0].wait_reason(), Some(WaitReason::Relayed));
+    let originals: Vec<Name> = tree::media_of(&rig.state, &root, Class::Originals)
+        .expect("media")
+        .into_keys()
+        .collect();
+    assert!(!originals.is_empty());
+    assert!(
+        originals.iter().all(|name| !store.has_bytes(name)),
+        "no original chunk crosses a public relay"
+    );
+
+    // Stepping GatewayPass directly also holds originals with WaitReason::Relayed.
+    let mut direct_pass = GatewayPass::new(&env, &store).expect("a pass");
+    while matches!(
+        direct_pass.step().expect("steps"),
+        Step::Worked | Step::Restarted
+    ) {}
+    assert_eq!(direct_pass.wait_reason(), Some(WaitReason::Relayed));
+    assert_eq!(direct_pass.stats.waiting_relayed, originals.len() as u64);
+    assert!(gateway(&rig, &store).oroot.is_none());
+
+    // Once the path upgrades to direct P2P/LAN, originals upload and confirm oroot.
+    store.set_relayed(false);
+    let env2 = Env::new(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &rig.staging,
+        Policy::WIFI,
+        T0 + 1_000,
+    );
+    let mut scheduler2 = Scheduler::new(vec![GatewayPass::new(&env2, &store).expect("a pass")], 8);
+    scheduler2.run(10_000).expect("runs");
+    assert!(gateway(&rig, &store).oroot.is_some());
+    assert_eq!(scheduler2.passes[0].wait_reason(), None);
+    assert!(originals.iter().all(|name| store.has_bytes(name)));
+}
+
+#[test]
+fn direct_and_custom_relay_paths_upload_originals_and_confirm_oroot() {
+    assert_eq!(
+        Policy::WIFI.wait_reason(Class::Records, false, true, false),
+        None
+    );
+    assert_eq!(
+        Policy::WIFI.wait_reason(Class::Thumbnails, false, true, false),
+        None
+    );
+    assert_eq!(
+        Policy::WIFI.wait_reason(Class::Originals, false, true, false),
+        Some(WaitReason::Relayed)
+    );
+    assert_eq!(
+        Policy::WIFI.wait_reason(Class::Originals, true, true, true),
+        None
+    );
+    assert_eq!(
+        Policy::WIFI.wait_reason(Class::Originals, true, false, false),
+        None
+    );
+    let metered = Policy {
+        link: Link::Metered,
+        photos_on_cellular: false,
+        asked: false,
+    };
+    assert_eq!(
+        metered.wait_reason(Class::Originals, false, true, true),
+        Some(WaitReason::Metered)
+    );
+
+    let rig = Rig::new("mixed-paths");
+    photos(&rig, 2);
+
+    let custom_relay_store = MemoryStore::new("custom-relay");
+    custom_relay_store.set_clock_ms(T0 * 2);
+    custom_relay_store.set_relayed(true);
+    rig.pair_with_relay(
+        &custom_relay_store,
+        Some("https://relay.selfhosted.example".to_owned()),
+        true,
+    );
+
+    let direct_store = MemoryStore::new("direct-p2p");
+    direct_store.set_clock_ms(T0 * 2);
+    direct_store.set_relayed(false);
+    rig.pair_with_relay(
+        &direct_store,
+        Some("https://relay.iroh.network".to_owned()),
+        false,
+    );
+
+    let public_relay_store = MemoryStore::new("public-relay");
+    public_relay_store.set_clock_ms(T0 * 2);
+    public_relay_store.set_relayed(true);
+    rig.pair_with_relay(
+        &public_relay_store,
+        Some("https://relay.iroh.network".to_owned()),
+        false,
+    );
+
+    let _root = rig.snapshot(T0).root;
+    let env = Env::new(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &rig.staging,
+        Policy::WIFI,
+        T0,
+    );
+    let passes = vec![
+        GatewayPass::new(&env, &custom_relay_store).expect("pass"),
+        GatewayPass::new(&env, &direct_store).expect("pass"),
+        GatewayPass::new(&env, &public_relay_store).expect("pass"),
+    ];
+    let mut scheduler = Scheduler::new(passes, 8);
+    scheduler.run(10_000).expect("runs");
+
+    let gw_custom = gateway(&rig, &custom_relay_store);
+    assert!(gw_custom.conf.is_some() && gw_custom.troot.is_some() && gw_custom.oroot.is_some());
+    assert_eq!(scheduler.passes[0].wait_reason(), None);
+
+    let gw_direct = gateway(&rig, &direct_store);
+    assert!(gw_direct.conf.is_some() && gw_direct.troot.is_some() && gw_direct.oroot.is_some());
+    assert_eq!(scheduler.passes[1].wait_reason(), None);
+
+    let gw_public = gateway(&rig, &public_relay_store);
+    assert!(gw_public.conf.is_some() && gw_public.troot.is_some());
+    assert!(gw_public.oroot.is_none());
+    assert_eq!(scheduler.passes[2].wait_reason(), Some(WaitReason::Relayed));
 }
 
 #[test]
@@ -1149,7 +1283,10 @@ fn unstreamed_os_original_blocks_oroot_confirmation_until_streamed() {
         .commit(|tx| {
             tx.connection().execute(
                 "INSERT INTO blob (hash, size) VALUES (?1, ?2)",
-                centraid_vault::rusqlite::params![os_hash.to_hex(), os_bytes.len() as i64],
+                centraid_vault::rusqlite::params![
+                    os_hash.as_bytes().as_slice(),
+                    os_bytes.len() as i64
+                ],
             )?;
             Ok(())
         })
@@ -1335,4 +1472,245 @@ fn retention_collect_visits_shared_blobs_subtrees_once_across_kept_snapshots() {
     let env = rig.env(T0 + 6 * day);
     let outcome = retention::collect(&env, &store).expect("collects");
     assert!(matches!(outcome, Collected::Done { .. }));
+}
+
+#[test]
+fn vault_exceeding_staging_budget_backs_up_cleanly_via_range_streaming() {
+    struct PinCheckingStore {
+        inner: MemoryStore,
+    }
+    impl Store for PinCheckingStore {
+        fn gateway_id(&self) -> &str {
+            self.inner.gateway_id()
+        }
+        fn exists(&self, names: &[Name]) -> Result<Vec<Name>, StoreError> {
+            assert_eq!(
+                centraid_vault::pagesource::live_pins(),
+                0,
+                "pin must not be held during exists()"
+            );
+            self.inner.exists(names)
+        }
+        fn bundle(&self, parts: &[Outgoing]) -> Result<Vec<(Name, FrameAnswer)>, StoreError> {
+            assert_eq!(
+                centraid_vault::pagesource::live_pins(),
+                0,
+                "pin must not be held during bundle()"
+            );
+            self.inner.bundle(parts)
+        }
+        fn get(&self, name: &Name, sink: &mut dyn std::io::Write) -> Result<u64, StoreError> {
+            self.inner.get(name, sink)
+        }
+        fn check_name(&self, name: &Name) -> Result<NameCheck, StoreError> {
+            self.inner.check_name(name)
+        }
+        fn head(&self) -> Result<Option<Head>, StoreError> {
+            self.inner.head()
+        }
+        fn generation(&self) -> u64 {
+            self.inner.generation()
+        }
+        fn set_head(
+            &self,
+            root: &Name,
+            expected: Option<&Name>,
+            taken_at_ms: u64,
+            writes: u64,
+        ) -> Result<Head, StoreError> {
+            self.inner.set_head(root, expected, taken_at_ms, writes)
+        }
+        fn snapshots(&self) -> Result<Vec<SnapshotEntry>, StoreError> {
+            self.inner.snapshots()
+        }
+        fn list(&self, after: Option<&Name>, limit: usize) -> Result<Vec<ObjectEntry>, StoreError> {
+            self.inner.list(after, limit)
+        }
+        fn delete(
+            &self,
+            names: &[Name],
+            expected_head: Option<&Name>,
+        ) -> Result<Deleted, StoreError> {
+            self.inner.delete(names, expected_head)
+        }
+        fn held(&self, after: Option<&Name>, limit: usize) -> Result<Vec<HeldEntry>, StoreError> {
+            self.inner.held(after, limit)
+        }
+        fn undo(&self, names: Option<&[Name]>) -> Result<u64, StoreError> {
+            self.inner.undo(names)
+        }
+    }
+
+    let rig = Rig::new("overflow_engine");
+    // Insert high-entropy notes so sealed ranges stay large after compression and exceed 150 KiB.
+    for i in 0..300_u64 {
+        let mut buf = [0_u8; 1024];
+        blake3::Hasher::new()
+            .update(b"overflow_engine")
+            .update(&i.to_le_bytes())
+            .finalize_xof()
+            .fill(&mut buf);
+        backup_support::common::insert_note(rig.vault(), &hex::encode(buf)).expect("commits");
+    }
+
+    let store = PinCheckingStore {
+        inner: MemoryStore::new("home-overflow"),
+    };
+    store.inner.set_clock_ms(T0 * 2);
+    rig.pair(&store.inner);
+
+    // Staging budget holds ~2 sealed 64 KiB ranges, far smaller than the vault's dirty ranges.
+    let small_staging = centraid_vault::backup::staging::Staging::open(
+        rig.scratch.join("small.staging"),
+        150 * 1024,
+    )
+    .expect("small staging");
+
+    let taken = centraid_vault::backup::snapshot::take(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small_staging,
+        &rig.directory,
+        centraid_vault::backup::snapshot::Options::at(T0),
+    )
+    .expect("initial snapshot succeeds past staging budget");
+    let root = tree::root_of(&rig.state, &taken.root).expect("root");
+    assert!(
+        root.range_count() > 5,
+        "expected many ranges, got {}",
+        root.range_count()
+    );
+    assert!(
+        (small_staging.names().expect("names").len() as u64) < root.range_count(),
+        "some ranges must remain unstaged for streaming"
+    );
+
+    // 1. Complete backup cleanly via staged + streamed ranges.
+    let env = Env::new(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small_staging,
+        Policy::WIFI,
+        T0,
+    );
+    let mut pass = GatewayPass::new(&env, &store).expect("pass");
+    while matches!(pass.step().expect("step"), Step::Worked | Step::Restarted) {}
+    assert!(
+        pass.is_over() && pass.stop_reason().is_none(),
+        "expected clean completion, got {:?}",
+        pass.stop_reason()
+    );
+    assert_eq!(centraid_vault::pagesource::live_pins(), 0);
+    assert_eq!(
+        gateway(&rig, &store.inner).conf.map(|(n, _)| n),
+        Some(taken.root.name)
+    );
+    engine::housekeeping(&env, &[]).expect("housekeeping");
+    assert_eq!(small_staging.used().expect("used"), 0);
+
+    // 2. If an unstaged range mutates before a new gateway streams it, the pass stops with
+    //    `Stop::Restage`, and a fresh `restage_all` snapshot + pass completes cleanly.
+    let store_b = PinCheckingStore {
+        inner: MemoryStore::new("office-overflow"),
+    };
+    store_b.inner.set_clock_ms(T0 * 2);
+    rig.pair(&store_b.inner);
+
+    let snap2 = centraid_vault::backup::snapshot::take(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small_staging,
+        &rig.directory,
+        centraid_vault::backup::snapshot::Options {
+            restage_all: true,
+            force_full: true,
+            ..centraid_vault::backup::snapshot::Options::at(T0 + 60_000)
+        },
+    )
+    .expect("restage snapshot succeeds past staging budget");
+    // Mutate the vault broadly so unstaged ranges diverge from `snap2`.
+    rig.grow(40, "post_snap2_mutation");
+
+    let env2 = Env::new(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small_staging,
+        Policy::WIFI,
+        T0 + 60_000,
+    );
+    let mut pass_b = GatewayPass::new(&env2, &store_b).expect("pass_b");
+    let mut stopped_reason = None;
+    loop {
+        match pass_b.step().expect("step") {
+            Step::Worked | Step::Restarted => {}
+            Step::Stopped(stop) => {
+                stopped_reason = Some(stop);
+                break;
+            }
+            Step::Done => break,
+        }
+    }
+    assert_eq!(
+        stopped_reason,
+        Some(engine::Stop::Restage),
+        "diverged unstaged range must trigger Stop::Restage"
+    );
+    assert_eq!(centraid_vault::pagesource::live_pins(), 0);
+
+    // Take a fresh snapshot at the current vault state and complete backup for store_b.
+    let snap3 = centraid_vault::backup::snapshot::take(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small_staging,
+        &rig.directory,
+        centraid_vault::backup::snapshot::Options {
+            restage_all: true,
+            force_full: true,
+            ..centraid_vault::backup::snapshot::Options::at(T0 + 120_000)
+        },
+    )
+    .expect("fresh snapshot succeeds");
+    assert_ne!(snap3.root.name, snap2.root.name);
+    let env3 = Env::new(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small_staging,
+        Policy::WIFI,
+        T0 + 120_000,
+    );
+    let mut pass_b2 = GatewayPass::new(&env3, &store_b).expect("pass_b2");
+    while matches!(
+        pass_b2.step().expect("step"),
+        Step::Worked | Step::Restarted
+    ) {}
+    assert!(
+        pass_b2.is_over() && pass_b2.stop_reason().is_none(),
+        "retry pass after Restage must complete cleanly, got {:?}",
+        pass_b2.stop_reason()
+    );
+    assert_eq!(
+        gateway(&rig, &store_b.inner).conf.map(|(n, _)| n),
+        Some(snap3.root.name)
+    );
+    assert_eq!(centraid_vault::pagesource::live_pins(), 0);
+}
+
+#[test]
+fn a_read_back_says_how_many_it_drew_at_random_apart_from_the_walk() {
+    let rig = Rig::new("drawn");
+    rig.grow(40, "drawn");
+    photos(&rig, 4);
+    let (store, _) = front(&rig);
+    run(&rig, &[&store], Policy::WIFI, T0);
+    for turn in 0..6 {
+        let report = engine::read_back(&rig.env(T0 + 10 + turn), &store).expect("reads back");
+        let drawn = engine::SAMPLE_CHUNKS.min(usize::try_from(report.population).expect("fits"));
+        assert_eq!(report.drawn, drawn as u64, "turn {turn}");
+    }
 }

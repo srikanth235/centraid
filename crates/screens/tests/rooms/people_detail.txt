@@ -1,0 +1,47 @@
+room pushed_page key="person/01900000-0000-7000-8000-000000000010"
+  header title="Priya Nair"
+    back "People" #back
+    key menu sym="MoreHoriz" "More" #key/more
+      menu title="More" sheet #menu/more
+        section
+          item "Unstar" sym="Star" #menu/star
+          item "Share" sym="Share" #menu/share
+          item "Merge" sym="Copy" #menu/merge
+          item "Move to trash" sym="Trash" destructive #menu/trash
+    key verb "Edit" #key/edit
+  ready
+    hero "Priya Nair" mark=initials:PN/rose/round chips="Starred"
+      line "Architect · Studio North"
+      line "Pri"
+      line "Every 14 days · last touch today"
+      primary "Log a touch" sym="Activity" #hero/catch_up
+      menu #hero/here
+        section "Add here"
+          item "Log a touch" #here/catch_up
+          item "New note" #here/note
+    section #section/contact
+      facts
+        fact "Mobile · preferred" "+1 555 010 2020" kind=phone copy=#cp/8f928980-91ce-7f37-8c0d-975d651f8f9a/copy
+        fact "Work" "priya@studionorth.example" kind=email copy=#cp/f49b838c-3ed7-74bb-8e7f-c0b9db7a6f9c/copy
+    section #section/about
+      row #date/7defe8e9-66d7-7ccc-85f1-fb6eac58e4bb "Birthday" meta="14 May" trailing="Remind me"
+      row #about/met "How you met" meta="Design week 2024"
+    section #section/vault "In your vault"
+      row #with/events/01900000-0000-7000-8000-000000000070 "Site visit" meta="Event · Sat 28 November"
+      row #with/catch_ups/01900000-0000-7000-8000-000000000080 "Call" meta="Touch"
+    attachments
+      menu #attach/add
+        section
+          item "Add photo" sym="Image" #attach/add/photo
+          item "Add file" sym="Paperclip" #attach/add/file
+        section
+          item "Scan" sym="Camera" #attach/add/scan
+    linked "Linked to"
+      row #linked/01900000-0000-7000-8000-000000000090 "Reference board" meta="Note"
+        menu #linked/01900000-0000-7000-8000-000000000090/menu
+          section
+            item "Remove link" #linked/01900000-0000-7000-8000-000000000090/unlink
+      add "Add link" sym="Link" #footer/linked/add
+    section #with/notes "Notes"
+      row #with/notes/01900000-0000-7000-8000-000000000060 "Kitchen plans"
+    earlier_versions "4 earlier versions" count=4 #earlier

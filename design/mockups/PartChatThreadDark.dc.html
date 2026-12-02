@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Part: Chat thread (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div data-theme="dark" style="width: 390px; box-sizing: border-box; position: relative; background: var(--surface-plain-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink); padding: 56px 0 28px;">
+  <div style="padding: 0 16px 4px; font-size: 20px; font-weight: 700;">Chat thread</div>
+  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">The member's words in ink bubbles, the answers as prose, the items an answer named as cards in their app's colour, and the composer.</div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">MINE</div>
+  <div style="padding: 0 16px; display: flex; flex-direction: column;">
+    <!-- variant:mine -->
+    <div data-slot="t0" style="align-self: flex-end; max-width: 75%; background: var(--chip-ink); color: var(--on-fill); padding: 10px 14px; border-radius: 20px 20px 6px 20px; font-size: 16px;">When am I seeing Ana this week?</div>
+    <!-- /variant -->
+  </div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ANSWER</div>
+  <div style="padding: 0 16px; display: flex; flex-direction: column;">
+    <!-- variant:answer -->
+    <div data-slot="t0" style="font-size: 16px; line-height: 1.45;">Lunch today, 11:15 to 12:30 at Café Lume. It's also her birthday today.</div>
+    <!-- /variant -->
+  </div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ITEM</div>
+  <div style="padding: 0 16px; display: flex; flex-direction: column;">
+    <!-- variant:item -->
+    <div style="background: var(--surface-card); border: 1px solid var(--surface-line); border-radius: 16px; padding: 10px 12px; display: flex; gap: 10px; align-items: center;">
+    <span style="width: 4px; align-self: stretch; border-radius: 2px; background: var(--app-calendar-fill);"></span>
+    <div style="flex-grow: 1;"><div data-slot="t0" style="font-size: 15px; font-weight: 600;">Lunch with Ana</div><div data-slot="t1" style="font-size: 13px; color: var(--text-meta);">Today · 11:15 – 12:30 · Café Lume</div></div>
+    <span data-slot="t2" style="font-size: 12px; color: var(--app-calendar); font-weight: 600;">Calendar</span>
+    </div>
+    <!-- /variant -->
+  </div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">COMPOSER</div>
+  <div style="padding: 0 16px; display: flex; flex-direction: column;">
+    <!-- variant:composer -->
+    <div style="min-height: 56px; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-key); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; gap: 6px; padding: 6px;">
+    <button aria-label="Attach" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: none; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+    <span data-slot="t0" style="flex-grow: 1; font-size: 16px; color: var(--text-faint); padding-left: 4px;">Ask your vault</span>
+  <button aria-label="Dictate" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: none; background: transparent; display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0014 0M12 18v3"></path></svg></button>
+    <button aria-label="Send" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: none; background: var(--surface-border); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button>
+    </div>
+    <!-- /variant -->
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

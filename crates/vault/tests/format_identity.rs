@@ -20,6 +20,51 @@ fn founded_file() -> (std::path::PathBuf, std::path::PathBuf) {
     (dir, file)
 }
 
+/// A real pre-#1214 vault schema, copied from commit 99cc70d8f3cc. Build an isolated file from
+/// that released baseline instead of creating a current file and calling it historical.
+fn release_99cc_file() -> (std::path::PathBuf, std::path::PathBuf) {
+    let dir = centraid_ontology::scratch::scratch_dir().join("release-99cc");
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("vault.db");
+    let connection = rusqlite::Connection::open(&file).expect("a scratch database");
+    connection
+        .execute_batch(include_str!("fixtures/release-99cc-001-baseline.sql"))
+        .expect("historical released schema");
+    connection
+        .pragma_update(None, "application_id", 0x4345_4e32_i64)
+        .expect("historical model tag");
+    connection
+        .pragma_update(None, "user_version", 1)
+        .expect("historical rung");
+    connection
+        .pragma_update(None, "journal_mode", "WAL")
+        .expect("release journal mode");
+    connection
+        .pragma_update(None, "foreign_keys", "ON")
+        .expect("foreign keys");
+    connection
+        .execute_batch(
+            "INSERT INTO entity (id, kind, title, created_at, updated_at)
+             VALUES ('01900000-0000-7000-8000-000000000001', 'person', 'Ada',
+                     '2026-11-25T09:00:00.000Z', '2026-11-25T09:00:00.000Z');
+             INSERT INTO person (id) VALUES ('01900000-0000-7000-8000-000000000001');
+             INSERT INTO vault (name, self_id, currency, created_at)
+             VALUES ('Release 99cc', '01900000-0000-7000-8000-000000000001', 'USD',
+                     '2026-11-25T09:00:00.000Z');
+             INSERT INTO entity (id, kind, title, created_at, updated_at)
+             VALUES ('01900000-0000-7000-8000-000000000002', 'note', 'Release note',
+                     '2026-11-25T09:01:00.000Z', '2026-11-25T09:01:00.000Z');
+             INSERT INTO note (id, body)
+             VALUES ('01900000-0000-7000-8000-000000000002', 'held by release 99cc');",
+        )
+        .expect("historical vault rows");
+    connection
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .expect("checkpoint");
+    connection.close().expect("closes the fixture");
+    (dir, file)
+}
+
 /// Change the file underneath, as a plain SQLite connection would.
 fn tamper(file: &std::path::Path, sql: &str) {
     let connection = rusqlite::Connection::open(file).expect("opens as a plain file");
@@ -92,6 +137,22 @@ fn lower_rung_file(dir: &std::path::Path) -> std::path::PathBuf {
     file
 }
 
+fn is_vault_file_or_index_sidecar(vault: &std::path::Path, candidate: &std::path::Path) -> bool {
+    let Some(vault_name) = vault.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let vault_sidecar = candidate.parent() == vault.parent()
+        && candidate
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                ["", "-wal", "-shm", "-journal", ".founding"]
+                    .iter()
+                    .any(|suffix| name == format!("{vault_name}{suffix}"))
+            });
+    vault_sidecar || centraid_vault::index::is_index_file(vault, candidate)
+}
+
 #[test]
 fn a_vault_opened_through_a_migration_has_foreign_keys_and_its_clock() {
     let dir = centraid_ontology::scratch::scratch_dir().join("migrated");
@@ -112,7 +173,7 @@ fn a_vault_opened_through_a_migration_has_foreign_keys_and_its_clock() {
     let dangling = vault.commit(|tx| {
         tx.connection().execute(
             "INSERT INTO edge (from_id, rel, to_id, created_at) VALUES ('nobody', 'about', 'nobody', ?1)",
-            [clock.now_text()],
+            [clock.now_ms()],
         )?;
         Ok(())
     });
@@ -120,10 +181,13 @@ fn a_vault_opened_through_a_migration_has_foreign_keys_and_its_clock() {
     // The injected clock and id source are the ones that stamp.
     let founded = vault.found("Home", "Ada").expect("founds");
     assert_eq!(founded.self_id, SeededIds::new("rung").next());
-    let created: String = vault
+    let created: i64 = vault
         .read(|c| Ok(c.query_row("SELECT created_at FROM vault", [], |r| r.get(0))?))
         .expect("reads");
-    assert_eq!(created, clock.now_text());
+    assert_eq!(
+        centraid_vault::clock::format_iso_ms(created),
+        clock.now_text()
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -146,11 +210,14 @@ fn a_migration_leaves_no_plaintext_copy_of_the_vault() {
         .commit(|tx| {
             tx.connection().execute(
                 "INSERT INTO entity (id, kind, title, created_at, updated_at)
-                 VALUES ('n1', 'note', 'quokka-title', '2026-03-01T09:00:00.000Z', '2026-03-01T09:00:00.000Z')",
+                 VALUES (X'01900000000070008000000000000001', 'note', 'quokka-title', 1772355600000, 1772355600000)",
                 [],
             )?;
             tx.connection()
-                .execute("INSERT INTO note (id, body) VALUES ('n1', 'quokka-body')", [])?;
+                .execute(
+                "INSERT INTO note (id, body) VALUES (X'01900000000070008000000000000001', 'quokka-body')",
+                [],
+            )?;
             Ok(())
         })
         .expect("a note");
@@ -166,7 +233,7 @@ fn a_migration_leaves_no_plaintext_copy_of_the_vault() {
             .to_string_lossy()
             .into_owned();
         assert!(!name.ends_with(".gz"), "a compressed copy: {name}");
-        if name.starts_with("vault.db") {
+        if is_vault_file_or_index_sidecar(&file, &path) {
             continue;
         }
         others.push(name.clone());
@@ -179,6 +246,25 @@ fn a_migration_leaves_no_plaintext_copy_of_the_vault() {
         }
     }
     assert!(others.is_empty(), "files beside the vault: {others:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_prefix_lookalike_is_scanned_instead_of_exempted_as_an_index_sidecar() {
+    let dir = centraid_ontology::scratch::scratch_dir().join("index-prefix-lookalike");
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let vault = dir.join("vault.db");
+    let actual_index = centraid_vault::index::index_file_for(&vault);
+    let alias = dir.join("vault.index.db.bak");
+    std::fs::write(&alias, b"quokka-body").expect("a prefix-lookalike file");
+    assert!(is_vault_file_or_index_sidecar(&vault, &vault));
+    assert!(is_vault_file_or_index_sidecar(
+        &vault,
+        &actual_index.with_file_name("vault.index.db-wal")
+    ));
+    assert!(!is_vault_file_or_index_sidecar(&vault, &alias));
+    let bytes = std::fs::read(&alias).expect("reads lookalike");
+    assert!(bytes.windows(11).any(|window| window == b"quokka-body"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -219,20 +305,17 @@ fn open_of_a_damaged_vault_is_a_typed_error() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The v0 baseline schema digest at `user_version = 1` (matches `format::SCHEMA_DIGEST` while
-/// the ladder head is rung 1; once released and a rung 2 is appended, this climbs from rung 1).
+/// Digest of the actual baseline at commit 99cc70d8f3ccda719d2eb1266aaa0f681c639fad.
 const RELEASE_99CC70D8F_SCHEMA_DIGEST: &str =
-    "3503c6f7788fb7059e49f212402e07a56d2a93a7d9eafa9a5f1bda3d2be0ba81";
+    "d9b4ce12c2095f8b269f03a52cbeced964b0fbb578e6bb9527f5cb5989ddc157";
 
 #[test]
-fn a_vault_the_release_wrote_opens_on_this_code_and_keeps_what_it_held() {
-    let dir = centraid_ontology::scratch::scratch_dir().join("release-upgrade");
-    std::fs::create_dir_all(&dir).expect("a directory");
-    let file = dir.join("vault.db");
-    // The release's file: its schema, at its rung, with a founded vault in it.
-    let vault = Vault::create(&file).expect("a vault");
-    vault.found("Release", "Ada").expect("founded");
-    vault.finish().expect("closes");
+fn an_earlier_released_baseline_is_refused_without_changing_its_bytes() {
+    let (dir, file) = release_99cc_file();
+    let snapshots = dir.join("snapshots");
+    std::fs::create_dir_all(&snapshots).expect("a legacy snapshots directory");
+    let old_snapshot = snapshots.join("snapshot-99cc.db.gz");
+    std::fs::write(&old_snapshot, b"preserve the earlier file's sibling").expect("sentinel");
     let plain = rusqlite::Connection::open(&file).expect("opens as a plain file");
     let version: i64 = plain
         .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -241,15 +324,35 @@ fn a_vault_the_release_wrote_opens_on_this_code_and_keeps_what_it_held() {
     assert_eq!(
         centraid_vault::format::schema_digest(&plain).expect("a digest"),
         RELEASE_99CC70D8F_SCHEMA_DIGEST,
-        "the schema the release wrote is not the schema this code founds: a rung was edited, not appended"
+        "the fixture no longer matches the actual historical release schema"
     );
     drop(plain);
-    // Today's code opens it, migrates it to the head (a no-op while the head is the release's
-    // rung) and still holds what the release put there.
-    let reopened = Vault::open(&file).expect("the release's file opens");
-    let name: String = reopened
-        .read(|c| Ok(c.query_row("SELECT name FROM vault", [], |r| r.get(0))?))
-        .expect("reads");
-    assert_eq!(name, "Release");
+    let before = std::fs::read(&file).expect("release bytes before open");
+    let said = refusal(&file);
+    assert!(
+        said.contains("does not match this version of Centraid"),
+        "{said}"
+    );
+    let after = std::fs::read(&file).expect("release bytes after open");
+    assert_eq!(
+        before, after,
+        "refusal must leave the earlier file byte-identical"
+    );
+    assert_eq!(
+        std::fs::read_dir(&dir)
+            .expect("lists fixture directory")
+            .count(),
+        2,
+        "refusal must preserve the pre-existing sibling directory"
+    );
+    assert_eq!(
+        std::fs::read(&old_snapshot).expect("sibling after refusal"),
+        b"preserve the earlier file's sibling",
+        "refusal must preserve earlier snapshot bytes"
+    );
+    assert!(
+        !dir.join("vault.index.db").exists(),
+        "refusal must not create a current-format sibling index"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -18,6 +18,7 @@ output/playwright/
 target
 .claude/*
 !.claude/skills/
+!.claude/settings.json
 # Python bytecode (not source).
 __pycache__
 *.pyc
@@ -36,3 +37,7 @@ __pycache__
 # Owner's untracked logo drafts and per-agent cargo targets; never committed.
 /brand-drafts/
 /target-*/
+
+# Locally generated reports, screenshots and evidence stay available in the
+# workspace but are delivered through CI artifacts and issue comments, not git.
+/reports/

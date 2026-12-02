@@ -539,7 +539,7 @@ enum Flow {
     KeepOwn(KeepOwnJob),
     Make(Make),
     Restore(Box<RestoreJob>),
-    Held(Held),
+    Held(Box<Held>),
     Rekey(RekeyJob),
     Reload(bool),
     Write(Option<Vec<wire::SecretOp>>),
@@ -635,7 +635,26 @@ impl Job {
     /// words the keychain carried.
     #[must_use]
     pub fn held(payload: &str) -> Self {
-        Self(Flow::Held(Held {
+        Self::holding(payload, false, false)
+    }
+
+    /// [`Self::held`] after the member said yes to the older backup it offered.
+    #[must_use]
+    pub fn held_older(payload: &str) -> Self {
+        Self::holding(payload, true, false)
+    }
+
+    /// [`Self::held`] after the member said yes to a newest it could not prove.
+    #[must_use]
+    pub fn held_unproven(payload: &str) -> Self {
+        Self::holding(payload, false, true)
+    }
+
+    fn holding(payload: &str, use_older: bool, confirm_unproven: bool) -> Self {
+        Self(Flow::Held(Box::new(Held {
+            use_older,
+            confirm_unproven,
+            asking: None,
             payload: payload.trim().to_owned(),
             stage: HeldStage::Start,
             targets: Vec::new(),
@@ -645,7 +664,7 @@ impl Job {
             refusal: None,
             added: 0,
             adoption: Adoption::default(),
-        }))
+        })))
     }
 
     /// Hand the words back to this phone's vaults.
@@ -970,6 +989,10 @@ enum HeldStage {
 }
 
 struct Held {
+    use_older: bool,
+    confirm_unproven: bool,
+    /// An older backup offered, or a newest unproven: the member decides before anything lands.
+    asking: Option<Restored>,
     payload: String,
     stage: HeldStage,
     targets: Vec<Target>,
@@ -1012,6 +1035,11 @@ impl Held {
                 // Between targets: ask the next, or finish.
                 HeldStage::Adopted => {
                     let Some(target) = self.targets.get(self.at) else {
+                        if self.answers.is_empty()
+                            && let Some(asking) = self.asking.take()
+                        {
+                            return done(asking);
+                        }
                         if self.answers.is_empty() {
                             return self.finish();
                         }
@@ -1020,11 +1048,13 @@ impl Held {
                     };
                     let request =
                         door::restore_request(&Source::Seed(target.seed.clone()), &self.payload);
-                    let Some(request) = request else {
+                    let Some(mut request) = request else {
                         self.refuse_target(Restored::Unreachable);
                         self.at += 1;
                         continue;
                     };
+                    request.use_older = self.use_older;
+                    request.confirm_unproven = self.confirm_unproven;
                     self.stage = HeldStage::Asked;
                     return Step::Ask(Ask::Restore(request));
                 }
@@ -1055,6 +1085,16 @@ impl Held {
                                     continue;
                                 }
                             }
+                        }
+                        Ok(answer) if !answer.offers.is_empty() || !answer.unproven.is_empty() => {
+                            if let Some((_, label)) = &self.targets[self.at].own {
+                                self.missing.push(label.clone());
+                            }
+                            self.asking.get_or_insert(if answer.offers.is_empty() {
+                                Restored::Unproven(answer.unproven)
+                            } else {
+                                Restored::Offer(answer.offers)
+                            });
                         }
                         Ok(_) => {
                             if let Some((_, label)) = &self.targets[self.at].own {
@@ -1199,6 +1239,8 @@ enum Awaiting {
 /// Drives one [`Job`] at a time for a screen.
 pub struct Runner {
     job: Option<Job>,
+    restore_request: Option<wire::RestoreRequest>,
+    grants: Option<secrets::GrantStorage>,
     sent: Vec<wire::SecretOp>,
     awaiting: Awaiting,
 }
@@ -1207,6 +1249,8 @@ impl Default for Runner {
     fn default() -> Self {
         Self {
             job: None,
+            restore_request: None,
+            grants: None,
             sent: Vec::new(),
             awaiting: Awaiting::Nothing,
         }
@@ -1224,6 +1268,8 @@ impl Runner {
     /// wanted.
     pub fn begin(&mut self, job: Job, env: &Env) -> Progress {
         self.job = Some(job);
+        self.restore_request = None;
+        self.grants = None;
         self.awaiting = Awaiting::Nothing;
         self.sent.clear();
         self.drive(env, None)
@@ -1233,6 +1279,43 @@ impl Runner {
     /// `result` answers something else.
     pub fn answered(&mut self, result: &wire::EffectResult, env: &Env) -> Option<Progress> {
         use wire::effect_result::Outcome;
+        if let Some(grants) = &mut self.grants {
+            let answers = match result.outcome.as_ref() {
+                Some(Outcome::Secrets(batch)) => &batch.answers[..],
+                Some(Outcome::Failed(_)) => &[],
+                _ => return None,
+            };
+            match grants.answered(env.secrets, answers) {
+                secrets::GrantStep::Store(ops) => {
+                    return Some(Progress {
+                        effects: vec![secrets::effect(ops)],
+                        out: None,
+                    });
+                }
+                secrets::GrantStep::Ready(tokens) => {
+                    let request = self.restore_request.as_mut()?;
+                    request
+                        .credentials
+                        .get_or_insert_default()
+                        .saved
+                        .extend(tokens);
+                    door::send_restore(env.ctx, request.clone());
+                    self.awaiting = Awaiting::Restore;
+                    self.grants = None;
+                    return Some(Progress::default());
+                }
+                secrets::GrantStep::Failed => {
+                    self.grants = None;
+                    self.restore_request = None;
+                    self.job = None;
+                    self.awaiting = Awaiting::Nothing;
+                    return Some(Progress {
+                        effects: Vec::new(),
+                        out: Some(Out::Restored(Restored::Refused(Refusal::StoreRefused))),
+                    });
+                }
+            }
+        }
         let reply = match (self.awaiting, result.outcome.as_ref()) {
             (Awaiting::Secrets, Some(Outcome::Secrets(batch))) => {
                 env.secrets.absorb(&self.sent, &batch.answers);
@@ -1258,7 +1341,20 @@ impl Runner {
             return None;
         }
         self.awaiting = Awaiting::Nothing;
-        Some(self.drive(env, Some(Reply::Restored(door::restored(done)))))
+        let answer = door::restored(done);
+        if let Ok(answer) = &answer
+            && !answer.credentials_to_store.is_empty()
+        {
+            let grants = secrets::GrantStorage::new(answer.credentials_to_store.clone());
+            let effect = grants.effect();
+            self.grants = Some(grants);
+            return Some(Progress {
+                effects: vec![effect],
+                out: None,
+            });
+        }
+        self.restore_request = None;
+        Some(self.drive(env, Some(Reply::Restored(answer))))
     }
 
     fn drive(&mut self, env: &Env, reply: Option<Reply>) -> Progress {
@@ -1291,7 +1387,9 @@ impl Runner {
                     self.awaiting = Awaiting::Probe;
                     return progress;
                 }
-                Step::Ask(Ask::Restore(request)) => {
+                Step::Ask(Ask::Restore(mut request)) => {
+                    request.credentials = Some(wire::WriterCredentials::default());
+                    self.restore_request = Some(request.clone());
                     door::send_restore(env.ctx, request);
                     self.awaiting = Awaiting::Restore;
                     return progress;

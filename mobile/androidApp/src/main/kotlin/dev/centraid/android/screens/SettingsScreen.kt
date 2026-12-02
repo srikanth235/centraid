@@ -85,11 +85,16 @@ internal fun SettingsScreen(
             onRetry = null,
         ) { state.data_?.let { data -> SettingsBody(data, onEvent, onOpen) } }
     }
-    // DOWNLOAD SETTINGS is a sheet of its own (Rust's `transfer_sheet`): the member's one transfer
-    // rule, the same three choices Home's gear draws.
     state.transfer_sheet?.let { rules ->
-        dev.centraid.android.kit.TransferRulesSheet(
-            sheet = rules,
+        dev.centraid.android.kit.OptionSheet(
+            title = rules.title,
+            options = rules.choices.map { choice ->
+                dev.centraid.android.kit.SheetOption(
+                    key = choice.stored,
+                    label = choice.sentence,
+                    selected = choice.picked,
+                )
+            },
             onPick = { stored -> onEvent(SettingsEvent(transfer_rule_chosen = SettingsEvent.TransferRuleChosen(stored = stored))) },
             onDismiss = { onEvent(SettingsEvent(transfer_rules_closed = SettingsEvent.TransferRulesClosed())) },
         )
@@ -242,12 +247,12 @@ private fun SettingsRowView(row: SettingsRow, onOpen: (Route) -> Unit, onPress: 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // THE ROW'S TILE, as Rust names it: the vault's round initial, the state-amber fill
-            // (the recovery key), or the shell's colour.
+            // (the recovery key), or the shell's ink.
             when (row.tile) {
                 "initial" -> Box(
                     Modifier.padding(end = 12.dp).size((32 * LocalDensity.current.fontScale.coerceIn(1f, 2f)).dp).clip(CircleShape).background(appAccent("").fill).clearAndSetSemantics { },
                     contentAlignment = Alignment.Center,
-                ) { Text(row.initial, style = kitTextStyle(KitType.Row), color = Color.White, fontWeight = FontWeight.Bold) }
+                ) { Text(row.initial, style = kitTextStyle(KitType.Row), color = appAccent("").onFill, fontWeight = FontWeight.Bold) }
                 "amber" -> KitTile(row.icon_key, Modifier.padding(end = 12.dp), size = 32.dp, fill = StateColor.Amber.fill)
                 "neutral" -> KitTile(row.icon_key, Modifier.padding(end = 12.dp), size = 32.dp, fill = Surface.meta)
                 // A ROW THAT MAKES SOMETHING: the shell's tint under the shell's glyph.

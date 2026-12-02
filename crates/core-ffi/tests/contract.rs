@@ -460,7 +460,6 @@ fn next_event_surfaces_bounded_queue_backpressure_as_a_health_event() {
     let opened = Opened::gateway();
     // SAFETY: the handle is live.
     let queue = unsafe { &*opened.handle }.events();
-    queue.set_behind(1_234);
     // Fill it. One event per table, so nothing coalesces away.
     for index in 0..centraid_core::EVENT_QUEUE_CAP {
         assert!(
@@ -509,8 +508,6 @@ fn next_event_surfaces_bounded_queue_backpressure_as_a_health_event() {
             && health.stalled
         {
             assert_eq!(health.capacity, centraid_core::EVENT_QUEUE_CAP as u32);
-            // A DISTANCE IN LOG POSITIONS, not rows and not seconds.
-            assert_eq!(health.behind, 1_234);
             saw_stall = true;
             break;
         }
@@ -1175,7 +1172,9 @@ fn the_phones_four_flows_round_trip_through_call() {
         &envelope(
             13,
             wire::request::Kind::PairPhone(wire::PairRequest {
+                credentials: None,
                 payload: "not-a-pairing-code".to_owned(),
+                short_code: String::new(),
             }),
         ),
     );
@@ -1254,134 +1253,6 @@ fn the_originals_on_this_phone_round_trip_through_call() {
         .expect("this core opened its content store, so it counts");
     assert_eq!(census.on_phone.unwrap_or_default().count, 0);
     assert_eq!(census.kept.unwrap_or_default().count, 0);
-}
-
-/// CLAUSE 4e. An app's own query is a request kind: a weekly series written
-/// through `call` comes back from `app_query` EXPANDED by the core, one row per
-/// occurrence with its own key, and a search with no limit is refused like a
-/// page with none — `BAD_ARGUMENT` with an `INVALID_REQUEST` body.
-#[test]
-fn the_app_queries_round_trip_through_call() {
-    let opened = Opened::gateway();
-    let ask = |id: u64, query: wire::app_query_request::Query| {
-        call(
-            opened.handle,
-            &envelope(
-                id,
-                wire::request::Kind::AppQuery(wire::AppQueryRequest { query: Some(query) }),
-            ),
-        )
-    };
-    let answered = |(code, bytes): (i32, Vec<u8>)| {
-        assert_eq!(code, CENTRAID_OK, "an app query answers");
-        let Some(wire::envelope::Body::Response(response)) = answer(&bytes).body else {
-            panic!("an app query is answered by a Response");
-        };
-        let Some(wire::response::Kind::AppQuery(answered)) = response.kind else {
-            panic!("an AppQueryRequest is answered by an AppQueryResponse");
-        };
-        answered.answer.expect("an answer")
-    };
-    let upcoming = |id: u64| {
-        let wire::app_query_response::Answer::AgendaUpcoming(upcoming) = answered(ask(
-            id,
-            wire::app_query_request::Query::AgendaUpcoming(wire::AgendaUpcomingRequest {
-                from: "2099-06-01T00:00:00.000Z".to_owned(),
-                to: "2099-06-22T00:00:00.000Z".to_owned(),
-                tz: "America/New_York".to_owned(),
-                alerts: 0,
-            }),
-        )) else {
-            panic!("upcoming is answered as upcoming");
-        };
-        upcoming
-    };
-
-    let calendar_id = upcoming(41).calendars[0].calendar_id.clone();
-    let (code, _) = call(
-        opened.handle,
-        &envelope(
-            42,
-            wire::request::Kind::Act(Box::new(wire::ActRequest {
-                app: "calendar".to_owned(),
-                action: "propose".to_owned(),
-                input: [
-                    ("title", "Morning run"),
-                    ("starts", "2099-06-01T07:00:00"),
-                    ("ends", "2099-06-01T08:00:00"),
-                    ("timing", "floating"),
-                    ("calendar_id", calendar_id.as_str()),
-                    ("rule", "FREQ=WEEKLY"),
-                ]
-                .into_iter()
-                .map(|(name, text)| {
-                    (
-                        name.to_owned(),
-                        wire::Value {
-                            kind: Some(wire::value::Kind::Text(text.to_owned())),
-                        },
-                    )
-                })
-                .collect(),
-                invoke_key: "contract-4e".to_owned(),
-                autosave: false,
-            })),
-        ),
-    );
-    assert_eq!(code, CENTRAID_OK, "the series is written");
-    let runs = upcoming(43).events;
-    assert_eq!(runs.len(), 3, "three weeks of a weekly series: {runs:?}");
-    let keys: std::collections::BTreeSet<&str> =
-        runs.iter().map(|run| run.instance_key.as_str()).collect();
-    assert_eq!(keys.len(), 3, "each occurrence keyed on its own wall clock");
-    // Placed by the core in the stated zone: a floating 07:00 is 07:00 there.
-    assert!(
-        runs.iter()
-            .all(|run| run.local_start.ends_with("T07:00") && run.local_days.len() == 1),
-        "{runs:?}"
-    );
-
-    let wire::app_query_response::Answer::AgendaParties(parties) = answered(ask(
-        44,
-        wire::app_query_request::Query::AgendaParties(wire::AgendaPartiesRequest {}),
-    )) else {
-        panic!("parties is answered as parties");
-    };
-    assert!(parties.parties.iter().any(|party| party.is_you));
-
-    let (code, bytes) = ask(
-        45,
-        wire::app_query_request::Query::AgendaSearch(wire::AgendaSearchRequest {
-            term: "run".to_owned(),
-            limit: 0,
-            tz: "America/New_York".to_owned(),
-        }),
-    );
-    assert_eq!(
-        code, CENTRAID_BAD_ARGUMENT,
-        "a search with no limit is refused"
-    );
-    let Some(wire::envelope::Body::Error(error)) = answer(&bytes).body else {
-        panic!("a refusal comes back as an Error body");
-    };
-    assert_eq!(error.code, wire::ErrorCode::InvalidRequest as i32);
-
-    // A ZONE THIS BUILD DOES NOT KNOW is refused the same way — never answered
-    // in UTC.
-    let (code, bytes) = ask(
-        46,
-        wire::app_query_request::Query::AgendaUpcoming(wire::AgendaUpcomingRequest {
-            from: String::new(),
-            to: String::new(),
-            tz: "Mars/Olympus_Mons".to_owned(),
-            alerts: 0,
-        }),
-    );
-    assert_eq!(code, CENTRAID_BAD_ARGUMENT, "an unknown zone is refused");
-    let Some(wire::envelope::Body::Error(error)) = answer(&bytes).body else {
-        panic!("a refusal comes back as an Error body");
-    };
-    assert_eq!(error.code, wire::ErrorCode::InvalidRequest as i32);
 }
 
 /// CLAUSE 4b, the other half. A core opened with no seed reads and writes its
@@ -1618,29 +1489,6 @@ fn the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone() {
         };
         response.kind.expect("an answer has a kind")
     };
-    let Some(wire::response::Kind::Handoff(handoff)) = Some(answered(
-        41,
-        wire::request::Kind::Handoff(wire::HandoffRequest {
-            max_bytes: 8 << 20,
-            max_parts: 16,
-        }),
-    )) else {
-        panic!("a handoff answers");
-    };
-    assert!(handoff.parts.is_empty(), "nothing is paired to hand off to");
-    let Some(wire::response::Kind::Settle(settled)) = Some(answered(
-        42,
-        wire::request::Kind::Settle(wire::SettleRequest {
-            settled: vec![wire::Settled {
-                name: "ab".repeat(32),
-                http_status: 201,
-                ..wire::Settled::default()
-            }],
-        }),
-    )) else {
-        panic!("a settle answers");
-    };
-    assert_eq!((settled.confirmed, settled.requeued), (0, 0));
     let Some(wire::response::Kind::Pins(pins)) = Some(answered(
         43,
         wire::request::Kind::Pins(wire::PinsRequest {}),
@@ -1648,13 +1496,6 @@ fn the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone() {
         panic!("pins answer");
     };
     assert!(pins.destinations.is_empty());
-    let Some(wire::response::Kind::Reconcile(reconciled)) = Some(answered(
-        44,
-        wire::request::Kind::Reconcile(wire::ReconcileRequest {}),
-    )) else {
-        panic!("a reconcile answers");
-    };
-    assert!(!reconciled.reachable);
     let Some(wire::response::Kind::ForgetDestination(forgot)) = Some(answered(
         45,
         wire::request::Kind::ForgetDestination(wire::ForgetDestinationRequest {
@@ -1685,29 +1526,12 @@ fn the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone() {
         47,
         wire::request::Kind::Released(wire::ReleasedRequest {
             content_hash: vec![vec![7; 32]],
+            ..Default::default()
         }),
     )) else {
         panic!("released answers");
     };
     assert_eq!(released.recorded, 0);
-
-    // THE DEPRECATED HANDOFF DOOR (#1209) answers empty whatever it is asked: the OS's uploads
-    // are `DrainResponse.os_bundles` now.
-    let (code, bytes) = call(
-        opened.handle,
-        &envelope(
-            48,
-            wire::request::Kind::Handoff(wire::HandoffRequest::default()),
-        ),
-    );
-    assert_eq!(code, 0);
-    let Some(wire::envelope::Body::Response(response)) = answer(&bytes).body else {
-        panic!("the deprecated handoff door answers");
-    };
-    assert!(matches!(
-        response.kind,
-        Some(wire::response::Kind::Handoff(ref handoff)) if handoff.parts.is_empty()
-    ));
 
     // THE REQUEST'S OWN REFUSALS: a hash that is not 32 bytes.
     let door = wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {

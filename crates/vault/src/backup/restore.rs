@@ -13,17 +13,24 @@
 //! object and the next one supplies it, and nothing a gateway says is believed
 //! until it opens.
 
-use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::{Seek, SeekFrom, Write};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use centraid_media::sealed::{self, BackupKeys, Class, Name, PlaintextHash, Ref};
+use centraid_media::sealed::{self, BackupKeys, Class, EncodingProfile, Name, PlaintextHash, Ref};
+use rusqlite::OptionalExtension;
 
+use super::directory::Directory;
 use super::store::{Head, Store, StoreError};
 use super::tree::{self, Entry, Node, NodeSource, RANGE_BYTES, Root};
 use super::{PlaneError, Result, invariant};
 use crate::migrations::{LADDER, Migration};
+
+/// How many 64 KiB vault ranges one batched fetch asks a gateway for (4 MiB per batch).
+const RANGE_BATCH_SIZE: usize = 64;
 
 /// The greatest `(epoch, generation, writes)` of the heads the gateways answered: the one to
 /// restore. A gateway that answered nothing is not in the list.
@@ -78,6 +85,15 @@ impl From<std::io::Error> for RestoreError {
 /// are applied to an empty in-memory file, so the answer is whatever the ladder says that rung
 /// makes, never a constant that could drift from it.
 fn rung_digest(ladder: &[Migration], version: i64) -> std::result::Result<String, RestoreError> {
+    let connection = rung_file(ladder, version)?;
+    Ok(crate::format::schema_digest(&connection)?)
+}
+
+/// An empty in-memory file with the ladder applied up to and including `version`.
+fn rung_file(
+    ladder: &[Migration],
+    version: i64,
+) -> std::result::Result<rusqlite::Connection, RestoreError> {
     let connection = rusqlite::Connection::open_in_memory()?;
     let mut reached = 0_i64;
     for rung in ladder.iter().filter(|rung| rung.version <= version) {
@@ -94,7 +110,40 @@ fn rung_digest(ladder: &[Migration], version: i64) -> std::result::Result<String
             ),
         });
     }
-    Ok(crate::format::schema_digest(&connection)?)
+    Ok(connection)
+}
+
+/// Remove the index file beside the vault at `vault_path`, and its sidecars: derived data that is
+/// never restored. A restore that laid a vault down over another leaves no index file built from
+/// the replaced one's rows (its check names only the vault, not its rows), so the next open
+/// founds the file again and owes it every entity.
+///
+/// # Errors
+/// A file that exists and will not be removed.
+pub fn discard_index_file(vault_path: &Path) -> std::result::Result<(), RestoreError> {
+    let Some(directory) = vault_path.parent().filter(|d| !d.as_os_str().is_empty()) else {
+        return discard_in(Path::new("."), vault_path);
+    };
+    discard_in(directory, vault_path)
+}
+
+fn discard_in(directory: &Path, vault_path: &Path) -> std::result::Result<(), RestoreError> {
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let candidate = entry?.path();
+        if crate::index::is_index_file(vault_path, &candidate) {
+            match std::fs::remove_file(&candidate) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What one check of a restored vault found.
@@ -127,9 +176,78 @@ pub struct MediaReport {
 pub struct Restore<'a> {
     keys: &'a BackupKeys,
     stores: Vec<&'a dyn Store>,
-    nodes: BTreeMap<Name, Vec<u8>>,
+    nodes: Mutex<BTreeMap<Name, Vec<u8>>>,
+    blobs_loaded: AtomicBool,
+    directory: Option<Directory>,
     pub root_ref: Ref,
     pub root: Root,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RestorePartial {
+    root: String,
+    total_bytes: u64,
+    range_count: u64,
+    completed: BTreeSet<usize>,
+}
+
+/// Path of the sibling checkpoint file persisted beside a target vault path during resumable
+/// records restore.
+#[must_use]
+pub fn partial_checkpoint_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".restore-partial");
+    PathBuf::from(os)
+}
+
+fn load_partial(
+    partial_path: &Path,
+    root_name: &Name,
+    total_bytes: u64,
+    range_count: u64,
+) -> Option<BTreeSet<usize>> {
+    let text = std::fs::read_to_string(partial_path).ok()?;
+    let partial: RestorePartial = serde_json::from_str(&text).ok()?;
+    if partial.root == root_name.to_hex()
+        && partial.total_bytes == total_bytes
+        && partial.range_count == range_count
+    {
+        Some(partial.completed)
+    } else {
+        None
+    }
+}
+
+fn save_partial(
+    partial_path: &Path,
+    root_name: &Name,
+    total_bytes: u64,
+    range_count: u64,
+    completed: &BTreeSet<usize>,
+) -> std::io::Result<()> {
+    let partial = RestorePartial {
+        root: root_name.to_hex(),
+        total_bytes,
+        range_count,
+        completed: completed.clone(),
+    };
+    let json = serde_json::to_vec(&partial).map_err(std::io::Error::other)?;
+    let mut tmp = partial_path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp_path = PathBuf::from(tmp);
+    let mut file = File::create(&tmp_path)?;
+    file.write_all(&json)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp_path, partial_path)
+}
+
+fn expected_range_len(index: usize, total: u64) -> u64 {
+    if (index as u64 + 1) * RANGE_BYTES as u64 <= total {
+        RANGE_BYTES as u64
+    } else {
+        total - index as u64 * RANGE_BYTES as u64
+    }
 }
 
 fn failure(name: &'static str, detail: impl std::fmt::Display) -> PlaneError {
@@ -138,26 +256,35 @@ fn failure(name: &'static str, detail: impl std::fmt::Display) -> PlaneError {
 
 impl NodeSource for Restore<'_> {
     fn plaintext(&self, name: &Name) -> Result<Option<Vec<u8>>> {
-        Ok(self.nodes.get(name).cloned())
+        let nodes = self
+            .nodes
+            .lock()
+            .map_err(|_| invariant("restore node cache lock poisoned"))?;
+        Ok(nodes.get(name).cloned())
     }
 }
 
 impl<'a> Restore<'a> {
-    /// Fetch the root a head names and every node under it.
+    /// Fetch the root a head names and its range leaves (records-first). `root.directory` is
+    /// fetched as optional, and `root.blobs` is loaded lazily on demand when media phases run.
     ///
     /// # Errors
-    /// A node no gateway holds or that will not open.
+    /// A root or range-leaf node no gateway holds or that will not open.
     pub fn open(keys: &'a BackupKeys, stores: &[&'a dyn Store], head: &Name) -> Result<Self> {
+        let placeholder_ref = Ref {
+            name: *head,
+            digest: sealed::Digest::of(&[]),
+            len: 0,
+            class: Class::Records,
+            profile: EncodingProfile::default_for(Class::Records),
+        };
         let mut this = Self {
             keys,
             stores: stores.to_vec(),
-            nodes: BTreeMap::new(),
-            root_ref: Ref {
-                name: *head,
-                digest: sealed::Digest::of(&[]),
-                len: 0,
-                class: Class::Records,
-            },
+            nodes: Mutex::new(BTreeMap::new()),
+            blobs_loaded: AtomicBool::new(false),
+            directory: None,
+            root_ref: placeholder_ref,
             root: Root {
                 writes: 0,
                 user_version: 0,
@@ -167,45 +294,47 @@ impl<'a> Restore<'a> {
                 census: BTreeMap::new(),
                 db_hash: None,
                 range_leaves: Vec::new(),
-                blobs: Ref {
-                    name: *head,
-                    digest: sealed::Digest::of(&[]),
-                    len: 0,
-                    class: Class::Records,
-                },
-                directory: Ref {
-                    name: *head,
-                    digest: sealed::Digest::of(&[]),
-                    len: 0,
-                    class: Class::Records,
-                },
+                blobs: placeholder_ref,
+                directory: placeholder_ref,
+                parent_root: None,
+                ancestors: Vec::new(),
             },
         };
         let plaintext = this.fetch_root(head)?;
-        this.root_ref = sealed::seal(keys, Class::Records, &plaintext)?.reference();
+        this.root_ref = sealed::records_ref(keys, head, &plaintext)?;
         let Node::Root(root) = Node::decode(&plaintext)? else {
             return Err(invariant("a head names something that is not a root"));
         };
-        this.nodes.insert(*head, plaintext);
-        let mut stack: Vec<Ref> = root.range_leaves.clone();
-        stack.push(root.blobs);
-        stack.push(root.directory);
-        while let Some(reference) = stack.pop() {
-            let plaintext = this.fetch_open(&reference)?;
-            if reference.name != root.directory.name {
-                match Node::decode(&plaintext)? {
-                    Node::Blobs(tree::BlobsNode {
-                        body: tree::BlobsBody::Children(children),
-                        ..
-                    }) => stack.extend(children.into_iter().map(|(_, child)| child)),
-                    Node::Blobs(_) | Node::Leaf(_) => {}
-                    Node::Root(_) => return Err(invariant("a root inside a tree")),
-                }
+        let mut loaded = BTreeMap::new();
+        loaded.insert(*head, plaintext);
+        for reference in &root.range_leaves {
+            let leaf_bytes = this.fetch_open(reference)?;
+            match Node::decode(&leaf_bytes)? {
+                Node::Leaf(_) => {}
+                _ => return Err(invariant("a range leaf ref does not name a range leaf")),
             }
-            this.nodes.insert(reference.name, plaintext);
+            loaded.insert(reference.name, leaf_bytes);
         }
+        // `root.directory` is strictly optional for records recovery.
+        if let Ok(dir_bytes) = this.fetch_open(&root.directory) {
+            if let Ok(dir) = Directory::from_json(&dir_bytes) {
+                this.directory = Some(dir);
+            }
+            loaded.insert(root.directory.name, dir_bytes);
+        }
+        *this
+            .nodes
+            .lock()
+            .map_err(|_| invariant("restore node cache lock poisoned"))? = loaded;
         this.root = *root;
         Ok(this)
+    }
+
+    /// The optional directory decoded from `root.directory`, or `None` if it was missing or
+    /// unreadable.
+    #[must_use]
+    pub fn directory(&self) -> Option<&Directory> {
+        self.directory.as_ref()
     }
 
     /// Fetch and open the root named by `head`, trying each gateway until one supplies bytes that
@@ -244,6 +373,58 @@ impl<'a> Restore<'a> {
         Err(last.unwrap_or_else(|| invariant("there is no gateway to restore from")))
     }
 
+    /// Lazily fetch and validate the `root.blobs` radix tree on demand (never during records
+    /// recovery).
+    fn ensure_blobs_loaded(&self) -> Result<()> {
+        if self.blobs_loaded.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut stack: Vec<Ref> = vec![self.root.blobs];
+        let mut loaded = BTreeMap::new();
+        while let Some(reference) = stack.pop() {
+            if loaded.contains_key(&reference.name) {
+                continue;
+            }
+            let plaintext = self.fetch_open(&reference)?;
+            match Node::decode(&plaintext)? {
+                Node::Blobs(tree::BlobsNode {
+                    body: tree::BlobsBody::Children(children),
+                    ..
+                }) => stack.extend(children.into_iter().map(|(_, child)| child)),
+                Node::Blobs(tree::BlobsNode {
+                    body: tree::BlobsBody::Entries(entries),
+                    ..
+                }) => {
+                    for entry in entries {
+                        if let tree::ChunksRef::Indirect(chunks_ref) = entry.original {
+                            stack.push(chunks_ref);
+                        }
+                        if let tree::ChunksRef::Indirect(chunks_ref) = entry.thumbnail {
+                            stack.push(chunks_ref);
+                        }
+                    }
+                }
+                Node::Chunks(tree::ChunksNode {
+                    next: Some(next), ..
+                }) => stack.push(next),
+                Node::Chunks(tree::ChunksNode { next: None, .. }) => {}
+                Node::Root(_) | Node::Leaf(_) => {
+                    return Err(invariant("unexpected node inside blobs subtree"));
+                }
+            }
+            loaded.insert(reference.name, plaintext);
+        }
+        {
+            let mut nodes = self
+                .nodes
+                .lock()
+                .map_err(|_| invariant("restore node cache lock poisoned"))?;
+            nodes.extend(loaded);
+        }
+        self.blobs_loaded.store(true, Ordering::Release);
+        Ok(())
+    }
+
     // ── R3, phase 1: records ──
 
     /// Write the vault's pages to `path`, verify them against this build's ladder and say what
@@ -251,7 +432,8 @@ impl<'a> Restore<'a> {
     ///
     /// # Errors
     /// A range no gateway supplies or that will not open; a failed check, named; a backup of a
-    /// newer schema. A refused restore leaves no file.
+    /// newer schema. A refused restore leaves no file; an interrupted range download keeps its
+    /// partial progress in a sibling `.restore-partial` checkpoint for resumption.
     pub fn records(&self, path: &Path) -> std::result::Result<RecordsReport, RestoreError> {
         self.records_on(LADDER, path)
     }
@@ -273,11 +455,38 @@ impl<'a> Restore<'a> {
         if found > supported {
             return Err(RestoreError::NewerBuild { found, supported });
         }
-        let outcome = self.write_records(ladder, path);
-        if outcome.is_err() {
-            let _ = std::fs::remove_file(path);
+        // A BACKUP OF ANOTHER MODEL OF THE VAULT is refused here, from the tables the root counted
+        // and before a byte is written: a vault founded on the earlier baseline names tables this
+        // build's rung does not make (or lacks ones it does), and its pages would only be
+        // written to be refused. The file's own schema digest is checked again once it is laid down.
+        self.refuse_another_model(ladder, found)?;
+        // Clear derived data before replacing rows. If the old file cannot be removed, refuse
+        // before the restore mutates the vault; if writing later fails, a missing index is safe
+        // because the next open rebuilds it from the rows that remain.
+        discard_index_file(path)?;
+        self.write_records(ladder, path)
+    }
+
+    fn refuse_another_model(
+        &self,
+        ladder: &[Migration],
+        version: i64,
+    ) -> std::result::Result<(), RestoreError> {
+        // A root that counted no tables says nothing to compare.
+        if self.root.census.is_empty() || version < 1 {
+            return Ok(());
         }
-        outcome
+        let expected: std::collections::BTreeSet<String> =
+            crate::pagesource::census_of(&rung_file(ladder, version)?)?
+                .into_keys()
+                .collect();
+        let counted: std::collections::BTreeSet<String> =
+            self.root.census.keys().cloned().collect();
+        if expected == counted {
+            Ok(())
+        } else {
+            Err(RestoreError::EarlierModel)
+        }
     }
 
     fn write_records(
@@ -290,30 +499,161 @@ impl<'a> Restore<'a> {
         if ranges.len() as u64 != self.root.range_count() {
             return Err(failure("ranges", "the tree names a different number of ranges").into());
         }
-        let mut file = File::create(path)?;
-        let mut whole = blake3::Hasher::new();
-        let mut written = 0_u64;
-        for (index, reference) in ranges.iter().enumerate() {
-            let bytes = self.fetch_open(reference)?;
-            let expected = if (index as u64 + 1) * RANGE_BYTES as u64 <= total {
-                RANGE_BYTES as u64
-            } else {
-                total - index as u64 * RANGE_BYTES as u64
-            };
-            if bytes.len() as u64 != expected {
-                return Err(
-                    failure("ranges", format!("range {index} is {} bytes", bytes.len())).into(),
-                );
+        let partial_path = partial_checkpoint_path(path);
+        let resuming = path.exists()
+            && load_partial(
+                &partial_path,
+                &self.root_ref.name,
+                total,
+                ranges.len() as u64,
+            )
+            .is_some();
+        let mut completed = if resuming {
+            load_partial(
+                &partial_path,
+                &self.root_ref.name,
+                total,
+                ranges.len() as u64,
+            )
+            .unwrap_or_default()
+        } else {
+            let _ = std::fs::remove_file(&partial_path);
+            BTreeSet::new()
+        };
+        let mut file = if resuming {
+            OpenOptions::new().read(true).write(true).open(path)?
+        } else {
+            let file = OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .read(true)
+                .write(true)
+                .open(path)?;
+            file.set_len(total)?;
+            file
+        };
+
+        let missing_indices: Vec<usize> = (0..ranges.len())
+            .filter(|index| !completed.contains(index))
+            .collect();
+
+        for batch in missing_indices.chunks(RANGE_BATCH_SIZE) {
+            let mut pending: BTreeMap<usize, &Ref> =
+                batch.iter().map(|&index| (index, &ranges[index])).collect();
+            let mut last_error: Option<PlaneError> = None;
+            let mut batch_progress = false;
+
+            for store in &self.stores {
+                if pending.is_empty() {
+                    break;
+                }
+                let unique_names: Vec<Name> = pending
+                    .values()
+                    .map(|reference| reference.name)
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                match store.fetch_batch(&unique_names) {
+                    Ok(fetched) => {
+                        let candidates: Vec<(usize, &Ref)> =
+                            pending.iter().map(|(&idx, &r)| (idx, r)).collect();
+                        for (index, reference) in candidates {
+                            let Some(object) = fetched.get(&reference.name) else {
+                                continue;
+                            };
+                            match sealed::open(self.keys, reference, object) {
+                                Ok(bytes) => {
+                                    let expected = expected_range_len(index, total);
+                                    if bytes.len() as u64 != expected {
+                                        last_error = Some(failure(
+                                            "ranges",
+                                            format!("range {index} is {} bytes", bytes.len()),
+                                        ));
+                                        continue;
+                                    }
+                                    file.seek(SeekFrom::Start(index as u64 * RANGE_BYTES as u64))?;
+                                    file.write_all(&bytes)?;
+                                    pending.remove(&index);
+                                    completed.insert(index);
+                                    batch_progress = true;
+                                }
+                                Err(error) => {
+                                    last_error = Some(error.into());
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        last_error = Some(error.into());
+                    }
+                }
             }
-            file.seek(SeekFrom::Start(index as u64 * RANGE_BYTES as u64))?;
-            file.write_all(&bytes)?;
-            whole.update(&bytes);
-            written += bytes.len() as u64;
+
+            if batch_progress {
+                file.sync_data()?;
+                save_partial(
+                    &partial_path,
+                    &self.root_ref.name,
+                    total,
+                    ranges.len() as u64,
+                    &completed,
+                )?;
+            }
+
+            if !pending.is_empty() {
+                drop(file);
+                if completed.is_empty() {
+                    let _ = std::fs::remove_file(path);
+                    let _ = std::fs::remove_file(&partial_path);
+                }
+                return Err(last_error
+                    .unwrap_or_else(|| {
+                        failure("ranges", "no gateway supplied one or more vault ranges")
+                    })
+                    .into());
+            }
         }
+
         file.sync_all()?;
+        let verify_result = self.verify_restored_file(&mut file, total, ladder, path);
         drop(file);
+        match verify_result {
+            Ok(checks) => {
+                let _ = std::fs::remove_file(&partial_path);
+                Ok(RecordsReport {
+                    ranges: ranges.len() as u64,
+                    bytes: total,
+                    checks,
+                })
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(path);
+                let _ = std::fs::remove_file(&partial_path);
+                Err(error)
+            }
+        }
+    }
+
+    fn verify_restored_file(
+        &self,
+        file: &mut File,
+        total: u64,
+        ladder: &[Migration],
+        path: &Path,
+    ) -> std::result::Result<Vec<Check>, RestoreError> {
         let mut checks = vec![Check { name: "ranges" }];
         if let Some(expected) = self.root.db_hash {
+            file.seek(SeekFrom::Start(0))?;
+            let mut whole = blake3::Hasher::new();
+            let mut buf = vec![0_u8; RANGE_BYTES];
+            let mut remaining = total;
+            while remaining > 0 {
+                let want =
+                    usize::try_from(remaining.min(RANGE_BYTES as u64)).unwrap_or(RANGE_BYTES);
+                file.read_exact(&mut buf[..want])?;
+                whole.update(&buf[..want]);
+                remaining -= want as u64;
+            }
             if whole.finalize().as_bytes() != &expected {
                 return Err(
                     failure("db_hash", "the pages are not the ones the root hashed").into(),
@@ -361,27 +701,61 @@ impl<'a> Restore<'a> {
             });
         }
         checks.push(Check { name: "schema" });
-        let census: BTreeMap<String, u64> = crate::pagesource::census_of(&connection)?
-            .into_iter()
-            .map(|(table, rows)| (table, u64::try_from(rows).unwrap_or(0)))
-            .collect();
-        if census != self.root.census {
-            return Err(failure("census", "the rows are not the ones the root counted").into());
+        if !self.root.census.is_empty() {
+            let census: BTreeMap<String, u64> = crate::pagesource::census_of(&connection)?
+                .into_iter()
+                .map(|(table, rows)| (table, u64::try_from(rows).unwrap_or(0)))
+                .collect();
+            if census != self.root.census {
+                return Err(failure("census", "the rows are not the ones the root counted").into());
+            }
+            checks.push(Check { name: "census" });
         }
-        checks.push(Check { name: "census" });
-        Ok(RecordsReport {
-            ranges: ranges.len() as u64,
-            bytes: written,
-            checks,
-        })
+        verify_entity_host_semantics(&connection)?;
+        checks.push(Check { name: "semantic" });
+        Ok(checks)
     }
 
     // ── R3, phases 2 and 3: media ──
 
-    fn entries(&self) -> Result<Vec<Entry>> {
+    /// All blob entries from `root.blobs`, loaded lazily on first call, newest first.
+    ///
+    /// # Errors
+    /// A missing or damaged blobs tree node.
+    pub fn entries(&self) -> Result<Vec<Entry>> {
+        self.ensure_blobs_loaded()?;
         let mut entries = tree::entries_of(self, &self.root.blobs)?;
         entries.sort_by_key(|entry| (std::cmp::Reverse(entry.taken_at_ms), entry.h));
         Ok(entries)
+    }
+
+    fn stream_entry_chunks(
+        &self,
+        entry: &Entry,
+        refs: &[Ref],
+        writer: &mut dyn Write,
+    ) -> Result<EntryFetch> {
+        let mut hasher = blake3::Hasher::new();
+        let mut written = 0_u64;
+        for reference in refs {
+            let Ok(bytes) = self.fetch_open(reference) else {
+                return Ok(EntryFetch::Missing);
+            };
+            let next = written.saturating_add(bytes.len() as u64);
+            if next > entry.size {
+                return Ok(EntryFetch::Damaged);
+            }
+            hasher.update(&bytes);
+            writer.write_all(&bytes)?;
+            written = next;
+        }
+        if written == entry.size
+            && PlaintextHash::from_bytes(*hasher.finalize().as_bytes()) == entry.h
+        {
+            Ok(EntryFetch::Verified)
+        } else {
+            Ok(EntryFetch::Damaged)
+        }
     }
 
     fn media(
@@ -389,37 +763,72 @@ impl<'a> Restore<'a> {
         class: Class,
         sink: &mut dyn FnMut(&Entry, &[u8]) -> Result<()>,
     ) -> Result<MediaReport> {
+        const INITIAL_CAP_LIMIT: u64 = 4 * 1024 * 1024;
         let mut report = MediaReport::default();
         for entry in self.entries()? {
-            match (class, entry.kind) {
-                (_, tree::EntryKind::ExcludedOriginal) => continue,
-                (Class::Thumbnails, tree::EntryKind::Thumbnail)
-                | (Class::Originals, tree::EntryKind::Original) => {}
-                _ => continue,
+            if !entry_matches_class(class, entry.kind) {
+                continue;
             }
             let refs = entry.refs(class);
             if entry.size > 0 && refs.is_empty() {
                 report.missing += 1;
                 continue;
             }
-            let mut content = Vec::with_capacity(usize::try_from(entry.size).unwrap_or(0));
-            let mut missing = false;
-            for reference in refs {
-                match self.fetch_open(reference) {
-                    Ok(bytes) => content.extend_from_slice(&bytes),
-                    Err(_) => {
-                        missing = true;
-                        break;
-                    }
+            let cap = usize::try_from(entry.size.min(INITIAL_CAP_LIMIT)).unwrap_or(0);
+            let mut content = Vec::with_capacity(cap);
+            match self.stream_entry_chunks(&entry, refs, &mut content)? {
+                EntryFetch::Missing => report.missing += 1,
+                EntryFetch::Damaged => report.damaged += 1,
+                EntryFetch::Verified => {
+                    sink(&entry, &content)?;
+                    report.restored += 1;
                 }
             }
-            if missing {
+        }
+        Ok(report)
+    }
+
+    fn media_streaming(
+        &self,
+        class: Class,
+        scratch_dir: &Path,
+        sink: &mut dyn FnMut(&Entry, &Path) -> Result<()>,
+    ) -> Result<MediaReport> {
+        std::fs::create_dir_all(scratch_dir)?;
+        let mut report = MediaReport::default();
+        for entry in self.entries()? {
+            if !entry_matches_class(class, entry.kind) {
+                continue;
+            }
+            let refs = entry.refs(class);
+            if entry.size > 0 && refs.is_empty() {
                 report.missing += 1;
-            } else if PlaintextHash::of(&content) == entry.h {
-                sink(&entry, &content)?;
-                report.restored += 1;
-            } else {
-                report.damaged += 1;
+                continue;
+            }
+            let staged = scratch_dir.join(format!("{}.part", entry.h.to_hex()));
+            let fetch = {
+                let mut file = File::create(&staged)?;
+                self.stream_entry_chunks(&entry, refs, &mut file)
+            };
+            match fetch {
+                Ok(EntryFetch::Missing) => {
+                    let _ = std::fs::remove_file(&staged);
+                    report.missing += 1;
+                }
+                Ok(EntryFetch::Damaged) => {
+                    let _ = std::fs::remove_file(&staged);
+                    report.damaged += 1;
+                }
+                Ok(EntryFetch::Verified) => {
+                    let outcome = sink(&entry, &staged);
+                    let _ = std::fs::remove_file(&staged);
+                    outcome?;
+                    report.restored += 1;
+                }
+                Err(error) => {
+                    let _ = std::fs::remove_file(&staged);
+                    return Err(error);
+                }
             }
         }
         Ok(report)
@@ -447,6 +856,52 @@ impl<'a> Restore<'a> {
         self.media(Class::Originals, sink)
     }
 
+    /// Phase 2 (streaming): every derivative, newest first, assembled chunk-by-chunk into a
+    /// verified temporary file in `scratch_dir` so memory stays bounded by one chunk.
+    ///
+    /// # Errors
+    /// The sink's refusal, or a filesystem/node error.
+    pub fn thumbnails_streaming(
+        &self,
+        scratch_dir: &Path,
+        sink: &mut dyn FnMut(&Entry, &Path) -> Result<()>,
+    ) -> Result<MediaReport> {
+        self.media_streaming(Class::Thumbnails, scratch_dir, sink)
+    }
+
+    /// Phase 3 (streaming): every original, newest first, assembled chunk-by-chunk into a
+    /// verified temporary file in `scratch_dir` so large videos never buffer whole in memory.
+    ///
+    /// # Errors
+    /// The sink's refusal, or a filesystem/node error.
+    pub fn originals_streaming(
+        &self,
+        scratch_dir: &Path,
+        sink: &mut dyn FnMut(&Entry, &Path) -> Result<()>,
+    ) -> Result<MediaReport> {
+        self.media_streaming(Class::Originals, scratch_dir, sink)
+    }
+
+    fn restore_records_and_open(
+        &self,
+        path: &Path,
+        clock: &dyn Fn() -> (Box<dyn crate::clock::Clock>, Box<dyn crate::clock::Ids>),
+        opened: &mut dyn FnMut(&Path) -> Result<()>,
+    ) -> std::result::Result<RecordsReport, RestoreError> {
+        let records = self.records(path)?;
+        // THE INDEX FILE IS FOUNDED AND WRITTEN HERE, from the restored rows, before the vault is
+        // handed over: search, the spatial index and the alerts a restored vault answers equal
+        // the ones the backed-up vault did, with no wait for the idle pass.
+        {
+            let (clock, ids) = clock();
+            let vault =
+                crate::file::Vault::open_with(path, clock, ids).map_err(PlaneError::from)?;
+            vault.rebuild_index().map_err(PlaneError::from)?;
+        }
+        opened(path)?;
+        Ok(records)
+    }
+
     /// All three phases in the order R3: the pages first, then `opened` (the caller opens the
     /// vault), then thumbnails, then originals.
     ///
@@ -458,19 +913,166 @@ impl<'a> Restore<'a> {
         opened: &mut dyn FnMut(&Path) -> Result<()>,
         sink: &mut dyn FnMut(&Entry, &[u8]) -> Result<()>,
     ) -> std::result::Result<(RecordsReport, MediaReport, MediaReport), RestoreError> {
-        let records = self.records(path)?;
-        opened(path)?;
+        self.restore_all_with(
+            path,
+            &|| {
+                (
+                    Box::new(crate::clock::SystemClock),
+                    Box::new(crate::clock::ClockIds::system()),
+                )
+            },
+            opened,
+            sink,
+        )
+    }
+
+    /// [`Self::restore_all`] with the clock and ids the index file is rebuilt under (a repeating
+    /// reminder's next alert depends on the clock): the shell passes the system's, a test its own.
+    ///
+    /// # Errors
+    /// As [`Self::restore_all`].
+    pub fn restore_all_with(
+        &self,
+        path: &Path,
+        clock: &dyn Fn() -> (Box<dyn crate::clock::Clock>, Box<dyn crate::clock::Ids>),
+        opened: &mut dyn FnMut(&Path) -> Result<()>,
+        sink: &mut dyn FnMut(&Entry, &[u8]) -> Result<()>,
+    ) -> std::result::Result<(RecordsReport, MediaReport, MediaReport), RestoreError> {
+        let records = self.restore_records_and_open(path, clock, opened)?;
         let thumbnails = self.thumbnails(sink)?;
         let originals = self.originals(sink)?;
         Ok((records, thumbnails, originals))
     }
+
+    /// All three phases in R3 order, streaming media chunk-by-chunk into `scratch_dir` so large
+    /// videos never buffer whole in memory.
+    ///
+    /// # Errors
+    /// Whatever a phase refuses; `opened`'s own error stops it before any media.
+    pub fn restore_all_streaming(
+        &self,
+        path: &Path,
+        scratch_dir: &Path,
+        opened: &mut dyn FnMut(&Path) -> Result<()>,
+        sink: &mut dyn FnMut(&Entry, &Path) -> Result<()>,
+    ) -> std::result::Result<(RecordsReport, MediaReport, MediaReport), RestoreError> {
+        self.restore_all_streaming_with(
+            path,
+            scratch_dir,
+            &|| {
+                (
+                    Box::new(crate::clock::SystemClock),
+                    Box::new(crate::clock::ClockIds::system()),
+                )
+            },
+            opened,
+            sink,
+        )
+    }
+
+    /// [`Self::restore_all_streaming`] with an explicit clock and id generator for the index
+    /// rebuild.
+    ///
+    /// # Errors
+    /// As [`Self::restore_all_streaming`].
+    pub fn restore_all_streaming_with(
+        &self,
+        path: &Path,
+        scratch_dir: &Path,
+        clock: &dyn Fn() -> (Box<dyn crate::clock::Clock>, Box<dyn crate::clock::Ids>),
+        opened: &mut dyn FnMut(&Path) -> Result<()>,
+        sink: &mut dyn FnMut(&Entry, &Path) -> Result<()>,
+    ) -> std::result::Result<(RecordsReport, MediaReport, MediaReport), RestoreError> {
+        let records = self.restore_records_and_open(path, clock, opened)?;
+        let thumbnails = self.thumbnails_streaming(scratch_dir, sink)?;
+        let originals = self.originals_streaming(scratch_dir, sink)?;
+        Ok((records, thumbnails, originals))
+    }
+}
+
+fn verify_entity_host_semantics(connection: &rusqlite::Connection) -> Result<()> {
+    let has_entity: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entity')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_entity {
+        return Ok(());
+    }
+    {
+        let mut stmt = connection.prepare("SELECT DISTINCT kind FROM entity")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let kind_str: String = row.get(0)?;
+            if crate::model::Kind::parse(&kind_str).is_none() {
+                return Err(failure(
+                    "semantic",
+                    format!("entity references unknown kind `{kind_str}`"),
+                ));
+            }
+        }
+    }
+    let mut host_tables = BTreeSet::new();
+    for kind in crate::model::Kind::ALL {
+        let host = kind.host();
+        host_tables.insert(host);
+        let sql = format!(
+            "SELECT e.id FROM entity e \
+             WHERE e.kind = ?1 \
+               AND NOT EXISTS (SELECT 1 FROM {host} h WHERE h.id = e.id AND h.kind = e.kind) \
+             LIMIT 1"
+        );
+        let missing: Option<String> = connection
+            .query_row(&sql, [kind.as_str()], |row| crate::id::get_id(row, 0))
+            .optional()?;
+        if let Some(id) = missing {
+            return Err(failure(
+                "semantic",
+                format!(
+                    "entity `{id}` of kind `{}` is missing its `{host}` row",
+                    kind.as_str()
+                ),
+            ));
+        }
+    }
+    for host in host_tables {
+        let sql = format!(
+            "SELECT h.id FROM {host} h \
+             WHERE NOT EXISTS (SELECT 1 FROM entity e WHERE e.id = h.id AND e.kind = h.kind) \
+             LIMIT 1"
+        );
+        let orphan: Option<String> = connection
+            .query_row(&sql, [], |row| crate::id::get_id(row, 0))
+            .optional()?;
+        if let Some(id) = orphan {
+            return Err(failure(
+                "semantic",
+                format!("host table `{host}` row `{id}` has no matching `entity` row"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+enum EntryFetch {
+    Verified,
+    Missing,
+    Damaged,
+}
+
+const fn entry_matches_class(class: Class, kind: tree::EntryKind) -> bool {
+    matches!(
+        (class, kind),
+        (Class::Thumbnails, tree::EntryKind::Thumbnail)
+            | (Class::Originals, tree::EntryKind::Original)
+    )
 }
 
 /// What "Check my backup" found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckReport {
     pub records: RecordsReport,
-    /// Chunks the tree lists that the gateway does not hold, by class.
+    /// Files the tree lists that the gateway does not hold whole, by class.
     pub thumbnails_missing: u64,
     pub originals_missing: u64,
 }
@@ -493,17 +1095,38 @@ pub fn check(
     std::fs::create_dir_all(scratch)?;
     let outcome = (|| -> std::result::Result<CheckReport, RestoreError> {
         let records = restore.records(&scratch.join("check.db"))?;
-        let stats = tree::stats_of(&restore, &restore.root.blobs)?;
-        let mut missing = [stats.unheld_thumb_files, stats.unheld_orig_files];
-        for (slot, class) in [Class::Thumbnails, Class::Originals]
-            .into_iter()
-            .enumerate()
+        let entries = restore.entries()?;
+        let mut missing = [0_u64; 2];
+        for (slot, (class, kind)) in [
+            (Class::Thumbnails, tree::EntryKind::Thumbnail),
+            (Class::Originals, tree::EntryKind::Original),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            let names: Vec<Name> = tree::media_of(&restore, &restore.root_ref, class)?
-                .into_keys()
-                .collect();
+            let mut names_set = std::collections::BTreeSet::new();
+            for entry in &entries {
+                if entry.kind == kind {
+                    for reference in entry.refs(class) {
+                        names_set.insert(reference.name);
+                    }
+                }
+            }
+            let names: Vec<Name> = names_set.into_iter().collect();
+            let mut gone = std::collections::BTreeSet::new();
             for batch in names.chunks(super::store::NAMES_PER_CALL) {
-                missing[slot] += store.exists(batch)?.len() as u64;
+                gone.extend(store.exists(batch)?);
+            }
+            for entry in &entries {
+                if entry.kind != kind {
+                    continue;
+                }
+                let refs = entry.refs(class);
+                if (entry.size > 0 && refs.is_empty())
+                    || refs.iter().any(|reference| gone.contains(&reference.name))
+                {
+                    missing[slot] += 1;
+                }
             }
         }
         Ok(CheckReport {
@@ -618,7 +1241,8 @@ mod tests {
             .add_gateway(&Gateway::paired(
                 "gw".to_owned(),
                 Vec::new(),
-                Vec::new(),
+                None,
+                false,
                 "gw".to_owned(),
                 1,
                 1,
@@ -691,14 +1315,38 @@ mod tests {
         let (store, keys, head) = published(dir.path());
         let restore = Restore::open(&keys, &[&store], &head).expect("opens");
         let out = dir.path().join("restored.db");
+        // The same tables with one more index: not the digest the file has.
+        let altered_sql: &'static str = Box::leak(
+            format!(
+                "{} CREATE INDEX not_in_the_file ON entity(id);",
+                LADDER[0].sql
+            )
+            .into_boxed_str(),
+        );
         let mut altered = two_rungs();
-        altered[0].sql = "CREATE TABLE not_the_baseline (id TEXT) STRICT;";
+        altered[0].sql = altered_sql;
         let error = restore.records_on(&altered, &out).expect_err("refused");
         assert!(
             matches!(error, RestoreError::SchemaMismatch { .. }),
             "{error:?}"
         );
         assert!(!out.exists());
+    }
+
+    /// A backup of another model of the vault (other tables than this rung makes) is refused with
+    /// a sentence before a byte is written.
+    #[test]
+    fn a_backup_of_another_model_is_refused_before_anything_is_written() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (store, keys, head) = published(dir.path());
+        let restore = Restore::open(&keys, &[&store], &head).expect("opens");
+        let out = dir.path().join("restored.db");
+        let mut altered = two_rungs();
+        altered[0].sql = "CREATE TABLE not_the_baseline (id TEXT) STRICT;";
+        let error = restore.records_on(&altered, &out).expect_err("refused");
+        assert!(matches!(error, RestoreError::EarlierModel), "{error:?}");
+        assert!(error.to_string().contains("earlier model"), "{error}");
+        assert!(!out.exists(), "nothing was written");
     }
 
     /// **12a.** A damaged root on the first gateway does not stop a restore when a second gateway
@@ -723,5 +1371,128 @@ mod tests {
         let report = restore.records(&out).expect("restores");
         assert!(report.ranges > 0);
         assert!(out.exists());
+    }
+
+    #[test]
+    fn restore_all_streaming_restores_records_and_cleans_scratch() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (store, keys, head) = published(dir.path());
+        let restore = Restore::open(&keys, &[&store], &head).expect("opens");
+        let out = dir.path().join("restored-streaming.db");
+        let scratch = dir.path().join("stream-scratch");
+        let mut opened = false;
+        let (records, thumbs, origs) = restore
+            .restore_all_streaming(
+                &out,
+                &scratch,
+                &mut |path| {
+                    assert_eq!(path, out.as_path());
+                    opened = true;
+                    Ok(())
+                },
+                &mut |_, _| Ok(()),
+            )
+            .expect("streams");
+        assert!(opened);
+        assert!(records.ranges > 0);
+        assert_eq!((thumbs.missing, thumbs.damaged), (0, 0));
+        assert_eq!((origs.missing, origs.damaged), (0, 0));
+    }
+
+    #[test]
+    fn records_restore_succeeds_when_directory_and_blobs_are_missing() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (store, keys, head) = published(dir.path());
+        let initial = Restore::open(&keys, &[&store], &head).expect("opens");
+        assert!(initial.directory().is_some());
+        let dir_name = initial.root.directory.name;
+        let blobs_name = initial.root.blobs.name;
+
+        // Lose both directory and blobs root on the gateway.
+        assert!(store.lose_bytes(&dir_name));
+        assert!(store.lose_bytes(&blobs_name));
+
+        let restore = Restore::open(&keys, &[&store], &head)
+            .expect("records-first open ignores missing directory and does not fetch blobs");
+        assert!(restore.directory().is_none());
+        let out = dir.path().join("records-only.db");
+        let report = restore.records(&out).expect("records restore succeeds");
+        assert!(report.checks.iter().any(|check| check.name == "semantic"));
+        assert!(out.exists());
+        assert!(!partial_checkpoint_path(&out).exists());
+        // Media phase fails lazily only when blobs are requested.
+        assert!(restore.entries().is_err());
+    }
+
+    #[test]
+    fn interrupted_restore_persists_partial_checkpoint_and_resumes_from_second_gateway() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (full_store, keys, head) = published(dir.path());
+        let initial = Restore::open(&keys, &[&full_store], &head).expect("opens");
+        let ranges = tree::ranges_of(&initial, &initial.root).expect("ranges");
+        assert!(ranges.len() >= 2, "expected multiple ranges");
+
+        // Build a partial gateway that has root, range leaves, and range 0, but is missing the last range.
+        let partial_store = MemoryStore::new("gw-partial");
+        let mut parts = Vec::new();
+        for name in std::iter::once(head)
+            .chain(initial.root.range_leaves.iter().map(|r| r.name))
+            .chain(ranges[..ranges.len() - 1].iter().map(|r| r.name))
+        {
+            let mut bytes = Vec::new();
+            full_store.get(&name, &mut bytes).expect("reads object");
+            parts.push(crate::backup::store::Outgoing::of(name, bytes));
+        }
+        partial_store.bundle(&parts).expect("populates partial");
+
+        let out = dir.path().join("resumed.db");
+        let partial_path = partial_checkpoint_path(&out);
+        let first = Restore::open(&keys, &[&partial_store], &head).expect("opens partial");
+        assert!(first.records(&out).is_err());
+        assert!(
+            partial_path.exists(),
+            "interrupted restore persists .restore-partial"
+        );
+        let saved: RestorePartial =
+            serde_json::from_str(&std::fs::read_to_string(&partial_path).expect("reads partial"))
+                .expect("parses partial");
+        assert_eq!(saved.completed.len(), ranges.len() - 1);
+
+        // Resume with both gateways: finishes missing range and cleans up .restore-partial.
+        let resumed =
+            Restore::open(&keys, &[&partial_store, &full_store], &head).expect("opens both");
+        let report = resumed.records(&out).expect("resumes cleanly");
+        assert_eq!(report.ranges, ranges.len() as u64);
+        assert!(out.exists());
+        assert!(
+            !partial_path.exists(),
+            ".restore-partial is cleaned up on completion"
+        );
+    }
+
+    #[test]
+    fn semantic_check_refuses_orphan_entity_without_host_row() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let db_path = dir.path().join("orphan.db");
+        let vault = crate::file::Vault::create(&db_path).expect("creates vault");
+        vault.found("The Household", "Ada").expect("founds");
+        drop(vault);
+
+        // Directly insert an entity row without its matching `note` host row (bypassing app logic).
+        let conn = rusqlite::Connection::open(&db_path).expect("opens raw");
+        conn.execute(
+            "INSERT INTO entity (id, kind, title, created_at, updated_at) \
+             VALUES (X'01900000000070008000000000000099', 'note', 'Orphan', 1767225600000, 1767225600000)",
+            [],
+        )
+        .expect("inserts orphan entity");
+        let err = verify_entity_host_semantics(&conn).expect_err("refuses missing host row");
+        assert!(
+            err.to_string().contains("semantic")
+                && err
+                    .to_string()
+                    .contains("01900000-0000-7000-8000-000000000099"),
+            "{err}"
+        );
     }
 }

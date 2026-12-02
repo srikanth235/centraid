@@ -1,0 +1,337 @@
+//! Universal 8-character Crockford Base32 short pairing codes (`XXXX-XXXX`).
+//!
+//! A 40-bit random secret encodes as 8 Crockford Base32 symbols (`ABCD-EFGH`).
+//! From those 5 bytes both ends deterministically derive:
+//! - an Ed25519 signing seed whose public key is the Pkarr rendezvous address,
+//! - an XChaCha20-Poly1305 encryption key, and
+//! - a deterministic 24-byte nonce bound to the rendezvous public key (each
+//!   short code is single-use and freshly drawn).
+
+use core::fmt;
+use core::str::FromStr;
+
+use chacha20poly1305::aead::{Aead as _, KeyInit as _, Payload};
+use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use ed25519_dalek::SigningKey;
+
+use crate::rules::payload::{PairPayload, PayloadError};
+
+/// Wire prefix for a sealed short-code pairing payload.
+pub const SHORT_CODE_MAGIC: &[u8; 3] = b"CP1";
+
+const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const SIGN_CTX: &str = "centraid pair v1 rendezvous sign";
+const ENC_CTX: &str = "centraid pair v1 rendezvous enc";
+const NONCE_CTX: &str = "centraid pair v1 rendezvous nonce";
+
+/// Why a short pairing code or its sealed payload was refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ShortCodeError {
+    #[error("short pairing code must be 8 Crockford Base32 characters")]
+    InvalidCode,
+    #[error("sealed pairing payload is malformed or truncated")]
+    MalformedEnvelope,
+    #[error("sealed pairing payload failed authentication")]
+    DecryptionFailed,
+    #[error(transparent)]
+    Payload(#[from] PayloadError),
+}
+
+/// An 8-character Crockford Base32 short pairing code (40 bits of entropy).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ShortCode([u8; 5]);
+
+impl fmt::Debug for ShortCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ShortCode(…)")
+    }
+}
+
+impl ShortCode {
+    /// Wrap 5 random bytes as a short pairing code.
+    #[must_use]
+    pub const fn generate(bytes: [u8; 5]) -> Self {
+        Self(bytes)
+    }
+
+    /// The raw 5-byte secret.
+    #[must_use]
+    pub const fn as_bytes(&self) -> &[u8; 5] {
+        &self.0
+    }
+
+    /// Parse an 8-character Crockford Base32 code. Case-insensitive; forgives
+    /// spaces, hyphens, `O`/`0`, and `I`/`L`/`1`.
+    ///
+    /// # Errors
+    ///
+    /// [`ShortCodeError::InvalidCode`] when the cleaned string is not 8 valid
+    /// Crockford Base32 symbols.
+    pub fn parse(text: &str) -> Result<Self, ShortCodeError> {
+        let mut digits = [0_u8; 8];
+        let mut count = 0usize;
+        for byte in text.bytes() {
+            if byte == b'-' || byte.is_ascii_whitespace() {
+                continue;
+            }
+            if count >= 8 {
+                return Err(ShortCodeError::InvalidCode);
+            }
+            let value = decode_crockford(byte).ok_or(ShortCodeError::InvalidCode)?;
+            digits[count] = value;
+            count += 1;
+        }
+        if count != 8 {
+            return Err(ShortCodeError::InvalidCode);
+        }
+        let mut acc: u64 = 0;
+        for digit in digits {
+            acc = (acc << 5) | u64::from(digit);
+        }
+        let bytes = acc.to_be_bytes();
+        Ok(Self([bytes[3], bytes[4], bytes[5], bytes[6], bytes[7]]))
+    }
+
+    /// Format as `XXXX-XXXX` in uppercase Crockford Base32.
+    #[must_use]
+    pub fn format(&self) -> String {
+        let acc = u64::from_be_bytes([
+            0, 0, 0, self.0[0], self.0[1], self.0[2], self.0[3], self.0[4],
+        ]);
+        let mut out = String::with_capacity(9);
+        for index in 0..8 {
+            if index == 4 {
+                out.push('-');
+            }
+            let shift = (7 - index) * 5;
+            let idx = ((acc >> shift) & 0x1f) as usize;
+            out.push(char::from(CROCKFORD[idx]));
+        }
+        out
+    }
+
+    /// The 32-byte Ed25519 signing seed whose public key is the Pkarr lookup
+    /// address for this short code.
+    #[must_use]
+    pub fn rendezvous_sign_seed(&self) -> [u8; 32] {
+        blake3::derive_key(SIGN_CTX, &self.0)
+    }
+
+    /// The 32-byte Ed25519 verifying key (Pkarr public key) for this code.
+    #[must_use]
+    pub fn rendezvous_public_key(&self) -> [u8; 32] {
+        SigningKey::from_bytes(&self.rendezvous_sign_seed())
+            .verifying_key()
+            .to_bytes()
+    }
+
+    /// The 32-byte XChaCha20-Poly1305 key protecting the rendezvous payload.
+    #[must_use]
+    pub fn rendezvous_enc_key(&self) -> [u8; 32] {
+        blake3::derive_key(ENC_CTX, &self.0)
+    }
+
+    /// Deterministic 24-byte XChaCha20-Poly1305 nonce derived from the
+    /// rendezvous public key.
+    #[must_use]
+    pub fn rendezvous_nonce(pub_key: &[u8; 32]) -> [u8; 24] {
+        let derived = blake3::derive_key(NONCE_CTX, pub_key);
+        let mut nonce = [0_u8; 24];
+        nonce.copy_from_slice(&derived[..24]);
+        nonce
+    }
+
+    /// Encrypt `payload` into `"CP1" || XChaCha20-Poly1305(enc_key, nonce, aad="CP1"||pub_key, json)`.
+    #[must_use]
+    pub fn seal_pair_payload(&self, payload: &PairPayload) -> Vec<u8> {
+        let pub_key = self.rendezvous_public_key();
+        let enc_key = self.rendezvous_enc_key();
+        let nonce_bytes = Self::rendezvous_nonce(&pub_key);
+        let aad = aad_bytes(&pub_key);
+        let plaintext = payload.to_json();
+        let cipher = XChaCha20Poly1305::new((&enc_key).into());
+        // XChaCha20-Poly1305 encryption of a small JSON payload never fails.
+        let ciphertext = cipher
+            .encrypt(
+                &XNonce::from(nonce_bytes),
+                Payload {
+                    msg: plaintext.as_bytes(),
+                    aad: &aad,
+                },
+            )
+            .unwrap_or_default();
+        let mut out = Vec::with_capacity(SHORT_CODE_MAGIC.len() + ciphertext.len());
+        out.extend_from_slice(SHORT_CODE_MAGIC);
+        out.extend_from_slice(&ciphertext);
+        out
+    }
+
+    /// Decrypt and validate a sealed rendezvous payload.
+    ///
+    /// # Errors
+    ///
+    /// [`ShortCodeError`] if the prefix, authentication tag, UTF-8 or
+    /// [`PairPayload`] validation fails.
+    pub fn open_pair_payload(&self, sealed: &[u8]) -> Result<PairPayload, ShortCodeError> {
+        let Some(ciphertext) = sealed.strip_prefix(SHORT_CODE_MAGIC) else {
+            return Err(ShortCodeError::MalformedEnvelope);
+        };
+        if ciphertext.len() < 16 {
+            return Err(ShortCodeError::MalformedEnvelope);
+        }
+        let pub_key = self.rendezvous_public_key();
+        let enc_key = self.rendezvous_enc_key();
+        let nonce_bytes = Self::rendezvous_nonce(&pub_key);
+        let aad = aad_bytes(&pub_key);
+        let cipher = XChaCha20Poly1305::new((&enc_key).into());
+        let plaintext = cipher
+            .decrypt(
+                &XNonce::from(nonce_bytes),
+                Payload {
+                    msg: ciphertext,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| ShortCodeError::DecryptionFailed)?;
+        let text =
+            core::str::from_utf8(&plaintext).map_err(|_| ShortCodeError::MalformedEnvelope)?;
+        Ok(PairPayload::parse(text)?)
+    }
+}
+
+impl fmt::Display for ShortCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.format())
+    }
+}
+
+impl FromStr for ShortCode {
+    type Err = ShortCodeError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::parse(text)
+    }
+}
+
+fn aad_bytes(pub_key: &[u8; 32]) -> [u8; 35] {
+    let mut aad = [0_u8; 35];
+    aad[..3].copy_from_slice(SHORT_CODE_MAGIC);
+    aad[3..].copy_from_slice(pub_key);
+    aad
+}
+
+const fn decode_crockford(byte: u8) -> Option<u8> {
+    match byte.to_ascii_uppercase() {
+        b'0' | b'O' => Some(0),
+        b'1' | b'I' | b'L' => Some(1),
+        b'2' => Some(2),
+        b'3' => Some(3),
+        b'4' => Some(4),
+        b'5' => Some(5),
+        b'6' => Some(6),
+        b'7' => Some(7),
+        b'8' => Some(8),
+        b'9' => Some(9),
+        b'A' => Some(10),
+        b'B' => Some(11),
+        b'C' => Some(12),
+        b'D' => Some(13),
+        b'E' => Some(14),
+        b'F' => Some(15),
+        b'G' => Some(16),
+        b'H' => Some(17),
+        b'J' => Some(18),
+        b'K' => Some(19),
+        b'M' => Some(20),
+        b'N' => Some(21),
+        b'P' => Some(22),
+        b'Q' => Some(23),
+        b'R' => Some(24),
+        b'S' => Some(25),
+        b'T' => Some(26),
+        b'V' => Some(27),
+        b'W' => Some(28),
+        b'X' => Some(29),
+        b'Y' => Some(30),
+        b'Z' => Some(31),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::ids::{GatewayId, Secret};
+    use crate::rules::payload::PAYLOAD_VERSION;
+
+    fn sample_payload() -> PairPayload {
+        PairPayload {
+            relay_custom: None,
+            v: PAYLOAD_VERSION,
+            gw: GatewayId::from_bytes([0x42; 32]),
+            relay: Some("https://relay.example.com/".to_owned()),
+            addrs: vec!["192.168.1.10:8443".to_owned()],
+            secret: Secret::from_bytes([0x77; 16]),
+            exp_ms: 1_800_000_000_000,
+            label: Some("Home Box".to_owned()),
+        }
+    }
+
+    #[test]
+    fn crockford_format_and_forgiving_parse_round_trip() {
+        let code = ShortCode::generate([0x01, 0x23, 0x45, 0x67, 0x89]);
+        let formatted = code.format();
+        assert_eq!(formatted.len(), 9);
+        assert_eq!(formatted.as_bytes()[4], b'-');
+        assert_eq!(ShortCode::parse(&formatted), Ok(code));
+        assert_eq!(ShortCode::parse(&formatted.to_lowercase()), Ok(code));
+        assert_eq!(ShortCode::parse(&formatted.replace('-', " ")), Ok(code));
+        // O -> 0, I/L -> 1
+        assert_eq!(ShortCode::parse("o0i1-l10o"), ShortCode::parse("0011-1100"));
+        // Rejects U, too short, too long
+        assert_eq!(
+            ShortCode::parse("UUUU-UUUU"),
+            Err(ShortCodeError::InvalidCode)
+        );
+        assert_eq!(
+            ShortCode::parse("ABCD-EFG"),
+            Err(ShortCodeError::InvalidCode)
+        );
+        assert_eq!(
+            ShortCode::parse("ABCD-EFGHJ"),
+            Err(ShortCodeError::InvalidCode)
+        );
+    }
+
+    #[test]
+    fn seal_and_open_round_trip_and_reject_tamper_or_wrong_code() {
+        let code = ShortCode::generate([0xde, 0xad, 0xbe, 0xef, 0x01]);
+        let other = ShortCode::generate([0xde, 0xad, 0xbe, 0xef, 0x02]);
+        let payload = sample_payload();
+        let sealed = code.seal_pair_payload(&payload);
+        assert!(sealed.starts_with(b"CP1"));
+        assert_eq!(code.open_pair_payload(&sealed), Ok(payload));
+        assert_eq!(
+            other.open_pair_payload(&sealed),
+            Err(ShortCodeError::DecryptionFailed)
+        );
+        let mut tampered = sealed.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0x01;
+        assert_eq!(
+            code.open_pair_payload(&tampered),
+            Err(ShortCodeError::DecryptionFailed)
+        );
+        assert_eq!(
+            code.open_pair_payload(b"XX1short"),
+            Err(ShortCodeError::MalformedEnvelope)
+        );
+    }
+
+    #[test]
+    fn debug_hides_short_code_bytes() {
+        let code = ShortCode::generate([0xaa, 0xbb, 0xcc, 0xdd, 0xee]);
+        let debug = format!("{code:?}");
+        assert!(!debug.contains(&code.format()), "{debug}");
+    }
+}

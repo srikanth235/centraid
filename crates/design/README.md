@@ -4,14 +4,14 @@ Two jobs. Both are pure data and arithmetic, and neither touches TypeScript ([#1
 
 ## 1. `tokens`: the model of `design/tokens.toml`
 
-`design/tokens.toml` is the one source of design values: the redesign's app, state, shell and list colours, surfaces, text, type scale and radius, plus the legacy native lowering the shells draw today (the 55 colour roles in both schemes, the app catalogue and its marks, the type table, geometry and font faces). `design/icons.toml` holds the 140 icon silhouettes as path data. `crates/design/src/tokens.rs` is the parser and the validation:
+`design/tokens.toml` is the one source of design values: the redesign's app, state and list colours, surfaces, text, type scale and radius, plus the legacy native lowering the shells draw today (the 55 colour roles in both schemes, the app catalogue and its marks, the type table, geometry and font faces). `design/icons.toml` holds the 140 icon silhouettes as path data. `crates/design/src/tokens.rs` is the parser and the validation:
 
 | Check | Why |
 | --- | --- |
-| every one of the 55 native roles is in both schemes, and the schemes name the same set | the shells look roles up by string; a dropped role is a silent fallback |
+| every one of the 56 native roles is in both schemes, and the schemes name the same set | the shells look roles up by string; a dropped role is a silent fallback |
 | every colour is `#RRGGBB` (a role may also be `rgba(…)` or a CSS shadow) | a typo must not reach a `Color(0x…)` literal |
-| every app, state and the shell has `light`, `dark_fill` and `dark_text` | dark is designed, not inverted |
-| app, state and shell colours reach 4.5:1 as text on the light page; dark text values reach 4.5:1 on the dark card; white glyphs reach 4.5:1 on each dark fill | accessibility: text 4.5:1 |
+| every app and state has `light`, `dark_fill` and `dark_text` | dark is designed, not inverted |
+| app and state colours reach 4.5:1 as text on the light page; dark text values reach 4.5:1 on the dark card; white glyphs reach 4.5:1 on each dark fill | accessibility: text 4.5:1 |
 | list colours reach 3:1 on the light page and on the dark card | lists are drawn as dots, bars and big titles |
 
 A value that fails a floor is a failing test, and the value is reported, not adjusted. `cargo xtask design` reads this model and writes the iOS asset catalogue and Swift tables, the Android resources and Kotlin tables, the kit's words, the fonts the two sites' token sheet (the colour roles, spacing, radii and touch type scale are the shells' own; the `[site]` section holds only what the sites add) and every dark mockup; `cargo xtask design --check` is the gate's `design` step.

@@ -1,0 +1,47 @@
+room app_place key="money/cashflow"
+  header title="Cash flow"
+  band home=#band/home search=#band/search more=#band/more
+    tab "Activity" sym="ListDots" #tab/activity
+    tab "Spending" sym="Pie" #tab/spending
+    tab "Cash flow" sym="BarChart2" selected #tab/cashflow
+    menu title="Money" sheet #band/more/menu
+      section
+        item "Accounts" secondary="Balances and statement checks" sym="Card" chevron #more/accounts
+        item "Categories" secondary="Groups and categories" sym="Tag" chevron #more/categories
+        item "Rules" secondary="Name and file rows" sym="Lines" chevron #more/rules
+        item "Budgets" secondary="Monthly plans by category" sym="BarChart2" chevron #more/budgets
+        item "Recurring" secondary="Bills and income that repeat" sym="Repeat" chevron #more/recurring
+        item "Transfers" secondary="Moves between your accounts" sym="Transfer" chevron #more/transfers
+        item "Add transaction" secondary="Enter one by hand" sym="Plus" chevron #more/new-txn
+        item "Match lines" secondary="Pair statement lines with entries" sym="ListDots" chevron #more/match-lines
+        item "Match dismissals" secondary="Pairs you turned down" sym="X" chevron #more/dismissals
+        item "Import statement" secondary="CSV, OFX or QFX" sym="Download" chevron #more/import-csv
+        item "Export" secondary="Transactions as a spreadsheet" sym="Upload" chevron #more/export
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
+  ready
+    section #section/currency/USD "USD" count="Net · $4,055.50"
+      chart #chart/cashflow/USD summary="Inflow and outflow · last 6 months" empty="No cash flow in this period."
+        series bar points=6
+          point "in:2026-06" x="Jun" y="$0.00" a11y="Jun 2026 In: $0.00"
+          point "in:2026-07" xv=1 x="Jul" y="$0.00" a11y="Jul 2026 In: $0.00"
+          point "in:2026-08" xv=2 x="Aug" y="$0.00" a11y="Aug 2026 In: $0.00"
+          point "in:2026-09" xv=3 x="Sep" y="$0.00" a11y="Sep 2026 In: $0.00"
+          point "in:2026-10" xv=4 x="Oct" y="$0.00" a11y="Oct 2026 In: $0.00"
+          point "in:2026-11" xv=5 yv=420000 x="Nov" y="$4,200.00" a11y="Nov 2026 In: $4,200.00"
+        series bar points=6
+          point "out:2026-06" x="Jun" y="$0.00" a11y="Jun 2026 Out: $0.00"
+          point "out:2026-07" xv=1 x="Jul" y="$0.00" a11y="Jul 2026 Out: $0.00"
+          point "out:2026-08" xv=2 x="Aug" y="$0.00" a11y="Aug 2026 Out: $0.00"
+          point "out:2026-09" xv=3 x="Sep" y="$0.00" a11y="Sep 2026 Out: $0.00"
+          point "out:2026-10" xv=4 x="Oct" y="$0.00" a11y="Oct 2026 Out: $0.00"
+          point "out:2026-11" xv=5 yv=14450 x="Nov" y="$144.50" a11y="Nov 2026 Out: $144.50"
+        x_tick "Jun"
+        x_tick at=1 "Jul"
+        x_tick at=2 "Aug"
+        x_tick at=3 "Sep"
+        x_tick at=4 "Oct"
+        x_tick at=5 "Nov"
+      figure "Nov"
+        column "In" "$4,200.00"
+        column "Out" "$144.50"
+        column "Net" "$4,055.50" tone=net

@@ -46,8 +46,9 @@ message HeldVault {
   // Its core was opened with the seed and this vault's index, so Locker can
   // unlock and a pass can seal. False draws Locker's no-words wall.
   bool keyed = 5;
-  // The vault is kept on its own 24 words rather than the member's.
-  bool own_words = 6;
+  // 6 was `own_words` (custom-seed vault, stripped).
+  reserved 6;
+  reserved "own_words";
   // Set when the vault moved to another phone: writes are refused, reads are
   // not, and nothing is deleted or taken back.
   optional HeldFrozen frozen = 7;

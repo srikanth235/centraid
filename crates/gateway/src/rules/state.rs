@@ -112,8 +112,31 @@ pub struct ClaimRecord {
     pub epoch: u64,
     pub head_seen: Option<Name>,
     pub nonce: Nonce,
+    pub token_hash: TokenHash,
     pub signature: Signature,
     pub claimed_at_ms: i64,
+}
+
+/// Provenance of an accepted pair/claim/read grant so an exact retry after a
+/// dropped reply answers with the token's current status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GrantReceipt {
+    pub vault: VaultId,
+    pub request_sig: Signature,
+    pub token_hash: TokenHash,
+    pub kind: PairKind,
+    pub epoch: u64,
+    pub created_at_ms: i64,
+}
+
+/// One opaque signed Pkarr discovery packet stored per vault for hourly
+/// re-announcement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveryPacketRecord {
+    pub vault: VaultId,
+    pub slot: u8,
+    pub packet: Vec<u8>,
+    pub updated_ms: i64,
 }
 
 /// One pairing secret, as the gateway keeps it.
@@ -293,6 +316,13 @@ pub trait State {
     ///
     /// A store fault.
     fn take_tokens(&mut self, vault: &VaultId) -> Result<Vec<TokenRecord>, StoreFault>;
+
+    /// Drop read-only restore tokens created at or before `before_ms`; how many.
+    ///
+    /// # Errors
+    ///
+    /// A store fault.
+    fn prune_read_tokens(&mut self, before_ms: i64) -> Result<u64, StoreFault>;
 
     /// A revoked token's tombstone, or `None`.
     ///
@@ -599,4 +629,58 @@ pub trait State {
     ///
     /// A store fault.
     fn shift_all_holds(&mut self, delta_ms: i64) -> Result<(), StoreFault>;
+
+    /// Look up a grant receipt by `(vault, request_sig)` for exact-retry
+    /// idempotency.
+    ///
+    /// # Errors
+    ///
+    /// A store fault.
+    fn grant_receipt(
+        &self,
+        vault: &VaultId,
+        request_sig: &Signature,
+    ) -> Result<Option<GrantReceipt>, StoreFault>;
+
+    /// Record an accepted grant receipt.
+    ///
+    /// # Errors
+    ///
+    /// A store fault.
+    fn put_grant_receipt(&mut self, receipt: &GrantReceipt) -> Result<(), StoreFault>;
+
+    /// Drop grant receipts created at or before `before_ms`; how many.
+    ///
+    /// # Errors
+    ///
+    /// A store fault.
+    fn prune_grant_receipts(&mut self, before_ms: i64) -> Result<u64, StoreFault>;
+
+    /// A vault's stored opaque discovery packet, or `None`.
+    ///
+    /// # Errors
+    ///
+    /// A store fault.
+    fn discovery_packet(
+        &self,
+        vault: &VaultId,
+    ) -> Result<Option<DiscoveryPacketRecord>, StoreFault>;
+
+    /// Store or replace a vault's opaque discovery packet.
+    ///
+    /// # Errors
+    ///
+    /// A store fault.
+    fn put_discovery_packet(&mut self, record: &DiscoveryPacketRecord) -> Result<(), StoreFault>;
+
+    /// Up to `limit` stored discovery packets after `after`, ordered by vault.
+    ///
+    /// # Errors
+    ///
+    /// A store fault.
+    fn discovery_packets(
+        &self,
+        after: Option<&VaultId>,
+        limit: usize,
+    ) -> Result<Vec<DiscoveryPacketRecord>, StoreFault>;
 }

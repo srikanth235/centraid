@@ -1,0 +1,9 @@
+room pushed_page key="money/accounts"
+  header title="Accounts"
+    back "Money" #back
+    key add sym="Plus" "Add account" #key/add
+  ready
+    figure "Net worth" "$11,555.50" caption="Each currency stands alone. Nothing is converted."
+    section #section/on-budget "On budget" style=eyebrow
+      row #account/01900000-0000-7000-8000-000000000101 "Checking" snippet="Checking · USD" meta="No statement balance yet" trailing="$6,055.50"
+      row #account/01900000-0000-7000-8000-000000000102 "Savings" snippet="Savings · USD" meta="No statement balance yet" trailing="$5,500.00"

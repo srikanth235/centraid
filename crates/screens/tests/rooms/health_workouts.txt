@@ -1,0 +1,26 @@
+room app_place key="health/workouts"
+  header title="Workouts"
+    key add sym="Plus" "Log workout" #key/add
+  band home=#band/home search=#band/search more=#band/more
+    tab "Summary" sym="Heart" #tab/summary
+    tab "Trends" sym="BarChart2" #tab/trends
+    tab "Workouts" sym="Gym" selected #tab/workouts
+    menu title="Health" sheet #band/more/menu
+      section
+        item "Follow Health" sym="Refresh" chevron #more/follow-health
+        item "Vitals" secondary="Weight, blood pressure, glucose" sym="Heart" chevron #more/vitals
+        item "Workout kinds" secondary="Names for your workouts" sym="Gym" chevron #more/kinds
+        item "Export" secondary="Daily totals and workouts as a spreadsheet" sym="Upload" chevron #more/export
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
+  ready
+    section #section/workouts "Workouts"
+      row #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472 "Morning loop" meta="Thu 26 November · 3.3 mi · 1:00:30" mark=initials:RUN/health swipe="Move to trash" #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472/swipe
+        menu #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472/menu
+          section
+            item "Open" #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472/menu/open
+            item "Edit" #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472/menu/edit
+            item "Star" #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472/menu/star
+            item "Move or tag" #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472/menu/organize
+            item "Select" #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472/menu/select
+            item "Move to trash" destructive #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472/menu/trash
+  selection

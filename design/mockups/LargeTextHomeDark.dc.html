@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Home cards at the largest text size (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.page{width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);font-family:Geist,system-ui,sans-serif;color:var(--text-ink)}
+.scroll{height:calc(100% - 118px);overflow:auto;padding:0 18px 112px;box-sizing:border-box}
+.tiles{display:flex;flex-direction:column;gap:12px}
+.tile{display:flex;flex-direction:column;gap:8px;min-height:104px;padding:14px;border-radius:20px;background:var(--surface-card);box-sizing:border-box}
+.name{font-size:23px;font-weight:600;line-height:1.2}
+.copy{font-size:22px;line-height:1.25;overflow-wrap:anywhere}
+.meta{font-size:18px;line-height:1.25;color:var(--text-meta)}
+.band{position:absolute;left:16px;right:16px;bottom:24px;height:56px;border:1px solid var(--glass-bar);border-radius:30px;background:var(--glass-bar);box-shadow:0 6px 20px var(--shadow-card);display:flex;align-items:center;justify-content:space-around;font-size:14px;font-weight:600}
+</style>
+</helmet>
+<div data-theme="dark" class="page">
+  <!-- part:HeaderLockup variant="ios-pair" t0="M" t1="My vault" t2="Not backed up yet" t3="Pair" -->
+  <div style="display: flex; align-items: center; gap: 10px; padding: 56px 20px 12px;">
+    <span data-slot="t0" style="width: 36px; height: 36px; border-radius: 10px; background: var(--surface-card); display: flex; align-items: center; justify-content: center; font-weight: 600;">M</span>
+    <div style="flex-grow: 1;"><div data-slot="t1" style="font-size: 17px; font-weight: 600;">My vault</div><div style="font-size: 13px; color: var(--text-meta); display: flex; align-items: center; gap: 6px;"><span style="width: 7px; height: 7px; border-radius: 4px; background: var(--state-amber-fill);"></span><span data-slot="t2">Not backed up yet</span><span>·</span><button data-slot="t3" style="padding: 0; border: none; background: none; font-size: 13px; font-weight: 600; color: var(--accent);">Pair</button></div></div>
+    <button aria-label="Search everything" style="width: 40px; height: 40px; border-radius: 20px; border: 1px solid var(--glass-solid); background: var(--glass-bar); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg></button><button aria-label="Settings" style="width: 40px; height: 40px; border-radius: 20px; border: 1px solid var(--glass-solid); background: var(--glass-bar); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"></path><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg></button>
+  </div>
+  <!-- /part -->
+  <div class="scroll">
+    <div class="tiles">
+      <div class="tile"><div class="name" style="color:var(--app-calendar)">Calendar</div><div class="copy">Nothing coming up</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-reminders)">Reminders</div><div class="copy">Nothing today</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-photos)">Photos</div><div class="copy">Photos</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-money)">Money</div><div class="copy">Nothing spent this month</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-health)">Health</div><div class="copy">Connect Apple Health</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-people)">People</div><div class="copy">Import contacts</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-notes)">Notes</div><div class="copy">This note is yours</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-docs)">Docs</div><div class="copy">Add a document</div></div>
+    </div>
+  </div>
+  <div class="band"><span>Home</span><span>Chat</span><span>Backup</span></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

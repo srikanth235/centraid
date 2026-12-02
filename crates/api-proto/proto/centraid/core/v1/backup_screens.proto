@@ -65,6 +65,8 @@ message BackupWaitingRow {
     REASON_TOO_LARGE = 12;
     // The gateway refused a write for a reason that is neither full nor too large.
     REASON_REFUSED_OTHER = 13;
+    // Connected via relay; originals wait for a direct connection.
+    REASON_RELAYED = 14;
   }
 }
 
@@ -264,15 +266,12 @@ message BackupHomeData {
   // NOT_REACHED: "Last good backup 5 days ago" and what to check, in the member's words.
   string last_good = 31;
   string reason = 32;
-  // DEPRECATED (#1209): what waits is inside each class row of `apps`, so these two are always
-  // empty. Proto changes are additive only, so they stay.
-  string waiting_heading = 33;
-  repeated BackupAppRow apps_waiting = 34;
-  // "What travels when" with its first row, "Back up over", worth the picked
-  // rule's short word. `rule_choices` are what that row opens.
+  // 33 and 34 were the per-app "Not backed up yet" list (O-17: what waits is inside each class
+  // row of `apps`); 36 and 37 the "Back up over" row the inline rules replaced.
+  reserved 33, 34, 36, 37;
+  reserved "waiting_heading", "apps_waiting", "over_label", "over_value";
+  // "Wi-Fi and cellular": the heading over `rule_choices`, drawn inline (BackupSettingsEnd).
   string travel_heading = 35;
-  string over_label = 36;
-  string over_value = 37;
   // "Saved elsewhere", "Saved in iCloud Keychain", "Only on this phone": the
   // recovery key row's second line, empty with no key section.
   string key_summary = 38;
@@ -296,7 +295,7 @@ message BackupHomeData {
   // HOW BACKUP RUNS ON THIS PLATFORM, in the sentences the member is owed: never continuous, and
   // what a force-quit does. Drawn under "What travels when" (#1188).
   string posture = 48;
-  // "Checked 2 days ago" or "Never checked": the second line of the "Check my backup" row,
+  // "Checked 2 days ago" or, never run, "Opens a copy to prove it restores": the second line of the "Check my backup" row,
   // from the verdict this phone kept (#1188). Empty when the row is not drawn.
   string check_status = 49;
   // Whether that verdict found something wrong, so the row's line is drawn as a warning.
@@ -319,6 +318,14 @@ message BackupHomeData {
   string pair_again_label = 53;
   // Where it goes: the same pairing page as `add_destination`.
   Route pair_again = 54;
+  // MOVING THE RECOVERY KEY ASKS FIRST (owner, 2026-11-30, board BackupKeyMove): set while the
+  // member has tapped the keychain link and not yet answered. "Move" sends `KeyMoveConfirmed`,
+  // Cancel or a swipe away `KeyMoveCancelled`.
+  optional Confirm key_move = 55;
+  // "Recovery": the group under the devices holding the key's summary row and "Check my backup"
+  // (BackupChecked). The key's own words and links sit lower, under `key_heading`
+  // (BackupSettingsEnd). Empty on a moved vault.
+  string recovery_heading = 56;
 }
 
 // "Not backed up yet", what it means, and how to pair.
@@ -404,7 +411,13 @@ message BackupHomeEvent {
     NotifyOpenSettings notify_open_settings = 11;
     // Undo the deletes this phone made on that backup device and it still holds (#1191).
     UndoHeld undo_held = 12;
+    KeyMoveConfirmed key_move_confirmed = 13;
+    KeyMoveCancelled key_move_cancelled = 14;
   }
+
+  message KeyMoveConfirmed {}
+
+  message KeyMoveCancelled {}
 
   message KeyPromptAnswered {}
 
@@ -430,6 +443,7 @@ message BackupHomeEvent {
     string gateway_id = 1;
   }
 
+  // Asks to move the key (`key_move`); nothing moves until `KeyMoveConfirmed`.
   message SetKeySync {
     bool on = 1;
   }
@@ -466,7 +480,7 @@ message BackupCheckState {
   // "Result" while a result stands, "Checking" while one runs; empty before the first check.
   string heading = 3;
   repeated BackupCheckRow rows = 4;
-  // THE STATUS LINE AT THE FOOT: "Checked just now", "Not checked", "Checking Office NAS".
+  // THE STATUS LINE AT THE FOOT: "Checked just now", "Not checked", "Checking Office Mac".
   StatusLine status = 5;
   // A determinate bar while a check runs: `fraction` of the device in hand, 0..1.
   bool running = 6;

@@ -6,7 +6,7 @@ One protobuf package, one generator ([#1020](https://github.com/srikanth235/cent
 
 | Package | Files | `buf breaking` runs against | What the promise means |
 | --- | --- | --- | --- |
-| `centraid.core.v1` | `proto/centraid/core/v1/*.proto` | the PR base **and every released `v*` tag inside the version window** (N = 3 minors) | The C ABI's language between a shell and the core it links, which ship in one artifact. Rule category **WIRE_JSON** since [#1080](https://github.com/srikanth235/centraid/issues/1080): no gateway speaks it any more (the gateway's protocol is its own, `crates/gateway/src/rules`), so a deleted message or file reaches no install; what is refused is a byte read under a new meaning — a changed number, wire type or JSON name, and a deletion whose name and number are not both reserved. |
+| `centraid.core.v1` | `proto/centraid/core/v1/*.proto` | the PR base **and every released `v*` tag inside the version window** (N = 3 minors) | The shell and core ship in one artifact. Most messages live for the process and can change with that artifact; only the Android notification cache persists serialized protobuf bytes (`ScheduleNotifications` in `notify_screens.proto`), behind its explicit cache version and compatibility conversion. Buf keeps full WIRE_JSON checks on that file. For the other explicitly listed process-lifetime files, only the two reserve-on-delete checks are excluded; lint and all field type, cardinality, name, JSON-name and wire-compatibility checks stay active. |
 
 The screen runtime's wire (route stacks, events, view states, effects) is part of this package: `screens.proto` and the per-app `*_screens.proto` files ([#1135](https://github.com/srikanth235/centraid/issues/1135)).
 
@@ -15,14 +15,13 @@ The screen runtime's wire (route stacks, events, view states, effects) is part o
 | File | What it defines |
 | --- | --- |
 | `value.proto` | `Value` (SQLite's five storage classes), `NullValue`, `RecordKey` |
-| `row.proto` | `RowImage`, `PriorDelta` — the absent-versus-NULL and delta-prior contracts |
 | `query.proto` | `PageQuery`, `PageOrder`, `PageCursor`, `PageRequest`, `Page`, `Row` |
-| `change.proto` | `ChangeEvent`, `HealthEvent`, `ConnectivityEvent` |
-| `handshake.proto` | `Hello`, `UpgradeRequired`, `Unsupported` |
+| `change.proto` | `ChangeEvent`, `HealthEvent` |
+| `handshake.proto` | `Hello`, `ArtifactIdentity`, `Unsupported` |
 | `error.proto` | `ErrorCode` (closed), `Error`, and `VaultMoved`, the one companion a refusal carries |
 | `envelope.proto` | `Envelope`, `Request`, `Response`, `Event`, `Cancel` |
 | `vault.proto` | `FoundRequest` — founding a vault over the ABI |
-| `phone.proto` | the phone's backup plane: pair, drain (with `os_uploads` and the `os_bundles` it answers), pins, fetch an original, restore, status per class (`ClassStatus`), `held_whole`, releasable/released, library_assets, and, deprecated in comments and answered empty, the old hand-off, settle and reconcile messages (`HandoffPart` stays: it is the shape of one bundle upload), and `TransferRule`, the member's one setting for originals ([#1080](https://github.com/srikanth235/centraid/issues/1080)) |
+| `phone.proto` | the phone's backup plane: pair (QR payload v3 or 8-char short code), drain, fetch an original, restore (24-words-only `CD1` discovery or explicit payload), status per class (`ClassStatus`, `WaitReason` including `Relayed`), `held_whole`, releasable/released, `library_assets`, and `TransferRule`, the member's one setting for originals ([#1080](https://github.com/srikanth235/centraid/issues/1080), [#1212](https://github.com/srikanth235/centraid/issues/1212)) |
 | `originals.proto` | the originals on this phone and the albums whose originals stay |
 
 Each file carries its own reasoning in comments.
@@ -37,7 +36,7 @@ Each file carries its own reasoning in comments.
 
 ## How to add a field
 
-1. Add it with a **new field number**, never a reused one. `reserved` the number **and** the name of anything you remove.
+1. Add it with a **new field number**. For persisted `ScheduleNotifications` fields, reserve both the number and name when removing a field. Process-lifetime ABI messages may remove obsolete fields without reservations because old and new shell/core artifacts never communicate; do not reuse numbers for any field that remains in the schema.
 2. Ask whether the field is `optional`. On a scalar, proto3's `optional` is the only way to tell "absent" from "the default": a `uint64 commit_seq = 3` cannot say "there is no commit yet", and `optional uint64` can. `row.proto`'s `PriorDelta` is the case where the distinction is load-bearing — absent means "no prior is known", present-and-empty means "the statement touched only the key" — and `tests/roundtrip.rs` is what holds it.
 3. Write the comment before the field. A field whose meaning lives only in a lane's head is a field the next reader guesses at.
 4. Run `cargo test -p centraid-api-proto` and `cargo xtask gate --profile local`.
@@ -45,9 +44,9 @@ Each file carries its own reasoning in comments.
 
 ## What `buf breaking` refuses
 
-Under **WIRE_JSON** (both packages): changing a field's number, wire type or JSON name; deleting a field or an enum value without reserving **both** its number and its name (`reserved 3; reserved "device_secret";`). Deleting a message, an enum or a file, moving a message between files, and renaming a message are allowed.
+The PR-base and released-tag comparisons use **WIRE_JSON**. `buf.yaml` exempts only the two field-deletion reservation rules from the explicitly listed process-lifetime files. It does not exempt lint, field/cardinality/type/name/JSON-name compatibility or any file outside that list. `notify_screens.proto` is deliberately absent from the list, so the persisted `ScheduleNotifications` payload still requires both number and name reservations. Deleting a message, an enum or a file, moving a message between files, and renaming a message are allowed by WIRE_JSON.
 
-Neither category lets you reuse a field number. That is the one rule that has no workaround and no "but we control both ends": a reused number makes an old peer's bytes decode into a new meaning, silently.
+The deletion-reservation exception is scoped to process-lifetime files. Buf still rejects changing the name, JSON name, or type of a field that exists on both sides of a comparison; the gate runs a regression for that boundary. The exception does not grant permission to recycle a removed number. Prefer a new field number, and always reserve both name and number for persisted `ScheduleNotifications` fields.
 
 ## Unknown fields
 

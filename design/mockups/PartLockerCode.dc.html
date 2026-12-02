@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Part: Locker code</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; box-sizing: border-box; position: relative; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink); padding: 56px 0 28px;">
+  <div style="padding: 0 16px 4px; font-size: 20px; font-weight: 700;">Locker code</div>
+  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">A one-time code: the seconds it has left in a ring, the code in mono, and Copy. Never the setup key.</div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">CODE</div>
+  <div>
+    <!-- variant:code -->
+    <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px; padding: 12px 14px; display: flex; align-items: center; gap: 12px;">
+      <span data-slot="t0" style="width: 36px; height: 36px; border-radius: 18px; border: 3px solid var(--tint-leaf); border-top-color: var(--state-green); border-right-color: var(--state-green); box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: var(--state-green);">17</span>
+      <div style="flex-grow: 1;">
+        <div data-slot="t1" style="font-size: 12px; color: var(--text-meta);">Verification code</div>
+        <div data-slot="t2" style="font-family: 'Geist Mono', monospace; font-size: 26px; font-weight: 600; letter-spacing: 2px;">482 913</div>
+      </div>
+      <button data-slot="t3" style="height: 36px; padding: 0 14px; border-radius: 18px; border: none; background: var(--tint-leaf); color: var(--state-green); font-weight: 600; font-size: 14px;">Copy</button>
+    </div>
+    <!-- /variant -->
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -43,11 +43,13 @@
 //! nothing (#1146). A write a shell may re-offer without a key is idempotent by
 //! its own content, or by an id the phone minted before the first attempt.
 
+pub mod alert;
 pub mod arrival;
 pub mod blob;
+pub mod concept;
 pub mod contact_point;
 pub mod container;
-mod csv;
+pub mod csv;
 pub mod document;
 pub mod document_portable;
 pub mod edge;
@@ -66,16 +68,23 @@ pub mod note;
 pub mod note_portable;
 pub mod origin_cursor;
 pub mod person;
+pub mod person_date;
 pub mod person_portable;
 pub mod photo;
 pub mod photo_portable;
 pub mod place;
+pub mod reading;
+pub mod reminder;
 pub mod rule;
 pub mod sealed;
 pub mod tag;
 pub mod task;
 pub mod task_portable;
+pub mod task_section;
 pub mod thread;
+pub mod touch;
+pub mod txn;
+pub mod txn_import;
 pub mod txn_portable;
 pub mod vault;
 pub mod vault_export;
@@ -85,13 +94,32 @@ use std::collections::BTreeMap;
 
 use rusqlite::Connection;
 
-use crate::access::{Decision, Principal, Verb, evaluate_access};
 use crate::action_key;
 use crate::clock::Ids;
 use crate::error::{Result, VaultError};
 use crate::file::Vault;
 use crate::log::CommitTx;
 use crate::model::Kind;
+
+/// The owner's device acting on the vault.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Principal {
+    device_id: String,
+}
+
+impl Principal {
+    #[must_use]
+    pub fn owner(device_id: impl Into<String>) -> Self {
+        Self {
+            device_id: device_id.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn caller_id(&self) -> &str {
+        &self.device_id
+    }
+}
 
 /// How safe a command is to run again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,15 +173,43 @@ pub struct CommandCtx<'tx, 'conn> {
     pub input: serde_json::Value,
     pub principal: Principal,
     pub now: String,
+    pub now_ms: i64,
     ids: &'tx dyn Ids,
     /// The vault's local content store, when it has one. See [`CommandCtx::blobs`].
     blobs: Option<&'tx (dyn crate::bytes::BlobStore + Send + Sync)>,
+    vault_path: &'tx std::path::Path,
+    teaching_starter: bool,
 }
 
 impl<'conn> CommandCtx<'_, 'conn> {
+    /// Whether this note was created by Core's trusted founding path.
+    pub(crate) const fn is_teaching_starter(&self) -> bool {
+        self.teaching_starter
+    }
+
+    /// Path to the vault file on disk (used for device-local sidecar state such as Locker unlock attempts).
+    pub(crate) const fn vault_path(&self) -> &std::path::Path {
+        self.vault_path
+    }
+
+    /// Stamp `vault.first_member_item_at` once on the first non-starter member write.
+    pub(crate) fn stamp_first_member_item(&self) -> Result<()> {
+        self.connection().execute(
+            "UPDATE vault SET first_member_item_at = ?1 WHERE id = 1 AND first_member_item_at IS NULL",
+            [self.now_ms],
+        )?;
+        Ok(())
+    }
+
     /// The cause and quietness this commit's history will settle under.
-    pub(crate) fn settling_as(&self) -> (String, bool) {
+    pub(crate) fn settling_as(&self) -> crate::history::Settling {
         self.tx.settling_as()
+    }
+
+    /// Say this commit is not a quiet save, whatever the caller marked it: a version put back
+    /// (a restore, an undo) is a version of its own and never folds into a session.
+    pub(crate) fn end_quiet(&self) {
+        self.tx.set_quiet(false);
     }
 
     /// The connection this command writes through — the guard's, so the
@@ -204,8 +260,74 @@ impl<'conn> CommandCtx<'_, 'conn> {
 
     /// [`Self::insert_entity`] for an id the caller minted first (a row a
     /// shell may re-offer, keyed by an id the phone minted).
+    ///
+    /// # Errors
+    /// [`VaultError::InvalidInput`] when `id` is not a canonical UUIDv7: the one id a member's
+    /// row has (a seeded slug is founding's alone, #1214 A17); then whatever SQLite refused.
     pub fn insert_entity_as(&self, id: &str, kind: Kind, title: &str) -> Result<()> {
-        self.tx.insert_entity(id, kind, title, &self.now)
+        self.insert_entity_in(id, kind, title, None)
+    }
+
+    /// [`Self::insert_entity_as`] born in a home: `parent` holds it.
+    pub fn insert_entity_in(
+        &self,
+        id: &str,
+        kind: Kind,
+        title: &str,
+        parent: Option<&str>,
+    ) -> Result<()> {
+        if !crate::model::is_minted_id(id) {
+            return Err(VaultError::InvalidInput {
+                name: "id".to_owned(),
+                detail: "an id is a lowercase UUIDv7".to_owned(),
+            });
+        }
+        let (may_be_top, may_be_named, may_be_unnamed): (bool, bool, bool) =
+            self.connection().query_row(
+                "SELECT may_be_top, may_be_named, may_be_unnamed FROM entity_kind WHERE code = ?1",
+                [kind.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+        if parent.is_none() && !may_be_top {
+            return Err(VaultError::InvalidInput {
+                name: "parent_id".to_owned(),
+                detail: format!("a {} must sit in a home", kind.noun()),
+            });
+        }
+        if !title.is_empty() && !may_be_named {
+            return Err(VaultError::InvalidInput {
+                name: "title".to_owned(),
+                detail: format!("a {} cannot carry a title", kind.noun()),
+            });
+        }
+        if title.trim().is_empty() && !may_be_unnamed {
+            return Err(VaultError::InvalidInput {
+                name: "title".to_owned(),
+                detail: format!("a {} needs a title", kind.noun()),
+            });
+        }
+        self.tx.insert_entity_in_inner(
+            id,
+            kind,
+            title,
+            parent,
+            &self.now,
+            !self.teaching_starter,
+        )?;
+        // A new item may be the title a note's `[[link]]` has been waiting for.
+        note::resolve_waiting(self, id)
+    }
+
+    /// [`Self::insert_entity`] born in a home.
+    pub fn insert_entity_under(
+        &self,
+        kind: Kind,
+        title: &str,
+        parent: Option<&str>,
+    ) -> Result<String> {
+        let id = self.next_id();
+        self.insert_entity_in(&id, kind, title, parent)?;
+        Ok(id)
     }
 
     /// A required string input.
@@ -223,6 +345,66 @@ impl<'conn> CommandCtx<'_, 'conn> {
     #[must_use]
     pub fn optional_str(&self, key: &str) -> Option<&str> {
         self.input.get(key).and_then(serde_json::Value::as_str)
+    }
+
+    /// The rows a shared verb is asked to act on: `id`, then each of `ids`, once each. A verb
+    /// that takes either acts on all of them in the one commit it runs in.
+    #[must_use]
+    pub fn target_ids(&self) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        let listed = self
+            .input
+            .get("ids")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str);
+        for id in self.optional_str("id").into_iter().chain(listed) {
+            if !found.iter().any(|seen| seen == id) {
+                found.push(id.to_owned());
+            }
+        }
+        found
+    }
+
+    /// This command's context as it is for one of its target rows alone: the same input with
+    /// `id` set to `id` and `ids` gone, so the checks and writes a verb has for one row serve each
+    /// row of many.
+    #[must_use]
+    pub fn for_target(&self, id: &str) -> CommandCtx<'_, 'conn> {
+        let mut input = self.input.clone();
+        if let Some(map) = input.as_object_mut() {
+            map.remove("ids");
+            map.insert("id".to_owned(), serde_json::Value::String(id.to_owned()));
+        }
+        CommandCtx {
+            tx: self.tx,
+            command: self.command,
+            input,
+            principal: self.principal.clone(),
+            now: self.now.clone(),
+            now_ms: self.now_ms,
+            ids: self.ids,
+            blobs: self.blobs,
+            vault_path: self.vault_path,
+            teaching_starter: self.teaching_starter,
+        }
+    }
+
+    /// Run a one-row check against every target row; the first sentence is the refusal.
+    ///
+    /// # Errors
+    /// What the check returns.
+    pub fn check_each(
+        &self,
+        check: fn(&CommandCtx<'_, '_>) -> Result<Option<String>>,
+    ) -> Result<Option<String>> {
+        for id in self.target_ids() {
+            if let Some(sentence) = check(&self.for_target(&id))? {
+                return Ok(Some(sentence));
+            }
+        }
+        Ok(None)
     }
 
     /// Deserialize the command's JSON input into a typed input struct.
@@ -344,39 +526,48 @@ impl Registry {
     /// The registry the phone serves: every command this build carries.
     pub fn with_system_commands() -> Result<Self> {
         let mut registry = Self::new();
-        let modules: [fn() -> Vec<CommandDefinition>; 30] = [
+        let modules: &[fn() -> Vec<CommandDefinition>] = &[
+            alert::definitions,
             blob::definitions,
+            concept::definitions,
             contact_point::definitions,
             container::definitions,
             document::definitions,
+            document_portable::definitions,
             edge::definitions,
             entity::definitions,
             event::definitions,
             event_portable::definitions,
             flag::definitions,
             follow::definitions,
+            health_portable::definitions,
             history::definitions,
-            locker::definitions,
             measurement::definitions,
+            locker::definitions,
             money::definitions,
             note::definitions,
             person::definitions,
+            reading::definitions,
+            person_date::definitions,
             photo::definitions,
+            photo_portable::definitions,
             place::definitions,
+            reminder::definitions,
             rule::definitions,
             tag::definitions,
+            thread::definitions,
             task::definitions,
             task_portable::definitions,
-            thread::definitions,
+            task_section::definitions,
+            touch::definitions,
+            txn::definitions,
             txn_portable::definitions,
-            health_portable::definitions,
-            document_portable::definitions,
-            photo_portable::definitions,
+            txn_import::definitions,
             vault::definitions,
             vault_export::definitions,
             workout::definitions,
         ];
-        for definitions in modules {
+        for definitions in modules.iter().copied() {
             for definition in definitions() {
                 registry.register(definition)?;
             }
@@ -455,10 +646,50 @@ pub struct Command {
     /// A QUIET save: an editor's autosave, which the caller says it is (never inferred from the
     /// name). Its history may fold into the session of the last one; see [`crate::history`].
     pub quiet: bool,
-    /// WHO ACTED when it is not the member acting by hand: the chat's door says `assist`. It is
-    /// said by the door, never inferred from the command's name or input, and it only changes the
-    /// commit's producer, so the history can say "Changed by Chat" ([`crate::history::Who`]).
-    pub actor: Option<&'static str>,
+    /// WHO ACTED (B4): the member by hand unless the door the command came through says otherwise
+    /// (the chat's door, a follow pass for its origin). It is said by the door, never inferred
+    /// from the command's name or input, and it is written to the revisions the commit keeps
+    /// ([`crate::history::Actor`]).
+    pub actor: crate::history::Actor,
+    /// Trusted Core-only founding metadata. Never read from command JSON.
+    teaching_starter: bool,
+}
+
+/// Commands whose caller supplies the identity of a newly-created entity. Validate these before
+/// their handler can reach `insert_entity_as`, so malformed identities are ordinary refusals.
+const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
+    "account.add",
+    "category.add",
+    "container.create",
+    "document.add",
+    "document.create_text",
+    "event.propose",
+    "note.create",
+    "person.add",
+    "photo.add",
+    "place.add",
+    "reading.add",
+    "rule.add",
+    "task.add",
+    "touch.log",
+    "txn.add",
+    "workout.log",
+];
+
+fn caller_minted_id_refusal(command: &str, input: &serde_json::Value) -> Option<String> {
+    let field = if command == "locker.add_item" {
+        Some("item_id")
+    } else if (command == "person.save"
+        && input.get("create") == Some(&serde_json::Value::Bool(true)))
+        || CALLER_MINTED_ID_COMMANDS.contains(&command)
+    {
+        Some("id")
+    } else {
+        None
+    }?;
+    let id = input.get(field)?.as_str()?;
+    (!crate::model::is_minted_id(id))
+        .then(|| format!("`{field}` must be a lowercase UUIDv7 minted by this phone."))
 }
 
 impl Command {
@@ -468,14 +699,40 @@ impl Command {
             name: name.into(),
             input,
             quiet: false,
-            actor: None,
+            actor: crate::history::Actor::Member,
+            teaching_starter: false,
         }
     }
 
-    /// This command as made by `actor` (the chat's door), not by the member's own hand.
+    /// Core's founding path: create one note marked as a teaching starter.
+    /// The marker is out-of-band metadata and cannot be supplied in command input.
     #[must_use]
-    pub const fn by(mut self, actor: &'static str) -> Self {
-        self.actor = Some(actor);
+    pub fn teaching_starter_note(input: serde_json::Value) -> Self {
+        Self {
+            name: "note.create".to_owned(),
+            input,
+            quiet: false,
+            actor: crate::history::Actor::Member,
+            teaching_starter: true,
+        }
+    }
+
+    /// This command as made by the assistant (the chat's door: `by("assist")`), not by the
+    /// member's own hand.
+    #[must_use]
+    pub fn by(mut self, door: &'static str) -> Self {
+        debug_assert_eq!(
+            door, "assist",
+            "the chat's door is the only one that says `by`"
+        );
+        self.actor = crate::history::Actor::Assistant;
+        self
+    }
+
+    /// This command as made by `actor`.
+    #[must_use]
+    pub fn as_actor(mut self, actor: crate::history::Actor) -> Self {
+        self.actor = actor;
         self
     }
 
@@ -503,6 +760,10 @@ pub struct CommandOutcome {
     /// `update_hook`. What a change event is made of (#1029 §1).
     pub tables: Vec<String>,
     pub output: serde_json::Value,
+    /// Entity states this command actually changed, with revision heads settled before its
+    /// transaction committed. Internal callers use this for race-safe inverse construction;
+    /// it contains no row images or secret field values.
+    pub settled_entities: Vec<crate::SettledEntity>,
     /// The owner-facing sentence, on a refusal.
     pub reason: Option<String>,
     /// The raw predicate that refused.
@@ -567,23 +828,9 @@ impl Vault {
             })
             .collect();
 
-        // Gate 2. A command acts on its schema as a whole; the per-table
-        // narrowing is the handler's reads, through the paged door.
-        let decision = self.read(|connection| {
-            evaluate_access(
-                connection,
-                principal,
-                definition.owner_schema,
-                "command",
-                Verb::Act,
-            )
-        })?;
-
         let ran = self.commit(|tx| {
-            match command.actor {
-                Some(actor) => tx.set_producer(format!("{actor}.{}", command.name)),
-                None => tx.set_producer(&command.name),
-            }
+            tx.set_producer(&command.name);
+            tx.set_actor(command.actor.clone());
             tx.set_quiet(command.quiet);
             let connection = tx.connection();
             if let Some(mark) = keyed
@@ -595,7 +842,9 @@ impl Vault {
                     replayed: true,
                 });
             }
-            let at = self.clock().now_text();
+            // Every handler nested in one outer commit receives the same instant. Ordinary
+            // one-command commits pin their instant here as well.
+            let at = tx.instant(|| self.clock().now_text());
             let refused = |sentence: String, predicate: &str| -> Result<Ran> {
                 Ok(Ran {
                     refusal: Some((sentence, predicate.to_owned())),
@@ -604,21 +853,25 @@ impl Vault {
                 })
             };
 
-            if let Decision::Deny { failing, .. } = &decision {
-                return refused(failing.clone(), "authority");
+            if let Some(sentence) = caller_minted_id_refusal(&command.name, &command.input) {
+                return refused(sentence, "caller_minted_id");
             }
             if !invalid.is_empty() {
                 return refused(invalid.join("; "), "schema");
             }
 
+            let now_ms = crate::clock::parse_iso_ms(&at).unwrap_or_else(|| self.clock().now_ms());
             let ctx = CommandCtx {
                 tx,
                 command: definition.name,
                 input: command.input.clone(),
                 principal: principal.clone(),
                 now: at.clone(),
+                now_ms,
                 ids: self.ids(),
                 blobs: self.blobs(),
+                vault_path: self.path(),
+                teaching_starter: command.teaching_starter,
             };
 
             // Gate 4. The first failure refuses, with the author's sentence
@@ -631,6 +884,15 @@ impl Vault {
 
             // Gate 5. Inside the guard, so the writes are one commit.
             let output = (definition.handler)(&ctx)?;
+
+            // Binary files live outside SQLite. Defer unlinking to the outermost successful
+            // commit so a later command refusal can roll back rows without losing bytes, and
+            // the commit guard can recheck that no later command claimed the same hash.
+            if let Some(released) = output.get("released").and_then(serde_json::Value::as_array) {
+                for hash in released.iter().filter_map(serde_json::Value::as_str) {
+                    tx.defer_blob_release(hash);
+                }
+            }
 
             // Gate 6. A FAILED POSTCONDITION ROLLS THE WHOLE COMMIT BACK. The
             // handler's writes are not "mostly right"; either the command's own
@@ -668,27 +930,15 @@ impl Vault {
             Some((sentence, predicate)) => (CommandStatus::Failed, Some(sentence), Some(predicate)),
             None => (CommandStatus::Executed, None, None),
         };
-        // A purge collected the blobs nothing names any more, inside its own
-        // commit; with the commit made, their files go from this device's store.
-        // A file that will not delete is left for a later sweep: the rows are
-        // already gone, so nothing refers to it.
-        // A replayed run is answered from the key and ran nothing now: the hashes
-        // it names may have been claimed again since, so none of them is touched.
-        if status == CommandStatus::Executed
-            && !replayed
-            && let (Some(store), Some(released)) = (
-                self.blobs(),
-                output.get("released").and_then(serde_json::Value::as_array),
-            )
-        {
-            for hash in released.iter().filter_map(serde_json::Value::as_str) {
-                let _ = store.remove(hash);
-            }
-        }
         Ok(CommandOutcome {
             status,
             tables: result.tables,
             output,
+            settled_entities: if status == CommandStatus::Executed && !replayed {
+                result.settled_entities
+            } else {
+                Vec::new()
+            },
             reason,
             predicate,
             replayed,

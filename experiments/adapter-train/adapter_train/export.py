@@ -26,8 +26,8 @@ def command(tree, adapter_dir, base_config, out) -> list[str]:
             "--outtype", "f16", str(adapter_dir)]
 
 
-def export(adapter_dir, base_config, out, tree, *, run=subprocess.run) -> Path:
-    """Convert. `tree` must be a llama.cpp checkout at the pinned commit (cloned by `llama_pin.ensure_tree` when absent)."""
+def export(adapter_dir, base_config, out, tree, *, run=subprocess.run, adapter_lineage=None) -> Path:
+    """Convert and optionally stamp `centraid.*` AdapterLineage metadata into the GGUF header."""
     tg = pin()
     tg.ensure_tree(Path(tree))
     tg.check_tree(Path(tree))
@@ -35,11 +35,16 @@ def export(adapter_dir, base_config, out, tree, *, run=subprocess.run) -> Path:
     for needed in ("adapter_config.json", "adapter_model.safetensors"):
         if not (adapter_dir / needed).is_file():
             raise SystemExit("%s has no %s: not a PEFT adapter directory" % (adapter_dir, needed))
-    Path(out).parent.mkdir(parents=True, exist_ok=True)
-    done = run(command(tree, adapter_dir, base_config, out), capture_output=True, text=True, check=False)
+    out_path = Path(out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    done = run(command(tree, adapter_dir, base_config, out_path), capture_output=True, text=True, check=False)
     if done.returncode != 0:
         raise SystemExit("the converter failed:\n%s" % (done.stderr or done.stdout)[-2000:])
-    return Path(out)
+    if adapter_lineage is not None:
+        from . import lineage  # noqa: PLC0415
+
+        lineage.stamp_gguf(out_path, out_path, adapter_lineage)
+    return out_path
 
 
 BASE_FILES = ["config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json", "vocab.json", "merges.txt",
@@ -60,6 +65,7 @@ def main(argv=None) -> int:
     ap.add_argument("--job", default=None, help="instead of --base-config: the job file; the base's config and tokenizer are fetched at its pinned revision")
     ap.add_argument("--out", required=True)
     ap.add_argument("--llama-cpp", default=None)
+    ap.add_argument("--lineage-json", default=None, help="JSON file with AdapterLineage fields to stamp into the exported GGUF header")
     a = ap.parse_args(argv)
     import os
 
@@ -72,7 +78,12 @@ def main(argv=None) -> int:
 
         job = config.loads(Path(a.job).read_text(encoding="utf-8"))
         base_config = fetch_base_config(job.base_model, job.base_revision, Path(a.out).parent / "base-config")
-    print(export(a.adapter_dir, base_config, a.out, tree))
+    adapter_lineage = None
+    if a.lineage_json:
+        from . import lineage  # noqa: PLC0415
+
+        adapter_lineage = lineage.AdapterLineage.from_json_file(a.lineage_json)
+    print(export(a.adapter_dir, base_config, a.out, tree, adapter_lineage=adapter_lineage))
     return 0
 
 

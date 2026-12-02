@@ -1,82 +1,42 @@
-# Chat: the third place on the band, and what it shows before a model is ready.
+# Chat is present as a saved conversation, while Send is unavailable until the assistant is ready.
+# The flow checks the real empty composer state and opens the demo vault's seeded conversation;
+# it never pretends a message can be sent.
 #
-# THE POINT: Chat is a band place, not an app, and its first screen depends on
-# the phone — no model file (the download step), a core with no engine (the
-# unavailable line), or a ready model (an empty thread with suggestions). The
-# flow asserts the tab opens and that one of those three draws, never a blank.
-#
-# Needs a vault-holding install (`onboarding.yaml` leaves one). For the
-# ready branch launch a DEBUG build with
-# `SIMCTL_CHILD_CENTRAID_DEV_CHAT_SCRIPT=<path to a JSON script>` (`KeyedModel` in
-# `crates/assist/src/testing.rs`): the slot then holds a model that says what the script says, so
-# no download happens and every chat state can be reached on purpose. The hook is read in
-# `centraid_assist_llama::process_host` under `debug_assertions` only; a release build has none.
+# THE DEMO VAULT (`mobile/scripts/demo-vault.sh`), as `home.yaml`.
 appId: dev.centraid.Centraid
 name: chat
 ---
 - launchApp
 - assertVisible:
-    id: "home-band-chat"
+    id: "tab/chat"
 - tapOn:
-    id: "home-band-chat"
+    id: "tab/chat"
 - assertVisible:
-    id: "chat"
-# The header's second line is "<vault name> · on this phone" (R-CHAT-2): matched as a
-# phrase, because Maestro matches the whole line.
-- assertVisible: ".*on this phone"
-
-# THE MODEL STEP: the size, the note, and the Wi-Fi action with mobile data as the second choice.
-- runFlow:
-    when:
-      visible:
-        id: "chat-download"
-    commands:
-      - assertVisible:
-          id: "chat-model-note"
-      - assertVisible: "It stays on this phone, and nothing you ask leaves it."
-      # Wi-Fi first: the primary action names the network (a non-breaking hyphen in Wi‑Fi).
-      - assertVisible: "Download on Wi.Fi"
-
-# NOT AVAILABLE HERE: a state to draw, not a download problem.
-- runFlow:
-    when:
-      visible: "Chat is not available here."
-    commands:
-      - assertNotVisible:
-          id: "chat-download"
-
-# READY: the one line, three questions, and the composer.
-- runFlow:
-    when:
-      visible:
-        id: "chat-field"
-    commands:
-      - assertVisible:
-          id: "chat-empty"
-      - assertVisible:
-          id: "chat-suggestion-0"
-      - assertVisible:
-          id: "chat-suggestion-2"
-      - assertVisible:
-          id: "chat-send"
-
-# A PROPOSED WRITE, when the build has one on screen (the native plane parks every
-# write behind a card; `SIMCTL_CHILD_CENTRAID_CHAT_PREVIEW=pending` draws one):
-# both buttons are there, and nothing was applied before a tap.
-- runFlow:
-    when:
-      visible:
-        id: "chat-pending"
-    commands:
-      - assertVisible:
-          id: "chat-pending-confirm"
-      - assertVisible:
-          id: "chat-pending-cancel"
-      - assertNotVisible:
-          id: "chat-pending-settled"
-
-# BACK TO HOME: the band's Home place returns the springboard.
+    id: "room-chat"
+- assertVisible:
+    id: "key/threads"
+- assertVisible:
+    id: "section/threads"
+- assertVisible:
+    id: "thread/43268b44-6247-7599-853a-b80cfff7a81f"
+- assertNotVisible:
+    id: "field/composer"
+- assertNotVisible:
+    id: "form/save"
 - tapOn:
-    id: "home-band-home"
+    id: "key/threads"
 - assertVisible:
-    id: "home-grid"
+    id: "room-chat/threads"
+- assertVisible:
+    id: "thread/43268b44-6247-7599-853a-b80cfff7a81f"
+- tapOn:
+    id: "thread/43268b44-6247-7599-853a-b80cfff7a81f"
+- assertVisible:
+    id: "msg/0"
+- assertNotVisible:
+    id: "field/composer"
+# The band's Home place returns the springboard.
+- tapOn:
+    id: "tab/home"
+- assertVisible:
+    id: "block-tiles"

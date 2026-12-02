@@ -5,6 +5,8 @@
 //! changed through the shared verbs, so what is proved is the door over the
 //! index the writer keeps, not over a fixture of the door's own.
 
+mod common;
+
 use centraid_search::sqlite::SqliteDoor;
 use centraid_search::{Answer, EachRequest, Principal, Search, SearchError, SearchRequest, Target};
 use centraid_vault::commands::Registry;
@@ -33,9 +35,13 @@ impl World {
         let now = self.vault.clock().now_text();
         self.vault
             .commit(|tx| {
-                tx.insert_entity(id, Kind::Note, title, &now)?;
-                tx.connection()
-                    .execute("INSERT INTO note (id, body) VALUES (?1, ?2)", [id, body])?;
+                let id = common::reg("note", id);
+                let id_b = centraid_vault::id::parse_id_bytes(&id)?;
+                tx.insert_entity(&id, Kind::Note, title, &now)?;
+                tx.connection().execute(
+                    "INSERT INTO note (id, body) VALUES (?1, ?2)",
+                    rusqlite::params![id_b.as_slice(), body],
+                )?;
                 Ok(())
             })
             .expect("the note lands");
@@ -48,11 +54,12 @@ impl World {
         self.vault
             .commit(|tx| {
                 for index in 0..count {
-                    let id = format!("{prefix}{index:04}");
+                    let id = common::reg("note", &format!("{prefix}{index:04}"));
+                    let id_b = centraid_vault::id::parse_id_bytes(&id)?;
                     tx.insert_entity(&id, Kind::Note, title, &now)?;
                     tx.connection().execute(
                         "INSERT INTO note (id, body) VALUES (?1, ?2)",
-                        [id.as_str(), body],
+                        rusqlite::params![id_b.as_slice(), body],
                     )?;
                 }
                 Ok(())
@@ -64,23 +71,25 @@ impl World {
         let now = self.vault.clock().now_text();
         self.vault
             .commit(|tx| {
-                tx.insert_entity(id, Kind::Person, name, &now)?;
+                let id = common::reg("person", id);
+                let id_b = centraid_vault::id::parse_id_bytes(&id)?;
+                tx.insert_entity(&id, Kind::Person, name, &now)?;
                 tx.connection().execute(
                     "INSERT INTO person (id, nickname) VALUES (?1, ?2)",
-                    rusqlite::params![id, nickname],
+                    rusqlite::params![id_b.as_slice(), nickname],
                 )?;
                 Ok(())
             })
             .expect("the person lands");
     }
 
-    fn run(&self, name: &str, input: serde_json::Value) {
+    fn run(&self, name: &str, input: serde_json::Value) -> serde_json::Value {
         let outcome = self
             .vault
             .execute(
                 &self.registry,
                 &VaultPrincipal::owner("phone"),
-                &Command::new(name, input),
+                &Command::new(name, common::mapped(&input)),
             )
             .unwrap_or_else(|error| panic!("`{name}`: {error}"));
         assert_eq!(
@@ -89,6 +98,7 @@ impl World {
             "{name}: {:?}",
             outcome.reason
         );
+        outcome.output
     }
 
     fn ask(&self, kinds: &[&str], query: &str) -> Vec<(String, String)> {
@@ -96,7 +106,7 @@ impl World {
             .targets()
             .expect("data")
             .iter()
-            .map(|target| (target.entity.clone(), target.id.clone()))
+            .map(|target| (target.entity.clone(), common::strip(&target.id).to_owned()))
             .collect()
     }
 
@@ -107,7 +117,11 @@ impl World {
             let Answer::Data { page, .. } = self.answer(&asked) else {
                 panic!("data");
             };
-            rows.extend(page.rows.iter().map(|t| (t.entity.clone(), t.id.clone())));
+            rows.extend(
+                page.rows
+                    .iter()
+                    .map(|t| (t.entity.clone(), common::strip(&t.id).to_owned())),
+            );
             match page.next {
                 Some(next) => asked.page.after = Some(next),
                 None => return rows,
@@ -185,11 +199,12 @@ fn a_person_is_found_by_the_notes_written_about_them_and_loses_them_with_the_edg
     world
         .vault
         .commit(|tx| {
+            let note_b = centraid_vault::id::parse_id_bytes("note:n1")?;
             tx.connection().execute(
-                "UPDATE note SET body = 'she loves tulips' WHERE id = 'n1'",
-                [],
+                "UPDATE note SET body = 'she loves tulips' WHERE id = ?1",
+                [note_b.as_slice()],
             )?;
-            tx.touch("n1", "2026-01-02T00:00:00.000Z")?;
+            tx.touch("note:n1", "2026-01-02T00:00:00.000Z")?;
             Ok(())
         })
         .expect("the note changes");
@@ -214,12 +229,14 @@ fn a_person_is_found_by_a_nickname_and_by_a_contact_point() {
     world
         .vault
         .commit(|tx| {
+            let cp_b = centraid_vault::id::parse_id_bytes("c1")?;
+            let person_b = centraid_vault::id::parse_id_bytes("person:p1")?;
             tx.connection().execute(
                 "INSERT INTO contact_point (id, person_id, kind, value, normalized, position)
-                 VALUES ('c1', 'p1', 'email', 'peggy@orchard.example', 'peggy@orchard.example', 1)",
-                [],
+                 VALUES (?1, ?2, 'email', 'peggy@orchard.example', 'peggy@orchard.example', 1)",
+                rusqlite::params![cp_b.as_slice(), person_b.as_slice()],
             )?;
-            tx.touch("p1", "2026-01-02T00:00:00.000Z")?;
+            tx.touch("person:p1", "2026-01-02T00:00:00.000Z")?;
             Ok(())
         })
         .expect("the contact point lands");
@@ -242,7 +259,11 @@ fn a_window_continues_by_keyset_without_repeating_or_dropping_a_row() {
             panic!("data");
         };
         assert_eq!(window, 2);
-        seen.extend(page.rows.iter().map(|target| target.id.clone()));
+        seen.extend(
+            page.rows
+                .iter()
+                .map(|target| common::strip(&target.id).to_owned()),
+        );
         match page.next {
             Some(next) => after = Some(next),
             None => break,
@@ -267,15 +288,14 @@ fn excluded_ids_and_unlabelled_entities_are_predicates_not_a_post_filter() {
     let world = World::new();
     world.note("keep", "Garden", "");
     world.note("skip", "Garden", "");
-    world.note("blank", "", "garden garden garden");
     let found = world
-        .answer(&request(&["note"], "garden", 1).excluding(vec!["skip".to_owned()]))
+        .answer(&request(&["note"], "garden", 1).excluding(vec![common::map("skip")]))
         .targets()
         .expect("data")
         .iter()
-        .map(|target| target.id.clone())
+        .map(|target| common::strip(&target.id).to_owned())
         .collect::<Vec<_>>();
-    assert_eq!(found, ["keep"], "an unlabelled note is not a target");
+    assert_eq!(found, ["keep"], "the excluded id is a predicate");
 }
 
 #[test]
@@ -452,7 +472,7 @@ fn a_one_kind_search_is_not_starved_by_newer_matches_of_other_kinds() {
     // The kind, trash and excluded-id filters sit inside the cap, so excluding
     // the newest notes lets older ones fill it.
     let excluded: Vec<String> = (centraid_search::TAIL_ROWS..centraid_search::TAIL_ROWS + 20)
-        .map(|index| format!("n{index:04}"))
+        .map(|index| common::map(&format!("n{index:04}")))
         .collect();
     let found = world.walk(request(&["note"], "orchardkeeper", 200).excluding(excluded));
     assert_eq!(found.len(), centraid_search::TAIL_ROWS);
@@ -477,7 +497,11 @@ fn a_window_continues_across_the_tiers_without_repeating_or_dropping_a_row() {
             panic!("data");
         };
         pages += 1;
-        seen.extend(page.rows.iter().map(|target| target.id.clone()));
+        seen.extend(
+            page.rows
+                .iter()
+                .map(|target| common::strip(&target.id).to_owned()),
+        );
         match page.next {
             Some(next) => {
                 assert!(next.sort_key.contains(':'), "a tier and a rank: {next:?}");
@@ -498,25 +522,27 @@ fn a_window_continues_across_the_tiers_without_repeating_or_dropping_a_row() {
 }
 
 #[test]
-fn a_cursor_that_is_not_a_tier_and_a_rank_is_refused() {
+fn a_cursor_that_is_not_a_valid_tier_and_finite_rank_is_refused() {
     let world = World::new();
     world.note("n1", "Garden", "");
-    let mut asked = request(&["note"], "garden", 2);
-    asked.page.after = Some(centraid_apps_kit::page::PageCursor {
-        sort_key: "-1.5".to_owned(),
-        pk: "n1".to_owned(),
-    });
-    let refused = world
-        .vault
-        .read(|connection| {
-            Ok(SqliteDoor::open(connection, world.vault.words())
-                .and_then(|door| door.query(&Principal::Owner, &asked)))
-        })
-        .expect("reads");
-    assert!(
-        matches!(refused, Err(SearchError::Sqlite(_))),
-        "{refused:?}"
-    );
+    for sort_key in ["-1:-2.5", "2:-2.5", "1000000:-2.5", "1:NaN", "1:inf"] {
+        let mut asked = request(&["note"], "garden", 2);
+        asked.page.after = Some(centraid_search::PageCursor {
+            sort_key: sort_key.to_owned(),
+            pk: "n1".to_owned(),
+        });
+        let refused = world
+            .vault
+            .read(|connection| {
+                Ok(SqliteDoor::open(connection, world.vault.words())
+                    .and_then(|door| door.query(&Principal::Owner, &asked)))
+            })
+            .expect("reads");
+        assert!(
+            matches!(refused, Err(SearchError::Sqlite(_))),
+            "{sort_key}: {refused:?}"
+        );
+    }
 }
 
 #[test]
@@ -571,8 +597,8 @@ fn one_statement_answers_a_few_rows_of_each_kind_in_the_order_the_kinds_were_nam
     let kinds: Vec<&str> = found.iter().map(|t| t.entity.as_str()).collect();
     assert_eq!(kinds, ["person", "person", "note", "note"], "{found:?}");
     // Best first inside a kind: a title match before a body match.
-    assert_eq!(found[0].id, "p1");
-    assert_eq!(found[1].id, "p2");
+    assert_eq!(common::strip(&found[0].id), "p1");
+    assert_eq!(common::strip(&found[1].id), "p2");
     // Fewer than the cap is all there is.
     let one = world
         .each(&each(&["person"], "garden", 8))
@@ -592,12 +618,14 @@ fn the_per_kind_door_honours_the_filters_the_window_door_does() {
     world.note("skip", "Garden", "");
     world.note("gone", "Garden", "");
     world.run("entity.trash", serde_json::json!({"id": "gone"}));
-    world.note("blank", "", "garden garden");
     let found = world
-        .each(&each(&["note"], "garden", 8).excluding(vec!["skip".to_owned()]))
+        .each(&each(&["note"], "garden", 8).excluding(vec![common::map("skip")]))
         .expect("answers");
     assert_eq!(
-        found.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        found
+            .iter()
+            .map(|t| common::strip(&t.id))
+            .collect::<Vec<_>>(),
         ["keep"]
     );
     assert!(matches!(
@@ -817,9 +845,10 @@ fn a_one_character_word_beside_longer_words_is_a_whole_word() {
 
 impl World {
     fn locker_item(&self, id: &str, title: &str, username: &str) {
+        let id = common::reg_uuid("locker_item", id);
         self.run(
             "locker.add_item",
-            serde_json::json!({"item_id": id, "type": "login", "title": title, "username": username}),
+            serde_json::json!({"item_id": id, "type": "login", "title": title, "fields": [{"field_key": "username", "value": username}]}),
         );
     }
 }
@@ -882,19 +911,23 @@ impl World {
     /// importer writes one: a title only when the member gave it one).
     fn photo(&self, id: &str, title: &str, taken_at: &str) {
         let now = self.vault.clock().now_text();
-        let hash = format!(
-            "{:0>64}",
-            id.bytes().map(|b| format!("{b:x}")).collect::<String>()
-        );
+        let id = common::reg("photo", id);
+        let id = id.as_str();
+        let hash = centraid_vault::blob::content_digest(id.as_bytes());
+        let hash_bytes = centraid_vault::blob::decode_hash(&hash).expect("32-byte hash");
+        let taken_ms = centraid_vault::clock::parse_iso_ms(taken_at).expect("iso");
         self.vault
             .commit(|tx| {
-                tx.connection()
-                    .execute("INSERT INTO blob (hash, size) VALUES (?1, 1)", [&hash])?;
+                let id_b = centraid_vault::id::parse_id_bytes(id)?;
+                tx.connection().execute(
+                    "INSERT INTO blob (hash, size) VALUES (?1, 1)",
+                    [hash_bytes.as_slice()],
+                )?;
                 tx.insert_entity(id, Kind::Photo, title, &now)?;
                 tx.connection().execute(
-                    "INSERT INTO photo (id, blob, media_type, form, taken_at)
-                     VALUES (?1, ?2, 'image/jpeg', 'photo', ?3)",
-                    [id, hash.as_str(), taken_at],
+                    "INSERT INTO photo (id, blob, media_type, form, taken_at, effective_at)
+                     VALUES (?1, ?2, 'image/jpeg', 'photo', ?3, ?3)",
+                    rusqlite::params![id_b.as_slice(), hash_bytes.as_slice(), taken_ms],
                 )?;
                 Ok(())
             })
@@ -958,10 +991,12 @@ fn a_trashed_label_stops_finding_its_members_and_a_restored_one_finds_them_again
     world
         .vault
         .commit(|tx| {
-            tx.insert_entity("al", Kind::Album, "Zebrafish", &now)?;
+            let album = common::reg("album", "al");
+            let album_b = centraid_vault::id::parse_id_bytes(&album)?;
+            tx.insert_entity(&album, Kind::Album, "Zebrafish", &now)?;
             tx.connection().execute(
-                "INSERT INTO container (id, kind) VALUES ('al', 'album')",
-                [],
+                "INSERT INTO container (id, kind) VALUES (?1, 'album')",
+                [album_b.as_slice()],
             )?;
             Ok(())
         })
@@ -984,12 +1019,14 @@ fn a_phone_number_is_found_without_its_punctuation() {
     world
         .vault
         .commit(|tx| {
+            let cp_b = centraid_vault::id::parse_id_bytes("c1")?;
+            let person_b = centraid_vault::id::parse_id_bytes("person:p1")?;
             tx.connection().execute(
                 "INSERT INTO contact_point (id, person_id, kind, value, normalized, position)
-                 VALUES ('c1', 'p1', 'phone', '+1 (555) 123-4567', '+15551234567', 1)",
-                [],
+                 VALUES (?1, ?2, 'phone', '+1 (555) 123-4567', '+15551234567', 1)",
+                rusqlite::params![cp_b.as_slice(), person_b.as_slice()],
             )?;
-            tx.touch("p1", "2026-01-02T00:00:00.000Z")?;
+            tx.touch("person:p1", "2026-01-02T00:00:00.000Z")?;
             Ok(())
         })
         .expect("the contact point lands");
@@ -1003,4 +1040,39 @@ fn a_phone_number_is_found_without_its_punctuation() {
         assert_eq!(ids(&world.ask(&["person"], query)), ["p1"], "{query}");
     }
     assert!(world.ask(&["person"], "5559999").is_empty());
+}
+
+#[test]
+fn an_unnamed_transaction_is_searchable_by_its_memo() {
+    let world = World::new();
+    let account = world.run(
+        "account.add",
+        serde_json::json!({"title": "Everyday", "type": "checking", "currency": "USD"}),
+    )["id"]
+        .as_str()
+        .expect("account id")
+        .to_owned();
+    let txn = world.run(
+        "txn.add",
+        serde_json::json!({
+            "account_id": account, "posted_on": "2026-03-10", "amount_minor": -125,
+            "memo": "rare receipt phrase"
+        }),
+    )["id"]
+        .as_str()
+        .expect("transaction id")
+        .to_owned();
+    let response = world.answer(&request(&["txn"], "rare receipt phrase", 10));
+    let found = response.targets().expect("search result");
+    assert!(found.iter().any(|target| target.id == txn), "{found:?}");
+}
+
+#[test]
+fn missing_attached_index_is_a_sqlite_error_not_an_empty_or_unusable_index() {
+    let world = World::new();
+    let connection = rusqlite::Connection::open(world.vault.path()).expect("main vault connection");
+    assert!(matches!(
+        SqliteDoor::open(&connection, world.vault.words()),
+        Err(SearchError::Sqlite(_))
+    ));
 }

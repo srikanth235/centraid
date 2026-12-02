@@ -58,6 +58,7 @@ fn current() -> Value {
             cases.push(json!({
                 "input": what,
                 "class": class.byte(),
+                "profile": sealed.profile.byte(),
                 "plaintextLen": plaintext.len(),
                 "compressed": sealed.flags & sealed::FLAG_ZSTD != 0,
                 "sealedLen": sealed.object.len(),
@@ -85,8 +86,8 @@ fn chunk_digests_match_the_committed_known_answers() {
 
 #[test]
 fn media_classes_never_compress_and_sealed_lengths_stay_bounded() {
-    assert_eq!(sealed::OVERHEAD_BYTES, 51);
-    assert_eq!(sealed::MAX_OBJECT_BYTES, CHUNK_BYTES + 51);
+    assert_eq!(sealed::OVERHEAD_BYTES, 52);
+    assert_eq!(sealed::MAX_OBJECT_BYTES, CHUNK_BYTES + 52);
     let generated = current();
     let cases = generated["cases"].as_array().expect("cases");
     let mut compressed_records = 0_usize;
@@ -96,7 +97,7 @@ fn media_classes_never_compress_and_sealed_lengths_stay_bounded() {
         let sealed_len =
             usize::try_from(case["sealedLen"].as_u64().expect("sealedLen")).expect("usize");
         assert!(sealed_len >= sealed::MIN_OBJECT_BYTES);
-        assert!(sealed_len <= CHUNK_BYTES + 51);
+        assert!(sealed_len <= CHUNK_BYTES + 52);
         if class == u64::from(Class::Thumbnails.byte())
             || class == u64::from(Class::Originals.byte())
         {

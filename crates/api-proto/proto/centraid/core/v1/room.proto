@@ -1,0 +1,2161 @@
+// The native wire of the app plane: rooms, blocks, four canvas slots, and the events back.
+// The meaning of every field is in `.claude/skills/change/app-plane.md`; this file states shape only.
+// Every interactive element carries a `selector_id`: the address an event names and a test taps.
+// A message states what a thing means (which block, what size class, what face, what state, what words), never how it looks.
+
+syntax = "proto3";
+
+package centraid.core.v1;
+
+import "centraid/core/v1/assist.proto";
+import "centraid/core/v1/chat_screens.proto";
+import "centraid/core/v1/content.proto";
+import "centraid/core/v1/route.proto";
+
+enum RoomKind {
+  ROOM_KIND_UNSPECIFIED = 0;
+  ROOM_KIND_HOME = 1;
+  ROOM_KIND_APP_PLACE = 2;
+  ROOM_KIND_PUSHED_PAGE = 3;
+  ROOM_KIND_EDITOR = 4;
+  ROOM_KIND_SHEET = 5;
+  ROOM_KIND_SYSTEM_PLACE = 6;
+  ROOM_KIND_STAGE = 7;
+}
+
+enum RoomTone {
+  ROOM_TONE_UNSPECIFIED = 0;
+  ROOM_TONE_NEUTRAL = 1;
+  ROOM_TONE_SEAM = 2;
+  ROOM_TONE_NET = 3;
+  ROOM_TONE_WARNING = 4;
+  ROOM_TONE_ACCENT = 5;
+  // Past due or failed: the state red (an Overdue chip or heading).
+  ROOM_TONE_ALERT = 60;
+}
+
+message Room {
+  RoomKind kind = 1;
+  string key = 2;
+  RoomHeader header = 3;
+  RoomBand band = 4;
+  oneof state {
+    RoomLoading loading = 5;
+    RoomReady ready = 6;
+    RoomFailed failed = 7;
+  }
+  RoomStatusLine status_line = 8;
+  RoomSearch search = 9;
+  RoomSelection selection = 10;
+  RoomPlace restore = 11;
+  bool secure = 12;
+  string hue_key = 13;
+  // A detail page's floating row of verbs at the foot (Docs' share, star, organize, trash).
+  RoomActionBar action_bar = 60;
+}
+
+message RoomActionBar {
+  repeated RoomBarKey keys = 1;
+}
+
+message RoomBarKey {
+  string selector_id = 1;
+  string icon = 2;
+  // Spoken; the key draws only the glyph.
+  string label = 3;
+  bool destructive = 4;
+  // Drawn filled (the star of a starred document).
+  bool on = 5;
+}
+
+message RoomLoading {}
+
+message RoomFailed {
+  string sentence = 1;
+  string retry_label = 2;
+  string retry_selector_id = 3;
+}
+
+message RoomReady {
+  repeated RoomBlock blocks = 1;
+}
+
+message RoomHeader {
+  string title = 1;
+  string subtitle = 2;
+  string subtitle_clear_selector_id = 3;
+  RoomBack back = 4;
+  repeated RoomKey keys = 5;
+  RoomFilterMenu filter = 6;
+  // Home's vault lockup: the mark, the name (`title`) and the line under it. Absent on every other room.
+  RoomLockup lockup = 7;
+  // A leading chip that names where the room is and goes up one level ("‹ November" on Calendar's Day
+  // and Week). When set the shell draws it instead of `title`, which stays the spoken name.
+  RoomKey lead = 10;
+}
+
+// WHERE THIS VAULT STANDS, said under its name on Home. The words, the tone and the one verb are
+// finished here; the shell draws the mark, the dot and the verb in its own metrics.
+message RoomLockup {
+  // The vault's one-letter mark, upper-cased.
+  string initial = 1;
+  // The mark's colour: a party wheel key ("rose"). Empty draws the neutral card.
+  string hue_key = 2;
+  // "Backed up 10 min ago", "Not backed up yet". Empty draws no line.
+  string status = 3;
+  // NEUTRAL is backed up or catching up, SEAM waits on the member, WARNING is urgent.
+  RoomTone status_tone = 4;
+  // The one quiet verb ("Pair"); empty when the line needs none.
+  string status_verb = 5;
+  // Where a tap on the line goes (Backup). Empty when there is no line.
+  string status_selector_id = 6;
+}
+
+message RoomBack {
+  string label = 1;
+  string selector_id = 2;
+}
+
+enum RoomKeyRole {
+  ROOM_KEY_ROLE_UNSPECIFIED = 0;
+  ROOM_KEY_ROLE_ADD = 1;
+  ROOM_KEY_ROLE_TOOL = 2;
+  ROOM_KEY_ROLE_MENU = 3;
+  ROOM_KEY_ROLE_VERB = 4;
+}
+
+message RoomKey {
+  string selector_id = 1;
+  RoomKeyRole role = 2;
+  string icon = 3;
+  string label = 4;
+  bool enabled = 5;
+  RoomMenu menu = 6;
+}
+
+message RoomBand {
+  repeated RoomTab tabs = 1;
+  string home_selector_id = 2;
+  string search_selector_id = 3;
+  RoomMenu more = 4;
+  string more_selector_id = 5;
+  bool more_selected = 6;
+}
+
+message RoomTab {
+  string selector_id = 1;
+  string label = 2;
+  string icon = 3;
+  bool selected = 4;
+}
+
+message RoomStatusLine {
+  string sentence = 1;
+  string action_label = 2;
+  string action_selector_id = 3;
+  bool refused = 4;
+}
+
+message RoomSearch {
+  bool open = 1;
+  string selector_id = 2;
+  string term = 3;
+  string placeholder = 4;
+  string corrected = 5;
+  string close_selector_id = 6;
+  repeated RoomRow containers = 7;
+  RoomRow ask = 8;
+  // Highest shell text-change seq Rust has accepted for this search input.
+  uint64 accepted_seq = 9;
+}
+
+message RoomSelection {
+  reserved 4;
+  reserved "select_all_selector_id";
+  bool on = 1;
+  string label = 2;
+  uint32 count = 3;
+  string done_selector_id = 5;
+  repeated RoomMenuItem actions = 6;
+  // The "…" beside Done: Select all.
+  RoomMenu more = 7;
+}
+
+message RoomPlace {
+  string anchor_selector_id = 1;
+  uint32 anchor_fraction_milli = 2;
+  string search_term = 3;
+  repeated string filter_selector_ids = 4;
+  string lens = 5;
+}
+
+message RoomBlock {
+  reserved 14, 19;
+  reserved "glance";
+  oneof kind {
+    RoomHero hero = 1;
+    RoomSection section = 2;
+    RoomRow row = 3;
+    RoomFacts facts = 4;
+    RoomForm form = 5;
+    RoomChoice choice = 6;
+    RoomFigure figure = 7;
+    RoomProse prose = 8;
+    RoomMedia media = 9;
+    RoomProgress progress = 10;
+    RoomEmpty empty = 11;
+    RoomWall wall = 12;
+    RoomTiles tiles = 13;
+    RoomWidgets widgets = 18;
+    RoomTrash trash = 15;
+    RoomConfirm confirm = 16;
+    RoomMenu menu = 17;
+    RoomAttachments attachments = 20;
+    RoomLinked linked = 21;
+    RoomMentionedIn mentioned_in = 22;
+    RoomSays says = 23;
+    RoomEarlierVersions earlier_versions = 24;
+    RoomOrigin origin = 25;
+    RoomCalendarGrid calendar_grid = 40;
+    RoomPhotoGrid photo_grid = 41;
+    RoomNoteEditor note_editor = 42;
+    RoomChart chart = 43;
+    RoomCategoryGrid category_grid = 50;
+    RoomLockerCode locker_code = 70;
+    RoomChatThread chat_thread = 71;
+    RoomIntro intro = 60;
+    RoomPhotoShelves photo_shelves = 61;
+    RoomHealthMetrics health_metrics = 62;
+    RoomTags tags = 80;
+    RoomPhotoCrop photo_crop = 81;
+    RoomNotice notice = 82;
+    RoomDocCards doc_cards = 83;
+    RoomActions actions = 84;
+  }
+}
+
+// A NOTIFICATION AS THE PHONE WOULD SHOW IT (the notification settings' samples): the app's tile,
+// the source line ("Centraid · now"), the title in bold and the body.
+message RoomNotice {
+  string selector_id = 1;
+  // The app whose tile it wears (its hue), and the tile's icon.
+  string app_id = 2;
+  string icon = 3;
+  string source = 4;
+  string title = 5;
+  string body = 6;
+}
+
+// THE PHOTO EDITOR'S CROP (PhotoEditor), the fifth canvas (owner ruling 2026-12-01): the photo turned
+// by `quarters` and flipped, a crop frame the member drags to move and pinches to resize, and a
+// straighten slider. The frame keeps its shape; Rust sends it in thousandths of the turned frame.
+message RoomPhotoCrop {
+  string selector_id = 1;
+  RoomThumb photo = 2;
+  // The turned frame's width over its height, in thousandths.
+  uint32 aspect_milli = 3;
+  uint32 quarters = 4;
+  bool flip_horizontal = 5;
+  uint32 crop_x_milli = 6;
+  uint32 crop_y_milli = 7;
+  uint32 crop_w_milli = 8;
+  uint32 crop_h_milli = 9;
+  // Degrees, -15 to 15.
+  sint32 straighten = 10;
+  // "Drag to move the crop, pinch to resize it".
+  string hint = 11;
+  // "Straighten +3°".
+  string straighten_label = 12;
+}
+
+// AN ITEM'S TAGS AS CHIPS (Photos' details, an editor): each tag a chip, with a remove where it can
+// be taken off here, then a dashed "Add a tag" chip.
+message RoomTags {
+  string selector_id = 1;
+  repeated RoomChip chips = 2;
+  RoomAction add = 3;
+  string a11y_label = 4;
+}
+
+// CHAT'S CONVERSATION (`PartChatThread.dc.html`), a dedicated view: the member's words in ink
+// bubbles on the right, the answers as unframed prose, the vault items an answer named as cards in
+// their app's colour, and the composer under it all. Rust states every word, the app keys and
+// whether sending works; the shell draws it.
+message RoomChatThread {
+  repeated RoomChatMessage messages = 1;
+  // Absent until the model is ready: no composer is drawn before it can send (principle 10).
+  RoomChatComposer composer = 2;
+  // The model's lifecycle while Chat cannot answer yet (checking, download, Wi-Fi, space, update,
+  // unsupported). Absent once it is ready.
+  RoomChatSetup setup = 3;
+  // "A newer model is ready": an offer drawn above the composer while the chat still answers.
+  RoomChatBanner banner = 4;
+  // The empty thread's line ("Ask about anything in your vault."); empty once it has messages.
+  string intro = 5;
+  // The pill that scrolls back to the newest message while the member reads above it ("Latest").
+  string latest_label = 6;
+}
+
+message RoomChatMessage {
+  string key = 1;
+  // The member's own words (a bubble); else the assistant's answer.
+  bool mine = 2;
+  string text = 3;
+  // "Stopped", "Proposed", "The document was cut short".
+  repeated RoomChip chips = 4;
+  repeated RoomChatItem items = 5;
+  // The answer is still arriving: `text` grows with each room the core pushes.
+  bool streaming = 6;
+  // What a streaming answer is doing ("Looking in Money…"); empty when nothing is said.
+  string activity = 7;
+  // The message's own actions, in order: Copy, Edit, Try again.
+  repeated RoomAction actions = 8;
+  // A write the answer proposed or made, as a card.
+  RoomChatChange change = 9;
+  // A line under the message ("Chat could not answer. Try again.").
+  string notice = 10;
+  // Deterministic follow-up choices, rendered after the result cards in this message.
+  repeated RoomAction reply_chips = 11;
+}
+
+enum RoomChatChangeState {
+  ROOM_CHAT_CHANGE_STATE_UNSPECIFIED = 0;
+  // Waiting for the member's tap: nothing is written.
+  ROOM_CHAT_CHANGE_STATE_PROPOSED = 1;
+  ROOM_CHAT_CHANGE_STATE_DONE = 2;
+  ROOM_CHAT_CHANGE_STATE_UNDONE = 3;
+  // The tap wrote nothing: the rows moved, or an item is gone.
+  ROOM_CHAT_CHANGE_STATE_NOT_DONE = 4;
+  ROOM_CHAT_CHANGE_STATE_DISMISSED = 5;
+}
+
+// A CHANGE CARD (`ChatCards`, `ChatCardsMore`): one write the chat proposed, and how it ended.
+message RoomChatChange {
+  RoomChatChangeState state = 1;
+  // "Proposed change", "Done", "Done: 2 changes", "Not done", "Undone".
+  string heading = 2;
+  repeated RoomChatChangeStep steps = 3;
+  // While proposed: the confirm ("Add reminder") then "Not now".
+  repeated RoomAction actions = 4;
+  // "Made by Chat", "That changed since. Ask again.", "This item is gone."
+  string note = 5;
+  // The write deletes, cancels or cannot be taken back: the confirm is the destructive control.
+  bool destructive = 6;
+  string remaining = 7;
+}
+
+message RoomChatChangeStep {
+  string title = 1;
+  // "Reminders · today, 10:45", "Reminders · done".
+  string meta = 2;
+  string app_key = 3;
+  string app_label = 4;
+  // Takes this step back; absent when it cannot be ("This can no longer be undone…" is then `note`).
+  RoomAction undo = 5;
+  string note = 6;
+  string changes = 7;
+}
+
+enum RoomChatPhase {
+  ROOM_CHAT_PHASE_UNSPECIFIED = 0;
+  // The shell has not said what this phone has yet (`RoomDeviceFacts`).
+  ROOM_CHAT_PHASE_CHECKING = 1;
+  // "Chat runs on this phone": the first download, on Wi-Fi or mobile data.
+  ROOM_CHAT_PHASE_OFFER = 2;
+  // "Use mobile data?" with the size.
+  ROOM_CHAT_PHASE_ASK_MOBILE_DATA = 3;
+  ROOM_CHAT_PHASE_WAITING_WIFI = 4;
+  ROOM_CHAT_PHASE_DOWNLOADING = 5;
+  ROOM_CHAT_PHASE_PAUSED = 6;
+  ROOM_CHAT_PHASE_LOW_STORAGE = 7;
+  // "Chat needs a newer model": the release pins a model this phone does not have.
+  ROOM_CHAT_PHASE_UPDATE_NEEDED = 8;
+  // The phone cannot run the model.
+  ROOM_CHAT_PHASE_UNSUPPORTED = 9;
+  // The files are here and the model is loading.
+  ROOM_CHAT_PHASE_LOADING = 10;
+  reserved 11;
+  ROOM_CHAT_PHASE_LOAD_FAILED = 12;
+}
+
+// THE MODEL'S LIFECYCLE as one block: what the phase says and what the member can do.
+message RoomChatSetup {
+  RoomChatPhase phase = 1;
+  string title = 2;
+  string body = 3;
+  // A second, quieter line ("Photos need another 205 MB download, asked when you attach one.").
+  string note = 4;
+  // While downloading or waiting for Wi-Fi.
+  RoomChatProgress progress = 5;
+  // In order; the first is the primary ("Download on Wi-Fi", "Pause", "Check again").
+  repeated RoomAction actions = 6;
+  // A question over the block ("Use mobile data?"), with its own answers.
+  RoomChatAsk ask = 7;
+  // The glyph the unsupported state wears; empty for none.
+  string icon = 8;
+}
+
+message RoomChatProgress {
+  uint64 done_bytes = 1;
+  uint64 total_bytes = 2;
+  // "231 MB of 563 MB" (or "231 MB of 563 MB saved" while waiting).
+  string label = 3;
+  // "41%".
+  string percent_label = 4;
+  // 0 to 1000.
+  uint32 fraction_milli = 5;
+}
+
+message RoomChatAsk {
+  string title = 1;
+  string body = 2;
+  repeated RoomAction actions = 3;
+}
+
+message RoomChatBanner {
+  // "A newer model is ready".
+  string title = 1;
+  // "604 MB".
+  string meta = 2;
+  RoomAction action = 3;
+}
+
+message RoomChatItem {
+  string title = 1;
+  string meta = 2;
+  // The bare app id the card wears ("calendar", "people"); "" = neutral.
+  string app_key = 3;
+  // The app's name at the card's end ("Calendar").
+  string app_label = 4;
+  // Opens the item; empty when it can't be opened.
+  string selector_id = 5;
+  // The item is gone: a dimmed card that says so.
+  bool gone = 6;
+  // A Locker answer's sealed value, revealed behind the owner check.
+  RoomFact secret = 7;
+}
+
+message RoomChatComposer {
+  string placeholder = 1;
+  reserved 2;
+  string attach_label = 3;
+  string send_label = 4;
+  // Sending works. False while the assistant isn't available; `note` then says so.
+  bool enabled = 5;
+  string note = 6;
+  // The draft is a text field: edits are `RoomChange.text` on this selector, accepted by `seq`.
+  string text_selector_id = 7;
+  // The draft as Rust holds it. Prefilled by Edit; kept when a message is too long.
+  RoomText draft = 8;
+  // A tap sends the draft Rust holds.
+  string send_selector_id = 9;
+  // A tap picks a photo when the active bundle supports images.
+  string attach_selector_id = 10;
+  // While an answer streams, Stop replaces Send.
+  bool streaming = 11;
+  string stop_selector_id = 12;
+  string stop_label = 13;
+  // What rides on the next send (a photo), each removable.
+  repeated RoomChip attachments = 14;
+  // Questions this vault can answer, drawn above the composer on an empty thread.
+  repeated RoomAction suggestions = 15;
+  // Editing an earlier question: "Editing your question", what sending does, and Cancel.
+  RoomChatEditing editing = 16;
+  reserved 17, 18;
+  // The dictation key, and what the composer says while it listens ("Listening on this phone").
+  // Dictation is the shell's own speech-to-text into the draft; nothing reaches Rust until it is.
+  string dictate_label = 19;
+  string listening_label = 20;
+}
+
+message RoomChatEditing {
+  string title = 1;
+  string body = 2;
+  string cancel_selector_id = 3;
+  string cancel_label = 4;
+}
+
+// LOCKER'S ONE-TIME CODE (`PartLockerCode.dc.html`): the current code, never the setup key. The room
+// plane has no clock, so the shell counts `seconds_left` down from when the room arrived and taps
+// `refresh_selector_id` at zero; Rust answers with the next code.
+message RoomLockerCode {
+  string label = 1;
+  // Finished, grouped digits ("482 913").
+  string code = 2;
+  uint32 seconds_left = 3;
+  uint32 period_seconds = 4;
+  string copy_label = 5;
+  string copy_selector_id = 6;
+  string refresh_selector_id = 7;
+  // Spoken as is: "Verification code 4 8 2 9 1 3, 17 seconds left".
+  string a11y_label = 8;
+}
+
+// A page's closing verbs as outline pills side by side, a destructive one in red (Health's workout: Share, Move to trash).
+message RoomActions {
+  repeated RoomAction actions = 1;
+  // One full-width pill per line, in order, instead of side by side.
+  bool stacked = 2;
+}
+
+message RoomAction {
+  string selector_id = 1;
+  string label = 2;
+  string icon = 3;
+  bool enabled = 4;
+  bool destructive = 5;
+}
+
+message RoomChip {
+  string label = 1;
+  RoomTone tone = 2;
+  string remove_selector_id = 3;
+  // A glyph the chat thread draws before the label when the chip is a message's status line
+  // ("Stop" for Stopped, "AlertCircle" for Did not finish); empty for a plain chip.
+  string icon = 4;
+}
+
+message RoomMenu {
+  string selector_id = 1;
+  repeated RoomMenuSection sections = 2;
+  // The sheet's title when the menu is drawn as a sheet: the app's name on a More sheet.
+  string title = 3;
+  // Drawn as a sheet of icon rows rather than the platform's popover menu.
+  bool sheet = 4;
+}
+
+message RoomMenuSection {
+  string heading = 1;
+  repeated RoomMenuItem items = 2;
+}
+
+message RoomMenuItem {
+  string selector_id = 1;
+  string label = 2;
+  string secondary = 3;
+  string icon = 4;
+  bool destructive = 5;
+  bool checked = 6;
+  bool enabled = 7;
+  repeated RoomMenuItem submenu = 8;
+  // The row opens a page or another sheet, so a sheet draws a trailing chevron.
+  bool chevron = 9;
+}
+
+message RoomFilterMenu {
+  RoomMenu menu = 1;
+  bool filtering = 2;
+  string clear_selector_id = 3;
+  // The active filters as one chip under the title; its remove clears them. Absent when not filtering.
+  RoomChip chip = 60;
+}
+
+message RoomGlyph {
+  string icon = 1;
+  string hue_key = 2;
+  // A tinted round mark: the hue's wash behind a glyph in the hue (Money's categories).
+  bool tinted = 60;
+}
+
+message RoomThumb {
+  string ref = 1;
+  string alt = 2;
+  string hue_key = 3;
+}
+
+enum RoomCheckState {
+  ROOM_CHECK_STATE_UNSPECIFIED = 0;
+  ROOM_CHECK_STATE_OFF = 1;
+  ROOM_CHECK_STATE_ON = 2;
+  ROOM_CHECK_STATE_MIXED = 3;
+  ROOM_CHECK_STATE_PARTIAL = 4;
+}
+
+message RoomCheck {
+  string selector_id = 1;
+  RoomCheckState state = 2;
+}
+
+message RoomMark {
+  oneof kind {
+    RoomGlyph glyph = 1;
+    RoomThumb thumb = 2;
+    RoomCheck check = 3;
+    RoomInitials initials = 4;
+    // A tag's or a list's colour as a small dot: `hue_key` is a colour key.
+    RoomDot dot = 60;
+  }
+}
+
+message RoomDot {
+  string hue_key = 1;
+}
+
+// A letter tile: Locker's item ("G"), a person's avatar ("AD"). Rust states the finished letters and
+// the hue key ("" = the neutral tile); `round` draws a circle (a person) instead of a rounded square.
+message RoomInitials {
+  string text = 1;
+  string hue_key = 2;
+  bool round = 3;
+}
+
+message RoomSwipe {
+  string selector_id = 1;
+  string label = 2;
+}
+
+message RoomRow {
+  string selector_id = 1;
+  string title = 2;
+  string meta = 3;
+  string trailing = 4;
+  RoomTone trailing_tone = 5;
+  repeated RoomChip chips = 6;
+  RoomMark mark = 7;
+  string a11y_label = 8;
+  bool dimmed = 9;
+  bool pending = 10;
+  bool selected = 11;
+  RoomMenu menu = 12;
+  RoomSwipe swipe = 13;
+  // One line of the body under the title ("Passport, charger, the blue jacket"), above `meta`.
+  string snippet = 30;
+  // The board draws a chevron at the trailing edge: a row that opens a list of its own (a people
+  // list, a rule). Item rows that open their item draw none.
+  bool chevron = 31;
+  // A trailing "…" key opens `menu`, so long-press is not the only way in (Money's categories).
+  bool menu_key = 32;
+  // `trailing` is an amount, drawn strong; otherwise it is a value drawn as meta.
+  bool trailing_figure = 60;
+  // A switch at the trailing edge in place of `trailing`; flipping it taps the row.
+  RoomToggle toggle = 61;
+  // A star after the title (People's starred).
+  bool starred = 62;
+  // `chips` sit in the meta line after its words instead of under the trailing value (Money's "No category").
+  bool chips_inline = 63;
+  // While the room is selecting: a round box leads the row, filled with a tick when `selected`. A selected row draws no trailing tick.
+  bool picking = 64;
+  // A closing run of the meta line drawn in the app's colour after " · " (People's "Birthday in 5 days").
+  string meta_accent = 65;
+}
+
+message RoomSection {
+  string selector_id = 1;
+  string heading = 2;
+  string count_label = 3;
+  RoomAction trailing = 4;
+  repeated RoomBlock blocks = 5;
+  string next_page_selector_id = 6;
+  RoomSectionStyle style = 19;
+  // An app's results on Search: the heading in the app's colour, in words, not small caps.
+  string hue_key = 50;
+  // The heading is an index letter: the page draws a trailing rail of the letters and a tap or drag on it scrolls to that section (People's A to Z).
+  bool rail = 60;
+}
+
+// How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
+// ink (Photos' months, Collections' shelves). DAY: a bold day with its count (a total) at the
+// trailing edge (Money's days).
+enum RoomSectionStyle {
+  ROOM_SECTION_STYLE_UNSPECIFIED = 0;
+  ROOM_SECTION_STYLE_TITLE = 1;
+  ROOM_SECTION_STYLE_DAY = 2;
+  // The small caps eyebrow over a card of rows (Settings).
+  ROOM_SECTION_STYLE_EYEBROW = 50;
+  // One white card holds the heading line (heading leading, `count_label` trailing) and the section's blocks (Money's spending per currency).
+  ROOM_SECTION_STYLE_CARD = 51;
+}
+
+message RoomHero {
+  // Left-aligned, the chips above the title (Health's workout).
+  bool leading = 8;
+  string title = 1;
+  string noun = 2;
+  RoomMark mark = 3;
+  repeated string lines = 4;
+  repeated RoomChip chips = 5;
+  RoomAction primary = 6;
+  RoomMenu menu = 7;
+}
+
+enum RoomFactKind {
+  ROOM_FACT_KIND_UNSPECIFIED = 0;
+  ROOM_FACT_KIND_TEXT = 1;
+  ROOM_FACT_KIND_DATE = 2;
+  ROOM_FACT_KIND_MONEY = 3;
+  ROOM_FACT_KIND_LINK = 4;
+  ROOM_FACT_KIND_PHONE = 5;
+  ROOM_FACT_KIND_EMAIL = 6;
+  ROOM_FACT_KIND_ADDRESS = 7;
+  ROOM_FACT_KIND_SECRET = 8;
+  // Plain text in the monospace face (a bank's own words).
+  ROOM_FACT_KIND_MONO = 9;
+}
+
+message RoomFact {
+  string label = 1;
+  string value = 2;
+  RoomFactKind kind = 3;
+  string open_selector_id = 4;
+  string copy_selector_id = 5;
+  bool sealed = 6;
+  string reveal_selector_id = 7;
+}
+
+message RoomFacts {
+  repeated RoomFact facts = 1;
+  // A card of attributes: each fact on one line, its label leading and its value trailing as meta.
+  // A fact with an open action and no value is a link line. Otherwise the label sits over the value.
+  bool inline = 60;
+}
+
+message RoomOption {
+  string id = 1;
+  string label = 2;
+  bool selected = 3;
+}
+
+enum RoomChoiceStyle {
+  ROOM_CHOICE_STYLE_UNSPECIFIED = 0;
+  ROOM_CHOICE_STYLE_SEGMENTED = 1;
+  ROOM_CHOICE_STYLE_MENU = 2;
+  ROOM_CHOICE_STYLE_LIST = 3;
+  ROOM_CHOICE_STYLE_CHIPS = 4;
+  // Each option's id is a colour key: a row of colour dots (ListStyle).
+  ROOM_CHOICE_STYLE_SWATCHES = 60;
+  // Each option's id is an icon key (empty for none): a grid of glyph tiles (ListStyle).
+  ROOM_CHOICE_STYLE_GLYPHS = 61;
+  // The current option as a link in the app's colour with a chevron, left-aligned under the title; a tap opens the options as a menu (Money's month).
+  ROOM_CHOICE_STYLE_LINK = 62;
+}
+
+message RoomChoice {
+  string selector_id = 1;
+  string label = 2;
+  RoomChoiceStyle style = 3;
+  bool multiple = 4;
+  repeated RoomOption options = 5;
+}
+
+enum RoomTextKind {
+  ROOM_TEXT_KIND_UNSPECIFIED = 0;
+  ROOM_TEXT_KIND_LINE = 1;
+  ROOM_TEXT_KIND_PARAGRAPH = 2;
+  ROOM_TEXT_KIND_EMAIL = 3;
+  ROOM_TEXT_KIND_PHONE = 4;
+  ROOM_TEXT_KIND_URL = 5;
+  ROOM_TEXT_KIND_NUMBER = 6;
+  // A document's own text: monospace, no autocorrect, growing with its lines.
+  ROOM_TEXT_KIND_SOURCE = 60;
+}
+
+message RoomText {
+  RoomTextKind kind = 1;
+  string value = 2;
+  uint64 rev = 3;
+  uint32 max_chars = 4;
+  repeated RoomChip chips = 5;
+  // Highest shell text-change seq Rust has accepted for this field.
+  uint64 accepted_seq = 6;
+}
+
+message RoomMoney {
+  sint64 minor = 1;
+  string currency = 2;
+  uint32 exponent = 3;
+  string display = 4;
+}
+
+enum RoomMomentKind {
+  ROOM_MOMENT_KIND_UNSPECIFIED = 0;
+  ROOM_MOMENT_KIND_DAY = 1;
+  ROOM_MOMENT_KIND_TIME = 2;
+  ROOM_MOMENT_KIND_DAY_TIME = 3;
+}
+
+message RoomMoment {
+  RoomMomentKind kind = 1;
+  string value = 2;
+  string zone = 3;
+  string display = 4;
+  bool clearable = 5;
+}
+
+message RoomToggle {
+  bool on = 1;
+}
+
+message RoomItemPick {
+  string display = 1;
+  string noun = 2;
+  string clear_selector_id = 3;
+}
+
+message RoomFilePick {
+  string display = 1;
+  string clear_selector_id = 2;
+}
+
+message RoomSecret {
+  bool masked = 1;
+  string value = 2;
+  string reveal_selector_id = 3;
+  // Highest write-only text-change seq Rust has accepted; never contains secret text.
+  uint64 accepted_seq = 4;
+}
+
+message RoomField {
+  string selector_id = 1;
+  string label = 2;
+  string hint = 3;
+  string error = 4;
+  bool required = 5;
+  bool focused = 6;
+  // A line under the field while it holds text: what Save will do with it ("Review before adding ·
+  // due Friday"), the version it writes. `hint` is the placeholder of an empty field.
+  string note = 60;
+  oneof input {
+    RoomText text = 10;
+    RoomMoney money = 11;
+    RoomMoment moment = 12;
+    RoomChoice choice = 13;
+    RoomToggle toggle = 14;
+    RoomItemPick item = 15;
+    RoomFilePick file = 16;
+    RoomSecret secret = 17;
+  }
+}
+
+message RoomFieldGroup {
+  string selector_id = 1;
+  repeated RoomField fields = 2;
+  string remove_selector_id = 3;
+}
+
+message RoomRepeat {
+  string selector_id = 1;
+  string label = 2;
+  repeated RoomFieldGroup rows = 3;
+  RoomAction add = 4;
+}
+
+enum RoomAutosavePhase {
+  ROOM_AUTOSAVE_PHASE_UNSPECIFIED = 0;
+  ROOM_AUTOSAVE_PHASE_CLEAN = 1;
+  ROOM_AUTOSAVE_PHASE_DIRTY = 2;
+  ROOM_AUTOSAVE_PHASE_SAVING = 3;
+  ROOM_AUTOSAVE_PHASE_SAVED = 4;
+  ROOM_AUTOSAVE_PHASE_REFUSED = 5;
+  ROOM_AUTOSAVE_PHASE_CONFLICT = 6;
+}
+
+message RoomAutosave {
+  RoomAutosavePhase phase = 1;
+  string label = 2;
+  bool refused = 3;
+  string reload_label = 4;
+  string reload_selector_id = 5;
+}
+
+message RoomExplicitSave {
+  string save_label = 1;
+  string save_selector_id = 2;
+  string cancel_label = 3;
+  string cancel_selector_id = 4;
+  bool save_enabled = 5;
+  bool dirty = 6;
+  bool drafted = 7;
+}
+
+message RoomForm {
+  repeated RoomField fields = 1;
+  repeated RoomRepeat repeats = 2;
+  oneof save {
+    RoomAutosave autosave = 3;
+    RoomExplicitSave explicit = 4;
+  }
+}
+
+message RoomFigure {
+  string label = 1;
+  string value = 2;
+  string caption = 3;
+  RoomTone tone = 4;
+  string selector_id = 5;
+  // A plan bar under the value (PartFigure month): how far along, in basis points of the plan, and
+  // where the pace tick sits; absent draws no bar, no tick.
+  optional uint32 plan_bp = 18;
+  optional uint32 pace_bp = 19;
+  // A note at the trailing edge of the caption line ("9 days left").
+  string trailing = 20;
+  // Figures side by side under a hairline (In, Out, Net).
+  repeated RoomFigureColumn columns = 21;
+  // The value as parts, drawn in a row: a unit part is smaller and meta ("7 h 12 min", "$68,420 of $75,000").
+  // When set the shell draws these in place of `value`; `value` stays the finished whole for reading aloud.
+  repeated RoomFigurePart value_parts = 22;
+  // A stacked bar of shares under the value, each in its hue; a share with no hue is drawn in the warm tint (what has no category yet).
+  repeated RoomShare segments = 23;
+  // The value is drawn in the monospace face (an amount on a bank's own terms).
+  bool mono = 24;
+  // No card around the figure: it sits on the page, its label in small caps (Health's metric).
+  bool bare = 25;
+  // One more line under the caption, in its own tone ("1,100 above your typical day" in green).
+  string note = 26;
+  RoomTone note_tone = 27;
+  // Chips under the value (a transaction's NO CATEGORY).
+  repeated RoomChip chips = 28;
+}
+
+message RoomFigurePart {
+  string text = 1;
+  bool unit = 2;
+}
+
+message RoomShare {
+  uint32 share_bp = 1;
+  string hue_key = 2;
+}
+
+message RoomFigureColumn {
+  string label = 1;
+  string value = 2;
+  RoomTone tone = 3;
+}
+
+message RoomLinkSpan {
+  uint32 start = 1;
+  uint32 end = 2;
+  string selector_id = 3;
+}
+
+message RoomProse {
+  string text = 1;
+  repeated RoomLinkSpan spans = 2;
+  repeated RoomRichLine rich = 3;
+  // A mark leading the text in a card of its own (Health's Highlights); `rich` carries a bold span.
+  RoomMark mark = 5;
+}
+
+enum RoomRichLineKind {
+  ROOM_RICH_LINE_KIND_UNSPECIFIED = 0;
+  ROOM_RICH_LINE_KIND_PARAGRAPH = 1;
+  ROOM_RICH_LINE_KIND_HEADING = 2;
+  ROOM_RICH_LINE_KIND_BULLET = 3;
+  ROOM_RICH_LINE_KIND_NUMBERED = 4;
+  ROOM_RICH_LINE_KIND_CHECK = 5;
+  ROOM_RICH_LINE_KIND_QUOTE = 6;
+  ROOM_RICH_LINE_KIND_BLANK = 7;
+}
+
+enum RoomRichSpanKind {
+  ROOM_RICH_SPAN_KIND_UNSPECIFIED = 0;
+  ROOM_RICH_SPAN_KIND_TEXT = 1;
+  ROOM_RICH_SPAN_KIND_CODE = 2;
+  ROOM_RICH_SPAN_KIND_LINK = 3;
+  ROOM_RICH_SPAN_KIND_MENTION = 4;
+  ROOM_RICH_SPAN_KIND_MISSING = 5;
+}
+
+message RoomRichSpan {
+  RoomRichSpanKind kind = 1;
+  string text = 2;
+  bool bold = 3;
+  bool italic = 4;
+  string hue_key = 5;
+  string selector_id = 6;
+}
+
+message RoomRichLine {
+  RoomRichLineKind kind = 1;
+  uint32 level = 2;
+  uint32 depth = 3;
+  string marker = 4;
+  bool done = 5;
+  string toggle_selector_id = 6;
+  string a11y_label = 7;
+  repeated RoomRichSpan spans = 8;
+}
+
+enum RoomMediaKind {
+  ROOM_MEDIA_KIND_UNSPECIFIED = 0;
+  ROOM_MEDIA_KIND_IMAGE = 1;
+  ROOM_MEDIA_KIND_VIDEO = 2;
+  ROOM_MEDIA_KIND_SCAN = 3;
+  ROOM_MEDIA_KIND_FILE = 4;
+}
+
+message RoomMedia {
+  string selector_id = 1;
+  RoomMediaKind kind = 2;
+  RoomThumb thumb = 3;
+  uint32 aspect_milli = 4;
+  string caption = 5;
+  string duration_label = 6;
+}
+
+message RoomProgress {
+  string label = 1;
+  uint64 done = 2;
+  uint64 total = 3;
+  string count_label = 4;
+  RoomAction cancel = 5;
+}
+
+// A whole first page (Welcome): the brand mark, a title, a sentence, points, and a primary pill with a
+// quiet verb pinned to the foot.
+message RoomIntro {
+  string title = 1;
+  string body = 2;
+  repeated RoomIntroPoint points = 3;
+  RoomAction primary = 4;
+  RoomAction secondary = 5;
+}
+
+message RoomIntroPoint {
+  RoomGlyph glyph = 1;
+  string title = 2;
+  string body = 3;
+}
+
+message RoomEmpty {
+  RoomGlyph glyph = 1;
+  string title = 2;
+  string body = 3;
+  RoomAction action = 4;
+}
+
+message RoomWall {
+  string title = 1;
+  string body = 2;
+  RoomAction unlock = 3;
+  string failure = 4;
+  string note = 5;
+}
+
+message RoomTile {
+  string selector_id = 1;
+  string label = 2;
+  string subtitle = 3;
+  RoomGlyph glyph = 4;
+}
+
+message RoomTiles {
+  repeated RoomTile tiles = 1;
+}
+
+// HOME'S WIDGETS: a grid of one widget per app (two for Calendar and Reminders), like the phone's own.
+// Rust states which widgets, in what order, how much of the board each is owed (`size`), what face it
+// wears, what state it is in and every finished word; the shell draws them on four columns in
+// `design/tokens.toml`'s widget metrics and decides none of it.
+message RoomWidgets {
+  // In board order.
+  repeated RoomWidget widgets = 1;
+  // Which widgets share a row, in order; a row never holds more than four columns.
+  repeated RoomWidgetRow rows = 2;
+}
+
+message RoomWidgetRow {
+  // The `widget_key`s of the widgets in the row.
+  repeated string widget_keys = 1;
+}
+
+// How much of the four-column board a widget is owed: one column, two, or all four.
+enum RoomWidgetSize {
+  ROOM_WIDGET_SIZE_UNSPECIFIED = 0;
+  ROOM_WIDGET_SIZE_SMALL = 1;
+  ROOM_WIDGET_SIZE_MEDIUM = 2;
+  ROOM_WIDGET_SIZE_LARGE = 3;
+}
+
+// One widget is one of four things before it is a number. A read that could not be made is UNKNOWN,
+// never EMPTY: a widget that could not read has not learned its app holds nothing.
+enum RoomWidgetState {
+  ROOM_WIDGET_STATE_UNSPECIFIED = 0;
+  ROOM_WIDGET_STATE_LOADING = 1;
+  ROOM_WIDGET_STATE_UNKNOWN = 2;
+  ROOM_WIDGET_STATE_EMPTY = 3;
+  ROOM_WIDGET_STATE_CONTENT = 4;
+}
+
+message RoomWidget {
+  // The widget's identity, one per app except Calendar and Reminders: "calendar", "reminders", "photos".
+  string widget_key = 1;
+  // The app whose colour and mark it wears, an app id ("calendar"); the same word is `glyph.hue_key`.
+  string app_key = 2;
+  // The app's name, "Photos".
+  string name = 3;
+  RoomWidgetSize size = 4;
+  // It holds a list or a strip, so it is two rows high.
+  bool tall = 5;
+  RoomWidgetState state = 6;
+  // When not CONTENT: what to do ("Import your calendar") or, when `holds`, the quiet line
+  // ("Nothing due today"); or why it could not be read.
+  string invite = 7;
+  // The finished count, "5" or "812+"; empty when the widget withholds it.
+  string count_label = 8;
+  // The app's mark (`icon`) in the app's colour (`hue_key`, an app id). Shells draw it on a small
+  // glance only; a medium or large widget's header is the name alone.
+  RoomGlyph glyph = 9;
+  // The finished sentence a screen reader speaks for the whole widget.
+  string a11y_label = 10;
+  // Where a tap goes: the app, or the import or settings door when it has nothing to show.
+  string selector_id = 11;
+  // The app holds something of the member's even though the widget has nothing to show now, so
+  // `invite` is a quiet line and not an invitation to import.
+  bool holds = 12;
+  oneof face {
+    RoomWidgetDay day = 20;
+    RoomWidgetChecklist checklist = 21;
+    RoomWidgetMosaic mosaic = 22;
+    RoomWidgetGlance glance = 23;
+    RoomWidgetLine line = 24;
+  }
+}
+
+// Today: the weekday and date, up to two of the events still to come, and what else there is.
+// An empty calendar keeps its date and carries `RoomWidget.invite`.
+message RoomWidgetDay {
+  // "Wednesday"; the shell upper-cases it.
+  string weekday = 1;
+  // The day of the month, "4".
+  string day_of_month = 2;
+  repeated RoomWidgetEvent events = 3;
+  // "Calendar · 2 more", "No events today", "No more events today".
+  string foot = 4;
+}
+
+message RoomWidgetEvent {
+  string title = 1;
+  // "11:15 – 12:30", "11:45" or "All day".
+  string span = 2;
+  // The bar's colour: the event's calendar, a party wheel key. Empty takes the app's colour.
+  string hue_key = 3;
+}
+
+// What is owed today: up to three titles behind a ring, and the caption under them ("Today").
+message RoomWidgetChecklist {
+  repeated string titles = 1;
+  string caption = 2;
+}
+
+// The newest photographs, at most four; a thumb whose bytes are not on this phone draws grey.
+message RoomWidgetMosaic {
+  repeated RoomThumb thumbs = 1;
+  // A second line on the caption plate after the app's name; empty draws the name alone.
+  string caption = 2;
+  // Said under a strip of grey cells; empty when at least one cell can be drawn.
+  string absent_line = 3;
+}
+
+// A figure and its word ("₹21.6k", "spent in November"); Locker's figure is its state.
+message RoomWidgetGlance {
+  string figure = 1;
+  string caption = 2;
+}
+
+// The newest item by title and a word about it ("Edited yesterday").
+message RoomWidgetLine {
+  string title = 1;
+  string meta = 2;
+}
+
+message RoomTrashRow {
+  string title = 1;
+  string meta = 2;
+  RoomMark mark = 3;
+  string restore_selector_id = 4;
+  string purge_selector_id = 5;
+  string selector_id = 6;
+}
+
+message RoomTrash {
+  string heading = 1;
+  string retention = 2;
+  repeated RoomTrashRow rows = 3;
+  RoomAction empty_trash = 4;
+  string next_page_selector_id = 5;
+}
+
+enum RoomConfirmClass {
+  ROOM_CONFIRM_CLASS_UNSPECIFIED = 0;
+  ROOM_CONFIRM_CLASS_OUTLINED = 1;
+  ROOM_CONFIRM_CLASS_OWNER = 2;
+  // Cancel and a filled destructive button side by side (stop following).
+  ROOM_CONFIRM_CLASS_FILLED = 3;
+}
+
+message RoomConfirm {
+  RoomConfirmClass class = 1;
+  string title = 2;
+  string body = 3;
+  string warning = 4;
+  string confirm_label = 5;
+  string confirm_selector_id = 6;
+  string cancel_label = 7;
+  string cancel_selector_id = 8;
+}
+
+message RoomAttachments {
+  string heading = 1;
+  repeated RoomRow items = 2;
+  RoomMenu add = 3;
+  string next_page_selector_id = 4;
+}
+
+message RoomLinked {
+  string heading = 1;
+  repeated RoomRow items = 2;
+  RoomAction add = 3;
+  string next_page_selector_id = 4;
+}
+
+message RoomMentionedIn {
+  string heading = 1;
+  repeated RoomRow items = 2;
+  string next_page_selector_id = 3;
+}
+
+enum RoomSaysSource {
+  ROOM_SAYS_SOURCE_UNSPECIFIED = 0;
+  ROOM_SAYS_SOURCE_PHONE = 1;
+  ROOM_SAYS_SOURCE_STATEMENT = 2;
+}
+
+message RoomSaysField {
+  string label = 1;
+  string stated = 2;
+  string mine = 3;
+  string take_selector_id = 4;
+}
+
+message RoomSays {
+  RoomSaysSource source = 1;
+  string heading = 2;
+  repeated RoomSaysField fields = 3;
+  string take_label = 4;
+}
+
+message RoomEarlierVersions {
+  string summary = 1;
+  uint32 count = 2;
+  string selector_id = 3;
+}
+
+message RoomOrigin {
+  string line = 1;
+  string selector_id = 2;
+}
+
+// A GRID OF CATEGORY TILES: coloured tiles two to a row, each with its icon, count and name, then an
+// optional full-width bar (Reminders' smart lists and Completed; Locker's categories). Rust states the
+// words, counts and hue keys; the shell draws the tiles.
+message RoomCategoryGrid {
+  repeated RoomCategoryTile tiles = 1;
+  RoomCategoryTile bar = 2;
+  // White card tiles with the glyph in a coloured circle (Locker's home) instead of solid colour
+  // tiles (Reminders).
+  bool card = 20;
+}
+
+message RoomCategoryTile {
+  string selector_id = 1;
+  string label = 2;
+  // "5"; empty when the tile carries no count.
+  string count_label = 3;
+  // Icon and colour key ("blue", "raspberry", "graphite", "mustard").
+  RoomGlyph glyph = 4;
+  string a11y_label = 5;
+  // The bar's trailing word ("Logbook").
+  string trailing = 6;
+}
+
+enum RoomCalendarView {
+  ROOM_CALENDAR_VIEW_UNSPECIFIED = 0;
+  ROOM_CALENDAR_VIEW_DAY = 1;
+  ROOM_CALENDAR_VIEW_WEEK = 2;
+  ROOM_CALENDAR_VIEW_MONTH = 3;
+  ROOM_CALENDAR_VIEW_LIST = 4;
+  ROOM_CALENDAR_VIEW_YEAR = 5;
+}
+
+enum RoomCalendarItemKind {
+  ROOM_CALENDAR_ITEM_KIND_UNSPECIFIED = 0;
+  ROOM_CALENDAR_ITEM_KIND_EVENT = 1;
+  ROOM_CALENDAR_ITEM_KIND_TASK = 2;
+  ROOM_CALENDAR_ITEM_KIND_PERSON_DATE = 3;
+}
+
+message RoomCalendarItem {
+  string selector_id = 1;
+  RoomCalendarItemKind kind = 2;
+  string title = 3;
+  string time_label = 4;
+  bool all_day = 5;
+  uint32 start_minute = 6;
+  uint32 end_minute = 7;
+  string hue_key = 8;
+  bool done = 9;
+  bool overdue = 10;
+  // A tentative event: the canvas draws it dashed amber.
+  bool tentative = 11;
+  string a11y_label = 12;
+  // The finished second line: the place or the calendar ("Café Lume", "Errands"). `time_label` is the span.
+  string detail = 13;
+}
+
+message RoomCalendarDay {
+  string day = 1;
+  string label = 2;
+  bool today = 3;
+  bool selected = 4;
+  bool in_scope = 5;
+  uint32 more_count = 6;
+  repeated RoomCalendarItem items = 7;
+  string a11y_label = 8;
+  // Full localized heading on the first day of each month in a Year grid.
+  string month_label = 9;
+  // The finished day of the month ("29") and weekday initial ("S"); shells never split `label`.
+  string number_label = 10;
+  string weekday_initial = 11;
+  // Calendar colours that have something on this day: the dots under a week strip day.
+  repeated string dot_hue_keys = 12;
+  bool weekend = 13;
+}
+
+message RoomCalendarGrid {
+  RoomCalendarView view = 1;
+  string anchor_day = 2;
+  repeated RoomCalendarDay days = 3;
+  uint32 now_minute = 4;
+  string prev_selector_id = 5;
+  string next_selector_id = 6;
+  string today_selector_id = 7;
+  string create_selector_id = 8;
+  // Finished weekday initials in column order: the Month grid's header row.
+  repeated string weekday_header = 9;
+  // The anchor's week, Monday first: Day's week strip. Week's own `days` carry their initials.
+  repeated RoomCalendarDay strip = 10;
+  // Month, Year and List: the view pill ("Month") and its menu, beside previous and next.
+  string view_label = 11;
+  RoomMenu view_menu = 12;
+  string prev_label = 13;
+  string next_label = 14;
+  // List: where the window starts ("From today"), and the sentence when it holds nothing.
+  string range_label = 15;
+  string empty_line = 16;
+  string all_day_label = 17;
+  string today_label = 18;
+  // Day on today: the reminders already due, oldest first ("3 days ago"), under their heading ("Overdue 3").
+  string overdue_label = 19;
+  repeated RoomCalendarItem overdue = 20;
+}
+
+enum RoomPhotoZoom {
+  ROOM_PHOTO_ZOOM_UNSPECIFIED = 0;
+  ROOM_PHOTO_ZOOM_YEARS = 1;
+  ROOM_PHOTO_ZOOM_MONTHS = 2;
+  ROOM_PHOTO_ZOOM_ALL = 3;
+}
+
+enum RoomPhotoTileKind {
+  ROOM_PHOTO_TILE_KIND_UNSPECIFIED = 0;
+  ROOM_PHOTO_TILE_KIND_PHOTO = 1;
+  ROOM_PHOTO_TILE_KIND_VIDEO = 2;
+  ROOM_PHOTO_TILE_KIND_SCAN = 3;
+}
+
+message RoomPhotoTile {
+  string selector_id = 1;
+  RoomPhotoTileKind kind = 2;
+  RoomThumb thumb = 3;
+  uint32 aspect_milli = 4;
+  string duration_label = 5;
+  bool starred = 6;
+  bool selected = 7;
+  string a11y_label = 8;
+}
+
+// One run of tiles. `heading` is the month ("November 2026") on the first run of a month and empty
+// after it; `day` is the run's day ("Wed, Nov 4"), empty when the zoom has no day level.
+message RoomPhotoSection {
+  string heading = 1;
+  repeated RoomPhotoTile tiles = 2;
+  string day = 3;
+}
+
+message RoomPhotoViewer {
+  string tile_selector_id = 1;
+  uint32 index = 2;
+  uint32 count = 3;
+  RoomMedia current = 4;
+  string previous_ref = 5;
+  string next_ref = 6;
+  RoomMenu menu = 7;
+  repeated RoomBlock details = 8;
+  bool details_open = 9;
+  bool slideshow = 10;
+  // The viewer's verbs under the photo, in board order; `on` lights a toggle (Starred, Info open).
+  repeated RoomPhotoVerb toolbar = 11;
+  // The viewer draws its own bar (PhotoViewer): Close at the leading edge, the title and the line
+  // under it centred, the menu at the trailing edge.
+  string title = 12;
+  string subtitle = 13;
+  string close_selector_id = 14;
+}
+
+// Shelf cards (PartPhotoShelves): albums and pinned shelves in a sideways strip, places as cards.
+message RoomPhotoShelves {
+  repeated RoomPhotoShelf shelves = 1;
+  RoomPhotoShelvesLayout layout = 2;
+  reserved 3;
+  reserved "north_label";
+}
+
+enum RoomPhotoShelvesLayout {
+  // A strip of square cards that scrolls sideways.
+  ROOM_PHOTO_SHELVES_LAYOUT_UNSPECIFIED = 0;
+  // Cover cards two to a row (Places' Cards).
+  ROOM_PHOTO_SHELVES_LAYOUT_GRID = 1;
+  reserved 2;
+  reserved "ROOM_PHOTO_SHELVES_LAYOUT_MAP";
+}
+
+// Docs' Recents as cards, three to a row: the kind's glyph on a quiet tile with its badge ("PDF"), then the name and when it changed.
+message RoomDocCards {
+  repeated RoomDocCard cards = 1;
+}
+
+message RoomDocCard {
+  string selector_id = 1;
+  string title = 2;
+  string meta = 3;
+  string badge = 4;
+  RoomGlyph glyph = 5;
+  string a11y_label = 6;
+  bool selected = 7;
+  RoomMenu menu = 8;
+}
+
+message RoomPhotoShelf {
+  string selector_id = 1;
+  string title = 2;
+  // "48", "Empty".
+  string count_label = 3;
+  // The cover photo; absent draws `glyph` on a quiet tile.
+  RoomThumb cover = 4;
+  RoomGlyph glyph = 5;
+  string a11y_label = 6;
+  // A link under the count ("Name this place").
+  RoomAction action = 7;
+  reserved 8 to 10;
+  reserved "spot_x_milli", "spot_y_milli", "weight_milli";
+}
+
+// Health's metric cards (PartHealthMetrics): wide cards one under another, then small tiles two
+// to a row. Each opens its metric.
+message RoomHealthMetrics {
+  repeated RoomHealthMetric metrics = 1;
+}
+
+message RoomHealthMetric {
+  string selector_id = 1;
+  string label = 2;
+  string icon = 3;
+  // "So far today", "Last night", "Yesterday".
+  string when = 4;
+  string value = 5;
+  string unit = 6;
+  // "Above your typical 6,900–8,100", "Typical 520", "+12% against the 30 days before".
+  string typical = 7;
+  // The typical line reads as good news (green); otherwise meta.
+  bool good = 8;
+  // The week's bars (wide cards only), in basis points of the tallest; -1 is a day with nothing.
+  // The last is today and wears the app's colour.
+  repeated int32 spark_bp = 9;
+  bool wide = 10;
+  string a11y_label = 11;
+  // The value as parts when it has more than one unit ("7 h 12 min": 7, h, 12, min); a unit part is drawn smaller and in meta. Then `value` and `unit` are the whole read aloud.
+  repeated RoomFigurePart value_parts = 12;
+  // A line inside the card ("Apple Health says 5.0 km") and the verb beside it ("Use Apple Health’s").
+  string note = 13;
+  RoomAction take = 14;
+}
+
+message RoomPhotoVerb {
+  RoomAction action = 1;
+  bool on = 2;
+}
+
+message RoomPhotoGrid {
+  RoomPhotoZoom zoom = 1;
+  repeated RoomPhotoSection sections = 2;
+  string next_page_selector_id = 3;
+  RoomPhotoViewer viewer = 4;
+}
+
+message RoomNoteMentionCandidate {
+  string selector_id = 1;
+  string title = 2;
+  string noun = 3;
+}
+
+message RoomNoteMentionSuggest {
+  string trigger = 1;
+  string query = 2;
+  repeated RoomNoteMentionCandidate candidates = 3;
+}
+
+message RoomNoteEditor {
+  string selector_id = 1;
+  string title = 2;
+  string body = 3;
+  uint64 rev = 4;
+  string base_revision_id = 5;
+  bool read_only = 6;
+  bool focused = 7;
+  RoomAutosave autosave = 8;
+  RoomNoteMentionSuggest suggest = 9;
+  repeated RoomMedia assets = 10;
+  repeated RoomRichLine rich = 11;
+}
+
+enum RoomChartMark {
+  ROOM_CHART_MARK_UNSPECIFIED = 0;
+  ROOM_CHART_MARK_LINE = 1;
+  ROOM_CHART_MARK_BAR = 2;
+  ROOM_CHART_MARK_AREA = 3;
+  ROOM_CHART_MARK_POINT = 4;
+}
+
+message RoomChartPoint {
+  string id = 1;
+  double x = 2;
+  double y = 3;
+  double y_low = 4;
+  double y_high = 5;
+  string x_label = 6;
+  string y_label = 7;
+  string a11y_label = 8;
+}
+
+message RoomChartSeries {
+  string id = 1;
+  string label = 2;
+  string hue_key = 3;
+  RoomChartMark mark = 4;
+  string stack = 5;
+  repeated RoomChartPoint points = 6;
+}
+
+message RoomChartTick {
+  double at = 1;
+  string label = 2;
+}
+
+message RoomChartRule {
+  double at = 1;
+  string label = 2;
+  RoomTone tone = 3;
+}
+
+message RoomChart {
+  string selector_id = 1;
+  string summary = 2;
+  repeated RoomChartSeries series = 3;
+  repeated RoomChartTick x_ticks = 4;
+  repeated RoomChartTick y_ticks = 5;
+  repeated RoomChartRule rules = 6;
+  string readout_point_id = 7;
+  string empty_sentence = 8;
+  // No card behind the chart, and the page scrolls as a whole around it.
+  bool bare = 9;
+}
+
+message RoomEvent {
+  oneof kind {
+    RoomTap tap = 1;
+    RoomChange change = 2;
+    RoomScrolled scrolled = 3;
+    RoomCanvasEvent canvas = 4;
+    // The answer to a `ShellEffect` this room asked for (app-plane §17).
+    ShellEffectResult effect_result = 5;
+    // The member swiped the sheet or stage away: the room closes as its back would.
+    RoomDismissed dismissed = 60;
+  }
+}
+
+message RoomDismissed {}
+
+message RoomTap {
+  string selector_id = 1;
+}
+
+message RoomChange {
+  string selector_id = 1;
+  uint64 seq = 2;
+  oneof value {
+    string text = 3;
+    sint64 integer = 4;
+    bool flag = 5;
+    string option = 6;
+    string moment = 7;
+  }
+}
+
+message RoomScrolled {
+  string anchor_selector_id = 1;
+  uint32 anchor_fraction_milli = 2;
+}
+
+message RoomCalendarPickDay {
+  string day = 1;
+}
+
+message RoomCalendarCreateAt {
+  string day = 1;
+  uint32 minute = 2;
+  bool all_day = 3;
+}
+
+message RoomPhotoZoomed {
+  RoomPhotoZoom zoom = 1;
+}
+
+message RoomPhotoPaged {
+  uint32 index = 1;
+}
+
+message RoomNoteEdited {
+  string title = 1;
+  string body = 2;
+  uint64 seq = 3;
+  string base_revision_id = 4;
+}
+
+message RoomNoteTriggered {
+  string trigger = 1;
+  string query = 2;
+}
+
+message RoomChartScrubbed {
+  string point_id = 1;
+}
+
+message RoomCanvasEvent {
+  string selector_id = 1;
+  oneof kind {
+    RoomCalendarPickDay calendar_day = 2;
+    RoomCalendarCreateAt calendar_create = 3;
+    RoomPhotoZoomed photo_zoom = 4;
+    RoomPhotoPaged photo_page = 5;
+    RoomNoteEdited note_edit = 6;
+    RoomNoteTriggered note_trigger = 7;
+    RoomChartScrubbed chart_scrub = 8;
+    RoomPhotoCropped photo_crop = 60;
+  }
+}
+
+// The member moved or resized the crop, or moved the straighten slider (sent when the gesture ends).
+message RoomPhotoCropped {
+  uint32 crop_x_milli = 1;
+  uint32 crop_y_milli = 2;
+  uint32 crop_w_milli = 3;
+  uint32 crop_h_milli = 4;
+  sint32 straighten = 5;
+}
+
+enum RoomTransition {
+  ROOM_TRANSITION_UNSPECIFIED = 0;
+  ROOM_TRANSITION_REPLACE = 1;
+  ROOM_TRANSITION_PUSH = 2;
+  ROOM_TRANSITION_POP = 3;
+  ROOM_TRANSITION_RELOAD = 4;
+}
+
+// The room on top of one tab. Rust keeps each tab's stack; a shell draws what it is shown and
+// animates by `transition`. The same message answers a request and is pushed as an event.
+message RoomShown {
+  string tab = 1;
+  uint64 instance = 2;
+  uint32 depth = 3;
+  RoomTransition transition = 4;
+  Room room = 5;
+  // Monotonic Locker session epoch. Shells reject secure payloads older than their local floor.
+  uint64 secure_epoch = 6;
+  // Monotonic per-instance revision. Shells ignore responses older than the last applied one.
+  uint64 revision = 7;
+}
+
+// Open the room registered under `key` on `tab`: pushed over the tab's top room, or, with
+// `root`, replacing the tab's stack.
+message RoomOpen {
+  string key = 1;
+  string tab = 2;
+  bool root = 3;
+  // The shell's platform, `ios` or `android`, sent with its opens; empty keeps the last one told.
+  string platform = 4;
+  // A raw Centraid URL. The core parses it with the canonical deep-link grammar.
+  string deep_link = 5;
+  string time_zone = 6;
+  // Vault that owns a Rust-generated deep link, such as a notification target.
+  // Core refuses a non-empty owner that does not match the active vault.
+  string owner_vault_id = 7;
+  // True only when this shell version can perform and confirm photo-library
+  // deletion. Empty/default is false so unknown platforms fail closed.
+  bool photo_delete_supported = 8;
+  // What the phone unlocks with, as its shell reads it: `face`, `fingerprint`, `optic` or `passcode`.
+  // Locker's wall words follow it. Empty keeps the last one told.
+  string biometry = 9;
+}
+
+message RoomSend {
+  uint64 instance = 1;
+  RoomEvent event = 2;
+}
+
+message RoomRequest {
+  oneof kind {
+    RoomOpen open = 1;
+    RoomSend send = 2;
+    RoomLifecycle lifecycle = 3;
+    // What the phone says of itself, sent at launch and whenever a fact changes.
+    RoomDeviceFacts facts = 4;
+    // How far a model transfer has come, sent as it moves.
+    RoomDownloadProgress progress = 5;
+  }
+}
+
+// THE PHONE'S FACTS for Chat's model (owner ruling 2026-12-01): network, free space, memory and
+// where the model files live. Rust keeps the latest and decides the phase from them; a zero is
+// "not said". Answered with the chat rooms that changed.
+message RoomDeviceFacts {
+  AssistFacts facts = 1;
+  // The directory the shell downloads model files into.
+  string models_dir = 2;
+  // The private, purgeable directory for the model's static prefix.
+  string cache_dir = 3;
+}
+
+// A running `ShellModelDownload`, by file name. Not an effect result: the transfer's own effect
+// stays open until it ends with `ShellDone` or `ShellFailed`.
+message RoomDownloadProgress {
+  string file_name = 1;
+  uint64 done_bytes = 2;
+  uint64 total_bytes = 3;
+  // The transfer is held until the phone joins Wi-Fi.
+  bool waiting_for_wifi = 4;
+}
+
+message RoomLifecycle {
+  enum Phase {
+    PHASE_UNSPECIFIED = 0;
+    PHASE_FOREGROUND = 1;
+    PHASE_BACKGROUND = 2;
+  }
+  Phase phase = 1;
+}
+
+// Zero shown when nothing the shell draws changed (a scroll report, a stale selector).
+message RoomResponse {
+  repeated RoomShown shown = 1;
+  // What the event asks the shell to do on the phone, in order (app-plane §17).
+  repeated ShellEffect effects = 2;
+  // Current Locker epoch, including when no room changed.
+  uint64 secure_epoch = 3;
+}
+
+// The device store (app-plane §10), through the core's key registry: a key that is not listed, or a
+// JSON value without its `"v"`, is refused. The shell reads its appearance here at launch.
+message DeviceGet {
+  string key = 1;
+}
+
+message DevicePut {
+  string key = 1;
+  string value = 2;
+}
+
+message DeviceDelete {
+  string key = 1;
+}
+
+message DeviceRequest {
+  oneof kind {
+    DeviceGet get = 1;
+    DevicePut put = 2;
+    DeviceDelete delete = 3;
+  }
+}
+
+message DeviceResponse {
+  bool found = 1;
+  string value = 2;
+}
+
+// THE SHELL-EFFECT CHANNEL (app-plane §17). The one way a room or the core asks a shell to do
+// something only the phone can: read a store, ask the OS, open a picker or a sheet. A room asks
+// with `Outcome::effect`; it comes back in `RoomResponse.effects`, and the answer returns as
+// `RoomEvent.effect_result` to the room that asked. The core asks on its own through `Event.effect`.
+// Field names are meaning, never layout; a shell names no command and no screen.
+message ShellEffect {
+  // Unique per core. The answer names it.
+  uint64 effect_id = 1;
+  oneof kind {
+    ShellStoreRead store_read = 2;
+    ShellPhoneWatch phone_watch = 3;
+    ShellOpenSettings open_settings = 4;
+    ShellReleaseGrant release_grant = 5;
+    ShellOwnerCheck owner_check = 6;
+    ShellShare share = 7;
+    ShellSaveFile save_file = 8;
+    ShellPickFile pick_file = 9;
+    ShellPickPhoto pick_photo = 10;
+    ShellScanDocument scan_document = 11;
+    ShellClipboardCopy clipboard_copy = 12;
+    ShellPhotoDelete photo_delete = 13;
+    ShellModelDownload model_download = 14;
+    ShellPermissionStatus permission_status = 15;
+    ShellOpenScreen open_screen = 16;
+    ShellRenderEdit render_edit = 17;
+    ShellOpenUrl open_url = 40;
+    ShellModelDownloadPause model_download_pause = 18;
+    DeleteModelFile delete_model_file = 19;
+  }
+}
+
+// Stop the running transfer of `name`, keeping what arrived so a new `model_download` resumes it.
+// Answered with `ShellDone`; the transfer's own effect then ends with `ShellFailed{cancelled}`.
+// `delete_model_file` is answered with `ShellDone` too.
+message ShellModelDownloadPause {
+  string name = 1;
+  string models_dir = 2;
+}
+
+// Open a web or mail address in the phone's own app (browser, Mail). The shell opens only
+// `https`, `http` and `mailto`, and answers done or failed.
+message ShellOpenUrl {
+  string url = 1;
+}
+
+// Read a phone store (app-plane §16). `ask_permission` is true only in the ask a member's tap made.
+// Answered with `FollowRequest{PASS, ask_id = effect_id}`, not with a result.
+message ShellStoreRead {
+  string system = 1;
+  bool ask_permission = 2;
+  // Calendar: days around the shell's clock. Health: `days_back` of day totals.
+  uint32 days_back = 3;
+  uint32 days_on = 4;
+  // Health: where this install's last read got to (empty is a complete read), the types, and the
+  // earliest workout start, epoch milliseconds.
+  string cursor = 5;
+  repeated string chosen = 6;
+  int64 workouts_since_ms = 7;
+  // Health Connect: also ask to read while the app is closed (only with `ask_permission`).
+  bool ask_background = 8;
+  // Files: active origin refs in this vault only; shells must never enumerate grants from other vaults.
+  repeated string folder_refs = 9;
+  // Files: per-origin continuation and bounded prior source-ID page for this vault only.
+  repeated ShellFolderCursor folder_cursors = 10;
+}
+
+message ShellFolderCursor {
+  string ref = 1;
+  string cursor = 2;
+  repeated string known_external_ids = 3;
+  string known_external_ids_after = 4;
+  bool known_external_ids_more = 5;
+  ShellFolderReadPhase phase = 6;
+  string walk_id = 7;
+  string walk_fingerprint = 8;
+}
+
+enum ShellFolderReadPhase {
+  SHELL_FOLDER_READ_PHASE_UNSPECIFIED = 0;
+  SHELL_FOLDER_READ_PHASE_PROVE_GONE = 1;
+  SHELL_FOLDER_READ_PHASE_IMPORT = 2;
+}
+
+// Start or stop watching a store; on each change the shell sends `FollowRequest{TRIGGER, system}`.
+message ShellPhoneWatch {
+  string system = 1;
+  bool on = 2;
+  // Files: active origin refs in this vault only.
+  repeated string folder_refs = 3;
+}
+
+// Open the OS settings page where the member can allow `system` (a store, `notifications`, `photos`
+// or `camera`); empty is the app's own page. Answered with `ShellDone`.
+message ShellOpenSettings {
+  string system = 1;
+}
+
+// Open the Rust-supplied registered route in the existing screen host.
+message ShellOpenScreen {
+  Route route = 1;
+}
+
+// Release the grant held for one followed folder (`ref`).
+message ShellReleaseGrant {
+  string ref = 1;
+}
+
+// The phone's own owner check (biometric, passcode as fallback). `reason` is the sentence the OS shows.
+// Answered with `ShellOwner`.
+message ShellOwnerCheck {
+  string reason = 1;
+  bool cancel = 2;
+}
+
+message ShellShareItem {
+  string name = 1;
+  string media_type = 2;
+  // One of: finished text, or a file the core materialised at `path` (bytes never cross as payloads).
+  string text = 3;
+  string path = 4;
+}
+
+// Hand items to the OS share sheet. Answered with `ShellDone`.
+message ShellShare {
+  repeated ShellShareItem items = 1;
+  string subject = 2;
+}
+
+// Offer a file the core wrote at `path` to the OS save sheet. Answered with `ShellDone`.
+message ShellSaveFile {
+  string path = 1;
+  string name = 2;
+  string media_type = 3;
+}
+
+// The system file picker. `types` are media types (empty: any). Answered with `ShellPicked`.
+message ShellPickFile {
+  repeated string types = 1;
+  bool multiple = 2;
+}
+
+// The system photo picker. Answered with `ShellPicked`.
+message ShellPickPhoto {
+  bool multiple = 1;
+  bool video = 2;
+  // Produce an ephemeral, orientation-correct JPEG and local OCR for the Chat composer.
+  bool for_chat = 3;
+}
+
+// The document scanner. Answered with `ShellPicked` (one page per item).
+message ShellScanDocument {}
+
+// Draw an edited copy of the photo the core materialised at `path`: flip, turn, then crop, and
+// encode it as a JPEG named `name`. The original is never written. Answered with `ShellPicked`
+// (the new file, staged), like a picked photo.
+message ShellRenderEdit {
+  string path = 1;
+  string name = 2;
+  // Quarter turns clockwise, 0 to 3.
+  uint32 quarters = 3;
+  // Degrees clockwise on top of the quarter turns, -15 to 15.
+  sint32 straighten = 4;
+  bool flip_horizontal = 5;
+  // The crop, in thousandths of the turned frame: left, top, width, height.
+  uint32 crop_x_milli = 6;
+  uint32 crop_y_milli = 7;
+  uint32 crop_w_milli = 8;
+  uint32 crop_h_milli = 9;
+}
+
+// Copy to the clipboard. `sealed` marks it sensitive; it is cleared after `lease_s` seconds if still ours.
+message ShellClipboardCopy {
+  string text = 1;
+  bool sealed = 2;
+  uint32 lease_s = 3;
+  string owner_vault_id = 4;
+  bool clear_owned = 5;
+}
+
+// Delete originals from the phone's photo library. A successful reply is the exact
+// `ShellPhotoDeleted` receipt; cancellation or failure is `ShellFailed{cancelled}`.
+message ShellPhotoDelete {
+  // 1 was `ids`, replaced by `items` carrying hash and byte size.
+  reserved 1;
+  reserved "ids";
+  repeated ShellPhotoDeleteItem items = 2;
+}
+
+message ShellPhotoDeleteItem {
+  string os_ref = 1;
+  bytes content_hash = 2;
+  uint64 byte_size = 3;
+}
+
+// Returned only after the OS confirms deletion and the shell verifies these
+// exact refs are absent. Core releases only the corresponding acknowledged
+// hashes; the UI never treats a generic ShellDone as proof.
+message ShellPhotoDeleted {
+  repeated string os_refs = 1;
+}
+
+// Fetch the on-device model's file. Answered with `ShellDone` when it is on disk.
+message ShellModelDownload {
+  string name = 1;
+  ModelDownload transfer = 2;
+}
+
+// What the OS says about a grant (`notifications`, `photos`, `camera`, or a store). Answered with `ShellGrant`.
+message ShellPermissionStatus {
+  string kind = 1;
+}
+
+message ShellDone {}
+
+message ShellFailed {
+  FollowGrant grant = 1;
+  string reason = 2;
+  bool cancelled = 3;
+}
+
+message ShellPickedItem {
+  string path = 1;
+  string name = 2;
+  string media_type = 3;
+  uint64 size = 4;
+  StageHandle stage_handle = 5;
+  // A picked photo's text, read on the phone (Vision, ML Kit) for Chat; empty otherwise.
+  repeated string ocr_lines = 6;
+  // Chat picks only. JPEG with a maximum long edge of 448 pixels.
+  bytes chat_image = 7;
+}
+
+message ShellPicked {
+  repeated ShellPickedItem items = 1;
+}
+
+message ShellGrant {
+  FollowGrant grant = 1;
+}
+
+message ShellOwner {
+  bool passed = 1;
+  // The phone has no passcode: the check goes ahead with a warning.
+  bool no_passcode = 2;
+  bool cancelled = 3;
+}
+
+message ShellEffectResult {
+  uint64 effect_id = 1;
+  oneof outcome {
+    ShellDone done = 2;
+    ShellFailed failed = 3;
+    ShellPicked picked = 4;
+    ShellGrant grant = 5;
+    ShellOwner owner = 6;
+    ShellPhotoDeleted photo_deleted = 7;
+  }
+}
+
+// FOLLOWING A PHONE STORE (app-plane §16; following.md). The core decides when to read and whether
+// the OS may be asked; the shell reads the store and answers; the vault merges. `system` is one of
+// `contacts`, `calendar`, `reminders`, `files`, `health`, `camera_roll`.
+enum FollowVerb {
+  FOLLOW_VERB_UNSPECIFIED = 0;
+  // The shell's answer to a `store_read` effect: what the OS said (`grant`) and, when granted, the snapshot.
+  FOLLOW_VERB_PASS = 1;
+  // Stop following: retires the store's origins and forgets this device's enrolment. Deletes nothing.
+  FOLLOW_VERB_STOP = 2;
+  // The member tapped "Follow <store>": core pushes an ask with `ask_permission` true.
+  FOLLOW_VERB_ENROL = 3;
+  // The app came forward, a watch fired or a window opened. Carries no data and never asks the OS.
+  FOLLOW_VERB_TRIGGER = 4;
+  // What a room says about the store: answered in `FollowResponse.status`.
+  FOLLOW_VERB_STATUS = 5;
+}
+
+// What the OS said to a read.
+enum FollowGrant {
+  FOLLOW_GRANT_UNSPECIFIED = 0;
+  FOLLOW_GRANT_GRANTED = 1;
+  // The member said no (Settings can change it).
+  FOLLOW_GRANT_REFUSED = 2;
+  // A policy blocks it; no button here can change it.
+  FOLLOW_GRANT_RESTRICTED = 3;
+  // Some of the store was readable: the snapshot is merged and the room says it is partial.
+  FOLLOW_GRANT_LIMITED = 4;
+  // This phone has no such store (Android's Reminders, Health Connect not installed).
+  FOLLOW_GRANT_UNAVAILABLE = 5;
+  // The member dismissed the picker or the sheet: nothing changed.
+  FOLLOW_GRANT_CANCELLED = 6;
+}
+
+message FollowRequest {
+  FollowVerb verb = 1;
+  string system = 2;
+  // PASS: the follow command's input as JSON (`origin`, `records`, `complete`, `since`, `gone`; for
+  // Health `{"workouts": …, "readings": …, "totals":{"origin":…,"days":[…]}}`). STOP: `{"ref": …}` to stop one origin, empty for all.
+  string input_json = 3;
+  string invoke_key = 4;
+  // PASS: the ask this answers. An answer to an ask that is no longer the store's current one is stale.
+  uint64 ask_id = 5;
+  // PASS: what the OS said.
+  FollowGrant grant = 6;
+  // PASS (Health): the types the OS refused.
+  repeated string refused = 7;
+  // PASS (Health on Android): Health Connect would not read in the background.
+  bool background_refused = 8;
+}
+
+message FollowResponse {
+  // The command's output, as JSON.
+  string output_json = 1;
+  // The vault declined it, in its own sentence.
+  bool declined = 2;
+  string sentence = 3;
+  // ENROL, TRIGGER: how many asks were pushed.
+  uint32 asked = 4;
+  // PASS: it answered an ask that is no longer current and changed nothing.
+  bool stale = 5;
+  // STATUS.
+  FollowStatus status = 6;
+}
+
+// Where a store stands on this device, as a room says it.
+message FollowStatus {
+  // This device enrolled the store (the member tapped Follow and the OS said yes).
+  bool enrolled = 1;
+  // UNSPECIFIED while nothing blocks reading; REFUSED, RESTRICTED or UNAVAILABLE when the last
+  // answer was one of those (no trigger asks again until the member taps the row).
+  FollowGrant blocked = 2;
+  // A pass has read the store since launch, and how many records it held.
+  bool read = 3;
+  uint32 count = 4;
+  // Followed rows the vault doubted in the last pass, and whether it read only part of the store.
+  uint32 doubted = 5;
+  bool incomplete = 6;
+  // Health: the types the OS refused, and whether Health Connect refused background reading.
+  repeated string refused = 7;
+  bool background_refused = 8;
+  // An ask is waiting for the shell's answer.
+  bool asking = 9;
+}
+
+// THE SHARE-IN DRAIN (app-plane §10, D2): file what the share extension and the receiver left in
+// the inbox, delete what was filed. Idempotent by the item's uuid.
+message ShareInRequest {
+  string inbox_dir = 1;
+}
+
+enum ShareInFate {
+  SHARE_IN_FATE_UNSPECIFIED = 0;
+  SHARE_IN_FATE_FILED = 1;
+  SHARE_IN_FATE_ALREADY = 2;
+  SHARE_IN_FATE_KEPT = 3;
+}
+
+message ShareInItem {
+  string uuid = 1;
+  ShareInFate fate = 2;
+  // With KEPT: why it stays in the inbox. With FILED: where it went (`note`, `photo`, `document`,
+  // `people`).
+  string detail = 3;
+}
+
+message ShareInResponse {
+  repeated ShareInItem items = 1;
+}

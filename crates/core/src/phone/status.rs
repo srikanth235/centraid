@@ -56,10 +56,7 @@ const fn wait_reason_of(reach: Reach) -> Option<wire::WaitReason> {
 /// The sealed ref of a cached tree node, when the cache holds it and it still seals to its name.
 pub(crate) fn node_ref(state: &DeviceState, keys: &sealed::BackupKeys, name: &Name) -> Option<Ref> {
     let plaintext = state.get_node(name).ok()??;
-    let reference = sealed::seal(keys, Class::Records, &plaintext)
-        .ok()?
-        .reference();
-    (reference.name == *name).then_some(reference)
+    sealed::records_ref(keys, name, &plaintext).ok()
 }
 
 /// The blobs subtree ref of a confirmed root, reading only the root node (1 SQLite lookup).
@@ -565,9 +562,6 @@ pub fn backup_status(
         confirmed_bytes: counted.confirmed_bytes,
         left_out_items: counted.left_out_items,
         left_out_bytes: counted.left_out_bytes,
-        // THE PER-APP ROWS WENT WITH THE VAULT'S PER-APP COUNTS (#1209): the Backup screen's
-        // "In this backup" is drawn from `classes`: the three rows, with their counts.
-        apps: Vec::new(),
         oldest_waiting_ms: counted.oldest_waiting_ms,
         first_item_ms: vault.and_then(first_item_ms),
         classes,
@@ -641,6 +635,12 @@ fn waiting_reason(
         } else {
             wire::WaitReason::Wifi
         });
+    }
+    if file.is_original()
+        && plane.notes(&replica.gateway.gateway_id).relayed
+        && !replica.gateway.relay_custom
+    {
+        return Ok(wire::WaitReason::Relayed);
     }
     if file.is_original()
         && state

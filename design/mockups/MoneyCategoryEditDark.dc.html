@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Edit category (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}button,input,select{font:inherit;color:inherit}</style>
+</helmet>
+<div data-theme="dark" style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);font-family:Geist,system-ui,sans-serif;color:var(--text-ink);">
+  <div style="display:flex;align-items:flex-start;gap:12px;padding:56px 16px 16px;">
+    <button data-selector="form/cancel" aria-label="Cancel" style="width:44px;height:44px;border-radius:22px;background:var(--glass-bar);border:1px solid var(--surface-border);box-shadow:0 6px 20px var(--shadow-card);display:flex;align-items:center;justify-content:center;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>
+    </button>
+    <div style="flex:1;min-width:0"><h1 style="margin:4px 0 0;font-size:32px;font-weight:700;letter-spacing:-.5px">Edit category</h1><div style="margin-top:4px;color:var(--text-meta);font-size:14px">Change its name</div></div>
+  </div>
+  <div style="margin:8px 16px 0;background:var(--surface-card);border-radius:16px;padding:16px;">
+    <label for="name" style="display:block;font-size:13px;color:var(--text-meta);margin-bottom:7px">Category name</label>
+    <input id="name" data-selector="field/category-name" value="Groceries" style="width:100%;box-sizing:border-box;border:0;border-bottom:1px solid var(--surface-line);background:transparent;padding:8px 0;font-size:18px;outline:none">
+  </div>
+  <div style="position:absolute;left:16px;right:16px;bottom:28px;display:flex;gap:10px;">
+    <button data-selector="form/cancel" style="height:52px;flex:1;border-radius:26px;background:var(--surface-card);border:1px solid var(--surface-border);font-size:16px;font-weight:600">Cancel</button>
+    <button data-selector="form/save" style="height:52px;flex:1;border-radius:26px;background: var(--app-money-fill);border:0;color:var(--on-fill);font-size:16px;font-weight:600">Save</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

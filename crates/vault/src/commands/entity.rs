@@ -1,37 +1,49 @@
-//! The verbs every entity shares: retitle, trash, restore, purge, empty the trash.
+//! The verbs every entity shares: retitle, move, trash, restore, purge, empty the trash.
 //!
 //! One implementation for every kind that allows it, refusing the kinds it does
 //! not serve with a sentence. A kind's own create and edit commands live with
-//! its app; these four lines are the same for all of them
+//! its app; these lines are the same for all of them
 //! ([#1135](https://github.com/srikanth235/centraid/issues/1135)).
 //!
-//! ## What happens to what points at an entity
+//! ## One home
 //!
-//! The engine refuses a delete that would leave a pointer dangling (no foreign
-//! key to another entity cascades or nulls itself, with two named exceptions),
-//! so the command that removes the target decides, per kind, in one place:
-//! [`members`] and [`DETACH`].
+//! Where a row sits is `entity.parent_id` and the kind of what holds it `entity.parent_kind`, for
+//! every kind (a note's notebook, a document's folder, an event's calendar, a task's project,
+//! section or parent task, a section's project, a project's area, a concept's parent). Which kind
+//! may sit in which is the `home_shape` table, whether a kind may sit at the top is
+//! `entity_kind.may_be_top`, and a home is never a loop (the `entity_home_is_acyclic` trigger).
+//! [`move_home`] is the one path that changes it; [`home_refusal`] says in a sentence what the
+//! database would refuse.
+
 //!
-//! - **A holder takes its members to the trash with it** and brings them back
-//!   with it: a notebook's notes, a folder's documents, a project's tasks and
-//!   sections, an account's transactions. They are stamped with the holder's own
-//!   `deleted_at`, so a restore knows which members went *with* it and which
-//!   were already in the trash.
-//! - **A purge purges what went with the holder** and moves everything else to
-//!   the top level (`DETACH`): a note the member restored on its own is not lost
-//!   with its notebook's purge. What cannot live without the holder (a section
-//!   without its project, a transaction without its account) is purged.
-//! - **A calendar is a holder too**: its events go to the trash with it and come back with it,
-//!   and the vault's own calendar (the one every vault is founded with) is never trashed.
-//! - **A person is a holder of what is written about them alone**: a note, a
-//!   touch or a yearly date about that person and no one else goes to the trash
-//!   with them and comes back with them. A task about them stays.
+//! ## What a trash takes, and what a purge does with what points at an entity
+//!
+//! - **A holder takes what it holds to the trash with it** and brings it back with it: a
+//!   notebook's notes, a folder's documents, a task list's tasks, a calendar's events, a task's
+//!   subtasks, an account's lines, a photo or document captured inside an item, and the touches
+//!   with or about one person alone (a person's contact points and dates are their own rows and go
+//!   with them; their notes, workouts, events, photos, documents, payments and Locker items stay). A row
+//!   the trash took has `trashed_by` naming the holder that took it (its direct holder, so nested
+//!   holders name each other); a row trashed on its own has none. **No timestamp is compared**:
+//!   restoring a holder brings back the rows that name it, and the rows that name those, and
+//!   nothing else, so a row trashed on its own earlier stays in the trash.
+//! - **A row whose holder is in the trash is not restored on its own** ([`pre_restore`]): it is
+//!   inside something that is gone, and the sentence says which holder to restore first. Nothing
+//!   is lost and nothing sits visible in a trashed home.
+//! - **A purge removes the contents before the holder**: the rows naming it in `trashed_by`, and
+//!   theirs in turn. What else pointed at it is [`PURGE_RULES`]: a held row that may sit at the top
+//!   moves there, one that needs a home makes the purge refuse with a sentence; a place, an origin
+//!   or a copy it was made from is let go; a line or a reading cannot outlive its account or
+//!   person.
+//! - **A calendar is a holder too**, and the vault's own calendar (the one every vault is
+//!   founded with) is never trashed.
 //! - **A row past its `purge_at` is emptied by the launch pass**
 //!   (`Vault::empty_overdue_trash`) and restores until then.
-//! - **A purge refuses with a sentence** when something would lose its meaning:
-//!   a calendar with events, an activity kind in use, the self person, a flag.
+//! - **`entity.n` is never reused** (the table is `AUTOINCREMENT`): a purged item's row number
+//!   is not given to a new one, so a search index never shows a purged item's words under it.
 
 use rusqlite::{Connection, OptionalExtension};
+use std::collections::HashSet;
 
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk};
 use crate::error::{Result, VaultError};
@@ -51,10 +63,13 @@ pub(crate) struct Found {
 
 /// The entity with this id, if there is one.
 pub(crate) fn find(connection: &Connection, id: &str) -> Result<Option<Found>> {
-    let row: Option<(String, String, Option<String>)> = connection
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return Ok(None);
+    };
+    let row: Option<(String, String, Option<i64>)> = connection
         .query_row(
             "SELECT kind, title, deleted_at FROM entity WHERE id = ?1",
-            [id],
+            [id_bytes],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
@@ -63,7 +78,7 @@ pub(crate) fn find(connection: &Connection, id: &str) -> Result<Option<Found>> {
             id: id.to_owned(),
             kind,
             title,
-            deleted_at,
+            deleted_at: deleted_at.map(crate::clock::format_iso_ms),
         })
     }))
 }
@@ -140,14 +155,16 @@ fn stale_revision(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if find(ctx.connection(), id)?.is_none() {
         return Ok(None);
     }
-    Ok((crate::history::head(ctx.connection(), id)? != expected)
-        .then(|| "It changed somewhere else since you opened it".to_owned()))
+    Ok(
+        (crate::history::edit_version(ctx.connection(), id)? != expected)
+            .then(|| "It changed somewhere else since you opened it".to_owned()),
+    )
 }
 
 /// THE GUARD of a save that names `expected_rev`: refused as [`STALE_TRASHED`] when the record
-/// is in the trash and as [`STALE_REVISION`] when its revision is not the one named. Put it
-/// first among a command's preconditions; with no `expected_rev` it holds. The command's schema
-/// carries the optional `expected_rev` (an integer, 0 or more), and its handler answers
+/// is in the trash and as [`STALE_REVISION`] when its monotonic edit version is not the one named.
+/// Put it first among a command's preconditions; with no `expected_rev` it holds. The command's
+/// schema carries the optional `expected_rev` (an integer, 0 or more), and its handler answers
 /// [`rev_after`].
 pub(crate) const STALE_GUARD: [CommandCondition; 2] = [
     CommandCondition {
@@ -160,19 +177,15 @@ pub(crate) const STALE_GUARD: [CommandCondition; 2] = [
     },
 ];
 
-/// The revision a guarded save leaves: put in its output as `rev` when the save named one, so
-/// the next save names it.
+/// The monotonic edit version a guarded save leaves: put in its output as `rev` when the save
+/// named one, so the next save names it.
 pub(crate) fn rev_after(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<i64>> {
     if expected_rev(ctx).is_none() {
         return Ok(None);
     }
-    let (cause, quiet) = ctx.settling_as();
-    Ok(Some(crate::history::head_after(
+    Ok(Some(crate::history::edit_version_after(
         ctx.connection(),
         id,
-        &ctx.now,
-        &cause,
-        quiet,
     )?))
 }
 
@@ -200,203 +213,502 @@ pub(crate) fn require(connection: &Connection, id: &str) -> Result<Found> {
 /// follow, trash, merge away or purge. Every path that could take the owner
 /// asks here, so there is one answer ([#1146](https://github.com/srikanth235/centraid/issues/1146)).
 pub(crate) fn is_self(connection: &Connection, id: &str) -> Result<bool> {
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return Ok(false);
+    };
     Ok(connection
-        .query_row("SELECT self_id = ?1 FROM vault", [id], |row| row.get(0))
+        .query_row("SELECT self_id = ?1 FROM vault", [id_bytes], |row| {
+            row.get(0)
+        })
         .optional()?
         .unwrap_or(false))
 }
 
 pub(crate) fn count(connection: &Connection, sql: &str, id: &str) -> Result<i64> {
-    Ok(connection.query_row(sql, [id], |row| row.get(0))?)
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    Ok(connection.query_row(sql, [id_bytes], |row| row.get(0))?)
 }
 
 fn ids(connection: &Connection, sql: &str, id: &str) -> Result<Vec<String>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     Ok(connection
         .prepare_cached(sql)?
-        .query_map([id], |row| row.get::<_, String>(0))?
+        .query_map([id_bytes], |row| crate::id::get_id(row, 0))?
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-/// Every member a holder keeps, in the trash or not: what goes to the trash
-/// with it and comes back with it.
-fn members(connection: &Connection, holder: &Found) -> Result<Vec<String>> {
-    let sql = match holder.kind {
-        Kind::Notebook => {
-            "SELECT id FROM note WHERE notebook_id = ?1
-             UNION ALL SELECT id FROM container WHERE parent_id = ?1"
-        }
-        Kind::Folder => {
-            "SELECT id FROM document WHERE folder_id = ?1
-             UNION ALL SELECT id FROM container WHERE parent_id = ?1"
-        }
-        Kind::Project => {
-            "SELECT id FROM container WHERE parent_id = ?1 AND kind = 'section'
-             UNION ALL SELECT id FROM task WHERE project_id = ?1"
-        }
-        Kind::Account => "SELECT id FROM txn WHERE account_id = ?1",
-        // A calendar holds its events (a repeating one is one row): they go to the trash with it
-        // and, stamped with its own `deleted_at`, only those come back with it.
-        Kind::Calendar => "SELECT id FROM event WHERE calendar_id = ?1",
-        // What was written or logged about one person and no one else: their
-        // notes and journal words, the touches that were with them alone, and
-        // their yearly dates. A task about them is the member's own and stays,
-        // and so is a document, a line, a photograph or a Locker item joined to
-        // them: **an allow-list**, so a kind the model learns to join to a
-        // person is kept until someone decides otherwise. `depicts` never
-        // cascades.
-        Kind::Person => {
+/// What a holder holds that is still live: the rows in its home, then what a kind holds without a
+/// home column. These follow it to the trash.
+fn held(connection: &Connection, holder: &Found) -> Result<Vec<String>> {
+    // What sits in the holder's home, then what a kind holds without a home column.
+    let mut held = ids(
+        connection,
+        "SELECT id FROM entity WHERE parent_id = ?1 AND deleted_at IS NULL ORDER BY n",
+        &holder.id,
+    )?;
+    let mut included: HashSet<String> = held.iter().cloned().collect();
+    let more = match holder.kind {
+        // An account's lines.
+        Kind::Account => Some(
+            "SELECT t.id FROM txn t JOIN entity e ON e.id = t.id
+              WHERE t.account_id = ?1 AND e.deleted_at IS NULL",
+        ),
+        // The touches with or about one person and no one else. Everything else joined to them is
+        // the member's own and stays (a note, a workout, an event, a task, a document, a line, a
+        // photograph, a Locker item): **an allow-list**, so a kind the model learns to join to a
+        // person is kept until someone decides otherwise. `depicts` never cascades.
+        Kind::Person => Some(
             "SELECT e.from_id FROM edge e JOIN entity f ON f.id = e.from_id
               WHERE e.to_id = ?1 AND e.rel IN ('about', 'with')
-                AND f.kind IN ('note', 'event', 'activity')
+                AND f.kind = 'touch' AND f.deleted_at IS NULL
                 AND NOT EXISTS (SELECT 1 FROM edge o WHERE o.from_id = e.from_id
-                                   AND o.rel IN ('about', 'with') AND o.to_id <> ?1)"
-        }
-        // A subtask follows its parent.
-        Kind::Task => "SELECT id FROM task WHERE parent_id = ?1",
-        // The words kept of a touch or a workout belong to it.
-        Kind::Activity => "SELECT from_id FROM edge WHERE to_id = ?1 AND rel = 'about'",
-        _ => return Ok(Vec::new()),
+                                   AND o.rel IN ('about', 'with') AND o.to_id <> ?1)",
+        ),
+        _ => None,
     };
-    ids(connection, sql, &holder.id)
+    if let Some(sql) = more {
+        for id in ids(connection, sql, &holder.id)? {
+            if included.insert(id.clone()) {
+                held.push(id);
+            }
+        }
+    }
+    Ok(held)
 }
 
-/// What a purge moves to the top level, because it may outlive its holder:
-/// `(holder, referrer's table, the SET clause, the column that points at it)`.
-///
-/// What cannot outlive the holder is not here: [`purge_one`] purges it.
-const DETACH: &[(Kind, &str, &str, &str)] = &[
-    (Kind::Notebook, "note", "notebook_id = NULL", "notebook_id"),
-    (Kind::Notebook, "container", "parent_id = NULL", "parent_id"),
-    (Kind::Folder, "document", "folder_id = NULL", "folder_id"),
-    (Kind::Folder, "container", "parent_id = NULL", "parent_id"),
-    (Kind::Area, "container", "parent_id = NULL", "parent_id"),
-    (
-        Kind::Project,
-        "task",
-        "project_id = NULL, section_id = NULL",
-        "project_id",
-    ),
-    (Kind::Section, "task", "section_id = NULL", "section_id"),
-    (Kind::Category, "txn", "category_id = NULL", "category_id"),
-    (Kind::Category, "concept", "parent_id = NULL", "parent_id"),
-    (Kind::Place, "event", "place_id = NULL", "place_id"),
-    (Kind::Place, "occurrence", "place_id = NULL", "place_id"),
-    (Kind::Place, "activity", "place_id = NULL", "place_id"),
-    (Kind::Place, "photo", "place_id = NULL", "place_id"),
-    (Kind::Task, "task", "parent_id = NULL", "parent_id"),
-    (Kind::Task, "task", "series_id = NULL", "series_id"),
-    (Kind::Photo, "photo", "edited_from = NULL", "edited_from"),
-];
+/// The live entity closure `trash_one` would take with `id`, including the root.
+/// Undo uses this to preflight every descendant of an imported holder before
+/// it is allowed to cascade a trash operation.
+pub(crate) fn trash_closure(
+    connection: &Connection,
+    id: &str,
+    limit: usize,
+) -> Result<Vec<String>> {
+    let root = require(connection, id)?;
+    let mut seen = std::collections::BTreeSet::from([id.to_owned()]);
+    let mut stack = vec![root];
+    while let Some(holder) = stack.pop() {
+        for member in held(connection, &holder)? {
+            if is_self(connection, &member)? || !seen.insert(member.clone()) {
+                continue;
+            }
+            if seen.len() > limit {
+                return Ok(seen.into_iter().collect());
+            }
+            if let Some(found) = find(connection, &member)? {
+                stack.push(found);
+            }
+        }
+    }
+    Ok(seen.into_iter().collect())
+}
 
-/// What a purge does with a pointer the engine would refuse to delete out from
-/// under.
+/// How many live rows a holder takes to the trash with it: the count a notebook's, folder's,
+/// account's or task list's delete confirm names. Zero for a row that holds nothing.
+///
+/// # Errors
+/// SQLite's refusal, or an id that is no entity.
+pub fn held_count(connection: &Connection, id: &str) -> Result<i64> {
+    let found = require(connection, id)?;
+    let mut counted = 0;
+    let mut seen = HashSet::from([id.to_owned()]);
+    let mut frontier = vec![found];
+    while let Some(holder) = frontier.pop() {
+        for member in held(connection, &holder)? {
+            if !seen.insert(member.clone()) {
+                continue;
+            }
+            counted += 1;
+            if let Some(member) = find(connection, &member)? {
+                frontier.push(member);
+            }
+        }
+    }
+    Ok(counted)
+}
+
+// ---------------------------------------------------------------------------
+// One home (A19)
+// ---------------------------------------------------------------------------
+
+/// What a merge does with the rows homed in the one that goes: they are homed in the one that
+/// stays (a capture filed inside a person, a tag inside a tag), so the purge that follows detaches
+/// nothing. When the survivor itself sits somewhere under the loser it first takes the loser's
+/// place, so the home cannot loop. Returns how many rows moved.
+///
+/// # Errors
+/// SQLite's refusal.
+pub(crate) fn repoint_homes(ctx: &CommandCtx<'_, '_>, loser: &str, winner: &str) -> Result<usize> {
+    let loser_bytes = crate::id::parse_id_bytes(loser)?;
+    let winner_bytes = crate::id::parse_id_bytes(winner)?;
+    let connection = ctx.connection();
+    let (parent, parent_kind): (Option<Vec<u8>>, Option<String>) = connection.query_row(
+        "SELECT parent_id, parent_kind FROM entity WHERE id = ?1",
+        [loser_bytes],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let under: bool = connection.query_row(
+        "WITH RECURSIVE up(id) AS (
+           SELECT parent_id FROM entity WHERE id = ?1
+           UNION SELECT e.parent_id FROM entity e JOIN up ON e.id = up.id
+            WHERE e.parent_id IS NOT NULL)
+         SELECT EXISTS (SELECT 1 FROM up WHERE id = ?2)",
+        [winner_bytes, loser_bytes],
+        |row| row.get(0),
+    )?;
+    if under {
+        connection.execute(
+            "UPDATE entity SET parent_id = ?2, parent_kind = ?3 WHERE id = ?1",
+            rusqlite::params![winner_bytes, parent, parent_kind],
+        )?;
+        ctx.touch(winner)?;
+    }
+    let moved = ids(
+        connection,
+        "SELECT id FROM entity WHERE parent_id = ?1 ORDER BY n",
+        loser,
+    )?;
+    connection.execute(
+        "UPDATE entity SET parent_id = ?2, parent_kind = (SELECT kind FROM entity WHERE id = ?2)
+          WHERE parent_id = ?1",
+        [loser_bytes, winner_bytes],
+    )?;
+    for id in &moved {
+        ctx.touch(id)?;
+    }
+    Ok(moved.len())
+}
+
+/// A sentence when a row of `kind` cannot sit in `parent` (`None`: at the top level): the home is
+/// not there or is in the trash, its kind is not one the `home_shape` table allows, the row would
+/// end up inside itself, or the kind needs a home and none was named. The database refuses each
+/// of these rows too (`entity`'s keys and the `entity_home_is_acyclic` trigger); this says it in
+/// a sentence first. `id` is the row being moved, and none for a row about to be made.
+pub(crate) fn home_refusal(
+    connection: &Connection,
+    kind: Kind,
+    id: Option<&str>,
+    parent: Option<&str>,
+) -> Result<Option<String>> {
+    let Some(parent_id) = parent else {
+        let may_be_top: bool = connection.query_row(
+            "SELECT may_be_top FROM entity_kind WHERE code = ?1",
+            [kind.as_str()],
+            |row| row.get(0),
+        )?;
+        if may_be_top {
+            return Ok(None);
+        }
+        let homes: Vec<String> = connection
+            .prepare_cached("SELECT home_kind FROM home_shape WHERE kind = ?1 ORDER BY home_kind")?
+            .query_map([kind.as_str()], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let homes: Vec<String> = homes
+            .iter()
+            .map(|home| Kind::parse(home).map_or_else(|| home.clone(), Kind::noun))
+            .collect();
+        return Ok(Some(format!(
+            "a {} belongs in a {}",
+            kind.noun(),
+            homes.join(" or a ")
+        )));
+    };
+    let parent = match lookup_live(connection, parent_id)? {
+        Ok(parent) => parent,
+        Err(sentence) => return Ok(Some(sentence)),
+    };
+    let parent_bytes = crate::id::parse_id_bytes(parent_id)?;
+    let allowed: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM home_shape WHERE kind = ?1 AND home_kind = ?2)",
+        [kind.as_str(), parent.kind.as_str()],
+        |row| row.get(0),
+    )?;
+    if !allowed {
+        return Ok(Some(format!(
+            "a {} does not go inside a {}",
+            kind.noun(),
+            parent.kind.noun()
+        )));
+    }
+    let shallow = |kind: &str, home: &str| -> Result<bool> {
+        Ok(connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM home_shape WHERE kind = ?1 AND home_kind = ?2 AND shallow = 1)",
+            [kind, home],
+            |row| row.get(0),
+        )?)
+    };
+    if shallow(kind.as_str(), parent.kind.as_str())? {
+        let parent_is_nested: bool = connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM entity p JOIN home_shape h
+                              ON h.kind = p.kind AND h.home_kind = p.parent_kind AND h.shallow = 1
+                             WHERE p.id = ?1)",
+            [parent_bytes],
+            |row| row.get(0),
+        )?;
+        if parent_is_nested {
+            return Ok(Some(format!(
+                "“{}” is already a subtask, and a subtask cannot have subtasks of its own",
+                parent.title
+            )));
+        }
+        if let Some(id) = id {
+            let id_bytes = crate::id::parse_id_bytes(id)?;
+            let has_nested: bool = connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM entity c JOIN home_shape h
+                                  ON h.kind = c.kind AND h.home_kind = c.parent_kind AND h.shallow = 1
+                                 WHERE c.parent_id = ?1 AND c.deleted_at IS NULL)",
+                [id_bytes],
+                |row| row.get(0),
+            )?;
+            if has_nested {
+                return Ok(Some(
+                    "a task that has subtasks cannot become a subtask itself".to_owned(),
+                ));
+            }
+        }
+    }
+    if let Some(id) = id {
+        let id_bytes = crate::id::parse_id_bytes(id)?;
+        // Climb from the new home: finding the row itself means it would end up inside itself.
+        let inside: bool = connection.query_row(
+            "WITH RECURSIVE up(id) AS (
+               SELECT ?1 UNION SELECT e.parent_id FROM entity e JOIN up ON e.id = up.id
+                WHERE e.parent_id IS NOT NULL)
+             SELECT EXISTS (SELECT 1 FROM up WHERE id = ?2)",
+            [parent_bytes, id_bytes],
+            |row| row.get(0),
+        )?;
+        if inside {
+            return Ok(Some(format!("“{}” cannot go inside itself", parent.title)));
+        }
+    }
+    Ok(None)
+}
+
+/// THE ONE PATH THAT MOVES A ROW: a note to another notebook, a document to a folder, a task to a
+/// section, a container or a concept to another holder, anything to the top level. Whether it may
+/// is [`home_refusal`]'s (the database says the same). Returns whether the home changed; a move to
+/// where the row already is writes nothing.
+pub(crate) fn move_home(ctx: &CommandCtx<'_, '_>, id: &str, parent: Option<&str>) -> Result<bool> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let parent_bytes = crate::id::parse_opt_id_bytes(parent)?;
+    let changed = ctx.connection().execute(
+        "UPDATE entity
+            SET parent_id = ?2, parent_kind = (SELECT kind FROM entity WHERE id = ?2)
+          WHERE id = ?1 AND parent_id IS NOT ?2",
+        rusqlite::params![id_bytes, parent_bytes],
+    )?;
+    if changed > 0 {
+        ctx.touch(id)?;
+        let note: bool = ctx.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND teaching_starter = 1)",
+            [id_bytes],
+            |row| row.get(0),
+        )?;
+        if note {
+            crate::commands::note::clear_teaching_starter(ctx, id)?;
+        }
+    }
+    Ok(changed > 0)
+}
+
+fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let found = match lookup_live(ctx.connection(), ctx.required_str("id")?)? {
+        Ok(found) => found,
+        Err(sentence) => return Ok(Some(sentence)),
+    };
+    if is_self(ctx.connection(), &found.id)? {
+        return Ok(Some(
+            "this is you; a vault cannot do without its owner".to_owned(),
+        ));
+    }
+    home_refusal(
+        ctx.connection(),
+        found.kind,
+        Some(&found.id),
+        ctx.optional_str("parent"),
+    )
+}
+
+#[derive(serde::Deserialize)]
+struct MoveInput {
+    parent: Option<String>,
+}
+
+fn pre_move_each(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    ctx.check_each(pre_move)
+}
+
+/// `entity.move`: any row to another home, or to the top level.
+fn move_entity(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    let input: MoveInput = ctx.parse_input()?;
+    let ids = ctx.target_ids();
+    let mut moved = Vec::new();
+    for id in &ids {
+        if move_home(ctx, id, input.parent.as_deref())? {
+            moved.push(id.clone());
+        }
+    }
+    Ok(serde_json::json!({ "id": ids.first(), "moved": !moved.is_empty(), "moved_ids": moved }))
+}
+
+// ---------------------------------------------------------------------------
+// What a purge does with what points at an entity
+// ---------------------------------------------------------------------------
+
+/// What a purge does with a pointer the engine would refuse to delete out from under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PurgeRule {
-    /// The referrer moves to the top level ([`DETACH`]), or goes with the
-    /// holder when it went to the trash with it or cannot outlive it.
+    /// The referrer lets go of its target (the pointer becomes NULL): a photograph's place, the
+    /// photograph it was edited from.
     Detach,
-    /// The referrer is purged with its target: it cannot outlive it.
+    /// The referrer is purged with its target: it cannot outlive it (an account's line, a
+    /// person's reading).
     Purge,
-    /// The purge refuses with a sentence while the referrer exists
-    /// ([`purge_refusal`]).
+    /// The purge refuses with a sentence while the referrer exists ([`purge_refusal`]).
     Refuse,
     /// The origin's follow ends with its target.
     Forget,
+    /// What the target held. What the trash took with it is gone first (`trashed_by`). Everything
+    /// else still homed in a holder that is in the trash goes too (it is in the trash with it);
+    /// a holder that has no trash lets what may sit at the top move there and purges the rest.
+    /// A purge is never refused for what its target holds.
+    Home,
+    /// The referrer's own row goes and nothing else: a split filed under a purged category. Money
+    /// first files the parts again under a live group. Without a live group, any transaction part
+    /// in the category subtree blocks the purge until the member reassigns it
+    /// ([`crate::commands::txn::refile_parts_of`]).
+    Drop,
 }
 
-/// Every foreign key into an entity (or a kind's table) that deletes nothing
-/// itself (`ON DELETE NO ACTION`), and what a purge does about it:
-/// `(table, the key's columns as PRAGMA foreign_key_list states them, rule)`.
+/// Every foreign key into an entity (or a kind's table) that deletes nothing itself
+/// (`ON DELETE NO ACTION`), and what a purge does about it: `(table, the key's columns as
+/// PRAGMA foreign_key_list states them, rule)`.
 ///
-/// A commitment test (`commitments.rs`) derives the same list from the founded
-/// file and requires it equal, so a pointer added to the schema without a
-/// purge rule fails there and not in a member's vault.
+/// `tests/purge_rules.rs` derives the same list from the founded file and requires it equal, so a
+/// pointer added to the schema without a purge rule fails there and not in a member's vault.
 pub const PURGE_RULES: &[(&str, &str, PurgeRule)] = &[
-    ("activity", "type_id,type_kind", PurgeRule::Refuse),
-    ("activity", "place_id", PurgeRule::Detach),
-    ("concept", "parent_id", PurgeRule::Detach),
-    ("container", "parent_id", PurgeRule::Detach),
-    ("document", "folder_id,folder_kind", PurgeRule::Detach),
-    ("event", "calendar_id,calendar_kind", PurgeRule::Refuse),
+    ("entity", "parent_id,parent_kind", PurgeRule::Home),
     ("event", "place_id", PurgeRule::Detach),
-    ("note", "notebook_id,notebook_kind", PurgeRule::Detach),
     ("occurrence", "place_id", PurgeRule::Detach),
     ("origin", "fills,fills_kind", PurgeRule::Forget),
-    ("photo", "place_id", PurgeRule::Detach),
     ("photo", "edited_from", PurgeRule::Detach),
-    ("task", "section_id,section_kind", PurgeRule::Detach),
-    ("task", "project_id,project_kind", PurgeRule::Detach),
-    ("task", "parent_id", PurgeRule::Detach),
-    ("task", "series_id", PurgeRule::Detach),
-    ("txn", "category_id,category_kind", PurgeRule::Detach),
-    ("txn", "account_id,currency", PurgeRule::Purge),
+    ("photo", "place_id", PurgeRule::Detach),
+    ("reading", "person_id", PurgeRule::Purge),
+    ("source", "entity_id,entity_kind", PurgeRule::Detach),
+    ("touch", "place_id", PurgeRule::Detach),
+    ("touch", "type_id,type_kind", PurgeRule::Refuse),
+    ("txn", "account_id", PurgeRule::Purge),
+    ("txn_split", "category_id,category_kind", PurgeRule::Drop),
     ("vault", "self_id,self_kind", PurgeRule::Refuse),
+    ("workout", "place_id", PurgeRule::Detach),
+    ("workout", "type_id,type_kind", PurgeRule::Refuse),
 ];
 
-/// A sentence when this kind of entity cannot be purged as it stands.
-fn purge_refusal(connection: &Connection, found: &Found) -> Result<Option<String>> {
+/// A sentence when this is one of the two rows a vault cannot do without: its owner, and the
+/// calendar it is founded with. Neither is trashed, purged or merged away.
+pub(crate) fn protected(connection: &Connection, found: &Found) -> Result<Option<String>> {
     if is_self(connection, &found.id)? {
         return Ok(Some(
             "this is you; a vault cannot do without its owner".to_owned(),
         ));
     }
-    let refusal = match found.kind {
-        Kind::Flag => Some("a flag is built in and cannot be removed".to_owned()),
-        Kind::Calendar => {
-            if found.id == DEFAULT_CALENDAR_ID {
-                return Ok(Some(
-                    "this is the calendar every vault is founded with; it cannot be removed"
-                        .to_owned(),
-                ));
+    if found.id == DEFAULT_CALENDAR_ID {
+        return Ok(Some(
+            "this is the calendar every vault is founded with; it cannot be removed".to_owned(),
+        ));
+    }
+    Ok(None)
+}
+
+/// Category children are the only held rows whose purge destination is their parent category.
+/// Reuse the normal purge-child planner to collect just that category subtree before checking the
+/// final group destination; no row is changed during this preflight.
+fn category_purge_scope(connection: &Connection, root: &str) -> Result<Vec<String>> {
+    let mut categories = Vec::new();
+    let mut pending = vec![root.to_owned()];
+    let mut seen = HashSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let Some(found) = find(connection, &id)? else {
+            continue;
+        };
+        if found.kind != Kind::Category {
+            continue;
+        }
+        categories.push(id.clone());
+        for child in purge_children(connection, &id, &found, None)? {
+            if find(connection, &child)?.is_some_and(|child| child.kind == Kind::Category) {
+                pending.push(child);
             }
-            // Events that went to the trash WITH the calendar are purged with it; any other is
-            // still the member's.
-            let events = count(
-                connection,
-                "SELECT COUNT(*) FROM event ev JOIN entity en ON en.id = ev.id
-                  WHERE ev.calendar_id = ?1
-                    AND en.deleted_at IS NOT (SELECT deleted_at FROM entity WHERE id = ?1)",
-                &found.id,
-            )?;
-            (events > 0).then(|| {
-                format!(
-                    "{events} event{} still on “{}”; move or delete {} first",
-                    if events == 1 { " is" } else { "s are" },
+        }
+    }
+    Ok(categories)
+}
+
+/// A sentence when this kind of entity cannot be purged as it stands.
+fn purge_refusal(connection: &Connection, found: &Found) -> Result<Option<String>> {
+    if let Some(sentence) = protected(connection, found)? {
+        return Ok(Some(sentence));
+    }
+    if found.kind == Kind::Category {
+        let found_bytes = crate::id::parse_id_bytes(&found.id)?;
+        let live_group: Option<String> = connection
+            .query_row(
+                "SELECT g.id FROM entity c JOIN entity g ON g.id = c.parent_id
+                  WHERE c.id = ?1 AND g.deleted_at IS NULL",
+                [found_bytes],
+                |row| crate::id::get_id(row, 0),
+            )
+            .optional()?;
+        if live_group.is_none() {
+            let scope = category_purge_scope(connection, &found.id)?;
+            let affected = crate::commands::txn::ungrouped_purge_transactions(connection, &scope)?;
+            if affected > 0 {
+                return Ok(Some(format!(
+                    "“{}” is used in {affected} {}. Reassign their parts before permanently deleting this category.",
                     found.title,
-                    if events == 1 { "it" } else { "them" },
-                )
-            })
+                    if affected == 1 {
+                        "transaction"
+                    } else {
+                        "transactions"
+                    }
+                )));
+            }
         }
-        Kind::WorkoutKind | Kind::ActivityKind => {
-            let used = count(
-                connection,
-                "SELECT COUNT(*) FROM activity WHERE type_id = ?1",
-                &found.id,
-            )?;
-            (used > 0).then(|| {
-                format!(
-                    "{used} {} use “{}”; change them first",
-                    if used == 1 { "activity" } else { "activities" },
-                    found.title
-                )
-            })
+    }
+    for (table, columns, rule) in PURGE_RULES {
+        let first = columns.split(',').next().unwrap_or_default();
+        match (rule, *table) {
+            (PurgeRule::Refuse, "vault") => {}
+            (PurgeRule::Refuse, table) => {
+                let used = count(
+                    connection,
+                    &format!("SELECT COUNT(*) FROM {table} WHERE {first} = ?1"),
+                    &found.id,
+                )?;
+                if used > 0 {
+                    return Ok(Some(format!(
+                        "{used} {} use “{}”; change them first",
+                        if used == 1 { "activity" } else { "activities" },
+                        found.title
+                    )));
+                }
+            }
+            _ => {}
         }
-        _ => None,
-    };
-    Ok(refusal)
+    }
+    Ok(None)
 }
 
-pub(crate) fn trash_stamp(ctx: &CommandCtx<'_, '_>) -> Result<(String, String)> {
-    let at = crate::clock::parse_iso_ms(&ctx.now).ok_or_else(|| VaultError::Invariant {
-        context: format!("`{}` is not an instant this vault writes", ctx.now),
-    })?;
-    Ok((
-        ctx.now.clone(),
-        crate::clock::format_iso_ms(at + TRASH_DAYS * 86_400_000),
-    ))
+pub(crate) fn trash_stamp(ctx: &CommandCtx<'_, '_>) -> Result<(i64, i64)> {
+    Ok((ctx.now_ms, ctx.now_ms + TRASH_DAYS * 86_400_000))
 }
 
-/// Trash one entity at `(deleted_at, purge_at)`; its live members follow it.
+/// Trash one entity at `(deleted_at, purge_at)`; what it holds follows it, each row naming its own
+/// holder in `trashed_by`.
 ///
 /// **The owner's person is refused by every path** (a follower's absence, a
 /// merge, a member's trash): this is the one place that takes anything to the
@@ -404,7 +716,7 @@ pub(crate) fn trash_stamp(ctx: &CommandCtx<'_, '_>) -> Result<(String, String)> 
 pub(crate) fn trash_one(
     ctx: &CommandCtx<'_, '_>,
     id: &str,
-    stamp: &(String, String),
+    stamp: &(i64, i64),
     trashed: &mut Vec<String>,
 ) -> Result<()> {
     if is_self(ctx.connection(), id)? {
@@ -413,123 +725,345 @@ pub(crate) fn trash_one(
             detail: "this is you; a vault cannot do without its owner".to_owned(),
         });
     }
+    trash_row(ctx, id, None, stamp, trashed)
+}
+
+fn trash_row(
+    ctx: &CommandCtx<'_, '_>,
+    id: &str,
+    by: Option<&str>,
+    stamp: &(i64, i64),
+    trashed: &mut Vec<String>,
+) -> Result<()> {
     let found = require(ctx.connection(), id)?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let by_bytes = crate::id::parse_opt_id_bytes(by)?;
     ctx.connection().execute(
-        "UPDATE entity SET deleted_at = ?2, purge_at = ?3 WHERE id = ?1",
-        rusqlite::params![id, stamp.0, stamp.1],
+        "UPDATE entity SET deleted_at = ?2, purge_at = ?3, trashed_by = ?4 WHERE id = ?1",
+        rusqlite::params![id_bytes, stamp.0, stamp.1, by_bytes],
     )?;
     trashed.push(id.to_owned());
-    for member in members(ctx.connection(), &found)? {
-        if !is_self(ctx.connection(), &member)?
-            && find(ctx.connection(), &member)?.is_some_and(|m| m.deleted_at.is_none())
-        {
-            trash_one(ctx, &member, stamp, trashed)?;
+    // Only what is still live follows: a row trashed on its own earlier stays what it was, and
+    // so stays out of this holder's restore.
+    for member in held(ctx.connection(), &found)? {
+        if !is_self(ctx.connection(), &member)? {
+            trash_row(ctx, &member, Some(id), stamp, trashed)?;
         }
     }
     Ok(())
 }
 
-/// Purge one entity, and whatever went to the trash with it; move the rest of
-/// what pointed at it to the top level.
+/// Entity rows whose purge must happen before this row. `empty_trash` uses the same dependency
+/// graph to pick bounded leaf work; `purge_one` uses it to retain contents-before-holder order.
+fn purge_children(
+    connection: &Connection,
+    id: &str,
+    found: &Found,
+    stop_after: Option<usize>,
+) -> Result<Vec<String>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let query_ids = |sql: &str| -> Result<Vec<String>> {
+        if let Some(limit) = stop_after {
+            let sql = format!("{sql} LIMIT ?2");
+            Ok(connection
+                .prepare_cached(&sql)?
+                .query_map(
+                    rusqlite::params![id_bytes, limit.saturating_add(1) as i64],
+                    |row| crate::id::get_id(row, 0),
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?)
+        } else {
+            ids(connection, sql, id)
+        }
+    };
+    let mut children = Vec::new();
+    let mut seen = HashSet::new();
+    extend_unique(
+        &mut children,
+        &mut seen,
+        query_ids("SELECT id FROM entity WHERE trashed_by = ?1 ORDER BY n DESC")?,
+    );
+    if stop_after.is_some_and(|limit| children.len() > limit) {
+        return Ok(children);
+    }
+    for (table, columns, rule) in PURGE_RULES {
+        let first = columns.split(',').next().unwrap_or_default();
+        match rule {
+            PurgeRule::Purge => extend_unique(
+                &mut children,
+                &mut seen,
+                query_ids(&format!("SELECT id FROM {table} WHERE {first} = ?1"))?,
+            ),
+            PurgeRule::Home => {
+                let sql = if stop_after.is_some() {
+                    "SELECT e.id FROM entity e JOIN entity_kind k ON k.code = e.kind
+                      WHERE e.parent_id = ?1 AND (?2 OR k.may_be_top = 0)
+                      ORDER BY e.n DESC LIMIT ?3"
+                } else {
+                    "SELECT e.id FROM entity e JOIN entity_kind k ON k.code = e.kind
+                      WHERE e.parent_id = ?1 AND (?2 OR k.may_be_top = 0)
+                      ORDER BY e.n DESC"
+                };
+                let held: Vec<String> = if let Some(limit) = stop_after {
+                    connection
+                        .prepare_cached(sql)?
+                        .query_map(
+                            rusqlite::params![
+                                id_bytes,
+                                found.deleted_at.is_some(),
+                                limit.saturating_add(1) as i64
+                            ],
+                            |row| crate::id::get_id(row, 0),
+                        )?
+                        .collect::<rusqlite::Result<_>>()?
+                } else {
+                    connection
+                        .prepare_cached(sql)?
+                        .query_map(
+                            rusqlite::params![id_bytes, found.deleted_at.is_some()],
+                            |row| crate::id::get_id(row, 0),
+                        )?
+                        .collect::<rusqlite::Result<_>>()?
+                };
+                extend_unique(&mut children, &mut seen, held);
+            }
+            PurgeRule::Detach | PurgeRule::Drop | PurgeRule::Forget | PurgeRule::Refuse => {}
+        }
+        if stop_after.is_some_and(|limit| children.len() > limit) {
+            return Ok(children);
+        }
+    }
+    Ok(children)
+}
+
+fn extend_unique(into: &mut Vec<String>, seen: &mut HashSet<String>, rows: Vec<String>) {
+    for child in rows {
+        if seen.insert(child.clone()) {
+            into.push(child);
+        }
+    }
+}
+
+/// Whether a complete purge dependency closure fits in `remaining` entity rows. Every child query
+/// stops after `remaining + 1`, so a very large holder is refused for this limited pass without
+/// materializing its full subtree.
+fn purge_closure_fits(connection: &Connection, id: &str, remaining: usize) -> Result<bool> {
+    let mut seen = HashSet::new();
+    let mut stack = vec![id.to_owned()];
+    while let Some(current) = stack.pop() {
+        if !seen.insert(current.clone()) {
+            continue;
+        }
+        if seen.len() > remaining {
+            return Ok(false);
+        }
+        let Some(found) = find(connection, &current)? else {
+            continue;
+        };
+        let children = purge_children(connection, &current, &found, Some(remaining - seen.len()))?;
+        if seen.len().saturating_add(children.len()) > remaining {
+            return Ok(false);
+        }
+        stack.extend(children);
+    }
+    Ok(true)
+}
+
+/// A due Person's reading rows are a `PurgeRule` dependency but are not themselves trashed with
+/// the person. Remove only the indexed prefix that fits this maintenance batch; the person stays
+/// due and the next pass reads the new prefix after these rows have gone.
+fn purge_person_reading_prefix(
+    ctx: &CommandCtx<'_, '_>,
+    person_id: &str,
+    limit: usize,
+    purged: &mut Vec<String>,
+) -> Result<()> {
+    let person_bytes = crate::id::parse_id_bytes(person_id)?;
+    let readings: Vec<String> = ctx
+        .connection()
+        .prepare_cached(
+            "SELECT id FROM reading INDEXED BY reading_by_person
+              WHERE person_id = ?1 ORDER BY metric, at, id LIMIT ?2",
+        )?
+        .query_map(rusqlite::params![person_bytes, limit as i64], |row| {
+            crate::id::get_id(row, 0)
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for reading_id in readings {
+        purge_one(ctx, &reading_id, purged)?;
+    }
+    Ok(())
+}
+
+/// Purge one entity, contents first: what the trash took with it (and theirs in turn), then
+/// [`PURGE_RULES`] for whatever else pointed at it.
 pub(crate) fn purge_one(
     ctx: &CommandCtx<'_, '_>,
     id: &str,
     purged: &mut Vec<String>,
 ) -> Result<()> {
     let connection = ctx.connection();
-    let Some(found) = find(connection, id)? else {
-        return Ok(());
-    };
-    // What cannot live without the holder goes with it; what went to the trash
-    // with it goes too. Everything else is detached below.
-    for member in members(connection, &found)? {
-        let Some(m) = find(connection, &member)? else {
+    // A holder can contain an arbitrarily large number of rows. Walk that graph explicitly in
+    // post-order so neither a deep home chain nor a wide account/person cascade consumes the Rust
+    // call stack. `seen` also prevents a malformed or multiply referenced graph from scheduling a
+    // row more than once; the schema's own foreign keys still decide whether its deletion is valid.
+    let mut stack = vec![(id.to_owned(), false)];
+    let mut seen = HashSet::from([id.to_owned()]);
+    while let Some((current, expanded)) = stack.pop() {
+        let Some(found) = find(connection, &current)? else {
             continue;
         };
-        let cannot_outlive = matches!(
-            (found.kind, m.kind),
-            (Kind::Project, Kind::Section) | (Kind::Account, Kind::Txn)
-        );
-        let went_with = found.deleted_at.is_some() && m.deleted_at == found.deleted_at;
-        if cannot_outlive || went_with {
-            purge_one(ctx, &member, purged)?;
-        }
-    }
-    for (holder, table, set, column) in DETACH {
-        if *holder != found.kind {
+        if !expanded {
+            let children = purge_children(connection, &current, &found, None)?;
+            stack.push((current, true));
+            for child in children.into_iter().rev() {
+                if seen.insert(child.clone()) {
+                    stack.push((child, false));
+                }
+            }
             continue;
         }
-        // The host/child auto-touch TEMP triggers stamp `updated_at` and re-index every detached
-        // referrer (including `occurrence` → `series_id`) automatically.
-        connection.execute(
-            &format!("UPDATE {table} SET {set} WHERE {column} = ?1"),
-            [id],
-        )?;
-    }
-    // An album's cover is a photograph's bytes: once those are purged the cover
-    // goes, so the bytes are not held by a picture of something that is gone.
-    if found.kind == Kind::Photo {
-        connection.execute(
-            "UPDATE container SET cover = NULL
-              WHERE cover = (SELECT blob FROM photo WHERE id = ?1)",
-            [id],
-        )?;
-    }
-    // WHAT AN ORIGIN FILLS IS THE TARGET OF ITS FOLLOW, for whatever kind it
-    // is (an account, a calendar, a folder): the follow stops with it, as
-    // `follow.stop` stops one. The sources it kept are forgotten (the rows they
-    // named stay the member's own, or are already gone with the target and
-    // leave only their tombstones), and the origin is retired.
-    connection.execute(
-        "DELETE FROM source WHERE origin_id IN (SELECT id FROM origin WHERE fills = ?1)",
-        [id],
-    )?;
-    connection.execute("DELETE FROM origin WHERE fills = ?1", [id])?;
-    // The people and things a note was about lose its words from their search
-    // text; they are not touched, only re-indexed.
-    for target in ids(
-        connection,
-        "SELECT to_id FROM edge WHERE from_id = ?1 AND rel IN ('about', 'links')",
-        id,
-    )? {
-        ctx.mark_for_index(&target);
-    }
-    // What the purged entity labelled (a tag on things, a list or album that
-    // held them, a relation between people) loses its title from their text;
-    // the edges go with the entity, so they are named before it goes.
-    for labelled in ids(
-        connection,
-        "SELECT from_id FROM edge WHERE to_id = ?1 AND rel = 'tagged'
+
+        let id = current.as_str();
+        let id_bytes = crate::id::parse_id_bytes(id)?;
+        for (table, columns, rule) in PURGE_RULES {
+            let first = columns.split(',').next().unwrap_or_default();
+            match rule {
+                PurgeRule::Detach => {
+                    if *table == "source" {
+                        crate::commands::follow::merge::tombstone_sources_for_entity(
+                            connection, &id_bytes,
+                        )?;
+                    } else {
+                        let set = columns
+                            .split(',')
+                            .map(|column| format!("{column} = NULL"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        // The host/child auto-touch TEMP triggers stamp `updated_at` and re-index every
+                        // detached referrer.
+                        connection.execute(
+                            &format!("UPDATE {table} SET {set} WHERE {first} = ?1"),
+                            [id_bytes],
+                        )?;
+                    }
+                }
+                // These referrers were scheduled above and have now been purged before this row.
+                PurgeRule::Purge => {}
+                PurgeRule::Home => {
+                    // Whatever is still homed here: in the trash with a holder that is in it, so it
+                    // goes; or, of a holder with no trash, it goes only if it needs a home.
+                    let detached =
+                        ids(connection, "SELECT id FROM entity WHERE parent_id = ?1", id)?;
+                    connection.execute(
+                    "UPDATE entity SET parent_id = NULL, parent_kind = NULL WHERE parent_id = ?1",
+                    [id_bytes],
+                )?;
+                    for row in &detached {
+                        ctx.touch(row)?;
+                    }
+                }
+                PurgeRule::Drop => {
+                    // A line left with other parts must still sum: Money says what becomes of them.
+                    if *table == "txn_split" {
+                        crate::commands::txn::refile_parts_of(ctx, id)?;
+                    }
+                    connection.execute(
+                        &format!("DELETE FROM {table} WHERE {first} = ?1"),
+                        [id_bytes],
+                    )?;
+                }
+                // WHAT AN ORIGIN FILLS IS THE TARGET OF ITS FOLLOW, for whatever kind it is (an
+                // account, a calendar, a folder): the follow stops with it, as `follow.stop` stops
+                // one. The sources it kept are forgotten (the rows they named stay the member's own,
+                // or are already gone with the target and leave only their tombstones), and the
+                // origin goes.
+                PurgeRule::Forget => {
+                    connection.execute(
+                    "DELETE FROM source WHERE origin_id IN (SELECT id FROM origin WHERE fills = ?1)",
+                    [id_bytes],
+                )?;
+                    connection.execute("DELETE FROM origin WHERE fills = ?1", [id_bytes])?;
+                }
+                PurgeRule::Refuse => {}
+            }
+        }
+        // A guest that is only this person has nothing left to be but a row with no address and no
+        // person, which the table refuses: those go before the person does, the others let go.
+        if found.kind == Kind::Person {
+            for event in ids(
+                connection,
+                "SELECT DISTINCT event_id FROM event_guest WHERE person_id = ?1 AND address IS NULL",
+                id,
+            )? {
+                let event_bytes = crate::id::parse_id_bytes(&event)?;
+                connection.execute(
+                "DELETE FROM event_guest WHERE event_id = ?1 AND person_id = ?2 AND address IS NULL",
+                [event_bytes, id_bytes],
+            )?;
+                ctx.touch(&event)?;
+            }
+        }
+        // Album covers reference `photo(id)` with `ON DELETE SET NULL`, so purging one copy
+        // clears only albums whose cover is that exact photograph, leaving duplicate-byte photos intact.
+        // The people and things a note was about lose its words from their search
+        // text; they are not touched, only re-indexed.
+        for target in ids(
+            connection,
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'about'",
+            id,
+        )? {
+            ctx.mark_for_index(&target);
+        }
+        // What the purged entity labelled (a tag on things, a list or album that
+        // held them, a relation between people) loses its title from their text;
+        // the edges go with the entity, so they are named before it goes.
+        for labelled in ids(
+            connection,
+            "SELECT from_id FROM edge WHERE to_id = ?1 AND rel = 'tagged'
          UNION SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'contains'
          UNION SELECT from_id FROM edge WHERE label_id = ?1
          UNION SELECT to_id FROM edge WHERE label_id = ?1",
-        id,
-    )? {
-        ctx.mark_for_index(&labelled);
-    }
-    // The index forgets the entity FIRST: a purge names the words the entity holds
-    // now (`index::purge`), and a Locker item's plain text is its sidecars' rows.
-    crate::index::purge(connection, id)?;
-    // A Locker item's sidecars are deleted explicitly, in this commit, though
-    // they declare ON DELETE CASCADE. A cascade would fire the same `AFTER DELETE` triggers (the
-    // commit's touch triggers and the history's rely on that for every other child); the explicit
-    // deletes only keep the order plain: sidecars, then the item row, then the entity. Its
-    // receipts stay: they name it by value.
-    if found.kind == Kind::LockerItem {
-        for table in [
-            "locker_item_field",
-            "locker_item_address",
-            "locker_item_passkey",
-            "locker_item_alias",
-        ] {
-            connection.execute(&format!("DELETE FROM {table} WHERE item_id = ?1"), [id])?;
+            id,
+        )? {
+            ctx.mark_for_index(&labelled);
         }
-        connection.execute("DELETE FROM locker_item WHERE id = ?1", [id])?;
+        // The index forgets the entity FIRST: a purge names the words the entity holds
+        // now (`index::purge`), and a Locker item's plain text is its sidecars' rows.
+        crate::index::purge(connection, id)?;
+        // A Locker item's sidecars are deleted explicitly, in this commit, though
+        // they declare ON DELETE CASCADE. A cascade would fire the same `AFTER DELETE` triggers (the
+        // commit's touch triggers and the history's rely on that for every other child); the explicit
+        // deletes only keep the order plain: sidecars, then the item row, then the entity.
+        if found.kind == Kind::LockerItem {
+            for table in ["locker_item_field", "locker_item_passkey"] {
+                connection.execute(
+                    &format!("DELETE FROM {table} WHERE item_id = ?1"),
+                    [id_bytes],
+                )?;
+            }
+            connection.execute("DELETE FROM locker_item WHERE id = ?1", [id_bytes])?;
+        }
+        connection.execute(
+            "DELETE FROM edge WHERE label_id = ?1 AND label_id <> x''",
+            [id_bytes],
+        )?;
+        connection.execute("DELETE FROM entity WHERE id = ?1", [id_bytes])?;
+        purged.push(id.to_owned());
     }
-    connection.execute("DELETE FROM entity WHERE id = ?1", [id])?;
-    purged.push(id.to_owned());
     Ok(())
 }
+
+const BY_IDS: &str = r#"{
+  "type": "object",
+  "anyOf": [{ "required": ["id"] }, { "required": ["ids"] }],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "ids": { "type": "array", "minItems": 1, "maxItems": 500,
+             "items": { "type": "string", "minLength": 1 } }
+  }
+}"#;
 
 const BY_ID: &str = r#"{
   "type": "object",
@@ -543,12 +1077,29 @@ fn pre_retitle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         Ok(found) => found,
         Err(sentence) => return Ok(Some(sentence)),
     };
-    if found.kind == Kind::Flag {
-        return Ok(Some("a flag is built in and keeps its name".to_owned()));
+    let title = if found.kind == Kind::Category {
+        crate::commands::money::category_retitle_title(ctx.required_str("title")?)
+    } else {
+        ctx.required_str("title")?.trim().to_owned()
+    };
+    // A kind that carries no title (a reading's is empty: the screen formats the figure).
+    let may_be_named: bool = ctx.connection().query_row(
+        "SELECT may_be_named FROM entity_kind WHERE code = ?1",
+        [found.kind.as_str()],
+        |row| row.get(0),
+    )?;
+    if !may_be_named && !title.is_empty() {
+        return Ok(Some(format!("a {} has no name", found.kind.noun())));
     }
-    // A photograph may have no title at all; nothing else may.
-    if found.kind != Kind::Photo && ctx.required_str("title")?.trim().is_empty() {
+    // A photograph may have no title at all; nothing else that is named may.
+    if may_be_named && found.kind != Kind::Photo && title.is_empty() {
         return Ok(Some(format!("a {} needs a name", found.kind.noun())));
+    }
+    if found.kind == Kind::Category
+        && let Some(sentence) =
+            crate::commands::money::category_retitle_refusal(ctx.connection(), &found.id, &title)?
+    {
+        return Ok(Some(sentence));
     }
     Ok(None)
 }
@@ -564,13 +1115,50 @@ struct ByIdInput {
     id: String,
 }
 
+/// THE ONE PATH THAT RENAMES A ROW: a kind's own edit command that takes a title calls this, so
+/// the mentions waiting for the new title resolve ([`crate::commands::note::resolve_waiting`]).
+/// Returns whether the title changed.
+pub(crate) fn rename(ctx: &CommandCtx<'_, '_>, id: &str, title: &str) -> Result<bool> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let changed = ctx.connection().execute(
+        "UPDATE entity SET title = ?2 WHERE id = ?1 AND title <> ?2",
+        rusqlite::params![id_bytes, title],
+    )?;
+    if changed > 0 {
+        let kind: Option<String> = ctx
+            .connection()
+            .query_row("SELECT kind FROM entity WHERE id = ?1", [id_bytes], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        if kind.as_deref() == Some(Kind::Category.as_str()) {
+            crate::commands::money::retitle_category_keys(ctx.connection(), id, title)?;
+        }
+        if kind.as_deref() == Some(Kind::Note.as_str()) {
+            crate::commands::note::sync_sort_title(ctx.connection(), id)?;
+        }
+        crate::commands::note::resolve_waiting(ctx, id)?;
+        let note: bool = ctx.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND teaching_starter = 1)",
+            [id_bytes],
+            |row| row.get(0),
+        )?;
+        if note {
+            crate::commands::note::clear_teaching_starter(ctx, id)?;
+        }
+    }
+    Ok(changed > 0)
+}
+
 fn retitle(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: RetitleInput = ctx.parse_input()?;
-    let title = input.title.trim();
-    ctx.connection().execute(
-        "UPDATE entity SET title = ?2 WHERE id = ?1",
-        [input.id.as_str(), title],
-    )?;
+    let kind = find(ctx.connection(), &input.id)?.map(|found| found.kind);
+    let title = if kind == Some(Kind::Category) {
+        crate::commands::money::category_retitle_title(&input.title)
+    } else {
+        input.title.trim().to_owned()
+    };
+    rename(ctx, &input.id, &title)?;
     with_rev(
         ctx,
         &input.id,
@@ -583,26 +1171,32 @@ fn pre_trash(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         Ok(found) => found,
         Err(sentence) => return Ok(Some(sentence)),
     };
-    if is_self(ctx.connection(), &found.id)? {
-        return Ok(Some(
-            "this is you; a vault cannot do without its owner".to_owned(),
-        ));
-    }
-    if found.id == DEFAULT_CALENDAR_ID {
-        return Ok(Some(
-            "this is the calendar every vault is founded with; it cannot be removed".to_owned(),
-        ));
+    if let Some(sentence) = protected(ctx.connection(), &found)? {
+        return Ok(Some(sentence));
     }
     Ok((!found.kind.has_trash())
         .then(|| format!("a {} is deleted, not moved to the trash", found.kind.noun())))
 }
 
+fn pre_trash_each(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    ctx.check_each(pre_trash)
+}
+
 fn trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
-    let input: ByIdInput = ctx.parse_input()?;
     let stamp = trash_stamp(ctx)?;
     let mut trashed = Vec::new();
-    trash_one(ctx, &input.id, &stamp, &mut trashed)?;
-    Ok(serde_json::json!({ "trashed": trashed, "purge_at": stamp.1 }))
+    for id in ctx.target_ids() {
+        // A row an earlier one of the same list already took with it keeps its holder's name.
+        if find(ctx.connection(), &id)?.is_some_and(|found| found.deleted_at.is_none()) {
+            trash_one(ctx, &id, &stamp, &mut trashed)?;
+        }
+    }
+    for id in &trashed {
+        if find(ctx.connection(), id)?.is_some_and(|found| found.kind == Kind::Touch) {
+            crate::commands::touch::refresh_last_touch_for_touch(ctx.connection(), id)?;
+        }
+    }
+    Ok(serde_json::json!({ "trashed": trashed, "purge_at": crate::clock::format_iso_ms(stamp.1) }))
 }
 
 fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -613,24 +1207,18 @@ fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if found.deleted_at.is_none() {
         return Ok(Some(format!("“{}” is not in the trash", found.title)));
     }
-    // An event is not brought back into a calendar that is in the trash: the calendar comes back
-    // first, and takes with it the events that went with it.
-    if found.kind == Kind::Event {
-        let calendar: Option<String> = ctx
-            .connection()
-            .query_row(
-                "SELECT c.title FROM event ev JOIN entity c ON c.id = ev.calendar_id
-                  WHERE ev.id = ?1 AND c.deleted_at IS NOT NULL",
-                [&found.id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(title) = calendar {
-            return Ok(Some(format!(
-                "“{}” is on “{title}”, which is in the trash; restore the calendar first",
-                found.title
-            )));
-        }
+    // ONE ITEM COMES OUT OF A TRASHED HOLDER ("I trashed the folder but need this file"): at the
+    // top level, where its kind may sit. A kind that needs a home (an event, a section) is not
+    // brought back into a trashed one: the holder comes back first.
+    // A photograph or document captured inside an item comes back only with the item: alone it
+    // would land in the library, where it never was.
+    if let Some(title) = trashed_home(ctx.connection(), &found.id)?
+        && (!may_be_top(ctx.connection(), found.kind)? || is_capture(ctx.connection(), &found)?)
+    {
+        return Ok(Some(format!(
+            "“{}” is in “{title}”, which is in the trash; restore “{title}” first",
+            found.title
+        )));
     }
     // THE GRACE WINDOW REFUSES NOTHING. An overdue row is emptied by the pass
     // at launch (`Vault::empty_overdue_trash`); until that pass runs it is a
@@ -638,43 +1226,95 @@ fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// Everything that went to the trash together with `holder`, however deep.
-fn went_with(connection: &Connection, holder: &Found) -> Result<Vec<String>> {
-    let mut found = Vec::new();
-    for member in members(connection, holder)? {
-        let Some(m) = find(connection, &member)? else {
-            continue;
-        };
-        if m.deleted_at == holder.deleted_at {
-            found.extend(went_with(connection, &m)?);
-            found.push(member);
-        }
+/// Whether this is a photograph or document filed inside an item (not in a folder).
+fn is_capture(connection: &Connection, found: &Found) -> Result<bool> {
+    if !matches!(found.kind, Kind::Photo | Kind::Document) {
+        return Ok(false);
     }
-    Ok(found)
+    let id_bytes = crate::id::parse_id_bytes(&found.id)?;
+    Ok(connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.parent_kind
+                         WHERE e.id = ?1 AND e.parent_kind NOT IN (SELECT code FROM vocab WHERE domain = 'container_kind'))",
+        [id_bytes],
+        |row| row.get(0),
+    )?)
 }
 
-/// Bring one entity back from the trash, and what went to the trash with it.
+/// The title of this row's home when the home is in the trash.
+fn trashed_home(connection: &Connection, id: &str) -> Result<Option<String>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    Ok(connection
+        .query_row(
+            "SELECT h.title FROM entity e JOIN entity h ON h.id = e.parent_id
+              WHERE e.id = ?1 AND h.deleted_at IS NOT NULL",
+            [id_bytes],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn may_be_top(connection: &Connection, kind: Kind) -> Result<bool> {
+    Ok(connection.query_row(
+        "SELECT may_be_top FROM entity_kind WHERE code = ?1",
+        [kind.as_str()],
+        |row| row.get(0),
+    )?)
+}
+
+/// Bring one entity back from the trash, and what its trash took with it: the rows that name it
+/// in `trashed_by`, and the rows that name those. A row trashed on its own names no one and stays.
 pub(crate) fn restore_one(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Vec<String>> {
-    let holder = require(ctx.connection(), id)?;
     let mut restored = Vec::new();
-    // What went to the trash WITH the holder (its members, and theirs in turn)
-    // comes back with it; what was already there stays where it was.
-    let with_it = went_with(ctx.connection(), &holder)?;
-    for target in std::iter::once(id.to_owned()).chain(with_it) {
+    // Out of a trashed home it comes back at the top level; a live home is where it returns to.
+    if trashed_home(ctx.connection(), id)?.is_some() {
+        let id_bytes = crate::id::parse_id_bytes(id)?;
         ctx.connection().execute(
-            "UPDATE entity SET deleted_at = NULL, purge_at = NULL WHERE id = ?1",
-            [&target],
+            "UPDATE entity SET parent_id = NULL, parent_kind = NULL WHERE id = ?1",
+            [id_bytes],
         )?;
-        restored.push(target);
+    }
+    restore_row(ctx, id, &mut restored)?;
+    for restored_id in &restored {
+        if find(ctx.connection(), restored_id)?.is_some_and(|found| found.kind == Kind::Touch) {
+            crate::commands::touch::refresh_last_touch_for_touch(ctx.connection(), restored_id)?;
+        }
     }
     Ok(restored)
 }
 
+fn restore_row(ctx: &CommandCtx<'_, '_>, id: &str, restored: &mut Vec<String>) -> Result<()> {
+    // The rows naming it are read first: clearing `id` does not change them, but the order is
+    // the one a reader expects (the holder, then what it held).
+    let with_it = ids(
+        ctx.connection(),
+        "SELECT id FROM entity WHERE trashed_by = ?1 ORDER BY n",
+        id,
+    )?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    ctx.connection().execute(
+        "UPDATE entity SET deleted_at = NULL, purge_at = NULL, trashed_by = NULL WHERE id = ?1",
+        [id_bytes],
+    )?;
+    restored.push(id.to_owned());
+    for member in with_it {
+        restore_row(ctx, &member, restored)?;
+    }
+    Ok(())
+}
+
 /// `entity.restore`.
 fn restore(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
-    let input: ByIdInput = ctx.parse_input()?;
-    let restored = restore_one(ctx, &input.id)?;
+    let mut restored = Vec::new();
+    for id in ctx.target_ids() {
+        if find(ctx.connection(), &id)?.is_some_and(|found| found.deleted_at.is_some()) {
+            restored.extend(restore_one(ctx, &id)?);
+        }
+    }
     Ok(serde_json::json!({ "restored": restored }))
+}
+
+fn pre_restore_each(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    ctx.check_each(pre_restore)
 }
 
 fn pre_purge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -682,6 +1322,9 @@ fn pre_purge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         Ok(found) => found,
         Err(sentence) => return Ok(Some(sentence)),
     };
+    if let Some(sentence) = protected(ctx.connection(), &found)? {
+        return Ok(Some(sentence));
+    }
     if found.kind.has_trash() && found.deleted_at.is_none() {
         return Ok(Some(format!(
             "“{}” is not in the trash; move it there first",
@@ -693,8 +1336,17 @@ fn pre_purge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 fn purge(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: ByIdInput = ctx.parse_input()?;
+    let touch_people = if find(ctx.connection(), &input.id)?.is_some_and(|f| f.kind == Kind::Touch)
+    {
+        crate::commands::touch::people_of_touch(ctx.connection(), &input.id)?
+    } else {
+        Vec::new()
+    };
     let mut purged = Vec::new();
     purge_one(ctx, &input.id, &mut purged)?;
+    for person_id in touch_people {
+        crate::commands::touch::refresh_last_touch(ctx.connection(), &person_id)?;
+    }
     // What nothing names any more is released with it: its bytes, and a
     // thumbnail only it had.
     let released = crate::blob::collect(ctx.connection())?;
@@ -704,10 +1356,46 @@ fn purge(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 }
 
 fn pre_empty(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    for name in ["kind", "with_kind"] {
-        let Some(word) = ctx.optional_str(name) else {
-            continue;
-        };
+    let kinds = match (
+        ctx.input.get("kinds"),
+        ctx.optional_str("kind"),
+        ctx.optional_str("with_kind"),
+    ) {
+        (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
+            return Ok(Some(
+                "Name kinds together, or use `kind` and `with_kind`, not both.".to_owned(),
+            ));
+        }
+        (Some(value), None, None) => {
+            let Some(kinds) = value.as_array() else {
+                return Ok(Some("`kinds` must be a list of kinds.".to_owned()));
+            };
+            if kinds.is_empty() {
+                return Ok(Some("Name at least one kind of trash to empty.".to_owned()));
+            }
+            if kinds.len() > Kind::ALL.len() {
+                return Ok(Some("That list names too many kinds of trash.".to_owned()));
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            let mut result = Vec::with_capacity(kinds.len());
+            for value in kinds {
+                let Some(word) = value.as_str() else {
+                    return Ok(Some("Each kind in `kinds` must be a string.".to_owned()));
+                };
+                if !seen.insert(word) {
+                    return Ok(Some(format!("`{word}` is named more than once.")));
+                }
+                result.push(word.to_owned());
+            }
+            result
+        }
+        (None, kind, with_kind) => kind
+            .into_iter()
+            .chain(with_kind)
+            .map(str::to_owned)
+            .collect(),
+    };
+    for word in &kinds {
         match Kind::parse(word) {
             None => {
                 return Ok(Some(format!(
@@ -720,7 +1408,10 @@ fn pre_empty(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             Some(_) => {}
         }
     }
-    if ctx.optional_str("with_kind").is_some() && ctx.optional_str("kind").is_none() {
+    if ctx.input.get("kinds").is_none()
+        && ctx.optional_str("with_kind").is_some()
+        && ctx.optional_str("kind").is_none()
+    {
         return Ok(Some(
             "`with_kind` names a second kind beside `kind`, which is absent".to_owned(),
         ));
@@ -733,20 +1424,73 @@ const DOOMED_CHUNK: i64 = 64;
 
 #[derive(serde::Deserialize)]
 struct EmptyTrashInput {
+    kinds: Option<Vec<String>>,
     kind: Option<String>,
     with_kind: Option<String>,
-    having: Option<String>,
     due_only: Option<bool>,
     limit: Option<u64>,
     defer_collect: Option<bool>,
+    after: Option<String>,
+}
+
+fn parse_empty_trash_cursor(after: Option<&str>) -> Result<Option<(i64, i64, bool)>> {
+    let Some(after) = after.filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let mut fields = after.split('\u{1f}');
+    let (Some(raw_at), Some(raw_n), Some(raw_deferred)) =
+        (fields.next(), fields.next(), fields.next())
+    else {
+        return Err(VaultError::InvalidInput {
+            name: "after".to_owned(),
+            detail: "the trash cursor is not valid".to_owned(),
+        });
+    };
+    let at = raw_at
+        .parse::<i64>()
+        .ok()
+        .filter(|at| *at >= 0)
+        .ok_or_else(|| VaultError::InvalidInput {
+            name: "after".to_owned(),
+            detail: "the trash cursor is not valid".to_owned(),
+        })?;
+    let n = raw_n
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n >= 0)
+        .ok_or_else(|| VaultError::InvalidInput {
+            name: "after".to_owned(),
+            detail: "the trash cursor is not valid".to_owned(),
+        })?;
+    let deferred = match raw_deferred {
+        "0" => false,
+        "1" => true,
+        _ => {
+            return Err(VaultError::InvalidInput {
+                name: "after".to_owned(),
+                detail: "the trash cursor is not valid".to_owned(),
+            });
+        }
+    };
+    if fields.next().is_some() {
+        return Err(VaultError::InvalidInput {
+            name: "after".to_owned(),
+            detail: "the trash cursor is not valid".to_owned(),
+        });
+    }
+    Ok(Some((at, n, deferred)))
+}
+
+fn empty_trash_cursor(at: i64, n: i64, deferred: bool) -> String {
+    format!("{at}\u{1f}{n}\u{1f}{}", u8::from(deferred))
 }
 
 /// Purge what is in the trash: one kind's (with `with_kind`, a second beside it: a People trash holds people and lists), or every kind's; all of it, or only
 /// what has waited out its window; and, with a `limit`, at most that many
-/// roots (what went with them is not counted against it), saying `more` when
-/// something else is due. With `having: "workout"` only the activities that have a workout row
-/// (what Health's trash lists; a touch trashed with its person has none and stays). What cannot
-/// be purged as it stands (a calendar with events, the self person) stays in the trash, and does not stop the rest. With
+/// entity rows, children before their holders, saying `more` when
+/// something else is due. A target refused by its kind's purge rule (such as the owner's person,
+/// the default calendar, or an activity kind that still has live uses) stays in the trash and does
+/// not stop the rest. With
 /// `defer_collect` the bytes nothing names any more are not collected here: the caller of a
 /// pass in batches collects once at its end.
 fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
@@ -754,71 +1498,189 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let due_only = input.due_only.unwrap_or(false);
     let limit = input.limit.and_then(|limit| usize::try_from(limit).ok());
     let defer_collect = input.defer_collect.unwrap_or(false);
+    let mut after = parse_empty_trash_cursor(input.after.as_deref())?;
+    if input.after.is_some() && limit.is_none() {
+        return Err(VaultError::InvalidInput {
+            name: "after".to_owned(),
+            detail: "a trash cursor requires a limited pass".to_owned(),
+        });
+    }
     // A pass that empties only what is overdue trusts the clock only within bounds of the vault's
     // last commit (#1191, V19): otherwise nothing is overdue.
-    if due_only
-        && !crate::time::recurrence::parse_instant_ms(&ctx.now).map_or(Ok(true), |now_ms| {
-            crate::clock::is_credible(ctx.connection(), now_ms)
-        })?
-    {
+    if due_only && !crate::clock::is_credible(ctx.connection(), ctx.now_ms)? {
         return Ok(serde_json::json!({ "purged": 0, "released": [], "more": false }));
     }
-    let kind = input.kind.as_deref();
-    let with_kind = input.with_kind.as_deref();
-    let having = input.having.as_deref();
+    let kinds = input
+        .kinds
+        .unwrap_or_else(|| input.kind.into_iter().chain(input.with_kind).collect());
+    let kind_filter_scan = if kinds.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "AND e.kind IN ({})",
+            (1..=kinds.len())
+                .map(|index| format!("?{}", index + 5))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    };
     let mut purged = Vec::new();
-    let mut roots = 0usize;
     let mut more = false;
+    let mut deferred = after.as_ref().is_some_and(|(_, _, deferred)| *deferred);
+    let mut next_cursor = None;
     // The doomed are read in chunks, in the order they went to the trash, so a pass of a few
     // roots reads a few chunks and not the whole trash (a batch of the launch tidy pays for
     // what it purges, not for what is left).
-    let mut after: Option<(String, i64)> = None;
     'pass: loop {
-        let chunk: Vec<(String, String, i64)> = ctx
-            .connection()
-            .prepare(
-                "SELECT id, deleted_at, n FROM entity
-                  WHERE deleted_at IS NOT NULL
-                    AND (?1 IS NULL OR kind = ?1 OR kind = ?8)
-                    AND (?2 = 0 OR purge_at <= ?3)
-                    AND (?4 IS NULL OR (deleted_at, n) > (?4, ?5))
-                    AND (?7 IS NULL OR (?7 = 'workout'
-                         AND EXISTS (SELECT 1 FROM workout WHERE workout.id = entity.id)))
-                  ORDER BY deleted_at, n LIMIT ?6",
-            )?
-            .query_map(
-                rusqlite::params![
-                    kind,
-                    i64::from(due_only),
-                    ctx.now,
-                    after.as_ref().map(|(at, _)| at),
-                    after.as_ref().map_or(0, |(_, n)| *n),
-                    DOOMED_CHUNK,
-                    having,
-                    with_kind
-                ],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?
-            .collect::<rusqlite::Result<_>>()?;
-        let Some((_, last_at, last_n)) = chunk.last().cloned() else {
+        let paged = limit.is_some();
+        let mut chunk: Vec<(String, i64, i64)>;
+        let page_has_more;
+        if paged {
+            let mut candidate_params = vec![
+                rusqlite::types::Value::Integer(i64::from(due_only)),
+                rusqlite::types::Value::Integer(ctx.now_ms),
+                rusqlite::types::Value::Null,
+                rusqlite::types::Value::Integer(0),
+                rusqlite::types::Value::Integer(DOOMED_CHUNK + 1),
+            ];
+            candidate_params.extend(kinds.iter().cloned().map(rusqlite::types::Value::Text));
+            let read_candidates = |sql: &str,
+                                   params: Vec<rusqlite::types::Value>|
+             -> Result<Vec<(String, i64, i64)>> {
+                Ok(ctx
+                    .connection()
+                    .prepare(sql)?
+                    .query_map(rusqlite::params_from_iter(params), |row| {
+                        Ok((crate::id::get_id(row, 0)?, row.get(1)?, row.get(2)?))
+                    })?
+                    .collect::<rusqlite::Result<_>>()?)
+            };
+            if let Some((after_at, after_n, _)) = &after {
+                // SQLite may use only the deleted_at prefix of a row-value cursor predicate.
+                // Read the equal-timestamp suffix and later timestamps as separate index ranges
+                // so a page never rescans prior rows that share the cursor timestamp.
+                let equal_sql = format!(
+                    "SELECT e.id, e.deleted_at, e.n FROM entity e
+                      WHERE e.deleted_at = ?3 AND e.n > ?4
+                        AND (?1 = 0 OR e.purge_at <= ?2) {kind_filter_scan}
+                      ORDER BY e.n LIMIT ?5"
+                );
+                candidate_params[2] = (*after_at).into();
+                candidate_params[3] = (*after_n).into();
+                chunk = read_candidates(&equal_sql, candidate_params.clone())?;
+                let equal_has_more = chunk.len() > DOOMED_CHUNK as usize;
+                if !equal_has_more && chunk.len() < (DOOMED_CHUNK + 1) as usize {
+                    let remaining = (DOOMED_CHUNK + 1) as usize - chunk.len();
+                    let later_sql = format!(
+                        "SELECT e.id, e.deleted_at, e.n FROM entity e
+                          WHERE e.deleted_at > ?3
+                            AND (?1 = 0 OR e.purge_at <= ?2) {kind_filter_scan}
+                          ORDER BY e.deleted_at, e.n LIMIT ?5"
+                    );
+                    candidate_params[3] = 0.into();
+                    candidate_params[4] = (remaining as i64).into();
+                    chunk.extend(read_candidates(&later_sql, candidate_params)?);
+                }
+            } else {
+                let sql = format!(
+                    "SELECT e.id, e.deleted_at, e.n FROM entity e
+                      WHERE e.deleted_at IS NOT NULL
+                        AND (?1 = 0 OR e.purge_at <= ?2) {kind_filter_scan}
+                      ORDER BY e.deleted_at, e.n LIMIT ?5"
+                );
+                chunk = read_candidates(&sql, candidate_params)?;
+            }
+            page_has_more = chunk.len() > DOOMED_CHUNK as usize;
+            chunk.truncate(DOOMED_CHUNK as usize);
+        } else {
+            let sql = format!(
+                "SELECT e.id, e.deleted_at, e.n FROM entity e
+                  WHERE e.deleted_at IS NOT NULL
+                    AND (?1 = 0 OR e.purge_at <= ?2)
+                    AND (?3 IS NULL OR (e.deleted_at, e.n) > (?3, ?4)) {kind_filter_scan}
+                  ORDER BY e.deleted_at, e.n LIMIT ?5"
+            );
+            let mut params = vec![
+                rusqlite::types::Value::Integer(i64::from(due_only)),
+                rusqlite::types::Value::Integer(ctx.now_ms),
+                after
+                    .as_ref()
+                    .map_or(rusqlite::types::Value::Null, |(at, _, _)| (*at).into()),
+                rusqlite::types::Value::Integer(after.as_ref().map_or(0, |(_, n, _)| *n)),
+                rusqlite::types::Value::Integer(DOOMED_CHUNK),
+            ];
+            params.extend(kinds.iter().cloned().map(rusqlite::types::Value::Text));
+            chunk = ctx
+                .connection()
+                .prepare(&sql)?
+                .query_map(rusqlite::params_from_iter(params), |row| {
+                    Ok((crate::id::get_id(row, 0)?, row.get(1)?, row.get(2)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            page_has_more = false;
+        }
+        if chunk.is_empty() {
+            if deferred {
+                more = true;
+                next_cursor = Some(String::new());
+            }
             break;
-        };
-        for (id, _, _) in &chunk {
+        }
+        let mut page_cursor = after;
+        for (id, order_at, n) in &chunk {
             // Gone already: it went with a holder purged earlier in this pass.
             let Some(found) = find(ctx.connection(), id)? else {
+                page_cursor = Some((*order_at, *n, deferred));
                 continue;
             };
+            if limit.is_some_and(|limit| purged.len() >= limit) {
+                more = true;
+                next_cursor = page_cursor
+                    .as_ref()
+                    .map(|(at, n, deferred)| empty_trash_cursor(*at, *n, *deferred))
+                    .or_else(|| Some(String::new()));
+                break 'pass;
+            }
+            page_cursor = Some((*order_at, *n, deferred));
             if purge_refusal(ctx.connection(), &found)?.is_some() {
                 continue;
             }
-            if limit.is_some_and(|limit| roots >= limit) {
-                more = true;
-                break 'pass;
+            // A limited pass stops closure traversal after the remaining row budget. Oversized
+            // ancestors stay in the trash while the keyset scan advances through their due
+            // descendants, each of which can later fit on its own. This bounds both rows and
+            // candidate visits per call without losing progress on deep trees.
+            if let Some(limit) = limit {
+                let remaining = limit.saturating_sub(purged.len());
+                if !purge_closure_fits(ctx.connection(), id, remaining)? {
+                    deferred = true;
+                    page_cursor = Some((*order_at, *n, true));
+                    if found.kind == Kind::Person && remaining > 0 {
+                        // A due Person authorizes purging all of its reading rows. Remove only
+                        // the bounded FK-index prefix now; the Person remains due for a later
+                        // pass, which starts at the new first child.
+                        purge_person_reading_prefix(ctx, id, remaining, &mut purged)?;
+                    }
+                    continue;
+                }
             }
             purge_one(ctx, id, &mut purged)?;
-            roots += 1;
         }
-        after = Some((last_at, last_n));
+        if paged {
+            if page_has_more {
+                more = true;
+                next_cursor = page_cursor
+                    .as_ref()
+                    .map(|(at, n, deferred)| empty_trash_cursor(*at, *n, *deferred));
+            } else if deferred {
+                more = true;
+                next_cursor = Some(String::new());
+            }
+            break;
+        }
+        let Some((_, last_at, last_n)) = chunk.last() else {
+            break;
+        };
+        after = Some((*last_at, *last_n, false));
     }
     // A pass in batches collects once at its end (`defer_collect`): collecting is one walk of
     // every blob, and a batch that paid it each time paid the whole library for a handful of rows.
@@ -832,7 +1694,12 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     if !defer_collect && !purged.is_empty() {
         crate::index::compact(ctx.connection())?;
     }
-    Ok(serde_json::json!({ "purged": purged.len(), "released": released, "more": more }))
+    Ok(serde_json::json!({
+        "purged": purged.len(),
+        "released": released,
+        "more": more,
+        "next": next_cursor
+    }))
 }
 
 #[must_use]
@@ -863,24 +1730,45 @@ pub fn definitions() -> Vec<CommandDefinition> {
             retitle,
         ),
         CommandDefinition::plain(
+            "entity.move",
+            "entity",
+            r#"{
+              "type": "object",
+              "anyOf": [{ "required": ["id"] }, { "required": ["ids"] }],
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "ids": { "type": "array", "minItems": 1, "maxItems": 500,
+                         "items": { "type": "string", "minLength": 1 } },
+                "parent": { "type": ["string", "null"] }
+              }
+            }"#,
+            Idempotency::Idempotent,
+            &[CommandCondition {
+                predicate: "entity_can_go_there",
+                check: pre_move_each,
+            }],
+            move_entity,
+        ),
+        CommandDefinition::plain(
             "entity.trash",
             "entity",
-            BY_ID,
+            BY_IDS,
             Idempotency::Once,
             &[CommandCondition {
                 predicate: "entity_can_be_trashed",
-                check: pre_trash,
+                check: pre_trash_each,
             }],
             trash,
         ),
         CommandDefinition::plain(
             "entity.restore",
             "entity",
-            BY_ID,
+            BY_IDS,
             Idempotency::Once,
             &[CommandCondition {
                 predicate: "entity_is_in_the_trash",
-                check: pre_restore,
+                check: pre_restore_each,
             }],
             restore,
         ),
@@ -904,10 +1792,12 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "properties": {
                 "kind": { "type": "string", "minLength": 1 },
                 "with_kind": { "type": "string", "minLength": 1 },
-                "having": { "type": "string", "enum": ["workout"] },
                 "due_only": { "type": "boolean" },
                 "limit": { "type": "integer", "minimum": 1 },
-                "defer_collect": { "type": "boolean" }
+                "kinds": { "type": "array", "minItems": 1, "maxItems": 25, "uniqueItems": true,
+                  "items": { "type": "string", "minLength": 1 } },
+                "defer_collect": { "type": "boolean" },
+                "after": { "type": "string", "maxLength": 128 }
               }
             }"#,
             Idempotency::Idempotent,
@@ -931,22 +1821,427 @@ fn permanent(mut definition: CommandDefinition) -> CommandDefinition {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod purge_bound_tests {
+    use super::DOOMED_CHUNK;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
-    /// Every pointer a purge detaches is one `DETACH` performs, and the other way
-    /// round: the two tables cannot drift apart.
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use serde_json::json;
+
+    use crate::commands::{Command, CommandStatus, Registry};
+    use crate::model::Kind;
+    use crate::{FixedClock, Principal, SeededIds, Vault};
+
+    fn world() -> (tempfile::TempDir, Vault, Registry, Principal) {
+        let directory = tempfile::tempdir().expect("temporary vault directory");
+        let vault = Vault::create_with(
+            directory.path().join("vault.db"),
+            Box::new(FixedClock::frozen()),
+            Box::new(SeededIds::new("purge-bound")),
+        )
+        .expect("found a test vault");
+        vault.found("Purge", "Ada").expect("founded owner");
+        let registry = Registry::with_system_commands().expect("system command registry");
+        (directory, vault, registry, Principal::owner("test"))
+    }
+
+    fn account_with_lines(vault: &Vault, count: usize) -> String {
+        let account = vault.ids().next();
+        let account_bytes = crate::id::parse_id_bytes(&account).expect("account bytes");
+        let lines: Vec<_> = (0..count).map(|_| vault.ids().next()).collect();
+        let now = vault.clock().now_text();
+        vault
+            .commit(|tx| {
+                tx.insert_entity(&account, Kind::Account, "Statement", &now)?;
+                tx.connection().execute(
+                    "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
+                    [account_bytes],
+                )?;
+                for id in &lines {
+                    let id_bytes = crate::id::parse_id_bytes(id)?;
+                    tx.insert_entity(id, Kind::Txn, "Line", &now)?;
+                    tx.connection().execute(
+                        "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered)
+                         VALUES (?1, ?2, '2026-03-01', -1, 'statement')",
+                        rusqlite::params![id_bytes, account_bytes],
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("seeded the account and lines");
+        account
+    }
+
+    fn execute(
+        vault: &Vault,
+        registry: &Registry,
+        principal: &Principal,
+        name: &str,
+        input: serde_json::Value,
+    ) -> serde_json::Value {
+        let outcome = vault
+            .execute(registry, principal, &Command::new(name, input))
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(
+            outcome.status,
+            CommandStatus::Executed,
+            "{name}: {outcome:?}"
+        );
+        outcome.output
+    }
+
+    fn count_statements<T>(vault: &Vault, action: impl FnOnce() -> T) -> (T, usize) {
+        let statements = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&statements);
+        vault
+            .with_exclusive_connection(|connection| {
+                connection.trace_v2(
+                    TraceEventCodes::SQLITE_TRACE_STMT,
+                    Some(move |event: TraceEvent<'_>| {
+                        if matches!(event, TraceEvent::Stmt(_, _)) {
+                            seen.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }),
+                )
+            })
+            .expect("installed SQLite statement trace");
+        let result = action();
+        vault
+            .with_exclusive_connection(|connection| {
+                connection.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
+            })
+            .expect("removed SQLite statement trace");
+        (result, statements.load(Ordering::Relaxed))
+    }
+
+    fn count_vm_steps<T>(vault: &Vault, action: impl FnOnce() -> T) -> (T, usize) {
+        let steps = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&steps);
+        vault
+            .with_exclusive_connection(|connection| {
+                connection.progress_handler(
+                    100,
+                    Some(move || {
+                        seen.fetch_add(100, Ordering::Relaxed);
+                        false
+                    }),
+                )
+            })
+            .expect("installed SQLite VM progress handler");
+        let result = action();
+        vault
+            .with_exclusive_connection(|connection| {
+                connection.progress_handler(0, None::<fn() -> bool>)
+            })
+            .expect("removed SQLite VM progress handler");
+        (result, steps.load(Ordering::Relaxed))
+    }
+
+    fn person_with_readings(vault: &Vault, count: usize) -> String {
+        let registry = Registry::with_system_commands().expect("system command registry");
+        let person = execute(
+            vault,
+            &registry,
+            &Principal::owner("test"),
+            "person.add",
+            json!({ "title": "Measured person" }),
+        )["id"]
+            .as_str()
+            .expect("person id")
+            .to_owned();
+        let person_bytes = crate::id::parse_id_bytes(&person).expect("person bytes");
+        let readings: Vec<_> = (0..count).map(|_| vault.ids().next()).collect();
+        let now_ms = vault.clock().now_ms();
+        let now = crate::clock::format_iso_ms(now_ms);
+        vault
+            .commit(|tx| {
+                for id in &readings {
+                    let id_bytes = crate::id::parse_id_bytes(id)?;
+                    tx.insert_entity(id, Kind::Reading, "", &now)?;
+                    tx.connection().execute(
+                        "INSERT INTO reading (id, person_id, metric, at, value)
+                         VALUES (?1, ?2, 'weight_kg', 1767225600000, 60.0)",
+                        rusqlite::params![id_bytes, person_bytes],
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("seeded reading rows");
+        let due_ms = vault.clock().now_ms();
+        vault
+            .commit(|tx| {
+                tx.connection().execute(
+                    "UPDATE entity SET deleted_at = ?2, purge_at = ?2 WHERE id = ?1",
+                    rusqlite::params![person_bytes, due_ms],
+                )?;
+                Ok(())
+            })
+            .expect("marked person due");
+        person
+    }
+
+    fn trashed_folder_chain(
+        vault: &Vault,
+        registry: &Registry,
+        principal: &Principal,
+        count: usize,
+    ) {
+        let folders: Vec<_> = (0..count).map(|_| vault.ids().next()).collect();
+        let now_ms = vault.clock().now_ms();
+        let now = crate::clock::format_iso_ms(now_ms);
+        vault
+            .commit(|tx| {
+                for (index, id) in folders.iter().enumerate() {
+                    let parent = index.checked_sub(1).map(|parent| folders[parent].as_str());
+                    let id_bytes = crate::id::parse_id_bytes(id)?;
+                    tx.insert_entity_in(id, Kind::Folder, "Folder", parent, &now)?;
+                    tx.connection().execute(
+                        "INSERT INTO container (id, kind) VALUES (?1, 'folder')",
+                        [id_bytes],
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("seeded folder chain");
+        let root = folders.first().expect("nonempty chain");
+        let trash = vault
+            .execute(
+                registry,
+                principal,
+                &Command::new("entity.trash", json!({ "id": root })),
+            )
+            .expect("trashed folder chain");
+        assert_eq!(trash.status, CommandStatus::Executed);
+        let folders_hex_json = serde_json::to_string(
+            &folders
+                .iter()
+                .map(|id| hex::encode(crate::id::parse_id_bytes(id).expect("folder bytes")))
+                .collect::<Vec<_>>(),
+        )
+        .expect("serialized folder ids");
+        vault
+            .commit(|tx| {
+                tx.connection().execute(
+                    "UPDATE entity SET purge_at = ?1
+                     WHERE id IN (SELECT unhex(value) FROM json_each(?2))",
+                    rusqlite::params![now_ms, folders_hex_json],
+                )?;
+                Ok(())
+            })
+            .expect("made folder chain due");
+    }
+
     #[test]
-    fn the_detach_table_and_the_purge_rules_name_the_same_pointers() {
-        let named: std::collections::BTreeSet<(&str, &str)> = PURGE_RULES
-            .iter()
-            .filter(|(_, _, rule)| *rule == PurgeRule::Detach)
-            .map(|(table, columns, _)| (*table, columns.split(',').next().unwrap_or("")))
-            .collect();
-        let performed: std::collections::BTreeSet<(&str, &str)> = DETACH
-            .iter()
-            .map(|(_, table, _, column)| (*table, *column))
-            .collect();
-        assert_eq!(named, performed);
+    fn limited_empty_trash_statement_count_is_bounded_for_a_two_thousand_line_holder() {
+        let (_directory, vault, registry, principal) = world();
+        let account = account_with_lines(&vault, 2_000);
+        let account_bytes = crate::id::parse_id_bytes(&account).expect("account bytes");
+        execute(
+            &vault,
+            &registry,
+            &principal,
+            "entity.trash",
+            json!({ "id": account }),
+        );
+
+        let (output, statements) = count_statements(&vault, || {
+            execute(
+                &vault,
+                &registry,
+                &principal,
+                "entity.empty_trash",
+                json!({ "limit": 1, "defer_collect": true }),
+            )
+        });
+        assert_eq!(output["purged"], 1);
+        assert_eq!(output["more"], true);
+        assert!(statements > 0, "the SQLite trace observed the pass");
+        assert_eq!(
+            vault
+                .read(|connection| {
+                    Ok(connection.query_row(
+                        "SELECT COUNT(*) FROM entity WHERE trashed_by = ?1",
+                        [account_bytes],
+                        |row| row.get::<_, i64>(0),
+                    )?)
+                })
+                .expect("remaining lines are readable"),
+            1_999
+        );
+    }
+
+    #[test]
+    fn limited_empty_trash_statement_count_does_not_grow_with_holder_size() {
+        let measure = |line_count| {
+            let (_directory, vault, registry, principal) = world();
+            let account = account_with_lines(&vault, line_count);
+            execute(
+                &vault,
+                &registry,
+                &principal,
+                "entity.trash",
+                json!({ "id": account }),
+            );
+            let (output, statements) = count_statements(&vault, || {
+                execute(
+                    &vault,
+                    &registry,
+                    &principal,
+                    "entity.empty_trash",
+                    json!({ "limit": 1, "defer_collect": true }),
+                )
+            });
+            assert_eq!(output["purged"], 1);
+            statements
+        };
+
+        let two_thousand = measure(2_000);
+        let four_thousand = measure(4_000);
+        assert_eq!(
+            four_thousand, two_thousand,
+            "the limit+1 closure preflight runs the same SQL statements for a holder twice as large"
+        );
+    }
+
+    #[test]
+    fn limited_person_purge_vm_work_stays_bounded_at_two_and_four_thousand_readings() {
+        let measure = |count| {
+            let (_directory, vault, registry, principal) = world();
+            person_with_readings(&vault, count);
+            let (output, vm_steps) = count_vm_steps(&vault, || {
+                execute(
+                    &vault,
+                    &registry,
+                    &principal,
+                    "entity.empty_trash",
+                    json!({ "limit": 1, "due_only": true, "defer_collect": true }),
+                )
+            });
+            assert_eq!(output["purged"], 1);
+            assert_eq!(output["more"], true);
+            vm_steps
+        };
+
+        let two_thousand = measure(2_000);
+        let four_thousand = measure(4_000);
+        println!("bounded person purge VM steps: 2k={two_thousand}, 4k={four_thousand}");
+        assert!(two_thousand > 0 && four_thousand > 0);
+        assert!(
+            four_thousand <= two_thousand + 20_000,
+            "bounded FK-prefix purge VM work grew with the tail: N={two_thousand}, 2N={four_thousand}"
+        );
+    }
+
+    #[test]
+    fn later_cursor_purge_vm_work_stays_bounded_through_a_deep_folder_chain() {
+        let measure = |count| {
+            let (_directory, vault, registry, principal) = world();
+            trashed_folder_chain(&vault, &registry, &principal, count);
+            let first = execute(
+                &vault,
+                &registry,
+                &principal,
+                "entity.empty_trash",
+                json!({ "limit": 1, "due_only": true, "defer_collect": true }),
+            );
+            assert_eq!(first["purged"], 0);
+            assert_eq!(first["more"], true);
+            let mut after = first["next"]
+                .as_str()
+                .expect("later-page cursor")
+                .to_owned();
+            assert!(!after.is_empty());
+
+            // Move close to the end of the chain before measuring. With equal trash timestamps,
+            // a cursor that seeks only by deleted_at revisits every earlier row on each page.
+            let target_pages = count / DOOMED_CHUNK as usize - 1;
+            for _ in 1..target_pages {
+                let page = execute(
+                    &vault,
+                    &registry,
+                    &principal,
+                    "entity.empty_trash",
+                    json!({ "limit": 1, "due_only": true, "defer_collect": true, "after": after }),
+                );
+                assert_eq!(page["purged"], 0);
+                assert_eq!(page["more"], true);
+                after = page["next"].as_str().expect("next cursor page").to_owned();
+                assert!(!after.is_empty());
+            }
+
+            let cursor_n = after
+                .split('\u{1f}')
+                .nth(1)
+                .expect("cursor row number")
+                .parse::<i64>()
+                .expect("numeric cursor row number");
+            let (later, vm_steps) = count_vm_steps(&vault, || {
+                execute(
+                    &vault,
+                    &registry,
+                    &principal,
+                    "entity.empty_trash",
+                    json!({ "limit": 1, "due_only": true, "defer_collect": true, "after": after }),
+                )
+            });
+            assert_eq!(later["purged"], 0);
+            assert_eq!(later["more"], true);
+            let next_cursor = later["next"].as_str().expect("next cursor");
+            assert!(!next_cursor.is_empty());
+            let next_n = next_cursor
+                .split('\u{1f}')
+                .nth(1)
+                .expect("next cursor row number")
+                .parse::<i64>()
+                .expect("numeric next cursor row number");
+            assert!(next_n > cursor_n, "cursor advances across equal timestamps");
+            vm_steps
+        };
+
+        let two_hundred = measure(200);
+        let four_hundred = measure(400);
+        println!("late cursor full-command VM steps: 200={two_hundred}, 400={four_hundred}");
+        assert!(two_hundred > 0 && four_hundred > 0);
+        assert!(
+            four_hundred <= two_hundred + 500,
+            "later-page work grew with earlier retained rows: N={two_hundred}, 2N={four_hundred}"
+        );
+    }
+
+    #[test]
+    fn trash_and_purge_statement_counts_scale_linearly_from_n_to_two_n() {
+        let measure = |count| {
+            let (_directory, vault, registry, principal) = world();
+            let account = account_with_lines(&vault, count);
+            let (_, trash_statements) = count_statements(&vault, || {
+                execute(
+                    &vault,
+                    &registry,
+                    &principal,
+                    "entity.trash",
+                    json!({ "id": account }),
+                )
+            });
+            let (_, purge_statements) = count_statements(&vault, || {
+                execute(
+                    &vault,
+                    &registry,
+                    &principal,
+                    "entity.purge",
+                    json!({ "id": account }),
+                )
+            });
+            trash_statements + purge_statements
+        };
+        let n = measure(40);
+        let two_n = measure(80);
+        assert!(n > 0 && two_n > 0);
+        assert!(
+            two_n <= 2 * n + 40,
+            "SQLite statements grew superlinearly: N={n}, 2N={two_n}"
+        );
     }
 }

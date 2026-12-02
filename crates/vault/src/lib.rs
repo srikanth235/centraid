@@ -12,8 +12,7 @@
 //!
 //! | Consumer | What it uses |
 //! |---|---|
-//! | `crates/apps/kit` | [`Vault::page_raw`], [`page::and_row_filters`], [`page::apply_field_mask`], [`commands::Registry`] |
-//! | `crates/search` | the `search` index [`index`] keeps, read through [`Vault::read`] |
+//! //! | `crates/search` | the `search` index [`index`] keeps, read through [`Vault::read`] |
 //! | `crates/core` | [`Vault`], its commands and doors, [`backup`], [`blob`] |
 //!
 //! `crates/api-proto` is deliberately **not** a dependency: everything here is
@@ -21,7 +20,6 @@
 
 #![forbid(unsafe_code)]
 
-pub mod access;
 pub mod action_key;
 pub mod alerts;
 pub mod backup;
@@ -39,9 +37,11 @@ pub mod file;
 pub mod first_item;
 pub mod format;
 pub mod history;
+pub mod id;
 pub mod index;
 pub mod links;
 pub mod log;
+pub mod lookups;
 pub mod migrations;
 pub mod model;
 pub mod ontology_doc;
@@ -53,6 +53,8 @@ pub mod portable;
 pub mod roster;
 pub mod stage;
 pub mod task_counts;
+#[cfg(test)]
+pub(crate) mod test_ids;
 pub mod testdoor;
 pub mod tidy;
 pub mod time;
@@ -70,14 +72,14 @@ pub mod words;
 /// language.
 pub use rusqlite;
 
-pub use access::{Decision, Principal, Verb, evaluate_access};
 pub use clock::{Clock, ClockIds, FixedClock, Ids, SeededIds, SystemClock};
 pub use commands::{
-    Command, CommandDefinition, CommandOutcome, CommandStatus, Idempotency, Registry, Risk,
+    Command, CommandDefinition, CommandOutcome, CommandStatus, Idempotency, Principal, Registry,
+    Risk,
 };
 pub use error::{IntentRefusal, RebootstrapReason, Result, VaultError};
 pub use file::{Vault, durability_pragmas};
 pub use format::{APPLICATION_ID, SCHEMA_DIGEST};
-pub use log::{ChangeCensus, CommitResult, CommitTx};
+pub use log::{ChangeCensus, CommitResult, CommitTx, SettledEntity};
 pub use migrations::head_version;
 pub use value::{RowImage, Value};

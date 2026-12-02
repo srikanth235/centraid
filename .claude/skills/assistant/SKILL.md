@@ -1,20 +1,20 @@
 ---
 name: assistant
 description: >-
-  How does the on-device assistant work, and how do I change it? Use for Chat, the tool contract or prompt, the pinned model and adapter, the training-data generator, the trainer, evaluation, and the safety rules around cloud jobs, credentials and held-out data.
+  How does the on-device assistant work, and how do I change it? Use for Chat, the Unified Partial IR and Provenance GBNF contract, SQLite SAVEPOINT previews, the unified (base, mmproj, adapter) bundle pin, datagen, Q4_0 Meta-LoRA training, S1-S12 evaluation, and safety rules.
 ---
 
 # Assistant
 
-It runs on the phone, writes only on the member's tap, and says what it cannot do. The rules that never bend: [safety.md](safety.md); the product rules: [product.md](product.md); the chat rows in `promises.rs` prove them.
+It runs on the phone (`Qwen3.5-0.8B` via `crates/assist-llama`), previews every write inside a real SQLite `SAVEPOINT`, writes only on the member's tap, and confines Locker behind `guide locker.* route=@screen.locker`. The rules that never bend: [safety.md](safety.md); the product rules: [product.md](product.md); the registry test (`crates/domain/tests`) proves that chat reaches every action and that none is screen-only.
 
 | If you are doing | Read |
 | --- | --- |
 | Deciding what the assistant may do or say | [product.md](product.md) |
-| Following a turn, or changing the chat screens | [runtime.md](runtime.md) |
-| Changing the tool contract or the prompt | [contract.md](contract.md) |
-| The model pin, the adapter, debug-only loaders | [model.md](model.md) |
-| Training data (`crates/datagen`), or a change elsewhere that alters a tool's arguments or results | [data.md](data.md) |
-| The trainer (`experiments/adapter-train`) | [training.md](training.md) |
-| Scoring and what a number may claim | [eval.md](eval.md) |
+| Following a turn, `SAVEPOINT` previews, `@s*` working sets, or chat screens | [runtime.md](runtime.md) |
+| Changing the Unified Partial IR, Provenance GBNF, micro-cards, or `PROTOCOL_HASH` | [contract.md](contract.md) |
+| The unified bundle pin (`model.json`), embedded GGUF lineage, `assist-drift`, or debug loaders | [model.md](model.md) |
+| Training data (`crates/datagen`), contrastive/meta-schema diversity, or OCR fixtures | [data.md](data.md) |
+| The `Q4_0` Meta-LoRA trainer (`experiments/adapter-train`) | [training.md](training.md) |
+| `S1`–`S12` scoring, paired `z >= 2.0` comparison, and sensitive-action gates | [eval.md](eval.md) |
 | Any cloud job, credential, or held-out set | [safety.md](safety.md) |

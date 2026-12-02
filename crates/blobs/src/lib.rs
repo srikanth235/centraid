@@ -34,4 +34,4 @@ pub mod store;
 
 pub use door::ContentBytes;
 pub use hash::{BLOB_URI_PREFIX, ContentHash, HashError};
-pub use store::{Adopted, ByteStore, StoreError, Stored, Sweep, Writer};
+pub use store::{ByteStore, StoreError, Stored, Sweep, Writer};

@@ -1,14 +1,16 @@
 //! Every file the vault knows by hash, as the phone backs it up (#1080, "The
 //! phone core").
 //!
-//! [`super::naming::content_hashes`] answers what garbage collection needs —
-//! a hash and a length. A pass needs more of each file to decide whether it
-//! may cross this link now: whether it is an original or a derivative (a
-//! thumbnail crosses on any link, an original by the member's rule), whether
-//! it is a moving image (a video's original never crosses a metered link),
-//! what the vault reads it as, and how recent it is (newest first, so the
-//! photograph just taken is safe before last year's). The SQL stays here
-//! because SQL is confined to this crate.
+//! A backup pass needs to know of each file whether it is an original or a
+//! derivative (a thumbnail crosses on any link, an original by the member's
+//! rule), whether it is a moving image (a video's original never crosses a
+//! metered link), what the vault reads it as, and how recent it is (newest
+//! first, so the photograph just taken is safe before last year's). The SQL
+//! stays here because SQL is confined to this crate.
+//!
+//! **Which columns rent a blob is the schema's** ([`renting_columns`]; [`RENTERS`] says whose a row
+//! is), and a Locker sealed file is flagged ([`ContentFile::sealed`]): opaque, always an original,
+//! never excluded.
 //!
 //! **A file is a `blob` row** ([#1135](https://github.com/srikanth235/centraid/issues/1135)):
 //! the originals and, because `derivative.out` is a foreign key into `blob`,
@@ -38,6 +40,10 @@ pub struct ContentFile {
     /// When the row that holds the bytes was made, as it stores it; empty for
     /// bytes whose renter does not say.
     pub created_at: String,
+    /// A Locker sealed file: bytes already encrypted under the Locker key. Always part of a backup,
+    /// whatever the member's exclusions, never freed from the phone, and no derivative is made from
+    /// it, so it is never a [`Self::variant`] and never a video (its media type is sealed with it).
+    pub sealed: bool,
 }
 
 impl ContentFile {
@@ -74,30 +80,22 @@ pub fn content_files(vault: &Vault) -> Result<Vec<ContentFile>> {
 /// As [`content_files`].
 pub fn content_files_on(
     connection: &rusqlite::Connection,
-    now_text: &str,
+    _now_text: &str,
     now_ms: i64,
 ) -> Result<Vec<ContentFile>> {
-    type Row = (String, i64, Option<String>, Option<String>, String);
+    type Row = (
+        Vec<u8>,
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        bool,
+    );
     let rows: Vec<Row> = (|| -> rusqlite::Result<Vec<Row>> {
-        let mut statement = connection.prepare(
-            "SELECT b.hash, b.size,
-                    (SELECT variant FROM derivative WHERE out = b.hash LIMIT 1) AS variant,
-                    COALESCE((SELECT media_type FROM derivative WHERE out = b.hash LIMIT 1),
-                             (SELECT media_type FROM photo WHERE blob = b.hash),
-                             (SELECT media_type FROM document WHERE blob = b.hash LIMIT 1),
-                             (SELECT media_type FROM revision WHERE blob = b.hash LIMIT 1)),
-                    COALESCE((SELECT p.taken_at FROM derivative dv JOIN photo p ON p.blob = dv.blob
-                               WHERE dv.out = b.hash LIMIT 1),
-                             (SELECT created_at FROM derivative WHERE out = b.hash LIMIT 1),
-                             (SELECT COALESCE(p.taken_at, e.created_at) FROM photo p JOIN entity e ON e.id = p.id
-                               WHERE p.blob = b.hash),
-                             (SELECT e.created_at FROM document d JOIN entity e ON e.id = d.id
-                               WHERE d.blob = b.hash LIMIT 1),
-                             (SELECT at FROM revision WHERE blob = b.hash LIMIT 1),
-                             '')
-               FROM blob b
-              ORDER BY 5 DESC, variant IS NOT NULL, 1",
-        )?;
+        let mut statement = connection.prepare(&format!(
+            "{} ORDER BY 5 DESC, variant IS NOT NULL, 1",
+            select_files("")
+        ))?;
         let rows = statement.query_map([], |row| {
             Ok((
                 row.get(0)?,
@@ -105,13 +103,15 @@ pub fn content_files_on(
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
+                row.get(5)?,
             ))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
     })()?;
-    let lapsed = lapsed_blobs_on(connection, now_text, now_ms)?;
+    let lapsed = lapsed_blobs_on(connection, now_ms)?;
     let mut out = Vec::with_capacity(rows.len());
-    for (hash, size, variant, media_type, created_at) in rows {
+    for (hash_bytes, size, variant, media_type, created_at_ms, sealed) in rows {
+        let hash = crate::blob::encode_hash(&hash_bytes);
         if lapsed.contains(&hash) {
             continue;
         }
@@ -119,131 +119,103 @@ pub fn content_files_on(
             .map_err(|_| invariant(format!("a blob's hash `{hash}` cannot be named")))?;
         let len = u64::try_from(size)
             .map_err(|_| invariant(format!("blob `{hash}` has a negative size")))?;
-        let media_type = media_type.unwrap_or_else(|| "application/octet-stream".to_owned());
-        let video = media_type.trim().to_ascii_lowercase().starts_with("video/");
+        let (media_type, variant, video) = read_as(media_type, variant, sealed);
         out.push(ContentFile {
             h,
             len,
             media_type,
             variant,
             video,
-            created_at,
+            created_at: created_at_ms
+                .map(crate::clock::format_iso_ms)
+                .unwrap_or_default(),
+            sealed,
         });
     }
     Ok(out)
 }
 
-/// What the vault says of one hash a walk of its claims met.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Found {
-    /// Rented, or not yet named by anyone: the member's to keep safe.
-    Live(ContentFile),
-    /// Only lapsed entities rent it: the vault's own collection will take it.
-    Lapsed,
+/// The query behind [`content_files_on`]: one row per blob,
+/// `(hash, size, variant, media type, taken, sealed)`.
+fn select_files(filter: &str) -> String {
+    format!(
+        "SELECT b.hash, b.size,
+                (SELECT variant FROM derivative WHERE out = b.hash LIMIT 1) AS variant,
+                COALESCE((SELECT media_type FROM derivative WHERE out = b.hash LIMIT 1),
+                         (SELECT media_type FROM photo WHERE blob = b.hash LIMIT 1),
+                         (SELECT media_type FROM document WHERE blob = b.hash LIMIT 1),
+                         (SELECT media_type FROM revision_blob WHERE blob = b.hash AND media_type IS NOT NULL LIMIT 1)),
+                COALESCE((SELECT p.taken_at FROM derivative dv JOIN photo p ON p.blob = dv.blob
+                           WHERE dv.out = b.hash LIMIT 1),
+                         (SELECT created_at FROM derivative WHERE out = b.hash LIMIT 1),
+                         (SELECT COALESCE(p.taken_at, e.created_at) FROM photo p JOIN entity e ON e.id = p.id
+                           WHERE p.blob = b.hash LIMIT 1),
+                         (SELECT e.created_at FROM document d JOIN entity e ON e.id = d.id
+                           WHERE d.blob = b.hash LIMIT 1),
+                         (SELECT r.at FROM revision_blob rb JOIN revision r ON r.entity_id = rb.entity_id AND r.seq = rb.seq
+                           WHERE rb.blob = b.hash LIMIT 1)),
+                {sealed}
+           FROM blob b {filter}",
+        sealed = crate::blob::sealed_condition("b.hash"),
+    )
 }
 
-/// [`content_files`] for the named hashes alone: each that has a `blob` row, as [`Found::Live`]
-/// or [`Found::Lapsed`]. A hash with no row is absent from the answer (collected since the
-/// walk saw it). The B12 cursor walks a page of claims and asks this about the page.
-///
-/// # Errors
-/// As [`content_files`].
-pub fn content_files_for(
-    vault: &Vault,
-    hashes: &[PlaintextHash],
-) -> Result<std::collections::BTreeMap<PlaintextHash, Found>> {
-    type Row = (String, i64, Option<String>, Option<String>, String);
-    let lapsed = lapsed_blobs(vault)?;
-    let mut out = std::collections::BTreeMap::new();
-    let rows: Vec<Row> = vault.read(|connection| {
-        let mut statement = connection.prepare(
-            "SELECT b.hash, b.size,
-                    (SELECT variant FROM derivative WHERE out = b.hash LIMIT 1),
-                    COALESCE((SELECT media_type FROM derivative WHERE out = b.hash LIMIT 1),
-                             (SELECT media_type FROM photo WHERE blob = b.hash),
-                             (SELECT media_type FROM document WHERE blob = b.hash LIMIT 1),
-                             (SELECT media_type FROM revision WHERE blob = b.hash LIMIT 1)),
-                    COALESCE((SELECT p.taken_at FROM derivative dv JOIN photo p ON p.blob = dv.blob
-                               WHERE dv.out = b.hash LIMIT 1),
-                             (SELECT created_at FROM derivative WHERE out = b.hash LIMIT 1),
-                             (SELECT COALESCE(p.taken_at, e.created_at) FROM photo p JOIN entity e ON e.id = p.id
-                               WHERE p.blob = b.hash),
-                             (SELECT e.created_at FROM document d JOIN entity e ON e.id = d.id
-                               WHERE d.blob = b.hash LIMIT 1),
-                             (SELECT at FROM revision WHERE blob = b.hash LIMIT 1),
-                             '')
-               FROM blob b WHERE b.hash = ?1",
-        )?;
-        let mut rows = Vec::new();
-        for hash in hashes {
-            let found = statement
-                .query_map([hash.to_hex()], |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                    ))
-                })?
-                .collect::<rusqlite::Result<Vec<Row>>>()?;
-            rows.extend(found);
-        }
-        Ok(rows)
-    })?;
-    for (hash, size, variant, media_type, created_at) in rows {
-        let h = PlaintextHash::from_hex(&hash)
-            .map_err(|_| invariant(format!("a blob's hash `{hash}` cannot be named")))?;
-        if lapsed.contains(&hash) {
-            out.insert(h, Found::Lapsed);
-            continue;
-        }
-        let len = u64::try_from(size)
-            .map_err(|_| invariant(format!("blob `{hash}` has a negative size")))?;
-        let media_type = media_type.unwrap_or_else(|| "application/octet-stream".to_owned());
-        let video = media_type.trim().to_ascii_lowercase().starts_with("video/");
-        out.insert(
-            h,
-            Found::Live(ContentFile {
-                h,
-                len,
-                media_type,
-                variant,
-                video,
-                created_at,
-            }),
-        );
+/// What the vault reads a file as. A sealed file is read as opaque bytes whatever else names its
+/// hash (its real name and type are sealed inside the Locker item), is no one's derivative and is
+/// never a moving image, so no exclusion of videos reaches it.
+fn read_as(
+    media_type: Option<String>,
+    variant: Option<String>,
+    sealed: bool,
+) -> (String, Option<String>, bool) {
+    if sealed {
+        return ("application/octet-stream".to_owned(), None, false);
     }
-    Ok(out)
+    let media_type = media_type.unwrap_or_else(|| "application/octet-stream".to_owned());
+    let video = media_type.trim().to_ascii_lowercase().starts_with("video/");
+    (media_type, variant, video)
 }
 
-/// Every column that rents a blob, as `(table, column, the SQL that names the
-/// renting row's entity)`: [`lapsed_blobs`] asks each of them whose the bytes are.
-/// `derivative.out` is not here: a derivative's file is its original's.
+/// Whose each renting column is: `(table, column, the column of that table naming the entity it
+/// belongs to)`. **Which columns rent a blob is the schema's** (`PRAGMA foreign_key_list`, read by
+/// [`crate::blob::references`], the same walk the collector makes); this list only says whose a
+/// row of each is, which the schema cannot. [`lapsed_blobs_on`] fails, naming the column, when the
+/// schema has a renter this list does not, and `tests/backup_renters.rs` holds the two equal, so a
+/// column that rents bytes cannot be added without saying whose they are.
 ///
-/// A commitment test requires this to be exactly the vault's plain references
-/// into `blob`, so a column that rents bytes cannot be added without saying
-/// whose they are.
+/// `derivative.out` is not here: a derivative's file is its original's.
 pub const RENTERS: &[(&str, &str, &str)] = &[
-    ("container", "cover", "id"),
     ("document", "blob", "id"),
+    // A sealed file is a field of its item (I7); an earlier version names every blob it held
+    // through `revision_blob` (B3).
+    ("locker_item_field", "value_blob", "item_id"),
     ("message_attachment", "thumb", "thread_id"),
+    ("note_asset", "blob", "note_id"),
     ("person", "avatar", "id"),
     ("photo", "blob", "id"),
-    ("revision", "blob", "entity_id"),
+    ("photo", "motion_blob", "id"),
+    ("revision_blob", "blob", "entity_id"),
 ];
+
+/// The columns that keep a blob alive, read from the file: every plain (not cascading) reference
+/// into `blob(hash)`, as `(table, column)`, `derivative.out` included.
+///
+/// # Errors
+/// SQLite's refusal.
+pub fn renting_columns(
+    connection: &rusqlite::Connection,
+) -> crate::error::Result<std::collections::BTreeSet<(String, String)>> {
+    Ok(crate::blob::references(connection)?
+        .into_iter()
+        .filter(|reference| reference.keeps_alive)
+        .map(|reference| (reference.table, reference.column))
+        .collect())
+}
 
 /// The hashes only lapsed entities rent: every renter of each is an entity
 /// whose `purge_at` is at or before now, or a derivative of such a blob.
-fn lapsed_blobs(vault: &Vault) -> Result<std::collections::HashSet<String>> {
-    let now = vault.clock().now_text();
-    let now_ms = vault.clock().now_ms();
-    vault.read(|connection| Ok(lapsed_blobs_on(connection, &now, now_ms)))?
-}
-
 fn lapsed_blobs_on(
     connection: &rusqlite::Connection,
-    now: &str,
     now_ms: i64,
 ) -> Result<std::collections::HashSet<String>> {
     use std::collections::{HashMap, HashSet};
@@ -255,14 +227,31 @@ fn lapsed_blobs_on(
         }
         // hash -> whether some renter is live
         let mut live: HashMap<String, bool> = HashMap::new();
-        for (table, column, owner) in RENTERS {
+        for (table, column) in renting_columns(connection)? {
+            // A derivative's file is its original's (below).
+            if (table.as_str(), column.as_str()) == ("derivative", "out") {
+                continue;
+            }
+            let Some((_, _, owner)) = RENTERS
+                .iter()
+                .find(|(name, rents, _)| *name == table && *rents == column)
+            else {
+                return Err(crate::error::VaultError::Invariant {
+                    context: format!(
+                        "`{table}.{column}` holds a blob hash and the backup does not know whose it is"
+                    ),
+                });
+            };
             let mut statement = connection.prepare(&format!(
                 "SELECT t.{column}, e.purge_at IS NOT NULL AND e.purge_at <= ?1
                    FROM {table} t JOIN entity e ON e.id = t.{owner}
                   WHERE t.{column} IS NOT NULL"
             ))?;
-            let rows = statement.query_map([now], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            let rows = statement.query_map([now_ms], |row| {
+                Ok((
+                    crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?),
+                    row.get::<_, bool>(1)?,
+                ))
             })?;
             for row in rows {
                 let (hash, lapsed) = row?;
@@ -273,7 +262,12 @@ fn lapsed_blobs_on(
         // A derivative's file is its original's: live while the original is.
         let derived: Vec<(String, String)> = connection
             .prepare("SELECT blob, out FROM derivative WHERE out IS NOT NULL")?
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .query_map([], |row| {
+                Ok((
+                    crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?),
+                    crate::blob::encode_hash(&row.get::<_, Vec<u8>>(1)?),
+                ))
+            })?
             .collect::<rusqlite::Result<_>>()?;
         loop {
             let mut changed = false;
@@ -325,16 +319,18 @@ mod tests {
     fn a_trashed_original_is_a_file_and_a_collected_one_is_not() {
         let (_dir, vault) = founded();
         let (original, thumb) = (hash(b"a photograph"), hash(b"its thumbnail"));
-        let now = vault.clock().now_text();
+        let now_ms = vault.clock().now_ms();
+        let now = crate::clock::format_iso_ms(now_ms);
         let id = vault.ids().next();
+        let id_bytes = crate::id::parse_id_bytes(&id).expect("id bytes");
         vault
             .commit(|tx| {
                 let c = tx.connection();
                 crate::blob::stage(c, &original.to_hex(), 12)?;
                 tx.insert_entity(&id, crate::model::Kind::Photo, "", &now)?;
                 c.execute(
-                    "INSERT INTO photo (id, blob, media_type, form) VALUES (?1, ?2, 'image/jpeg', 'photo')",
-                    rusqlite::params![id, original.to_hex()],
+                    "INSERT INTO photo (id, blob, media_type, form, effective_at) VALUES (?1, ?2, 'image/jpeg', 'photo', ?3)",
+                    rusqlite::params![id_bytes, original.as_bytes().as_slice(), now_ms],
                 )?;
                 crate::blob::write_derivative(
                     c,
@@ -345,9 +341,13 @@ mod tests {
                     None,
                 )?;
                 c.execute(
-                    "UPDATE entity SET deleted_at = ?2, purge_at = '9999-12-31T00:00:00.000Z'
+                    "UPDATE entity SET deleted_at = ?2, purge_at = ?3
                       WHERE id = ?1",
-                    rusqlite::params![id, now],
+                    rusqlite::params![
+                        id_bytes,
+                        now_ms,
+                        crate::clock::parse_iso_ms("9999-12-31T00:00:00.000Z").unwrap()
+                    ],
                 )?;
                 Ok(())
             })
@@ -358,8 +358,11 @@ mod tests {
         vault
             .commit(|tx| {
                 tx.connection().execute(
-                    "UPDATE entity SET purge_at = '2000-01-01T00:00:00.000Z' WHERE id = ?1",
-                    [&id],
+                    "UPDATE entity SET purge_at = ?2 WHERE id = ?1",
+                    rusqlite::params![
+                        id_bytes,
+                        crate::clock::parse_iso_ms("2000-01-01T00:00:00.000Z").unwrap()
+                    ],
                 )?;
                 Ok(())
             })
@@ -368,16 +371,17 @@ mod tests {
         vault
             .commit(|tx| {
                 tx.connection()
-                    .execute("DELETE FROM entity WHERE id = ?1", [&id])?;
+                    .execute("DELETE FROM entity WHERE id = ?1", [id_bytes])?;
                 Ok(())
             })
             .expect("purges");
         assert_eq!(vault.collect_blobs().expect("collects").len(), 2);
         assert!(content_files(&vault).expect("reads").is_empty());
-        assert!(
-            crate::backup::naming::content_hashes(&vault)
-                .expect("reads")
-                .is_empty()
+        assert_eq!(
+            vault
+                .read(|c| Ok(c.query_row("SELECT count(*) FROM blob", [], |r| r.get::<_, i64>(0))?))
+                .expect("reads"),
+            0
         );
     }
 
@@ -387,14 +391,19 @@ mod tests {
         let (original, poster) = (hash(b"a film"), hash(b"its poster"));
         let now = vault.clock().now_text();
         let id = vault.ids().next();
+        let id_bytes = crate::id::parse_id_bytes(&id).expect("id bytes");
         vault
             .commit(|tx| {
                 let c = tx.connection();
                 crate::blob::stage(c, &original.to_hex(), 9000)?;
                 tx.insert_entity(&id, crate::model::Kind::Photo, "", "2026-01-01T00:00:00.000Z")?;
                 c.execute(
-                    "INSERT INTO photo (id, blob, media_type, form) VALUES (?1, ?2, 'video/mp4', 'video')",
-                    rusqlite::params![id, original.to_hex()],
+                    "INSERT INTO photo (id, blob, media_type, form, effective_at) VALUES (?1, ?2, 'video/mp4', 'video', ?3)",
+                    rusqlite::params![
+                        id_bytes,
+                        original.as_bytes().as_slice(),
+                        crate::clock::parse_iso_ms("2026-01-01T00:00:00.000Z").unwrap()
+                    ],
                 )?;
                 crate::blob::write_derivative(
                     c,
@@ -428,6 +437,10 @@ mod tests {
         );
         let id_moon = vault.ids().next();
         let id_recent = vault.ids().next();
+        let id_moon_bytes = crate::id::parse_id_bytes(&id_moon).expect("id bytes");
+        let id_recent_bytes = crate::id::parse_id_bytes(&id_recent).expect("id bytes");
+        let moon_ms = crate::clock::parse_iso_ms("1969-07-20T20:17:40.000Z").unwrap();
+        let recent_ms = crate::clock::parse_iso_ms("2025-06-01T12:00:00.000Z").unwrap();
         vault
             .commit(|tx| {
                 let c = tx.connection();
@@ -439,9 +452,9 @@ mod tests {
                     "2026-11-24T12:00:00.000Z",
                 )?;
                 c.execute(
-                    "INSERT INTO photo (id, blob, media_type, form, taken_at)
-                     VALUES (?1, ?2, 'image/jpeg', 'photo', '1969-07-20T20:17:40.000Z')",
-                    rusqlite::params![id_moon, moon_orig.to_hex()],
+                    "INSERT INTO photo (id, blob, media_type, form, taken_at, effective_at)
+                     VALUES (?1, ?2, 'image/jpeg', 'photo', ?3, ?3)",
+                    rusqlite::params![id_moon_bytes, moon_orig.as_bytes().as_slice(), moon_ms],
                 )?;
                 crate::blob::write_derivative(
                     c,
@@ -460,9 +473,13 @@ mod tests {
                     "2026-11-23T12:00:00.000Z",
                 )?;
                 c.execute(
-                    "INSERT INTO photo (id, blob, media_type, form, taken_at)
-                     VALUES (?1, ?2, 'image/jpeg', 'photo', '2025-06-01T12:00:00.000Z')",
-                    rusqlite::params![id_recent, recent_orig.to_hex()],
+                    "INSERT INTO photo (id, blob, media_type, form, taken_at, effective_at)
+                     VALUES (?1, ?2, 'image/jpeg', 'photo', ?3, ?3)",
+                    rusqlite::params![
+                        id_recent_bytes,
+                        recent_orig.as_bytes().as_slice(),
+                        recent_ms
+                    ],
                 )?;
                 Ok(())
             })

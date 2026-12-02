@@ -1,33 +1,4 @@
-//! The handle: `open`, `call`, `next_event`, `close`.
-//!
-//! Four functions and one type, because that is what the C ABI is allowed to
-//! be. Everything else in this crate exists to be reachable from one of them.
-//!
-//! ## Why one mutex over the vault, in wave 2 (D-1020-D2-9)
-//!
-//! [`centraid_vault::Vault`] holds its commit-guard depth in a `Cell`, so it is
-//! `!Sync` by construction — deliberately, because the guard's depth is a fact
-//! about one connection. The issue's "reads run concurrently under SQLite's own
-//! rules" therefore needs a *pool of read connections*, and a connection pool
-//! means `PRAGMA` statements, which means SQL, which the `sql-confinement` rule
-//! confines to `crates/{ontology,vault,seat,search}` and `crates/apps/kit`.
-//!
-//! Three options were considered:
-//!
-//! 1. **A reader pool in `crates/core`.** Refused: it puts SQL in a crate the
-//!    rule does not name, and weakening the rule to go green is exactly what
-//!    the repo forbids.
-//! 2. **A reader pool in `crates/vault`.** The right answer, and it is lane
-//!    D1's file. Filed as an owner hand-off rather than reached across a lane
-//!    boundary in wave 2.
-//! 3. **One mutex, every call serialised.** Adopted for wave 2.
-//!
-//! What option 3 costs is bounded: a bounded read is one page, which
-//! serialisation does not change, and a phone's shell makes one call per screen. What it does not cost
-//! is correctness — a serialised read is a correct read. The FFI's "two
-//! concurrent calls never block on the FFI itself" clause is still honestly
-//! met, because the FFI takes no lock of its own; the lock is the vault's, and
-//! `crates/core-ffi/CONTRACT.md` says so in those words.
+//! Core request handling for one vault.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -43,6 +14,12 @@ use crate::config::CoreConfig;
 use crate::error::{CoreError, Result};
 
 static NEXT_VAULT_EXPORT_ID: AtomicU64 = AtomicU64::new(0);
+pub(crate) static NEXT_LOCKER_COMMAND_ID: AtomicU64 = AtomicU64::new(0);
+static NEXT_LOCKER_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn next_locker_epoch() -> u64 {
+    NEXT_LOCKER_EPOCH.fetch_add(1, Ordering::SeqCst)
+}
 use crate::events::{EventQueue, Next};
 
 /// The capabilities this build requires of a peer.
@@ -273,7 +250,7 @@ pub struct HandleState {
     /// An `Arc` because a chat's native session outlives any one call and
     /// reaches the vault through [`crate::assist::door::CoreDoor`], which holds
     /// a clone of this very lock: one lock, one open file, whoever asks.
-    vault: Arc<Mutex<Option<Vault>>>,
+    pub(crate) vault: Arc<Mutex<Option<Vault>>>,
     registry: Arc<Registry>,
     ui_thread_name: Option<String>,
     events: Arc<EventQueue>,
@@ -361,15 +338,13 @@ pub struct HandleState {
     /// `None` is a core that reads and writes its vault and cannot back up,
     /// which is an honest state (see [`crate::phone`]'s header for why this
     /// library writes no key down).
-    keys: Option<crate::phone::Keyring>,
+    pub(crate) keys: Option<crate::phone::Keyring>,
+    pub(crate) locker_session: Arc<Mutex<Option<LockerSession>>>,
+    pub(crate) locker_epoch: AtomicU64,
+    pub(crate) locker_command_nonce: u64,
     /// THE BACKUP PLANE'S FILES BESIDE THE VAULT (#1080), with the spool
     /// opened once for the life of the core (see [`crate::phone::Plane`]).
     plane: crate::phone::Plane,
-    /// THE LOCKER SESSION (#1047, D-5): a copy of `K` (derived into `keys`
-    /// from the seed, Q-1047-11) while the member has unlocked Locker on this
-    /// phone, zeroed on relock, and nothing otherwise. See
-    /// [`crate::locker::phone`].
-    locker: Arc<crate::locker::phone::Cell>,
     /// THE ON-DEVICE CHAT'S SESSIONS AND ITS VIEW OF THE MODEL SLOT. In memory
     /// only; see [`crate::assist`]. `pub(crate)` because that module is where
     /// `Request::Assist` is answered.
@@ -377,6 +352,13 @@ pub struct HandleState {
     /// THE SCREEN RUNTIME, once a shell-facing library has attached one
     /// (#1135, lane C2): see [`crate::screens`].
     screens: std::sync::OnceLock<Arc<dyn crate::screens::ScreenHost>>,
+    /// THE ROOM RUNTIME (app-plane §1), once a shell-facing library has attached one.
+    pub(crate) rooms: std::sync::OnceLock<Arc<dyn crate::rooms::RoomHost>>,
+    /// THE NOTIFICATION SERVICE (app-plane §9), once its words are attached.
+    pub(crate) notify: std::sync::OnceLock<crate::notify::Service>,
+    pub(crate) follower: crate::follow::Follower,
+    /// THE DEVICE STORE BESIDE THE VAULT FILE (app-plane §10), opened on first use.
+    device: std::sync::OnceLock<Arc<crate::device::Checked<crate::device::DirStore>>>,
     /// THE DIRECTORY OF VAULTS THIS CORE IS THE DOOR TO, when it is one
     /// (#1135, lane H2): see [`crate::vaults`]. Read once by whoever builds the
     /// shelf ([`Self::shelf_config`]).
@@ -398,6 +380,17 @@ pub struct HandleState {
     /// Whether a thread is writing the search rows a commit left owed.
     index_draining: AtomicBool,
 }
+
+pub(crate) struct LockerSession {
+    pub(crate) key: centraid_identity::LockerKey,
+    pub(crate) key_id: String,
+    pub(crate) epoch: u64,
+    pub(crate) touched_ms: i64,
+}
+
+/// An unlocked Locker that sits idle this long locks itself. The clock is checked on every call,
+/// never scheduled: a timer in a suspended app may fire late or never.
+pub(crate) const LOCKER_IDLE_MS: i64 = 5 * 60 * 1_000;
 
 /// THE CLOCK AND ID SOURCE A CORE WAS OPENED WITH, kept for the life of the
 /// handle (#1025 S2).
@@ -434,6 +427,7 @@ impl Core {
             staging_ceiling,
             shelf: shelf_config,
             without_vault,
+            pkarr_relays,
         } = config;
         // BEFORE THE FILE IS TOUCHED. A stale core that opened the vault and
         // then refused would have already run whatever migration its own
@@ -471,6 +465,9 @@ impl Core {
             // implied.
             _ => None,
         };
+        if !without_vault && let Some(shelf) = shelf_config.as_ref() {
+            refuse_a_damaged_shelf(&shelf.dir)?;
+        }
         let founded = path.exists();
         // NO FILE AND NO PERMISSION TO MAKE ONE IS A STATE (#1029 §1). The
         // shell asked to open a vault that is not there — the ordinary shape
@@ -496,7 +493,9 @@ impl Core {
         };
         let registry = Arc::new(Registry::with_system_commands()?);
         let launched = std::time::SystemTime::now();
-        let plane = crate::phone::Plane::of(&path).with_ceiling(staging_ceiling);
+        let plane = crate::phone::Plane::of(&path)
+            .with_ceiling(staging_ceiling)
+            .with_pkarr_relays(pkarr_relays);
         // A CHECK'S SCRATCH A CRASH LEFT (and any copy of the vault an earlier build left in the clear) goes first.
         plane.sweep_scratch();
         let handle = Handle::new(|me| HandleState {
@@ -504,6 +503,9 @@ impl Core {
             plane,
             path,
             keys,
+            locker_session: Arc::new(Mutex::new(None)),
+            locker_epoch: AtomicU64::new(next_locker_epoch()),
+            locker_command_nonce: rand::random(),
             vault: Arc::new(Mutex::new(vault)),
             registry,
             ui_thread_name,
@@ -530,9 +532,12 @@ impl Core {
             check_progress: crate::phone::check::Progress::default(),
             checking: AtomicBool::new(false),
             owned_bytes: Mutex::new(None),
-            locker: Arc::new(Mutex::new(None)),
             assist: crate::assist::Hub::new(),
             screens: std::sync::OnceLock::new(),
+            rooms: std::sync::OnceLock::new(),
+            notify: std::sync::OnceLock::new(),
+            follower: crate::follow::Follower::default(),
+            device: std::sync::OnceLock::new(),
             shelf_config,
             vaults: std::sync::OnceLock::new(),
             launched,
@@ -636,6 +641,31 @@ enum Tidy {
     Index,
 }
 
+fn tidy_all_by(
+    which: Tidy,
+    mut step: impl FnMut(&str) -> Result<Option<(usize, Option<String>)>>,
+) -> Result<usize> {
+    let mut total = 0;
+    let mut after = String::new();
+    loop {
+        match step(&after)? {
+            None => std::thread::sleep(Duration::from_millis(50)),
+            Some((done, next)) => {
+                total += done;
+                let Some(next) = next else {
+                    return Ok(total);
+                };
+                if matches!(which, Tidy::Trash) && after != COLLECTING && done == 0 && next == after
+                {
+                    return Ok(total);
+                }
+                after = next;
+                std::thread::sleep(TIDY_PAUSE);
+            }
+        }
+    }
+}
+
 impl HandleState {
     /// **PURGE WHAT HAS WAITED OUT ITS WINDOW, OFF THE REQUEST PATH** (#1146,
     /// decision T). Started by [`Core::open`] on a thread of its own; the open
@@ -695,17 +725,22 @@ impl HandleState {
         };
         Ok(Some(match which {
             Tidy::Trash => {
-                let batch = vault.empty_overdue_trash_step(
+                let collecting = after == COLLECTING;
+                let cursor = (!collecting && !after.is_empty()).then_some(after);
+                let batch = vault.empty_overdue_trash_step_with_cursor(
                     &self.registry,
                     TRASH_BATCH,
-                    after == COLLECTING,
+                    collecting,
+                    cursor,
                 )?;
-                (
-                    batch.purged,
-                    batch
-                        .more
-                        .then(|| if batch.collecting { COLLECTING } else { "" }.to_owned()),
-                )
+                let next = if batch.collecting {
+                    batch.more.then(|| COLLECTING.to_owned())
+                } else if batch.more {
+                    Some(batch.next.unwrap_or_default())
+                } else {
+                    None
+                };
+                (batch.purged, next)
             }
             Tidy::Files => {
                 let batch = vault.sweep_unclaimed_files(self.launched, after, FILE_BATCH)?;
@@ -720,21 +755,7 @@ impl HandleState {
 
     /// Run a pass to its end on this thread, a batch at a time.
     fn tidy_all(&self, which: Tidy) -> Result<usize> {
-        let mut total = 0;
-        let mut after = String::new();
-        loop {
-            match self.tidy_step(which, &after)? {
-                None => std::thread::sleep(Duration::from_millis(50)),
-                Some((done, next)) => {
-                    total += done;
-                    let Some(next) = next else {
-                        return Ok(total);
-                    };
-                    after = next;
-                    std::thread::sleep(TIDY_PAUSE);
-                }
-            }
-        }
+        tidy_all_by(which, |after| self.tidy_step(which, after))
     }
 
     /// **DELETE THE FILES NO ROW CLAIMS** (#1146): the bytes of a command that
@@ -777,6 +798,17 @@ impl HandleState {
                                 }
                                 break;
                             };
+                            if matches!(which, Tidy::Trash)
+                                && after != COLLECTING
+                                && done == 0
+                                && next == after
+                            {
+                                tracing::debug!(
+                                    total,
+                                    "the launch tidy deferred an oversized trash closure"
+                                );
+                                break;
+                            }
                             after = next;
                             std::thread::sleep(TIDY_PAUSE);
                         }
@@ -844,22 +876,13 @@ impl HandleState {
     /// [`CoreError`] wrapping what the store refused. The core is unchanged.
     pub fn open_own_bytes(&self, root: impl AsRef<std::path::Path>) -> Result<()> {
         let root = root.as_ref().to_path_buf();
-        let (store, adopted) =
-            centraid_blobs::ByteStore::open_adopting(&root).map_err(|error| {
-                CoreError::Invariant {
-                    context: format!(
-                        "the byte store at {} would not open: {error}",
-                        root.display()
-                    ),
-                }
+        let store =
+            centraid_blobs::ByteStore::open(&root).map_err(|error| CoreError::Invariant {
+                context: format!(
+                    "the byte store at {} would not open: {error}",
+                    root.display()
+                ),
             })?;
-        if adopted != centraid_blobs::Adopted::default() {
-            tracing::info!(
-                blobs = adopted.blobs,
-                discarded = adopted.discarded,
-                "the byte store adopted the layout it had before #1080"
-            );
-        }
         let ledger_path = centraid_vault::backup::state::DeviceState::path_for(&self.path);
         let door = match centraid_vault::backup::state::DeviceState::open_beside(&self.path) {
             Ok(ledger) => {
@@ -927,6 +950,41 @@ impl HandleState {
         &self.path
     }
 
+    /// The device store: one file per key in a folder beside the vault file, written only through
+    /// the key registry.
+    ///
+    /// # Errors
+    /// The folder cannot be made.
+    pub fn device(&self) -> Result<Arc<crate::device::Checked<crate::device::DirStore>>> {
+        if let Some(store) = self.device.get() {
+            return Ok(Arc::clone(store));
+        }
+        let mut name = self
+            .path
+            .file_name()
+            .map(std::ffi::OsString::from)
+            .unwrap_or_default();
+        name.push(".device");
+        let store = crate::device::DirStore::open(self.path.with_file_name(name))
+            .map_err(|detail| CoreError::Unavailable { reason: detail })?;
+        let _ = self
+            .device
+            .set(Arc::new(crate::device::Checked::new(store)));
+        Ok(Arc::clone(self.device.get().expect("just set")))
+    }
+
+    /// What a draft or a view preference is kept under for this vault.
+    #[must_use]
+    pub fn device_vault_id(&self) -> String {
+        self.vault_hex().unwrap_or_else(|| {
+            self.path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("vault")
+                .to_owned()
+        })
+    }
+
     /// The backup plane's files beside the vault.
     #[must_use]
     pub const fn plane(&self) -> &crate::phone::Plane {
@@ -955,6 +1013,7 @@ impl HandleState {
             active_export_directories().clear_stale(&staging);
             if no_export_running {
                 let _ = std::fs::remove_file(staging.join("export.zip"));
+                crate::screens::clear_stale_room_exports(&staging);
             }
         }
         if let Ok(mut held) = self.bytes.lock() {
@@ -1121,7 +1180,6 @@ impl HandleState {
             let response = crate::act::act(
                 &crate::act::Ctx {
                     vault,
-                    locker: &self.locker,
                     registry: &self.registry,
                     owner: &owner,
                     changes: &changes,
@@ -1158,6 +1216,28 @@ impl HandleState {
         let _ = self.screens.set(host);
     }
 
+    /// Attach the room runtime. Once per core.
+    pub fn attach_rooms(&self, host: Arc<dyn crate::rooms::RoomHost>) {
+        let _ = self.rooms.set(host);
+    }
+
+    /// Attach the notification service with the words it says. Once per core.
+    pub fn attach_notify(&self, words: Arc<dyn crate::notify::Words>) {
+        let _ = self.notify.set(crate::notify::Service::new(words));
+    }
+
+    /// [`Self::attach_notify`], hearing the phone's cap, zone and locale through `said`, which
+    /// the shelf's door and the other vaults' cores share. Once per core.
+    pub fn attach_notify_sharing(
+        &self,
+        words: Arc<dyn crate::notify::Words>,
+        said: crate::notify::Said,
+    ) {
+        let _ = self
+            .notify
+            .set(crate::notify::Service::sharing(words, said));
+    }
+
     /// The directory of vaults this core is the door to, when it was opened as
     /// one ([`crate::CoreConfig::fronting`]).
     #[must_use]
@@ -1185,14 +1265,16 @@ impl HandleState {
     }
 
     /// Where `request` goes: the vault in front, unless it is the front's own
-    /// business — the screen runtime (it lives here and reads through the
-    /// vault in front), the words and a restore (they need no vault), the
+    /// business — the screen and room runtimes (they live here and read through
+    /// the vault in front), the words and a restore (they need no vault), the
     /// handshake, and the shelf's own read.
     fn foreground_for(&self, request: &wire::Request) -> Option<Handle> {
         use wire::request::Kind as K;
         self.vaults.get()?;
         match &request.kind {
-            None | Some(K::Hello(_) | K::Screen(_) | K::Phrase(_) | K::Restore(_)) => None,
+            None | Some(K::Hello(_) | K::Screen(_) | K::Room(_) | K::Phrase(_) | K::Restore(_)) => {
+                None
+            }
             Some(K::Load(load)) => self.foreground_for_load(load),
             Some(_) => self.foreground_if_shelved(),
         }
@@ -1283,12 +1365,23 @@ impl HandleState {
                         // THE ASSISTANT'S STREAM goes to the screens that listen (the chat)
                         // and on to the shell too, like a change: the stream is part of the ABI,
                         // and a shell with a runtime simply ignores it.
-                        (Some(wire::event::Kind::Assist(assist)), Some(host)) => {
-                            host.assist(self, assist);
+                        (Some(wire::event::Kind::Assist(assist)), host) => {
+                            if let Some(rooms) = self.rooms.get() {
+                                rooms.assist(self, assist);
+                            }
+                            if let Some(host) = host {
+                                host.assist(self, assist);
+                            }
                             return Ok(Some(event));
                         }
-                        (Some(wire::event::Kind::Change(change)), Some(host)) => {
-                            host.changed(self, std::slice::from_ref(&change.table));
+                        (Some(wire::event::Kind::Change(change)), host) => {
+                            self.notify_changed(&change.table);
+                            if let Some(rooms) = self.rooms.get() {
+                                rooms.changed(self, std::slice::from_ref(&change.table));
+                            }
+                            if let Some(host) = host {
+                                host.changed(self, std::slice::from_ref(&change.table));
+                            }
                             return Ok(Some(event));
                         }
                         _ => return Ok(Some(event)),
@@ -1308,6 +1401,15 @@ impl HandleState {
     /// somebody else already did.
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        // A chat door may outlive this handle through a parked native session.
+        // Clear the shared session before teardown so retaining that door cannot
+        // retain the Locker key after close.
+        self.locker_epoch
+            .store(next_locker_epoch(), Ordering::SeqCst);
+        *self
+            .locker_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.events.close();
         // THE VAULTS THE SHELF HOLDS GO WITH THE DOOR TO THEM.
         if let Some(vaults) = self.vaults.get() {
@@ -1352,12 +1454,6 @@ impl HandleState {
         }
     }
 
-    /// Zero the Locker session now, if one is unlocked: the rule for leaving the
-    /// foreground, and for a vault the member switched away from.
-    pub fn relock(&self) {
-        crate::locker::phone::relock(&self.locker);
-    }
-
     /// Whether this handle is closed.
     #[must_use]
     pub fn is_closed(&self) -> bool {
@@ -1393,31 +1489,16 @@ impl HandleState {
             .clone()
     }
 
-    /// THE LOCKER SESSION (#1047, D-5): one step of `Request.locker`. A shell
-    /// asks it over the ABI; the screen runtime asks it through
-    /// [`crate::screens::ScreenCtx::locker`], the same step on the same session.
+    /// Whether this core holds the vault's keys (a seed it was opened with), which a laptop
+    /// pairing needs. A vault that is not open refuses.
     ///
     /// # Errors
-    /// The session's own refusals; [`CoreError::Unpaired`] with no file.
-    pub fn locker_session(
-        &self,
-        request: &wire::LockerSessionRequest,
-    ) -> Result<wire::LockerSessionResponse> {
+    /// [`CoreError::Unpaired`] with no file.
+    pub fn keyed(&self) -> Result<bool> {
         if let Some(front) = self.foreground_if_shelved() {
-            return front.locker_session(request);
+            return front.keyed();
         }
-        let changes = crate::events::ChangeFeed::new(self.events());
-        self.with_vault(|vault| {
-            crate::locker::phone::answer(
-                vault,
-                &self.registry,
-                &self.owner(),
-                self.keys.as_ref(),
-                &self.locker,
-                request,
-                &changes,
-            )
-        })
+        self.with_vault(|_| Ok(self.keys.is_some()))
     }
 
     /// Run a body with the vault. The **one** way anything reaches the file.
@@ -1517,10 +1598,9 @@ impl HandleState {
     /// that names a command no app's manifest declares — the vault shelf's
     /// `vault.rename`, a seeding tool, a test laying the rows it reads — and it
     /// takes the one write path `act` and the chat's confirmed card take
-    /// (`crate::api::command`): a Locker secret is sealed under the open
-    /// session, the change feed is told after the commit. `invoke_key` is
-    /// required and remembered by nothing: the same key twice runs twice
-    /// (`tests/replay.rs`).
+    /// (`crate::api::command`): the change feed is told after the commit.
+    /// `invoke_key` is required for correlation but is not retained or used to
+    /// deduplicate this command path.
     ///
     /// # Errors
     /// [`CoreError::InvalidRequest`] for an empty key or a refused seal; the
@@ -1531,9 +1611,24 @@ impl HandleState {
         input: &serde_json::Value,
         invoke_key: &str,
     ) -> Result<centraid_vault::commands::CommandOutcome> {
+        self.command_as(name, input, invoke_key, false)
+    }
+
+    /// [`Self::command`], said to be an editor's autosave when `quiet`: the vault folds it into
+    /// the edit session's one version.
+    ///
+    /// # Errors
+    /// As [`Self::command`].
+    pub fn command_as(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+        invoke_key: &str,
+        quiet: bool,
+    ) -> Result<centraid_vault::commands::CommandOutcome> {
         self.check_open()?;
         if let Some(front) = self.foreground_if_shelved() {
-            return front.command(name, input, invoke_key);
+            return front.command_as(name, input, invoke_key, quiet);
         }
         let call = crate::api::Invocation {
             name: name.to_owned(),
@@ -1541,21 +1636,14 @@ impl HandleState {
                 context: format!("a command's input is not JSON: {error}"),
             })?,
             invoke_key: invoke_key.to_owned(),
-            quiet: false,
+            quiet,
             actor: None,
         };
         let changes = crate::events::ChangeFeed::new(self.events());
         let owner = self.owner();
         self.with_vault(|vault| {
-            let outcome = crate::api::command(
-                vault,
-                &self.locker,
-                &self.registry,
-                &owner,
-                &call,
-                &changes,
-                None,
-            )?;
+            let outcome =
+                crate::api::command(vault, &self.registry, &owner, &call, &changes, None)?;
             self.fold_wal_if_oversized(vault);
             Ok(outcome)
         })
@@ -1571,9 +1659,9 @@ impl HandleState {
         crate::assist::door::CoreDoor::new(
             Arc::clone(&self.vault),
             Arc::clone(&self.registry),
+            Arc::clone(&self.locker_session),
             self.events(),
             self.owner(),
-            Arc::clone(&self.locker),
             crate::phone::Plane::of(&self.path),
         )
     }
@@ -1665,10 +1753,6 @@ impl HandleState {
             K::Found(request) => Ok(response(wire::response::Kind::Found(self.with_vault(
                 |vault| crate::api::found(vault, &self.registry, &self.owner(), request),
             )?))),
-            // THE LOCKER SESSION (#1047, D-5). See `crate::locker::phone`.
-            K::Locker(request) => Ok(response(wire::response::Kind::Locker(
-                self.locker_session(request)?,
-            ))),
             // THE PASS (#1080). Not through `with_vault` for its whole length:
             // the vault is held for the reads a pass makes and for the instant
             // a snapshot's copy begins, never for the copy or across the network, so a screen's reads go on while
@@ -1725,6 +1809,7 @@ impl HandleState {
                         request,
                         &runtime,
                         Some(cancellation),
+                        self.plane.pkarr_relays(),
                         &mut |_| {},
                     )?
                 } else {
@@ -1733,6 +1818,7 @@ impl HandleState {
                         request,
                         &runtime,
                         cancellation,
+                        self.plane.pkarr_relays(),
                     )?
                 })))
             }
@@ -1776,64 +1862,78 @@ impl HandleState {
                 let host = self.screens.get().ok_or_else(|| CoreError::Unsupported {
                     type_url: "centraid.core.v1.ScreenRequest".to_owned(),
                 })?;
-                // LEAVING THE FOREGROUND RELOCKS THE LOCKER (D-5), whether or
-                // not a Locker screen is open to hear it: the session is the
-                // core's, so the rule is too.
-                if let Some(wire::screen_request::Kind::Lifecycle(lifecycle)) = &request.kind
-                    && !lifecycle.foreground
-                {
-                    crate::locker::phone::relock(&self.locker);
-                    // EVERY HELD VAULT'S SESSION, not only the one in front.
-                    if let Some(vaults) = self.vaults.get() {
-                        for core in vaults.awake() {
-                            core.relock();
-                        }
-                    }
-                }
                 Ok(response(wire::response::Kind::Screen(Box::new(
                     host.call(self, request)?,
                 ))))
             }
+            // THE APP PLANE: a room by key and a room's events, and the notification service.
+            K::Room(request) => {
+                let host = self.rooms.get().ok_or_else(|| CoreError::Unsupported {
+                    type_url: "centraid.core.v1.RoomRequest".to_owned(),
+                })?;
+                let mut request = request.clone();
+                if let Some(wire::room_request::Kind::Open(open)) = request.kind.as_mut() {
+                    if !open.deep_link.is_empty() {
+                        let parsed =
+                            crate::device::open_url::parse(&open.deep_link).map_err(|error| {
+                                CoreError::InvalidRequest {
+                                    detail: error.to_string(),
+                                }
+                            })?;
+                        if let Some(link_owner) = parsed.owner_vault_id.as_deref() {
+                            if !open.owner_vault_id.is_empty() && open.owner_vault_id != link_owner
+                            {
+                                return Err(CoreError::InvalidRequest {
+                                    detail: "this link belongs to a different vault".to_owned(),
+                                });
+                            }
+                            open.owner_vault_id = link_owner.to_owned();
+                        }
+                        if !open.owner_vault_id.is_empty()
+                            && open.owner_vault_id != crate::rooms::RoomCtx::vault_id(self)
+                        {
+                            return Err(CoreError::InvalidRequest {
+                                detail: "this link belongs to a different vault".to_owned(),
+                            });
+                        }
+                        open.key =
+                            parsed
+                                .route_key()
+                                .map_err(|error| CoreError::InvalidRequest {
+                                    detail: error.to_string(),
+                                })?;
+                        open.deep_link.clear();
+                    } else if !open.owner_vault_id.is_empty()
+                        && open.owner_vault_id != crate::rooms::RoomCtx::vault_id(self)
+                    {
+                        return Err(CoreError::InvalidRequest {
+                            detail: "this link belongs to a different vault".to_owned(),
+                        });
+                    }
+                }
+                Ok(response(wire::response::Kind::Room(
+                    host.call(self, &request)?,
+                )))
+            }
+            K::Device(request) => Ok(response(wire::response::Kind::Device(
+                self.device_call(request)?,
+            ))),
+            K::Follow(request) => Ok(response(wire::response::Kind::Follow(
+                self.follow_call(request)?,
+            ))),
+            K::ShareIn(request) => Ok(response(wire::response::Kind::ShareIn(
+                self.share_in_call(request, cancellation)?,
+            ))),
+            K::Notify(request) => Ok(response(wire::response::Kind::Notify(Box::new(
+                self.notify_call(request)?,
+            )))),
             // THE ONE WRITE (#1135): the app's manifest names the action; the
             // core runs the duplicate-tap, frozen-vault and schema rules.
             K::Act(request) => Ok(response(wire::response::Kind::Act(Box::new(
                 self.act(request)?,
             )))),
-            // MONEY'S IMPORT PLAN AND HOME'S TILE (#1099). See `money.proto`;
-            // `with_vault` like an app query, because they ARE page reads. The
-            // statement's bytes are read once and dropped with the request.
-            K::Money(request) => {
-                use wire::money_request::Kind as M;
-                let kind = match &request.kind {
-                    Some(M::ImportPlan(asked)) => {
-                        wire::money_response::Kind::ImportPlan(self.with_vault(|vault| {
-                            crate::app_query::money::import_plan(vault, asked)
-                        })?)
-                    }
-                    Some(M::HomeTile(asked)) => wire::money_response::Kind::HomeTile(
-                        self.with_vault(|vault| crate::app_query::money::home_tile(vault, asked))?,
-                    ),
-                    None => {
-                        return Err(CoreError::InvalidRequest {
-                            detail: "a money request names no kind".to_owned(),
-                        });
-                    }
-                };
-                Ok(response(wire::response::Kind::Money(wire::MoneyResponse {
-                    kind: Some(kind),
-                })))
-            }
             // THE BACKUP PLANE'S DOORS BESIDE THE PASS (#1080). See
             // `phone.proto` and `crate::phone`.
-            // DEPRECATED (#1209): the plane before the bundle. A core ignores them and answers
-            // with an empty answer; the OS's uploads are `DrainResponse.os_bundles`, and what the
-            // OS reports only wakes a pass.
-            K::Handoff(_) => Ok(response(wire::response::Kind::Handoff(
-                wire::HandoffResponse::default(),
-            ))),
-            K::Settle(_) => Ok(response(wire::response::Kind::Settle(
-                wire::SettleResponse::default(),
-            ))),
             K::FetchOriginal(request) => {
                 let runtime = self.runtime_handle()?;
                 Ok(response(wire::response::Kind::FetchOriginal(
@@ -1849,9 +1949,6 @@ impl HandleState {
             K::Pins(_) => Ok(response(wire::response::Kind::Pins(crate::phone::pins(
                 &self.plane,
             )?))),
-            K::Reconcile(_) => Ok(response(wire::response::Kind::Reconcile(
-                wire::ReconcileResponse::default(),
-            ))),
             K::HeldWhole(request) => Ok(response(wire::response::Kind::HeldWhole(
                 crate::phone::held_whole(&self.plane, self.keyring()?, request)?,
             ))),
@@ -2681,6 +2778,13 @@ impl HandleState {
     /// the spool, under its budget, with what the last pass planned for the
     /// item if it asked for it.
     fn stage_doors(&self, begin: &wire::StageBegin) -> Result<crate::stage::Doors> {
+        if wire::StageSource::try_from(begin.source) == Ok(wire::StageSource::HashOnly) {
+            return Ok(crate::stage::Doors {
+                store: None,
+                seal: None,
+                export: None,
+            });
+        }
         let store = self.bytes().map(|door| door.store().clone());
         let export = if wire::StageSource::try_from(begin.source)
             == Ok(wire::StageSource::ExportArchive)
@@ -2883,6 +2987,14 @@ impl HandleState {
                     export_stage_id: String::new(),
                 })
             }
+            Staged::HashOnly { hash, len } => Ok(wire::StageHandle {
+                content_hash: hash.to_hex(),
+                byte_size: len,
+                already_held: false,
+                derivatives_held: Vec::new(),
+                export_disposition: 0,
+                export_stage_id: String::new(),
+            }),
             Staged::ExportArchive {
                 path,
                 staging_id,
@@ -3069,11 +3181,12 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             | K::Act(_)
             // A SCREEN EVENT IS A HANDFUL OF `load`s and `act`s, each bounded.
             | K::Screen(_)
-            // MONEY'S PLAN IS BOUNDED: one file of at most 8 MiB and 20,000
-            // rows read once, and the same declared fan-outs an app query has.
-            | K::Money(_)
-            // A LOCKER STEP IS BOUNDED: one key load, one stamp, one cell.
-            | K::Locker(_)
+            // A ROOM EVENT IS A HANDFUL OF READS AND ONE ACTION; THE NOTIFICATION SERVICE'S
+            // DOORS READ THE ALERT INDEX AND RUN IDEMPOTENT COMMANDS, EACH BOUNDED.
+            | K::Room(_)
+            | K::Device(_)
+            | K::Follow(_)
+            | K::Notify(_)
             // A PHRASE STEP IS 24 WORDS AND ONE PBKDF2 (#1047 E1).
             | K::Phrase(_)
             // EIGHT OF THE BACKUP PLANE'S DOORS ARE BOUNDED (#1080).
@@ -3085,10 +3198,7 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             // not the same question, as with `pair_phone` — `releasable` reads
             // the ledger and the rows up to its limit, and `released` forgets
             // the hashes it was handed.
-            | K::Handoff(_)
-            | K::Settle(_)
             | K::Pins(_)
-            | K::Reconcile(_)
             | K::ForgetDestination(_)
             // `refresh_destination` DIALS AT MOST EIGHT CANDIDATES, each for
             // at most three seconds, and writes one row (Q-1080-D3).
@@ -3120,15 +3230,83 @@ fn request_kind(request: &wire::Request) -> RequestKind {
         Some(K::CheckBackup(request)) if request.progress_only || request.stop => {
             RequestKind::Bounded
         }
-        Some(K::Drain(_) | K::Restore(_) | K::FetchOriginal(_) | K::CheckBackup(_)) => {
+        Some(
+            K::Drain(_) | K::Restore(_) | K::FetchOriginal(_) | K::CheckBackup(_) | K::ShareIn(_),
+        ) => {
             RequestKind::Unbounded
         }
     }
 }
 
+/// **A DAMAGED VAULT ON A SHELF WITH NONE THAT OPENS IS THE OPEN'S ANSWER** (#1214, S-1): the
+/// shelf skips a file that will not open, and a shelf with nothing on it is first run, which would
+/// found a new vault over the member's. So the door answers `Damaged`, the shell draws the damaged
+/// screen, and `without_vault` is the handle its restore asks for. A shelf holding a vault that
+/// opens launches as before.
+fn refuse_a_damaged_shelf(dir: &std::path::Path) -> Result<()> {
+    let Ok(listing) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    let mut damaged = None;
+    for home in listing.flatten() {
+        let file = home.path().join("vault.db");
+        if !file.is_file() {
+            continue;
+        }
+        match centraid_vault::Vault::open(&file) {
+            Ok(_) => return Ok(()),
+            Err(error @ centraid_vault::VaultError::Damaged { .. }) => {
+                damaged.get_or_insert(error);
+            }
+            Err(_) => {}
+        }
+    }
+    damaged.map_or(Ok(()), |error| Err(CoreError::Vault(error)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trash_tidy_releases_a_zero_progress_empty_cursor_instead_of_spinning() {
+        let calls = std::cell::Cell::new(0);
+        let purged = tidy_all_by(Tidy::Trash, |after| {
+            assert!(after.is_empty());
+            calls.set(calls.get() + 1);
+            Ok(Some((0, Some(String::new()))))
+        })
+        .expect("a deferred closure is not a pass failure");
+        assert_eq!(purged, 0);
+        assert_eq!(calls.get(), 1, "the stalled cursor is not retried");
+    }
+
+    #[test]
+    fn trash_tidy_continues_collection_even_when_a_piece_deletes_no_rows() {
+        let calls = std::cell::Cell::new(0);
+        let purged = tidy_all_by(Tidy::Trash, |after| {
+            let call = calls.get();
+            calls.set(call + 1);
+            match call {
+                0 => {
+                    assert!(after.is_empty(), "the scan begins at the empty cursor");
+                    Ok(Some((0, Some(COLLECTING.to_owned()))))
+                }
+                1 | 2 => {
+                    assert_eq!(after, COLLECTING);
+                    Ok(Some((0, Some(COLLECTING.to_owned()))))
+                }
+                3 => {
+                    assert_eq!(after, COLLECTING);
+                    Ok(Some((0, None)))
+                }
+                _ => panic!("collection continued after its final piece"),
+            }
+        })
+        .expect("collection completes");
+        assert_eq!(purged, 0);
+        assert_eq!(calls.get(), 4, "all collection pages are consumed");
+    }
 
     struct Scratch {
         dir: std::path::PathBuf,
@@ -3434,7 +3612,11 @@ mod tests {
                 },
             );
 
+        let state = Arc::downgrade(&handle.state);
         drop(handle);
+        while state.strong_count() > 0 {
+            std::thread::yield_now();
+        }
         assert!(
             !path.exists(),
             "the receipt owns plaintext until commit or drop"
@@ -3666,11 +3848,19 @@ mod tests {
     fn the_launch_pass_purges_what_is_overdue_and_spares_the_rest() {
         let scratch = Scratch::founded();
         let handle = &scratch.handle;
-        trashed_note(handle, "kept", false);
-        trashed_note(handle, "doomed", true);
+        trashed_note(handle, "note:kept", false);
+        trashed_note(handle, "note:doomed", true);
         handle.tidy_trash().expect("the pass runs");
-        assert_eq!(rows(handle, "doomed"), 0, "the overdue note was purged");
-        assert_eq!(rows(handle, "kept"), 1, "the one inside its window was not");
+        assert_eq!(
+            rows(handle, "note:doomed"),
+            0,
+            "the overdue note was purged"
+        );
+        assert_eq!(
+            rows(handle, "note:kept"),
+            1,
+            "the one inside its window was not"
+        );
     }
 
     /// The pass is started by `open` itself, on a thread of its own: a vault
@@ -3678,13 +3868,13 @@ mod tests {
     #[test]
     fn open_starts_the_pass_without_a_request() {
         let scratch = Scratch::founded();
-        trashed_note(&scratch.handle, "doomed", true);
+        trashed_note(&scratch.handle, "note:doomed", true);
         let path = scratch.handle.path().to_path_buf();
         scratch.handle.close();
         drop(scratch.handle.clone());
         let reopened = Core::open(CoreConfig::new(&path)).expect("reopens");
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while rows(&reopened, "doomed") != 0 {
+        while rows(&reopened, "note:doomed") != 0 {
             assert!(
                 std::time::Instant::now() < deadline,
                 "the launch pass never ran"
@@ -3837,11 +4027,16 @@ mod tests {
         assert!(stored.os_ref.is_empty());
 
         let door = scratch.handle.bytes().expect("a door");
-        let hash = path
+        let shard = path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|name| name.to_str())
+            .expect("a blob sits under its two-hex shard");
+        let tail = path
             .file_name()
             .and_then(|name| name.to_str())
-            .expect("a blob is named by its hash")
-            .to_owned();
+            .expect("a blob is named by its hash suffix");
+        let hash = format!("{shard}{tail}");
         std::fs::remove_file(&path).expect("the store's copy goes");
         let local = centraid_vault::backup::state::LocalBytes {
             hash: centraid_vault::backup::naming::PlaintextHash::from_hex(&hash).expect("a hash"),
@@ -3951,12 +4146,7 @@ mod tests {
         }
     }
 
-    /// OPEN TOUCHES NOTHING BUT THE FILE (#1029 §6).
-    ///
-    /// The proof used to be that `start_endpoint` was a separate call that
-    /// answered `NotYetAvailable`. There is no endpoint to start any more — the
-    /// phone has no inbound surface at all — so the proof is that a core opens,
-    /// founds and answers from the file it was given and nothing else.
+    /// Opening and founding use only the supplied file; the phone has no inbound endpoint.
     #[test]
     fn open_returns_with_a_vault_and_no_second_surface() {
         let scratch = Scratch::founded();
@@ -4258,10 +4448,7 @@ mod tests {
             RequestKind::Unbounded
         );
         for bounded in [
-            wire::request::Kind::Handoff(wire::HandoffRequest::default()),
-            wire::request::Kind::Settle(wire::SettleRequest::default()),
             wire::request::Kind::Pins(wire::PinsRequest {}),
-            wire::request::Kind::Reconcile(wire::ReconcileRequest {}),
             wire::request::Kind::ForgetDestination(wire::ForgetDestinationRequest::default()),
             wire::request::Kind::RefreshDestination(wire::RefreshDestinationRequest::default()),
             wire::request::Kind::Releasable(wire::ReleasableRequest::default()),
@@ -4396,46 +4583,12 @@ mod tests {
     #[test]
     fn the_backup_doors_answer_an_unpaired_phone() {
         let scratch = unlocked();
-        let Ok(wire::response::Kind::Handoff(handoff)) = ask(
-            &scratch,
-            wire::request::Kind::Handoff(wire::HandoffRequest {
-                max_bytes: 1 << 20,
-                max_parts: 8,
-            }),
-        ) else {
-            panic!("a handoff answers");
-        };
-        assert!(handoff.parts.is_empty());
-        let Ok(wire::response::Kind::Settle(settled)) = ask(
-            &scratch,
-            wire::request::Kind::Settle(wire::SettleRequest {
-                settled: vec![wire::Settled {
-                    name: "ab".repeat(32),
-                    http_status: 201,
-                    ..wire::Settled::default()
-                }],
-            }),
-        ) else {
-            panic!("a settle answers");
-        };
-        assert_eq!(
-            (settled.confirmed, settled.requeued),
-            (0, 0),
-            "an unknown name counts nothing"
-        );
         let Ok(wire::response::Kind::Pins(pins)) =
             ask(&scratch, wire::request::Kind::Pins(wire::PinsRequest {}))
         else {
             panic!("pins answer");
         };
         assert!(pins.destinations.is_empty());
-        let Ok(wire::response::Kind::Reconcile(reconciled)) = ask(
-            &scratch,
-            wire::request::Kind::Reconcile(wire::ReconcileRequest {}),
-        ) else {
-            panic!("a reconcile answers");
-        };
-        assert!(!reconciled.reachable, "nothing is paired to reach");
         let Ok(wire::response::Kind::ForgetDestination(forgot)) = ask(
             &scratch,
             wire::request::Kind::ForgetDestination(wire::ForgetDestinationRequest {
@@ -4467,6 +4620,7 @@ mod tests {
             &scratch,
             wire::request::Kind::Released(wire::ReleasedRequest {
                 content_hash: vec![vec![7; 32]],
+                ..Default::default()
             }),
         ) else {
             panic!("released answers");
@@ -4511,7 +4665,9 @@ mod tests {
             ),
             (
                 wire::request::Kind::PairPhone(wire::PairRequest {
+                    credentials: None,
                     payload: "not-a-pairing-code".to_owned(),
+                    short_code: String::new(),
                 }),
                 wire::ErrorCode::InvalidRequest,
             ),
@@ -4648,6 +4804,136 @@ mod tests {
         }))
         .expect_err("an unknown source");
         assert_eq!(refusal.code(), wire::ErrorCode::InvalidRequest);
+    }
+
+    #[test]
+    fn hash_only_stage_reports_measured_bytes_without_persisting_or_mutating_backup_state() {
+        let scratch = unlocked();
+        let bytes = b"read-only photo bytes";
+        let stage = |request: wire::stage_request::Kind| {
+            ask(
+                &scratch,
+                wire::request::Kind::Stage(wire::StageRequest {
+                    kind: Some(request),
+                }),
+            )
+        };
+        let Ok(wire::response::Kind::Stage(wire::StageResponse {
+            kind: Some(wire::stage_response::Kind::Begun(begun)),
+        })) = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
+            media_type: "image/jpeg".to_owned(),
+            byte_size: 0,
+            source: wire::StageSource::HashOnly as i32,
+            ..wire::StageBegin::default()
+        }))
+        else {
+            panic!("stage begin response");
+        };
+        stage(wire::stage_request::Kind::Chunk(wire::StageChunk {
+            staging_id: begun.staging_id.clone(),
+            seq: 0,
+            payload: bytes.to_vec(),
+        }))
+        .expect("chunk");
+        let ended = stage(wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: begun.staging_id,
+        }))
+        .expect("end");
+        let wire::response::Kind::Stage(wire::StageResponse {
+            kind: Some(wire::stage_response::Kind::Handle(handle)),
+        }) = ended
+        else {
+            panic!("stage handle");
+        };
+        let expected = centraid_blobs::ContentHash::of(bytes);
+        assert_eq!(handle.content_hash, expected.to_hex());
+        assert_eq!(handle.byte_size, bytes.len() as u64);
+        assert!(!handle.already_held);
+        assert!(
+            scratch
+                .handle
+                .bytes()
+                .expect("byte door")
+                .store()
+                .hashes()
+                .expect("hash listing")
+                .is_empty()
+        );
+        assert!(!scratch.handle.plane().snapshot_owed());
+        let wire::response::Kind::Releasable(releasable) = ask(
+            &scratch,
+            wire::request::Kind::Releasable(wire::ReleasableRequest { limit: 10 }),
+        )
+        .expect("releasable query") else {
+            panic!("releasable response");
+        };
+        assert!(releasable.items.is_empty() && releasable.total_bytes == 0);
+
+        let Ok(wire::response::Kind::Stage(wire::StageResponse {
+            kind: Some(wire::stage_response::Kind::Begun(cancelled)),
+        })) = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
+            source: wire::StageSource::HashOnly as i32,
+            ..wire::StageBegin::default()
+        }))
+        else {
+            panic!("second hash-only stage begins");
+        };
+        stage(wire::stage_request::Kind::Abort(wire::StageAbort {
+            staging_id: cancelled.staging_id.clone(),
+        }))
+        .expect("abort clears the stream");
+        let cancelled_end = stage(wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: cancelled.staging_id,
+        }))
+        .expect_err("an aborted hash-only stream cannot produce a digest");
+        assert_eq!(cancelled_end.code(), wire::ErrorCode::InvalidRequest);
+
+        let refused = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
+            source: wire::StageSource::HashOnly as i32,
+            os_ref: "must-not-name-a-library-resource".to_owned(),
+            ..wire::StageBegin::default()
+        }))
+        .expect_err("contradictory hash-only metadata is refused");
+        assert_eq!(refused.code(), wire::ErrorCode::InvalidRequest);
+    }
+
+    #[test]
+    fn trusted_core_room_device_write_persists_and_emits_the_registered_effect() {
+        let scratch = Scratch::founded();
+        crate::rooms::RoomCtx::device_core_write(
+            &*scratch.handle,
+            "settings.appearance",
+            Some(r#"{"v":1,"value":"dark"}"#),
+        )
+        .expect("registered Core settings write");
+        assert_eq!(
+            scratch
+                .handle
+                .device()
+                .expect("device store")
+                .get("settings.appearance")
+                .expect("read")
+                .as_deref(),
+            Some(r#"{"v":1,"value":"dark"}"#)
+        );
+        let event = scratch
+            .handle
+            .next_event(Duration::from_millis(1))
+            .expect("event query")
+            .expect("registered side effect");
+        assert!(matches!(
+            event.kind,
+            Some(wire::event::Kind::Change(wire::ChangeEvent { table, .. }))
+                if table == "appearance"
+        ));
+        assert!(
+            crate::rooms::RoomCtx::device_core_write(
+                &*scratch.handle,
+                "grant.folder",
+                Some("bookmark")
+            )
+            .is_err()
+        );
     }
 
     #[test]

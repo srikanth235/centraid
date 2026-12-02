@@ -1,150 +1,6 @@
 {
   "attachments": {},
   "boards": {
-    "AgendaCatchUp.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Reschedule (catch-up)",
-      "w": 390,
-      "x": 1410,
-      "y": 15080
-    },
-    "AgendaCatchUpDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "4 · Reschedule (catch-up) · dark",
-      "w": 390,
-      "x": 1410,
-      "y": 15080
-    },
-    "AgendaEvent.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "1 · Event details",
-      "w": 390,
-      "x": 0,
-      "y": 15080
-    },
-    "AgendaEventAttachments.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "13 · Event with attachments",
-      "w": 390,
-      "x": 5640,
-      "y": 3480
-    },
-    "AgendaEventAttachmentsDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "13 · Event with attachments · dark",
-      "w": 390,
-      "x": 5640,
-      "y": 3480
-    },
-    "AgendaEventCancel.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "2 · Cancel a repeating event",
-      "w": 390,
-      "x": 470,
-      "y": 15080
-    },
-    "AgendaEventCancelDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "2 · Cancel a repeating event · dark",
-      "w": 390,
-      "x": 470,
-      "y": 15080
-    },
-    "AgendaEventMenu.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "3 · Event menu",
-      "w": 390,
-      "x": 1880,
-      "y": 15080
-    },
-    "AgendaEventMenuDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "3 · Event menu · dark",
-      "w": 390,
-      "x": 1880,
-      "y": 15080
-    },
-    "AgendaEventDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "1 · Event details · dark",
-      "w": 390,
-      "x": 0,
-      "y": 15080
-    },
-    "AgendaProject.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "3 · Project",
-      "w": 390,
-      "x": 940,
-      "y": 15080
-    },
-    "AgendaProjectDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "3 · Project · dark",
-      "w": 390,
-      "x": 940,
-      "y": 15080
-    },
-    "AgendaQuickAddChip.dc.html": {
-      "h": 960,
-      "page": "light",
-      "title": "2 · Quick-add chip (iPhone and Android)",
-      "w": 880,
-      "x": 960,
-      "y": 23200
-    },
-    "AgendaQuickAddChipDark.dc.html": {
-      "h": 960,
-      "page": "dark",
-      "title": "2 · Quick-add chip (iPhone and Android) · dark",
-      "w": 880,
-      "x": 960,
-      "y": 23200
-    },
-    "AgendaTaskDetail.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "14 · Task with a link and attachments",
-      "w": 390,
-      "x": 6110,
-      "y": 3480
-    },
-    "AgendaTaskDetailDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "14 · Task with a link and attachments · dark",
-      "w": 390,
-      "x": 6110,
-      "y": 3480
-    },
-    "AgendaWidgets.dc.html": {
-      "h": 1290,
-      "page": "light",
-      "title": "1 · Widgets (iPhone and Android)",
-      "w": 880,
-      "x": 0,
-      "y": 23200
-    },
-    "AgendaWidgetsDark.dc.html": {
-      "h": 1290,
-      "page": "dark",
-      "title": "1 · Widgets (iPhone and Android) · dark",
-      "w": 880,
-      "x": 0,
-      "y": 23200
-    },
     "AndroidChat.dc.html": {
       "h": 915,
       "page": "light",
@@ -193,10 +49,58 @@
       "x": 940,
       "y": 22040
     },
+    "AndroidEmptyReminders.dc.html": {
+      "h": 915,
+      "page": "light",
+      "title": "2 · Reminders first open, Android",
+      "w": 412,
+      "x": 470,
+      "y": 76360
+    },
+    "AndroidEmptyRemindersDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "2 · Reminders first open, Android · dark",
+      "w": 412,
+      "x": 470,
+      "y": 76360
+    },
+    "AndroidFirstHome.dc.html": {
+      "h": 915,
+      "page": "light",
+      "title": "1 · Home on first run, Android",
+      "w": 412,
+      "x": 0,
+      "y": 76360
+    },
+    "AndroidFirstHomeDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "1 · Home on first run, Android · dark",
+      "w": 412,
+      "x": 0,
+      "y": 76360
+    },
     "AndroidHealth.dc.html": {
       "h": 915,
       "page": "light",
       "title": "4 · Health on Android",
+      "w": 412,
+      "x": 1410,
+      "y": 20880
+    },
+    "AndroidHealthConnect.dc.html": {
+      "h": 915,
+      "page": "light",
+      "title": "Health Connect, Android",
+      "w": 412,
+      "x": 1410,
+      "y": 20880
+    },
+    "AndroidHealthConnectDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "Health Connect, Android · dark",
       "w": 412,
       "x": 1410,
       "y": 20880
@@ -208,6 +112,22 @@
       "w": 412,
       "x": 1410,
       "y": 20880
+    },
+    "AndroidHealthRationale.dc.html": {
+      "h": 915,
+      "page": "light",
+      "title": "Health Connect permission rationale · Android",
+      "w": 412,
+      "x": 940,
+      "y": 63200
+    },
+    "AndroidHealthRationaleDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "Health Connect permission rationale · Android · dark",
+      "w": 412,
+      "x": 940,
+      "y": 63200
     },
     "AndroidHome.dc.html": {
       "h": 915,
@@ -265,10 +185,26 @@
       "x": 2350,
       "y": 30680
     },
+    "AndroidMoreMoneyDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "6 · Money More on Android · dark",
+      "w": 412,
+      "x": 2350,
+      "y": 30680
+    },
     "AndroidNoteMenu.dc.html": {
       "h": 915,
       "page": "light",
       "title": "5 · Note menu on Android",
+      "w": 412,
+      "x": 1880,
+      "y": 30680
+    },
+    "AndroidNoteMenuDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "5 · Note menu on Android · dark",
       "w": 412,
       "x": 1880,
       "y": 30680
@@ -353,6 +289,38 @@
       "x": 470,
       "y": 20880
     },
+    "AndroidScanCapture.dc.html": {
+      "h": 915,
+      "page": "light",
+      "title": "3 · One-page scan on Android",
+      "w": 412,
+      "x": 3290,
+      "y": 22040
+    },
+    "AndroidScanCaptureDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "3 · One-page scan on Android · dark",
+      "w": 412,
+      "x": 3290,
+      "y": 22040
+    },
+    "AndroidShareInFailure.dc.html": {
+      "h": 915,
+      "page": "light",
+      "title": "Android share-in partial failure",
+      "w": 412,
+      "x": 1880,
+      "y": 77700
+    },
+    "AndroidShareInFailureDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "Android share-in partial failure · dark",
+      "w": 412,
+      "x": 1880,
+      "y": 77700
+    },
     "AndroidTrash.dc.html": {
       "h": 915,
       "page": "light",
@@ -369,10 +337,34 @@
       "x": 470,
       "y": 30680
     },
+    "AndroidTrashConfirmDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "2 · Empty trash on Android · dark",
+      "w": 412,
+      "x": 470,
+      "y": 30680
+    },
+    "AndroidTrashDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "1 · Notes trash on Android · dark",
+      "w": 412,
+      "x": 0,
+      "y": 30680
+    },
     "AndroidUndo.dc.html": {
       "h": 915,
       "page": "light",
       "title": "3 · Undo after a delete on Android",
+      "w": 412,
+      "x": 940,
+      "y": 30680
+    },
+    "AndroidUndoDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "3 · Undo after a delete on Android · dark",
       "w": 412,
       "x": 940,
       "y": 30680
@@ -385,6 +377,14 @@
       "x": 1410,
       "y": 30680
     },
+    "AndroidVersionsDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "4 · Earlier versions on Android · dark",
+      "w": 412,
+      "x": 1410,
+      "y": 30680
+    },
     "Backup.dc.html": {
       "h": 844,
       "page": "archive",
@@ -392,6 +392,166 @@
       "w": 390,
       "x": 5120,
       "y": 0
+    },
+    "BackupBacklog.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Backup, a backlog that waited too long (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 13160
+    },
+    "BackupBacklogDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Backup, a backlog that waited too long (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 13160
+    },
+    "BackupBehind.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · One backup device behind (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 0
+    },
+    "BackupBehindDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · One backup device behind (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 0
+    },
+    "BackupBehindFull.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · A backup device is full (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 940
+    },
+    "BackupBehindFullDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · A backup device is full (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 940
+    },
+    "BackupCheck.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Check my backup, result (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 3760
+    },
+    "BackupCheckDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Check my backup, result (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 3760
+    },
+    "BackupCheckFailed.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Check my backup, the check did not finish (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 15040
+    },
+    "BackupCheckFailedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Check my backup, the check did not finish (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 15040
+    },
+    "BackupCheckKept.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Check my backup, last result kept (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 14100
+    },
+    "BackupCheckKeptDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Check my backup, last result kept (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 14100
+    },
+    "BackupCheckNotRun.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Check my backup, not checked (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 7520
+    },
+    "BackupCheckNotRunDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Check my backup, not checked (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 7520
+    },
+    "BackupCheckRunning.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Check my backup, running (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 2820
+    },
+    "BackupCheckRunningDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Check my backup, running (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 2820
+    },
+    "BackupChecked.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Check my backup, stated rate (#1191)",
+      "w": 390,
+      "x": 7520,
+      "y": 25380
+    },
+    "BackupCheckedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Check my backup, stated rate (#1191) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 25380
+    },
+    "BackupDeviceNotes.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · A backup that can’t be read, a piece sent again (#1191)",
+      "w": 390,
+      "x": 7520,
+      "y": 23500
+    },
+    "BackupDeviceNotesDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · A backup that can’t be read, a piece sent again (#1191) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 23500
     },
     "BackupFailed.dc.html": {
       "h": 844,
@@ -408,6 +568,182 @@
       "w": 390,
       "x": 1410,
       "y": 18560
+    },
+    "BackupHeld.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Old backup files waiting to go, with Undo (#1191)",
+      "w": 390,
+      "x": 7520,
+      "y": 22560
+    },
+    "BackupHeldDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Old backup files waiting to go, with Undo (#1191) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 22560
+    },
+    "BackupKeyMove.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Backup, moving the recovery key",
+      "w": 390,
+      "x": 0,
+      "y": 77880
+    },
+    "BackupKeyMoveDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Backup, moving the recovery key · dark",
+      "w": 390,
+      "x": 0,
+      "y": 77880
+    },
+    "BackupMovedOn.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Another phone took over the backup (#1191)",
+      "w": 390,
+      "x": 7520,
+      "y": 19740
+    },
+    "BackupMovedOnDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Another phone took over the backup (#1191) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 19740
+    },
+    "BackupNotifyAsk.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Backup, notification ask after pairing (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 9400
+    },
+    "BackupNotifyAskDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Backup, notification ask after pairing (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 9400
+    },
+    "BackupNotifyOff.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Backup, notifications off (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 10340
+    },
+    "BackupNotifyOffDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Backup, notifications off (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 10340
+    },
+    "BackupPairAgain.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Backup, a device no longer knows this phone: Pair again (#1202)",
+      "w": 390,
+      "x": 7520,
+      "y": 39960
+    },
+    "BackupPairAgainDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Backup, a device no longer knows this phone: Pair again (#1202) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 39960
+    },
+    "BackupPaused.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · A backup device is paused by its operator (#1191)",
+      "w": 390,
+      "x": 7520,
+      "y": 20680
+    },
+    "BackupPausedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · A backup device is paused by its operator (#1191) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 20680
+    },
+    "BackupPending.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Backup · Changes waiting",
+      "w": 390,
+      "x": 1410,
+      "y": 70840
+    },
+    "BackupPendingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Backup · Changes waiting · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 70840
+    },
+    "BackupPhoneFull.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · This phone is too full to back up (#1188)",
+      "w": 390,
+      "x": 8000,
+      "y": 940
+    },
+    "BackupPhoneFullDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · This phone is too full to back up (#1188) · dark",
+      "w": 390,
+      "x": 8000,
+      "y": 940
+    },
+    "BackupRefusing.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Backup, a device is refusing the backup (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 17860
+    },
+    "BackupRefusingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Backup, a device is refusing the backup (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 17860
+    },
+    "BackupRolledBack.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · A backup device holds an older backup (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 1880
+    },
+    "BackupRolledBackDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · A backup device holds an older backup (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 1880
     },
     "BackupRunning.dc.html": {
       "h": 844,
@@ -457,6 +793,150 @@
       "x": 0,
       "y": 2320
     },
+    "BackupSharedItems.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Backup · visible shared items",
+      "w": 390,
+      "x": 7520,
+      "y": 39000
+    },
+    "BackupSharedItemsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Backup · visible shared items · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 39000
+    },
+    "BackupStaleNotice.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Backup is stale: notification (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 4700
+    },
+    "BackupStaleNoticeDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Backup is stale: notification (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 4700
+    },
+    "BackupStatusWrap.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Backup: status wraps beneath the row",
+      "w": 390,
+      "x": 5640,
+      "y": 19720
+    },
+    "BackupStatusWrapDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Backup: status wraps beneath the row · dark",
+      "w": 390,
+      "x": 5640,
+      "y": 19720
+    },
+    "BackupTooLarge.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Backup, a device refused a file as too large (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 16920
+    },
+    "BackupTooLargeDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Backup, a device refused a file as too large (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 16920
+    },
+    "BackupTooOld.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · A backup device needs an update (#1191)",
+      "w": 390,
+      "x": 7520,
+      "y": 21620
+    },
+    "BackupTooOldDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · A backup device needs an update (#1191) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 21620
+    },
+    "BackupUnpaired.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "11 · Backup, before anything is paired",
+      "w": 390,
+      "x": 1880,
+      "y": 75360
+    },
+    "BackupUnpairedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "11 · Backup, before anything is paired · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 75360
+    },
+    "BackupVaultDamaged.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · This phone’s vault is damaged (#1191)",
+      "w": 390,
+      "x": 7520,
+      "y": 24440
+    },
+    "BackupVaultDamagedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · This phone’s vault is damaged (#1191) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 24440
+    },
+    "BackupVaultDamagedOpen.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "5 · Vault damaged at launch (#1191)",
+      "w": 390,
+      "x": 7520,
+      "y": 27260
+    },
+    "BackupVaultDamagedOpenDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "5 · Vault damaged at launch (#1191) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 27260
+    },
+    "BackupWaiting.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Backup, records backed up, items waiting (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 12220
+    },
+    "BackupWaitingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Backup, records backed up, items waiting (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 12220
+    },
     "Calendar.dc.html": {
       "h": 844,
       "page": "light",
@@ -489,6 +969,22 @@
       "x": 470,
       "y": 3480
     },
+    "CalendarRefused.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "11 · Calendar, access refused",
+      "w": 390,
+      "x": 940,
+      "y": 76360
+    },
+    "CalendarRefusedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "11 · Calendar, access refused · dark",
+      "w": 390,
+      "x": 940,
+      "y": 76360
+    },
     "CalendarReminders.dc.html": {
       "h": 844,
       "page": "light",
@@ -496,6 +992,30 @@
       "w": 390,
       "x": 470,
       "y": 25960
+    },
+    "CalendarRemindersDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "A day with reminders: tick, repeat, overdue · dark",
+      "w": 390,
+      "x": 470,
+      "y": 25960
+    },
+    "CalendarSelection.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · Calendar list selection",
+      "w": 390,
+      "x": 940,
+      "y": 3480
+    },
+    "CalendarSelectionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · Calendar list selection · dark",
+      "w": 390,
+      "x": 940,
+      "y": 3480
     },
     "CalendarStopPhone.dc.html": {
       "h": 844,
@@ -505,28 +1025,12 @@
       "x": 3780,
       "y": 28360
     },
-    "HealthTurnOn.dc.html": {
+    "CalendarStopPhoneDark.dc.html": {
       "h": 844,
-      "page": "light",
-      "title": "12 · Health More before it reads, with Turn on",
-      "w": 390,
-      "x": 5080,
-      "y": 28360
-    },
-    "ReadableColumn.dc.html": {
-      "h": 800,
-      "page": "light",
-      "title": "Wide screens · readable column",
-      "w": 1280,
-      "x": 0,
-      "y": 77000
-    },
-    "RemindersStopPhone.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "13 · Stop reading the phone's reminders, and turning it on",
+      "page": "dark",
+      "title": "11 · Stop reading the phone's calendars, and turning it on · dark",
       "w": 1230,
-      "x": 5560,
+      "x": 3780,
       "y": 28360
     },
     "CalendarStyle.dc.html": {
@@ -561,6 +1065,54 @@
       "x": 4230,
       "y": 3480
     },
+    "CalendarWidgets.dc.html": {
+      "h": 1290,
+      "page": "light",
+      "title": "1 · Calendar and Reminders widgets (iPhone and Android)",
+      "w": 880,
+      "x": 2850,
+      "y": 23200
+    },
+    "CalendarWidgetsDark.dc.html": {
+      "h": 1290,
+      "page": "dark",
+      "title": "1 · Calendar and Reminders widgets (iPhone and Android) · dark",
+      "w": 880,
+      "x": 2850,
+      "y": 23200
+    },
+    "CalendarYear.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Calendar (Year view)",
+      "w": 390,
+      "x": 940,
+      "y": 3480
+    },
+    "CalendarYearDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Calendar (Year view) · dark",
+      "w": 390,
+      "x": 940,
+      "y": 3480
+    },
+    "CalendarYearLargeText.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "10 · Largest text: Calendar view choices stack without truncating",
+      "w": 390,
+      "x": 4230,
+      "y": 19720
+    },
+    "CalendarYearLargeTextDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "10 · Largest text: Calendar view choices stack without truncating · dark",
+      "w": 390,
+      "x": 4230,
+      "y": 19720
+    },
     "Chat.dc.html": {
       "h": 844,
       "page": "light",
@@ -569,6 +1121,70 @@
       "x": 1410,
       "y": 0
     },
+    "ChatCards.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · cards: proposed, done with Undo, undone, Undo refused",
+      "w": 390,
+      "x": 1410,
+      "y": 33100
+    },
+    "ChatCardsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · cards: proposed, done with Undo, undone, Undo refused · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 33100
+    },
+    "ChatCardsMore.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · cards: a chain of changes, stale, gone",
+      "w": 390,
+      "x": 2820,
+      "y": 34200
+    },
+    "ChatCardsMoreDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · cards: a chain of changes, stale, gone · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 34200
+    },
+    "ChatCellular.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · mobile data choice",
+      "w": 390,
+      "x": 470,
+      "y": 32000
+    },
+    "ChatCellularDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · mobile data choice · dark",
+      "w": 390,
+      "x": 470,
+      "y": 32000
+    },
+    "ChatChecking.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · checking",
+      "w": 390,
+      "x": 2820,
+      "y": 32000
+    },
+    "ChatCheckingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · checking · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 32000
+    },
     "ChatDark.dc.html": {
       "h": 844,
       "page": "dark",
@@ -576,6 +1192,102 @@
       "w": 390,
       "x": 1410,
       "y": 0
+    },
+    "ChatDelete.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · delete sheet",
+      "w": 390,
+      "x": 2350,
+      "y": 34200
+    },
+    "ChatDeleteDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · delete sheet · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 34200
+    },
+    "ChatDictation.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · dictation (the button is absent, not disabled, where on-device recognition cannot be guaranteed)",
+      "w": 390,
+      "x": 3290,
+      "y": 33100
+    },
+    "ChatDictationDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · dictation (the button is absent, not disabled, where on-device recognition cannot be guaranteed) · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 33100
+    },
+    "ChatDownload.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · download",
+      "w": 390,
+      "x": 0,
+      "y": 32000
+    },
+    "ChatDownloadDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · download · dark",
+      "w": 390,
+      "x": 0,
+      "y": 32000
+    },
+    "ChatDownloading.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · downloading",
+      "w": 390,
+      "x": 940,
+      "y": 32000
+    },
+    "ChatDownloadingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · downloading · dark",
+      "w": 390,
+      "x": 940,
+      "y": 32000
+    },
+    "ChatEditResend.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · edit and send again",
+      "w": 390,
+      "x": 2350,
+      "y": 33100
+    },
+    "ChatEditResendDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · edit and send again · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 33100
+    },
+    "ChatFoundNothing.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · found nothing",
+      "w": 390,
+      "x": 0,
+      "y": 35300
+    },
+    "ChatFoundNothingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · found nothing · dark",
+      "w": 390,
+      "x": 0,
+      "y": 35300
     },
     "ChatList.dc.html": {
       "h": 844,
@@ -593,12 +1305,276 @@
       "x": 1880,
       "y": 15080
     },
+    "ChatLowStorage.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · low storage",
+      "w": 390,
+      "x": 1880,
+      "y": 32000
+    },
+    "ChatLowStorageDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · low storage · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 32000
+    },
+    "ChatMessageActions.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · message actions (Copy on every message, Edit on the last member message, Try again on the last answer)",
+      "w": 390,
+      "x": 1880,
+      "y": 33100
+    },
+    "ChatMessageActionsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · message actions (Copy on every message, Edit on the last member message, Try again on the last answer) · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 33100
+    },
+    "ChatModelUpdate.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · model update row (empty chat only)",
+      "w": 390,
+      "x": 3290,
+      "y": 32000
+    },
+    "ChatModelUpdateDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · model update row (empty chat only) · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 32000
+    },
+    "ChatRename.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · rename sheet",
+      "w": 390,
+      "x": 1880,
+      "y": 34200
+    },
+    "ChatRenameDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · rename sheet · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 34200
+    },
+    "ChatReveal.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · card reveal: shut, revealed, a code, gone, check cancelled",
+      "w": 390,
+      "x": 3290,
+      "y": 34200
+    },
+    "ChatRevealDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · card reveal: shut, revealed, a code, gone, check cancelled · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 34200
+    },
+    "ChatRichText.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · lists, tables, code",
+      "w": 390,
+      "x": 2820,
+      "y": 33100
+    },
+    "ChatRichTextDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · lists, tables, code · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 33100
+    },
+    "ChatStoppedFailed.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · stopped and failed",
+      "w": 390,
+      "x": 940,
+      "y": 33100
+    },
+    "ChatStoppedFailedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · stopped and failed · dark",
+      "w": 390,
+      "x": 940,
+      "y": 33100
+    },
+    "ChatStreaming.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · streaming, jump to latest",
+      "w": 390,
+      "x": 470,
+      "y": 33100
+    },
+    "ChatStreamingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · streaming, jump to latest · dark",
+      "w": 390,
+      "x": 470,
+      "y": 33100
+    },
+    "ChatTooLong.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · message too long",
+      "w": 390,
+      "x": 470,
+      "y": 35300
+    },
+    "ChatTooLongDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · message too long · dark",
+      "w": 390,
+      "x": 470,
+      "y": 35300
+    },
+    "ChatUnavailable.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · unavailable (reasons: memory, processor, no engine in this build)",
+      "w": 390,
+      "x": 2350,
+      "y": 32000
+    },
+    "ChatUnavailableDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · unavailable (reasons: memory, processor, no engine in this build) · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 32000
+    },
+    "ChatUpdateNeeded.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · update needed",
+      "w": 390,
+      "x": 0,
+      "y": 33100
+    },
+    "ChatUpdateNeededDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · update needed · dark",
+      "w": 390,
+      "x": 0,
+      "y": 33100
+    },
+    "ChatWaitingWifi.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · waiting for Wi‑Fi",
+      "w": 390,
+      "x": 1410,
+      "y": 32000
+    },
+    "ChatWaitingWifiDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · waiting for Wi‑Fi · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 32000
+    },
+    "ChatsEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chats · empty",
+      "w": 390,
+      "x": 940,
+      "y": 34200
+    },
+    "ChatsEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chats · empty · dark",
+      "w": 390,
+      "x": 940,
+      "y": 34200
+    },
+    "ChatsError.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chats · change not saved",
+      "w": 390,
+      "x": 1410,
+      "y": 34200
+    },
+    "ChatsErrorDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chats · change not saved · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 34200
+    },
+    "ChatsSearch.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chats · search results",
+      "w": 390,
+      "x": 0,
+      "y": 34200
+    },
+    "ChatsSearchDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chats · search results · dark",
+      "w": 390,
+      "x": 0,
+      "y": 34200
+    },
+    "ChatsSearchNone.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chats · search found nothing",
+      "w": 390,
+      "x": 470,
+      "y": 34200
+    },
+    "ChatsSearchNoneDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chats · search found nothing · dark",
+      "w": 390,
+      "x": 470,
+      "y": 34200
+    },
     "CodeMap.dc.html": {
       "h": 1960,
       "page": "rules",
       "title": "Code map",
       "w": 1200,
       "x": 2560,
+      "y": 0
+    },
+    "CourtyardIcon.dc.html": {
+      "h": 1060,
+      "page": "icon",
+      "title": "Centraid icon · courtyard",
+      "w": 1200,
+      "x": 0,
       "y": 0
     },
     "CradlePalettes.dc.html": {
@@ -673,6 +1649,22 @@
       "x": 1410,
       "y": 13920
     },
+    "DocEditorUnavailable.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Docs · Editor unavailable",
+      "w": 390,
+      "x": 3290,
+      "y": 70840
+    },
+    "DocEditorUnavailableDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Docs · Editor unavailable · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 70840
+    },
     "DocVersions.dc.html": {
       "h": 844,
       "page": "light",
@@ -688,6 +1680,38 @@
       "w": 390,
       "x": 2820,
       "y": 15080
+    },
+    "DocVersionsEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "7 · Earlier versions of a document, none yet",
+      "w": 390,
+      "x": 3290,
+      "y": 15080
+    },
+    "DocVersionsEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "7 · Earlier versions of a document, none yet · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 15080
+    },
+    "DocViewer.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A document",
+      "w": 390,
+      "x": 940,
+      "y": 6960
+    },
+    "DocViewerDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A document · dark",
+      "w": 390,
+      "x": 940,
+      "y": 6960
     },
     "Docs.dc.html": {
       "h": 844,
@@ -708,7 +1732,7 @@
     "DocsFolder.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "2 · A document",
+      "title": "2 · A folder",
       "w": 390,
       "x": 470,
       "y": 6960
@@ -716,7 +1740,7 @@
     "DocsFolderDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "2 · A document · dark",
+      "title": "2 · A folder · dark",
       "w": 390,
       "x": 470,
       "y": 6960
@@ -729,6 +1753,30 @@
       "x": 5140,
       "y": 27200
     },
+    "DocsFolderPathDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · A folder's path, ready and empty · dark",
+      "w": 804,
+      "x": 5140,
+      "y": 27200
+    },
+    "DocsMissing.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Docs · Restored original",
+      "w": 390,
+      "x": 2820,
+      "y": 70840
+    },
+    "DocsMissingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Docs · Restored original · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 70840
+    },
     "DocsStopFolder.dc.html": {
       "h": 844,
       "page": "light",
@@ -736,6 +1784,30 @@
       "w": 804,
       "x": 4240,
       "y": 27200
+    },
+    "DocsStopFolderDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "5 · Stop reading a followed folder · dark",
+      "w": 804,
+      "x": 4240,
+      "y": 27200
+    },
+    "DocsText.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Docs · Imported text preview",
+      "w": 390,
+      "x": 470,
+      "y": 70840
+    },
+    "DocsTextDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Docs · Imported text preview · dark",
+      "w": 390,
+      "x": 470,
+      "y": 70840
     },
     "EmptyReminders.dc.html": {
       "h": 844,
@@ -753,6 +1825,22 @@
       "x": 0,
       "y": 18560
     },
+    "EventCancelConfirm.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "14 · Confirm cancelling an event or series",
+      "w": 390,
+      "x": 6030,
+      "y": 3480
+    },
+    "EventCancelConfirmDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "14 · Confirm cancelling an event or series · dark",
+      "w": 390,
+      "x": 6030,
+      "y": 3480
+    },
     "EventEditorRows.dc.html": {
       "h": 844,
       "page": "light",
@@ -767,6 +1855,22 @@
       "title": "12 · Event editor, more rows · dark",
       "w": 390,
       "x": 5170,
+      "y": 3480
+    },
+    "EventOccurrenceEdit.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "13 · Edit one event day",
+      "w": 390,
+      "x": 5600,
+      "y": 3480
+    },
+    "EventOccurrenceEditDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "13 · Edit one event day · dark",
+      "w": 390,
+      "x": 5600,
       "y": 3480
     },
     "FilterMenu.dc.html": {
@@ -801,6 +1905,22 @@
       "x": 470,
       "y": 18560
     },
+    "FirstHomeRefused.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "9 · Home, photo access refused",
+      "w": 390,
+      "x": 940,
+      "y": 75360
+    },
+    "FirstHomeRefusedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "9 · Home, photo access refused · dark",
+      "w": 390,
+      "x": 940,
+      "y": 75360
+    },
     "FirstImports.dc.html": {
       "h": 844,
       "page": "light",
@@ -816,6 +1936,134 @@
       "w": 390,
       "x": 1880,
       "y": 1160
+    },
+    "FirstOpenCalendar.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Calendar, first open",
+      "w": 390,
+      "x": 0,
+      "y": 74200
+    },
+    "FirstOpenCalendarDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Calendar, first open · dark",
+      "w": 390,
+      "x": 0,
+      "y": 74200
+    },
+    "FirstOpenDocs.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "3 · Docs, first open",
+      "w": 390,
+      "x": 940,
+      "y": 74200
+    },
+    "FirstOpenDocsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "3 · Docs, first open · dark",
+      "w": 390,
+      "x": 940,
+      "y": 74200
+    },
+    "FirstOpenHealth.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "6 · Health, first open",
+      "w": 390,
+      "x": 2350,
+      "y": 74200
+    },
+    "FirstOpenHealthDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · Health, first open · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 74200
+    },
+    "FirstOpenHealthTrends.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "6 · Health, trends, first open",
+      "w": 390,
+      "x": 3290,
+      "y": 76360
+    },
+    "FirstOpenHealthTrendsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · Health, trends, first open · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 76360
+    },
+    "FirstOpenHealthWorkouts.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "6 · Health, workouts, first open",
+      "w": 390,
+      "x": 3760,
+      "y": 76360
+    },
+    "FirstOpenHealthWorkoutsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · Health, workouts, first open · dark",
+      "w": 390,
+      "x": 3760,
+      "y": 76360
+    },
+    "FirstOpenMoney.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "5 · Money, first open",
+      "w": 390,
+      "x": 1880,
+      "y": 74200
+    },
+    "FirstOpenMoneyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "5 · Money, first open · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 74200
+    },
+    "FirstOpenNotes.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · Notes, first open",
+      "w": 390,
+      "x": 470,
+      "y": 74200
+    },
+    "FirstOpenNotesDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · Notes, first open · dark",
+      "w": 390,
+      "x": 470,
+      "y": 74200
+    },
+    "FirstOpenPeople.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · People, first open",
+      "w": 390,
+      "x": 1410,
+      "y": 74200
+    },
+    "FirstOpenPeopleDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · People, first open · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 74200
     },
     "Health.dc.html": {
       "h": 844,
@@ -857,6 +2105,30 @@
       "x": 0,
       "y": 28200
     },
+    "HealthEmptyPeriodDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · An empty period keeps its chips; a gone workout keeps its Undo · dark",
+      "w": 1218,
+      "x": 0,
+      "y": 28200
+    },
+    "HealthExport.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Export health data",
+      "w": 390,
+      "x": 940,
+      "y": 8120
+    },
+    "HealthExportDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Export health data · dark",
+      "w": 390,
+      "x": 940,
+      "y": 8120
+    },
     "HealthMetric.dc.html": {
       "h": 844,
       "page": "light",
@@ -881,10 +2153,42 @@
       "x": 3810,
       "y": 24000
     },
+    "HealthSearchDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "7 · Health search, in place · dark",
+      "w": 390,
+      "x": 3810,
+      "y": 24000
+    },
+    "HealthTurnOn.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "12 · Health More before it reads, with Turn on",
+      "w": 390,
+      "x": 5080,
+      "y": 28360
+    },
+    "HealthTurnOnDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "12 · Health More before it reads, with Turn on · dark",
+      "w": 390,
+      "x": 5080,
+      "y": 28360
+    },
     "HealthWidgets.dc.html": {
       "h": 1290,
       "page": "light",
       "title": "1 · Health widgets (iPhone and Android)",
+      "w": 880,
+      "x": 1920,
+      "y": 23200
+    },
+    "HealthWidgetsDark.dc.html": {
+      "h": 1290,
+      "page": "dark",
+      "title": "1 · Health widgets (iPhone and Android) · dark",
       "w": 880,
       "x": 1920,
       "y": 23200
@@ -904,6 +2208,86 @@
       "w": 390,
       "x": 0,
       "y": 16240
+    },
+    "HealthWorkoutsSelection.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · Health workouts selection",
+      "w": 390,
+      "x": 470,
+      "y": 16240
+    },
+    "HealthWorkoutsSelectionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · Health workouts selection · dark",
+      "w": 390,
+      "x": 470,
+      "y": 16240
+    },
+    "HomeBackupDayTwo.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "12 · Home, a day after the first item",
+      "w": 390,
+      "x": 2350,
+      "y": 75360
+    },
+    "HomeBackupDayTwoDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "12 · Home, a day after the first item · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 75360
+    },
+    "HomeBackupPhotosWaiting.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Home, backed up, photos waiting (#1209)",
+      "w": 390,
+      "x": 8480,
+      "y": 2820
+    },
+    "HomeBackupPhotosWaitingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Home, backed up, photos waiting (#1209) · dark",
+      "w": 390,
+      "x": 8480,
+      "y": 2820
+    },
+    "HomePhotoOne.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Home · One photo",
+      "w": 390,
+      "x": 1880,
+      "y": 70840
+    },
+    "HomePhotoOneDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Home · One photo · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 70840
+    },
+    "HomeRemindersEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Home · nothing due today",
+      "w": 390,
+      "x": 2350,
+      "y": 68680
+    },
+    "HomeRemindersEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Home · nothing due today · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 68680
     },
     "HomeWidgets.dc.html": {
       "h": 844,
@@ -953,12 +2337,12 @@
       "x": 940,
       "y": 19720
     },
-    "LargeTextDocs.dc.html": {
+    "LargeTextActionsDark.dc.html": {
       "h": 844,
-      "page": "light",
-      "title": "3 · Largest text: Docs in one column",
+      "page": "dark",
+      "title": "2 · Largest text: action keys stack · dark",
       "w": 390,
-      "x": 1410,
+      "x": 940,
       "y": 19720
     },
     "LargeTextCalendarList.dc.html": {
@@ -969,20 +2353,12 @@
       "x": 1880,
       "y": 19720
     },
-    "LargeTextHealth.dc.html": {
+    "LargeTextCalendarListDark.dc.html": {
       "h": 844,
-      "page": "light",
-      "title": "5 · Largest text: Health range picker scrolls",
+      "page": "dark",
+      "title": "4 · Largest text: Calendar List, date above rows · dark",
       "w": 390,
-      "x": 2350,
-      "y": 19720
-    },
-    "LargeTextWeek.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "6 · Largest text: week strip held at xxxLarge",
-      "w": 390,
-      "x": 2820,
+      "x": 1880,
       "y": 19720
     },
     "LargeTextControls.dc.html": {
@@ -993,12 +2369,12 @@
       "x": 3760,
       "y": 19720
     },
-    "LargeTextRows.dc.html": {
+    "LargeTextControlsDark.dc.html": {
       "h": 844,
-      "page": "light",
-      "title": "7 · Largest text: values stack under their names, the safety number wraps",
+      "page": "dark",
+      "title": "8 · Largest text: controls stack, chart words hold, status and addresses stay whole · dark",
       "w": 390,
-      "x": 3290,
+      "x": 3760,
       "y": 19720
     },
     "LargeTextDark.dc.html": {
@@ -1009,12 +2385,12 @@
       "x": 0,
       "y": 19720
     },
-    "LargeTextActionsDark.dc.html": {
+    "LargeTextDocs.dc.html": {
       "h": 844,
-      "page": "dark",
-      "title": "2 · Largest text: action keys stack · dark",
+      "page": "light",
+      "title": "3 · Largest text: Docs in one column",
       "w": 390,
-      "x": 940,
+      "x": 1410,
       "y": 19720
     },
     "LargeTextDocsDark.dc.html": {
@@ -1025,12 +2401,12 @@
       "x": 1410,
       "y": 19720
     },
-    "LargeTextCalendarListDark.dc.html": {
+    "LargeTextHealth.dc.html": {
       "h": 844,
-      "page": "dark",
-      "title": "4 · Largest text: Calendar List, date above rows · dark",
+      "page": "light",
+      "title": "5 · Largest text: Health range picker scrolls",
       "w": 390,
-      "x": 1880,
+      "x": 2350,
       "y": 19720
     },
     "LargeTextHealthDark.dc.html": {
@@ -1039,6 +2415,46 @@
       "title": "5 · Largest text: Health range picker scrolls · dark",
       "w": 390,
       "x": 2350,
+      "y": 19720
+    },
+    "LargeTextHome.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "9 · Largest text: Home cards reflow and scroll",
+      "w": 390,
+      "x": 4700,
+      "y": 19720
+    },
+    "LargeTextHomeDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "9 · Largest text: Home cards reflow and scroll · dark",
+      "w": 390,
+      "x": 4700,
+      "y": 19720
+    },
+    "LargeTextRows.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "7 · Largest text: values stack under their names, the safety number wraps",
+      "w": 390,
+      "x": 3290,
+      "y": 19720
+    },
+    "LargeTextRowsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "7 · Largest text: values stack under their names, the safety number wraps · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 19720
+    },
+    "LargeTextWeek.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "6 · Largest text: week strip held at xxxLarge",
+      "w": 390,
+      "x": 2820,
       "y": 19720
     },
     "LargeTextWeekDark.dc.html": {
@@ -1057,6 +2473,30 @@
       "x": 1410,
       "y": 3480
     },
+    "ListDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · A list, adding inline · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 3480
+    },
+    "ListMenu.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · A list's menu: sections, sort, completed",
+      "w": 390,
+      "x": 7520,
+      "y": 3480
+    },
+    "ListMenuDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · A list's menu: sections, sort, completed · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 3480
+    },
     "ListQuickStaged.dc.html": {
       "h": 844,
       "page": "light",
@@ -1065,13 +2505,13 @@
       "x": 1410,
       "y": 4380
     },
-    "ListDark.dc.html": {
+    "ListQuickStagedDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "4 · A list, adding inline · dark",
+      "title": "4 · A list, quick add with a link and a photo staged · dark",
       "w": 390,
       "x": 1410,
-      "y": 3480
+      "y": 4380
     },
     "ListStyle.dc.html": {
       "h": 844,
@@ -1156,7 +2596,7 @@
     "LockerExport.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "5 · Export everything",
+      "title": "5 · Locker export (target)",
       "w": 390,
       "x": 1880,
       "y": 16240
@@ -1164,10 +2604,42 @@
     "LockerExportDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "5 · Export everything · dark",
+      "title": "5 · Locker export (target) · dark",
       "w": 390,
       "x": 1880,
       "y": 16240
+    },
+    "LockerFirstCheck.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "7 · Locker, step 1: the owner check",
+      "w": 390,
+      "x": 0,
+      "y": 75360
+    },
+    "LockerFirstCheckDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "7 · Locker, step 1: the owner check · dark",
+      "w": 390,
+      "x": 0,
+      "y": 75360
+    },
+    "LockerFirstItem.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "8 · Locker, step 2: the first item",
+      "w": 390,
+      "x": 470,
+      "y": 75360
+    },
+    "LockerFirstItemDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "8 · Locker, step 2: the first item · dark",
+      "w": 390,
+      "x": 470,
+      "y": 75360
     },
     "LockerItem.dc.html": {
       "h": 844,
@@ -1184,6 +2656,22 @@
       "w": 390,
       "x": 470,
       "y": 4640
+    },
+    "LockerVersionPreview.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "10 · Preview of an earlier Locker version",
+      "w": 390,
+      "x": 3680,
+      "y": 29520
+    },
+    "LockerVersionPreviewDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "10 · Preview of an earlier Locker version · dark",
+      "w": 390,
+      "x": 3680,
+      "y": 29520
     },
     "Main.dc.html": {
       "h": 844,
@@ -1257,6 +2745,54 @@
       "x": 470,
       "y": 10440
     },
+    "MoneyCategoryEdit.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Money · Edit category",
+      "w": 390,
+      "x": 7520,
+      "y": 10440
+    },
+    "MoneyCategoryEditDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Money · Edit category · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 10440
+    },
+    "MoneyCategoryMergeConflict.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Money category merge conflict",
+      "w": 390,
+      "x": 0,
+      "y": 62000
+    },
+    "MoneyCategoryMergeConflictDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Money category merge conflict · dark",
+      "w": 390,
+      "x": 0,
+      "y": 62000
+    },
+    "MoneyCsvDateOrder.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "6 · Choose CSV date order",
+      "w": 390,
+      "x": 5640,
+      "y": 10440
+    },
+    "MoneyCsvDateOrderDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · Choose CSV date order · dark",
+      "w": 390,
+      "x": 5640,
+      "y": 10440
+    },
     "MoneyDark.dc.html": {
       "h": 844,
       "page": "dark",
@@ -1264,6 +2800,22 @@
       "w": 390,
       "x": 0,
       "y": 9280
+    },
+    "MoneyFilteredEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Activity · filters have no matches",
+      "w": 390,
+      "x": 7050,
+      "y": 10440
+    },
+    "MoneyFilteredEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Activity · filters have no matches · dark",
+      "w": 390,
+      "x": 7050,
+      "y": 10440
     },
     "MoneyImport.dc.html": {
       "h": 844,
@@ -1297,6 +2849,118 @@
       "x": 5170,
       "y": 10440
     },
+    "MoneyImportOfxAccounts.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "6 · Choose the statement account",
+      "w": 390,
+      "x": 6580,
+      "y": 10440
+    },
+    "MoneyImportOfxAccountsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · Choose the statement account · dark",
+      "w": 390,
+      "x": 6580,
+      "y": 10440
+    },
+    "MoneyImportStart.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "6 · Choose a statement file",
+      "w": 390,
+      "x": 6110,
+      "y": 10440
+    },
+    "MoneyImportStartDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · Choose a statement file · dark",
+      "w": 390,
+      "x": 6110,
+      "y": 10440
+    },
+    "MoneyImportUnchanged.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Import statement · unchanged result",
+      "w": 390,
+      "x": 2820,
+      "y": 10440
+    },
+    "MoneyImportUnchangedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Import statement · unchanged result · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 10440
+    },
+    "MoneyMatch.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "5 · Match lines",
+      "w": 390,
+      "x": 2350,
+      "y": 10440
+    },
+    "MoneyMatchCandidates.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "5 · Possible matches",
+      "w": 390,
+      "x": 2820,
+      "y": 10440
+    },
+    "MoneyMatchCandidatesDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "5 · Possible matches · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 10440
+    },
+    "MoneyMatchConfirm.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "5 · Confirm a match",
+      "w": 390,
+      "x": 3290,
+      "y": 10440
+    },
+    "MoneyMatchConfirmDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "5 · Confirm a match · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 10440
+    },
+    "MoneyMatchDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "5 · Match lines · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 10440
+    },
+    "MoneyMatchHands.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "5 · Hand entries with matches",
+      "w": 390,
+      "x": 2740,
+      "y": 10440
+    },
+    "MoneyMatchHandsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "5 · Hand entries with matches · dark",
+      "w": 390,
+      "x": 2740,
+      "y": 10440
+    },
     "MoneyRecurring.dc.html": {
       "h": 844,
       "page": "light",
@@ -1311,6 +2975,22 @@
       "title": "4 · Recurring · dark",
       "w": 390,
       "x": 1410,
+      "y": 10440
+    },
+    "MoneyRuleEdit.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Money · Edit rule",
+      "w": 390,
+      "x": 7990,
+      "y": 10440
+    },
+    "MoneyRuleEditDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Money · Edit rule · dark",
+      "w": 390,
+      "x": 7990,
       "y": 10440
     },
     "MoneyRules.dc.html": {
@@ -1425,6 +3105,22 @@
       "x": 0,
       "y": 28360
     },
+    "MoreDocs.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "15 · Docs More, with What Docs may read",
+      "w": 390,
+      "x": 4660,
+      "y": 28360
+    },
+    "MoreDocsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "15 · Docs More, with What Docs may read · dark",
+      "w": 390,
+      "x": 4660,
+      "y": 28360
+    },
     "MoreHealth.dc.html": {
       "h": 844,
       "page": "light",
@@ -1465,36 +3161,20 @@
       "x": 940,
       "y": 28360
     },
-    "MoreNotes.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "14 · Notes More, with What Notes may read",
-      "w": 390,
-      "x": 4250,
-      "y": 28360
-    },
-    "MoreDocs.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "15 · Docs More, with What Docs may read",
-      "w": 390,
-      "x": 4660,
-      "y": 28360
-    },
-    "ReadsPage.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "9 · What an app may read, a page of its own",
-      "w": 390,
-      "x": 4630,
-      "y": 29520
-    },
     "MoreMoneyDark.dc.html": {
       "h": 844,
       "page": "dark",
       "title": "3 · Money More, with What Money may read and Trash · dark",
       "w": 390,
       "x": 940,
+      "y": 28360
+    },
+    "MoreNotes.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "14 · Notes More, with What Notes may read",
+      "w": 390,
+      "x": 4250,
       "y": 28360
     },
     "MoreNotesDark.dc.html": {
@@ -1505,29 +3185,37 @@
       "x": 4250,
       "y": 28360
     },
-    "MoreDocsDark.dc.html": {
+    "MorePhotos.dc.html": {
       "h": 844,
-      "page": "dark",
-      "title": "15 · Docs More, with What Docs may read · dark",
+      "page": "light",
+      "title": "Photos · More, export and trash",
       "w": 390,
-      "x": 4660,
-      "y": 28360
-    },
-    "ReadableColumnDark.dc.html": {
-      "h": 800,
-      "page": "dark",
-      "title": "Wide screens · readable column · dark",
-      "w": 1280,
       "x": 0,
-      "y": 77000
+      "y": 70840
     },
-    "ReadsPageDark.dc.html": {
+    "MorePhotosDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "9 · What an app may read, a page of its own · dark",
+      "title": "Photos · More, export and trash · dark",
       "w": 390,
-      "x": 4630,
-      "y": 29520
+      "x": 0,
+      "y": 70840
+    },
+    "NoteAttachments.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A note, attachments",
+      "w": 390,
+      "x": 4160,
+      "y": 30420
+    },
+    "NoteAttachmentsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A note, attachments · dark",
+      "w": 390,
+      "x": 4160,
+      "y": 30420
     },
     "NoteEditor.dc.html": {
       "h": 844,
@@ -1536,6 +3224,22 @@
       "w": 390,
       "x": 470,
       "y": 11600
+    },
+    "NoteEditorConflict.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Notes editor · conflict kept draft",
+      "w": 390,
+      "x": 1880,
+      "y": 50600
+    },
+    "NoteEditorConflictDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Notes editor · conflict kept draft · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 50600
     },
     "NoteEditorDark.dc.html": {
       "h": 844,
@@ -1569,14 +3273,6 @@
       "x": 4160,
       "y": 29520
     },
-    "NoteAttachments.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "2 · A note, attachments",
-      "w": 390,
-      "x": 4160,
-      "y": 30420
-    },
     "NoteLinksDark.dc.html": {
       "h": 844,
       "page": "dark",
@@ -1609,10 +3305,26 @@
       "x": 1890,
       "y": 24000
     },
+    "NotesAboutDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "7 · Notes about · dark",
+      "w": 390,
+      "x": 1890,
+      "y": 24000
+    },
     "NotesAboutPage.dc.html": {
       "h": 844,
       "page": "light",
       "title": "7 · Note about",
+      "w": 390,
+      "x": 2370,
+      "y": 24000
+    },
+    "NotesAboutPageDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "7 · Note about · dark",
       "w": 390,
       "x": 2370,
       "y": 24000
@@ -1641,6 +3353,14 @@
       "x": 1410,
       "y": 24000
     },
+    "NotesImportDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "7 · Import notes · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 24000
+    },
     "NotesJournal.dc.html": {
       "h": 844,
       "page": "light",
@@ -1656,6 +3376,102 @@
       "w": 390,
       "x": 4700,
       "y": 11600
+    },
+    "NotesJournalEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "10 · Notes, Journal with no entries",
+      "w": 390,
+      "x": 3030,
+      "y": 75360
+    },
+    "NotesJournalEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "10 · Notes, Journal with no entries · dark",
+      "w": 390,
+      "x": 3030,
+      "y": 75360
+    },
+    "NotifyDateOnly.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Notifications: a day with no time",
+      "w": 390,
+      "x": 470,
+      "y": 36400
+    },
+    "NotifyDateOnlyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Notifications: a day with no time · dark",
+      "w": 390,
+      "x": 470,
+      "y": 36400
+    },
+    "NotifyPaused.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Notifications: paused until opened",
+      "w": 390,
+      "x": 1410,
+      "y": 36400
+    },
+    "NotifyPausedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Notifications: paused until opened · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 36400
+    },
+    "NotifyRefusedRow.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Notifications: refused, on the editor row",
+      "w": 390,
+      "x": 0,
+      "y": 36400
+    },
+    "NotifyRefusedRowDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Notifications: refused, on the editor row · dark",
+      "w": 390,
+      "x": 0,
+      "y": 36400
+    },
+    "NotifyShowDetails.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Notifications: show details",
+      "w": 390,
+      "x": 940,
+      "y": 36400
+    },
+    "NotifyShowDetailsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Notifications: show details · dark",
+      "w": 390,
+      "x": 940,
+      "y": 36400
+    },
+    "OrganizePicker.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · Move or tag selected items",
+      "w": 390,
+      "x": 1410,
+      "y": 3480
+    },
+    "OrganizePickerDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · Move or tag selected items · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 3480
     },
     "PairCheck.dc.html": {
       "h": 844,
@@ -1689,6 +3505,662 @@
       "x": 470,
       "y": 2320
     },
+    "PartAttachments.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Attachments",
+      "w": 390,
+      "x": 0,
+      "y": 0
+    },
+    "PartAttachmentsDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Attachments · dark",
+      "w": 390,
+      "x": 0,
+      "y": 0
+    },
+    "PartBand.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Band",
+      "w": 390,
+      "x": 470,
+      "y": 0
+    },
+    "PartBandDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Band · dark",
+      "w": 390,
+      "x": 470,
+      "y": 0
+    },
+    "PartCanvasCalendarGrid.dc.html": {
+      "h": 1300,
+      "page": "parts",
+      "title": "Part · CanvasCalendarGrid",
+      "w": 390,
+      "x": 940,
+      "y": 0
+    },
+    "PartCanvasCalendarGridDark.dc.html": {
+      "h": 1300,
+      "page": "dark",
+      "title": "Part · CanvasCalendarGrid · dark",
+      "w": 390,
+      "x": 940,
+      "y": 0
+    },
+    "PartCanvasChart.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · CanvasChart",
+      "w": 390,
+      "x": 1410,
+      "y": 0
+    },
+    "PartCanvasChartDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · CanvasChart · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 0
+    },
+    "PartCanvasNoteEditor.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · CanvasNoteEditor",
+      "w": 390,
+      "x": 1880,
+      "y": 0
+    },
+    "PartCanvasNoteEditorDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · CanvasNoteEditor · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 0
+    },
+    "PartCanvasPhotoGrid.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · CanvasPhotoGrid",
+      "w": 390,
+      "x": 2350,
+      "y": 0
+    },
+    "PartCanvasPhotoGridDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · CanvasPhotoGrid · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 0
+    },
+    "PartCategoryGrid.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · CategoryGrid",
+      "w": 390,
+      "x": 0,
+      "y": 6100
+    },
+    "PartCategoryGridDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · CategoryGrid · dark",
+      "w": 390,
+      "x": 0,
+      "y": 6100
+    },
+    "PartChatThread.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Chat thread",
+      "w": 390,
+      "x": 2350,
+      "y": 6107
+    },
+    "PartChatThreadDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Chat thread · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 6107
+    },
+    "PartChoice.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Choice",
+      "w": 390,
+      "x": 0,
+      "y": 960
+    },
+    "PartChoiceDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Choice · dark",
+      "w": 390,
+      "x": 0,
+      "y": 960
+    },
+    "PartConfirm.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Confirm",
+      "w": 390,
+      "x": 470,
+      "y": 960
+    },
+    "PartConfirmDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Confirm · dark",
+      "w": 390,
+      "x": 470,
+      "y": 960
+    },
+    "PartEarlierVersions.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · EarlierVersions",
+      "w": 390,
+      "x": 940,
+      "y": 960
+    },
+    "PartEarlierVersionsDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · EarlierVersions · dark",
+      "w": 390,
+      "x": 940,
+      "y": 960
+    },
+    "PartEmpty.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Empty",
+      "w": 390,
+      "x": 1410,
+      "y": 960
+    },
+    "PartEmptyDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Empty · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 960
+    },
+    "PartFacts.dc.html": {
+      "h": 888,
+      "page": "parts",
+      "title": "Part · Facts",
+      "w": 390,
+      "x": 1880,
+      "y": 960
+    },
+    "PartFactsDark.dc.html": {
+      "h": 888,
+      "page": "dark",
+      "title": "Part · Facts · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 960
+    },
+    "PartFigure.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Figure",
+      "w": 390,
+      "x": 2350,
+      "y": 960
+    },
+    "PartFigureDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Figure · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 960
+    },
+    "PartFilter.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Filter",
+      "w": 390,
+      "x": 0,
+      "y": 2008
+    },
+    "PartFilterDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Filter · dark",
+      "w": 390,
+      "x": 0,
+      "y": 2008
+    },
+    "PartForm.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Form",
+      "w": 390,
+      "x": 470,
+      "y": 2008
+    },
+    "PartFormDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Form · dark",
+      "w": 390,
+      "x": 470,
+      "y": 2008
+    },
+    "PartGlance.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Glance",
+      "w": 390,
+      "x": 940,
+      "y": 2008
+    },
+    "PartGlanceDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Glance · dark",
+      "w": 390,
+      "x": 940,
+      "y": 2008
+    },
+    "PartHeader.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Header",
+      "w": 390,
+      "x": 1410,
+      "y": 2008
+    },
+    "PartHeaderDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Header · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 2008
+    },
+    "PartHeaderLockup.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Header lockup",
+      "w": 390,
+      "x": 1880,
+      "y": 5107
+    },
+    "PartHeaderLockupDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Header lockup · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 5107
+    },
+    "PartHealthMetrics.dc.html": {
+      "h": 900,
+      "page": "parts",
+      "title": "Part · HealthMetrics",
+      "w": 390,
+      "x": 940,
+      "y": 6100
+    },
+    "PartHealthMetricsDark.dc.html": {
+      "h": 900,
+      "page": "dark",
+      "title": "Part · HealthMetrics · dark",
+      "w": 390,
+      "x": 940,
+      "y": 6100
+    },
+    "PartHero.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Hero",
+      "w": 390,
+      "x": 1880,
+      "y": 2008
+    },
+    "PartHeroDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Hero · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 2008
+    },
+    "PartIntro.dc.html": {
+      "h": 1040,
+      "page": "parts",
+      "title": "Part · Intro",
+      "w": 390,
+      "x": 0,
+      "y": 6100
+    },
+    "PartIntroDark.dc.html": {
+      "h": 1040,
+      "page": "dark",
+      "title": "Part · Intro · dark",
+      "w": 390,
+      "x": 0,
+      "y": 6100
+    },
+    "PartLinked.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Linked",
+      "w": 390,
+      "x": 2350,
+      "y": 2008
+    },
+    "PartLinkedDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Linked · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 2008
+    },
+    "PartLockerCode.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Locker code",
+      "w": 390,
+      "x": 2350,
+      "y": 5107
+    },
+    "PartLockerCodeDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Locker code · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 5107
+    },
+    "PartMedia.dc.html": {
+      "h": 1019,
+      "page": "parts",
+      "title": "Part · Media",
+      "w": 390,
+      "x": 0,
+      "y": 2968
+    },
+    "PartMediaDark.dc.html": {
+      "h": 1019,
+      "page": "dark",
+      "title": "Part · Media · dark",
+      "w": 390,
+      "x": 0,
+      "y": 2968
+    },
+    "PartMentionedIn.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · MentionedIn",
+      "w": 390,
+      "x": 470,
+      "y": 2968
+    },
+    "PartMentionedInDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · MentionedIn · dark",
+      "w": 390,
+      "x": 470,
+      "y": 2968
+    },
+    "PartMenu.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Menu",
+      "w": 390,
+      "x": 940,
+      "y": 2968
+    },
+    "PartMenuDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Menu · dark",
+      "w": 390,
+      "x": 940,
+      "y": 2968
+    },
+    "PartOrigin.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Origin",
+      "w": 390,
+      "x": 1410,
+      "y": 2968
+    },
+    "PartOriginDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Origin · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 2968
+    },
+    "PartPhotoShelves.dc.html": {
+      "h": 1100,
+      "page": "parts",
+      "title": "Part · PhotoShelves",
+      "w": 390,
+      "x": 470,
+      "y": 6100
+    },
+    "PartPhotoShelvesDark.dc.html": {
+      "h": 1100,
+      "page": "dark",
+      "title": "Part · PhotoShelves · dark",
+      "w": 390,
+      "x": 470,
+      "y": 6100
+    },
+    "PartProgress.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Progress",
+      "w": 390,
+      "x": 1880,
+      "y": 2968
+    },
+    "PartProgressDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Progress · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 2968
+    },
+    "PartProse.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Prose",
+      "w": 390,
+      "x": 2350,
+      "y": 2968
+    },
+    "PartProseDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Prose · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 2968
+    },
+    "PartRow.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Row",
+      "w": 390,
+      "x": 0,
+      "y": 4147
+    },
+    "PartRowDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Row · dark",
+      "w": 390,
+      "x": 0,
+      "y": 4147
+    },
+    "PartSays.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Says",
+      "w": 390,
+      "x": 470,
+      "y": 4147
+    },
+    "PartSaysDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Says · dark",
+      "w": 390,
+      "x": 470,
+      "y": 4147
+    },
+    "PartSearch.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Search",
+      "w": 390,
+      "x": 940,
+      "y": 4147
+    },
+    "PartSearchDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Search · dark",
+      "w": 390,
+      "x": 940,
+      "y": 4147
+    },
+    "PartSection.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Section",
+      "w": 390,
+      "x": 1410,
+      "y": 4147
+    },
+    "PartSectionDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Section · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 4147
+    },
+    "PartSelection.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Selection",
+      "w": 390,
+      "x": 1880,
+      "y": 4147
+    },
+    "PartSelectionDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Selection · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 4147
+    },
+    "PartStatusLine.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · StatusLine",
+      "w": 390,
+      "x": 2350,
+      "y": 4147
+    },
+    "PartStatusLineDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · StatusLine · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 4147
+    },
+    "PartTiles.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Tiles",
+      "w": 390,
+      "x": 0,
+      "y": 5107
+    },
+    "PartTilesDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Tiles · dark",
+      "w": 390,
+      "x": 0,
+      "y": 5107
+    },
+    "PartTrash.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Trash",
+      "w": 390,
+      "x": 470,
+      "y": 5107
+    },
+    "PartTrashDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Trash · dark",
+      "w": 390,
+      "x": 470,
+      "y": 5107
+    },
+    "PartWall.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Wall",
+      "w": 390,
+      "x": 940,
+      "y": 5107
+    },
+    "PartWallDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Wall · dark",
+      "w": 390,
+      "x": 940,
+      "y": 5107
+    },
+    "PartWidgets.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Widgets",
+      "w": 390,
+      "x": 1410,
+      "y": 5107
+    },
+    "PartWidgetsDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Widgets · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 5107
+    },
     "People.dc.html": {
       "h": 844,
       "page": "light",
@@ -1713,10 +4185,26 @@
       "x": 3330,
       "y": 24000
     },
+    "PeopleImportDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "7 · Import people · dark",
+      "w": 390,
+      "x": 3330,
+      "y": 24000
+    },
     "PeopleListSheet.dc.html": {
       "h": 844,
       "page": "light",
       "title": "9 · Rename a list",
+      "w": 390,
+      "x": 4290,
+      "y": 24000
+    },
+    "PeopleListSheetDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "9 · Rename a list · dark",
       "w": 390,
       "x": 4290,
       "y": 24000
@@ -1729,6 +4217,30 @@
       "x": 3810,
       "y": 24000
     },
+    "PeopleListsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "8 · People lists, after a delete · dark",
+      "w": 390,
+      "x": 3810,
+      "y": 24000
+    },
+    "PeopleListsEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "8 · People lists, none yet",
+      "w": 390,
+      "x": 5240,
+      "y": 24000
+    },
+    "PeopleListsEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "8 · People lists, none yet · dark",
+      "w": 390,
+      "x": 5240,
+      "y": 24000
+    },
     "PeopleMoreContacts.dc.html": {
       "h": 844,
       "page": "light",
@@ -1737,6 +4249,30 @@
       "x": 2850,
       "y": 24000
     },
+    "PeopleMoreContactsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "7 · People more · dark",
+      "w": 390,
+      "x": 2850,
+      "y": 24000
+    },
+    "PeopleRefused.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "12 · People, access refused",
+      "w": 390,
+      "x": 1410,
+      "y": 76360
+    },
+    "PeopleRefusedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "12 · People, access refused · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 76360
+    },
     "PeopleStopContacts.dc.html": {
       "h": 844,
       "page": "light",
@@ -1744,6 +4280,46 @@
       "w": 390,
       "x": 4770,
       "y": 24000
+    },
+    "PeopleStopContactsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "10 · Stop reading contacts · dark",
+      "w": 390,
+      "x": 4770,
+      "y": 24000
+    },
+    "PeopleTouch.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Touch",
+      "w": 390,
+      "x": 2660,
+      "y": 75360
+    },
+    "PeopleTouchDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Touch · dark",
+      "w": 390,
+      "x": 2660,
+      "y": 75360
+    },
+    "PeopleTouchEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "10 · People, Touch with no one yet",
+      "w": 390,
+      "x": 2190,
+      "y": 75360
+    },
+    "PeopleTouchEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "10 · People, Touch with no one yet · dark",
+      "w": 390,
+      "x": 2190,
+      "y": 75360
     },
     "PermissionPhotos.dc.html": {
       "h": 844,
@@ -1793,6 +4369,22 @@
       "x": 470,
       "y": 13920
     },
+    "PersonLinks.dc.html": {
+      "h": 760,
+      "page": "light",
+      "title": "8 · Person links (Money, Photos, Docs, Locker)",
+      "w": 2070,
+      "x": 0,
+      "y": 24960
+    },
+    "PersonLinksDark.dc.html": {
+      "h": 760,
+      "page": "dark",
+      "title": "8 · Person links (Money, Photos, Docs, Locker) · dark",
+      "w": 2070,
+      "x": 0,
+      "y": 24960
+    },
     "PersonMenu.dc.html": {
       "h": 844,
       "page": "light",
@@ -1809,13 +4401,37 @@
       "x": 940,
       "y": 5800
     },
-    "PersonLinks.dc.html": {
-      "h": 760,
+    "PersonTrashConfirm.dc.html": {
+      "h": 844,
       "page": "light",
-      "title": "8 · Person links (Money, Photos, Docs, Locker)",
-      "w": 2070,
-      "x": 0,
-      "y": 24960
+      "title": "8 · Move a person to trash, with catch-ups",
+      "w": 390,
+      "x": 5710,
+      "y": 24000
+    },
+    "PersonTrashConfirmDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "8 · Move a person to trash, with catch-ups · dark",
+      "w": 390,
+      "x": 5710,
+      "y": 24000
+    },
+    "PhotoEditedCopy.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "5 · Add an edited copy",
+      "w": 390,
+      "x": 2350,
+      "y": 13920
+    },
+    "PhotoEditedCopyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "5 · Add an edited copy · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 13920
     },
     "PhotoEditor.dc.html": {
       "h": 844,
@@ -1832,6 +4448,54 @@
       "w": 390,
       "x": 1880,
       "y": 13920
+    },
+    "PhotoRemote.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos · Load a missing original",
+      "w": 390,
+      "x": 2350,
+      "y": 70840
+    },
+    "PhotoRemoteDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos · Load a missing original · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 70840
+    },
+    "PhotoRemoteFailure.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos · Original download refused",
+      "w": 390,
+      "x": 3760,
+      "y": 70840
+    },
+    "PhotoRemoteFailureDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos · Original download refused · dark",
+      "w": 390,
+      "x": 3760,
+      "y": 70840
+    },
+    "PhotoVideo.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos · Video playback",
+      "w": 390,
+      "x": 940,
+      "y": 70840
+    },
+    "PhotoVideoDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos · Video playback · dark",
+      "w": 390,
+      "x": 940,
+      "y": 70840
     },
     "PhotoViewer.dc.html": {
       "h": 844,
@@ -1864,6 +4528,38 @@
       "w": 390,
       "x": 940,
       "y": 12760
+    },
+    "PhotosCollections.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Collections",
+      "w": 390,
+      "x": 2350,
+      "y": 16240
+    },
+    "PhotosCollectionsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Collections · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 16240
+    },
+    "PhotosFilteredEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos · filtered view with no matches",
+      "w": 390,
+      "x": 600,
+      "y": 70840
+    },
+    "PhotosFilteredEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos · filtered view with no matches · dark",
+      "w": 390,
+      "x": 600,
+      "y": 70840
     },
     "PhotosLibrary.dc.html": {
       "h": 844,
@@ -1913,21 +4609,21 @@
       "x": 470,
       "y": 16240
     },
-    "PhotosPlacesMap.dc.html": {
+    "PhotosRefused.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "Places · Map groups",
+      "title": "10 · Photos, access refused",
       "w": 390,
-      "x": 4700,
-      "y": 12760
+      "x": 1410,
+      "y": 75360
     },
-    "PhotosPlacesMapDark.dc.html": {
+    "PhotosRefusedDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "Places · Map groups · dark",
+      "title": "10 · Photos, access refused · dark",
       "w": 390,
-      "x": 4700,
-      "y": 12760
+      "x": 1410,
+      "y": 75360
     },
     "PhotosSearch.dc.html": {
       "h": 844,
@@ -1961,14 +4657,6 @@
       "x": 1410,
       "y": 16240
     },
-    "CourtyardIcon.dc.html": {
-      "h": 1060,
-      "page": "icon",
-      "title": "Centraid icon · courtyard",
-      "w": 1200,
-      "x": 0,
-      "y": 0
-    },
     "QuartersIcon.dc.html": {
       "h": 1060,
       "page": "archive",
@@ -1977,13 +4665,21 @@
       "x": 1260,
       "y": 0
     },
-    "Reconnect.dc.html": {
-      "h": 844,
+    "ReadableColumn.dc.html": {
+      "h": 800,
       "page": "light",
-      "title": "7 · Reconnect phone data",
-      "w": 390,
-      "x": 5250,
-      "y": 24000
+      "title": "Wide screens · readable column",
+      "w": 1280,
+      "x": 0,
+      "y": 77000
+    },
+    "ReadableColumnDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Wide screens · readable column · dark",
+      "w": 1280,
+      "x": 0,
+      "y": 77000
     },
     "RecoveryKey.dc.html": {
       "h": 844,
@@ -1999,6 +4695,38 @@
       "title": "1 · Your recovery key (key only on this phone) · dark",
       "w": 390,
       "x": 0,
+      "y": 1160
+    },
+    "RecoveryKeyPrompt.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Save your recovery key, after the first backup (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 6580
+    },
+    "RecoveryKeyPromptDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Save your recovery key, after the first backup (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 6580
+    },
+    "RecoveryKeyRefused.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Recovery key, not confirmed",
+      "w": 390,
+      "x": 2350,
+      "y": 1160
+    },
+    "RecoveryKeyRefusedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Recovery key, not confirmed · dark",
+      "w": 390,
+      "x": 2350,
       "y": 1160
     },
     "RemindersFilterMenu.dc.html": {
@@ -2017,6 +4745,54 @@
       "x": 7050,
       "y": 3480
     },
+    "RemindersInboxQuickAdd.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Reminders inbox and quick add",
+      "w": 390,
+      "x": 0,
+      "y": 27220
+    },
+    "RemindersInboxQuickAddDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Reminders inbox and quick add · dark",
+      "w": 390,
+      "x": 0,
+      "y": 27220
+    },
+    "RemindersRefused.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "10 · Reminders, access refused",
+      "w": 390,
+      "x": 1800,
+      "y": 75360
+    },
+    "RemindersRefusedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "10 · Reminders, access refused · dark",
+      "w": 390,
+      "x": 1800,
+      "y": 75360
+    },
+    "RemindersStopPhone.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "13 · Stop reading the phone's reminders, and turning it on",
+      "w": 1230,
+      "x": 5560,
+      "y": 28360
+    },
+    "RemindersStopPhoneDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "13 · Stop reading the phone's reminders, and turning it on · dark",
+      "w": 1230,
+      "x": 5560,
+      "y": 28360
+    },
     "RemindersToday.dc.html": {
       "h": 844,
       "page": "light",
@@ -2024,6 +4800,30 @@
       "w": 390,
       "x": 0,
       "y": 25960
+    },
+    "RemindersTodayDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Today, Overdue first · dark",
+      "w": 390,
+      "x": 0,
+      "y": 25960
+    },
+    "RestoreAsk.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Restore, the newest backup found may not be the newest (#1191)",
+      "w": 390,
+      "x": 7520,
+      "y": 26320
+    },
+    "RestoreAskDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Restore, the newest backup found may not be the newest (#1191) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 26320
     },
     "RestoreHeld.dc.html": {
       "h": 844,
@@ -2041,6 +4841,150 @@
       "x": 940,
       "y": 1160
     },
+    "RestoreNewer.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Restore, a newer Centraid made the backup (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 11280
+    },
+    "RestoreNewerDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Restore, a newer Centraid made the backup (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 11280
+    },
+    "RestoreNone.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Restore, no backup will open (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 8460
+    },
+    "RestoreNoneDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Restore, no backup will open (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 8460
+    },
+    "RestoreOlder.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Restore offers an older backup (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 5640
+    },
+    "RestoreOlderDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Restore offers an older backup (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 5640
+    },
+    "RestoreOpened.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Home, restored, previews coming back (#1209)",
+      "w": 390,
+      "x": 8480,
+      "y": 4700
+    },
+    "RestoreOpenedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Home, restored, previews coming back (#1209) · dark",
+      "w": 390,
+      "x": 8480,
+      "y": 4700
+    },
+    "RestorePhotoOpen.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos viewer, original still coming back (#1209)",
+      "w": 390,
+      "x": 8480,
+      "y": 6580
+    },
+    "RestorePhotoOpenDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos viewer, original still coming back (#1209) · dark",
+      "w": 390,
+      "x": 8480,
+      "y": 6580
+    },
+    "RestorePhotos.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos, restored, originals coming back (#1209)",
+      "w": 390,
+      "x": 8480,
+      "y": 5640
+    },
+    "RestorePhotosDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos, restored, originals coming back (#1209) · dark",
+      "w": 390,
+      "x": 8480,
+      "y": 5640
+    },
+    "RestoreRecords.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Restore, records first (#1209)",
+      "w": 390,
+      "x": 8480,
+      "y": 3760
+    },
+    "RestoreRecordsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Restore, records first (#1209) · dark",
+      "w": 390,
+      "x": 8480,
+      "y": 3760
+    },
+    "RestoreUnfinished.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Restore, a claim landed but the vault could not be kept (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 18800
+    },
+    "RestoreUnfinishedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Restore, a claim landed but the vault could not be kept (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 18800
+    },
+    "RestoreUnreachable.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · Restore: backup device not reached",
+      "w": 390,
+      "x": 2820,
+      "y": 1160
+    },
+    "RestoreUnreachableDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · Restore: backup device not reached · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 1160
+    },
     "RestoreWords.dc.html": {
       "h": 844,
       "page": "light",
@@ -2056,6 +5000,22 @@
       "w": 390,
       "x": 470,
       "y": 1160
+    },
+    "RestoreWorking.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Restore, looking for the backup (#1188)",
+      "w": 390,
+      "x": 7520,
+      "y": 15980
+    },
+    "RestoreWorkingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Restore, looking for the backup (#1188) · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 15980
     },
     "Search.dc.html": {
       "h": 844,
@@ -2140,7 +5100,7 @@
     "Swipe.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "6 · Swipe, flag, notification",
+      "title": "6 · Swipe, star, notification",
       "w": 390,
       "x": 2350,
       "y": 3480
@@ -2148,7 +5108,7 @@
     "SwipeDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "6 · Swipe, flag, notification · dark",
+      "title": "6 · Swipe, star, notification · dark",
       "w": 390,
       "x": 2350,
       "y": 3480
@@ -2265,6 +5225,22 @@
       "x": 2820,
       "y": 27200
     },
+    "TrashHealthEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "7 · Health trash, empty",
+      "w": 390,
+      "x": 6024,
+      "y": 27200
+    },
+    "TrashHealthEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "7 · Health trash, empty · dark",
+      "w": 390,
+      "x": 6024,
+      "y": 27200
+    },
     "TrashMoney.dc.html": {
       "h": 844,
       "page": "light",
@@ -2321,6 +5297,38 @@
       "x": 1880,
       "y": 27200
     },
+    "TrashPhotosConfirm.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos trash, delete a photo that is not backed up (#1209)",
+      "w": 390,
+      "x": 8480,
+      "y": 0
+    },
+    "TrashPhotosConfirmDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos trash, delete a photo that is not backed up (#1209) · dark",
+      "w": 390,
+      "x": 8480,
+      "y": 0
+    },
+    "TrashPhotosConfirmMany.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos trash, delete several photos, some not backed up (#1209)",
+      "w": 390,
+      "x": 8480,
+      "y": 940
+    },
+    "TrashPhotosConfirmManyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos trash, delete several photos, some not backed up (#1209) · dark",
+      "w": 390,
+      "x": 8480,
+      "y": 940
+    },
     "TrashPhotosDark.dc.html": {
       "h": 844,
       "page": "dark",
@@ -2328,6 +5336,22 @@
       "w": 390,
       "x": 1880,
       "y": 27200
+    },
+    "TrashPhotosEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos trash, empty trash with photos not backed up (#1209)",
+      "w": 390,
+      "x": 8480,
+      "y": 1880
+    },
+    "TrashPhotosEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos trash, empty trash with photos not backed up (#1209) · dark",
+      "w": 390,
+      "x": 8480,
+      "y": 1880
     },
     "TrashReminders.dc.html": {
       "h": 844,
@@ -2425,6 +5449,22 @@
       "x": 3290,
       "y": 28360
     },
+    "VersionPreview.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "9 · Preview of an earlier version",
+      "w": 390,
+      "x": 0,
+      "y": 30400
+    },
+    "VersionPreviewDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "9 · Preview of an earlier version · dark",
+      "w": 390,
+      "x": 0,
+      "y": 30400
+    },
     "VersionsEvent.dc.html": {
       "h": 844,
       "page": "light",
@@ -2456,22 +5496,6 @@
       "w": 390,
       "x": 3290,
       "y": 29520
-    },
-    "VersionPreview.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "9 · Preview of an earlier version",
-      "w": 390,
-      "x": 0,
-      "y": 30400
-    },
-    "VersionPreviewDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "9 · Preview of an earlier version · dark",
-      "w": 390,
-      "x": 0,
-      "y": 30400
     },
     "VersionsPerson.dc.html": {
       "h": 844,
@@ -2568,1414 +5592,6 @@
       "w": 390,
       "x": 0,
       "y": 0
-    },
-    "ChatDownload.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · download",
-      "w": 390,
-      "x": 0,
-      "y": 32000
-    },
-    "ChatDownloadDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · download · dark",
-      "w": 390,
-      "x": 0,
-      "y": 32000
-    },
-    "ChatCellular.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · mobile data choice",
-      "w": 390,
-      "x": 470,
-      "y": 32000
-    },
-    "ChatCellularDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · mobile data choice · dark",
-      "w": 390,
-      "x": 470,
-      "y": 32000
-    },
-    "ChatDownloading.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · downloading",
-      "w": 390,
-      "x": 940,
-      "y": 32000
-    },
-    "ChatDownloadingDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · downloading · dark",
-      "w": 390,
-      "x": 940,
-      "y": 32000
-    },
-    "ChatWaitingWifi.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · waiting for Wi‑Fi",
-      "w": 390,
-      "x": 1410,
-      "y": 32000
-    },
-    "ChatWaitingWifiDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · waiting for Wi‑Fi · dark",
-      "w": 390,
-      "x": 1410,
-      "y": 32000
-    },
-    "ChatLowStorage.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · low storage",
-      "w": 390,
-      "x": 1880,
-      "y": 32000
-    },
-    "ChatLowStorageDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · low storage · dark",
-      "w": 390,
-      "x": 1880,
-      "y": 32000
-    },
-    "ChatUnavailable.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · unavailable (reasons: memory, processor, no engine in this build)",
-      "w": 390,
-      "x": 2350,
-      "y": 32000
-    },
-    "ChatUnavailableDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · unavailable (reasons: memory, processor, no engine in this build) · dark",
-      "w": 390,
-      "x": 2350,
-      "y": 32000
-    },
-    "ChatChecking.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · checking",
-      "w": 390,
-      "x": 2820,
-      "y": 32000
-    },
-    "ChatCheckingDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · checking · dark",
-      "w": 390,
-      "x": 2820,
-      "y": 32000
-    },
-    "ChatModelUpdate.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · model update row (empty chat only)",
-      "w": 390,
-      "x": 3290,
-      "y": 32000
-    },
-    "ChatModelUpdateDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · model update row (empty chat only) · dark",
-      "w": 390,
-      "x": 3290,
-      "y": 32000
-    },
-    "ChatUpdateNeeded.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · update needed",
-      "w": 390,
-      "x": 0,
-      "y": 33100
-    },
-    "ChatUpdateNeededDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · update needed · dark",
-      "w": 390,
-      "x": 0,
-      "y": 33100
-    },
-    "ChatStreaming.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · streaming, jump to latest",
-      "w": 390,
-      "x": 470,
-      "y": 33100
-    },
-    "ChatStreamingDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · streaming, jump to latest · dark",
-      "w": 390,
-      "x": 470,
-      "y": 33100
-    },
-    "ChatStoppedFailed.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · stopped and failed",
-      "w": 390,
-      "x": 940,
-      "y": 33100
-    },
-    "ChatStoppedFailedDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · stopped and failed · dark",
-      "w": 390,
-      "x": 940,
-      "y": 33100
-    },
-    "ChatCards.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · cards: proposed, done with Undo, undone, Undo refused",
-      "w": 390,
-      "x": 1410,
-      "y": 33100
-    },
-    "ChatCardsDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · cards: proposed, done with Undo, undone, Undo refused · dark",
-      "w": 390,
-      "x": 1410,
-      "y": 33100
-    },
-    "ChatMessageActions.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · message actions (Copy on every message, Edit on the last member message, Try again on the last answer)",
-      "w": 390,
-      "x": 1880,
-      "y": 33100
-    },
-    "ChatMessageActionsDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · message actions (Copy on every message, Edit on the last member message, Try again on the last answer) · dark",
-      "w": 390,
-      "x": 1880,
-      "y": 33100
-    },
-    "ChatEditResend.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · edit and send again",
-      "w": 390,
-      "x": 2350,
-      "y": 33100
-    },
-    "ChatEditResendDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · edit and send again · dark",
-      "w": 390,
-      "x": 2350,
-      "y": 33100
-    },
-    "ChatRichText.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · lists, tables, code",
-      "w": 390,
-      "x": 2820,
-      "y": 33100
-    },
-    "ChatRichTextDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · lists, tables, code · dark",
-      "w": 390,
-      "x": 2820,
-      "y": 33100
-    },
-    "ChatDictation.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · dictation (the button is absent, not disabled, where on-device recognition cannot be guaranteed)",
-      "w": 390,
-      "x": 3290,
-      "y": 33100
-    },
-    "ChatDictationDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · dictation (the button is absent, not disabled, where on-device recognition cannot be guaranteed) · dark",
-      "w": 390,
-      "x": 3290,
-      "y": 33100
-    },
-    "ChatsSearch.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chats · search results",
-      "w": 390,
-      "x": 0,
-      "y": 34200
-    },
-    "ChatsSearchDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chats · search results · dark",
-      "w": 390,
-      "x": 0,
-      "y": 34200
-    },
-    "ChatsSearchNone.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chats · search found nothing",
-      "w": 390,
-      "x": 470,
-      "y": 34200
-    },
-    "ChatsSearchNoneDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chats · search found nothing · dark",
-      "w": 390,
-      "x": 470,
-      "y": 34200
-    },
-    "ChatsEmpty.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chats · empty",
-      "w": 390,
-      "x": 940,
-      "y": 34200
-    },
-    "ChatsEmptyDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chats · empty · dark",
-      "w": 390,
-      "x": 940,
-      "y": 34200
-    },
-    "ChatsError.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chats · change not saved",
-      "w": 390,
-      "x": 1410,
-      "y": 34200
-    },
-    "ChatsErrorDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chats · change not saved · dark",
-      "w": 390,
-      "x": 1410,
-      "y": 34200
-    },
-    "ChatRename.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · rename sheet",
-      "w": 390,
-      "x": 1880,
-      "y": 34200
-    },
-    "ChatRenameDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · rename sheet · dark",
-      "w": 390,
-      "x": 1880,
-      "y": 34200
-    },
-    "ChatDelete.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · delete sheet",
-      "w": 390,
-      "x": 2350,
-      "y": 34200
-    },
-    "ChatDeleteDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · delete sheet · dark",
-      "w": 390,
-      "x": 2350,
-      "y": 34200
-    },
-    "BackupBehind.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · One backup device behind (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 0
-    },
-    "BackupBehindFull.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · A backup device is full (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 940
-    },
-    "BackupRolledBack.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · A backup device holds an older backup (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 1880
-    },
-    "BackupCheckRunning.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Check my backup, running (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 2820
-    },
-    "BackupCheck.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Check my backup, result (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 3760
-    },
-    "BackupStaleNotice.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Backup is stale: notification (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 4700
-    },
-    "RestoreOlder.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "1 · Restore offers an older backup (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 5640
-    },
-    "RecoveryKeyPrompt.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "1 · Save your recovery key, after the first backup (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 6580
-    },
-    "ChatPhotoDownload.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · photo reader, asked at the first attach",
-      "w": 390,
-      "x": 3290,
-      "y": 34200
-    },
-    "ChatPhotoDownloadDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · photo reader, asked at the first attach · dark",
-      "w": 390,
-      "x": 3290,
-      "y": 34200
-    },
-    "ChatFoundNothing.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · found nothing",
-      "w": 390,
-      "x": 0,
-      "y": 35300
-    },
-    "ChatFoundNothingDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · found nothing · dark",
-      "w": 390,
-      "x": 0,
-      "y": 35300
-    },
-    "ChatTooLong.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · message too long",
-      "w": 390,
-      "x": 470,
-      "y": 35300
-    },
-    "ChatTooLongDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · message too long · dark",
-      "w": 390,
-      "x": 470,
-      "y": 35300
-    },
-    "ChatCardsMore.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · cards: a chain of changes, stale, gone",
-      "w": 390,
-      "x": 2820,
-      "y": 34200
-    },
-    "ChatCardsMoreDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · cards: a chain of changes, stale, gone · dark",
-      "w": 390,
-      "x": 2820,
-      "y": 34200
-    },
-    "NotifyRefusedRow.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Notifications: refused, on the editor row",
-      "w": 390,
-      "x": 0,
-      "y": 36400
-    },
-    "NotifyDateOnly.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Notifications: a day with no time",
-      "w": 390,
-      "x": 470,
-      "y": 36400
-    },
-    "NotifyShowDetails.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Notifications: show details",
-      "w": 390,
-      "x": 940,
-      "y": 36400
-    },
-    "NotifyPaused.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Notifications: paused until opened",
-      "w": 390,
-      "x": 1410,
-      "y": 36400
-    },
-    "NotifyRefusedRowDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Notifications: refused, on the editor row · dark",
-      "w": 390,
-      "x": 0,
-      "y": 36400
-    },
-    "NotifyDateOnlyDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Notifications: a day with no time · dark",
-      "w": 390,
-      "x": 470,
-      "y": 36400
-    },
-    "NotifyShowDetailsDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Notifications: show details · dark",
-      "w": 390,
-      "x": 940,
-      "y": 36400
-    },
-    "NotifyPausedDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Notifications: paused until opened · dark",
-      "w": 390,
-      "x": 1410,
-      "y": 36400
-    },
-    "BackupCheckNotRun.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Check my backup, not checked (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 7520
-    },
-    "RestoreNone.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Restore, no backup will open (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 8460
-    },
-    "BackupNotifyAsk.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Backup, notification ask after pairing (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 9400
-    },
-    "BackupNotifyOff.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Backup, notifications off (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 10340
-    },
-    "RestoreNewer.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Restore, a newer Centraid made the backup (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 11280
-    },
-    "BackupPhoneFull.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · This phone is too full to back up (#1188)",
-      "w": 390,
-      "x": 8000,
-      "y": 940
-    },
-    "BackupWaiting.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Backup, records backed up, items waiting (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 12220
-    },
-    "BackupBacklog.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Backup, a backlog that waited too long (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 13160
-    },
-    "BackupCheckKept.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Check my backup, last result kept (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 14100
-    },
-    "BackupCheckFailed.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Check my backup, the check did not finish (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 15040
-    },
-    "RestoreWorking.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Restore, looking for the backup (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 15980
-    },
-    "BackupTooLarge.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Backup, a device refused a file as too large (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 16920
-    },
-    "BackupRefusing.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Backup, a device is refusing the backup (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 17860
-    },
-    "RestoreUnfinished.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Restore, a claim landed but the vault could not be kept (#1188)",
-      "w": 390,
-      "x": 7520,
-      "y": 18800
-    },
-    "ChatReveal.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · card reveal: shut, revealed, a code, gone, check cancelled",
-      "w": 390,
-      "x": 3290,
-      "y": 34200
-    },
-    "ChatRevealDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · card reveal: shut, revealed, a code, gone, check cancelled · dark",
-      "w": 390,
-      "x": 3290,
-      "y": 34200
-    },
-    "BackupMovedOn.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Another phone took over the backup (#1191)",
-      "w": 390,
-      "x": 7520,
-      "y": 19740
-    },
-    "BackupPaused.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · A backup device is paused by its operator (#1191)",
-      "w": 390,
-      "x": 7520,
-      "y": 20680
-    },
-    "BackupTooOld.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · A backup device needs an update (#1191)",
-      "w": 390,
-      "x": 7520,
-      "y": 21620
-    },
-    "BackupHeld.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Old backup files waiting to go, with Undo (#1191)",
-      "w": 390,
-      "x": 7520,
-      "y": 22560
-    },
-    "BackupDeviceNotes.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · A backup that can’t be read, a piece sent again (#1191)",
-      "w": 390,
-      "x": 7520,
-      "y": 23500
-    },
-    "BackupVaultDamaged.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · This phone’s vault is damaged (#1191)",
-      "w": 390,
-      "x": 7520,
-      "y": 24440
-    },
-    "BackupVaultDamagedOpen.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "5 · Vault damaged at launch (#1191)",
-      "w": 390,
-      "x": 7520,
-      "y": 27260
-    },
-    "BackupChecked.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Check my backup, stated rate (#1191)",
-      "w": 390,
-      "x": 7520,
-      "y": 25380
-    },
-    "RestoreAsk.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Restore, the newest backup found may not be the newest (#1191)",
-      "w": 390,
-      "x": 7520,
-      "y": 26320
-    },
-    "BackupPending.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Backup · Changes waiting",
-      "w": 390,
-      "x": 1410,
-      "y": 70840
-    },
-    "BackupPendingDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Backup · Changes waiting · dark",
-      "w": 390,
-      "x": 1410,
-      "y": 70840
-    },
-    "BackupSharedItems.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Backup · visible shared items",
-      "w": 390,
-      "x": 7520,
-      "y": 39000
-    },
-    "BackupPairAgain.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Backup, a device no longer knows this phone: Pair again (#1202)",
-      "w": 390,
-      "x": 7520,
-      "y": 39960
-    },
-    "DocEditorUnavailable.dc.html": {
-      "h": 915,
-      "page": "light",
-      "title": "Docs · Editor unavailable",
-      "w": 412,
-      "x": 3290,
-      "y": 70840
-    },
-    "DocEditorUnavailableDark.dc.html": {
-      "h": 915,
-      "page": "dark",
-      "title": "Docs · Editor unavailable · dark",
-      "w": 412,
-      "x": 3290,
-      "y": 70840
-    },
-    "DocsMissing.dc.html": {
-      "h": 915,
-      "page": "light",
-      "title": "Docs · Restored original",
-      "w": 412,
-      "x": 2820,
-      "y": 70840
-    },
-    "DocsMissingDark.dc.html": {
-      "h": 915,
-      "page": "dark",
-      "title": "Docs · Restored original · dark",
-      "w": 412,
-      "x": 2820,
-      "y": 70840
-    },
-    "DocsText.dc.html": {
-      "h": 915,
-      "page": "light",
-      "title": "Docs · Imported text preview",
-      "w": 412,
-      "x": 470,
-      "y": 70840
-    },
-    "HomePhotoOne.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Home · One photo",
-      "w": 390,
-      "x": 1880,
-      "y": 70840
-    },
-    "HomePhotoOneDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Home · One photo · dark",
-      "w": 390,
-      "x": 1880,
-      "y": 70840
-    },
-    "HomeRemindersEmpty.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Home · nothing due today",
-      "w": 390,
-      "x": 2350,
-      "y": 68680
-    },
-    "HomeRemindersEmptyDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Home · nothing due today · dark",
-      "w": 390,
-      "x": 2350,
-      "y": 68680
-    },
-    "MorePhotos.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Photos · More, export and trash",
-      "w": 390,
-      "x": 0,
-      "y": 70840
-    },
-    "MorePhotosDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Photos · More, export and trash · dark",
-      "w": 390,
-      "x": 0,
-      "y": 70840
-    },
-    "NoteEditorConflict.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Notes editor · conflict kept draft",
-      "w": 390,
-      "x": 1880,
-      "y": 50600
-    },
-    "NoteEditorConflictDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Notes editor · conflict kept draft · dark",
-      "w": 390,
-      "x": 1880,
-      "y": 50600
-    },
-    "PhotoRemote.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Photos · Load a missing original",
-      "w": 390,
-      "x": 2350,
-      "y": 70840
-    },
-    "PhotoRemoteDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Photos · Load a missing original · dark",
-      "w": 390,
-      "x": 2350,
-      "y": 70840
-    },
-    "PhotoRemoteFailure.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Photos · Original download refused",
-      "w": 390,
-      "x": 3760,
-      "y": 70840
-    },
-    "PhotoRemoteFailureDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Photos · Original download refused · dark",
-      "w": 390,
-      "x": 3760,
-      "y": 70840
-    },
-    "PhotoVideo.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Photos · Video playback",
-      "w": 390,
-      "x": 940,
-      "y": 70840
-    },
-    "PhotoVideoDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Photos · Video playback · dark",
-      "w": 390,
-      "x": 940,
-      "y": 70840
-    },
-    "FirstOpenCalendar.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "1 · Calendar, first open",
-      "w": 390,
-      "x": 0,
-      "y": 74200
-    },
-    "FirstOpenCalendarDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "1 · Calendar, first open · dark",
-      "w": 390,
-      "x": 0,
-      "y": 74200
-    },
-    "FirstOpenNotes.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "2 · Notes, first open",
-      "w": 390,
-      "x": 470,
-      "y": 74200
-    },
-    "FirstOpenNotesDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "2 · Notes, first open · dark",
-      "w": 390,
-      "x": 470,
-      "y": 74200
-    },
-    "FirstOpenDocs.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "3 · Docs, first open",
-      "w": 390,
-      "x": 940,
-      "y": 74200
-    },
-    "FirstOpenDocsDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "3 · Docs, first open · dark",
-      "w": 390,
-      "x": 940,
-      "y": 74200
-    },
-    "FirstOpenPeople.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · People, first open",
-      "w": 390,
-      "x": 1410,
-      "y": 74200
-    },
-    "FirstOpenPeopleDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "4 · People, first open · dark",
-      "w": 390,
-      "x": 1410,
-      "y": 74200
-    },
-    "FirstOpenMoney.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "5 · Money, first open",
-      "w": 390,
-      "x": 1880,
-      "y": 74200
-    },
-    "FirstOpenMoneyDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "5 · Money, first open · dark",
-      "w": 390,
-      "x": 1880,
-      "y": 74200
-    },
-    "FirstOpenHealth.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "6 · Health, first open",
-      "w": 390,
-      "x": 2350,
-      "y": 74200
-    },
-    "FirstOpenHealthDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "6 · Health, first open · dark",
-      "w": 390,
-      "x": 2350,
-      "y": 74200
-    },
-    "LockerFirstCheck.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "7 · Locker, step 1: the owner check",
-      "w": 390,
-      "x": 0,
-      "y": 75360
-    },
-    "LockerFirstCheckDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "7 · Locker, step 1: the owner check · dark",
-      "w": 390,
-      "x": 0,
-      "y": 75360
-    },
-    "LockerFirstItem.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "8 · Locker, step 2: the first item",
-      "w": 390,
-      "x": 470,
-      "y": 75360
-    },
-    "LockerFirstItemDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "8 · Locker, step 2: the first item · dark",
-      "w": 390,
-      "x": 470,
-      "y": 75360
-    },
-    "FirstHomeRefused.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "9 · Home, photo access refused",
-      "w": 390,
-      "x": 940,
-      "y": 75360
-    },
-    "FirstHomeRefusedDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "9 · Home, photo access refused · dark",
-      "w": 390,
-      "x": 940,
-      "y": 75360
-    },
-    "PhotosRefused.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "10 · Photos, access refused",
-      "w": 390,
-      "x": 1410,
-      "y": 75360
-    },
-    "PhotosRefusedDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "10 · Photos, access refused · dark",
-      "w": 390,
-      "x": 1410,
-      "y": 75360
-    },
-    "RemindersRefused.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "10 · Reminders, access refused",
-      "w": 390,
-      "x": 1800,
-      "y": 75360
-    },
-    "RemindersRefusedDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "10 · Reminders, access refused · dark",
-      "w": 390,
-      "x": 1800,
-      "y": 75360
-    },
-    "PeopleTouchEmpty.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "10 · People, Touch with no one yet",
-      "w": 390,
-      "x": 2190,
-      "y": 75360
-    },
-    "PeopleTouchEmptyDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "10 · People, Touch with no one yet · dark",
-      "w": 390,
-      "x": 2190,
-      "y": 75360
-    },
-    "CalendarInvitesEmpty.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "10 · Calendar, Invites with nothing waiting",
-      "w": 390,
-      "x": 2610,
-      "y": 75360
-    },
-    "CalendarInvitesEmptyDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "10 · Calendar, Invites with nothing waiting · dark",
-      "w": 390,
-      "x": 2610,
-      "y": 75360
-    },
-    "NotesJournalEmpty.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "10 · Notes, Journal with no entries",
-      "w": 390,
-      "x": 3030,
-      "y": 75360
-    },
-    "NotesJournalEmptyDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "10 · Notes, Journal with no entries · dark",
-      "w": 390,
-      "x": 3030,
-      "y": 75360
-    },
-    "BackupUnpaired.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "11 · Backup, before anything is paired",
-      "w": 390,
-      "x": 1880,
-      "y": 75360
-    },
-    "BackupUnpairedDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "11 · Backup, before anything is paired · dark",
-      "w": 390,
-      "x": 1880,
-      "y": 75360
-    },
-    "HomeBackupDayTwo.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "12 · Home, a day after the first item",
-      "w": 390,
-      "x": 2350,
-      "y": 75360
-    },
-    "HomeBackupDayTwoDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "12 · Home, a day after the first item · dark",
-      "w": 390,
-      "x": 2350,
-      "y": 75360
-    },
-    "AndroidFirstHome.dc.html": {
-      "h": 915,
-      "page": "light",
-      "title": "1 · Home on first run, Android",
-      "w": 412,
-      "x": 0,
-      "y": 76360
-    },
-    "AndroidFirstHomeDark.dc.html": {
-      "h": 915,
-      "page": "dark",
-      "title": "1 · Home on first run, Android · dark",
-      "w": 412,
-      "x": 0,
-      "y": 76360
-    },
-    "AndroidEmptyReminders.dc.html": {
-      "h": 915,
-      "page": "light",
-      "title": "2 · Reminders first open, Android",
-      "w": 412,
-      "x": 470,
-      "y": 76360
-    },
-    "AndroidEmptyRemindersDark.dc.html": {
-      "h": 915,
-      "page": "dark",
-      "title": "2 · Reminders first open, Android · dark",
-      "w": 412,
-      "x": 470,
-      "y": 76360
-    },
-    "CalendarRefused.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "11 · Calendar, access refused",
-      "w": 390,
-      "x": 940,
-      "y": 76360
-    },
-    "CalendarRefusedDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "11 · Calendar, access refused · dark",
-      "w": 390,
-      "x": 940,
-      "y": 76360
-    },
-    "PeopleRefused.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "12 · People, access refused",
-      "w": 390,
-      "x": 1410,
-      "y": 76360
-    },
-    "PeopleRefusedDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "12 · People, access refused · dark",
-      "w": 390,
-      "x": 1410,
-      "y": 76360
-    },
-    "FirstOpenHealthTrends.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "6 · Health, trends, first open",
-      "w": 390,
-      "x": 3290,
-      "y": 76360
-    },
-    "FirstOpenHealthTrendsDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "6 · Health, trends, first open · dark",
-      "w": 390,
-      "x": 3290,
-      "y": 76360
-    },
-    "FirstOpenHealthWorkouts.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "6 · Health, workouts, first open",
-      "w": 390,
-      "x": 3760,
-      "y": 76360
-    },
-    "FirstOpenHealthWorkoutsDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "6 · Health, workouts, first open · dark",
-      "w": 390,
-      "x": 3760,
-      "y": 76360
-    },
-    "TrashPhotosConfirm.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Photos trash, delete a photo that is not backed up (#1209)",
-      "w": 390,
-      "x": 8480,
-      "y": 0
-    },
-    "TrashPhotosConfirmDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Photos trash, delete a photo that is not backed up (#1209) · dark",
-      "w": 390,
-      "x": 8480,
-      "y": 0
-    },
-    "TrashPhotosConfirmMany.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Photos trash, delete several photos, some not backed up (#1209)",
-      "w": 390,
-      "x": 8480,
-      "y": 940
-    },
-    "TrashPhotosConfirmManyDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Photos trash, delete several photos, some not backed up (#1209) · dark",
-      "w": 390,
-      "x": 8480,
-      "y": 940
-    },
-    "TrashPhotosEmpty.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Photos trash, empty trash with photos not backed up (#1209)",
-      "w": 390,
-      "x": 8480,
-      "y": 1880
-    },
-    "TrashPhotosEmptyDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Photos trash, empty trash with photos not backed up (#1209) · dark",
-      "w": 390,
-      "x": 8480,
-      "y": 1880
-    },
-    "HomeBackupPhotosWaiting.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Home, backed up, photos waiting (#1209)",
-      "w": 390,
-      "x": 8480,
-      "y": 2820
-    },
-    "HomeBackupPhotosWaitingDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Home, backed up, photos waiting (#1209) · dark",
-      "w": 390,
-      "x": 8480,
-      "y": 2820
-    },
-    "RestoreRecords.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Restore, records first (#1209)",
-      "w": 390,
-      "x": 8480,
-      "y": 3760
-    },
-    "RestoreRecordsDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Restore, records first (#1209) · dark",
-      "w": 390,
-      "x": 8480,
-      "y": 3760
-    },
-    "RestoreOpened.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Home, restored, previews coming back (#1209)",
-      "w": 390,
-      "x": 8480,
-      "y": 4700
-    },
-    "RestoreOpenedDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Home, restored, previews coming back (#1209) · dark",
-      "w": 390,
-      "x": 8480,
-      "y": 4700
-    },
-    "RestorePhotos.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Photos, restored, originals coming back (#1209)",
-      "w": 390,
-      "x": 8480,
-      "y": 5640
-    },
-    "RestorePhotosDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Photos, restored, originals coming back (#1209) · dark",
-      "w": 390,
-      "x": 8480,
-      "y": 5640
-    },
-    "RestorePhotoOpen.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Photos viewer, original still coming back (#1209)",
-      "w": 390,
-      "x": 8480,
-      "y": 6580
-    },
-    "RestorePhotoOpenDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Photos viewer, original still coming back (#1209) · dark",
-      "w": 390,
-      "x": 8480,
-      "y": 6580
     }
   },
   "createdOnFiles": {
@@ -4162,7 +5778,7 @@
       "kind": "title1",
       "maxW": 2740,
       "page": "dark",
-      "text": "Agenda: widgets and the quick-add chip",
+      "text": "Widgets and the quick-add chip",
       "w": 240,
       "x": 0,
       "y": 23000
@@ -4194,11 +5810,20 @@
       "x": 0,
       "y": 29320
     },
+    "dark24": {
+      "kind": "title1",
+      "maxW": 2740,
+      "page": "dark",
+      "text": "First run: every app, Locker, refused access and the backup nudge",
+      "w": 240,
+      "x": 0,
+      "y": 74000
+    },
     "dark3": {
       "kind": "title1",
       "maxW": 2740,
       "page": "dark",
-      "text": "Agenda: Calendar + Reminders, one app with two homes",
+      "text": "Calendar and Reminders, two apps",
       "w": 240,
       "x": 0,
       "y": 3280
@@ -4378,7 +6003,7 @@
       "kind": "title1",
       "maxW": 2740,
       "page": "light",
-      "text": "Agenda: widgets and the quick-add chip",
+      "text": "Widgets and the quick-add chip",
       "w": 240,
       "x": 0,
       "y": 23000
@@ -4419,11 +6044,20 @@
       "x": 0,
       "y": 30480
     },
+    "light25": {
+      "kind": "title1",
+      "maxW": 2740,
+      "page": "light",
+      "text": "First run: every app, Locker, refused access and the backup nudge",
+      "w": 240,
+      "x": 0,
+      "y": 74000
+    },
     "light3": {
       "kind": "title1",
       "maxW": 2740,
       "page": "light",
-      "text": "Agenda: Calendar + Reminders, one app with two homes",
+      "text": "Calendar and Reminders, two apps",
       "w": 240,
       "x": 0,
       "y": 3280
@@ -4481,24 +6115,6 @@
       "w": 240,
       "x": 0,
       "y": 10240
-    },
-    "light25": {
-      "kind": "title1",
-      "maxW": 2740,
-      "page": "light",
-      "text": "First run: every app, Locker, refused access and the backup nudge",
-      "w": 240,
-      "x": 0,
-      "y": 74000
-    },
-    "dark24": {
-      "kind": "title1",
-      "maxW": 2740,
-      "page": "dark",
-      "text": "First run: every app, Locker, refused access and the backup nudge",
-      "w": 240,
-      "x": 0,
-      "y": 74000
     }
   },
   "order": [
@@ -4514,19 +6130,25 @@
     "BackupSettings.dc.html",
     "Chat.dc.html",
     "RecoveryKey.dc.html",
+    "RecoveryKeyRefused.dc.html",
     "RestoreWords.dc.html",
+    "RestoreUnreachable.dc.html",
     "RestoreHeld.dc.html",
     "FirstImports.dc.html",
     "BackupSettingsEnd.dc.html",
+    "BackupKeyMove.dc.html",
     "PairDevice.dc.html",
     "PairCheck.dc.html",
     "BackupRunning.dc.html",
     "Calendar.dc.html",
     "CalendarMonth.dc.html",
+    "CalendarYear.dc.html",
+    "CalendarSelection.dc.html",
     "Main.dc.html",
     "RemindersFilterMenu.dc.html",
     "Today.dc.html",
     "List.dc.html",
+    "ListMenu.dc.html",
     "ListQuickStaged.dc.html",
     "RemindersToday.dc.html",
     "CalendarReminders.dc.html",
@@ -4538,8 +6160,8 @@
     "CalendarStyleEdit.dc.html",
     "CustomRepeat.dc.html",
     "EventEditorRows.dc.html",
-    "AgendaEventAttachments.dc.html",
-    "AgendaTaskDetail.dc.html",
+    "EventOccurrenceEdit.dc.html",
+    "EventCancelConfirm.dc.html",
     "ImportReminders.dc.html",
     "Locker.dc.html",
     "LockerItem.dc.html",
@@ -4547,7 +6169,9 @@
     "Person.dc.html",
     "Docs.dc.html",
     "DocsFolder.dc.html",
+    "DocViewer.dc.html",
     "Health.dc.html",
+    "HealthWorkoutsSelection.dc.html",
     "HealthMetric.dc.html",
     "HealthConnect.dc.html",
     "Money.dc.html",
@@ -4558,6 +6182,12 @@
     "MoneyRecurring.dc.html",
     "MoneyTarget.dc.html",
     "MoneyImport.dc.html",
+    "MoneyImportUnchanged.dc.html",
+    "MoneyFilteredEmpty.dc.html",
+    "MoneyFilteredEmptyDark.dc.html",
+    "MoneyImportStart.dc.html",
+    "MoneyImportOfxAccounts.dc.html",
+    "MoneyCsvDateOrder.dc.html",
     "MoneySearch.dc.html",
     "NotesHome.dc.html",
     "NoteEditor.dc.html",
@@ -4569,15 +6199,12 @@
     "LockerEditor.dc.html",
     "DocEditor.dc.html",
     "PhotoEditor.dc.html",
+    "PhotoEditedCopy.dc.html",
     "MoneyTransaction.dc.html",
-    "AgendaEvent.dc.html",
-    "AgendaEventCancel.dc.html",
-    "AgendaEventMenu.dc.html",
-    "AgendaProject.dc.html",
-    "AgendaCatchUp.dc.html",
     "ChatList.dc.html",
     "NoteHistory.dc.html",
     "DocVersions.dc.html",
+    "DocVersionsEmpty.dc.html",
     "HealthWorkout.dc.html",
     "PhotosPlaces.dc.html",
     "PhotosPicker.dc.html",
@@ -4600,9 +6227,11 @@
     "LargeTextDocs.dc.html",
     "LargeTextCalendarList.dc.html",
     "LargeTextHealth.dc.html",
+    "LargeTextHome.dc.html",
     "LargeTextWeek.dc.html",
     "LargeTextRows.dc.html",
     "LargeTextControls.dc.html",
+    "CalendarYearLargeText.dc.html",
     "SolidBand.dc.html",
     "AndroidHome.dc.html",
     "AndroidReminders.dc.html",
@@ -4610,6 +6239,7 @@
     "AndroidFirstHome.dc.html",
     "AndroidEmptyReminders.dc.html",
     "AndroidHealth.dc.html",
+    "AndroidHealthConnect.dc.html",
     "AndroidLocker.dc.html",
     "AndroidPeople.dc.html",
     "AndroidDocs.dc.html",
@@ -4618,9 +6248,9 @@
     "AndroidPhotos.dc.html",
     "AndroidChat.dc.html",
     "AndroidRecoveryKey.dc.html",
-    "AgendaWidgets.dc.html",
+    "HomeWidgets.dc.html",
     "HealthWidgets.dc.html",
-    "AgendaQuickAddChip.dc.html",
+    "CalendarWidgets.dc.html",
     "WelcomeDark.dc.html",
     "HomeWidgetsDark.dc.html",
     "BackupSettingsDark.dc.html",
@@ -4647,8 +6277,6 @@
     "CalendarStyleEditDark.dc.html",
     "CustomRepeatDark.dc.html",
     "EventEditorRowsDark.dc.html",
-    "AgendaEventAttachmentsDark.dc.html",
-    "AgendaTaskDetailDark.dc.html",
     "ImportRemindersDark.dc.html",
     "LockerDark.dc.html",
     "LockerItemDark.dc.html",
@@ -4680,11 +6308,6 @@
     "DocEditorDark.dc.html",
     "PhotoEditorDark.dc.html",
     "MoneyTransactionDark.dc.html",
-    "AgendaEventDark.dc.html",
-    "AgendaEventCancelDark.dc.html",
-    "AgendaEventMenuDark.dc.html",
-    "AgendaProjectDark.dc.html",
-    "AgendaCatchUpDark.dc.html",
     "ChatListDark.dc.html",
     "NoteHistoryDark.dc.html",
     "DocVersionsDark.dc.html",
@@ -4726,14 +6349,12 @@
     "AndroidPhotosDark.dc.html",
     "AndroidChatDark.dc.html",
     "AndroidRecoveryKeyDark.dc.html",
-    "AgendaWidgetsDark.dc.html",
-    "AgendaQuickAddChipDark.dc.html",
+    "HomeWidgetsDark.dc.html",
     "NotesImport.dc.html",
     "NotesAbout.dc.html",
     "NotesAboutPage.dc.html",
     "PeopleMoreContacts.dc.html",
     "PeopleImport.dc.html",
-    "Reconnect.dc.html",
     "HealthSearch.dc.html",
     "PersonLinks.dc.html",
     "PersonMenu.dc.html",
@@ -4744,6 +6365,7 @@
     "TrashPhotos.dc.html",
     "TrashCalendar.dc.html",
     "TrashHealth.dc.html",
+    "TrashHealthEmpty.dc.html",
     "TrashMoney.dc.html",
     "TrashEmpty.dc.html",
     "MoreCalendar.dc.html",
@@ -4751,7 +6373,6 @@
     "MoreMoney.dc.html",
     "MoreNotes.dc.html",
     "MoreDocs.dc.html",
-    "ReadsPage.dc.html",
     "UndoNotes.dc.html",
     "UndoPeople.dc.html",
     "UndoHealth.dc.html",
@@ -4765,6 +6386,7 @@
     "VersionsPhoto.dc.html",
     "VersionsWorkout.dc.html",
     "VersionsLocker.dc.html",
+    "LockerVersionPreview.dc.html",
     "VersionPreview.dc.html",
     "NoteMenu.dc.html",
     "NoteLinks.dc.html",
@@ -4773,8 +6395,6 @@
     "NotesJournalDark.dc.html",
     "MoneyCashflow.dc.html",
     "MoneyCashflowDark.dc.html",
-    "PhotosPlacesMap.dc.html",
-    "PhotosPlacesMapDark.dc.html",
     "MoneyImportDone.dc.html",
     "MoneyImportDoneDark.dc.html",
     "ChatDownload.dc.html",
@@ -4830,8 +6450,6 @@
     "BackupStaleNotice.dc.html",
     "RestoreOlder.dc.html",
     "RecoveryKeyPrompt.dc.html",
-    "ChatPhotoDownload.dc.html",
-    "ChatPhotoDownloadDark.dc.html",
     "ChatFoundNothing.dc.html",
     "ChatFoundNothingDark.dc.html",
     "ChatTooLong.dc.html",
@@ -4855,6 +6473,7 @@
     "RestoreNewer.dc.html",
     "BackupWaiting.dc.html",
     "BackupBacklog.dc.html",
+    "BackupStatusWrap.dc.html",
     "BackupCheckKept.dc.html",
     "BackupCheckFailed.dc.html",
     "RestoreWorking.dc.html",
@@ -4876,6 +6495,8 @@
     "NoteEditorConflictDark.dc.html",
     "MorePhotos.dc.html",
     "MorePhotosDark.dc.html",
+    "PhotosFilteredEmpty.dc.html",
+    "PhotosFilteredEmptyDark.dc.html",
     "DocsText.dc.html",
     "PhotoVideo.dc.html",
     "PhotoVideoDark.dc.html",
@@ -4911,6 +6532,7 @@
     "LockerFirstCheckDark.dc.html",
     "LockerFirstItem.dc.html",
     "LockerFirstItemDark.dc.html",
+    "OrganizePicker.dc.html",
     "FirstHomeRefused.dc.html",
     "FirstHomeRefusedDark.dc.html",
     "PhotosRefused.dc.html",
@@ -4923,8 +6545,6 @@
     "CalendarRefusedDark.dc.html",
     "PeopleTouchEmpty.dc.html",
     "PeopleTouchEmptyDark.dc.html",
-    "CalendarInvitesEmpty.dc.html",
-    "CalendarInvitesEmptyDark.dc.html",
     "NotesJournalEmpty.dc.html",
     "NotesJournalEmptyDark.dc.html",
     "BackupUnpaired.dc.html",
@@ -4948,7 +6568,16 @@
     "RestorePhotos.dc.html",
     "RestorePhotosDark.dc.html",
     "RestorePhotoOpen.dc.html",
-    "RestorePhotoOpenDark.dc.html"
+    "RestorePhotoOpenDark.dc.html",
+    "MoneyMatch.dc.html",
+    "MoneyMatchHands.dc.html",
+    "MoneyMatchCandidates.dc.html",
+    "MoneyMatchConfirm.dc.html",
+    "MoneyCategoryMergeConflict.dc.html",
+    "MoneyCategoryMergeConflictDark.dc.html",
+    "AndroidHealthRationale.dc.html",
+    "MoneyCategoryEdit.dc.html",
+    "MoneyRuleEdit.dc.html"
   ],
   "pages": [
     {
@@ -4958,6 +6587,10 @@
     {
       "id": "icon",
       "name": "App icon"
+    },
+    {
+      "id": "parts",
+      "name": "Parts"
     },
     {
       "id": "light",

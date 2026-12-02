@@ -42,8 +42,8 @@ fn frame(label: &str) -> Frame {
 
 /// One transaction per bundle, counted by the adapter, not timed: five frames
 /// in one bundle execute one `BEGIN IMMEDIATE … COMMIT` transaction and write
-/// one `.pack` file; re-sending the same five executes one transaction and
-/// unlinks the redundant packfile because zero frames were newly stored.
+/// one `.pack` file; re-sending the same five skips staging via early dedup,
+/// executes zero write transactions, and creates no new packfile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_bundle_commits_in_one_transaction() {
     let dir = tempfile::tempdir().expect("a temp dir");
@@ -72,11 +72,11 @@ async fn a_bundle_commits_in_one_transaction() {
     let before = begun();
     let answer = phone.bundle(&vault, &frames).await.expect("answers");
     assert_eq!(answer.there(), 5);
-    assert_eq!(begun() - before, 1, "duplicate bundle, one transaction");
+    assert_eq!(begun() - before, 0, "duplicate bundle, zero transactions");
     assert_eq!(
         gateway.shared().store().pack_files().expect("lists").len(),
         1,
-        "redundant packfile with zero stored frames was unlinked"
+        "early dedup created no redundant packfile"
     );
     gateway.shutdown().await;
 }
@@ -360,11 +360,8 @@ async fn a_frame_of_the_same_name_cannot_lose_its_file_to_the_orphan_sweep() {
         .expect("ages");
 
     let runtime = tokio::runtime::Handle::current();
-    let destination = centraid_gateway::client::Destination {
-        addrs: vec![gateway.addr.to_string()],
-        cert_der: gateway.cert_der.clone(),
-        token: paired.token,
-    };
+    let destination = gateway.destination();
+    let token = paired.token;
     let sending: Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>> = Arc::default();
     let (slot, frame_put) = (Arc::clone(&sending), racing.clone());
     gateway
@@ -376,7 +373,7 @@ async fn a_frame_of_the_same_name_cannot_lose_its_file_to_the_orphan_sweep() {
                 (runtime.clone(), destination.clone(), frame_put.clone());
             let handle = std::thread::spawn(move || {
                 runtime.block_on(async {
-                    centraid_gateway::client::Client::new(&destination)
+                    centraid_gateway::client::Client::new(&destination, token)
                         .bundle(&vault, std::slice::from_ref(&frame))
                         .await
                         .expect("the bundle is admitted after the orphan step");

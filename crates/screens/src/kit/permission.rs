@@ -13,7 +13,7 @@
 //! resource can be in, and the test of this module holds every one of them to a sentence of its own.
 //! A refused grant on an [`wire::EffectFailed`] is `denied`, `restricted` or `limited`
 //! ([`State::of`]); the camera roll's and notifications' own answers carry the same states
-//! ([`State::of_photos`], [`State::of_notifications`]).
+//! ([`State::of_notifications`]).
 
 use centraid_api_proto::core_v1 as wire;
 
@@ -53,19 +53,6 @@ impl State {
             Some(Self::Refused)
         } else {
             None
-        }
-    }
-
-    /// The state the camera roll's grant is in, or `None` while it is granted (or unsaid).
-    #[must_use]
-    pub fn of_photos(permission: wire::PhotosMediaPermission) -> Option<Self> {
-        use wire::PhotosMediaPermission as P;
-        match permission {
-            P::NotAsked => Some(Self::NotAsked),
-            P::Denied => Some(Self::Refused),
-            P::Restricted => Some(Self::Restricted),
-            P::Limited => Some(Self::Limited),
-            P::Granted | P::Unspecified => None,
         }
     }
 
@@ -354,8 +341,30 @@ impl AlertBoard {
     /// A PRODUCER'S WORD: what `producer` wants held and which of its delivered notices are still
     /// wanted (an empty offer withdraws it). The service hears of a change and speaks again.
     pub fn offer(&self, ctx: &crate::screen::Ctx, producer: &str, offer: Offer) {
-        if self.hold(producer, offer) {
-            Self::signal(ctx);
+        self.hold(producer, offer.clone());
+        let owner = ctx.foreground_vault_id();
+        let core_offer = centraid_core::notify::Offer {
+            notices: offer
+                .notices
+                .into_iter()
+                .map(|notice| centraid_core::notify::Extra {
+                    id: notice.id,
+                    backup: notice.channel == Channel::Backup,
+                    fire_at_ms: notice.fire_at_ms,
+                    title: notice.title,
+                    body: notice.body,
+                    open_url: if notice.opens.screen == crate::backup::HOME {
+                        centraid_core::device::open_url::backup_home_owned(&owner)
+                    } else {
+                        tracing::warn!(screen = %notice.opens.screen, "notification route has no Core deep-link mapping");
+                        String::new()
+                    },
+                })
+                .collect(),
+            wanted: offer.wanted,
+        };
+        if let Err(error) = ctx.core().notify_offer(producer, core_offer) {
+            tracing::warn!(%error, "notification offer could not reach Core scheduler");
         }
     }
 
@@ -370,21 +379,14 @@ impl AlertBoard {
         }
     }
 
-    fn signal(ctx: &crate::screen::Ctx) {
-        ctx.post(
-            crate::agenda::notify::NAME,
-            wire::ScreenEvent {
-                kind: Some(wire::screen_event::Kind::Signalled(wire::Signalled {})),
-            },
-        );
-    }
-
     /// THE MEMBER SAID "Allow notifications" on a screen that explained why (Backup's sheet): the
-    /// service's next sync starts the system prompt, through the same one path as the agenda's. A
+    /// service's next sync starts the system prompt, through the same one path as Calendar's. A
     /// producer's notices alone never ask; only this does.
     pub fn ask(&self, ctx: &crate::screen::Ctx) {
         self.request_ask();
-        Self::signal(ctx);
+        if let Err(error) = ctx.core().notify_ask_permission() {
+            tracing::warn!(%error, "notification permission request could not reach Core scheduler");
+        }
     }
 
     /// `ask` for a caller with no `Ctx`; send the service a `Signalled` after it.
@@ -392,6 +394,7 @@ impl AlertBoard {
         self.lock().asking = true;
     }
 
+    #[cfg(test)]
     /// Whether `ask` was called since the service last spoke; clears it.
     pub(crate) fn take_ask(&self) -> bool {
         std::mem::take(&mut self.lock().asking)

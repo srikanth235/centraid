@@ -5,8 +5,20 @@ import android.os.Build
 import android.os.Looper
 import android.text.format.DateFormat
 import android.util.Log
+import android.Manifest
 import dev.centraid.android.backup.LinkFacts
+import dev.centraid.android.notify.Notify
+import dev.centraid.android.glance.GlanceSnapshot
+import dev.centraid.android.glance.GlanceWidgets
+import dev.centraid.android.glance.HealthSnapshot
+import dev.centraid.android.glance.HealthWidget
+import dev.centraid.android.room.RoomClient
+import dev.centraid.android.share.ShareInboxWriter
 import dev.centraid.core.CentraidCore
+import centraid.core.v1.DeviceGet
+import centraid.core.v1.DeviceRequest
+import centraid.core.v1.Envelope
+import centraid.core.v1.Request
 import dev.centraid.core.CoreConfiguration
 import dev.centraid.core.CoreFailure
 import dev.centraid.core.CoreOutcome
@@ -19,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +39,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+private val WIDGET_REFRESH_TABLES = setOf(
+    "event", "task", "entity", "vault", "measurement", "workout", "reading", "shelf",
+)
 
 /**
  * THE PROCESS'S ONE CORE AND ITS SCREEN RUNTIME, WHOEVER ARRIVES FIRST (#1080; #1135).
@@ -52,25 +70,81 @@ internal object AppSession {
     class Open(
         val core: CentraidCore,
         val screens: Screens,
+        val rooms: RoomClient,
         val scope: CoroutineScope,
         val effects: ShellEffects,
-        val imports: ImportsRelay,
         private val context: Context,
     ) {
-        /**
-         * The app came forward or left (the activity's start and stop). The runtime tells every open
-         * screen and service (the Locker relocks on leaving; the pass service decides whether coming
-         * back is worth a pass, the follow coordinator that every phone store may have changed);
-         * coming forward also reports the locale, zone and 12 or 24 hour clock again, and MediaStore
-         * is watched while the app is in view.
-         */
-        /** The locale, zone or 12 or 24 hour setting changed while the app is in view. */
+        /** Prompt rendezvous survive Activity/Compose recreation while this session stays pinned. */
+        val uiAsks = UiEffectAsks()
+        @Volatile private var currentVaultOwnerId: String = ""
+        private val initialOwnerReady = CompletableDeferred<String>()
+
+        suspend fun awaitCurrentVaultOwnerId(): String = initialOwnerReady.await()
+        val activeVaultOwnerId: String get() = currentVaultOwnerId
+
+        fun noteCurrentVaultOwner(ownerVaultId: String) {
+            currentVaultOwnerId = ownerVaultId
+            initialOwnerReady.complete(ownerVaultId)
+        }
+
         suspend fun environment() = AppSession.environment(context, screens)
 
+        suspend fun refreshWidgets(refreshNotifications: Boolean) {
+            val owner = if (refreshNotifications) {
+                Notify.launched(context, core) { effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS) }.orEmpty()
+            } else currentVaultOwnerId
+            noteCurrentVaultOwner(owner)
+            val validOwner = owner.takeIf(String::isNotEmpty)
+            GlanceSnapshot.store(context, currentDeviceValue(GlanceSnapshot.KEY, validOwner))
+            HealthSnapshot.store(context, currentDeviceValue(HealthSnapshot.KEY, validOwner))
+            GlanceWidgets.reload(context)
+            HealthWidget.reload(context)
+        }
+
+        private suspend fun currentDeviceValue(key: String, owner: String?): String? {
+            if (owner == null) return null
+            val outcome = core.call(
+                Envelope(
+                    request_id = 0,
+                    request = Request(device = DeviceRequest(get_ = DeviceGet(key = key))),
+                ),
+            )
+            val value = when (outcome) {
+                is CoreOutcome.Answered -> outcome.value.response?.device?.takeIf { it.found }?.value_
+                is CoreOutcome.Failed -> null
+            } ?: return null
+            return runCatching {
+                value.takeIf { JSONObject(it).optString("owner_vault_id") == owner }
+            }.getOrNull()
+        }
+
+        suspend fun unloadAssistModel() {
+            core.call(
+                Envelope(
+                    request_id = 0,
+                    request = Request(
+                        assist = centraid.core.v1.AssistRequest(
+                            unload = centraid.core.v1.AssistUnloadRequest(),
+                        ),
+                    ),
+                ),
+            )
+        }
+
         suspend fun foreground(on: Boolean) {
-            if (on) AppSession.environment(context, screens)
+            if (on) {
+                effects.shareReturned()
+                rooms.foreground()
+                AppSession.environment(context, screens)
+                AppSession.drainShareInbox(context, rooms)
+                refreshWidgets(refreshNotifications = true)
+            } else {
+                effects.backgrounded()
+                rooms.background()
+                unloadAssistModel()
+            }
             screens.lifecycle(foreground = on)
-            imports.foreground(on)
         }
     }
 
@@ -238,16 +312,57 @@ internal object AppSession {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val screens = Screens(core, scope)
         screens.attach()
+        val rooms = RoomClient(core, scope)
+        rooms.attach()
         val effects = ShellEffects(context, core, screens, scope)
-        val imports = ImportsRelay(context, screens, scope)
-        val open = Open(core, screens, scope, effects, imports, context.applicationContext)
-        // THE PERFORMER FIRST: the roots' first effects (the secrets the shelf reads at launch)
-        // must find it collecting.
+        rooms.shellEffectPerformer = effects::performShell
+        rooms.followReadPerformer = effects::performFollow
+        val modelsDir = dev.centraid.android.kit.ChatModelStore.directory(context).path
+        val cacheDir = dev.centraid.android.kit.ChatModelStore.cacheDirectory(context).path
+        dev.centraid.android.kit.ModelFileTransfer.onProgress = { transfer, done, waiting ->
+            scope.launch { rooms.reportDownloadProgress(transfer.file_name, done, transfer.bytes, waiting) }
+        }
+        val chatFacts = dev.centraid.android.kit.ChatDeviceFacts(context.applicationContext, scope) { facts ->
+            rooms.reportDeviceFacts(facts, modelsDir, cacheDir) is CoreOutcome.Answered
+        }
+        rooms.onChatRoomShown = { chatFacts.refresh(force = true) }
+        chatFacts.start()
+        scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { chatFacts.stop() }
+        val open = Open(core, screens, rooms, scope, effects, context.applicationContext)
         effects.start()
-        imports.start()
         environment(context, screens)
         screens.start()
         LinkFacts.start(context, screens)
+        scope.launch {
+            rooms.loadAppearance()
+            rooms.open(RoomClient.DEFAULT_TAB, tab = RoomClient.DEFAULT_TAB, root = true)
+            drainShareInbox(context, rooms)
+            Notify.replayPresses(context, core)
+            open.refreshWidgets(refreshNotifications = true)
+        }
+        scope.launch {
+            core.events.collect { event ->
+                event.notify?.let { schedule ->
+                    if (schedule.owner_vault_id == open.activeVaultOwnerId) {
+                        Notify.applyAndReport(context, core, schedule) {
+                            effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        open.refreshWidgets(refreshNotifications = false)
+                    }
+                }
+                val changedTable = event.change?.table
+                if (changedTable in WIDGET_REFRESH_TABLES) {
+                    open.refreshWidgets(refreshNotifications = changedTable == "shelf")
+                }
+            }
+        }
         return open
+    }
+
+    private suspend fun drainShareInbox(context: Context, rooms: RoomClient) {
+        val inbox = ShareInboxWriter.inboxDir(context)
+        if (ShareInboxWriter.hasPendingItems(inbox)) {
+            rooms.drainShareIn(inbox.absolutePath)
+        }
     }
 }

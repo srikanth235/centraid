@@ -22,27 +22,31 @@ use rusqlite::Connection;
 /// before it.
 pub const APPLICATION_ID: i64 = 0x4345_4e32;
 
+/// `CEIX`: the `application_id` of the attached `<stem>.index.db` (#1214, A15): derived data (the
+/// search indexes, the alerts, the spatial index) in a file of its own, founded from its own ladder
+/// (`contracts/migrations/index/`), never in a snapshot, rebuilt on a restore.
+pub const INDEX_APPLICATION_ID: i64 = 0x4345_4958;
+
 /// `CEN1`: what the model before #1135 wrote. Refused, never opened (R-FP-10).
 pub const EARLIER_APPLICATION_ID: i64 = 0x4345_4e31;
 
 /// The digest of the schema this build founds: see [`schema_digest`]. Updated with every change
 /// to the baseline, and held to the founded file by a test.
-pub const SCHEMA_DIGEST: &str = "3503c6f7788fb7059e49f212402e07a56d2a93a7d9eafa9a5f1bda3d2be0ba81";
+pub const SCHEMA_DIGEST: &str = "3b2029385bf677239e9d2e243ef59b16a1bdfe1dd759df8fb639a11f0756fe2f";
 
-/// BLAKE3, in hex, over the file's `sqlite_schema` rows: type, name, table name and statement,
-/// ordered by name.
+/// BLAKE3, in hex, over the file's canonical structural metadata:
+/// - each table's columns (`PRAGMA table_xinfo`), foreign keys (`PRAGMA foreign_key_list`), and
+///   indexes (`PRAGMA index_list` + `PRAGMA index_xinfo`), in canonical sorted order;
+/// - each trigger and view's type, name, table name, and comment-free whitespace-collapsed SQL.
 ///
-/// What is left out is what the schema does not decide: SQLite's own tables and indexes (the
-/// statistics `PRAGMA optimize` writes among them) and the full-text index's shadow tables,
-/// which the FTS5 module words differently from one SQLite to the next. A statement is read
-/// without its comments and with its whitespace collapsed, so a re-flowed or re-commented
-/// baseline is not a different schema.
+/// Hashing structural metadata rather than raw `CREATE TABLE` DDL ensures an `ALTER TABLE ADD
+/// COLUMN` migration produces the exact same digest as a freshly founded table with that column.
 ///
 /// # Errors
 /// SQLite's refusal to read the schema.
 pub fn schema_digest(connection: &Connection) -> rusqlite::Result<String> {
     let mut statement = connection.prepare(
-        "SELECT type, name, tbl_name, coalesce(sql, '') FROM sqlite_schema ORDER BY name, type",
+        "SELECT type, name, tbl_name, coalesce(sql, '') FROM sqlite_schema ORDER BY type, name",
     )?;
     let rows = statement
         .query_map([], |row| {
@@ -54,18 +58,198 @@ pub fn schema_digest(connection: &Connection) -> rusqlite::Result<String> {
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+
     let mut hasher = blake3::Hasher::new();
     for (kind, name, table, sql) in rows {
         if name.starts_with("sqlite_") || crate::log::guard::is_fts_shadow(&name) {
             continue;
         }
-        for part in [kind.as_str(), &name, &table, &normalised(&sql)] {
-            hasher.update(part.as_bytes());
-            hasher.update(&[0]);
+        match kind.as_str() {
+            "table" => {
+                hash_parts(&mut hasher, &["table", &name]);
+                hash_table_structure(connection, &name, &mut hasher)?;
+            }
+            "trigger" | "view" => {
+                hash_parts(
+                    &mut hasher,
+                    &[kind.as_str(), &name, &table, &normalised(&sql)],
+                );
+            }
+            // Indexes are hashed structurally under their owning table via PRAGMA index_list.
+            "index" => {}
+            other => {
+                hash_parts(&mut hasher, &[other, &name, &table, &normalised(&sql)]);
+            }
         }
-        hasher.update(b"\n");
     }
     Ok(hasher.finalize().to_hex().to_string())
+}
+
+fn hash_parts(hasher: &mut blake3::Hasher, parts: &[&str]) {
+    for part in parts {
+        hasher.update(part.as_bytes());
+        hasher.update(&[0]);
+    }
+    hasher.update(b"\n");
+}
+
+fn hash_table_structure(
+    connection: &Connection,
+    table: &str,
+    hasher: &mut blake3::Hasher,
+) -> rusqlite::Result<()> {
+    let quoted = crate::log::quoted(table);
+
+    // 1. Columns (sorted by name so ALTER TABLE ADD COLUMN matches fresh CREATE TABLE).
+    let mut col_stmt = connection.prepare(&format!("PRAGMA table_xinfo({quoted})"))?;
+    let mut cols: Vec<(String, String, i64, String, i64, i64)> = col_stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                row.get::<_, i64>(5)?,
+                row.get::<_, i64>(6)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    cols.sort();
+    for (name, ty, notnull, dflt, pk, hidden) in cols {
+        hash_parts(
+            hasher,
+            &[
+                "col",
+                &name,
+                &ty,
+                &notnull.to_string(),
+                &dflt,
+                &pk.to_string(),
+                &hidden.to_string(),
+            ],
+        );
+    }
+
+    // 2. Foreign keys (grouped by FK id, sorted canonically).
+    struct FkGroup {
+        ref_table: String,
+        cols: Vec<(i64, String, String)>,
+        on_update: String,
+        on_delete: String,
+    }
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    struct CanonicalFk {
+        ref_table: String,
+        pairs: Vec<(String, String)>,
+        on_update: String,
+        on_delete: String,
+    }
+    let mut fk_stmt = connection.prepare(&format!("PRAGMA foreign_key_list({quoted})"))?;
+    let mut fk_groups: std::collections::BTreeMap<i64, FkGroup> = std::collections::BTreeMap::new();
+    let fk_rows = fk_stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+            row.get::<_, String>(5)?,
+            row.get::<_, String>(6)?,
+        ))
+    })?;
+    for row in fk_rows {
+        let (id, seq, ref_table, from, to, on_update, on_delete) = row?;
+        let entry = fk_groups.entry(id).or_insert_with(|| FkGroup {
+            ref_table,
+            cols: Vec::new(),
+            on_update,
+            on_delete,
+        });
+        entry.cols.push((seq, from, to));
+    }
+    let mut canonical_fks: Vec<CanonicalFk> = fk_groups
+        .into_values()
+        .map(|mut group| {
+            group.cols.sort_by_key(|(seq, _, _)| *seq);
+            let pairs = group.cols.into_iter().map(|(_, f, t)| (f, t)).collect();
+            CanonicalFk {
+                ref_table: group.ref_table,
+                pairs,
+                on_update: group.on_update,
+                on_delete: group.on_delete,
+            }
+        })
+        .collect();
+    canonical_fks.sort();
+    for fk in canonical_fks {
+        let cols_str = fk
+            .pairs
+            .into_iter()
+            .map(|(f, t)| format!("{f}->{t}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        hash_parts(
+            hasher,
+            &["fk", &fk.ref_table, &cols_str, &fk.on_update, &fk.on_delete],
+        );
+    }
+
+    // 3. Indexes (named + autoindexes, with index_xinfo columns, sorted canonically).
+    let mut idx_stmt = connection.prepare(&format!("PRAGMA index_list({quoted})"))?;
+    let idx_list: Vec<(String, i64, String, i64)> = idx_stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut canonical_idxs: Vec<(String, i64, String, i64, String)> = Vec::new();
+    for (idx_name, unique, origin, partial) in idx_list {
+        let idx_quoted = crate::log::quoted(&idx_name);
+        let mut xinfo_stmt = connection.prepare(&format!("PRAGMA index_xinfo({idx_quoted})"))?;
+        let mut xcols: Vec<(i64, String, i64, String, i64)> = xinfo_stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, i64>(5)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        xcols.sort_by_key(|(seq, _, _, _, _)| *seq);
+        let xcols_str = xcols
+            .into_iter()
+            .map(|(_, col, desc, coll, key)| format!("{col}:{desc}:{coll}:{key}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let key_name = if idx_name.starts_with("sqlite_autoindex_") {
+            "_auto".to_owned()
+        } else {
+            idx_name
+        };
+        canonical_idxs.push((key_name, unique, origin, partial, xcols_str));
+    }
+    canonical_idxs.sort();
+    for (idx_name, unique, origin, partial, xcols_str) in canonical_idxs {
+        hash_parts(
+            hasher,
+            &[
+                "idx",
+                &idx_name,
+                &unique.to_string(),
+                &origin,
+                &partial.to_string(),
+                &xcols_str,
+            ],
+        );
+    }
+
+    Ok(())
 }
 
 /// The statement without its comments, whitespace collapsed to single spaces. A quoted string is
@@ -131,10 +315,37 @@ mod tests {
     }
 
     #[test]
+    fn alter_table_add_column_matches_freshly_founded_schema_digest() {
+        let fresh = Connection::open_in_memory().expect("in-memory db");
+        fresh
+            .execute_batch(
+                "CREATE TABLE t (a TEXT PRIMARY KEY, b INTEGER NOT NULL DEFAULT 0) STRICT;
+                 CREATE INDEX t_b ON t(b);",
+            )
+            .expect("fresh");
+
+        let altered = Connection::open_in_memory().expect("in-memory db");
+        altered
+            .execute_batch(
+                "CREATE TABLE t (a TEXT PRIMARY KEY) STRICT;
+                 ALTER TABLE t ADD COLUMN b INTEGER NOT NULL DEFAULT 0;
+                 CREATE INDEX t_b ON t(b);",
+            )
+            .expect("altered");
+
+        assert_eq!(
+            schema_digest(&fresh).expect("fresh digest"),
+            schema_digest(&altered).expect("altered digest")
+        );
+    }
+
+    #[test]
     fn the_two_application_ids_are_distinct_tags() {
         assert_eq!(APPLICATION_ID.to_be_bytes()[4..], *b"CEN2");
         assert_eq!(EARLIER_APPLICATION_ID.to_be_bytes()[4..], *b"CEN1");
         assert_ne!(APPLICATION_ID, crate::backup::state::STATE_APPLICATION_ID);
+        assert_eq!(INDEX_APPLICATION_ID.to_be_bytes()[4..], *b"CEIX");
+        assert_ne!(INDEX_APPLICATION_ID, APPLICATION_ID);
     }
 
     /// THE CONSTANT IS THE FOUNDED FILE'S DIGEST. A change to the baseline moves it; when this

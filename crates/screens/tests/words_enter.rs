@@ -99,6 +99,7 @@ fn filled(route: wire::Route, pasted: Option<&str>) -> Phone {
 fn restore_answer(vaults: &[(&str, u32, i64, &str)], unclaimed: &[u32]) -> wire::OffThreadDone {
     let response = wire::Response {
         kind: Some(wire::response::Kind::Restore(wire::RestoreResponse {
+            credentials_to_store: Vec::new(),
             vaults: vaults
                 .iter()
                 .map(|(path, index, rows, safety)| wire::RestoredVault {
@@ -138,6 +139,7 @@ fn restore_answer(vaults: &[(&str, u32, i64, &str)], unclaimed: &[u32]) -> wire:
 fn restore_offer(newest_ms: i64, offered_ms: i64) -> wire::OffThreadDone {
     let response = wire::Response {
         kind: Some(wire::response::Kind::Restore(wire::RestoreResponse {
+            credentials_to_store: Vec::new(),
             vaults: Vec::new(),
             gap_scanned: 0,
             unclaimed: Vec::new(),
@@ -146,7 +148,7 @@ fn restore_offer(newest_ms: i64, offered_ms: i64) -> wire::OffThreadDone {
                 vault_id: "ab".repeat(32),
                 newest_taken_at_ms: newest_ms,
                 offered_taken_at_ms: offered_ms,
-                device: "Office NAS".to_owned(),
+                device: "Office Mac".to_owned(),
             }],
             tokens: Vec::new(),
             unproven_newest: Vec::new(),
@@ -170,7 +172,7 @@ fn restore_unproven(taken_ms: i64) -> wire::OffThreadDone {
                 index: 0,
                 vault_id: "ab".repeat(32),
                 taken_at_ms: taken_ms,
-                label: "Office NAS".to_owned(),
+                label: "Office Mac".to_owned(),
             }],
             ..wire::RestoreResponse::default()
         })),
@@ -327,7 +329,7 @@ fn the_verdict_speaks_in_order_the_count_an_unknown_word_by_place_then_the_check
     let state = unknown.enter();
     assert_eq!(
         state.notice,
-        "Word 5 isn't a recovery key word. Check the spelling."
+        "Word 5 isn’t a recovery key word. Check the spelling."
     );
     assert_eq!(state.cells[4].mark, Mark::Unknown as i32);
     assert!(state.cells[4].suggestions.contains(&"abandon".to_owned()));
@@ -338,7 +340,7 @@ fn the_verdict_speaks_in_order_the_count_an_unknown_word_by_place_then_the_check
     typed(&mut bad, 1, &vec!["abandon"; 24].join(" "));
     assert_eq!(
         bad.enter().notice,
-        "Those words don't match. Check the order and spelling."
+        "Those words don’t match. Check the order and spelling."
     );
 
     let mut many = open(routes::restore());
@@ -377,32 +379,6 @@ fn a_valid_phrase_opens_the_one_control_and_a_restore_answer_drops_every_word() 
         state.progress,
         "Looking for your backup device and checking what it holds. This can take a minute."
     );
-    // R3 (#1209): the member is told the order the vault comes back in. The vault opens when the
-    // records are back; the previews and then the originals follow, and nothing is promised in
-    // minutes.
-    assert_eq!(state.title, "Restoring your vault");
-    assert_eq!(
-        state.body,
-        "Your vault opens when your records are back. Photos follow."
-    );
-    let rows: Vec<(&str, &str, &str)> = state
-        .restore_rows
-        .iter()
-        .map(|row| (row.name.as_str(), row.detail.as_str(), row.state.as_str()))
-        .collect();
-    assert_eq!(
-        rows,
-        [
-            ("Records", "", "Restoring"),
-            ("Photo previews", "Small versions, for browsing.", "Next"),
-            (
-                "Photos and files",
-                "Newest first, in the background.",
-                "Then"
-            ),
-        ]
-    );
-
     deliver(
         &mut phone,
         restore_answer(&[("/v/a/vault.db", 0, 1_204, "12345 67890")], &[]),
@@ -461,30 +437,16 @@ fn a_restore_with_previews_still_on_the_backup_device_finishes_and_keeps_the_vau
 fn an_unreachable_gateway_or_an_empty_one_keeps_the_words_on_screen_with_the_sentence() {
     let cases = [
         (
-            restore_refused(wire::ErrorCode::BackupUnreadable),
-            "This version of Centraid can't open this backup.",
-        ),
-        (
-            restore_refused(wire::ErrorCode::BackupFromNewerBuild),
-            "A newer Centraid made this backup. Update Centraid.",
-        ),
-        (
             restore_refused(wire::ErrorCode::PeerUnreachable),
-            "Couldn't reach your backup device. Check it is on and connected, or paste a new pairing code.",
+            "Couldn’t reach your backup device. Check it is on and connected, or paste a new pairing code.",
         ),
         (
             restore_answer(&[], &[]),
-            "Your backup device has no backup for that recovery key. Check it's the right one.",
+            "Your backup device has no backup for that recovery key. Check it’s the right one.",
         ),
         (
             restore_refused(wire::ErrorCode::Unauthorized),
-            "Your backup device refused the restore. Try again, and check it's the one you paired.",
-        ),
-        // A CLAIM THAT LANDED says the old phone has stopped and to restore again; it never says
-        // "unclaimed" and never implies the old phone still works.
-        (
-            restore_claimed_unfinished(),
-            "Your old phone has stopped, but this phone couldn't finish restoring. Restore again to finish.",
+            "Your backup device refused the restore. Try again, and check it’s the one you paired.",
         ),
         // A BACKUP THIS PHONE WOULD NOT ACCEPT says so, never "could not reach".
         (
@@ -518,8 +480,13 @@ fn an_older_backup_is_offered_and_taken_only_on_a_yes() {
     deliver(&mut phone, restore_offer(newest, older));
     let state = phone.enter();
     assert_eq!(state.phase, Phase::Offer as i32);
-    assert_eq!(state.title, "Newest backup won't open");
+    assert_eq!(state.title, "Newest backup won’t open");
     assert!(state.body.contains("4 days older"), "{}", state.body);
+    assert!(
+        state.body.starts_with("Office Mac has one from "),
+        "{}",
+        state.body
+    );
     assert!(
         state
             .body
@@ -534,7 +501,7 @@ fn an_older_backup_is_offered_and_taken_only_on_a_yes() {
     assert_eq!(state.another_label, "Scan another QR code");
     assert_eq!(state.offer_rows.len(), 2);
     assert!(!state.offer_rows[0].opens && state.offer_rows[1].opens);
-    assert_eq!(state.offer_rows[0].title, "Office NAS");
+    assert_eq!(state.offer_rows[0].title, "Office Mac");
     assert!(state.cells.is_empty() && !state.secure, "no word is drawn");
     // NOTHING WAS STORED OR CLAIMED.
     assert!(!phone.shell.device.contains_key(secrets::LOCAL_SEED));
@@ -568,11 +535,11 @@ fn a_restore_that_cannot_prove_the_newest_asks_before_it_claims() {
     let state = phone.enter();
     assert_eq!(state.phase, Phase::Offer as i32);
     assert_eq!(state.title, "Restore this backup?");
-    assert!(state.body.contains("on Office NAS"), "{}", state.body);
+    assert!(state.body.contains("on Office Mac"), "{}", state.body);
     assert!(
         state
             .body
-            .contains("A newer one may be on a backup device that didn't answer."),
+            .contains("A newer one may be on a backup device that didn’t answer."),
         "{}",
         state.body
     );
@@ -634,11 +601,11 @@ fn a_re_key_explains_itself_in_its_doors_words_pairings_lockers_and_a_restores_o
     );
     assert_eq!(
         pairing.enter().body,
-        "Type your recovery key's 24 words, then pair with your backup device."
+        "Type your recovery key’s 24 words, then pair with your backup device."
     );
     assert_eq!(
         open(routes::rekey_for_locker()).enter().body,
-        "Type your recovery key's 24 words to open Locker again."
+        "Type your recovery key’s 24 words to open Locker again."
     );
     // Locker's wall was the first door: an unnamed one reads as it.
     assert_eq!(
@@ -648,7 +615,7 @@ fn a_re_key_explains_itself_in_its_doors_words_pairings_lockers_and_a_restores_o
         ))
         .enter()
         .body,
-        "Type your recovery key's 24 words to open Locker again."
+        "Type your recovery key’s 24 words to open Locker again."
     );
     // A restore has one door, whoever opened it.
     assert_eq!(
@@ -718,7 +685,7 @@ fn a_held_seed_restore_waits_for_the_code_then_restores_and_nothing_held_goes_ba
     assert_eq!(state.phase, Phase::Entering as i32);
     assert_eq!(
         state.notice,
-        "Your backup device has no backup for that recovery key. Check it's the right one."
+        "Your backup device has no backup for that recovery key. Check it’s the right one."
     );
     primary(&mut phone);
     deliver(
@@ -729,6 +696,31 @@ fn a_held_seed_restore_waits_for_the_code_then_restores_and_nothing_held_goes_ba
     // The seed is settled once vaults came back; no words are kept.
     assert!(phone.shell.device.contains_key(secrets::SEED_SETTLED));
     assert!(!phone.shell.device.contains_key(secrets::LOCAL_WORDS));
+}
+
+/// **#1214, S-2.** A restore from the keychain's key asks before an unproven newest or an older
+/// backup, as a typed one does, and the yes restores from the same key.
+#[test]
+fn a_held_seed_restore_asks_before_an_unproven_or_older_backup_and_the_yes_restores() {
+    for older in [false, true] {
+        let mut phone = held_phone(routes::restore_held());
+        code(&mut phone, " ab ");
+        primary(&mut phone);
+        let asked = if older {
+            restore_offer(1_794_346_800_000, 1_794_260_400_000)
+        } else {
+            restore_unproven(1_794_346_800_000)
+        };
+        deliver(&mut phone, asked);
+        assert_eq!(phone.enter().phase, Phase::Offer as i32);
+        phone.send_enter(K::Primary(wire::WordsPrimary {}));
+        assert_eq!(phone.enter().phase, Phase::Working as i32);
+        deliver(
+            &mut phone,
+            restore_answer(&[("/v/a/vault.db", 0, 3, "")], &[]),
+        );
+        assert!(phone.enter().finished);
+    }
 }
 
 #[test]
@@ -748,31 +740,6 @@ fn a_held_seed_restore_offers_the_grid_instead_keeping_the_pasted_code() {
     let before = rekey.enter().clone();
     rekey.send_enter(K::UseWords(wire::WordsUseWords {}));
     assert_eq!(*rekey.enter(), before);
-}
-
-#[test]
-fn a_held_restore_lists_the_vaults_on_their_own_words_it_will_also_bring_back() {
-    let mut phone = phone(routes::restore_held(), "ios");
-    phone
-        .shell
-        .synced
-        .insert(secrets::SEED_KEY.to_owned(), "ab".repeat(64));
-    let id = "0123456789abcdef";
-    phone
-        .shell
-        .synced
-        .insert(format!("{}{id}", secrets::OWN_SEED_PREFIX), "cd".repeat(64));
-    phone
-        .shell
-        .synced
-        .insert(secrets::OWN_SEED_INDEX.to_owned(), format!("{id}\t"));
-    phone.serve();
-    let state = phone.enter();
-    assert_eq!(
-        state.held_keys_label,
-        "This vault has its own recovery key and comes back too:"
-    );
-    assert_eq!(state.held_keys, vec!["A vault with its own recovery key"]);
 }
 
 #[test]
@@ -816,4 +783,104 @@ fn a_late_answer_to_a_screen_that_was_left_changes_nothing() {
         restore_answer(&[("/v/a/vault.db", 0, 1, "")], &[]),
     );
     assert!(phone.enter().finished);
+}
+
+/// A pairing code the gateway's own parser reads (version 3), naming its device.
+const NAMED_CODE: &str = r#"{"v":3,"gw":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","addrs":["192.168.1.20:7443"],"secret":"0123456789abcdef0123456789abcdef","exp_ms":1,"label":"Studio Mac mini"}"#;
+
+/// **RestoreNone, RestoreNewer, RestoreUnfinished (BA-9, N-12).** A restore that stops with
+/// nothing to take is a screen of its own: what happened, the backup device by the name its code
+/// gives, and a way on. No word is drawn, nothing was stored, and Close leaves.
+#[test]
+fn a_restore_that_cannot_go_on_says_why_on_a_screen_of_its_own() {
+    let cases = [
+        (
+            restore_refused(wire::ErrorCode::BackupUnreadable),
+            "No backup here will open",
+            "This version of Centraid can’t open this backup. Another backup device may hold one that opens.",
+            "Its newest backup won’t open.",
+            "Scan another QR code",
+        ),
+        (
+            restore_refused(wire::ErrorCode::BackupFromNewerBuild),
+            "Update Centraid",
+            "A newer Centraid made this backup. Update Centraid.",
+            "Its newest backup was made by a newer Centraid.",
+            "",
+        ),
+        (
+            restore_claimed_unfinished(),
+            "No backup here will open",
+            "Your old phone has stopped, but this phone couldn’t finish restoring. Restore again to finish.",
+            "Nothing was changed on this phone.",
+            "Scan another QR code",
+        ),
+    ];
+    for (done, title, body, detail, another) in cases {
+        let mut phone = filled(routes::restore(), Some(NAMED_CODE));
+        primary(&mut phone);
+        deliver(&mut phone, done);
+        let state = phone.enter();
+        assert_eq!(state.phase, Phase::Stopped as i32, "{title}");
+        assert_eq!(state.title, title);
+        assert_eq!(state.body, body);
+        assert_eq!(state.notice, "", "the body says it once");
+        assert_eq!(state.offer_rows.len(), 1);
+        assert_eq!(state.offer_rows[0].title, "Studio Mac mini");
+        assert_eq!(state.offer_rows[0].detail, detail);
+        assert!(!state.offer_rows[0].opens);
+        assert_eq!(state.another_label, another);
+        assert_eq!(state.primary_label, "");
+        assert_eq!(state.secondary_label, "Close");
+        assert!(state.cells.is_empty() && !state.secure, "no word is drawn");
+        assert_eq!(state.endpoint_label, "");
+        assert!(!phone.shell.device.contains_key(secrets::LOCAL_SEED));
+
+        // A STRAY PRIMARY DOES NOTHING; another backup device goes back to the scan step.
+        phone.send_enter(K::Primary(wire::WordsPrimary {}));
+        assert_eq!(phone.enter().phase, Phase::Stopped as i32);
+        if !another.is_empty() {
+            phone.send_enter(K::Another(wire::WordsAnother {}));
+            let state = phone.enter();
+            assert_eq!(state.phase, Phase::Entering as i32);
+            assert_eq!(state.endpoint, "");
+            assert!(state.offer_rows.is_empty());
+            assert_eq!(state.cells[0].typed, "abandon", "the words stay");
+        }
+    }
+}
+
+/// A code with no name of its own (pasted by hand, an older gateway) still names the device by
+/// the host it dials.
+#[test]
+fn a_stopped_restore_names_a_device_without_a_label_by_its_host() {
+    let unnamed = NAMED_CODE.replace(r#","label":"Studio Mac mini""#, "");
+    let mut phone = filled(routes::restore(), Some(&unnamed));
+    primary(&mut phone);
+    deliver(
+        &mut phone,
+        restore_refused(wire::ErrorCode::BackupUnreadable),
+    );
+    assert_eq!(phone.enter().offer_rows[0].title, "192.168.1.20");
+}
+
+/// **RestoreWorking (BA-9).** While the restore looks for the backup device the form is gone:
+/// the title, the promise that nothing changes before the key is checked, and what is happening.
+#[test]
+fn a_working_restore_draws_no_form() {
+    let mut phone = filled(routes::restore(), Some(CODE));
+    primary(&mut phone);
+    let state = phone.enter();
+    assert_eq!(state.phase, Phase::Working as i32);
+    assert_eq!(state.title, "Restore your vault");
+    assert_eq!(
+        state.body,
+        "Your recovery key is checked before anything on this phone changes."
+    );
+    assert!(state.cells.is_empty(), "the grid is hidden");
+    assert_eq!(state.endpoint_label, "");
+    assert_eq!(state.endpoint, "");
+    assert_eq!(state.primary_label, "");
+    // The board's round X: leaving drops the words, as on every phase.
+    assert_eq!(state.secondary_label, "Cancel");
 }

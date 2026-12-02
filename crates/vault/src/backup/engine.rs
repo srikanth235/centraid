@@ -57,10 +57,6 @@ pub const SAMPLE_CHUNKS_METERED: usize = 8;
 /// of passes whatever the dice say.
 pub const SCRUB_NAMES: usize = 32;
 
-/// OS background bundles: how many files, and how large each may be (§6.5).
-pub const OS_BUNDLES: usize = 4;
-pub const OS_BUNDLE_BYTES: u64 = 32 * 1024 * 1024;
-
 /// What an Undo keeps from collection: a week (§6.2 step 7).
 pub const UNDO_KEEP_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -177,6 +173,18 @@ pub enum Link {
     Metered,
 }
 
+/// Why a chunk or class is held back from uploading during a pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitReason {
+    /// The member's Wi-Fi / cellular rule held this class (or video original) back on a metered link.
+    Metered,
+    /// The gateway is only reachable through a public relay (`relayed && !relay_custom`):
+    /// records and thumbnails upload, originals wait for a direct path or a custom relay.
+    Relayed,
+    /// The chunk's bytes are not readable locally (unheld or missing source).
+    MissingBytes,
+}
+
 /// The member's rule, and whether they just asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
@@ -204,6 +212,30 @@ impl Policy {
             (Link::Metered, Class::Thumbnails) => self.photos_on_cellular,
             (Link::Metered, Class::Originals) => self.photos_on_cellular && !video,
         }
+    }
+
+    /// Whether `class` may cross this link and gateway path now.
+    ///
+    /// Returns `None` when allowed, or `Some(WaitReason)` when held back:
+    /// - On a public relay (`relayed && !custom_relay`), `Class::Records` and `Class::Thumbnails`
+    ///   follow the link rule while `Class::Originals` wait with [`WaitReason::Relayed`].
+    /// - On a direct path (`!relayed`) or a self-hosted custom relay (`custom_relay`), all classes
+    ///   are governed by the member's Wi-Fi / cellular rule.
+    #[must_use]
+    pub const fn wait_reason(
+        &self,
+        class: Class,
+        video: bool,
+        relayed: bool,
+        custom_relay: bool,
+    ) -> Option<WaitReason> {
+        if !self.allows(class, video) {
+            return Some(WaitReason::Metered);
+        }
+        if relayed && !custom_relay && matches!(class, Class::Originals) {
+            return Some(WaitReason::Relayed);
+        }
+        None
     }
 }
 
@@ -284,8 +316,7 @@ impl<'a> Env<'a> {
         let Some(plaintext) = self.state.get_node(name)? else {
             return Ok(None);
         };
-        let sealed = sealed::seal(self.keys, Class::Records, &plaintext)?;
-        Ok((sealed.name == *name).then(|| sealed.reference()))
+        Ok(sealed::records_ref(self.keys, name, &plaintext).ok())
     }
 
     fn remember(&self, name: Name, object: Vec<u8>) -> Vec<u8> {
@@ -314,7 +345,12 @@ impl<'a> Env<'a> {
         match reference.class {
             Class::Records => {
                 if let Some(plaintext) = self.state.get_node(&reference.name)? {
-                    let sealed = sealed::seal(self.keys, Class::Records, &plaintext)?;
+                    let sealed = sealed::seal_with_profile(
+                        self.keys,
+                        reference.class,
+                        reference.profile,
+                        &plaintext,
+                    )?;
                     if sealed.reference() == *reference {
                         return Ok(Some(self.remember(reference.name, sealed.object)));
                     }
@@ -325,7 +361,7 @@ impl<'a> Env<'a> {
                     self.source_reads.set(self.source_reads.get() + 1);
                     if let Some(sealed) =
                         content::seal_chunk(self.vault, self.keys, h, *index, class)?
-                        && sealed.reference() == *reference
+                        && sealed.name == reference.name
                     {
                         return Ok(Some(self.remember(reference.name, sealed.object)));
                     }
@@ -410,6 +446,8 @@ pub struct PassStats {
     pub restarts: u64,
     /// Chunks the member's rule or missing bytes kept out of this pass.
     pub waiting: u64,
+    /// Chunks held back because the gateway is only reachable through a public relay.
+    pub waiting_relayed: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -448,6 +486,7 @@ pub struct GatewayPass<'e, 's> {
     env: &'e Env<'e>,
     store: &'s dyn Store,
     id: String,
+    relay_custom: bool,
     target: Ref,
     head: Option<Head>,
     mode: Mode,
@@ -456,8 +495,10 @@ pub struct GatewayPass<'e, 's> {
     acked: BTreeSet<Name>,
     /// The records the target names, and which of them the gateway already had.
     records: BTreeMap<Name, Ref>,
+    range_indices: Option<HashMap<Name, u64>>,
     conf_refs: Option<BTreeSet<Name>>,
     after_media: Class,
+    last_wait: Option<WaitReason>,
     pub stats: PassStats,
 }
 
@@ -476,9 +517,10 @@ impl<'e, 's> GatewayPass<'e, 's> {
     /// The state's refusal; there is no snapshot yet; or the gateway is not paired.
     pub fn new(env: &'e Env<'e>, store: &'s dyn Store) -> Result<Self> {
         let id = store.gateway_id().to_owned();
-        if env.state.gateway(&id)?.is_none() {
-            return Err(invariant(format!("gateway {id} is not paired")));
-        }
+        let gateway = env
+            .state
+            .gateway(&id)?
+            .ok_or_else(|| invariant(format!("gateway {id} is not paired")))?;
         let target = env
             .newest()?
             .ok_or_else(|| invariant("there is no snapshot to back up yet"))?;
@@ -486,14 +528,17 @@ impl<'e, 's> GatewayPass<'e, 's> {
             env,
             store,
             id,
+            relay_custom: gateway.relay_custom,
             target,
             head: None,
             mode: Mode::Incremental,
             stage: Stage::Start,
             acked: BTreeSet::new(),
             records: BTreeMap::new(),
+            range_indices: None,
             conf_refs: None,
             after_media: Class::Records,
+            last_wait: None,
             stats: PassStats::default(),
         })
     }
@@ -518,6 +563,18 @@ impl<'e, 's> GatewayPass<'e, 's> {
             Stage::Media(phase) => Some(phase.class),
             Stage::Finished | Stage::Stopped(_) => None,
         }
+    }
+
+    /// Why this pass is currently waiting (or held back chunks during the pass), if any.
+    #[must_use]
+    pub fn wait_reason(&self) -> Option<WaitReason> {
+        if let Some(reason) = self.last_wait {
+            return Some(reason);
+        }
+        let class = self.next_class()?;
+        self.env
+            .policy
+            .wait_reason(class, false, self.store.is_relayed(), self.relay_custom)
     }
 
     /// Why the pass stopped, when it did.
@@ -582,7 +639,9 @@ impl<'e, 's> GatewayPass<'e, 's> {
             .ok_or_else(|| invariant("the newest snapshot is gone"))?;
         self.acked.clear();
         self.records.clear();
+        self.range_indices = None;
         self.conf_refs = None;
+        self.last_wait = None;
         self.stage = Stage::Start;
         Ok(Step::Restarted)
     }
@@ -736,6 +795,60 @@ impl<'e, 's> GatewayPass<'e, 's> {
 
     // ── 2: records ──
 
+    fn range_index(&mut self, name: &Name) -> Result<Option<u64>> {
+        if self.range_indices.is_none() {
+            let root = tree::root_of(self.env.state, &self.target)?;
+            let ranges = tree::ranges_of(self.env.state, &root)?;
+            let mut map = HashMap::with_capacity(ranges.len());
+            for (index, reference) in ranges.into_iter().enumerate() {
+                map.insert(reference.name, index as u64);
+            }
+            self.range_indices = Some(map);
+        }
+        Ok(self
+            .range_indices
+            .as_ref()
+            .and_then(|map| map.get(name).copied()))
+    }
+
+    fn stream_range(
+        &mut self,
+        reference: &Ref,
+        pinned: &mut Option<crate::pagesource::PinnedPages>,
+    ) -> Result<Option<Vec<u8>>> {
+        if reference.class != Class::Records {
+            return Ok(None);
+        }
+        // Only stream ranges that were left unstaged (not tracked in `staged`).
+        // A range that was staged and then disappeared from `.staging/` must trigger `Restage`.
+        if self.env.state.staged(&reference.name)?.is_some() {
+            return Ok(None);
+        }
+        let Some(index) = self.range_index(&reference.name)? else {
+            return Ok(None);
+        };
+        let pin = match pinned {
+            Some(pin) => pin,
+            None => pinned.insert(crate::pagesource::PinnedPages::begin(
+                self.env.vault.path(),
+            )?),
+        };
+        if index >= pin.range_count() {
+            return Ok(None);
+        }
+        let range_bytes = pin.range(index)?;
+        let sealed = sealed::seal_with_profile(
+            self.env.keys,
+            reference.class,
+            reference.profile,
+            range_bytes,
+        )?;
+        if sealed.reference() != *reference {
+            return Ok(None);
+        }
+        Ok(Some(self.env.remember(reference.name, sealed.object)))
+    }
+
     fn records_step(&mut self, mut queue: VecDeque<Ref>) -> Result<Step> {
         if queue.is_empty() {
             self.stage = Stage::Commit;
@@ -744,24 +857,37 @@ impl<'e, 's> GatewayPass<'e, 's> {
         let mut frames: Vec<Outgoing> = Vec::new();
         let mut bytes = 0_u64;
         let none = BTreeMap::new();
+        let mut pinned: Option<crate::pagesource::PinnedPages> = None;
         while let Some(reference) = queue.front().copied() {
             if frames.len() >= BUNDLE_MAX_FRAMES
                 || (bytes >= BUNDLE_TARGET_BYTES && !frames.is_empty())
             {
                 break;
             }
-            let Some(object) = self.env.rebuild(&reference, &none)? else {
+            let object = if let Some(object) = self.env.rebuild(&reference, &none)? {
+                object
+            } else if let Some(object) = self.stream_range(&reference, &mut pinned)? {
+                object
+            } else {
+                if let Some(pin) = pinned.take() {
+                    pin.end()?;
+                }
                 // A range this gateway is owed is nowhere to be read again.
                 self.stage = Stage::Records(queue);
                 return self.stop(Stop::Restage);
             };
             bytes += object.len() as u64;
+            let digest = Digest::of(&object);
             frames.push(Outgoing {
                 name: reference.name,
-                digest: reference.digest,
+                digest,
                 bytes: object,
             });
             queue.pop_front();
+        }
+        // Release the WAL read pin before any network I/O (`self.send`).
+        if let Some(pin) = pinned.take() {
+            pin.end()?;
         }
         let sent: Vec<Ref> = frames
             .iter()
@@ -976,18 +1102,27 @@ impl<'e, 's> GatewayPass<'e, 's> {
     }
 
     fn media_step(&mut self, mut phase: MediaPhase) -> Result<Step> {
-        // Take the next page of candidates: not held at troot/oroot, allowed by the rule.
+        // Take the next page of candidates: not held at troot/oroot, allowed by the rule and path.
         if phase.ready.is_empty() {
             let mut page: Vec<Ref> = Vec::new();
+            let relayed = self.store.is_relayed();
             while phase.cursor < phase.items.len() && page.len() < NAMES_PER_CALL {
                 let item = &phase.items[phase.cursor];
                 phase.cursor += 1;
                 if phase.held.contains(&item.reference.name) {
                     continue;
                 }
-                if !self.env.policy.allows(phase.class, item.video) {
+                if let Some(reason) =
+                    self.env
+                        .policy
+                        .wait_reason(phase.class, item.video, relayed, self.relay_custom)
+                {
                     phase.skipped += 1;
                     self.stats.waiting += 1;
+                    if reason == WaitReason::Relayed {
+                        self.stats.waiting_relayed += 1;
+                    }
+                    self.last_wait = Some(reason);
                     continue;
                 }
                 page.push(item.reference);
@@ -1034,12 +1169,14 @@ impl<'e, 's> GatewayPass<'e, 's> {
                 // and the phase cannot say it is whole.
                 phase.skipped += 1;
                 self.stats.waiting += 1;
+                self.last_wait = Some(WaitReason::MissingBytes);
                 continue;
             };
             bytes += object.len() as u64;
+            let digest = Digest::of(&object);
             frames.push(Outgoing {
                 name: reference.name,
-                digest: reference.digest,
+                digest,
                 bytes: object,
             });
             sent.push(reference);
@@ -1142,10 +1279,13 @@ impl<'e, 's> Scheduler<'e, 's> {
                 pass.recheck_head()?;
             }
         }
-        // The lowest class owed by any pass whose rule allows it; the next pass in turn within it.
+        // The lowest class owed by any pass whose rule and path allow it; the next pass in turn within it.
         let owed = |pass: &GatewayPass<'_, '_>| -> Option<Class> {
-            pass.next_class()
-                .filter(|class| env.policy.allows(*class, false))
+            pass.next_class().filter(|class| {
+                env.policy
+                    .wait_reason(*class, false, pass.store.is_relayed(), pass.relay_custom)
+                    .is_none()
+            })
         };
         let best = self.passes.iter().filter_map(owed).min();
         let Some(best) = best else {
@@ -1329,173 +1469,6 @@ pub fn debt(env: &Env<'_>, gateway_id: &str) -> Result<Debt> {
     Ok(out)
 }
 
-// ─── OS background (§6.5) ───────────────────────────────────────────────────
-
-/// One bundle file the shell hands to the OS background session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OsBundle {
-    pub path: std::path::PathBuf,
-    pub names: Vec<Name>,
-    pub bytes: u64,
-    /// Whether this bundle carries any video original frame (never allowed over cellular).
-    pub has_video: bool,
-}
-
-/// The OS says a background task finished, failed or was lost. **It only wakes a pass** (R7): the
-/// pass re-reads the head and diffs, and nothing here records anything as stored.
-pub const fn os_event_wakes_a_pass() -> bool {
-    true
-}
-
-/// Write up to [`OS_BUNDLES`] bundle files of at most [`OS_BUNDLE_BYTES`] for the chunks of `class`
-/// the gateway lacks (an `exists` first), into staging, for the shell to hand to the OS. The files
-/// are in the gateway's own bundle framing, so the shell uploads them as the `POST bundle` body.
-///
-/// # Errors
-/// The store's, staging's or state's refusal.
-pub fn write_os_bundles(env: &Env<'_>, store: &dyn Store, class: Class) -> Result<Vec<OsBundle>> {
-    let (bundles, staging_full) = write_os_bundles_capped(env, store, class, OS_BUNDLES)?;
-    if staging_full && bundles.is_empty() {
-        return Err(PlaneError::StagingFull);
-    }
-    Ok(bundles)
-}
-
-/// Like [`write_os_bundles`], but writes at most `max_bundles` files and treats
-/// [`PlaneError::StagingFull`] as "no more bundles this pass", returning the bundles already
-/// written alongside a flag indicating staging ran out of room. Each written bundle is recorded
-/// in `os_bundle` immediately (not `staged`) so housekeeping leaves it alone while the OS reads
-/// it and a crash cannot leak it against the staging budget.
-///
-/// Video original frames are packed separately from non-video frames so a bundle carrying video
-/// never rides with `allows_cellular = true` and never prevents photos from using cellular.
-///
-/// # Errors
-/// The store's, staging's (other than [`PlaneError::StagingFull`]) or state's refusal.
-pub fn write_os_bundles_capped(
-    env: &Env<'_>,
-    store: &dyn Store,
-    class: Class,
-    max_bundles: usize,
-) -> Result<(Vec<OsBundle>, bool)> {
-    use centraid_gateway::rules::bundle::{self, Frame};
-    if max_bundles == 0 {
-        return Ok((Vec::new(), false));
-    }
-    let Some(target) = env.newest()? else {
-        return Ok((Vec::new(), false));
-    };
-    let root = tree::root_of(env.state, &target)?;
-    let entries = tree::entries_of(env.state, &root.blobs)?;
-    let mut ordered: Vec<&Entry> = entries.iter().collect();
-    ordered.sort_by_key(|entry| (std::cmp::Reverse(entry.taken_at_ms), entry.h));
-    let mut lookup = BTreeMap::new();
-    let mut non_video: Vec<Ref> = Vec::new();
-    let mut video_chunks: Vec<Ref> = Vec::new();
-    for entry in ordered {
-        let is_video = class == Class::Originals && video_of(entry);
-        if class == Class::Originals && !env.policy.allows(class, is_video) {
-            continue;
-        }
-        let bucket = if is_video {
-            &mut video_chunks
-        } else {
-            &mut non_video
-        };
-        for (index, reference) in entry.refs(class).iter().enumerate() {
-            lookup.insert(reference.name, (entry.h, index as u64));
-            bucket.push(*reference);
-        }
-    }
-    let names: Vec<Name> = non_video
-        .iter()
-        .chain(&video_chunks)
-        .map(|chunk| chunk.name)
-        .collect();
-    let mut missing: BTreeSet<Name> = BTreeSet::new();
-    for batch in names.chunks(NAMES_PER_CALL) {
-        missing.extend(store.exists(batch)?);
-    }
-    let mut out: Vec<OsBundle> = Vec::new();
-    let mut frames: Vec<Frame> = Vec::new();
-    let mut listed: Vec<Name> = Vec::new();
-    let mut bytes = 0_u64;
-    let mut staging_full = false;
-    let flush = |frames: &mut Vec<Frame>,
-                 listed: &mut Vec<Name>,
-                 bytes: &mut u64,
-                 has_video: bool,
-                 out: &mut Vec<OsBundle>|
-     -> Result<bool> {
-        if frames.is_empty() {
-            return Ok(true);
-        }
-        let body = bundle::encode(frames);
-        let mut hasher = blake3::Hasher::new();
-        for name in listed.iter() {
-            hasher.update(name.as_bytes());
-        }
-        let file_name = Name::from_bytes(*hasher.finalize().as_bytes());
-        let path = match env.staging.put(&file_name, &body) {
-            Ok(path) => path,
-            Err(PlaneError::StagingFull) => {
-                frames.clear();
-                listed.clear();
-                *bytes = 0;
-                return Ok(false);
-            }
-            Err(error) => return Err(error),
-        };
-        env.state
-            .put_os_bundle(&file_name, &path.to_string_lossy())?;
-        out.push(OsBundle {
-            path,
-            names: std::mem::take(listed),
-            bytes: body.len() as u64,
-            has_video,
-        });
-        frames.clear();
-        *bytes = 0;
-        Ok(true)
-    };
-    for (chunks, has_video) in [(non_video, false), (video_chunks, true)] {
-        if staging_full || out.len() >= max_bundles {
-            break;
-        }
-        for chunk in chunks {
-            if !missing.contains(&chunk.name) {
-                continue;
-            }
-            let Some(object) = env.rebuild(&chunk, &lookup)? else {
-                continue;
-            };
-            if bytes + object.len() as u64 > OS_BUNDLE_BYTES
-                && !frames.is_empty()
-                && !flush(&mut frames, &mut listed, &mut bytes, has_video, &mut out)?
-            {
-                staging_full = true;
-                break;
-            }
-            if out.len() >= max_bundles {
-                break;
-            }
-            bytes += object.len() as u64;
-            listed.push(chunk.name);
-            frames.push(Frame::of(
-                centraid_gateway::rules::ids::Name::from_bytes(*chunk.name.as_bytes()),
-                object,
-            ));
-        }
-        if !staging_full
-            && out.len() < max_bundles
-            && !flush(&mut frames, &mut listed, &mut bytes, has_video, &mut out)?
-        {
-            staging_full = true;
-        }
-    }
-    Ok((out, staging_full))
-}
-
 // ─── read-back (E10) ────────────────────────────────────────────────────────
 
 /// What a read-back found.
@@ -1507,6 +1480,9 @@ pub struct ReadBack {
     pub damaged: Vec<Name>,
     /// The population drawn from.
     pub population: u64,
+    /// How many of `read` the keyed random draw chose. `read` also counts the scrub walk, whose
+    /// overlap with the draw changes from one read-back to the next, so a rate is stated from this.
+    pub drawn: u64,
 }
 
 /// Draw `k` indices below `n` with the keyed draw of E10 (no clock): the counter and the keys pin it.
@@ -1568,6 +1544,7 @@ pub fn read_back(env: &Env<'_>, store: &dyn Store) -> Result<ReadBack> {
         .into_iter()
         .map(|index| usize::try_from(index).unwrap_or(0))
         .collect();
+    let drawn = chosen.len() as u64;
     // The scrub walk: the next names after the cursor, wrapping.
     let start = gateway
         .scrub_cursor
@@ -1580,6 +1557,7 @@ pub fn read_back(env: &Env<'_>, store: &dyn Store) -> Result<ReadBack> {
     }
     let mut report = ReadBack {
         population: all.len() as u64,
+        drawn,
         ..ReadBack::default()
     };
     for index in chosen {

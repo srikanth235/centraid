@@ -1,0 +1,19 @@
+room editor key="people/new"
+  header title="New person"
+  ready
+    form
+      text #field/name "Name"  rev=0 required focused
+      text #field/role "Role"  rev=0
+      text #field/nickname "Nickname"  rev=0
+      text #field/met "How you met"  rev=0
+      choice #field/cadence_every "Reach out every"
+        option "Never" selected
+        option "7 days"
+        option "14 days"
+        option "30 days"
+        option "90 days"
+      repeat "Contact points" #repeat/contacts
+        add "Add contact" sym="plus" #repeat/contacts/add
+      repeat "Dates" #repeat/dates
+        add "Add date" sym="plus" #repeat/dates/add
+      explicit save="Save"#form/save cancel="Cancel"#form/cancel save_disabled

@@ -17,9 +17,9 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_search::{Answer as Found, Principal, Search, SearchError, SearchRequest};
 use centraid_vault::Vault;
-use centraid_vault::chat::{StoredAttachment, StoredMessage, ThreadRow};
+use centraid_vault::chat::{StoredAttachment, StoredCard, StoredMessage, ThreadRow};
 
-use super::{RecordingSearch, VaultDoor, corrected_search, filled, settle};
+use super::{RecordingSearch, SearchFailure, corrected_search, filled, settle};
 use crate::error::{CoreError, Result};
 
 type Answer = wire::app_query_response::Answer;
@@ -99,24 +99,41 @@ fn message_to_wire(message: StoredMessage) -> wire::ChatStoredMessage {
             .filter(|word| word.as_str() == "doc_truncated")
             .map(|_| wire::AssistNotice::DocTruncated as i32)
             .collect(),
-        cards: message
-            .cards
-            .into_iter()
-            .map(|card| wire::ChatStoredCard {
-                app: card.app,
-                entity: card.entity,
-                id: card.row_id,
-                qualifier: card.qualifier,
-                title: card.title,
-                subtitle: card.subtitle,
-                meta: card.meta,
-            })
-            .collect(),
+        cards: message.cards.into_iter().map(card_to_wire).collect(),
         attachments: message
             .attachments
             .into_iter()
             .map(attachment_to_wire)
             .collect(),
+    }
+}
+
+/// A stored card as the wire draws it: the app and the entity word of its kind, the title read now,
+/// and no second line (a card keeps no word of its item). A card whose item is gone names no app.
+fn card_to_wire(card: StoredCard) -> wire::ChatStoredCard {
+    let app = match card.kind.as_str() {
+        "task" | "list" => "reminders",
+        "event" => "calendar",
+        "person" => "people",
+        "note" | "notebook" => "notes",
+        "document" => "docs",
+        "txn" | "account" | "budget" => "money",
+        "health_entry" | "workout" => "health",
+        "asset" | "album" => "photos",
+        _ => "",
+    };
+    wire::ChatStoredCard {
+        app: app.to_owned(),
+        entity: if app.is_empty() {
+            String::new()
+        } else {
+            card.kind
+        },
+        id: card.row_id,
+        qualifier: card.qualifier,
+        title: card.title,
+        subtitle: String::new(),
+        meta: String::new(),
     }
 }
 
@@ -158,7 +175,7 @@ fn limit_of(asked: &wire::ChatThreadsRequest) -> usize {
 /// `chat.threads`: the list, or — with a `term` — the threads the term finds.
 pub(crate) fn threads(
     vault: &Vault,
-    door: &VaultDoor<'_>,
+    failure: &SearchFailure,
     asked: &wire::ChatThreadsRequest,
 ) -> Result<Answer> {
     let limit = limit_of(asked);
@@ -183,7 +200,7 @@ pub(crate) fn threads(
         };
         let search = RecordingSearch {
             inner: &index,
-            door,
+            failure,
         };
         Ok(Ok(corrected_search(
             &search,
@@ -200,10 +217,9 @@ pub(crate) fn threads(
                     Ok(Found::Denied(denial)) => {
                         return Ok((
                             Vec::new(),
-                            Some(centraid_apps_kit::Denial {
+                            Some(centraid_domain::Denial {
                                 code: denial.code,
                                 message: denial.message,
-                                revoked_at: denial.revoked_at,
                             }),
                         ));
                     }
@@ -217,14 +233,14 @@ pub(crate) fn threads(
                 match vault.chat_thread_rows(&ids) {
                     Ok(rows) => Ok((rows, None)),
                     Err(error) => {
-                        door.keep(error.into());
+                        failure.keep(error.into());
                         Ok((Vec::new(), None))
                     }
                 }
             },
         )))
     })??;
-    settle(door, found, |(rows, corrected)| {
+    settle(failure, found, |(rows, corrected)| {
         Answer::ChatThreads(wire::ChatThreads {
             threads: rows.into_iter().map(row_to_wire).collect(),
             corrected,
@@ -255,28 +271,10 @@ pub(crate) fn card(vault: &Vault, asked: &wire::ChatCardRequest) -> Result<Answe
 mod tests {
     use super::*;
 
-    /// The words inside the first `IN (...)` list after `anchor` in the baseline DDL: the schema's
-    /// own list, so a word the CHECK gains and this mapping misses fails here.
-    fn check_words(anchor: &str) -> Vec<String> {
-        // The anchor is unique in the baseline: only `message` checks an `outcome`.
-        let ddl = centraid_vault::migrations::BASELINE_SQL;
-        let from = ddl
-            .find(anchor)
-            .and_then(|at| ddl[at..].find("IN (").map(|list| at + list))
-            .expect("the DDL lists the anchor's words");
-        let list = &ddl[from..][..ddl[from..].find(')').expect("the list closes")];
-        list.split('\'')
-            .skip(1)
-            .step_by(2)
-            .map(str::to_owned)
-            .collect()
-    }
-
     #[test]
     fn every_outcome_word_the_schema_allows_has_a_value() {
-        // contracts/migrations/001_baseline.sql: `message.outcome CHECK (outcome IN …)`
-        let words = check_words("outcome    TEXT NOT NULL CHECK (outcome IN (");
-        // a mis-read of the DDL must not pass for "no word is missing"
+        let words = centraid_vault::migrations::check_words("message", "outcome");
+        // a mis-read of the schema must not pass for "no word is missing"
         assert!(words.contains(&"sent".to_owned()) && words.contains(&"failed".to_owned()));
         for word in &words {
             assert_ne!(

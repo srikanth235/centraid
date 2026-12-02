@@ -1,0 +1,9 @@
+room system_place key="welcome"
+  header
+  ready
+    intro "Welcome to Centraid" body="Apps and an assistant on this phone, backed up to your own devices."
+      point "Apps on this phone" body="Photos, notes, documents, money and more, with no account to make." sym="Grid"
+      point "An assistant on this phone" body="Ask about your own things. It runs on this phone." sym="Sparkle"
+      point "Encrypted backups" body="Pair a backup device. It keeps a copy it can't open." sym="Lock"
+      primary "Get started" #welcome/start
+      secondary "Restore backup" #welcome/restore

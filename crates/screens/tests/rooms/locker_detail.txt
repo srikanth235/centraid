@@ -1,0 +1,29 @@
+room pushed_page key="locker/item/019a1111-1111-7111-8111-111111111111" secure
+  header title="GitHub"
+    back "Locker" #back
+    key menu sym="MoreHoriz" "Details" #key/menu
+      menu #header/menu
+        section
+          item "Add field" #menu/field_add
+          item "Manage fields" #menu/fields
+          item "Change type" #menu/type
+          item "Star" #menu/star
+          item "Lock" #menu/lock
+          item "Move to trash" destructive #menu/trash
+    key verb "Edit" #key/edit
+  ready
+    hero "GitHub" mark=initials:G
+      line "Login · never used"
+    facts
+      fact "Username" "srikanth" kind=text copy=#field/71073d77-318c-802e-b876-3b38e5c68610/copy
+      fact "Password" "••••••••••••" kind=secret sealed copy=#field/bb9aecfc-c93b-851f-9c30-3467eaa8afc4/copy reveal=#field/bb9aecfc-c93b-851f-9c30-3467eaa8afc4/reveal
+    prose "Lock Locker to hide revealed values. Copies stay until they expire."
+    facts inline
+      fact "Passport renewal" "2027-01-15" kind=date
+    section #section/files "Private files"
+      facts
+        fact "Protected file" kind=secret sealed
+    linked
+      add "Add link" #footer/linked/add
+    earlier_versions "Earlier versions" count=1 #earlier
+    prose "Created 26 Nov 2026 · Password changed 26 Nov 2026"

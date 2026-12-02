@@ -181,12 +181,27 @@ pub fn read_foreground(dir: &Path) -> Option<String> {
 
 /// Remember which vault is in front; `None` forgets it.
 pub fn write_foreground(dir: &Path, vault_id: Option<&str>) {
+    let target = dir.join(FOREGROUND_FILE);
     match vault_id {
         Some(id) => {
-            let _ = std::fs::write(dir.join(FOREGROUND_FILE), id);
+            let temp = dir.join(format!(".{FOREGROUND_FILE}.{}.tmp", std::process::id()));
+            if let Ok(mut file) = std::fs::File::create(&temp) {
+                let ok = std::io::Write::write_all(&mut file, id.as_bytes())
+                    .and_then(|()| file.sync_all())
+                    .is_ok();
+                drop(file);
+                if ok && std::fs::rename(&temp, &target).is_ok() {
+                    #[cfg(unix)]
+                    if let Ok(parent) = std::fs::File::open(dir) {
+                        let _ = parent.sync_all();
+                    }
+                    return;
+                }
+                let _ = std::fs::remove_file(&temp);
+            }
         }
         None => {
-            let _ = std::fs::remove_file(dir.join(FOREGROUND_FILE));
+            let _ = std::fs::remove_file(target);
         }
     }
 }

@@ -7,21 +7,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Map, Value as Json};
 
-use super::shape::{CONTENT, Part, Shape, shape};
-use super::{SEEN, STATE_VIEW};
+use super::Settling;
+use super::shape::{BLOB_SLOTS, Part, SHAPE_VERSION, Shape, SlotName, shape};
 use crate::canonical::canonical_json;
-use crate::commands::follow;
 use crate::error::{Result, VaultError};
+use crate::model::Kind;
 
 /// The most versions one page returns.
 pub const MAX_PAGE: usize = 100;
-
-/// A commit the chat's door made carries `assist.` before the command's name as its cause
-/// ([`crate::commands::Command::by`]); the vault keeps no other producer by that prefix.
-pub const ASSISTANT_PREFIX: &str = "assist.";
 
 /// Who made the change that replaced a version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,18 +28,17 @@ pub enum Who {
     /// A phone store the vault follows (`contacts`, `calendar`, `files`, `health`, `statement`):
     /// the change is what the store said, not something the member did.
     Store(String),
-    /// The chat acted on the member's word (`assist.<command>`): the member confirmed it, and
-    /// the history says who made it.
+    /// The assistant acted on the member's word: the member confirmed it, and the history says
+    /// who made it.
     Assistant,
 }
 
 impl Who {
-    fn of(cause: &str) -> Self {
-        if let Some(system) = follow::system_of(cause) {
-            return Self::Store(system.to_owned());
-        }
-        match cause.strip_prefix(ASSISTANT_PREFIX) {
-            Some(command) if !command.is_empty() => Self::Assistant,
+    /// Who a revision's `actor` column says made it; a store's `system` is its origin's.
+    fn of(actor: &str, system: Option<String>) -> Self {
+        match (actor, system) {
+            ("store", Some(system)) => Self::Store(system),
+            ("assistant", _) => Self::Assistant,
             _ => Self::Member,
         }
     }
@@ -127,46 +123,139 @@ struct Row {
     seq: i64,
     at: String,
     cause: String,
+    actor: String,
+    /// The `system` of the origin a store's revision names.
+    system: Option<String>,
+    shape: i64,
     state: String,
     body: Option<String>,
-    blob: Option<String>,
-    media_type: Option<String>,
+    /// `(slot, blob, media_type)` of every `revision_blob` row of the version.
+    blobs: Vec<(String, String, Option<String>)>,
 }
 
-const ROW: &str = "seq, at, cause, state, body, blob, media_type";
+const ROW: &str = "seq, at, cause, actor,
+    (SELECT o.system FROM origin o WHERE o.id = revision.origin_id), shape, state, body,
+    (SELECT json_group_array(json_array(rb.slot, lower(hex(rb.blob)), rb.media_type)) FROM revision_blob rb
+      WHERE rb.entity_id = revision.entity_id AND rb.seq = revision.seq)";
 
 fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
+    let blobs: String = row.get(8)?;
+    let blobs: Vec<(String, String, Option<String>)> =
+        serde_json::from_str(&blobs).unwrap_or_default();
     Ok(Row {
         seq: row.get(0)?,
-        at: row.get(1)?,
+        at: crate::clock::format_iso_ms(row.get::<_, i64>(1)?),
         cause: row.get(2)?,
-        state: row.get(3)?,
-        body: row.get(4)?,
-        blob: row.get(5)?,
-        media_type: row.get(6)?,
+        actor: row.get(3)?,
+        system: row.get(4)?,
+        shape: row.get(5)?,
+        state: row.get(6)?,
+        body: row.get(7)?,
+        blobs,
     })
 }
 
-/// A version's whole state: the stored state with the content cells put back.
+/// A version's whole state: the stored state with the content cell and every blob put back.
 fn assemble(row: &Row) -> Result<Json> {
+    if row.shape > SHAPE_VERSION {
+        return Err(VaultError::Invariant {
+            context: format!(
+                "version {} was written in snapshot grammar {}, newer than this build's {SHAPE_VERSION}",
+                row.seq, row.shape
+            ),
+        });
+    }
     let mut state: Json = serde_json::from_str(&row.state).map_err(|source| VaultError::Json {
         context: "a version's state".to_owned(),
         source,
     })?;
-    for (table, column, cell) in CONTENT {
-        let value = match cell {
-            super::shape::Cell::Body => &row.body,
-            super::shape::Cell::Blob => &row.blob,
-            super::shape::Cell::MediaType => &row.media_type,
-        };
-        if let (Some(value), Some(root)) = (value, state.as_object_mut()) {
-            root.entry((*table).to_owned())
-                .or_insert_with(|| Json::Object(Map::new()))
-                .as_object_mut()
-                .map(|object| object.insert((*column).to_owned(), Json::String(value.clone())));
+    if let Some(words) = &row.body
+        && let Some(root) = state.as_object_mut()
+    {
+        root.entry("note".to_owned())
+            .or_insert_with(|| Json::Object(Map::new()))
+            .as_object_mut()
+            .map(|note| note.insert("body".to_owned(), Json::String(words.clone())));
+    }
+    let named = |name: &str| row.blobs.iter().find(|(slot, _, _)| slot == name);
+    let put = |object: &mut Map<String, Json>,
+               slot: &super::shape::BlobSlot,
+               held: &(String, String, Option<String>)| {
+        object.insert(slot.column.to_owned(), Json::String(held.1.clone()));
+        if let (Some(column), Some(media_type)) = (slot.media_type, &held.2) {
+            object.insert(column.to_owned(), Json::String(media_type.clone()));
+        }
+    };
+    for slot in BLOB_SLOTS {
+        match (slot.slot, state.get_mut(slot.table)) {
+            (SlotName::One(name), Some(Json::Object(object))) => {
+                if let Some(held) = named(name) {
+                    put(object, slot, held);
+                }
+            }
+            (SlotName::PerRow(prefix), Some(Json::Array(rows))) => {
+                for object in rows.iter_mut().filter_map(Json::as_object_mut) {
+                    let Some(row_id) = object.get("id").and_then(Json::as_str).map(str::to_owned)
+                    else {
+                        continue;
+                    };
+                    if let Some(held) = named(&format!("{prefix}:{row_id}")) {
+                        put(object, slot, held);
+                    }
+                }
+            }
+            _ => {}
         }
     }
     Ok(state)
+}
+
+/// Open a read-only connection to the same database file, seeing the last committed WAL state
+/// (i.e. the exact pre-commit snapshot while `connection` holds an uncommitted write transaction).
+/// Returns `Ok(None)` for in-memory databases that have no file path.
+pub(crate) fn open_snapshot(connection: &Connection) -> Result<Option<Connection>> {
+    let Some(path) = connection.path() else {
+        return Ok(None);
+    };
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let snapshot = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    snapshot.pragma_update(None, "query_only", "ON")?;
+    snapshot.pragma_update(None, "wal_autocheckpoint", 0)?;
+    snapshot.busy_timeout(std::time::Duration::from_secs(5))?;
+    Ok(Some(snapshot))
+}
+
+fn value_ref_to_json(value: ValueRef<'_>) -> rusqlite::Result<Json> {
+    Ok(match value {
+        ValueRef::Null => Json::Null,
+        ValueRef::Integer(i) => Json::Number(i.into()),
+        ValueRef::Real(f) => serde_json::Number::from_f64(f).map_or(Json::Null, Json::Number),
+        ValueRef::Text(bytes) => Json::String(String::from_utf8_lossy(bytes).into_owned()),
+        ValueRef::Blob(bytes) if bytes.len() == 16 => {
+            let formatted = crate::id::format_id_bytes(bytes).map_err(|err| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Blob,
+                    Box::new(err),
+                )
+            })?;
+            Json::String(formatted)
+        }
+        ValueRef::Blob(bytes) => Json::String(crate::blob::encode_hash(bytes)),
+    })
+}
+
+fn read_part_row(row: &rusqlite::Row<'_>, columns: &[String]) -> rusqlite::Result<Json> {
+    let mut map = Map::with_capacity(columns.len());
+    for (index, column) in columns.iter().enumerate() {
+        map.insert(column.clone(), value_ref_to_json(row.get_ref(index)?)?);
+    }
+    Ok(Json::Object(map))
 }
 
 /// The state of an entity now, as the history keeps states: `None` when there is no such entity.
@@ -174,21 +263,52 @@ fn assemble(row: &Row) -> Result<Json> {
 /// # Errors
 /// A database error.
 pub fn current_state(connection: &Connection, id: &str) -> Result<Option<Json>> {
-    let text: Option<Option<String>> = connection
-        .query_row(
-            &format!("SELECT state FROM temp.{STATE_VIEW} WHERE entity_id = ?1"),
-            [id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    text.flatten()
-        .map(|text| {
-            serde_json::from_str(&text).map_err(|source| VaultError::Json {
-                context: "an entity's state".to_owned(),
-                source,
-            })
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let entity: Option<(String, String, Option<String>)> = connection
+        .prepare_cached("SELECT kind, title, parent_id FROM entity WHERE id = ?1")?
+        .query_row([id_bytes], |row| {
+            Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?))
         })
-        .transpose()
+        .optional()?;
+    let Some((kind_str, title, parent_id)) = entity else {
+        return Ok(None);
+    };
+    let Some(kind) = Kind::parse(&kind_str) else {
+        return Ok(None);
+    };
+    let shape = shape(connection)?;
+    let Some(host) = shape.part(kind.host()) else {
+        return Ok(None);
+    };
+    let mut root = Map::new();
+    let mut entity_map = Map::with_capacity(2);
+    entity_map.insert("title".to_owned(), Json::String(title));
+    entity_map.insert(
+        "parent_id".to_owned(),
+        parent_id.map_or(Json::Null, Json::String),
+    );
+    root.insert("entity".to_owned(), Json::Object(entity_map));
+    let host_row: Option<Json> = connection
+        .prepare_cached(&host.select_sql)?
+        .query_row([id_bytes], |row| read_part_row(row, &host.columns))
+        .optional()?;
+    root.insert(host.name.to_owned(), host_row.unwrap_or(Json::Null));
+    for child in shape.children_of(host.name) {
+        let mut statement = connection.prepare_cached(&child.select_sql)?;
+        let value = if child.is_one() {
+            statement
+                .query_row([id_bytes], |row| read_part_row(row, &child.columns))
+                .optional()?
+                .unwrap_or(Json::Null)
+        } else {
+            let rows = statement
+                .query_map([id_bytes], |row| read_part_row(row, &child.columns))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Json::Array(rows)
+        };
+        root.insert(child.name.to_owned(), value);
+    }
+    Ok(Some(Json::Object(root)))
 }
 
 /// The state version `seq` of an entity holds, whole: `None` when the entity has no such version.
@@ -196,10 +316,11 @@ pub fn current_state(connection: &Connection, id: &str) -> Result<Option<Json>> 
 /// # Errors
 /// A database error.
 pub fn version_state(connection: &Connection, id: &str, seq: i64) -> Result<Option<Json>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let row = connection
         .query_row(
             &format!("SELECT {ROW} FROM revision WHERE entity_id = ?1 AND seq = ?2"),
-            rusqlite::params![id, seq],
+            rusqlite::params![id_bytes, seq],
             row_of,
         )
         .optional()?;
@@ -221,11 +342,12 @@ fn fill_body(connection: &Connection, id: &str, seq: i64, state: &mut Json) -> R
     if !elided {
         return Ok(());
     }
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let newer: Option<String> = connection
         .query_row(
             "SELECT body FROM revision WHERE entity_id = ?1 AND seq > ?2 AND body IS NOT NULL
               ORDER BY seq LIMIT 1",
-            rusqlite::params![id, seq],
+            rusqlite::params![id_bytes, seq],
             |row| row.get(0),
         )
         .optional()?;
@@ -240,6 +362,48 @@ fn fill_body(connection: &Connection, id: &str, seq: i64, state: &mut Json) -> R
     Ok(())
 }
 
+/// The entity's monotonic concurrency version (`entity.edit_version`), bumped on every
+/// committed mutation including folded quiet autosaves, child edits, and undo.
+///
+/// # Errors
+/// A database error.
+pub fn edit_version(connection: &Connection, id: &str) -> Result<i64> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    Ok(connection
+        .query_row(
+            "SELECT edit_version FROM entity WHERE id = ?1",
+            [id_bytes],
+            |row| row.get(0),
+        )
+        .unwrap_or(0))
+}
+
+/// What [`edit_version`] will be once the commit in progress settles: `edit_version + 1`
+/// whenever the entity already existed before this commit and its state changed (even if
+/// visible history folds the save into an open quiet session), else `edit_version`.
+///
+/// # Errors
+/// A database error.
+pub fn edit_version_after(connection: &Connection, id: &str) -> Result<i64> {
+    let now = edit_version(connection, id)?;
+    if connection.is_autocommit() {
+        return Ok(now);
+    }
+    let Some(snapshot) = open_snapshot(connection)? else {
+        return Ok(now);
+    };
+    let (Some(before), Some(after)) = (
+        current_state(&snapshot, id)?,
+        current_state(connection, id)?,
+    ) else {
+        return Ok(now);
+    };
+    if canonical_json(&before)? == canonical_json(&after)? {
+        return Ok(now);
+    }
+    Ok(now + 1)
+}
+
 /// The entity's revision: the newest version the history holds, 0 when it keeps none (a record
 /// no edit has changed). The number a save names to say which state it was made from. It reads
 /// the primary key's last entry for the entity, never the table.
@@ -247,9 +411,10 @@ fn fill_body(connection: &Connection, id: &str, seq: i64, state: &mut Json) -> R
 /// # Errors
 /// A database error.
 pub fn head(connection: &Connection, id: &str) -> Result<i64> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     Ok(connection.query_row(
         "SELECT COALESCE(MAX(seq), 0) FROM revision WHERE entity_id = ?1",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?)
 }
@@ -258,7 +423,7 @@ pub fn head(connection: &Connection, id: &str) -> Result<i64> {
 /// commit has changed what a member can see of the entity (the same test [`super::settle`] makes
 /// at the door) and keeps a version for it. A QUIET save that folds into the session of the
 /// newest version keeps none, so the head does not move: the same decision `settle` makes
-/// ([`super::folds`]) is made here with the same facts (`now`, `cause`, `quiet`). A handler
+/// ([`super::folds`]) is made here with the same facts (`now`, the commit's [`Settling`]). A handler
 /// answers it as the new revision, and the next save names it.
 ///
 /// # Errors
@@ -267,28 +432,28 @@ pub fn head_after(
     connection: &Connection,
     id: &str,
     now: &str,
-    cause: &str,
-    quiet: bool,
+    settling: &Settling,
 ) -> Result<i64> {
     let head_now = head(connection, id)?;
-    let changed: Option<(String, String)> = connection
-        .query_row(
-            &format!(
-                "SELECT s.state, v.state FROM temp.{SEEN} s
-                   JOIN temp.{STATE_VIEW} v ON v.entity_id = s.entity_id
-                  WHERE s.entity_id = ?1 AND s.state IS NOT NULL AND s.state IS NOT v.state"
-            ),
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let Some((before, after)) = changed else {
-        return Ok(head_now);
-    };
-    if quiet && super::folds(connection, id, &before, &after, now, cause)? {
+    if connection.is_autocommit() {
         return Ok(head_now);
     }
-    Ok(head_now + 1)
+    let Some(snapshot) = open_snapshot(connection)? else {
+        return Ok(head_now);
+    };
+    let (Some(before), Some(after)) = (
+        current_state(&snapshot, id)?,
+        current_state(connection, id)?,
+    ) else {
+        return Ok(head_now);
+    };
+    if canonical_json(&before)? == canonical_json(&after)? {
+        return Ok(head_now);
+    }
+    if settling.quiet && super::folds(connection, id, &before, &after, now, settling)? {
+        return Ok(head_now);
+    }
+    Ok(edit_version(connection, id)? + 1)
 }
 
 /// How many earlier versions an entity holds: what a detail screen's "Earlier versions" entry
@@ -297,9 +462,10 @@ pub fn head_after(
 /// # Errors
 /// A database error.
 pub fn count(connection: &Connection, id: &str) -> Result<u32> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let held: i64 = connection.query_row(
         "SELECT COUNT(*) FROM revision WHERE entity_id = ?1",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?;
     Ok(u32::try_from(held).unwrap_or(u32::MAX))
@@ -311,9 +477,10 @@ pub fn count(connection: &Connection, id: &str) -> Result<u32> {
 /// # Errors
 /// A database error.
 pub fn offered(connection: &Connection, id: &str) -> Result<u32> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let trashed: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1 AND deleted_at IS NOT NULL)",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?;
     if trashed {
@@ -335,6 +502,7 @@ pub fn earlier_versions(
     before: Option<i64>,
     limit: usize,
 ) -> Result<Earlier> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let limit = limit.clamp(1, MAX_PAGE);
     let shape = shape(connection)?;
     let rows: Vec<Row> = {
@@ -345,7 +513,7 @@ pub fn earlier_versions(
         statement
             .query_map(
                 rusqlite::params![
-                    id,
+                    id_bytes,
                     before.unwrap_or(i64::MAX),
                     i64::try_from(limit + 1).unwrap_or(i64::MAX)
                 ],
@@ -368,12 +536,17 @@ pub fn earlier_versions(
     };
     // The version below the last one shown dates it: the extra row read, else the record's birth.
     let birth: (String, Who) = match rows.get(shown.len()) {
-        Some(below) => (below.at.clone(), Who::of(&below.cause)),
+        Some(below) => (
+            below.at.clone(),
+            Who::of(&below.actor, below.system.clone()),
+        ),
         None => (
             connection
-                .query_row("SELECT created_at FROM entity WHERE id = ?1", [id], |row| {
-                    row.get(0)
-                })
+                .query_row(
+                    "SELECT created_at FROM entity WHERE id = ?1",
+                    [id_bytes],
+                    |row| Ok(crate::clock::format_iso_ms(row.get::<_, i64>(0)?)),
+                )
                 .optional()?
                 .unwrap_or_default(),
             Who::Member,
@@ -395,10 +568,11 @@ pub fn earlier_versions(
             since: shown
                 .get(index + 1)
                 .map_or_else(|| birth.0.clone(), |below| below.at.clone()),
-            since_by: shown
-                .get(index + 1)
-                .map_or_else(|| birth.1.clone(), |below| Who::of(&below.cause)),
-            by: Who::of(&row.cause),
+            since_by: shown.get(index + 1).map_or_else(
+                || birth.1.clone(),
+                |below| Who::of(&below.actor, below.system.clone()),
+            ),
+            by: Who::of(&row.actor, row.system.clone()),
             cause: row.cause.clone(),
             changes,
         });
@@ -528,8 +702,8 @@ pub struct Record {
     pub fields: Vec<(String, Json)>,
 }
 
-/// The record as version `seq` held it: `None` when the entity has no such version. A sealed
-/// cell is not in a version at all (see [`super::OMITTED`]), so none is here.
+/// The record as version `seq` held it: `None` when the entity has no such version. Sealed cells
+/// are kept as ciphertext and masked on this read; see [`super::OMITTED`].
 ///
 /// # Errors
 /// A database error.
@@ -579,15 +753,12 @@ fn fields_of(shape: &Shape, state: &Json) -> Vec<(String, Json)> {
         if part.is_one() {
             for (column, cell) in value.as_object().into_iter().flatten() {
                 if part.columns.contains(column) {
-                    fields.push((format!("{}.{column}", part.alias), cell.clone()));
+                    fields.push((format!("{}.{column}", part.name), cell.clone()));
                 }
             }
         } else {
             for row in value.as_array().into_iter().flatten() {
-                fields.push((
-                    format!("{}[{}]", part.alias, key_of(part, row)),
-                    row.clone(),
-                ));
+                fields.push((format!("{}[{}]", part.name, key_of(part, row)), row.clone()));
             }
         }
     }
@@ -618,10 +789,6 @@ fn diff(shape: &Shape, before: &Json, after: &Json) -> Vec<Change> {
             columns(&mut changes, "entity", left, right, None);
             continue;
         }
-        // The two directions of a link are one fact, read below.
-        if LINK_DIRECTIONS.contains(&table.as_str()) {
-            continue;
-        }
         let Some(part) = shape.part(table) else {
             continue;
         };
@@ -631,53 +798,7 @@ fn diff(shape: &Shape, before: &Json, after: &Json) -> Vec<Change> {
             many(&mut changes, part, left, right);
         }
     }
-    links(&mut changes, before, after);
     changes
-}
-
-/// The aliases of a link set by hand, made from either end.
-const LINK_DIRECTIONS: [&str; 2] = ["link_out", "link_in"];
-
-/// The links of a state as the items it joins, by id: the row that holds each (the one made from
-/// this record's end when both ends hold one).
-fn linked(state: &Map<String, Json>) -> BTreeMap<String, Json> {
-    let mut found = BTreeMap::new();
-    for (alias, end) in [("link_out", "to_id"), ("link_in", "from_id")] {
-        for row in state
-            .get(alias)
-            .and_then(Json::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(other) = row.get(end).and_then(Json::as_str) {
-                found.entry(other.to_owned()).or_insert_with(|| row.clone());
-            }
-        }
-    }
-    found
-}
-
-/// What the links changed, as `link[<other item>]`: a link has no direction a member can see, so a
-/// link made from the other end since is not a change, and neither is the stamp of one.
-fn links(changes: &mut Vec<Change>, before: &Map<String, Json>, after: &Map<String, Json>) {
-    let captured =
-        |state: &Map<String, Json>| LINK_DIRECTIONS.iter().any(|a| state.contains_key(*a));
-    if !captured(before) || !captured(after) {
-        return;
-    }
-    let (was, is) = (linked(before), linked(after));
-    let others: BTreeSet<&String> = was.keys().chain(is.keys()).collect();
-    for other in others {
-        let (left, right) = (was.get(other), is.get(other));
-        if left.is_some() && right.is_some() {
-            continue;
-        }
-        changes.push(Change {
-            field: format!("link[{other}]"),
-            before: left.cloned().unwrap_or(Json::Null),
-            after: right.cloned().unwrap_or(Json::Null),
-        });
-    }
 }
 
 fn columns(
@@ -694,9 +815,7 @@ fn columns(
         let Some(is) = right.get(column) else {
             continue;
         };
-        // The stamp of an edge is when it was made, not something a member edits.
-        let stamp = only.is_some_and(|part| part.name == "edge") && column == "created_at";
-        if stamp || only.is_some_and(|part| !part.columns.contains(column)) || same(was, is) {
+        if only.is_some_and(|part| !part.columns.contains(column)) || same(was, is) {
             continue;
         }
         changes.push(Change {
@@ -710,9 +829,9 @@ fn columns(
 fn one(changes: &mut Vec<Change>, part: &Part, left: &Json, right: &Json) {
     match (left.is_null(), right.is_null()) {
         (true, true) => {}
-        (false, false) => columns(changes, part.alias, left, right, Some(part)),
+        (false, false) => columns(changes, part.name, left, right, Some(part)),
         _ => changes.push(Change {
-            field: part.alias.to_owned(),
+            field: part.name.to_owned(),
             before: left.clone(),
             after: right.clone(),
         }),
@@ -747,14 +866,14 @@ fn many(changes: &mut Vec<Change>, part: &Part, left: &Json, right: &Json) {
             (Some(left), Some(right)) => {
                 columns(
                     changes,
-                    &format!("{}[{key}]", part.alias),
+                    &format!("{}[{key}]", part.name),
                     left,
                     right,
                     Some(part),
                 );
             }
             (left, right) => changes.push(Change {
-                field: format!("{}[{key}]", part.alias),
+                field: format!("{}[{key}]", part.name),
                 before: left.cloned().unwrap_or(Json::Null),
                 after: right.cloned().unwrap_or(Json::Null),
             }),
@@ -773,8 +892,9 @@ pub fn titles(connection: &Connection, ids: &[String]) -> Result<Vec<(String, St
         .prepare_cached("SELECT title FROM entity WHERE id = ?1 AND kind <> 'locker_item'")?;
     let mut found = Vec::new();
     for id in ids {
+        let id_bytes = crate::id::parse_id_bytes(id)?;
         if let Some(title) = statement
-            .query_row([id], |row| row.get::<_, String>(0))
+            .query_row([id_bytes], |row| row.get::<_, String>(0))
             .optional()?
         {
             found.push((id.clone(), title));

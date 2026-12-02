@@ -34,6 +34,8 @@ use wire::screen_event::Kind as E;
 use wire::words_enter_state::Phase;
 use wire::{WordsEnterOrigin as Origin, WordsEnterPurpose as Purpose};
 
+use centraid_gateway::rules::payload::PairPayload;
+
 use super::door::{self, Judged, Verdict};
 use super::enrollment::{Env, Job, Out, Progress, Refusal, Rekeyed, Restored, Runner};
 use super::keeper::{Absent, Keeper, KeeperSlot};
@@ -78,6 +80,29 @@ fn after_restore(locale: Locale, answer: &door::RestoreAnswer) -> Option<String>
         .then(|| words::restore_previews_pending(locale))
 }
 
+/// What the pairing code calls its backup device: the gateway's own name, else the host of the
+/// first address it dials, as the core names a destination. `None` for text that is no code.
+fn device_of(endpoint: &str) -> Option<String> {
+    let payload = PairPayload::parse(endpoint).ok()?;
+    let named = payload
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .map(str::to_owned);
+    named.or_else(|| {
+        let first = payload.addrs.first()?;
+        let host = first
+            .rsplit_once(':')
+            .map_or(first.as_str(), |(host, _)| host);
+        Some(
+            host.trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_owned(),
+        )
+    })
+}
+
 /// A sentence the screen says about what just happened, kept as the fact so it
 /// is worded in the viewer's locale when drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,16 +112,23 @@ enum Notice {
     Unreachable,
     NothingHeld,
     NotTaken,
-    /// A claim landed and the vault could not be kept here: restore again.
-    Unfinished,
     DidNotCheck,
-    CantOpen,
-    NewerBuild,
     Refusal(Refusal),
     RekeyNone,
     PhotoUnread,
     /// The owner check's own sentence (`Enter::owner_line`).
     Owner,
+}
+
+/// Why a restore stopped with nothing to take (`Phase::Stopped`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stopped {
+    /// No backup the device holds opens in this version.
+    None,
+    /// A newer Centraid made the backup.
+    Newer,
+    /// A claim landed and the vault could not be kept here: restore again.
+    Unfinished,
 }
 
 /// `words.enter`'s machine. **Redacted**: `cells` are the member's words.
@@ -121,6 +153,8 @@ pub struct Enter {
     camera: bool,
     verdict: Option<Verdict>,
     notice: Notice,
+    /// Why the restore stopped, while `Phase::Stopped` is drawn.
+    stopped: Option<Stopped>,
     /// A re-key found nothing to key; the primary control restores instead.
     offer_restore: bool,
     /// The older backups offered in place of a newest that would not open, while the member
@@ -192,6 +226,7 @@ impl Enter {
             camera: false,
             verdict: None,
             notice: Notice::None,
+            stopped: None,
             offer_restore: false,
             offers: Vec::new(),
             unproven: Vec::new(),
@@ -372,10 +407,12 @@ impl Enter {
             let typed = self.cells.clone();
             let unproven = !self.unproven.is_empty();
             self.work();
-            let job = if unproven {
-                Job::restore_unproven(typed, &self.endpoint)
-            } else {
-                Job::restore_older(typed, &self.endpoint)
+            let held = self.purpose == Purpose::RestoreHeld;
+            let job = match (held, unproven) {
+                (true, true) => Job::held_unproven(&self.endpoint),
+                (true, false) => Job::held_older(&self.endpoint),
+                (false, true) => Job::restore_unproven(typed, &self.endpoint),
+                (false, false) => Job::restore_older(typed, &self.endpoint),
             };
             return self.begin(job, ctx);
         }
@@ -492,10 +529,10 @@ impl Enter {
             Restored::Unreachable => self.back(Notice::Unreachable),
             Restored::NothingHeld => self.back(Notice::NothingHeld),
             Restored::NotTaken => self.back(Notice::NotTaken),
-            Restored::Unfinished => self.back(Notice::Unfinished),
+            Restored::Unfinished => self.stop(Stopped::Unfinished),
             Restored::DidNotCheck => self.back(Notice::DidNotCheck),
-            Restored::CantOpen => self.back(Notice::CantOpen),
-            Restored::NewerBuild => self.back(Notice::NewerBuild),
+            Restored::CantOpen => self.stop(Stopped::None),
+            Restored::NewerBuild => self.stop(Stopped::Newer),
             Restored::Refused(why) => self.back(Notice::Refusal(why)),
         }
     }
@@ -524,6 +561,15 @@ impl Enter {
     fn back(&mut self, notice: Notice) {
         self.phase = Phase::Entering;
         self.notice = notice;
+        self.stopped = None;
+    }
+
+    /// The restore stopped with nothing to take: a screen of its own, the words kept for another
+    /// backup device.
+    fn stop(&mut self, why: Stopped) {
+        self.phase = Phase::Stopped;
+        self.notice = Notice::None;
+        self.stopped = Some(why);
     }
 
     /// Start the model over in `phase`: no words, no verdict, no lists.
@@ -581,7 +627,10 @@ impl Enter {
             }
             Some(K::Primary(_)) => self.primary(ctx),
             // A DIFFERENT BACKUP DEVICE: back to the scan step, the code field empty.
-            Some(K::Another(_)) if self.phase == Phase::Offer => {
+            Some(K::Another(_))
+                if self.phase == Phase::Offer
+                    || (self.phase == Phase::Stopped && self.stopped != Some(Stopped::Newer)) =>
+            {
                 self.offers.clear();
                 self.unproven.clear();
                 self.endpoint.clear();
@@ -639,7 +688,17 @@ impl Enter {
             "{:04}-{:02}-{:02}T{:02}:{:02}",
             at.year, at.month, at.day, at.hour, at.minute
         );
-        crate::kit::earlier::dated(self.locale, self.cycle, &local)
+        let day = local
+            .get(..10)
+            .map(|day| crate::kit::civil::day_month(self.locale, day));
+        [
+            day.unwrap_or_default(),
+            crate::kit::civil::clock_for(self.locale, &local, self.cycle),
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
     }
 
     /// The ask a restore makes when it cannot prove it holds the newest backup: the date and the
@@ -673,6 +732,7 @@ impl Enter {
         fill(
             &words::offer_body(self.locale),
             &[
+                ("device", &offer.device),
                 ("date", &self.when(offer.offered_taken_at_ms)),
                 ("older", &older),
             ],
@@ -713,6 +773,23 @@ impl Enter {
         ]
     }
 
+    /// The backup device a stopped restore names, and what it came to.
+    fn stopped_rows(&self, why: Stopped) -> Vec<wire::WordsOfferRow> {
+        let locale = self.locale;
+        let Some(device) = device_of(&self.endpoint) else {
+            return Vec::new();
+        };
+        vec![wire::WordsOfferRow {
+            title: device,
+            detail: match why {
+                Stopped::None => words::stopped_none_detail(locale),
+                Stopped::Newer => words::stopped_newer_detail(locale),
+                Stopped::Unfinished => words::stopped_unfinished_detail(locale),
+            },
+            opens: false,
+        }]
+    }
+
     fn notice_text(&self) -> String {
         let locale = self.locale;
         match self.notice {
@@ -720,10 +797,7 @@ impl Enter {
             Notice::Unreachable => words::restore_unreachable(locale),
             Notice::NothingHeld => words::restore_nothing_held(locale),
             Notice::NotTaken => words::restore_not_taken(locale),
-            Notice::Unfinished => words::restore_unfinished(locale),
             Notice::DidNotCheck => words::restore_did_not_check(locale),
-            Notice::CantOpen => words::restore_cant_open(locale),
-            Notice::NewerBuild => words::restore_newer_build(locale),
             Notice::Refusal(Refusal::NotAPhrase) => words::not_a_phrase(locale),
             Notice::Refusal(Refusal::DifferentWords) => words::different_words(locale),
             Notice::Refusal(Refusal::StoreRefused) => words::keep_failed(locale),
@@ -751,7 +825,10 @@ impl Enter {
                 ..wire::WordsEnterState::default()
             };
         }
-        let grid = !held && !self.finished && (phase == Phase::Entering || phase == Phase::Working);
+        // THE FORM IS GONE WHILE THE RESTORE RUNS (BA-9); a re-key keeps its words on screen.
+        let grid = !held
+            && !self.finished
+            && (phase == Phase::Entering || (phase == Phase::Working && rekey));
         let cells = if grid {
             self.cells
                 .iter()
@@ -790,7 +867,13 @@ impl Enter {
         // DONE IS A RE-KEY'S: a restore finishes the screen instead.
         let offering = phase == Phase::Offer;
         let asking = !self.unproven.is_empty();
-        let title = if offering && asking {
+        let stopped = self.stopped.filter(|_| phase == Phase::Stopped);
+        let title = if let Some(why) = stopped {
+            match why {
+                Stopped::Newer => words::stopped_newer_title(locale),
+                Stopped::None | Stopped::Unfinished => words::stopped_none_title(locale),
+            }
+        } else if offering && asking {
             crate::strings::custody::ask_title(locale)
         } else if offering {
             words::offer_title(locale)
@@ -798,14 +881,18 @@ impl Enter {
             words::rekeyed_title(locale)
         } else if rekey {
             words::rekey_title(locale)
-        } else if restoring_now {
-            words::restoring_title(locale)
-        } else if held {
+        } else if held || restoring_now {
             words::restore_held_title(locale)
         } else {
             words::restore_title(locale)
         };
-        let body = if offering {
+        let body = if let Some(why) = stopped {
+            match why {
+                Stopped::None => words::stopped_none_body(locale),
+                Stopped::Newer => words::stopped_newer_body(locale),
+                Stopped::Unfinished => words::restore_unfinished(locale),
+            }
+        } else if offering {
             self.offer_body()
         } else if done && from_pairing {
             words::rekeyed_pair_body(locale)
@@ -857,17 +944,17 @@ impl Enter {
             cells,
             // THE CODE'S FIELD IS DRAWN WHEREVER THE PRIMARY RESTORES (#1080
             // A23): every restore, and the re-key that offers one instead.
-            endpoint_label: if self.restores() && !done {
+            endpoint_label: if self.restores() && entering {
                 words::endpoint_label(locale)
             } else {
                 String::new()
             },
-            endpoint_placeholder: if self.restores() && !done {
+            endpoint_placeholder: if self.restores() && entering {
                 crate::strings::pairing::paste_label(locale)
             } else {
                 String::new()
             },
-            endpoint: if self.restores() && !done {
+            endpoint: if self.restores() && entering {
                 self.endpoint.clone()
             } else {
                 String::new()
@@ -890,41 +977,22 @@ impl Enter {
                 _ => false,
             },
             primary_label: primary,
-            offer_rows: if offering {
-                self.offer_rows()
-            } else {
-                Vec::new()
+            offer_rows: match stopped {
+                Some(why) => self.stopped_rows(why),
+                None if offering => self.offer_rows(),
+                None => Vec::new(),
             },
-            another_label: if offering {
+            another_label: if offering || stopped.is_some_and(|why| why != Stopped::Newer) {
                 words::offer_another(locale)
             } else {
                 String::new()
             },
-            secondary_label: if entering || offering {
+            secondary_label: if stopped.is_some() {
+                words::stopped_close(locale)
+            } else if entering || offering || restoring_now {
                 words::cancel(locale)
             } else {
                 String::new()
-            },
-            restore_rows: if restoring_now {
-                vec![
-                    wire::WordsRestoreRow {
-                        name: words::restore_step_records(locale),
-                        detail: String::new(),
-                        state: words::restore_step_now(locale),
-                    },
-                    wire::WordsRestoreRow {
-                        name: words::restore_step_previews(locale),
-                        detail: words::restore_step_previews_detail(locale),
-                        state: words::restore_step_next(locale),
-                    },
-                    wire::WordsRestoreRow {
-                        name: words::restore_step_originals(locale),
-                        detail: words::restore_step_originals_detail(locale),
-                        state: words::restore_step_then(locale),
-                    },
-                ]
-            } else {
-                Vec::new()
             },
             progress: if phase == Phase::Working {
                 if rekey {
@@ -949,25 +1017,6 @@ impl Enter {
                 super::held_place(locale, &self.platform)
             } else {
                 String::new()
-            },
-            held_keys_label: if held && entering && !self.held_keys.is_empty() {
-                words::restore_held_own_label(locale)
-            } else {
-                String::new()
-            },
-            held_keys: if held && entering {
-                self.held_keys
-                    .iter()
-                    .map(|name| {
-                        if name.trim().is_empty() {
-                            words::restore_held_own_unnamed(locale)
-                        } else {
-                            name.clone()
-                        }
-                    })
-                    .collect()
-            } else {
-                Vec::new()
             },
             accessibility_label: [title.as_str(), notice.as_str()]
                 .into_iter()

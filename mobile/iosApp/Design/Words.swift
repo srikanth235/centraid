@@ -9,27 +9,81 @@
 import Foundation
 
 public enum KitWords {
+    public static let ADD_ATTACHMENT = "Add attachment"
+    public static let ALL_DAY = "All day"
     public static let BACK = "Back"
     public static let BAND_CURRENT = "current place"
     public static let BAND_HOME = "Home"
     public static let BAND_MORE = "More"
     public static let CANCEL = "Cancel"
+    public static let CALENDAR_STATE_OVERDUE = "Overdue"
+    public static let CALENDAR_STATE_TENTATIVE = "Tentative"
+    public static let CAMERA_ROLL_LABEL = "Camera roll"
+    public static let CLEAR_FILTERS = "Clear filters"
+    public static let CLEAR_SEARCH = "Clear search"
     public static let CLOSE_SEARCH = "Close search"
+    public static let CONTACTS_LABEL = "Contacts"
+    public static let CORE_REQUEST_FAILED = "Couldn't reach your vault. Try again."
     public static let DELETE = "Delete"
     public static let DETAILS = "Details"
     public static let DISMISS = "Dismiss"
+    public static let DOC_SCAN_DEFAULT_FILENAME = "Scanned page.pdf"
     public static let DONE = "Done"
     public static let FLAG = "Flag"
+    public static let FILTER = "Filter"
+    public static let FOLDER_FALLBACK = "Folder"
+    public static let FIRST_OPEN_HEALTH_CONNECT = "Steps, sleep and workouts, read from Health Connect."
+    public static let HEALTH_CONNECT_RATIONALE_TITLE = "Health Connect"
+    public static let HEALTH_CONNECT_RATIONALE_CONTINUE = "Continue"
+    public static let HEALTH_LABEL = "Health"
+    public static let FOLLOW_HEALTH_NOTE = "Follow your phone's health store from this phone."
     public static let LOADING_MORE = "Loading more"
+    public static let NEXT = "Next"
+    public static let NOTE_FORMAT_BOLD = "Bold"
+    public static let NOTE_FORMAT_HEADING = "Heading"
+    public static let NOTE_FORMAT_BULLET_LIST = "Bulleted list"
+    public static let NOTE_FORMAT_CHECKLIST = "Checklist"
+    public static let NOTE_FORMAT_CODE = "Code"
+    public static let NOTE_FORMAT_ITALIC = "Italic"
+    public static let NOTE_FORMAT_LINK = "Link"
+    public static let NOTE_FORMAT_MENTION = "Mention"
+    public static let NOTE_EDITOR_TITLE = "Title"
+    public static let NOTE_EDITOR_BODY = "Note"
+    public static let NOTE_EDITOR_BODY_HINT = "Start writing…"
     public static let OPEN = "Open"
+    public static let OPEN_CENTRAID = "Open Centraid"
+    public static let OPEN_DAY_PROMPT = "Open Centraid to see your day."
     public static let OPENING = "Opening"
     public static let PENDING = "Saving"
+    public static let PHOTO_ALL = "All"
+    public static let PHOTO_MONTHS = "Months"
+    public static let PHOTO_YEARS = "Years"
+    public static let PHOTO_NEXT = "Next photo"
+    public static let PHOTO_PREVIOUS = "Previous photo"
+    public static let PHOTO_KIND_PHOTO = "Photo"
+    public static let PHOTO_KIND_SCAN = "Scan"
+    public static let PHOTO_KIND_VIDEO = "Video"
+    public static let PREVIOUS = "Previous"
     public static let RETRY = "Try again"
+    public static let REMINDERS_LABEL = "Reminders"
+    public static let REMINDERS_QUICK_ADD = "New reminder"
     public static let SAVE = "Save"
     public static let SEARCH = "Search"
     public static let SELECT = "Select"
+    public static let SELECTION_LIMIT = "Select no more than 500 items at once."
+    public static let SHARE_IN_FAILED_ONE = "1 shared item could not be added."
     public static let SHOW_MORE = "Show more"
+    public static let SNOOZE = "Snooze"
+    public static let TODAY = "Today"
+    public static let TRASH_PURGE = "Delete forever"
+    public static let TRASH_RESTORE = "Restore"
     public static let UNFLAG = "Unflag"
+    public static let WIDGET_HEALTH = "Health"
+    public static let WIDGET_HEALTH_DESCRIPTION = "Today's steps, sleep and activity."
+    public static let WIDGET_REMINDERS = "Reminders"
+    public static let WIDGET_REMINDERS_DESCRIPTION = "Today's reminders."
+    public static let WIDGET_TODAY = "Today"
+    public static let WIDGET_UP_NEXT_DESCRIPTION = "Today's events and reminders."
     public static let VAULT_DAMAGED_TITLE = "Vault damaged"
     public static let VAULT_DAMAGED_LINE = "This phone's vault is damaged. No new backup is made."
     public static let VAULT_DAMAGED_SAFE = "The backups already on your backup devices are untouched."
@@ -44,5 +98,49 @@ public enum KitWords {
     /// The line under a search field when the core corrected a typo; `corrected` is `SearchField.corrected`.
     public static func searchCorrected(corrected: String) -> String {
         "Including results for “{corrected}”".replacingOccurrences(of: "{corrected}", with: corrected)
+    }
+
+    public static func removeChip(label: String) -> String {
+        "Remove {label}".replacingOccurrences(of: "{label}", with: label)
+    }
+
+    public static func deleteItem(label: String) -> String {
+        "Delete {label}".replacingOccurrences(of: "{label}", with: label)
+    }
+
+    public static func reveal(label: String) -> String {
+        "Reveal {label}".replacingOccurrences(of: "{label}", with: label)
+    }
+
+    public static func hide(label: String) -> String {
+        "Hide {label}".replacingOccurrences(of: "{label}", with: label)
+    }
+
+    public static func copy(label: String) -> String {
+        "Copy {label}".replacingOccurrences(of: "{label}", with: label)
+    }
+
+    public static func setMoment(label: String) -> String {
+        "Set {label}".replacingOccurrences(of: "{label}", with: label)
+    }
+
+    public static func toggleMark(label: String) -> String {
+        "Toggle {label}".replacingOccurrences(of: "{label}", with: label)
+    }
+
+    public static func createCalendarEvent(day: String) -> String {
+        "Create event on {day}".replacingOccurrences(of: "{day}", with: day)
+    }
+
+    public static func createCalendarEventAt(day: String, time: String) -> String {
+        "Create event on {day} at {time}".replacingOccurrences(of: "{day}", with: day).replacingOccurrences(of: "{time}", with: time)
+    }
+
+    public static func photoCounter(index: String, count: String) -> String {
+        "{index} of {count}".replacingOccurrences(of: "{index}", with: index).replacingOccurrences(of: "{count}", with: count)
+    }
+
+    public static func shareInFailed(count: Int) -> String {
+        count == 1 ? SHARE_IN_FAILED_ONE : "{n} shared items could not be added.".replacingOccurrences(of: "{n}", with: String(count))
     }
 }

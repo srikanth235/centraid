@@ -5,11 +5,10 @@
 
 mod common;
 
-use centraid_vault::access::{Principal, Scope, ScopeClamp};
 use centraid_vault::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, Registry,
 };
-use centraid_vault::{Command, CommandStatus, Vault, VaultError};
+use centraid_vault::{Command, CommandStatus, Principal, Vault, VaultError};
 
 fn registry() -> Registry {
     Registry::with_system_commands().expect("the system registry builds")
@@ -31,40 +30,50 @@ fn run(
 }
 
 #[test]
-fn the_registry_carries_the_shared_verbs_and_lockers_and_nothing_else() {
+fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_else() {
     let registry = registry();
     let names = registry.names();
     for expected in [
         "entity.retitle",
+        "entity.move",
         "entity.trash",
         "entity.restore",
         "entity.purge",
         "entity.empty_trash",
         "tag.add",
         "tag.remove",
+        "tag.color",
         "flag.set",
         "flag.clear",
         "edge.add",
         "edge.remove",
         "edge.move",
+        "link.add",
+        "link.remove",
         "container.create",
+        "container.style",
         "container.move",
         "blob.stage",
         "blob.collect",
         "derivative.write",
         "derivative.drop",
+        "follow.stop",
+        "follow.take_stated",
+        "history.undo",
+        "note.create",
+        "note.edit",
+        "vault.rename",
+        "reminder.add",
+        "reminder.remove",
+        "locker.add_item",
+        "locker.set_field",
         "person.merge",
         "follow.contacts",
         "follow.calendar",
         "follow.files",
         "follow.health",
         "follow.statement",
-        "follow.stop",
-        "locker.add_item",
         "locker.mark_used",
-        "note.create",
-        "note.edit",
-        "note.move",
         "note.restore_version",
         "event.propose",
         "event.edit",
@@ -81,7 +90,6 @@ fn the_registry_carries_the_shared_verbs_and_lockers_and_nothing_else() {
         "document.create_text",
         "document.edit",
         "document.replace",
-        "document.move",
         "document.restore_version",
         "photo.add",
         "photo.edit",
@@ -94,14 +102,12 @@ fn the_registry_carries_the_shared_verbs_and_lockers_and_nothing_else() {
         "account.set_opening",
         "account.remember_layout",
         "txn.categorize",
-        "txn.void",
         "txn.link_transfer",
         "txn.unlink_transfer",
         "budget.set",
         "budget.set_carry",
         "checkpoint.record",
         "category.add",
-        "category.merge",
         "rule.add",
         "rule.edit",
         "rule.delete",
@@ -113,13 +119,14 @@ fn the_registry_carries_the_shared_verbs_and_lockers_and_nothing_else() {
         "workout.edit",
         "thread.save_turn",
         "thread.settle_proposal",
-        "thread.clear",
-        "vault.rename",
+        "task_list.section_add",
+        "task_list.section_edit",
+        "task_list.section_remove",
     ] {
         assert!(names.contains(&expected), "`{expected}` is not registered");
     }
-    // A per-kind verb belongs to its app's lane; a lane's schema joins this list
-    // when its commands land (`note` is lane 2's, `event` and `task` lane 4's, `document`, `photo`, `album` and `place` lane 5's, `account`, `txn`, `budget`, `checkpoint`, `category`, `rule`, `measurement` and `workout` lane 6's, `thread` lane 7's; `vault` is the singleton's own).
+    // A per-kind verb belongs to its app; an app's schema joins this list with its commands;
+    // `vault` is the singleton's own.
     for name in &names {
         let schema = name.split('.').next().unwrap_or_default();
         assert!(
@@ -128,31 +135,38 @@ fn the_registry_carries_the_shared_verbs_and_lockers_and_nothing_else() {
                 "tag",
                 "flag",
                 "edge",
+                "link",
                 "container",
                 "blob",
                 "derivative",
                 "history",
-                "person",
                 "follow",
-                "locker",
                 "vault",
                 "note",
+                "thread",
+                "reminder",
+                "alert",
                 "event",
                 "task",
+                "task_list",
+                "person",
+                "touch",
+                "account",
+                "txn",
+                "category",
+                "concept",
+                "budget",
+                "checkpoint",
+                "rule",
+                "health",
+                "measurement",
+                "reading",
+                "workout",
+                "locker",
                 "document",
                 "photo",
                 "album",
                 "place",
-                "account",
-                "txn",
-                "budget",
-                "checkpoint",
-                "category",
-                "rule",
-                "measurement",
-                "workout",
-                "health",
-                "thread"
             ]
             .contains(&schema),
             "`{name}` is not a shared verb or Locker's"
@@ -239,7 +253,7 @@ fn an_unknown_command_is_an_error() {
         .execute(
             &registry(),
             &owner(),
-            &Command::new("txn.import", serde_json::json!({})),
+            &Command::new("not.registered", serde_json::json!({})),
         )
         .expect_err("not registered");
     assert!(matches!(error, VaultError::UnknownCommand { .. }));
@@ -272,85 +286,6 @@ fn a_handler_that_errors_rolls_back_and_leaves_nothing() {
         })
         .expect("counts");
     assert_eq!(blobs, 0);
-}
-
-#[test]
-fn a_read_only_device_is_denied_before_its_input_is_looked_at() {
-    let scratch = common::Scratch::founded("readonly").expect("a vault");
-    let registry = registry();
-    let widget = Principal::OwnerDevice {
-        device_id: "widget".to_owned(),
-        may_act: false,
-        scope_clamp: None,
-    };
-    let outcome = scratch
-        .vault
-        .execute(
-            &registry,
-            &widget,
-            &Command::new("container.create", serde_json::json!({"nope": 1})),
-        )
-        .expect("the command runs and is denied");
-    assert_eq!(outcome.status, CommandStatus::Failed);
-    assert_eq!(outcome.predicate.as_deref(), Some("authority"));
-    assert!(
-        outcome
-            .reason
-            .as_deref()
-            .is_some_and(|reason| reason.contains("read-only"))
-    );
-    assert!(outcome.tables.is_empty(), "{:?}", outcome.tables);
-}
-
-#[test]
-fn an_apps_declared_reach_is_a_ceiling_on_its_commands() {
-    let scratch = common::Scratch::founded("clamp").expect("a vault");
-    let registry = registry();
-    let app = Principal::OwnerDevice {
-        device_id: "notes-app".to_owned(),
-        may_act: true,
-        scope_clamp: Some(ScopeClamp {
-            scopes: vec![Scope {
-                schema: "tag".to_owned(),
-                table: None,
-                verb: "read+act".to_owned(),
-                row_filter: Vec::new(),
-                field_mask: None,
-            }],
-        }),
-    };
-    // `tag.*` is inside the reach, so the whole gate runs and the command's
-    // own precondition answers.
-    let inside = scratch
-        .vault
-        .execute(
-            &registry,
-            &app,
-            &Command::new("tag.add", serde_json::json!({"id": "none", "label": "x"})),
-        )
-        .expect("runs");
-    assert_eq!(inside.predicate.as_deref(), Some("entity_takes_a_tag"));
-    // `container.*` is outside it.
-    let outside = scratch
-        .vault
-        .execute(
-            &registry,
-            &app,
-            &Command::new(
-                "container.create",
-                serde_json::json!({"kind": "folder", "title": "F"}),
-            ),
-        )
-        .expect("runs");
-    assert_eq!(outside.status, CommandStatus::Failed);
-    assert!(
-        outside
-            .reason
-            .as_deref()
-            .is_some_and(|reason| reason.contains("declared reach")),
-        "{:?}",
-        outside.reason
-    );
 }
 
 fn touch_twice(ctx: &CommandCtx<'_, '_>) -> centraid_vault::Result<serde_json::Value> {

@@ -1,0 +1,27 @@
+room home key="home"
+  header title="My vault"
+    lockup "M" tone=neutral
+    key tool sym="Search" "Search everything" #home/search
+    key tool sym="Settings" "Settings" #tile/settings
+  band
+    tab "Home" sym="Home" selected #tab/home
+    tab "Chat" sym="Star4" #tab/chat
+    tab "Backup" sym="Backup" #tab/backup
+  ready
+    prose "Nothing in here yet. Start with what this phone already holds."
+    widgets
+      row "calendar reminders"
+      row "photos"
+      row "money health people locker"
+      row "notes docs"
+      widget calendar "Calendar" size=medium tall state=empty app="calendar" sym="Calendar" hue="calendar" invite="Import your calendar" say="Open Calendar, Import your calendar" #tile/calendar
+        day "Monday" date="15"
+      widget reminders "Reminders" size=medium tall state=empty app="reminders" sym="Check" hue="reminders" invite="Import your reminders" say="Open Reminders, Import your reminders" #tile/reminders
+      widget photos "Photos" size=large tall state=empty app="photos" sym="Image" hue="photos" invite="Photo access is off · Open Settings" say="Open Photos, Photo access is off · Open Settings" #tile/photos
+      widget money "Money" size=small state=empty app="money" sym="Coin" hue="money" invite="Import a statement" say="Open Money, Import a statement" #tile/money
+      widget health "Health" size=small state=empty app="health" sym="Heart" hue="health" invite="Connect Apple Health" say="Open Health, Connect Apple Health" #tile/health
+      widget people "People" size=small state=empty app="people" sym="User" hue="people" invite="Import contacts" say="Open People, Import contacts" #tile/people
+      widget locker "Locker" size=small state=empty app="locker" sym="Lock" hue="locker" invite="Set up Locker" say="Open Locker, Set up Locker" #tile/locker
+      widget notes "Notes" size=medium state=empty app="notes" sym="Journal" hue="notes" invite="Write your first note" say="Open Notes, Write your first note" #tile/notes
+      widget docs "Docs" size=medium state=empty app="docs" sym="FileText" hue="docs" invite="Add a document" say="Open Docs, Add a document" #tile/docs
+  search placeholder="Search everything" #search

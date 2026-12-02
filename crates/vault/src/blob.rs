@@ -17,6 +17,18 @@
 //!
 //! A reference that *cascades* does not keep its target alive (a derivative
 //! does not keep the original it was cut from); only a plain reference does.
+//!
+//! **A blob an earlier version names is never collected while its entity lives.** A version names
+//! its blobs as `revision_blob` rows, and that foreign key keeps them. The row is written when the
+//! commit settles, after the command's own writes, so a command that replaced a blob and collected
+//! the old one in the same commit would delete the blob a moment before the version that names it
+//! is written, and the commit would fail. Collecting therefore leaves alone every blob the
+//! pending versions of the entities that still exist will name ([`open_pending_snapshot`]); the next
+//! collection finds it kept by its `revision_blob` row.
+//!
+//! **A sealed file** (a Locker item's file field: bytes already encrypted under the Locker key
+//! before they reach the store) is never given a derivative ([`is_sealed`]), is always part of a
+//! backup, and is never offered to be freed from the phone ([`sealed_hashes`]).
 
 use rusqlite::{Connection, OptionalExtension};
 
@@ -37,6 +49,34 @@ pub fn is_hash(text: &str) -> bool {
         && text
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Decode a 64 lowercase hex hash into its 32-byte `blob.hash` storage form.
+#[must_use]
+pub fn decode_hash(text: &str) -> Option<[u8; 32]> {
+    if !is_hash(text) {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    hex::decode_to_slice(text, &mut out).ok()?;
+    Some(out)
+}
+
+/// Encode raw hash bytes into the 64 lowercase hex form used at JSON/FFI/human boundaries.
+#[must_use]
+pub fn encode_hash(bytes: &[u8]) -> String {
+    hex::encode(bytes)
+}
+
+/// Decode a 64 lowercase hex hash or return [`VaultError::InvalidInput`].
+///
+/// # Errors
+/// [`VaultError::InvalidInput`] when `text` is not 64 lowercase hex characters.
+pub fn require_hash(name: &str, text: &str) -> Result<[u8; 32]> {
+    decode_hash(text).ok_or_else(|| VaultError::InvalidInput {
+        name: name.to_owned(),
+        detail: "a content hash is 64 lowercase hex characters".to_owned(),
+    })
 }
 
 /// Media types a surface must never EMBED, whatever else is known about them:
@@ -118,12 +158,7 @@ pub struct BlobLocation {
 /// negative size, or a hash already claimed at another size (the same bytes
 /// have one size).
 pub fn stage(connection: &Connection, hash: &str, size: i64) -> Result<bool> {
-    if !is_hash(hash) {
-        return Err(VaultError::InvalidInput {
-            name: "hash".to_owned(),
-            detail: "a content hash is 64 lowercase hex characters".to_owned(),
-        });
-    }
+    let hash_bytes = require_hash("hash", hash)?;
     if size < 0 {
         return Err(VaultError::InvalidInput {
             name: "size".to_owned(),
@@ -131,9 +166,11 @@ pub fn stage(connection: &Connection, hash: &str, size: i64) -> Result<bool> {
         });
     }
     let held: Option<i64> = connection
-        .query_row("SELECT size FROM blob WHERE hash = ?1", [hash], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT size FROM blob WHERE hash = ?1",
+            [hash_bytes.as_slice()],
+            |row| row.get(0),
+        )
         .ok();
     match held {
         Some(held) if held != size => Err(VaultError::InvalidInput {
@@ -144,7 +181,7 @@ pub fn stage(connection: &Connection, hash: &str, size: i64) -> Result<bool> {
         None => {
             connection.execute(
                 "INSERT INTO blob (hash, size) VALUES (?1, ?2)",
-                rusqlite::params![hash, size],
+                rusqlite::params![hash_bytes.as_slice(), size],
             )?;
             Ok(true)
         }
@@ -167,19 +204,41 @@ pub fn write_derivative(
     out: Option<(&str, i64, &str)>,
     text: Option<&str>,
 ) -> Result<()> {
-    let known: i64 =
-        connection.query_row("SELECT COUNT(*) FROM blob WHERE hash = ?1", [blob], |row| {
-            row.get(0)
-        })?;
+    let Some(blob_bytes) = decode_hash(blob) else {
+        return Err(VaultError::InvalidInput {
+            name: "blob".to_owned(),
+            detail: "the bytes this is derived from are not held here yet".to_owned(),
+        });
+    };
+    let known: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM blob WHERE hash = ?1",
+        [blob_bytes.as_slice()],
+        |row| row.get(0),
+    )?;
     if known == 0 {
         return Err(VaultError::InvalidInput {
             name: "blob".to_owned(),
             detail: "the bytes this is derived from are not held here yet".to_owned(),
         });
     }
-    if let Some((hash, size, _)) = out {
-        stage(connection, hash, size)?;
+    if is_sealed(connection, blob)? {
+        return Err(VaultError::InvalidInput {
+            name: "blob".to_owned(),
+            detail:
+                "a sealed file is only ever bytes under the Locker key: nothing is made from it"
+                    .to_owned(),
+        });
     }
+    let out_bytes = if let Some((hash, size, _)) = out {
+        stage(connection, hash, size)?;
+        Some(require_hash("out", hash)?)
+    } else {
+        None
+    };
+    let now_ms = crate::clock::parse_iso_ms(now).ok_or_else(|| VaultError::InvalidInput {
+        name: "created_at".to_owned(),
+        detail: "not an ISO-8601 UTC instant".to_owned(),
+    })?;
     connection.execute(
         "INSERT INTO derivative (blob, variant, out, media_type, text, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -187,12 +246,12 @@ pub fn write_derivative(
            out = excluded.out, media_type = excluded.media_type, text = excluded.text,
            created_at = excluded.created_at",
         rusqlite::params![
-            blob,
+            blob_bytes.as_slice(),
             variant,
-            out.map(|(hash, _, _)| hash),
+            out_bytes.as_ref().map(<[u8; 32]>::as_slice),
             out.map(|(_, _, media_type)| media_type),
             text,
-            now
+            now_ms
         ],
     )?;
     Ok(())
@@ -251,6 +310,65 @@ pub struct BlobReference {
     pub keeps_alive: bool,
 }
 
+/// Open a read-only WAL snapshot connection when inside a write transaction so mid-commit blob
+/// collection can see blobs that a pending revision will claim at settle time.
+fn open_pending_snapshot(connection: &Connection) -> Result<Option<Connection>> {
+    if connection.is_autocommit() {
+        return Ok(None);
+    }
+    crate::history::open_snapshot(connection)
+}
+
+/// The SQL fragment naming a sealed file: a blob a Locker item's file field rents now, or a version
+/// of one named in a Locker field's slot.
+pub(crate) fn sealed_condition(hash_expression: &str) -> String {
+    let field_slot =
+        crate::history::blob_slot("locker_item_field", "value_blob").map_or("field", |slot| {
+            match slot.slot {
+                crate::history::SlotName::One(name) | crate::history::SlotName::PerRow(name) => {
+                    name
+                }
+            }
+        });
+    format!(
+        "(EXISTS (SELECT 1 FROM locker_item_field f WHERE f.value_blob = {hash_expression})
+          OR EXISTS (SELECT 1 FROM revision_blob rb
+                      WHERE rb.blob = {hash_expression} AND rb.slot LIKE '{field_slot}:%'))"
+    )
+}
+
+/// Whether `hash` is a sealed file: bytes a Locker item's file field holds (or held in an earlier
+/// version). Nothing is ever derived from one, and none is ever freed from the phone.
+///
+/// # Errors
+/// SQLite's refusal.
+pub fn is_sealed(connection: &Connection, hash: &str) -> Result<bool> {
+    let Some(bytes) = decode_hash(hash) else {
+        return Ok(false);
+    };
+    Ok(connection.query_row(
+        &format!("SELECT {}", sealed_condition("?1")),
+        [bytes.as_slice()],
+        |row| row.get(0),
+    )?)
+}
+
+/// Every sealed file the vault holds, as hashes: what no pass may free from the phone (the core's
+/// "free up space" never offers these, as it never offers a kept album's originals).
+///
+/// # Errors
+/// SQLite's refusal.
+pub fn sealed_hashes(connection: &Connection) -> Result<std::collections::BTreeSet<String>> {
+    let sql = format!(
+        "SELECT b.hash FROM blob b WHERE {} ORDER BY b.hash",
+        sealed_condition("b.hash")
+    );
+    Ok(connection
+        .prepare(&sql)?
+        .query_map([], |row| Ok(encode_hash(&row.get::<_, Vec<u8>>(0)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// Delete every blob no foreign key keeps alive; returns the hashes, so the
 /// caller can delete the bytes the store holds under them.
 ///
@@ -282,17 +400,68 @@ pub fn collect_hashes(connection: &Connection, hashes: &[String]) -> Result<Vec<
         .collect::<Vec<_>>()
         .join(" AND ");
     let sql = format!("SELECT hash FROM blob b WHERE b.hash = ?1 AND {unclaimed}");
+    let snapshot = open_pending_snapshot(connection)?;
     let mut collected = Vec::new();
     for hash in hashes {
-        let doomed: Option<String> = connection
-            .query_row(&sql, [hash], |row| row.get(0))
+        let Some(hash_bytes) = decode_hash(hash) else {
+            continue;
+        };
+        let doomed: Option<Vec<u8>> = connection
+            .query_row(&sql, [hash_bytes.as_slice()], |row| row.get(0))
             .optional()?;
-        if let Some(doomed) = doomed {
-            connection.execute("DELETE FROM blob WHERE hash = ?1", [&doomed])?;
-            collected.push(doomed);
+        if let Some(doomed_bytes) = doomed {
+            let doomed_hex = encode_hash(&doomed_bytes);
+            if let Some(ref snap) = snapshot
+                && crate::history::is_pending_blob(connection, snap, &doomed_hex)?
+            {
+                continue;
+            }
+            connection.execute(
+                "DELETE FROM blob WHERE hash = ?1",
+                [doomed_bytes.as_slice()],
+            )?;
+            collected.push(doomed_hex);
         }
     }
     Ok(collected)
+}
+
+/// Among previously collected hashes, which have no keeping reference in the current database
+/// state? Used after a successful commit immediately before deleting device files: another
+/// operation in an outer transaction (or a later commit) may have claimed the same bytes again.
+pub(crate) fn unclaimed_hashes(connection: &Connection, hashes: &[String]) -> Result<Vec<String>> {
+    if hashes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let unclaimed = references(connection)?
+        .into_iter()
+        .filter(|reference| reference.keeps_alive)
+        .map(|reference| {
+            format!(
+                "NOT EXISTS (SELECT 1 FROM {} WHERE {} = ?1)",
+                crate::log::quoted(&reference.table),
+                crate::log::quoted(&reference.column)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let sql = if unclaimed.is_empty() {
+        "SELECT 1".to_owned()
+    } else {
+        format!("SELECT {unclaimed}")
+    };
+    let mut found = Vec::new();
+    for hash in hashes {
+        let Some(hash_bytes) = decode_hash(hash) else {
+            continue;
+        };
+        let no_reference: bool =
+            connection.query_row(&sql, [hash_bytes.as_slice()], |row| row.get(0))?;
+        if no_reference {
+            found.push(hash.clone());
+        }
+    }
+    Ok(found)
 }
 
 /// [`collect`], stopping once `limit` blobs are collected (a chunk may take it a little over):
@@ -314,26 +483,39 @@ pub fn collect_up_to(connection: &Connection, limit: usize) -> Result<Vec<String
         })
         .collect::<Vec<_>>()
         .join(" AND ");
-    let sql = format!("SELECT hash FROM blob b WHERE {unclaimed} ORDER BY hash LIMIT ?1");
+    let sql =
+        format!("SELECT hash FROM blob b WHERE {unclaimed} AND b.hash > ?2 ORDER BY hash LIMIT ?1");
+    let snapshot = open_pending_snapshot(connection)?;
     let mut collected = Vec::new();
+    let mut after: Vec<u8> = Vec::new();
     loop {
         let room = limit.saturating_sub(collected.len());
         if room == 0 {
             return Ok(collected);
         }
-        let doomed: Vec<String> = connection
+        let doomed: Vec<Vec<u8>> = connection
             .prepare(&sql)?
-            .query_map([i64::try_from(room).unwrap_or(i64::MAX)], |row| {
-                row.get::<_, String>(0)
-            })?
+            .query_map(
+                rusqlite::params![i64::try_from(room).unwrap_or(i64::MAX), after.as_slice()],
+                |row| row.get::<_, Vec<u8>>(0),
+            )?
             .collect::<rusqlite::Result<_>>()?;
         if doomed.is_empty() {
             return Ok(collected);
         }
-        for hash in &doomed {
-            connection.execute("DELETE FROM blob WHERE hash = ?1", [hash])?;
+        if let Some(last) = doomed.last() {
+            after.clone_from(last);
         }
-        collected.extend(doomed);
+        for hash_bytes in doomed {
+            let hash_hex = encode_hash(&hash_bytes);
+            if let Some(ref snap) = snapshot
+                && crate::history::is_pending_blob(connection, snap, &hash_hex)?
+            {
+                continue;
+            }
+            connection.execute("DELETE FROM blob WHERE hash = ?1", [hash_bytes.as_slice()])?;
+            collected.push(hash_hex);
+        }
     }
 }
 
@@ -363,6 +545,9 @@ impl Vault {
     /// restored vault holds every one of these with the rows it came back in,
     /// so a shell that streams the original again need not render them.
     pub fn derivatives_of(&self, original: &str) -> Result<Vec<(String, String)>> {
+        let Some(original_bytes) = decode_hash(original) else {
+            return Ok(Vec::new());
+        };
         self.read(|connection| {
             let mut statement = connection.prepare(
                 "SELECT variant, out FROM derivative
@@ -370,7 +555,9 @@ impl Vault {
                   ORDER BY variant",
             )?;
             let rows = statement
-                .query_map([original], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .query_map([original_bytes.as_slice()], |row| {
+                    Ok((row.get(0)?, encode_hash(&row.get::<_, Vec<u8>>(1)?)))
+                })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             Ok(rows)
         })
@@ -383,13 +570,28 @@ impl Vault {
     /// it as its own file, sealed like any other. One variant holds one file.
     ///
     /// # Errors
-    /// [`VaultError::InvalidInput`] for a variant that is not `thumb`,
-    /// `preview` or `poster`, a malformed hash, or an original not held yet.
+    /// [`VaultError::InvalidInput`] for a variant whose lookup row is not a file (`has_out`), a
+    /// malformed hash, an original not held yet, or a sealed file.
     pub fn stage_derivative(&self, derivative: &StagedDerivative) -> Result<()> {
-        if !matches!(derivative.variant.as_str(), "thumb" | "preview" | "poster") {
+        // A staged derivative is a picture the shell rendered, so its variant is one whose
+        // lookup row says it is a file (`has_out`): the table says which, not a list kept here.
+        let is_file: bool = self.read(|connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT has_out = 1 FROM derivative_variant WHERE code = ?1",
+                    [&derivative.variant],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .unwrap_or(false))
+        })?;
+        if !is_file {
             return Err(VaultError::InvalidInput {
                 name: "tier".to_owned(),
-                detail: format!("`{}` is not thumb, preview or poster", derivative.variant),
+                detail: format!(
+                    "`{}` is not a kind of picture a derivative holds",
+                    derivative.variant
+                ),
             });
         }
         let now = self.clock().now_text();
@@ -426,30 +628,35 @@ impl Vault {
             .value)
     }
 
-    /// Locate the bytes a grid cell or a row stands for, by what the grid has:
-    /// the id of a photograph or a document, or a blob's own hash.
+    /// Locate the bytes a grid cell or a row stands for, by what the surface has:
+    /// the id of a photograph, document, or note attachment, or a blob's own hash.
     ///
     /// The media type is the row's, or (for a bare hash) the one of whatever
     /// rents the bytes, so a reader that only holds an id still learns whether it
     /// may embed them. An id that is neither is a state, not a fault: "this item
     /// is not here".
     pub fn content_location(&self, id: &str) -> Result<BlobLocation> {
+        let id_bytes = crate::id::try_parse_id_bytes(id);
+        let hash_bytes = decode_hash(id);
         let found: Option<(String, String)> = self.read(|connection| {
             Ok(connection
                 .query_row(
                     "SELECT blob, media_type FROM photo WHERE id = ?1
                      UNION ALL SELECT blob, media_type FROM document WHERE id = ?1
+                     UNION ALL SELECT blob, media_type FROM note_asset WHERE id = ?1
                      UNION ALL SELECT b.hash,
                           COALESCE((SELECT media_type FROM derivative WHERE out = b.hash LIMIT 1),
-                                   (SELECT media_type FROM photo WHERE blob = b.hash),
+                                   (SELECT media_type FROM photo WHERE blob = b.hash LIMIT 1),
                                    (SELECT media_type FROM document WHERE blob = b.hash LIMIT 1),
+                                   (SELECT media_type FROM note_asset WHERE blob = b.hash
+                                      ORDER BY id LIMIT 1),
                                    '')
-                       FROM blob b WHERE b.hash = ?1
+                       FROM blob b WHERE b.hash = ?2
                      LIMIT 1",
-                    [id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    rusqlite::params![id_bytes, hash_bytes.as_ref().map(<[u8; 32]>::as_slice)],
+                    |row| Ok((encode_hash(&row.get::<_, Vec<u8>>(0)?), row.get(1)?)),
                 )
-                .ok())
+                .optional()?)
         })?;
         match found {
             Some((hash, media_type)) => {
@@ -476,13 +683,20 @@ impl Vault {
     /// down over one missing cell. `Err` is reserved for the vault itself being
     /// unreadable.
     pub fn blob_location(&self, hash: &str, media_type: &str) -> Result<BlobLocation> {
-        let size: Option<i64> = self.read(|connection| {
-            Ok(connection
-                .query_row("SELECT size FROM blob WHERE hash = ?1", [hash], |row| {
-                    row.get(0)
+        let size: Option<i64> = decode_hash(hash)
+            .map(|bytes| {
+                self.read(|connection| {
+                    Ok(connection
+                        .query_row(
+                            "SELECT size FROM blob WHERE hash = ?1",
+                            [bytes.as_slice()],
+                            |row| row.get(0),
+                        )
+                        .ok())
                 })
-                .ok())
-        })?;
+            })
+            .transpose()?
+            .flatten();
         let embeddable = may_serve_inline(media_type);
         let absent = |reason: &str| BlobLocation {
             hash: hash.to_owned(),
@@ -535,10 +749,13 @@ impl Vault {
 /// The entities whose search text a blob's derivatives are part of: the
 /// documents and photographs whose bytes it is.
 pub(crate) fn owners_of_blob(connection: &Connection, hash: &str) -> Result<Vec<String>> {
+    let Some(bytes) = decode_hash(hash) else {
+        return Ok(Vec::new());
+    };
     Ok(connection
         .prepare_cached(
             "SELECT id FROM document WHERE blob = ?1 UNION SELECT id FROM photo WHERE blob = ?1",
         )?
-        .query_map([hash], |row| row.get::<_, String>(0))?
+        .query_map([bytes.as_slice()], |row| crate::id::get_id(row, 0))?
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }

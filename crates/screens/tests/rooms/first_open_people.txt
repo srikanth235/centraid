@@ -1,0 +1,35 @@
+room app_place key="people"
+  header title="People"
+    key add sym="Plus" "Add person" #key/add
+    filter clear=#filter/clear
+      menu #filter
+        section "Show"
+          item "Starred" #filter/starred
+          item "Overdue" #filter/overdue
+        section "Sort"
+          item "Name" checked #sort/name
+          item "Recently updated" #sort/recent
+  band home=#band/home search=#band/search more=#band/more
+    tab "People" sym="Users" selected #tab/people
+    tab "Touch" sym="Activity" #tab/touch
+    menu title="People" sheet #band/more/menu
+      section
+        item "Follow Contacts" sym="Refresh" chevron #more/follow-contacts
+        item "Lists" sym="List" chevron #more/lists
+        item "Import" sym="Download" chevron #more/import
+        item "Export" sym="Upload" chevron #more/export
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
+  ready
+    empty glyph="Users" body="The people you know, and what you write about them. Or tap + to add one."
+      action "Import contacts" #first/people/action
+    row #row/cbbd12a1-7305-7785-8c87-e0b266764281 "Ada" meta="My card" mark=initials:A/slate/round swipe="Move to trash" #row/cbbd12a1-7305-7785-8c87-e0b266764281/trash
+      menu #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu
+        section
+          item "Open" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/open
+          item "Edit" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/edit
+          item "Star" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/star
+          item "Share" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/share
+          item "Merge" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/merge
+          item "Select" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/select
+          item "Move to trash" destructive #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/trash
+  search placeholder="Search people" #search

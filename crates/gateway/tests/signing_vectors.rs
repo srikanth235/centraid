@@ -11,7 +11,7 @@
 //! afterwards: the variable is a generator and never a way to go green.
 //! Freely regenerated until the first release.
 
-use centraid_gateway::rules::ids::{GatewayId, Name, Nonce, Secret, VaultId};
+use centraid_gateway::rules::ids::{GatewayId, Name, Nonce, Secret, TokenHash, VaultId};
 use centraid_gateway::rules::signing::{
     HeadFields, claim_preimage, delete_preimage, head_preimage, pair_preimage, sign_claim,
     sign_delete, sign_head, sign_pair, sign_read, sign_undo, undo_preimage,
@@ -23,8 +23,9 @@ const FILE: &str = "../../contracts/crypto/gateway-signing-vectors.json";
 fn vectors() -> Value {
     let key = ed25519_dalek::SigningKey::from_bytes(&[0x42; 32]);
     let vault = VaultId::from_bytes(key.verifying_key().to_bytes());
-    let gateway = GatewayId::from_bytes([0x11; 16]);
+    let gateway = GatewayId::from_bytes([0x11; 32]);
     let nonce = Nonce::from_bytes([0x77; 40]);
+    let token_hash = TokenHash::from_bytes([0xaa; 32]);
     let secret = Secret::from_bytes([0x88; 16]);
     let manifest = Name::from_bytes([0x33; 32]);
     let prev = Name::from_bytes([0x34; 32]);
@@ -59,24 +60,25 @@ fn vectors() -> Value {
         "vault_id": vault.hex(),
         "gateway_id": gateway.hex(),
         "nonce": nonce.hex(),
+        "token_hash": token_hash.hex(),
         "vectors": [
             entry(
                 "claim",
-                json!({"epoch": 7, "head_seen": manifest.hex()}),
-                claim_preimage(&gateway, &vault, 7, Some(&manifest), &nonce),
-                sign_claim(&key, &gateway, 7, Some(&manifest), &nonce).hex(),
+                json!({"epoch": 7, "head_seen": manifest.hex(), "token_hash": token_hash.hex()}),
+                claim_preimage(&gateway, &vault, 7, Some(&manifest), &nonce, &token_hash),
+                sign_claim(&key, &gateway, 7, Some(&manifest), &nonce, &token_hash).hex(),
             ),
             entry(
                 "claim without a head",
-                json!({"epoch": 2, "head_seen": null}),
-                claim_preimage(&gateway, &vault, 2, None, &nonce),
-                sign_claim(&key, &gateway, 2, None, &nonce).hex(),
+                json!({"epoch": 2, "head_seen": null, "token_hash": token_hash.hex()}),
+                claim_preimage(&gateway, &vault, 2, None, &nonce, &token_hash),
+                sign_claim(&key, &gateway, 2, None, &nonce, &token_hash).hex(),
             ),
             entry(
                 "read grant",
-                json!({"epoch": 0, "head_seen": null}),
-                claim_preimage(&gateway, &vault, 0, None, &nonce),
-                sign_read(&key, &gateway, &nonce).hex(),
+                json!({"epoch": 0, "head_seen": null, "token_hash": token_hash.hex()}),
+                claim_preimage(&gateway, &vault, 0, None, &nonce, &token_hash),
+                sign_read(&key, &gateway, &nonce, &token_hash).hex(),
             ),
             entry(
                 "head",
@@ -112,9 +114,9 @@ fn vectors() -> Value {
             ),
             entry(
                 "pairing by secret",
-                json!({"secret": hex::encode(secret.as_bytes())}),
-                pair_preimage(&gateway, &vault, &secret, &nonce),
-                sign_pair(&key, &gateway, &secret, &nonce).hex(),
+                json!({"secret": hex::encode(secret.as_bytes()), "token_hash": token_hash.hex()}),
+                pair_preimage(&gateway, &vault, &secret, &nonce, &token_hash),
+                sign_pair(&key, &gateway, &secret, &nonce, &token_hash).hex(),
             ),
         ],
     })

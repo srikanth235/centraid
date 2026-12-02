@@ -548,14 +548,18 @@ fn every_gateway_refusing_this_phones_token_reads_pair_again_never_all_backed_up
         None
     );
 
-    // ONE OF TWO REFUSING: the other carries the backup, so the line is the
-    // ordinary one and only its tone earns a look.
+    // ONE OF TWO REFUSING: the card names it (BackupPairAgain), and what the other holds is said
+    // under it.
     let mut half = refused.clone();
     half.destinations
         .push(gateway("gw-2", "NAS", None, NOW - MINUTE, NOW - MINUTE));
     let line = lined(&half, false);
-    assert_eq!(line.sentence, "Backed up 2 minutes ago.");
+    assert_eq!(line.sentence, "Home laptop doesn't know this phone");
     assert_eq!(line.tone, Tone::Attention as i32);
+    assert_eq!(
+        line::behind_reason(EN, "UTC", &reading(&half), NOW).as_deref(),
+        Some(words::backup_line_pair_again(EN).as_str())
+    );
 
     // A MOVED VAULT STILL SAYS SO ABOVE EVERYTHING.
     assert_eq!(
@@ -824,7 +828,7 @@ fn a_read_draws_the_line_the_gateways_and_the_controls_every_word_finished() {
     );
     assert_eq!(
         data.destinations[0].accessibility_label,
-        "Home laptop. Up to date. Last backup just now. 192.168.1.20:7443 · Reached 2 minutes ago"
+        "Home laptop. Up to date. 192.168.1.20:7443 · Reached 2 minutes ago"
     );
     assert_eq!(data.devices_heading, words::backup_devices_heading(EN));
     assert_eq!(
@@ -1493,12 +1497,18 @@ fn moving_the_key_asks_only_for_a_real_move_and_says_when_the_keychain_refused()
     let set = |on: bool| {
         wire::backup_home_event::Kind::SetKeySync(wire::backup_home_event::SetKeySync { on })
     };
+    let moved = |page: &mut Page, on: bool| {
+        page.say(set(on));
+        page.say(wire::backup_home_event::Kind::KeyMoveConfirmed(
+            wire::backup_home_event::KeyMoveConfirmed {},
+        ));
+    };
     // ALREADY THERE: nothing to do.
     let mut page = Page::open(both());
     page.say(set(true));
     assert!(page.effects.is_empty());
     // Off the keychain: the seed leaves the synchronised store and stays here.
-    page.say(set(false));
+    moved(&mut page, false);
     page.serve();
     assert!(!page.shell.synced.contains_key(secrets::SEED_KEY));
     assert_eq!(
@@ -1512,7 +1522,7 @@ fn moving_the_key_asks_only_for_a_real_move_and_says_when_the_keychain_refused()
     assert!(!data.key_synced && data.notice.is_empty() && data.key_warning);
     assert_eq!(data.key_sync_label, "Save my key in iCloud Keychain");
     // And back in: the device copy goes, so there is one seed and not two.
-    page.say(set(true));
+    moved(&mut page, true);
     page.serve();
     assert_eq!(
         page.shell.synced.get(secrets::SEED_KEY).map(String::as_str),
@@ -1523,10 +1533,10 @@ fn moving_the_key_asks_only_for_a_real_move_and_says_when_the_keychain_refused()
 
     // A KEYCHAIN THAT REFUSES says so, and the key stays on this phone.
     let mut refusing = Page::open(both());
-    refusing.say(set(false));
+    moved(&mut refusing, false);
     refusing.serve();
     refusing.shell.synced_works = false;
-    refusing.say(set(true));
+    moved(&mut refusing, true);
     refusing.serve();
     let data = refusing.data();
     assert!(!data.key_synced);
@@ -1941,12 +1951,8 @@ fn in_this_backup_has_one_row_per_class_in_the_order_records_previews_originals(
         "Photo previews. 1,240 photos. Backed up"
     );
     // NO SECOND LIST of what is not backed up, and none of it per app.
-    assert!(data.apps_waiting.is_empty() && data.waiting_heading.is_empty());
     // EACH BACKUP DEVICE SAYS WHAT IT HOLDS.
-    assert_eq!(
-        data.destinations[0].held,
-        "Up to date \u{b7} Holds 5.1 GB \u{b7} can't open it"
-    );
+    assert_eq!(data.destinations[0].held, "Holds 5.1 GB \u{b7} Up to date");
 }
 
 #[test]
@@ -2002,7 +2008,7 @@ fn with_two_devices_a_class_says_which_hold_it_and_which_it_waits_for() {
             },
             wire::Destination {
                 classes: behind,
-                ..gateway("gw-2", "Office NAS", None, NOW - 2 * DAY, NOW - 2 * DAY)
+                ..gateway("gw-2", "Office Mac", None, NOW - 2 * DAY, NOW - 2 * DAY)
             },
         ],
         classes: aggregate,
@@ -2014,12 +2020,12 @@ fn with_two_devices_a_class_says_which_hold_it_and_which_it_waits_for() {
     assert_eq!(data.apps[0].status, "Backed up");
     let previews = &data.apps[1];
     assert_eq!(previews.detail, "All 1,240 on Home laptop");
-    assert_eq!(previews.note, "184 waiting for Office NAS");
+    assert_eq!(previews.note, "184 waiting for Office Mac");
     assert_eq!(
         (previews.status.as_str(), previews.waiting),
         ("1 of 2 devices", true)
     );
-    assert_eq!(data.apps[2].note, "282 waiting for Office NAS");
+    assert_eq!(data.apps[2].note, "282 waiting for Office Mac");
 }
 
 #[test]
@@ -2184,7 +2190,7 @@ fn a_backup_device_that_has_not_answered_says_when_it_last_did_and_what_to_check
         classes,
         ..gateway(
             "gw-1",
-            "Srikanth's Mac mini",
+            "Studio Mac mini",
             Some("192.168.1.20:7443"),
             NOW - 5 * DAY,
             NOW - 5 * DAY,
@@ -2196,33 +2202,25 @@ fn a_backup_device_that_has_not_answered_says_when_it_last_did_and_what_to_check
     assert_eq!(data.last_good, "Last good backup 5 days ago");
     assert_eq!(
         data.reason,
-        "Srikanth's Mac mini hasn't answered. Check it's awake and on the same network as this phone."
+        "Studio Mac mini hasn't answered. Check it's awake and on the same network as this phone."
     );
     // WHAT WAITS IS IN ITS ROW; there is no second list.
     assert_eq!(data.apps.len(), 3);
     assert_eq!(data.apps[1].note, "184 waiting for your backup device");
     assert_eq!(data.apps[2].note, "212 waiting for your backup device");
-    assert!(data.apps_waiting.is_empty() && data.waiting_heading.is_empty());
     // A healthy page carries none of it.
     let calm = Page::open(with_classes(all_held())).data();
-    assert_eq!(
-        (
-            calm.last_good.as_str(),
-            calm.reason.as_str(),
-            calm.waiting_heading.as_str()
-        ),
-        ("", "", "")
-    );
-    assert!(calm.apps_waiting.is_empty());
+    assert_eq!((calm.last_good.as_str(), calm.reason.as_str()), ("", ""));
 }
 
 #[test]
-fn what_travels_when_has_one_row_worth_the_rules_short_word_and_the_sentences_behind_it() {
+fn wi_fi_and_cellular_lists_the_three_rules_inline_with_one_picked() {
     let mut page = Page::open(both());
     let data = page.data();
-    assert_eq!(data.travel_heading, "What travels when");
-    assert_eq!(data.over_label, "Back up over");
-    assert_eq!(data.over_value, "Wi-Fi only");
+    assert_eq!(data.travel_heading, "Wi-Fi and cellular");
+    assert_eq!(data.recovery_heading, "Recovery");
+    assert_eq!(data.rule_choices.len(), 3);
+    assert!(data.rule_choices[0].picked, "Wi-Fi only is the default");
     // The three short words are the rule's, one for each sentence a member can pick.
     let shorts: Vec<String> = TransferRule::ALL.iter().map(|r| r.short(EN)).collect();
     assert_eq!(shorts, ["Wi-Fi only", "Wi-Fi and cellular", "On tap"]);
@@ -2233,8 +2231,13 @@ fn what_travels_when_has_one_row_worth_the_rules_short_word_and_the_sentences_be
         },
     ));
     let data = page.data();
-    assert_eq!(data.over_value, "Wi-Fi and cellular");
-    assert_eq!(data.rule_choices.iter().filter(|c| c.picked).count(), 1);
+    let picked: Vec<&str> = data
+        .rule_choices
+        .iter()
+        .filter(|c| c.picked)
+        .map(|c| c.stored.as_str())
+        .collect();
+    assert_eq!(picked, ["wifi-and-cellular-photos"]);
 }
 
 #[test]
@@ -2300,11 +2303,11 @@ mod check_my_backup {
 
     #[test]
     fn a_failure_is_a_failure_and_offers_a_pass() {
-        let mut wont = device("Office NAS", Verdict::WontOpen);
+        let mut wont = device("Office Mac", Verdict::WontOpen);
         wont.older_snapshot_ms = SUNDAY;
         let mut missing = device("Garage drive", Verdict::MissingFiles);
         missing.files_missing = 3;
-        let damaged = device("Parents' NAS", Verdict::DamagedFile);
+        let damaged = device("Parents' Mac", Verdict::DamagedFile);
         let state = drawn(&Check::resting(
             true,
             Some((vec![wont, missing, damaged], NOW)),
@@ -2362,14 +2365,14 @@ mod check_my_backup {
         let state = drawn(&Check::running(wire::CheckProgress {
             running: true,
             gateway_id: "id".to_owned(),
-            label: "Office NAS".to_owned(),
+            label: "Office Mac".to_owned(),
             done: 112,
             total: 260,
         }));
         assert!(state.running);
         assert!((state.fraction - 112.0 / 260.0).abs() < 1e-6);
         assert_eq!(state.rows[0].detail, "112 of 260 parts");
-        assert_eq!(state.status.unwrap().sentence, "Checking Office NAS");
+        assert_eq!(state.status.unwrap().sentence, "Checking Office Mac");
         assert_eq!(state.action, wire::BackupCheckAction::Stop as i32);
         assert_eq!(state.heading, "Checking");
     }
@@ -2400,7 +2403,7 @@ mod one_device_behind {
     fn office(change: impl FnOnce(&mut wire::Destination)) -> wire::BackupStatusResponse {
         let mut behind = gateway(
             "gw-2",
-            "Office NAS",
+            "Office Mac",
             Some("192.168.1.30:7443"),
             NOW - 2 * 86_400_000,
             NOW - 2 * 86_400_000,
@@ -2440,14 +2443,14 @@ mod one_device_behind {
             status.waiting = waiting(&[(wire::WaitReason::NoRoom, 212)]);
             let data = Page::open(status).data();
             let behind = &data.destinations[1].held;
-            assert!(!behind.starts_with("Up to date"), "{behind}");
+            assert!(!behind.ends_with("Up to date"), "{behind}");
             if lagging > 0 {
                 assert!(
-                    behind.starts_with("212 files behind \u{b7} Holds"),
+                    behind.starts_with("Holds") && behind.ends_with("212 files behind"),
                     "{behind}"
                 );
             } else {
-                assert!(behind.starts_with("Catching up"), "{behind}");
+                assert!(behind.ends_with("Catching up"), "{behind}");
             }
         }
     }
@@ -2459,7 +2462,7 @@ mod one_device_behind {
         let data = Page::open(office(|d| d.last_ack_ms = 0)).data();
         let row = &data.destinations[1];
         assert_eq!(row.backed_up, "Not backed up yet");
-        assert!(row.held.starts_with("Catching up"), "{}", row.held);
+        assert!(row.held.ends_with("Catching up"), "{}", row.held);
     }
 
     #[test]
@@ -2476,12 +2479,12 @@ mod one_device_behind {
         silent.classes = behind;
         let data = Page::open(silent).data();
         let line = data.line.expect("a line");
-        assert_eq!(line.status, "Office NAS is behind");
-        assert_eq!(line.sentence, "Office NAS is behind");
+        assert_eq!(line.status, "Office Mac is behind");
+        assert_eq!(line.sentence, "Office Mac is behind");
         assert_eq!(data.last_good, "Backed up to Home laptop just now");
         assert_eq!(line.tone, Tone::Attention as i32);
         assert!(
-            data.reason.starts_with("Office NAS hasn't answered since "),
+            data.reason.starts_with("Office Mac hasn't answered since "),
             "{}",
             data.reason
         );
@@ -2490,12 +2493,11 @@ mod one_device_behind {
                 .ends_with("Check it's awake and on the same network as this phone.")
         );
         let row = &data.destinations[1];
-        assert!(row.held.starts_with("184 files behind"), "{}", row.held);
-        assert!(data.apps_waiting.is_empty() && data.waiting_heading.is_empty());
-        assert_eq!(data.apps[1].note, "184 waiting for Office NAS");
+        assert!(row.held.ends_with("184 files behind"), "{}", row.held);
+        assert_eq!(data.apps[1].note, "184 waiting for Office Mac");
         assert_eq!(data.apps[1].status, "1 of 2 devices");
         assert!(
-            data.destinations[0].held.starts_with("Up to date"),
+            data.destinations[0].held.ends_with("Up to date"),
             "{}",
             data.destinations[0].held
         );
@@ -2514,14 +2516,14 @@ mod one_device_behind {
         .data();
         assert_eq!(
             too_large.line.expect("a line").status,
-            "Office NAS refused a file"
+            "Office Mac refused a file"
         );
         assert_eq!(
             too_large.reason,
-            "Office NAS refused a file as over its 83.8 MB limit. Update Centraid on this phone and on Office NAS, then back up again."
+            "Office Mac refused a file as over its 83.8 MB limit. Update Centraid on this phone and on Office Mac, then back up again."
         );
         assert_eq!(
-            too_large.destinations[1].held.split(" \u{b7} ").next(),
+            too_large.destinations[1].held.split(" \u{b7} ").last(),
             Some("Refused a file as too large")
         );
 
@@ -2532,7 +2534,7 @@ mod one_device_behind {
         .data();
         assert_eq!(
             other.line.expect("a line").status,
-            "Office NAS is refusing the backup"
+            "Office Mac is refusing the backup"
         );
         assert!(!other.reason.contains("no room"), "{}", other.reason);
         assert!(!other.reason.contains("full"), "{}", other.reason);
@@ -2545,13 +2547,13 @@ mod one_device_behind {
             d.reach = wire::WaitReason::Refused as i32;
         }))
         .data();
-        assert_eq!(data.line.expect("a line").status, "Office NAS is full");
+        assert_eq!(data.line.expect("a line").status, "Office Mac is full");
         assert_eq!(
             data.reason,
-            "Office NAS has no room left. Free some space on it, then back up again."
+            "Office Mac has no room left. Free some space on it, then back up again."
         );
         assert_eq!(
-            data.destinations[1].held.split(" \u{b7} ").next(),
+            data.destinations[1].held.split(" \u{b7} ").last(),
             Some("Full")
         );
     }
@@ -2561,14 +2563,14 @@ mod one_device_behind {
         let data = Page::open(office(|d| d.rolled_back = true)).data();
         assert_eq!(
             data.line.expect("a line").status,
-            "Office NAS has an older backup"
+            "Office Mac has an older backup"
         );
         assert_eq!(
             data.reason,
             "It holds an older backup than this phone sent. Back up now to bring it up to date."
         );
         assert_eq!(
-            data.destinations[1].held.split(" \u{b7} ").next(),
+            data.destinations[1].held.split(" \u{b7} ").last(),
             Some("Older backup than this phone sent")
         );
     }
@@ -3140,12 +3142,21 @@ mod what_a_member_reads {
                 .push(gateway("gw-2", "NAS", None, NOW - MINUTE, 0));
         }))
         .data();
-        assert_eq!(data.destinations[0].backed_up, "Last backup 2 minutes ago");
+        assert_eq!(data.destinations[0].held, "Up to date");
+        assert_eq!(data.destinations[0].backed_up, "");
         assert_eq!(data.destinations[1].backed_up, "Not backed up yet");
-        assert!(
-            data.destinations[0]
-                .accessibility_label
-                .contains("Last backup 2 minutes ago")
+    }
+
+    #[test]
+    fn a_device_row_reads_what_it_holds_then_how_it_stands() {
+        let data = Page::open(one(|r| {
+            r.destinations[0].held_bytes = 5_100_000_000;
+        }))
+        .data();
+        assert_eq!(data.destinations[0].held, "Holds 5.1 GB \u{b7} Up to date");
+        assert_eq!(
+            data.destinations[0].detail,
+            "192.168.1.20:7443 \u{b7} Reached 1 minute ago"
         );
     }
 
@@ -3174,7 +3185,7 @@ mod what_a_member_reads {
     #[test]
     fn check_my_backup_says_what_it_last_found_or_that_it_never_ran() {
         let paired = Page::open(steady()).data();
-        assert_eq!(paired.check_status, "Never checked");
+        assert_eq!(paired.check_status, "Opens a copy to prove it restores");
         assert!(!paired.check_warning);
         let mut kept = Page::over(steady());
         kept.shell.device.insert(
@@ -3202,7 +3213,7 @@ mod what_a_member_reads {
             .insert("backup.check".to_owned(), "later-build".to_owned());
         odd.send(E::Appeared(wire::Appeared {}));
         odd.serve();
-        assert_eq!(odd.data().check_status, "Never checked");
+        assert_eq!(odd.data().check_status, "Opens a copy to prove it restores");
     }
 
     #[test]
@@ -3252,7 +3263,7 @@ mod what_a_member_reads {
                 state.status.unwrap().sentence,
                 "The check didn't finish. Try again."
             );
-            assert_eq!(state.action_label, "Retry");
+            assert_eq!(state.action_label, "Try again");
             assert_eq!(state.action, wire::BackupCheckAction::Check as i32);
             assert!(
                 state.rows.is_empty(),
@@ -3274,7 +3285,7 @@ mod what_a_member_reads {
             let mut page = Check::resting(true, None);
             let effects = page.update(done(wire::VaultCalled::default()), &ctx);
             assert!(effects.is_empty());
-            assert_eq!(page.drawn(&ctx).action_label, "Retry");
+            assert_eq!(page.drawn(&ctx).action_label, "Try again");
             // A backup that opened: kept.
             let answer = wire::Response {
                 kind: Some(wire::response::Kind::CheckBackup(
@@ -3322,6 +3333,38 @@ mod what_a_member_reads {
             );
             assert!(effects.is_empty());
         }
+    }
+
+    #[test]
+    fn a_device_holding_every_file_is_backed_up_even_when_its_own_total_lags() {
+        let status = one(|r| {
+            r.classes = vec![wire::ClassStatus {
+                class: wire::BackupClass::Originals as i32,
+                total: 67,
+                held: 67,
+                backed_up: false,
+                waiting: vec![wire::Waiting {
+                    reason: wire::WaitReason::Gateway as i32,
+                    count: 67,
+                }],
+                ..Default::default()
+            }];
+            r.destinations[0].classes = vec![wire::ClassStatus {
+                class: wire::BackupClass::Originals as i32,
+                total: 0,
+                held: 67,
+                backed_up: false,
+                ..Default::default()
+            }];
+        });
+        let rows = crate::backup::classes::rows(EN, &reading(&status), NOW);
+        let originals = rows
+            .iter()
+            .find(|r| r.app_id == "originals")
+            .expect("originals row");
+        assert_eq!(originals.status, "Backed up");
+        assert!(!originals.waiting);
+        assert_eq!(originals.note, "");
     }
 
     #[test]
@@ -3421,5 +3464,356 @@ mod what_a_member_reads {
             data.line.as_ref().map(|l| l.sentence.as_str()),
             Some("Restoring photos. 3 of 10 back.")
         );
+    }
+}
+
+// ============================================================================
+// One state, one sentence (#1214, P5): pairs the audit saw drawn together
+// ============================================================================
+
+mod one_state_one_sentence {
+    use super::*;
+    use crate::backup::rule::{self, CheckKind, KeptCheck};
+    use wire::BackupClass as C;
+    use wire::WaitReason as W;
+
+    fn mini() -> wire::Destination {
+        wire::Destination {
+            held_bytes: 5_100 * MB,
+            classes: all_held(),
+            paired_at_ms: NOW - 30 * DAY,
+            ..gateway(
+                "gw-1",
+                "Mac mini",
+                Some("192.168.1.20"),
+                NOW - MINUTE,
+                NOW - 10 * MINUTE,
+            )
+        }
+    }
+
+    fn office(with: impl FnOnce(&mut wire::Destination)) -> wire::Destination {
+        let mut office = wire::Destination {
+            held_bytes: 4_700 * MB,
+            classes: all_held(),
+            paired_at_ms: NOW - 30 * DAY,
+            ..gateway(
+                "gw-2",
+                "Office Mac",
+                Some("192.168.1.21"),
+                NOW - MINUTE,
+                NOW - 10 * MINUTE,
+            )
+        };
+        with(&mut office);
+        office
+    }
+
+    fn two(office: wire::Destination) -> wire::BackupStatusResponse {
+        wire::BackupStatusResponse {
+            classes: all_held(),
+            total_bytes: 5 * GB,
+            confirmed_bytes: 5 * GB,
+            acked_at_ms: Some(NOW - 10 * MINUTE),
+            ..status(vec![mini(), office])
+        }
+    }
+
+    fn reason_of(data: &wire::BackupHomeData) -> (String, String, String) {
+        let line = data.line.clone().unwrap_or_default();
+        (line.sentence, data.last_good.clone(), data.reason.clone())
+    }
+
+    #[test]
+    fn a_device_that_passed_holds_its_size_and_nothing_it_cannot_open() {
+        let data = Page::open(two(office(|_| {}))).data();
+        for row in &data.destinations {
+            assert!(!row.held.contains("can't open"), "{}", row.held);
+        }
+        assert_eq!(data.destinations[0].held, "Holds 5.1 GB \u{b7} Up to date");
+    }
+
+    #[test]
+    fn a_device_that_does_not_know_this_phone_is_said_so_and_holds_nothing_for_the_rows() {
+        let revoked = two(office(|d| {
+            d.pair_again = true;
+            d.reach = W::PairAgain as i32;
+        }));
+        let data = Page::open(revoked.clone()).data();
+        let (sentence, last_good, reason) = reason_of(&data);
+        assert_eq!(sentence, "Office Mac doesn't know this phone");
+        assert_eq!(last_good, "Backed up to Mac mini 10 minutes ago");
+        assert_eq!(reason, words::backup_line_pair_again(EN));
+        for class in &data.apps {
+            assert_eq!(class.status, "1 of 2 devices", "{}", class.app_id);
+            assert!(!class.note.contains("Office Mac"), "{}", class.note);
+        }
+        assert!(
+            !data.destinations[1].held.contains("Catching up")
+                && !data.destinations[1].held.contains("behind"),
+            "{}",
+            data.destinations[1].held
+        );
+        assert_eq!(
+            data.destinations[1].detail.matches("Pair it again").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_device_that_answered_and_failed_to_store_is_refusing_never_silent() {
+        let full = two(office(|d| {
+            d.reach = W::RefusedOther as i32;
+            d.last_seen_ms = NOW - MINUTE;
+        }));
+        let data = Page::open(full).data();
+        let (sentence, _, reason) = reason_of(&data);
+        assert_eq!(sentence, "Office Mac is refusing the backup");
+        assert!(!reason.contains("hasn't answered"), "{reason}");
+        assert_eq!(data.condition(), wire::BackupCondition::Attention);
+    }
+
+    #[test]
+    fn a_pass_that_is_running_is_the_card_and_no_device_is_called_behind_beside_it() {
+        let stalled = two(office(|d| {
+            d.reach = W::Gateway as i32;
+            d.last_seen_ms = NOW - 2 * DAY;
+            d.behind_files = 12;
+        }));
+        let mut page = Page::open(stalled.clone());
+        assert_eq!(reason_of(&page.data()).0, "Office Mac is behind");
+        page.say(wire::backup_home_event::Kind::BackUpNow(
+            wire::backup_home_event::BackUpNow {},
+        ));
+        let data = page.data();
+        let (sentence, last_good, reason) = reason_of(&data);
+        assert_eq!(data.condition(), wire::BackupCondition::Running);
+        assert!(!data.progress.is_empty());
+        assert!(!sentence.contains("behind"), "{sentence}");
+        assert_eq!((last_good.as_str(), reason.as_str()), ("", ""));
+        // A RUN CANNOT MEND A PAUSED DEVICE: that one is still named while it runs.
+        let paused = two(office(|d| {
+            d.reach_state = wire::DestinationReach::Frozen as i32
+        }));
+        let mut page = Page::open(paused);
+        page.say(wire::backup_home_event::Kind::BackUpNow(
+            wire::backup_home_event::BackUpNow {},
+        ));
+        assert_eq!(reason_of(&page.data()).0, "Office Mac is paused");
+    }
+
+    #[test]
+    fn a_class_every_file_of_which_a_device_holds_is_held_there_whatever_its_records_say() {
+        let mut classes = all_held();
+        classes[2] = class(C::Originals, false, 67, 0, &[]);
+        let stale = office(|d| {
+            d.classes = vec![
+                class(C::Records, false, 0, 0, &[]),
+                class(C::Thumbnails, false, 67, 0, &[]),
+                class(C::Originals, false, 67, 0, &[]),
+            ];
+        });
+        let mut mac = mini();
+        mac.classes = vec![
+            class(C::Records, false, 0, 0, &[]),
+            class(C::Thumbnails, false, 67, 67, &[]),
+            class(C::Originals, false, 67, 67, &[]),
+        ];
+        let reading = wire::BackupStatusResponse {
+            classes,
+            ..status(vec![mac, stale])
+        };
+        let data = Page::open(reading).data();
+        let originals = &data.apps[2];
+        assert_eq!(originals.status, "1 of 2 devices");
+        assert_eq!(originals.detail, "All 67 on Mac mini");
+        assert_eq!(originals.note, "67 waiting for Office Mac");
+        for row in &data.apps {
+            assert!(
+                !(row.status == "Waiting" && row.detail.contains("67 of 67")),
+                "{row:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_verdict_the_check_page_keeps_is_the_rows_without_another_read() {
+        let mut page = Page::open(two(office(|_| {})));
+        assert_eq!(
+            page.data().check_status,
+            "Opens a copy to prove it restores"
+        );
+        let write = rule::write_check(KeptCheck {
+            kind: CheckKind::Opens,
+            at_ms: NOW - MINUTE,
+        });
+        page.secrets.absorb(
+            &[write],
+            &[wire::SecretAnswer {
+                ok: true,
+                ..Default::default()
+            }],
+        );
+        assert_eq!(page.data().check_status, "Checked 1 minute ago");
+        page.serve();
+    }
+
+    #[test]
+    fn a_verdict_older_than_the_newest_pairing_is_not_about_the_devices_now_paired() {
+        let fresh = two(office(|d| d.paired_at_ms = NOW - 2 * MINUTE));
+        let mut page = Page::over(fresh);
+        page.shell.device.insert(
+            "backup.check".to_owned(),
+            format!("opens:{}", NOW - 11 * MINUTE),
+        );
+        page.send(E::Appeared(wire::Appeared {}));
+        page.serve();
+        assert_eq!(
+            page.data().check_status,
+            "Opens a copy to prove it restores"
+        );
+    }
+
+    #[test]
+    fn the_check_page_puts_its_verdict_where_the_backup_page_reads_it() {
+        let shared = VaultSecrets::new();
+        let page = Page::over(steady());
+        let ctx = Ctx::new(&page.fake, &page.env);
+        let mut check = Check::sharing(shared.clone());
+        let answer = wire::Response {
+            kind: Some(wire::response::Kind::CheckBackup(
+                wire::CheckBackupResponse {
+                    devices: vec![wire::DeviceCheck {
+                        verdict: wire::device_check::Verdict::Opens as i32,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            )),
+        };
+        let effects = check.update(
+            wire::ScreenEvent {
+                kind: Some(E::OffThreadDone(wire::OffThreadDone {
+                    tag: super::super::check::JOB.to_owned(),
+                    bytes: wire::VaultCalled {
+                        response: answer.encode_to_vec(),
+                        error: None,
+                    }
+                    .encode_to_vec(),
+                })),
+            },
+            &ctx,
+        );
+        assert_eq!(effects.len(), 1);
+        check.update(
+            wire::ScreenEvent {
+                kind: Some(E::EffectResult(wire::EffectResult {
+                    effect_id: 0,
+                    outcome: Some(wire::effect_result::Outcome::Secrets(wire::SecretBatched {
+                        answers: vec![wire::SecretAnswer {
+                            ok: true,
+                            ..Default::default()
+                        }],
+                    })),
+                })),
+            },
+            &ctx,
+        );
+        let kept = shared
+            .device_value(rule::CHECK_KEY)
+            .expect("the verdict is in the shared cache");
+        assert!(
+            rule::kept_check_of(&kept).is_some_and(|kept| kept.kind == rule::CheckKind::Opens),
+            "{kept}"
+        );
+        // THE PAGE BENEATH HEARS IT: a pop alone sends Backup nothing, so it would keep drawing
+        // the never-checked line until something else made it read again.
+        let posts = ctx.finish().posts;
+        assert!(
+            posts.iter().any(|(screen, event)| screen == super::super::HOME
+                && matches!(&event.kind, Some(E::DataChanged(changed)) if changed.tables.is_empty())),
+            "{posts:?}"
+        );
+    }
+}
+
+mod moving_the_key {
+    use super::*;
+    use crate::backup::rule::{CheckKind, KeptCheck};
+
+    fn set(on: bool) -> wire::backup_home_event::Kind {
+        wire::backup_home_event::Kind::SetKeySync(wire::backup_home_event::SetKeySync { on })
+    }
+
+    #[test]
+    fn a_tap_on_the_keychain_link_asks_first_and_moves_nothing() {
+        let mut page = Page::open(both());
+        page.say(set(false));
+        page.serve();
+        assert!(
+            page.shell.synced.contains_key(secrets::SEED_KEY),
+            "the key has not moved"
+        );
+        let data = page.data();
+        assert!(data.key_synced);
+        let asked = data.key_move.expect("the confirm is up");
+        assert_eq!(asked.title, "Keep your recovery key off iCloud Keychain?");
+        assert_eq!(
+            asked.body,
+            "Your recovery key leaves iCloud Keychain and stays only on this phone. Save a copy, or losing this phone loses your vault."
+        );
+        assert_eq!(asked.confirm_label, "Move");
+        assert!(!asked.destructive);
+    }
+
+    #[test]
+    fn cancel_leaves_the_key_where_it_was_and_move_moves_it() {
+        let mut page = Page::open(both());
+        page.say(set(false));
+        page.say(wire::backup_home_event::Kind::KeyMoveCancelled(
+            wire::backup_home_event::KeyMoveCancelled {},
+        ));
+        page.serve();
+        assert!(page.data().key_move.is_none());
+        assert!(page.shell.synced.contains_key(secrets::SEED_KEY));
+        // A CONFIRM WITH NOTHING ASKED does nothing.
+        page.say(wire::backup_home_event::Kind::KeyMoveConfirmed(
+            wire::backup_home_event::KeyMoveConfirmed {},
+        ));
+        page.serve();
+        assert!(page.shell.synced.contains_key(secrets::SEED_KEY));
+
+        page.say(set(false));
+        page.say(wire::backup_home_event::Kind::KeyMoveConfirmed(
+            wire::backup_home_event::KeyMoveConfirmed {},
+        ));
+        page.serve();
+        assert!(!page.shell.synced.contains_key(secrets::SEED_KEY));
+        let data = page.data();
+        assert!(data.key_move.is_none() && !data.key_synced);
+        page.say(set(true));
+        let asked = page.data().key_move.expect("asked again, the other way");
+        assert_eq!(asked.title, "Save your recovery key in iCloud Keychain?");
+        assert_eq!(
+            asked.body,
+            "Your recovery key goes to iCloud Keychain, so a new phone signed in to your account can restore your vault."
+        );
+    }
+
+    #[test]
+    fn the_check_page_footer_ignores_a_verdict_from_before_the_newest_pairing() {
+        let now = Check::now_ms();
+        let kept = KeptCheck {
+            kind: CheckKind::Opens,
+            at_ms: now - 11 * MINUTE,
+        };
+        let page = Check::resting(true, None)
+            .kept(Some(kept))
+            .paired_since(Some(now - 2 * MINUTE));
+        let shell = Page::over(steady());
+        let ctx = Ctx::new(&shell.fake, &shell.env);
+        let state = page.drawn(&ctx);
+        assert_eq!(state.status.unwrap().sentence, "Not checked");
+        assert_eq!(state.action_label, "Check my backup");
     }
 }

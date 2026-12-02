@@ -102,8 +102,6 @@ import centraid.core.v1.WordsEnterEvent
 import centraid.core.v1.WordsEnterState
 import centraid.core.v1.WordsMakeEvent
 import centraid.core.v1.WordsMakeState
-import centraid.core.v1.WordsNameTyped
-import centraid.core.v1.WordsOwnToggled
 import centraid.core.v1.WordsPrimary
 import centraid.core.v1.WordsRestoreTapped
 import centraid.core.v1.WordsSaveCopy
@@ -185,22 +183,6 @@ internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -
         },
     ) {
         WordsHead(state.title, state.body)
-        // CHOOSE (R-1047-E18): the vault's name, and whether it gets its own
-        // recovery key.
-        if (state.name_label.isNotEmpty()) {
-            EndpointField(
-                label = state.name_label,
-                value = state.name,
-                enabled = true,
-                name = true,
-                onEdit = { text -> onEvent(WordsMakeEvent(name = WordsNameTyped(text = text))) },
-            )
-        }
-        if (state.own_label.isNotEmpty()) {
-            WordsCheckbox(state.own_label, state.own_on, testTag = "words-make-own") { on ->
-                onEvent(WordsMakeEvent(own = WordsOwnToggled(on = on)))
-            }
-        }
         if (state.words.isNotEmpty()) ShownWords(state.words)
         // WHERE THE KEY IS KEPT, in the platform's own words: something the member should act
         // on (Save a copy), so it is amber.
@@ -463,17 +445,6 @@ internal fun WordsEntryScreen(
                 },
             )
         }
-        // A HELD RESTORE NAMES the vaults on their own words it will also
-        // bring back (R-1047-E18).
-        if (state.held_keys_label.isNotEmpty()) {
-            Column(
-                Modifier.testTag("words-held-keys"),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                KitText(state.held_keys_label, KitType.Meta, Surface.meta)
-                WordsHeldKeys(state.held_keys)
-            }
-        }
         if (state.progress.isNotEmpty()) {
             Row(
                 Modifier.testTag("words-progress").semantics(mergeDescendants = true) { },
@@ -481,29 +452,6 @@ internal fun WordsEntryScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 KitSpinner(state.progress)
-            }
-        }
-        // R3 (#1209): the order the vault comes back in. The vault opens when the records are back;
-        // previews, then originals, follow. Counts are said on Home afterwards.
-        if (state.restore_rows.isNotEmpty()) {
-            Column(Modifier.testTag("words-restore-rows")) {
-                state.restore_rows.forEach { row ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp)
-                            .testTag("words-restore-" + row.name)
-                            .semantics(mergeDescendants = true) { },
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            KitText(row.name, KitType.Row, Surface.ink)
-                            if (row.detail.isNotEmpty()) KitText(row.detail, KitType.Meta, Surface.meta)
-                        }
-                        KitText(row.state, KitType.Meta, Surface.meta)
-                    }
-                }
             }
         }
     }

@@ -1,0 +1,23 @@
+room app_place key="notes/journal"
+  header title="Notes" subtitle="1 entry"
+    key add sym="Plus" "New entry" #header/add
+  band home=#band/home search=#band/search more=#band/more
+    tab "Notes" sym="FileText" #tab/notes
+    tab "Notebooks" sym="Book" #tab/notebooks
+    tab "Journal" sym="PenLine" selected #tab/journal
+    menu title="Notes" sheet #band/more/menu
+      section
+        item "Import" sym="Download" chevron #more/import
+        item "Tags" secondary="Every tag and its notes" sym="Tag" chevron #more/tags
+        item "Export" sym="Upload" chevron #more/export
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
+  ready
+    section #section/entries "Journal"
+      row #journal/01900000-0000-7000-8000-000000001040 "Morning Walk" snippet="Clear sky over the harbour." meta="Today" swipe="Move to trash" #journal/01900000-0000-7000-8000-000000001040/swipe
+        menu #journal/01900000-0000-7000-8000-000000001040/menu
+          section
+            item "Open" #journal/01900000-0000-7000-8000-000000001040/menu/open
+            item "Pin" #journal/01900000-0000-7000-8000-000000001040/menu/pin
+            item "Share" #journal/01900000-0000-7000-8000-000000001040/menu/share
+            item "Select" #journal/01900000-0000-7000-8000-000000001040/menu/select
+            item "Move to trash" destructive #journal/01900000-0000-7000-8000-000000001040/menu/trash

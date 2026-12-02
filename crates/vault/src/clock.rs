@@ -65,16 +65,13 @@ pub const CLOCK_BOUND_DAYS: i64 = 7;
 /// # Errors
 /// A database error.
 pub fn is_credible(connection: &rusqlite::Connection, now_ms: i64) -> crate::error::Result<bool> {
-    let written: Option<String> = connection
+    let written_ms: Option<i64> = connection
         .query_row("SELECT written_at FROM vault", [], |row| row.get(0))
         .or_else(|error| match error {
             rusqlite::Error::QueryReturnedNoRows => Ok(None),
             other => Err(other),
         })?;
-    let Some(written_ms) = written
-        .as_deref()
-        .and_then(crate::time::recurrence::parse_instant_ms)
-    else {
+    let Some(written_ms) = written_ms else {
         return Ok(true);
     };
     Ok((now_ms - written_ms).abs() <= CLOCK_BOUND_DAYS * 86_400_000)
@@ -91,7 +88,9 @@ pub fn writes_and_written_at(
     use rusqlite::OptionalExtension as _;
     Ok(connection
         .query_row("SELECT writes, written_at FROM vault", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+            let writes: i64 = row.get(0)?;
+            let written_at: Option<i64> = row.get(1)?;
+            Ok((writes, written_at.map(format_iso_ms)))
         })
         .optional()?
         .unwrap_or((0, None)))

@@ -10,8 +10,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::rules::code::{Code, Refusal};
-use crate::rules::ids::{Digest, GatewayId, Name, Nonce, Secret, Signature, Token, VaultId};
+use crate::rules::code::{Code, Refusal, RefusalBody};
+use crate::rules::ids::{
+    Digest, GatewayId, Name, Nonce, Secret, Signature, Token, TokenHash, VaultId,
+};
+
+/// The iroh ALPN protocol identifier for Centraid backup gateways.
+pub const ALPN: &[u8] = b"centraid-backup/1";
 
 /// The header an object's digest travels in, both ways: `blake3=<64 hex>`.
 pub const DIGEST_HEADER: &str = "content-digest";
@@ -19,6 +24,125 @@ pub const DIGEST_HEADER: &str = "content-digest";
 /// The header every refusal also carries its code in, so the answer to a
 /// `HEAD` — which has no body — still says which refusal it is.
 pub const CODE_HEADER: &str = "centraid-code";
+
+/// One RPC request header sent as `u32be(json_len) || json` at the start of a
+/// bidirectional QUIC stream. For `RpcOp::Bundle`, raw `rules::bundle` binary
+/// frames follow immediately on the same stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RpcRequest {
+    pub op: RpcOp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<Token>,
+}
+
+/// Every gateway operation multiplexed onto one bidirectional QUIC stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum RpcOp {
+    Info,
+    Nonce,
+    Pair {
+        request: PairRequest,
+    },
+    Head {
+        vault: VaultId,
+    },
+    SetHead {
+        vault: VaultId,
+        request: SetHead,
+    },
+    Snapshots {
+        vault: VaultId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<Name>,
+        limit: usize,
+    },
+    Held {
+        vault: VaultId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<Name>,
+        limit: usize,
+    },
+    Objects {
+        vault: VaultId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<Name>,
+        limit: usize,
+    },
+    Exists {
+        vault: VaultId,
+        names: Vec<Name>,
+    },
+    /// Followed on the request stream by `content_length` bytes of `rules::bundle` frames.
+    Bundle {
+        vault: VaultId,
+        content_length: u64,
+    },
+    /// Response is `RpcResponse::Object` followed by `size` raw bytes.
+    Get {
+        vault: VaultId,
+        name: Name,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<String>,
+    },
+    HeadObject {
+        vault: VaultId,
+        name: Name,
+    },
+    /// Response is `RpcResponse::FetchStream` followed by `rules::bundle` frames.
+    Fetch {
+        vault: VaultId,
+        names: Vec<Name>,
+    },
+    Check {
+        vault: VaultId,
+        request: CheckRequest,
+    },
+    Delete {
+        vault: VaultId,
+        request: DeleteRequest,
+    },
+    Undo {
+        vault: VaultId,
+        request: UndoRequest,
+    },
+    Revoke {
+        vault: VaultId,
+    },
+    /// Store an opaque signed Pkarr discovery packet for hourly re-announcement.
+    PutDiscoveryPacket {
+        vault: VaultId,
+        slot: u8,
+        packet: Vec<u8>,
+    },
+}
+
+/// One RPC response header sent as `u32be(json_len) || json` at the start of
+/// the server's half of the QUIC stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum RpcResponse {
+    /// JSON answer body (Info, NonceAnswer, Paired, HeadView, BundleAnswer, etc.).
+    Ok {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<serde_json::Value>,
+    },
+    /// Followed on the response stream by `size` raw bytes.
+    Object {
+        size: u64,
+        total_size: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<Digest>,
+        #[serde(default)]
+        partial: bool,
+    },
+    /// Answer to `HeadObject`.
+    ObjectStat { size: u64, digest: Digest },
+    /// Followed on the response stream by `total_bytes` of `rules::bundle` frames.
+    FetchStream { total_bytes: u64 },
+    /// A protocol refusal or internal fault.
+    Refused { refusal: Box<RefusalBody> },
+}
 
 /// `GET /v1/info`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +208,7 @@ pub struct ClaimView {
     #[serde(default)]
     pub head_seen: Option<Name>,
     pub nonce: Nonce,
+    pub token_hash: TokenHash,
     pub signature: Signature,
 }
 
@@ -94,7 +219,7 @@ pub struct ReadBody {
 }
 
 /// A pairing by secret: the secret from the QR, and the vault key's
-/// signature over its hash and the nonce (E7).
+/// signature over its hash, the nonce, and the client-generated token hash (E7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretBody {
     pub secret: Secret,
@@ -109,8 +234,8 @@ pub struct NonceAnswer {
     pub ttl_ms: i64,
 }
 
-/// `POST /v1/pair`. Every kind carries a nonce from `POST /v1/nonce`, signed
-/// into its preimage and spent by the request, whatever its outcome.
+/// `POST /v1/pair`. Every kind carries a nonce from `POST /v1/nonce` and the
+/// BLAKE3 hash of the client-generated bearer token, signed into its preimage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairRequest {
     pub vault_id: VaultId,
@@ -119,6 +244,8 @@ pub struct PairRequest {
     pub label: String,
     pub kind: PairKind,
     pub nonce: Nonce,
+    /// BLAKE3 of the 32-byte random bearer token generated by the client.
+    pub token_hash: TokenHash,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<SecretBody>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -127,11 +254,12 @@ pub struct PairRequest {
     pub read: Option<ReadBody>,
 }
 
-/// What `POST /v1/pair` answers. **The only time the token exists outside the
-/// phone**: the gateway keeps its BLAKE3 and cannot print it again.
+/// What `POST /v1/pair` answers: confirms the client-generated `token_hash`
+/// was admitted at `epoch` without ever sending the raw bearer token over the
+/// wire during grant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paired {
-    pub token: Token,
+    pub token_hash: TokenHash,
     /// The epoch the token writes at; 0 for a read grant.
     pub epoch: u64,
     pub gateway_id: GatewayId,
@@ -514,6 +642,7 @@ mod tests {
             label: "Ada's phone".to_owned(),
             kind: PairKind::Secret,
             nonce: Nonce::from_bytes([3; 40]),
+            token_hash: TokenHash::from_bytes([5; 32]),
             secret: Some(SecretBody {
                 secret: Secret::from_bytes([2; 16]),
                 signature: Signature::from_bytes([4; 64]),
@@ -562,7 +691,7 @@ mod tests {
     #[test]
     fn info_label_is_omitted_when_none_and_carried_when_some() {
         let bare = Info {
-            gateway_id: GatewayId::from_bytes([7; 16]),
+            gateway_id: GatewayId::from_bytes([7; 32]),
             protocol: 1,
             time_ms: 42,
             label: None,

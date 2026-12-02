@@ -110,8 +110,6 @@ struct Backup {
     /// The one-time recovery-key prompt was answered (read from the device store).
     key_prompt_answered: bool,
     notify_ask_dismissed: bool,
-    /// What the last "Check my backup" found and when, from the device store; `None` before one.
-    check_kept: Option<rule::KeptCheck>,
     /// The platform took a background window; `None` before it says.
     registered: Option<bool>,
     /// The platform's reading of its synchronised store; `None` before it says.
@@ -126,6 +124,9 @@ struct Backup {
     /// until this page opens anew (the next pass is what reaches it).
     found: bool,
     notice: Notice,
+    /// The keychain move the member asked for and has not answered yet: `Some(on)` while the
+    /// confirm is up (owner, 2026-11-30). Nothing moves until they press Move.
+    key_move: Option<bool>,
     /// Secret batches wait their turn: one in flight at a time, so an answer
     /// finds its job.
     in_flight: Option<(Job, Vec<wire::SecretOp>)>,
@@ -144,13 +145,13 @@ impl Backup {
             include_videos: true,
             key_prompt_answered: false,
             notify_ask_dismissed: false,
-            check_kept: None,
             registered: None,
             synced: None,
             backing_up_now: false,
             rediscovery: Rediscovery::default(),
             foreground: true,
             found: false,
+            key_move: None,
             notice: Notice::None,
             in_flight: None,
             waiting: VecDeque::new(),
@@ -280,10 +281,9 @@ impl Backup {
                     rule::key_prompt_answered(answers.get(2..).unwrap_or_default());
                 self.notify_ask_dismissed =
                     rule::notify_ask_dismissed(answers.get(2..).unwrap_or_default());
-                self.check_kept = rule::kept_check(answers.get(rule::CHECK_ANSWER + 2));
                 self.settled = true;
             }
-            Job::CheckKept => self.check_kept = rule::kept_check(answers.first()),
+            Job::CheckKept => self.secrets.absorb(&ops, answers),
             Job::Prompt | Job::NotifyDismissed => {}
             Job::Forget(_) => self.secrets.absorb(&ops, answers),
             Job::Rule(_) | Job::Videos => {
@@ -451,10 +451,15 @@ impl Backup {
         Vec::new()
     }
 
-    fn set_key_sync(&mut self, on: bool, ctx: &Ctx) -> Vec<wire::Effect> {
+    fn ask_key_move(&mut self, on: bool, ctx: &Ctx) {
         let key = self.key(ctx);
         // ONLY A MOVE THE SCREEN OFFERS: a key held, a keychain to move it to, and
         // somewhere it is not already.
+        self.key_move = (key.held && !key.place.is_empty() && on != key.synced).then_some(on);
+    }
+
+    fn set_key_sync(&mut self, on: bool, ctx: &Ctx) -> Vec<wire::Effect> {
+        let key = self.key(ctx);
         if !key.held || key.place.is_empty() || on == key.synced {
             return Vec::new();
         }
@@ -488,13 +493,24 @@ impl Backup {
             // UNDO IS THE CORE'S: the row offers it only once the reading says the phone holds
             // deletes there (#1191), and the signed undo is the core's door, not built yet.
             Some(B::UndoHeld(undo)) => self.undo(&undo.gateway_id, ctx),
-            Some(B::SetKeySync(set)) => self.set_key_sync(set.on, ctx),
+            Some(B::SetKeySync(set)) => {
+                self.ask_key_move(set.on, ctx);
+                Vec::new()
+            }
+            Some(B::KeyMoveConfirmed(_)) => match self.key_move.take() {
+                Some(on) => self.set_key_sync(on, ctx),
+                None => Vec::new(),
+            },
+            Some(B::KeyMoveCancelled(_)) => {
+                self.key_move = None;
+                Vec::new()
+            }
             Some(B::KeyPromptAnswered(_)) => {
                 self.key_prompt_answered = true;
                 self.run(Job::Prompt)
             }
             // ALLOW NOTIFICATIONS goes to the one notification service, which starts the system prompt
-            // through the path the agenda's own reminders use.
+            // through the path Reminders uses.
             Some(B::NotifyAllow(_)) => {
                 ctx.alerts().ask(ctx);
                 Vec::new()
@@ -664,16 +680,16 @@ impl Backup {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-        // HOW IT STANDS LEADS, then what it holds (#1144): a row that said nothing would read as
-        // health by absence, so every device says its state, "Up to date" included (#1188, NB1).
+        // WHAT IT HOLDS, THEN HOW IT STANDS ("Holds 5.1 GB · Up to date", BA-3): a row that said
+        // nothing would read as health by absence, so every device says its state (#1188, NB1).
         let held = [
-            Some(states::standing_words(locale, destination)),
             (destination.held_bytes != 0).then(|| {
                 fill(
                     &words::backup_held(locale),
                     &[("size", &bytes(destination.held_bytes))],
                 )
             }),
+            Some(states::standing_words(locale, destination)).filter(|said| !said.is_empty()),
         ]
         .into_iter()
         .flatten()
@@ -686,17 +702,13 @@ impl Backup {
         } else {
             String::new()
         };
-        // WHEN THIS GATEWAY LAST ACKNOWLEDGED A BACKUP, apart from when it was reached: a device
-        // can answer every hour and hold nothing newer than last week (#1188).
-        let backed_up = destination.last_ack_ms.map_or_else(
-            || words::backup_dest_acked_never(locale),
-            |at| {
-                fill(
-                    &words::backup_dest_acked(locale),
-                    &[("when", &line::ago(locale, at, self.now_ms()))],
-                )
-            },
-        );
+        // ONE LINE SAYS HOW IT STANDS (BA-3): the card says when the backup was last made, so the
+        // row adds a second line only for a device that never acknowledged one.
+        let backed_up = if destination.last_ack_ms.is_none() {
+            words::backup_dest_acked_never(locale)
+        } else {
+            String::new()
+        };
         let notes = states::notes(locale, zone, destination);
         let accessibility_label = [label.as_str(), &held, &backed_up, &detail]
             .into_iter()
@@ -926,6 +938,11 @@ impl Backup {
                 )
             }
             // ONE DEVICE BEHIND, FULL OR HOLDING AN OLDER BACKUP names its reason (#1188, NB1).
+            (_, Some(reading))
+                if !frozen && !line::names_a_device(reading, self.backing_up_now) =>
+            {
+                (String::new(), String::new())
+            }
             (_, Some(reading)) if !frozen => (
                 line::behind_last_good(locale, reading, now),
                 line::behind_reason(locale, ctx.zone(), reading, now).unwrap_or_default(),
@@ -973,6 +990,30 @@ impl Backup {
                 .collect(),
             add_destination: (!add_label.is_empty()).then(routes::add_destination),
             add_destination_label: add_label,
+            key_move: self
+                .key_move
+                .filter(|_| key.held && !key.place.is_empty())
+                .map(|on| {
+                    let place = [("place", key.place.as_str())];
+                    let (title, body) = if on {
+                        (
+                            backup_home::key_move_on_title(locale),
+                            backup_home::key_move_on_body(locale),
+                        )
+                    } else {
+                        (
+                            backup_home::key_move_off_title(locale),
+                            backup_home::key_move_off_body(locale),
+                        )
+                    };
+                    wire::Confirm {
+                        title: fill(&title, &place),
+                        body: fill(&body, &place),
+                        confirm_label: backup_home::key_move_label(locale),
+                        destructive: false,
+                        warning: String::new(),
+                    }
+                }),
             pair_again_label: if any_pair_again {
                 words::backup_card_pair_again(locale)
             } else {
@@ -1028,12 +1069,12 @@ impl Backup {
                 .then(|| Self::unpaired(locale)),
             last_good,
             reason,
-            // DEPRECATED (#1209): what waits is inside each class row now.
-            waiting_heading: String::new(),
-            apps_waiting: Vec::new(),
             travel_heading: words::backup_travel_heading(locale),
-            over_label: words::backup_over(locale),
-            over_value: self.rule.short(locale),
+            recovery_heading: if frozen {
+                String::new()
+            } else {
+                words::backup_recovery_heading(locale)
+            },
             key_summary,
             restore_label: if frozen {
                 String::new()
@@ -1057,7 +1098,7 @@ impl Backup {
                 .and_then(|(read, stored)| states::rate_sentence(locale, read, stored))
                 .unwrap_or_default(),
             check_warning: self
-                .check_kept
+                .check_kept()
                 .is_some_and(|kept| kept.kind == rule::CheckKind::Problem),
             posture: Self::posture(locale, ctx.platform()),
             check: Some(super::routes::check()),
@@ -1088,11 +1129,11 @@ impl Backup {
         }
     }
 
-    /// "Checked 2 days ago", "Found a problem 2 days ago" or "Never checked", from the verdict
+    /// "Checked 2 days ago", "Found a problem 2 days ago" or "Opens a copy to prove it restores", from the verdict
     /// this phone kept.
     fn check_status(&self, locale: Locale, now_ms: i64) -> String {
         use crate::strings::backup_check as check;
-        let Some(kept) = self.check_kept else {
+        let Some(kept) = self.check_kept() else {
             return check::check_row_never(locale);
         };
         let when = line::ago(locale, kept.at_ms, now_ms).to_lowercase();
@@ -1101,6 +1142,21 @@ impl Backup {
             rule::CheckKind::Problem => check::check_foot_problem(locale),
         };
         fill(&sentence, &[("when", &when)])
+    }
+
+    /// THE VERDICT "Check my backup" kept, from the cache the check page writes into, so this row
+    /// and that page read one value. A verdict from before the newest pairing is about devices
+    /// that are not all the ones paired now, so it is none.
+    fn check_kept(&self) -> Option<rule::KeptCheck> {
+        let kept = rule::kept_check_of(&self.secrets.device_value(rule::CHECK_KEY)?)?;
+        let newest_pairing = self
+            .destinations()
+            .iter()
+            .filter_map(|d| d.paired_at_ms)
+            .max();
+        newest_pairing
+            .is_none_or(|paired| kept.at_ms >= paired)
+            .then_some(kept)
     }
 
     /// HOW BACKUP RUNS on this platform, never as continuous: what the OS keeps going after the

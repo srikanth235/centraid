@@ -1,0 +1,44 @@
+package dev.centraid.android.session
+
+import android.content.Context
+import java.io.File
+import java.util.UUID
+
+/** Cache leases for files handed to another app through FileProvider. */
+internal object ShareCopyCache {
+    private val lock = Any()
+    private val retained = mutableSetOf<String>()
+
+    private fun root(context: Context) = File(context.applicationContext.cacheDir, "shared-copies")
+
+    fun create(context: Context): File {
+        sweep(context)
+        return File(root(context), UUID.randomUUID().toString()).apply {
+            check(mkdirs()) { "could not create a share copy directory" }
+        }
+    }
+
+    fun retain(directory: File) {
+        synchronized(lock) { retained += directory.absolutePath }
+    }
+
+    fun discard(directory: File) {
+        synchronized(lock) { retained.remove(directory.absolutePath) }
+        directory.deleteRecursively()
+    }
+
+    /** Called at shell startup and after returning from the Android share target. */
+    fun sweep(context: Context, clearRetained: Boolean = false) {
+        val keep = synchronized(lock) {
+            if (clearRetained) retained.clear()
+            retained.toSet()
+        }
+        root(context).listFiles()?.forEach { child ->
+            if (child.absolutePath !in keep) child.deleteRecursively()
+        }
+    }
+
+    fun sweepScratch(context: Context) {
+        File(context.applicationContext.cacheDir, "photo-original-scratch").deleteRecursively()
+    }
+}

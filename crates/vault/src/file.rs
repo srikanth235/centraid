@@ -25,11 +25,11 @@
 use std::cell::{Cell, Ref, RefCell};
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::clock::{Clock, ClockIds, Ids, SystemClock};
 use crate::error::{Result, VaultError};
-use crate::format::{APPLICATION_ID, EARLIER_APPLICATION_ID, SCHEMA_DIGEST};
+use crate::format::{APPLICATION_ID, EARLIER_APPLICATION_ID, INDEX_APPLICATION_ID, SCHEMA_DIGEST};
 use crate::migrations::head_version;
 
 /// THE PAGE SIZE, PINNED (#1029 §1).
@@ -71,6 +71,101 @@ pub fn durability_pragmas(apple: bool) -> Vec<(&'static str, &'static str)> {
         list.push(("checkpoint_fullfsync", "ON"));
     }
     list
+}
+
+/// Where the attached index file lives: `<stem>.index.db` beside the vault (#1214, A15).
+fn index_file_path(path: &Path) -> PathBuf {
+    path.with_extension("index.db")
+}
+
+/// What is at the index path.
+enum IndexFile {
+    /// Nothing is there: founded now, and everything is owed to it.
+    Missing,
+    /// This build's index file, whole.
+    Current,
+    /// Blank, damaged or from an older rung: derived data, so it is founded again.
+    Stale,
+    /// A database that is not ours: refused, never overwritten.
+    Foreign(i64),
+}
+
+/// Refuse a current-rung file whose schema differs from this build's.
+fn check_schema_connection(connection: &Connection, path: &Path) -> Result<()> {
+    let found = crate::format::schema_digest(connection)?;
+    if found == SCHEMA_DIGEST {
+        return Ok(());
+    }
+    Err(VaultError::SchemaMismatch {
+        path: path.to_path_buf(),
+        found,
+        expected: SCHEMA_DIGEST.to_owned(),
+    })
+}
+
+/// Look at the file at the index path WITHOUT changing it (it is opened read-only): a database that
+/// is not this build's index file is left exactly as it was found.
+/// `self_id` is the vault's own person (`None` before the vault is founded). A file whose
+/// `index_state` names another vault, or another tokenizer version, is derived data of the wrong
+/// kind and is founded again.
+fn inspect_index(index: &Path, self_id: Option<&str>) -> Result<IndexFile> {
+    if !index.exists() {
+        return Ok(IndexFile::Missing);
+    }
+    let Ok(connection) = Connection::open_with_flags(
+        index,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return Ok(IndexFile::Stale);
+    };
+    let Ok(application_id) =
+        connection.query_row("PRAGMA application_id", [], |row| row.get::<_, i64>(0))
+    else {
+        return Ok(IndexFile::Stale);
+    };
+    if application_id == 0 {
+        return Ok(IndexFile::Stale);
+    }
+    if application_id != INDEX_APPLICATION_ID {
+        return Ok(IndexFile::Foreign(application_id));
+    }
+    let version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap_or(-1);
+    if version != crate::migrations::index_head_version()
+        || quick_check(&connection).is_err()
+        || !crate::index::state_is_current(&connection, self_id)
+    {
+        return Ok(IndexFile::Stale);
+    }
+    Ok(IndexFile::Current)
+}
+
+/// Found the index file beside a vault from its own ladder, atomically (a side file, flushed,
+/// renamed), replacing whatever derived file was there.
+fn found_index_file(vault_path: &Path) -> Result<()> {
+    let index = index_file_path(vault_path);
+    remove_founding_leftovers(&index);
+    let side = founding_path(&index);
+    remove_founding_leftovers(&side);
+    {
+        let connection = Connection::open(&side)?;
+        connection.pragma_update(None, "page_size", PAGE_SIZE)?;
+        connection.pragma_update(None, "auto_vacuum", "NONE")?;
+        for (name, value) in durability_pragmas(cfg!(target_vendor = "apple")) {
+            connection.pragma_update(None, name, value)?;
+        }
+        connection.pragma_update(None, "application_id", INDEX_APPLICATION_ID)?;
+        crate::migrations::run_index_from(&connection, 0)?;
+        connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        connection
+            .close()
+            .map_err(|(_, error)| VaultError::from(error))?;
+    }
+    sync_file(&side)?;
+    std::fs::rename(&side, &index)?;
+    sync_directory(&index)?;
+    Ok(())
 }
 
 /// Where a founding is built before it takes its name.
@@ -131,29 +226,6 @@ fn remove_founding_leftovers(side: &Path) {
     }
 }
 
-/// **No plaintext copy of the vault stays beside it** (#1191, V16). An earlier build wrote a
-/// gzipped copy of the whole file, `locker_key` included, to `snapshots/` before a migration and
-/// never read or deleted it. Its files are removed at open, and the directory with them when
-/// nothing else is in it.
-fn remove_pre_migration_copies(path: &Path) {
-    let Some(dir) = path.parent().map(|parent| parent.join("snapshots")) else {
-        return;
-    };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with("snapshot-") && name.ends_with(".db.gz")
-            || name.starts_with("snapshot.building")
-        {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
-    let _ = std::fs::remove_dir(&dir);
-}
-
 /// Flush a file's contents and length to the disk.
 fn sync_file(path: &Path) -> Result<()> {
     std::fs::File::open(path)?.sync_all()?;
@@ -202,6 +274,10 @@ pub(crate) fn quick_check(connection: &Connection) -> Result<()> {
 
 /// How a vault file was opened.
 pub struct Vault {
+    /// Lazily opened read-only WAL connection seeing the last committed state (exact pre-commit
+    /// snapshot while `connection` holds an uncommitted write transaction). Declared before
+    /// `connection` so Rust always drops it first.
+    snapshot: RefCell<Option<Connection>>,
     connection: Held,
     path: PathBuf,
     schema_version: i64,
@@ -216,10 +292,6 @@ pub struct Vault {
     /// The index's words, read through a cache that checks itself against the
     /// table ([`crate::words`]).
     words: crate::words::Words,
-    /// The statements of the page reads since [`Vault::tap_pages`], while a test
-    /// is asking what they plan to do ([`crate::plans`]); `None` otherwise, which
-    /// is every run that is not a plan test.
-    pub(crate) page_tap: RefCell<Option<Vec<crate::plans::TappedPage>>>,
     /// THE LOCAL CONTENT STORE, where bytes that are not text go.
     ///
     /// `core_content_item.content_uri` is `blob:blake3-<hex>` for anything
@@ -235,6 +307,9 @@ pub struct Vault {
     /// been closed (checkpointed, `PRAGMA optimize`d) behind the core's back since the last
     /// snapshot, so that snapshot reads every range ([`crate::backup::snapshot`]).
     pub(crate) fresh_open: Cell<bool>,
+    /// Tracks whether any blob, renter, or entity purge timestamp changed since the last
+    /// snapshot's blob scan so non-blob incremental snapshots reuse `prior.blobs` in O(1).
+    pub(crate) blob_track: Cell<crate::backup::snapshot::BlobSnapshotTrack>,
 }
 
 impl Vault {
@@ -326,10 +401,19 @@ impl Vault {
             }
             return Err(error);
         }
+        // The derived index is founded by `attach_index` after the vault has its name. A founding
+        // killed between the two leaves a vault with no index, which the next open founds and owes
+        // every entity; creating it here as well would immediately make `attach_index` replace it
+        // because its initial `index_state` does not yet name this vault.
         let connection = Connection::open(&path)?;
         Self::apply_pragmas(&connection)?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        Self::wrap(connection, path, head_version(), clock, ids)
+        let vault = Self::wrap(connection, path, head_version(), clock, ids)?;
+        vault.attach_index()?;
+        // What founding seeded (the seeded containers) is in the new index file now, and nothing is
+        // owed: a fresh file is the whole of a fresh vault, small by construction.
+        crate::index::rebuild(&vault.connection(), vault.clock().now_ms())?;
+        Ok(vault)
     }
 
     /// Open an existing v1 vault, migrating it forward if it is behind.
@@ -355,7 +439,6 @@ impl Vault {
         if !path.exists() {
             return Err(VaultError::Missing { path });
         }
-        remove_pre_migration_copies(&path);
         let connection = Connection::open(&path)?;
 
         // The tag first: `user_version` on a file that is not ours means
@@ -382,6 +465,16 @@ impl Vault {
                 found,
                 expected: head_version(),
             });
+        }
+
+        // A file claiming to be at this rung must have this build's schema
+        // before any pragma or quick check asks SQLite to resolve current
+        // foreign-key table names. In particular, a released older layout can
+        // otherwise fail as an opaque `no such table` instead of the explicit
+        // schema-mismatch refusal. This read is schema-only and never changes
+        // the candidate file.
+        if found == head_version() {
+            check_schema_connection(&connection, &path)?;
         }
 
         Self::apply_pragmas(&connection)?;
@@ -411,27 +504,63 @@ impl Vault {
             connection.pragma_update(None, "foreign_keys", "ON")?;
             let vault = Self::wrap(connection, path, reached, clock, ids)?;
             vault.check_schema()?;
+            vault.attach_index()?;
             return Ok(vault);
         }
 
         let vault = Self::wrap(connection, path, found, clock, ids)?;
         vault.check_schema()?;
+        vault.attach_index()?;
         Ok(vault)
+    }
+
+    /// ATTACH THE INDEX FILE (#1214, A15), `<stem>.index.db`, as schema `ix`: the search indexes, the
+    /// alerts and the spatial index live there, and their names resolve unqualified because the vault
+    /// holds none of them.
+    ///
+    /// It is derived data. One that is missing, blank, damaged or from an older rung is founded
+    /// again (a foreign database at that path is refused, never overwritten), and a vault that
+    /// had data owes the new file every entity: `search_owed` is written in the vault's own file
+    /// and the idle pass drains it, so a restore (which brings back only `vault.db`) rebuilds
+    /// the index the same way. Done AFTER the schema check, so a file this build refuses gains no
+    /// sibling.
+    fn attach_index(&self) -> Result<()> {
+        let index = index_file_path(&self.path);
+        let self_id: Option<String> = self
+            .connection()
+            .query_row("SELECT self_id FROM vault", [], |row| {
+                crate::id::get_id(row, 0)
+            })
+            .optional()?;
+        match inspect_index(&index, self_id.as_deref())? {
+            IndexFile::Current => {}
+            IndexFile::Missing | IndexFile::Stale => {
+                // THE QUEUE FIRST, THE FILE SECOND. The rows are owed in `vault.db` before the new
+                // file takes its name, so a kill between the two finds the old (or no) file again and
+                // owes the same rows again (a row owed twice is one row).
+                crate::index::owe_everything(&self.connection())?;
+                found_index_file(&self.path)?;
+            }
+            IndexFile::Foreign(found) => {
+                return Err(VaultError::NotAVault {
+                    path: index,
+                    found,
+                    expected: INDEX_APPLICATION_ID,
+                });
+            }
+        }
+        self.connection().execute(
+            "ATTACH DATABASE ?1 AS ix",
+            [index.to_string_lossy().as_ref()],
+        )?;
+        Ok(())
     }
 
     /// THE FILE'S TABLES ARE THIS BUILD'S ([`crate::format`], #1146). A file at the head of the
     /// ladder whose schema digest is not [`SCHEMA_DIGEST`] was changed by something other than
     /// this build, and is refused rather than read.
     fn check_schema(&self) -> Result<()> {
-        let found = crate::format::schema_digest(&self.connection())?;
-        if found == SCHEMA_DIGEST {
-            return Ok(());
-        }
-        Err(VaultError::SchemaMismatch {
-            path: self.path.clone(),
-            found,
-            expected: SCHEMA_DIGEST.to_owned(),
-        })
+        check_schema_connection(&self.connection(), &self.path)
     }
 
     /// THE PRAGMA SET, IN ONE PLACE, ON EVERY CONNECTION THIS CRATE OPENS
@@ -487,7 +616,7 @@ impl Vault {
     }
 
     fn wrap(
-        connection: Connection,
+        mut connection: Connection,
         path: PathBuf,
         schema_version: i64,
         clock: Box<dyn Clock>,
@@ -505,8 +634,12 @@ impl Vault {
         // own, to read its pages without holding this one: `pagesource`.)
         Self::apply_pragmas(&connection)?;
         crate::log::guard::install_without_rowid_census(&connection)?;
-        crate::history::install(&connection)?;
+        // The lookup tables are fixed from here on: a migration ran on this connection before it
+        // was wrapped, and nothing after it may write one (K2).
+        crate::lookups::install(&mut connection)?;
+        crate::index::install(&connection)?;
         Ok(Self {
+            snapshot: RefCell::new(None),
             connection: Held(RefCell::new(Some(connection))),
             path,
             schema_version,
@@ -516,11 +649,23 @@ impl Vault {
             pending: RefCell::default(),
             read_depth: Cell::new(0),
             words: crate::words::Words::default(),
-            page_tap: RefCell::new(None),
             blobs: None,
             sweep_listing: RefCell::new(None),
             fresh_open: Cell::new(true),
+            blob_track: Cell::new(crate::backup::snapshot::BlobSnapshotTrack::fresh()),
         })
+    }
+
+    pub(crate) fn bump_blob_generation(&self) {
+        let mut track = self.blob_track.get();
+        track.generation = track.generation.wrapping_add(1);
+        self.blob_track.set(track);
+    }
+
+    pub(crate) fn data_version(&self) -> Result<i64> {
+        Ok(self
+            .connection()
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
     }
 
     /// ATTACH THE LOCAL CONTENT STORE. Without one, this vault can hold text
@@ -649,8 +794,27 @@ impl Vault {
         self.connection.with_exclusive(body)
     }
 
+    /// Borrow (lazily opening on first commit that touches a tracked table) the read-only WAL
+    /// connection that sees the last committed database state.
+    pub(crate) fn snapshot_connection(&self) -> Result<Ref<'_, Connection>> {
+        if self.snapshot.borrow().is_none() {
+            let conn = Connection::open_with_flags(
+                &self.path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            conn.pragma_update(None, "query_only", "ON")?;
+            conn.busy_timeout(std::time::Duration::from_secs(5))?;
+            *self.snapshot.borrow_mut() = Some(conn);
+        }
+        Ok(Ref::map(self.snapshot.borrow(), |slot| {
+            slot.as_ref().expect("snapshot connection just initialized")
+        }))
+    }
+
     /// Close the file, surfacing a failure to close rather than swallowing it.
     pub fn close(self) -> Result<()> {
+        drop(self.snapshot.into_inner());
         self.connection.close().map_err(VaultError::Sqlite)
     }
 
@@ -667,6 +831,7 @@ impl Vault {
     /// `TRUNCATE` here, which folds every frame into the database, and the
     /// connection is closed after it.
     pub fn finish(self) -> Result<()> {
+        drop(self.snapshot.borrow_mut().take());
         // The statistics first: the checkpoint folds what `PRAGMA optimize` wrote
         // into the file, so the `.db` alone carries them.
         self.connection.optimize();
@@ -1081,9 +1246,10 @@ mod tests {
             vault
                 .commit(|tx| {
                     tx.set_producer("test.reopen");
+                    let id_bytes = crate::id::parse_id_bytes(&id)?;
                     tx.insert_entity(&id, crate::model::Kind::Person, label, &now)?;
                     tx.connection()
-                        .execute("INSERT INTO person (id) VALUES (?1)", [&id])?;
+                        .execute("INSERT INTO person (id) VALUES (?1)", [id_bytes])?;
                     Ok(())
                 })
                 .unwrap_or_else(|error| {
@@ -1141,14 +1307,6 @@ mod tests {
                 .expect("a version");
             assert_eq!(rung, 0, "below the head");
         }
-        // What an earlier build left beside a vault it migrated.
-        let old = dir.join("snapshots");
-        std::fs::create_dir_all(&old).expect("a directory");
-        std::fs::write(
-            old.join("snapshot-0123456789abcdef.db.gz"),
-            b"a plaintext copy",
-        )
-        .expect("a copy");
 
         let clock = std::sync::Arc::new(FixedClock::at(1_800_000_000_000));
         let vault = Vault::open_with(
@@ -1166,13 +1324,13 @@ mod tests {
             SeededIds::new("rung").next(),
             "the first id is the injected source's"
         );
-        let stamped: String = vault
+        let stamped: i64 = vault
             .read(|connection| {
                 Ok(connection.query_row("SELECT created_at FROM vault", [], |row| row.get(0))?)
             })
             .expect("a stamp");
         assert_eq!(
-            stamped,
+            crate::clock::format_iso_ms(stamped),
             clock.now_text(),
             "the injected clock stamped the write"
         );
@@ -1200,10 +1358,11 @@ mod tests {
             .collect();
         names.sort();
         assert!(
-            names.iter().all(|name| name.starts_with("vault.db")),
-            "no file other than the vault and its sidecars: {names:?}"
+            names
+                .iter()
+                .all(|name| name.starts_with("vault.db") || name.starts_with("vault.index.db")),
+            "no file other than the vault, its index file and their sidecars: {names:?}"
         );
-        assert!(!old.exists(), "the earlier build's copies are gone");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -169,6 +169,10 @@ public object CentraidCatalog {
             NativeIconPath(d = "M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1", filled = false, evenOdd = false),
             NativeIconPath(d = "M16 3h1a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2 2 2 0 0 0-2 2v5a2 2 0 0 1-2 2h-1", filled = false, evenOdd = false),
         ),
+        "Bullets" to listOf(
+            NativeIconPath(d = "M7 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM7 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0z", filled = false, evenOdd = false),
+            NativeIconPath(d = "M10 7h11M10 17h11", filled = false, evenOdd = false),
+        ),
         "Calendar" to listOf(
             NativeIconPath(d = "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z", filled = false, evenOdd = false),
             NativeIconPath(d = "M3 10h18M8 3v4M16 3v4", filled = false, evenOdd = false),
@@ -184,6 +188,13 @@ public object CentraidCatalog {
         "Camera" to listOf(
             NativeIconPath(d = "M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", filled = false, evenOdd = false),
             NativeIconPath(d = "M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", filled = false, evenOdd = false),
+        ),
+        "Card" to listOf(
+            NativeIconPath(d = "M3 7h18v12H3zM3 11h18", filled = false, evenOdd = false),
+        ),
+        "Cart" to listOf(
+            NativeIconPath(d = "M6 6h15l-2 9H8L6 3H3", filled = false, evenOdd = false),
+            NativeIconPath(d = "M8 20a1 1 0 1 0 2 0 1 1 0 1 0-2 0zM17 20a1 1 0 1 0 2 0 1 1 0 1 0-2 0z", filled = false, evenOdd = false),
         ),
         "Cellular" to listOf(
             NativeIconPath(d = "M2 18v3h2v-3zM7 14v7h2v-7zM12 10v11h2V10zM17 6v15h2V6z", filled = true, evenOdd = false),
@@ -248,6 +259,9 @@ public object CentraidCatalog {
             NativeIconPath(d = "M9 9h6v6H9z", filled = false, evenOdd = false),
             NativeIconPath(d = "M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2", filled = false, evenOdd = false),
         ),
+        "Cup" to listOf(
+            NativeIconPath(d = "M5 8h12v5a5 5 0 01-5 5h-2a5 5 0 01-5-5zM17 9h2a2 2 0 010 4h-2M8 3v2M12 3v2", filled = false, evenOdd = false),
+        ),
         "Database" to listOf(
             NativeIconPath(d = "M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3z", filled = false, evenOdd = false),
             NativeIconPath(d = "M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6", filled = false, evenOdd = false),
@@ -257,6 +271,11 @@ public object CentraidCatalog {
             NativeIconPath(d = "M9 17H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h13a1 1 0 0 1 1 1v3", filled = false, evenOdd = false),
             NativeIconPath(d = "M14 11h6a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z", filled = false, evenOdd = false),
             NativeIconPath(d = "M7 21h4", filled = false, evenOdd = false),
+        ),
+        "Digits" to listOf(
+            NativeIconPath(d = "M3.5 9.5 5.5 8v8", filled = false, evenOdd = false),
+            NativeIconPath(d = "M8.5 9.8a2 1.8 0 1 1 3.6 1.1L8.5 16h4", filled = false, evenOdd = false),
+            NativeIconPath(d = "M15 8h4l-2.2 3a2.6 2.6 0 1 1-1.8 4.6", filled = false, evenOdd = false),
         ),
         "Download" to listOf(
             NativeIconPath(d = "M12 3v12m0 0 4-4m-4 4-4-4M5 21h14", filled = false, evenOdd = false),
@@ -299,6 +318,9 @@ public object CentraidCatalog {
             NativeIconPath(d = "M5 21V4", filled = false, evenOdd = false),
             NativeIconPath(d = "M5 4h12l-2.5 4L17 12H5", filled = false, evenOdd = false),
         ),
+        "Flame" to listOf(
+            NativeIconPath(d = "M12 3c3 4 5 6 5 10a5 5 0 01-10 0c0-2 1-4 2-5 0 2 1 3 2 3 0-3 0-5 1-8z", filled = false, evenOdd = false),
+        ),
         "Folder" to listOf(
             NativeIconPath(d = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", filled = false, evenOdd = false),
         ),
@@ -340,6 +362,9 @@ public object CentraidCatalog {
         "Heart" to listOf(
             NativeIconPath(d = "M12 20s-7-4.4-7-9.4A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.6c0 5-7 9.4-7 9.4z", filled = false, evenOdd = false),
         ),
+        "HeartFilled" to listOf(
+            NativeIconPath(d = "M12 20s-7-4.4-7-9.4A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.6c0 5-7 9.4-7 9.4z", filled = true, evenOdd = false),
+        ),
         "History" to listOf(
             NativeIconPath(d = "M3 12a9 9 0 1 0 3-6.7L3 8", filled = false, evenOdd = false),
             NativeIconPath(d = "M3 3v5h5M12 7v5l3 2", filled = false, evenOdd = false),
@@ -373,6 +398,9 @@ public object CentraidCatalog {
         "Layers" to listOf(
             NativeIconPath(d = "m12 3 9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", filled = false, evenOdd = false),
         ),
+        "Lines" to listOf(
+            NativeIconPath(d = "M4 6h16M4 12h10M4 18h6", filled = false, evenOdd = false),
+        ),
         "Link" to listOf(
             NativeIconPath(d = "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71", filled = false, evenOdd = false),
             NativeIconPath(d = "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71", filled = false, evenOdd = false),
@@ -384,6 +412,9 @@ public object CentraidCatalog {
             NativeIconPath(d = "M8.5 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z", filled = false, evenOdd = false),
             NativeIconPath(d = "M8.5 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z", filled = false, evenOdd = false),
             NativeIconPath(d = "M5 17l1 1 1.6-2M11 7h10M11 17h10", filled = false, evenOdd = false),
+        ),
+        "ListDots" to listOf(
+            NativeIconPath(d = "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01", filled = false, evenOdd = false),
         ),
         "Loader" to listOf(
             NativeIconPath(d = "M21 12a9 9 0 1 1-6.219-8.56", filled = false, evenOdd = false),
@@ -462,6 +493,10 @@ public object CentraidCatalog {
             NativeIconPath(d = "M7 2h10a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z", filled = false, evenOdd = false),
             NativeIconPath(d = "M11 18.5h2", filled = false, evenOdd = false),
         ),
+        "Pie" to listOf(
+            NativeIconPath(d = "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", filled = false, evenOdd = false),
+            NativeIconPath(d = "M12 3v9l7 5", filled = false, evenOdd = false),
+        ),
         "Pin" to listOf(
             NativeIconPath(d = "M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6zM12 15v5", filled = false, evenOdd = false),
         ),
@@ -519,6 +554,10 @@ public object CentraidCatalog {
             NativeIconPath(d = "M5 4h11l4 4v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z", filled = false, evenOdd = false),
             NativeIconPath(d = "M8 4v5h7V4M8 14h8v7H8z", filled = false, evenOdd = false),
         ),
+        "Scale" to listOf(
+            NativeIconPath(d = "M8 4h8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4z", filled = false, evenOdd = false),
+            NativeIconPath(d = "M9 10l3 3 3-4", filled = false, evenOdd = false),
+        ),
         "ScanFace" to listOf(
             NativeIconPath(d = "M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2", filled = false, evenOdd = false),
             NativeIconPath(d = "M9 9v1.5M15 9v1.5M12 9v4h-1M9.5 16a4 4 0 0 0 5 0", filled = false, evenOdd = false),
@@ -559,6 +598,9 @@ public object CentraidCatalog {
         "Star" to listOf(
             NativeIconPath(d = "M12 3l2.7 5.5 6 .9-4.35 4.25 1.05 6L12 17.8 6.6 20.65l1.05-6L3.3 9.4l6-.9z", filled = false, evenOdd = false),
         ),
+        "Star4" to listOf(
+            NativeIconPath(d = "M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z", filled = false, evenOdd = false),
+        ),
         "Stop" to listOf(
             NativeIconPath(d = "M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z", filled = true, evenOdd = false),
         ),
@@ -586,8 +628,17 @@ public object CentraidCatalog {
             NativeIconPath(d = "M8 10h8M8 14h5", filled = false, evenOdd = false),
             NativeIconPath(d = "M7 10l1 1 2-2", filled = false, evenOdd = false),
         ),
+        "Transfer" to listOf(
+            NativeIconPath(d = "M7 7h13l-3-3M17 17H4l3 3", filled = false, evenOdd = false),
+        ),
         "Trash" to listOf(
             NativeIconPath(d = "M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14M10 11v6M14 11v6", filled = false, evenOdd = false),
+        ),
+        "TrendingDown" to listOf(
+            NativeIconPath(d = "M4 8l6 6 4-4 6 6M14 16h6v-6", filled = false, evenOdd = false),
+        ),
+        "TrendingUp" to listOf(
+            NativeIconPath(d = "M4 16l6-6 4 4 6-6M14 8h6v6", filled = false, evenOdd = false),
         ),
         "Upload" to listOf(
             NativeIconPath(d = "M12 15V3m0 0 4 4m-4-4-4 4M5 21h14", filled = false, evenOdd = false),
@@ -694,4 +745,18 @@ public object CentraidGeometry {
     public const val READABLE_WIDTH: Int = 720
     public const val TARGET_MIN_COARSE: Int = 44
     public const val TARGET_MIN_FINE: Int = 34
+    public const val WIDGET_ANDROID_GAP: Int = 12
+    public const val WIDGET_ANDROID_INSET: Int = 16
+    public const val WIDGET_ANDROID_MOSAIC_GAP: Int = 4
+    public const val WIDGET_ANDROID_RADIUS_LARGE: Int = 28
+    public const val WIDGET_ANDROID_RADIUS_SMALL: Int = 24
+    public const val WIDGET_ANDROID_ROW_FLOOR: Int = 80
+    public const val WIDGET_COLUMNS: Int = 4
+    public const val WIDGET_GAP: Int = 14
+    public const val WIDGET_INSET: Int = 20
+    public const val WIDGET_MOSAIC_GAP: Int = 2
+    public const val WIDGET_PAD: Int = 12
+    public const val WIDGET_RADIUS_LARGE: Int = 22
+    public const val WIDGET_RADIUS_SMALL: Int = 18
+    public const val WIDGET_ROW_FLOOR: Int = 74
 }

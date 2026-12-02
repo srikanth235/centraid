@@ -63,34 +63,59 @@ final class BoldTextLayoutTests: XCTestCase {
         assertFits("Home band, five places", HomeBand(places: five) { _ in }, sizes: [.large, .accessibility3])
     }
 
-    // MARK: Calendar
-
-    private func strip() -> Centraid_Core_V1_AgendaWeekStrip {
-        var strip = Centraid_Core_V1_AgendaWeekStrip()
-        for (index, initial) in ["M", "T", "W", "T", "F", "S", "S"].enumerated() {
-            var day = Centraid_Core_V1_AgendaStripDay()
-            day.day = "2026-11-\(16 + index)"
-            day.weekdayInitial = initial
-            day.dayNumber = "\(16 + index)"
-            day.isToday = index == 3
-            day.isSelected = index == 3
-            day.isWeekend = index > 4
-            day.accessibilityLabel = "\(initial) \(16 + index)"
-            strip.days.append(day)
+    func testCalendarWeekHeaderHoldsAllSevenDaysUnderBoldText() {
+        var grid = Centraid_Core_V1_RoomCalendarGrid()
+        grid.view = .week
+        let labels = ["Mon 2", "Tue 3", "Wed 4", "Thu 5", "Fri 6", "Sat 7", "Sun 8"]
+        grid.days = (2...8).enumerated().map { offset, dayNumber in
+            var day = Centraid_Core_V1_RoomCalendarDay()
+            day.day = String(format: "2026-11-%02d", dayNumber)
+            day.label = labels[offset]
+            day.inScope = true
+            return day
         }
-        return strip
+        let view = CalendarGridCanvasView(grid: grid, onTap: { _ in }, onCanvas: { _ in })
+        assertFits("Calendar week grid", view, sizes: [.large, .accessibility3])
     }
 
-    func testCalendarWeekStripUnderBoldText() {
-        assertFits("Calendar week strip", AgendaWeekStripView(strip: strip()) { _ in }, sizes: [.large, .accessibility3])
-    }
+    func testCalendarYearMonthCardsHoldHeadingsAndDatesUnderBoldText() {
+        var grid = Centraid_Core_V1_RoomCalendarGrid()
+        grid.view = .year
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let monthFormatter = DateFormatter()
+        monthFormatter.locale = Locale(identifier: "en_US_POSIX")
+        for ordinal in 0..<365 {
+            var components = DateComponents()
+            components.year = 2026
+            components.month = 1
+            components.day = ordinal + 1
+            guard let date = calendar.date(from: components) else {
+                XCTFail("Gregorian date for day \(ordinal + 1) exists")
+                return
+            }
+            let values = calendar.dateComponents([.year, .month, .day], from: date)
+            guard let month = values.month, let dayNumber = values.day else {
+                XCTFail("Gregorian month/day components exist")
+                return
+            }
+            var day = Centraid_Core_V1_RoomCalendarDay()
+            day.day = String(format: "2026-%02d-%02d", month, dayNumber)
+            day.label = "Mon \(dayNumber)"
+            day.inScope = true
+            if dayNumber == 1 {
+                day.monthLabel = monthFormatter.monthSymbols[month - 1]
+            }
+            grid.days.append(day)
+        }
+        let groups = CalendarGridMath.groupDaysByMonth(grid.days)
+        XCTAssertEqual(groups.count, 12)
+        XCTAssertEqual(groups.first?.title, "January")
+        XCTAssertEqual(groups.last?.title, "December")
+        XCTAssertEqual(groups.reduce(0) { $0 + $1.days.count }, 365)
 
-    func testCalendarHeaderKeysUnderBoldText() {
-        var header = Centraid_Core_V1_AgendaCalendarHeader()
-        header.monthLabel = "November"
-        header.monthIconKey = "ChevronLeft"
-        header.monthAccessibility = "Back to November"
-        assertFits("Calendar month chip", AgendaMonthChip(header: header) { _ in }, sizes: [.large, .accessibility3])
+        let view = CalendarGridCanvasView(grid: grid, onTap: { _ in }, onCanvas: { _ in })
+        assertFits("Calendar year month cards", view, sizes: [.large, .accessibility3])
     }
 
     // MARK: What the audit's Dynamic Type exemption for the Home eyebrow rests on

@@ -6,7 +6,7 @@ All repository-root commands below assume the current directory is the repositor
 
 | Environment | Supported evidence | Requirements and limits |
 | --- | --- | --- |
-| Linux JVM | Rust tests, `cargo xtask rules`, the ABI's JNA JVM round trip, `mobile-jvm` gate, TypeScript checks | Cargo, Bun, JDK 21, and Gradle distribution access. No Apple toolchain. |
+| Linux JVM | Rust tests, `cargo xtask rules`, the ABI's JNA JVM round trip, `mobile-jvm` gate | Cargo, JDK 21, and Gradle distribution access. No Apple toolchain. |
 | Linux Compose build | Compile the Android app | Android SDK (`ANDROID_HOME`) and JDK 21. A generic Linux environment without the SDK cannot compile Compose. An emulator/device requires a separate runtime. |
 | macOS Apple | SwiftUI app and iOS simulator tests | Xcode, XcodeGen, and the required Apple SDKs. iOS core cross-builds use the scripts below. |
 | Physical Android or iOS device | Device flows and measurements | A connected, named device and the platform toolchain. Emulator/simulator results are not physical-device performance evidence. |
@@ -17,15 +17,13 @@ Choose checks that cover the changed layer; this is a menu, not a requirement to
 
 ```sh
 cargo test -p centraid-screens
-cargo xtask rules
+cargo xtask rules                     # includes copy, journeys, skills
 cargo xtask screens-catalog --check   # only when a manifest changed
-bun run lint:product                  # copy, native controls, journey ledger
 cargo xtask design --check            # generated design outputs are current (cargo xtask design writes them)
 buf lint                              # and buf breaking against the PR base, when installed
 cargo xtask gate --profile pr
 cargo build -p centraid-core-ffi
 cargo xtask gate --profile mobile-jvm # JDK 21; JVM ABI round trip and artifact drift check
-bun run check
 ```
 
 The JVM gate builds the cdylib without `--features llama`, runs `:core:jvmTest` against the real library, then regenerates and checks emitted design artifacts. It does not compile Compose or SwiftUI and does not run a simulator, emulator, or device. For a faster binding iteration after building the cdylib, run from `mobile/`:
@@ -75,7 +73,7 @@ xcodebuild -project Centraid.xcodeproj -scheme Centraid \
 
 There is no `swift test` path: the sources import UIKit and link the core's C archive. Swift protobuf output is generated in the Xcode pre-build phase; it requires `protoc` and `protoc-gen-swift` (`brew install protobuf swift-protobuf`). A new proto also requires `xcodegen generate` to update the generated input/output lists.
 
-For iOS Maestro runs, use the command in the [Maestro section](#maestro). The simulator's Apple Health store is empty; the debug seeder and `flows/health-seed.yaml` are available for that flow. Simulator scheduling is not evidence of iOS background scheduling on a phone.
+For iOS Maestro runs, use the command in the [Maestro section](#maestro). The simulator's Apple Health store is empty, and no seeder app ships with the repository. Simulator scheduling is not evidence of iOS background scheduling on a phone.
 
 ## Maestro
 
@@ -95,7 +93,7 @@ sed 's/^appId: dev.centraid.Centraid$/appId: dev.centraid/' mobile/maestro/flows
 maestro test "$android_flow_dir/home.yaml"
 ```
 
-The Android package id is `dev.centraid`; the committed selectors are shared across shells. Use the pinned `MAESTRO_VERSION=2.6.1`. There are no committed Roborazzi capture tests or reference images yet; the plugin is not applied, so there are no `record` or `verify` tasks.
+The Android package id is `dev.centraid`; the committed selectors are shared across shells. Use the pinned `MAESTRO_VERSION=2.6.1`. No Android screenshot is committed: the boards in `design/mockups/` are the visual reference. `RustRoomReviewCaptureTest` is separate and opt-in: first produce real Rust Room protobuf fixtures, then run it with `CENTRAID_REVIEW_CAPTURE=1` and `-Droborazzi.test.record=true`; its full-room light/dark PNGs go to `build/reports/review/` and are review artifacts, not committed goldens. Robolectric captures are not device screenshots and do not prove native OS-owner or save effects.
 
 ## Device lanes and reporting
 

@@ -1,0 +1,152 @@
+import SwiftUI
+
+/// Health's metric cards (`PartHealthMetrics`): wide cards with the week's spark bars, then small
+/// tiles two to a row; one to a row at the largest text sizes.
+struct RoomHealthMetricsBlock: View {
+    let metrics: Centraid_Core_V1_RoomHealthMetrics
+    let onTap: (String) -> Void
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var wide: [Centraid_Core_V1_RoomHealthMetric] { metrics.metrics.filter(\.wide) }
+    private var small: [Centraid_Core_V1_RoomHealthMetric] { metrics.metrics.filter { !$0.wide } }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ForEach(Array(wide.enumerated()), id: \.offset) { _, metric in
+                RoomHealthMetricCard(metric: metric, onTap: onTap)
+            }
+            let columns = dynamicTypeSize >= Theme.reflowSize ? 1 : 2
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+                ForEach(Array(small.enumerated()), id: \.offset) { _, metric in
+                    RoomHealthMetricCard(metric: metric, onTap: onTap)
+                }
+            }
+        }
+        .padding(.horizontal, CentraidGeometry.pageMargin - 4)
+        .padding(.vertical, 4)
+    }
+}
+
+private struct RoomHealthMetricCard: View {
+    let metric: Centraid_Core_V1_RoomHealthMetric
+    let onTap: (String) -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    private var accent: AppAccent { AppAccent("health") }
+
+    private var head: some View {
+        HStack(spacing: 6) {
+            if !metric.icon.isEmpty {
+                CentraidIconView(iconKey: metric.icon, tint: accent.text, size: metric.wide ? 16 : 14)
+            }
+            Text(metric.label)
+                .kitType(.meta)
+                .fontWeight(metric.icon.isEmpty ? .regular : .semibold)
+                .foregroundStyle(metric.icon.isEmpty ? Surface.meta : accent.text)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if metric.wide, !metric.when.isEmpty {
+                Text(metric.when)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+            }
+        }
+    }
+
+    private var figure: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if !metric.valueParts.isEmpty {
+                ForEach(Array(metric.valueParts.enumerated()), id: \.offset) { _, part in
+                    if part.unit {
+                        Text(part.text)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                    } else {
+                        Text(part.text)
+                            .font(.system(size: metric.wide ? 28 : 22, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(Surface.ink)
+                    }
+                }
+            } else {
+                Text(metric.value)
+                    .font(.system(size: metric.wide ? 28 : 22, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Surface.ink)
+            }
+            if !metric.unit.isEmpty {
+                Text(metric.unit)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+            }
+        }
+    }
+
+    private var line: some View {
+        Text(metric.wide || metric.when.isEmpty ? metric.typical : metric.when)
+            .kitType(.meta)
+            .foregroundStyle(metric.good ? StateColor.green.text : Surface.meta)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var spark: some View {
+        HStack(alignment: .bottom, spacing: 4) {
+            ForEach(Array(metric.sparkBp.enumerated()), id: \.offset) { index, bp in
+                let last = index == metric.sparkBp.count - 1
+                Capsule()
+                    .fill(last ? accent.fill : Surface.border)
+                    .frame(width: 7, height: bp < 0 ? 3 : max(3, 40 * CGFloat(bp) / 10_000))
+            }
+        }
+        .frame(height: 40, alignment: .bottom)
+        .accessibilityHidden(true)
+    }
+
+    var body: some View {
+        Button { onTap(metric.selectorID) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                head
+                HStack(alignment: .bottom) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        figure
+                        if !metric.typical.isEmpty || !metric.when.isEmpty { line }
+                    }
+                    Spacer(minLength: 8)
+                    if metric.wide, !metric.sparkBp.isEmpty { spark }
+                }
+                if !metric.note.isEmpty {
+                    HStack(alignment: .center, spacing: 12) {
+                        Text(metric.note)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                        Spacer(minLength: 4)
+                        if metric.hasTake {
+                            Button { onTap(metric.take.selectorID) } label: {
+                                Text(metric.take.label)
+                                    .kitType(.meta)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(accent.text)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.vertical, -12)
+                            .accessibilityIdentifier(metric.take.selectorID)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(metric.selectorID.isEmpty)
+        .accessibilityLabel(metric.a11YLabel)
+        .accessibilityIdentifier(metric.selectorID)
+    }
+}

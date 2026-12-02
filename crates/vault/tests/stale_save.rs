@@ -2,8 +2,11 @@
 //! editor saves. The same four facts for each: a stale revision is refused as `stale_revision` and
 //! writes nothing, a fresh one is accepted and answers the revision the next save names, a record
 //! in the trash is refused as `stale_trashed` whether or not the revision matches, and a save that
-//! names none is accepted as it always was. (`notes.rs` holds the note's, with the edge cases of
-//! the number itself.)
+//! names none is accepted as it always was.
+//!
+//! The kernel's own save is the shared retitle, proved here on a note. The four-facts helper also
+//! checks stale, fresh, unguarded and trashed writes for the app commands whose revisions protect
+//! a full editor save, including a filed transaction and a full event edit.
 
 mod common;
 
@@ -19,7 +22,15 @@ struct World {
 impl World {
     fn new() -> Self {
         Self {
-            scratch: common::Scratch::founded_with_blobs("stale_save").expect("a vault"),
+            scratch: common::Scratch::founded("stale_save").expect("a vault"),
+            registry: Registry::with_system_commands().expect("a registry"),
+        }
+    }
+
+    fn with_blobs() -> Self {
+        Self {
+            scratch: common::Scratch::founded_with_blobs("stale_save_blobs")
+                .expect("a founded vault with its content store"),
             registry: Registry::with_system_commands().expect("a registry"),
         }
     }
@@ -47,9 +58,10 @@ impl World {
     }
 
     fn count(&self, sql: &str, id: &str) -> i64 {
+        let id_bytes = centraid_vault::id::parse_id_bytes(id).expect("valid id");
         self.scratch
             .vault
-            .read(|c| Ok(c.query_row(sql, [id], |r| r.get(0))?))
+            .read(|c| Ok(c.query_row(sql, [id_bytes.as_slice()], |r| r.get(0))?))
             .expect("a count")
     }
 
@@ -68,7 +80,7 @@ impl World {
     ) {
         // Another surface edits it: the record is at revision 1.
         self.ok(command, edit(None, "elsewhere"));
-        assert_eq!(self.versions(id), 1);
+        assert_eq!(self.versions(id), 1, "{command} after first edit");
         // A save from revision 0 is refused and writes nothing.
         let stale = self.run(command, edit(Some(0), "mine"));
         assert_eq!(stale.status, CommandStatus::Failed, "{command}");
@@ -93,87 +105,9 @@ impl World {
 }
 
 #[test]
-fn a_person_edit_checks_the_revision_it_replaces() {
-    let w = World::new();
-    let id = w.ok("person.add", json!({ "title": "Dana" }))["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
-    w.the_four_facts(
-        "person.edit",
-        &id,
-        |rev, role| {
-            let mut input = json!({ "id": id, "role": role });
-            if let Some(rev) = rev {
-                input["expected_rev"] = rev.into();
-            }
-            input
-        },
-        || {
-            w.ok("entity.trash", json!({ "id": id }));
-        },
-    );
-}
-
-#[test]
-fn a_task_edit_checks_the_revision_it_replaces() {
-    let w = World::new();
-    let id = w.ok("task.add", json!({ "title": "Rent" }))["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
-    w.the_four_facts(
-        "task.edit",
-        &id,
-        |rev, title| {
-            let mut input = json!({ "id": id, "title": title });
-            if let Some(rev) = rev {
-                input["expected_rev"] = rev.into();
-            }
-            input
-        },
-        || {
-            w.ok("entity.trash", json!({ "id": id }));
-        },
-    );
-}
-
-#[test]
-fn a_document_edit_checks_the_revision_it_replaces() {
-    let w = World::new();
-    let id = w.ok(
-        "document.create_text",
-        json!({ "title": "Notes.txt", "body_text": "first", "media_type": "text/plain" }),
-    )["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
-    w.the_four_facts(
-        "document.edit",
-        &id,
-        |rev, words| {
-            let mut input = json!({ "id": id, "body_text": words });
-            if let Some(rev) = rev {
-                input["expected_rev"] = rev.into();
-            }
-            input
-        },
-        || {
-            w.ok("entity.trash", json!({ "id": id }));
-        },
-    );
-}
-
-#[test]
 fn a_retitle_checks_the_revision_it_replaces() {
     let w = World::new();
-    let id = w.ok(
-        "document.create_text",
-        json!({ "title": "Notes.txt", "body_text": "first", "media_type": "text/plain" }),
-    )["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
+    let id = common::insert_note(&w.scratch.vault, "Notes").expect("a note");
     w.the_four_facts(
         "entity.retitle",
         &id,
@@ -191,451 +125,276 @@ fn a_retitle_checks_the_revision_it_replaces() {
 }
 
 #[test]
-fn the_words_of_a_refused_document_save_are_kept_as_a_version_the_document_can_return_to() {
-    let w = World::new();
-    let id = w.ok(
-        "document.create_text",
-        json!({ "title": "Notes.txt", "body_text": "first", "media_type": "text/plain" }),
-    )["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
-    w.ok(
-        "document.edit",
-        json!({ "id": id, "body_text": "elsewhere" }),
-    );
-    let kept = w.ok(
-        "history.keep_version",
-        json!({ "id": id, "fields": { "document.text": "my unsaved words" } }),
-    );
-    assert_eq!(kept["kept"], true);
-    assert_eq!(w.versions(&id), 2);
-    // The document is as the other surface left it; restoring the kept version brings the words back.
-    w.ok(
-        "history.restore_version",
-        json!({ "id": id, "seq": kept["seq"] }),
-    );
-    let (held, kept_blob): (String, String) = w
-        .scratch
-        .vault
-        .read(|c| {
-            Ok(c.query_row(
-                "SELECT d.blob, (SELECT r.blob FROM revision r WHERE r.entity_id = d.id AND r.seq = ?2)
-                   FROM document d WHERE d.id = ?1",
-                rusqlite::params![&id, kept["seq"].as_i64()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?)
-        })
-        .expect("a hash");
-    assert_eq!(held, kept_blob);
-}
+fn app_editor_saves_refuse_stale_revisions_for_documents_accounts_and_filed_lines() {
+    let w = World::with_blobs();
 
-#[test]
-fn an_event_edit_checks_the_revision_it_replaces() {
-    let w = World::new();
-    let id = w.ok(
-        "event.propose",
-        json!({ "title": "Standup", "starts": "2026-03-02T09:00", "ends": "2026-03-02T09:30",
-                "zone": "Europe/Paris" }),
+    let document = w.ok(
+        "document.create_text",
+        json!({ "title": "Document", "body_text": "first" }),
     )["id"]
         .as_str()
-        .expect("an id")
+        .expect("document id")
         .to_owned();
     w.the_four_facts(
-        "event.edit",
-        &id,
+        "document.edit",
+        &document,
         |rev, title| {
-            let mut input = json!({ "id": id, "title": title });
+            let mut input = json!({ "id": document, "title": title });
             if let Some(rev) = rev {
                 input["expected_rev"] = rev.into();
             }
             input
         },
         || {
-            w.ok("entity.trash", json!({ "id": id }));
+            w.ok("entity.trash", json!({ "id": document }));
         },
     );
-}
 
-#[test]
-fn an_account_edit_checks_the_revision_it_replaces() {
-    let w = World::new();
-    let id = w.ok(
+    let account = w.ok(
         "account.add",
-        json!({ "title": "Current", "type": "checking", "currency": "USD" }),
+        json!({ "title": "Cash", "type": "cash", "currency": "USD" }),
     )["id"]
         .as_str()
-        .expect("an id")
+        .expect("account id")
         .to_owned();
     w.the_four_facts(
         "account.edit",
-        &id,
+        &account,
         |rev, title| {
-            let mut input = json!({ "id": id, "title": title });
+            let mut input = json!({ "id": account, "title": title });
             if let Some(rev) = rev {
                 input["expected_rev"] = rev.into();
             }
             input
         },
         || {
-            w.ok("entity.trash", json!({ "id": id }));
+            w.ok("entity.trash", json!({ "id": account }));
         },
     );
-}
 
-#[test]
-fn a_locker_item_edit_checks_the_revision_it_replaces() {
-    let w = World::new();
-    let id = w.ok(
-        "locker.add_item",
-        json!({ "item_id": "locker-item-1", "title": "Mail", "type": "login", "username": "a" }),
-    )["item_id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
-    w.the_four_facts(
-        "locker.edit_item",
-        &id,
-        |rev, username| {
-            let mut input = json!({ "item_id": id, "username": username });
-            if let Some(rev) = rev {
-                input["expected_rev"] = rev.into();
-            }
-            input
-        },
-        || {
-            w.ok("entity.trash", json!({ "id": id }));
-        },
-    );
-}
-
-#[test]
-fn a_change_to_one_day_of_a_series_checks_the_revision_it_replaces() {
-    let w = World::new();
-    let id = w.ok(
-        "event.propose",
-        json!({ "title": "Standup", "starts": "2026-03-02T09:00", "ends": "2026-03-02T09:30",
-                "zone": "Europe/Paris", "rule": "FREQ=WEEKLY" }),
-    )["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
-    w.the_four_facts(
-        "event.edit_occurrence",
-        &id,
-        |rev, title| {
-            let mut input = json!({ "id": id, "original_start": "2026-03-09T09:00:00",
-                "scope": "occurrence", "action": "override", "title": title });
-            if let Some(rev) = rev {
-                input["expected_rev"] = rev.into();
-            }
-            input
-        },
-        || {
-            w.ok("entity.trash", json!({ "id": id }));
-        },
-    );
-}
-
-#[test]
-fn filing_one_line_checks_the_revision_it_replaces_and_filing_several_names_none() {
-    let w = World::new();
-    let account = w.ok(
+    // The account four-facts above ends by moving that account to the trash. Use fresh live
+    // accounts for the transaction filing surface below.
+    let cash = w.ok(
         "account.add",
-        json!({ "title": "Everyday", "type": "checking", "currency": "USD" }),
+        json!({ "title": "Cash for filing", "type": "cash", "currency": "USD" }),
     )["id"]
         .as_str()
-        .expect("an id")
+        .expect("filing cash account")
         .to_owned();
-    w.ok(
-        "follow.statement",
-        json!({ "origin": { "ref": account, "label": "Everyday", "fills": account },
-                "records": [
-                    { "external_id": "csv:1", "fields": { "title": "GROCER", "posted_on": "2026-03-01",
-                                                         "amount_minor": -1250 } },
-                    { "external_id": "csv:2", "fields": { "title": "CAFE", "posted_on": "2026-03-02",
-                                                         "amount_minor": -450 } },
-                    { "external_id": "csv:3", "fields": { "title": "BAKERY", "posted_on": "2026-03-03",
-                                                         "amount_minor": -300 } }] }),
-    );
-    let lines: Vec<String> = w
-        .scratch
-        .vault
-        .read(|c| {
-            let mut statement = c.prepare("SELECT id FROM txn ORDER BY id")?;
-            let rows = statement.query_map([], |row| row.get(0))?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
-        })
-        .expect("the lines");
-    let categories: Vec<String> = ["Zebra a", "Zebra b", "Zebra c"]
-        .iter()
-        .map(|title| {
-            w.ok("category.add", json!({ "title": title }))["id"]
-                .as_str()
-                .expect("an id")
-                .to_owned()
-        })
-        .collect();
-    let pick = |value: &str| match value {
-        "mine" => categories[1].clone(),
-        "again" => categories[2].clone(),
-        _ => categories[0].clone(),
-    };
-    let id = lines[0].clone();
+    let card = w.ok(
+        "account.add",
+        json!({ "title": "Travel card", "type": "credit_card", "currency": "USD" }),
+    )["id"]
+        .as_str()
+        .expect("card account")
+        .to_owned();
+    let line = w.ok(
+        "txn.add",
+        json!({ "account_id": &cash, "posted_on": "2026-03-05", "amount_minor": -1200, "title": "Ticket" }),
+    )["id"]
+        .as_str()
+        .expect("transaction id")
+        .to_owned();
     w.the_four_facts(
-        "txn.categorize",
-        &id,
-        |rev, value| {
-            let mut input = json!({ "ids": [id], "category_id": pick(value) });
+        "txn.edit",
+        &line,
+        |rev, title| {
+            let account_id = if title == "elsewhere" || title == "again" {
+                &card
+            } else {
+                &cash
+            };
+            let mut input = json!({ "id": line, "title": title, "account_id": account_id });
             if let Some(rev) = rev {
                 input["expected_rev"] = rev.into();
             }
             input
         },
         || {
-            w.ok("entity.trash", json!({ "id": id }));
+            w.ok("entity.trash", json!({ "id": line }));
         },
     );
-    // Several lines are no one record: a revision named with them holds none of them to it.
-    let several = w.ok(
-        "txn.categorize",
-        json!({ "ids": [lines[1], lines[2]], "category_id": categories[1], "expected_rev": 99 }),
-    );
-    assert!(several.get("rev").is_none());
 }
 
 #[test]
-fn the_times_alerts_and_guests_of_a_refused_event_save_are_kept_and_restore_puts_them_back() {
+fn app_editor_saves_refuse_stale_revisions_for_locker_and_event() {
     let w = World::new();
-    let ben = w.ok("person.add", json!({ "title": "Ben" }))["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
-    let id = w.ok(
+
+    let locker_item = w.scratch.vault.ids().next();
+    w.ok(
+        "locker.add_item",
+        json!({ "item_id": locker_item, "type": "login", "title": "Vault key" }),
+    );
+    // The first editor saves against the zero head created by `locker.add_item`; the competing
+    // editor must then observe that new head rather than silently overwrite it.
+    let first = w.ok(
+        "locker.edit_item",
+        json!({ "item_id": locker_item, "title": "Concurrent edit", "expected_rev": 0 }),
+    );
+    assert_eq!(first["rev"], 1);
+    assert_eq!(w.versions(&locker_item), 1);
+    let stale = w.run(
+        "locker.edit_item",
+        json!({ "item_id": locker_item, "title": "Stale edit", "expected_rev": 0 }),
+    );
+    assert_eq!(stale.status, CommandStatus::Failed);
+    assert_eq!(stale.predicate.as_deref(), Some("stale_revision"));
+    assert!(stale.tables.is_empty());
+    assert_eq!(w.versions(&locker_item), 1);
+    let fresh = w.ok(
+        "locker.edit_item",
+        json!({ "item_id": locker_item, "title": "Current edit", "expected_rev": 1 }),
+    );
+    assert_eq!(fresh["rev"], 2);
+    assert_eq!(w.versions(&locker_item), 2);
+    w.ok("entity.trash", json!({ "id": locker_item }));
+    let trashed = w.run(
+        "locker.edit_item",
+        json!({ "item_id": locker_item, "title": "Late edit", "expected_rev": 2 }),
+    );
+    assert_eq!(trashed.status, CommandStatus::Failed);
+    assert_eq!(trashed.predicate.as_deref(), Some("stale_trashed"));
+
+    let event = w.ok(
         "event.propose",
-        json!({ "title": "Lunch", "starts": "2026-03-02T12:00", "ends": "2026-03-02T13:00",
-                "zone": "Europe/Paris" }),
+        json!({ "title": "Review", "starts": "2026-03-05T10:00", "ends": "2026-03-05T10:30", "timing": "floating" }),
     )["id"]
         .as_str()
-        .expect("an id")
+        .expect("event id")
         .to_owned();
-    // What the member typed: a wall clock and its zone, alerts as numbers, a guest to invite.
-    let kept = w.ok(
-        "history.keep_version",
-        json!({ "id": id, "fields": {
-            "event.starts": "2026-03-03T10:00:00", "event.ends": "2026-03-03T11:30:00",
-            "event.timing": "zoned", "event.zone": "Asia/Tokyo",
-            "reminder": [30, 60], "attendee": [ben] } }),
+    w.the_four_facts(
+        "event.edit",
+        &event,
+        |rev, title| {
+            let mut input = json!({ "id": event, "title": title });
+            if let Some(rev) = rev {
+                input["expected_rev"] = rev.into();
+            }
+            input
+        },
+        || {
+            w.ok("entity.trash", json!({ "id": event }));
+        },
     );
-    assert_eq!(kept["kept"], true);
-    assert_eq!(w.versions(&id), 1);
-    // The event itself is as it was.
-    let held = |sql: &str| -> Option<String> {
-        w.scratch
-            .vault
-            .read(|c| Ok(c.query_row(sql, [&id], |row| row.get(0))?))
-            .expect("a row")
-    };
-    assert_eq!(
-        held("SELECT zone FROM event WHERE id = ?1").as_deref(),
-        Some("Europe/Paris")
+}
+
+#[test]
+fn locker_edit_refuses_a_head_advanced_by_the_shared_retitle_surface() {
+    let w = World::new();
+    let item = w.scratch.vault.ids().next();
+    w.ok(
+        "locker.add_item",
+        json!({ "item_id": item, "type": "login", "title": "Vault key" }),
     );
+
+    let retitled = w.ok(
+        "entity.retitle",
+        json!({ "id": item, "title": "Renamed elsewhere", "expected_rev": 0 }),
+    );
+    assert_eq!(retitled["rev"], 1);
+    assert_eq!(w.versions(&item), 1);
+
+    let stale = w.run(
+        "locker.edit_item",
+        json!({ "item_id": item, "title": "Stale locker draft", "expected_rev": 0 }),
+    );
+    assert_eq!(stale.status, CommandStatus::Failed);
+    assert_eq!(stale.predicate.as_deref(), Some("stale_revision"));
+    assert!(stale.tables.is_empty());
+    assert_eq!(w.versions(&item), 1);
+
+    let fresh = w.ok(
+        "locker.edit_item",
+        json!({ "item_id": item, "title": "Current locker edit", "expected_rev": 1 }),
+    );
+    assert_eq!(fresh["rev"], 2);
+    assert_eq!(w.versions(&item), 2);
+}
+
+#[test]
+fn occurrence_edit_refuses_a_stale_series_head_without_counting_the_occurrence_as_a_revision() {
+    let w = World::new();
+    let series = w.ok(
+        "event.propose",
+        json!({
+            "title": "Weekly review",
+            "starts": "2026-03-02T09:00",
+            "ends": "2026-03-02T09:30",
+            "zone": "Europe/Paris",
+            "rule": "FREQ=WEEKLY"
+        }),
+    )["id"]
+        .as_str()
+        .expect("series id")
+        .to_owned();
+    let original_start = "2026-03-09T08:00:00.000Z";
+
+    let changed = w.ok(
+        "event.edit",
+        json!({ "id": series, "title": "Moved to Monday", "expected_rev": 0 }),
+    );
+    assert_eq!(changed["rev"], 1);
+    assert_eq!(w.versions(&series), 1);
+
+    let stale = w.run(
+        "event.edit_occurrence",
+        json!({
+            "id": series,
+            "original_start": original_start,
+            "action": "override",
+            "starts": "2026-03-09T10:00",
+            "expected_rev": 0
+        }),
+    );
+    assert_eq!(stale.status, CommandStatus::Failed);
+    assert_eq!(stale.predicate.as_deref(), Some("stale_revision"));
+    assert!(stale.tables.is_empty());
+    assert_eq!(w.versions(&series), 1);
     assert_eq!(
         w.count(
-            "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'attendee'",
-            &id
+            "SELECT COUNT(*) FROM occurrence WHERE series_id = ?1",
+            &series
         ),
         0
     );
-    // Restoring it brings every field back, the instants resolved in the zone typed.
-    w.ok("history.restore_version", json!({ "id": id, "seq": 1 }));
-    assert_eq!(
-        held("SELECT starts FROM event WHERE id = ?1").as_deref(),
-        Some("2026-03-03T01:00:00.000Z")
+
+    let fresh = w.ok(
+        "event.edit_occurrence",
+        json!({
+            "id": series,
+            "original_start": original_start,
+            "action": "override",
+            "starts": "2026-03-09T10:00",
+            "expected_rev": 1
+        }),
     );
-    assert_eq!(
-        held("SELECT ends FROM event WHERE id = ?1").as_deref(),
-        Some("2026-03-03T02:30:00.000Z")
-    );
-    assert_eq!(
-        held("SELECT zone FROM event WHERE id = ?1").as_deref(),
-        Some("Asia/Tokyo")
-    );
-    assert_eq!(
-        held("SELECT group_concat(offset_min) FROM (SELECT offset_min FROM reminder WHERE entity_id = ?1 ORDER BY offset_min)").as_deref(),
-        Some("30,60")
-    );
+    assert_eq!(fresh["rev"], 1, "the occurrence is outside series history");
     assert_eq!(
         w.count(
-            "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'attendee'",
-            &id
+            "SELECT COUNT(*) FROM occurrence WHERE series_id = ?1",
+            &series
         ),
         1
     );
-    // A time that is no time is refused, and nothing is kept.
-    let bad = w.run(
-        "history.keep_version",
-        json!({ "id": id, "fields": { "event.starts": "2026-03-03T12:00:00",
-            "event.ends": "2026-03-03T11:00:00", "event.timing": "zoned", "event.zone": "Asia/Tokyo" } }),
-    );
-    assert_eq!(bad.status, CommandStatus::Failed);
-}
 
-#[test]
-fn a_refused_change_to_one_day_is_kept_as_the_days_override_and_restore_puts_it_back() {
-    let w = World::new();
-    let id = w.ok(
-        "event.propose",
-        json!({ "title": "Stand-up", "starts": "2026-03-02T10:00", "ends": "2026-03-02T10:30",
-                "zone": "Europe/Paris", "rule": "FREQ=DAILY" }),
-    )["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
-    let day = |sql: &str| -> Vec<(Option<String>, Option<String>, Option<String>)> {
-        w.scratch
-            .vault
-            .read(|c| {
-                let mut statement = c.prepare(sql)?;
-                let rows = statement
-                    .query_map([&id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-                    .collect::<rusqlite::Result<_>>()?;
-                Ok(rows)
-            })
-            .expect("rows")
-    };
-    let rows = "SELECT starts, ends, title FROM occurrence WHERE series_id = ?1";
-    let kept = w.ok(
-        "history.keep_version",
-        json!({ "id": id, "fields": { "occurrence": {
-            "original_start": "2026-03-04T10:00:00", "scope": "occurrence",
-            "starts": "2026-03-04T15:00:00", "ends": "2026-03-04T16:00:00",
-            "zone": "Europe/Paris", "title": "Late sync" } } }),
+    w.ok("entity.trash", json!({ "id": series }));
+    let trashed = w.run(
+        "event.edit_occurrence",
+        json!({
+            "id": series,
+            "original_start": original_start,
+            "action": "restore",
+            "expected_rev": 1
+        }),
     );
-    assert_eq!(kept["kept"], true);
-    assert_eq!(w.versions(&id), 1);
-    // The day has no override yet: the event and its days are as they were.
-    assert!(day(rows).is_empty());
-    let title: String = w
-        .scratch
-        .vault
-        .read(|c| {
-            Ok(
-                c.query_row("SELECT title FROM entity WHERE id = ?1", [&id], |r| {
-                    r.get(0)
-                })?,
-            )
-        })
-        .expect("a title");
-    assert_eq!(title, "Stand-up");
-    // Restoring brings the day's override back, resolved as `edit-occurrence` would have.
-    w.ok("history.restore_version", json!({ "id": id, "seq": 1 }));
+    assert_eq!(trashed.status, CommandStatus::Failed);
+    assert_eq!(trashed.predicate.as_deref(), Some("stale_trashed"));
+    assert!(trashed.tables.is_empty());
     assert_eq!(
-        day(rows),
-        [(
-            Some("2026-03-04T14:00:00.000Z".to_owned()),
-            Some("2026-03-04T15:00:00.000Z".to_owned()),
-            Some("Late sync".to_owned())
-        )]
+        w.count(
+            "SELECT COUNT(*) FROM occurrence WHERE series_id = ?1",
+            &series
+        ),
+        1
     );
-    // The same day stated again replaces the row it has, and restore goes back to the first.
-    w.ok(
-        "history.keep_version",
-        json!({ "id": id, "fields": { "occurrence": {
-            "original_start": "2026-03-04T10:00:00", "scope": "occurrence", "title": "Cancelled-ish" } } }),
-    );
-    let newest = w.versions(&id);
-    w.ok(
-        "history.restore_version",
-        json!({ "id": id, "seq": newest }),
-    );
-    assert_eq!(day(rows), [(None, None, Some("Cancelled-ish".to_owned()))]);
-    // A day that is no day, a scope that is none, and an event that does not repeat are refused.
-    for bad in [
-        json!({ "original_start": "2026-03-04T10:00:00", "scope": "series", "title": "x" }),
-        json!({ "scope": "occurrence", "title": "x" }),
-        json!({ "original_start": "2026-03-04T10:00:00", "scope": "occurrence",
-                "starts": "2026-03-04T15:00:00", "ends": "2026-03-04T14:00:00", "zone": "Europe/Paris" }),
-    ] {
-        let refused = w.run(
-            "history.keep_version",
-            json!({ "id": id, "fields": { "occurrence": bad } }),
-        );
-        assert_eq!(refused.status, CommandStatus::Failed, "{bad}");
-    }
-    let once = w.ok(
-        "event.propose",
-        json!({ "title": "Once", "starts": "2026-03-02T12:00", "ends": "2026-03-02T13:00",
-                "zone": "Europe/Paris" }),
-    )["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
-    let refused = w.run(
-        "history.keep_version",
-        json!({ "id": once, "fields": { "occurrence": {
-            "original_start": "2026-03-02T12:00:00", "scope": "occurrence", "title": "x" } } }),
-    );
-    assert_eq!(refused.status, CommandStatus::Failed);
-    assert_eq!(w.versions(&once), 0);
-}
-
-/// **A SAVE AFTER AN AUTOSAVE IS NOT STALE** (#1191, V13). An editor's autosaves are quiet: the
-/// first of a session keeps a version, and the ones that follow fold into it and keep none. Each
-/// save names the revision the one before answered, so what a save answers must be the revision
-/// the history holds once it settles, folded or not. The test saves quietly, over and over, each
-/// naming the revision the last answered, and then saves with the revision the history reports.
-#[test]
-fn a_save_that_names_the_revision_an_autosave_answered_is_not_stale() {
-    let w = World::new();
-    let id = w.ok("note.create", json!({ "title": "Plan", "body": "zero" }))["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
-    let mut named: i64 = 0;
-    for round in 1..=4 {
-        let outcome = w
-            .scratch
-            .vault
-            .execute(
-                &w.registry,
-                &Principal::owner("phone"),
-                &Command::new(
-                    "note.edit",
-                    json!({ "id": id, "body": format!("words {round}"), "expected_rev": named }),
-                )
-                .quiet(),
-            )
-            .expect("runs");
-        assert_eq!(
-            outcome.status,
-            CommandStatus::Executed,
-            "autosave {round} naming revision {named}: {:?}",
-            outcome.reason
-        );
-        named = outcome.output["rev"]
-            .as_i64()
-            .expect("a revision is answered");
-        // The revision it answered is the one the history now holds.
-        assert_eq!(
-            named,
-            w.count(
-                "SELECT COALESCE(MAX(seq), 0) FROM revision WHERE entity_id = ?1",
-                &id
-            ),
-            "after autosave {round} the answered revision is the head"
-        );
-    }
-    // Only the first of the session kept a version; the later ones folded into it.
-    assert_eq!(
-        w.versions(&id),
-        1,
-        "the quiet saves folded into one version"
-    );
-    // A deliberate save naming the last answer lands too, and keeps its own version.
-    let deliberate = w.ok(
-        "note.edit",
-        json!({ "id": id, "body": "final words", "expected_rev": named }),
-    );
-    assert_eq!(deliberate["rev"], named + 1);
 }

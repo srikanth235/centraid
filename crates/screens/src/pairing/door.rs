@@ -47,17 +47,20 @@ impl std::fmt::Debug for Answer {
 }
 
 pub enum Verdict {
+    Prepare(Vec<wire::GatewayToken>),
     Paired(Answer),
     Refused(Refusal),
 }
 
 /// Ask the core to pair with the gateway the code names. Answered as
 /// `OffThreadDone` under [`super::laptop::PAIR_TAG`].
-pub fn pair(ctx: &Ctx, ticket: &str) {
+pub fn pair(ctx: &Ctx, ticket: &str, saved: Vec<wire::GatewayToken>) {
     ctx.vault_async(
         super::laptop::PAIR_TAG,
         VaultRequest::PairPhone(wire::PairRequest {
+            credentials: Some(wire::WriterCredentials { saved }),
             payload: ticket.to_owned(),
+            short_code: String::new(),
         }),
     );
 }
@@ -71,6 +74,9 @@ pub fn verdict(done: &wire::OffThreadDone) -> Verdict {
     let Some(wire::response::Kind::PairPhone(paired)) = response.kind else {
         return Verdict::Refused(Refusal::Unreachable);
     };
+    if !paired.credentials_to_store.is_empty() {
+        return Verdict::Prepare(paired.credentials_to_store);
+    }
     let destination = paired.destination.unwrap_or_default();
     Verdict::Paired(Answer {
         safety_number: paired.safety_number,

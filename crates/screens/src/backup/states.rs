@@ -28,6 +28,7 @@ pub fn standing_words(locale: Locale, destination: &Destination) -> String {
         Footing::Paused => backup_home::row_paused(locale),
         Footing::TooOld => backup_home::row_too_old(locale),
         Footing::Moved => backup_home::row_moved(locale),
+        Footing::PairAgain => String::new(),
         Footing::Behind => match destination.behind_files {
             0 => backup_home::row_catching_up(locale),
             1 => backup_home::row_behind_one(locale),

@@ -466,7 +466,8 @@ fn a_clean_close_after_a_write_forces_a_full_read_and_restores_all_rows() {
         .add_gateway(&Gateway::paired(
             store.gateway_id().to_owned(),
             vec!["192.168.1.20:7443".to_owned()],
-            vec![0x30],
+            None,
+            false,
             "desk".to_owned(),
             store.epoch(),
             T0,
@@ -582,7 +583,8 @@ fn a_clean_close_then_new_write_forces_a_full_read_and_restores_both_writes() {
         .add_gateway(&Gateway::paired(
             store.gateway_id().to_owned(),
             vec!["192.168.1.20:7443".to_owned()],
-            vec![0x30],
+            None,
+            false,
             "desk".to_owned(),
             store.epoch(),
             T0,
@@ -683,7 +685,8 @@ impl Closing {
             .add_gateway(&Gateway::paired(
                 store.gateway_id().to_owned(),
                 vec!["192.168.1.20:7443".to_owned()],
-                vec![0x30],
+                None,
+                false,
                 "desk".to_owned(),
                 store.epoch(),
                 T0,
@@ -781,7 +784,7 @@ fn a_search_only_write_then_clean_close_forces_a_full_read_and_restores_a_whole_
     vault
         .commit(|tx| {
             tx.connection().execute(
-                "INSERT INTO search_owed (id, after) VALUES ('nothing', '')",
+                "INSERT INTO search_owed (n, after) VALUES (900000000, NULL)",
                 [],
             )?;
             Ok(())
@@ -935,14 +938,16 @@ fn toggling_exclude_videos_after_free_up_space_preserves_video_refs_via_blob_chu
     let video_hash = centraid_media::sealed::PlaintextHash::from_hex(&video_id).expect("hash");
     let entity_id = rig.vault().ids().next();
     let now = rig.vault().clock().now_text();
+    let now_ms = rig.vault().clock().now_ms();
+    let entity_id_bytes = centraid_vault::id::parse_id_bytes(&entity_id).expect("id");
     rig.vault()
         .commit(|tx| {
             let c = tx.connection();
             centraid_vault::blob::stage(c, &video_id, video_bytes.len() as i64)?;
             tx.insert_entity(&entity_id, centraid_vault::model::Kind::Photo, "", &now)?;
             c.execute(
-                "INSERT INTO photo (id, blob, media_type, form) VALUES (?1, ?2, 'video/mp4', 'video')",
-                rusqlite::params![entity_id, video_id],
+                "INSERT INTO photo (id, blob, media_type, form, effective_at) VALUES (?1, ?2, 'video/mp4', 'video', ?3)",
+                rusqlite::params![entity_id_bytes, video_hash.as_bytes().as_slice(), now_ms],
             )?;
             Ok(())
         })
@@ -1056,6 +1061,7 @@ fn hydrate_blob_chunks_from_root_recovers_cloud_only_originals_across_lose_state
     stack.extend(restore.root.range_leaves.iter().copied());
     let root_bytes =
         centraid_vault::backup::tree::Node::Root(Box::new(restore.root.clone())).encode();
+    let _ = restore.entries().expect("loads blob tree");
     rig.state
         .put_node(&restore.root_ref.name, &root_bytes)
         .expect("puts root");
@@ -1217,15 +1223,20 @@ fn reusing_unchanged_blob_updates_taken_at_metadata() {
     let now = rig.vault().clock().now_text();
     let initial_taken_at = "2024-05-01T10:00:00.000Z";
     let updated_taken_at = "2020-01-15T08:30:00.000Z";
+    let initial_taken_at_ms =
+        centraid_vault::clock::parse_iso_ms(initial_taken_at).expect("parses");
+    let updated_taken_at_ms =
+        centraid_vault::clock::parse_iso_ms(updated_taken_at).expect("parses");
 
+    let entity_id_bytes = centraid_vault::id::parse_id_bytes(&entity_id).expect("id");
     rig.vault()
         .commit(|tx| {
             let c = tx.connection();
             centraid_vault::blob::stage(c, &blob_id, photo_bytes.len() as i64)?;
             tx.insert_entity(&entity_id, centraid_vault::model::Kind::Photo, "", &now)?;
             c.execute(
-                "INSERT INTO photo (id, blob, media_type, form, taken_at) VALUES (?1, ?2, 'image/jpeg', 'photo', ?3)",
-                rusqlite::params![entity_id, blob_id, initial_taken_at],
+                "INSERT INTO photo (id, blob, media_type, form, taken_at, effective_at) VALUES (?1, ?2, 'image/jpeg', 'photo', ?3, ?3)",
+                rusqlite::params![entity_id_bytes, photo_hash.as_bytes().as_slice(), initial_taken_at_ms],
             )?;
             Ok(())
         })
@@ -1239,17 +1250,14 @@ fn reusing_unchanged_blob_updates_taken_at_metadata() {
         .iter()
         .find(|e| e.h == photo_hash)
         .expect("first entry");
-    assert_eq!(
-        first_entry.taken_at_ms,
-        centraid_vault::clock::parse_iso_ms(initial_taken_at).expect("parses")
-    );
+    assert_eq!(first_entry.taken_at_ms, initial_taken_at_ms);
 
     // Update `photo.taken_at` and `media_type` in SQLite without changing the blob bytes.
     rig.vault()
         .commit(|tx| {
             tx.connection().execute(
                 "UPDATE photo SET taken_at = ?1, media_type = 'image/heic' WHERE id = ?2",
-                rusqlite::params![updated_taken_at, entity_id],
+                rusqlite::params![updated_taken_at_ms, entity_id_bytes],
             )?;
             Ok(())
         })
@@ -1272,4 +1280,238 @@ fn reusing_unchanged_blob_updates_taken_at_metadata() {
     );
     assert_eq!(second_entry.media_type, "image/heic");
     assert_eq!(second_entry.original, first_entry.original);
+}
+
+/// The index file (`<stem>.index.db`: search, the spatial index, the alerts) is derived data and is
+/// in no snapshot, no staging area and no dirty-range record: the tree's tables are the vault file's
+/// alone, and a write that only the index file sees is no change to the vault.
+#[test]
+fn the_index_file_is_in_no_snapshot_staging_or_dirty_range_record() {
+    use centraid_vault::backup::tree::ranges_of;
+    let rig = Rig::new("index-out");
+    rig.grow(40, "lighthouse");
+    // Both files are written: the vault has rows and the index file has their words.
+    while rig.vault().reindex_owed().expect("a batch") > 0 {}
+    let index_file = centraid_vault::index::index_file_for(rig.vault().path());
+    assert!(
+        std::fs::metadata(&index_file).expect("an index file").len() > 0,
+        "the vault has an index file beside it"
+    );
+
+    let first = rig.snapshot(T0);
+    let root = root_of(&rig, &first);
+    // The tree counts the vault's tables and none of the index file's.
+    let index_tables: Vec<String> = rusqlite::Connection::open(&index_file)
+        .expect("opens")
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
+        .expect("prepares")
+        .query_map([], |row| row.get(0))
+        .expect("queries")
+        .collect::<rusqlite::Result<_>>()
+        .expect("names");
+    assert!(index_tables.iter().any(|name| name == "search"));
+    for table in &index_tables {
+        assert!(
+            !root.census.contains_key(table),
+            "`{table}` is the index file's and is in the snapshot's census"
+        );
+    }
+    // Staging holds sealed ranges of the vault and nothing else: no file there is the index's.
+    for entry in std::fs::read_dir(rig.scratch.join("vault.staging")).expect("lists") {
+        let path = entry.expect("an entry").path();
+        assert!(!centraid_vault::index::is_index_file(
+            rig.vault().path(),
+            &path
+        ));
+    }
+    assert_eq!(
+        rig.staging.names().expect("names").len() as u64,
+        first.ranges_new as u64
+    );
+    // No range of the tree is a range of the index file: nothing is dirty after the snapshot.
+    assert!(rig.state.dirty_ranges().expect("reads").is_empty());
+
+    // A write only the index file sees changes nothing the vault is.
+    rusqlite::Connection::open(&index_file)
+        .expect("opens")
+        .execute_batch("CREATE TABLE scribble (x); INSERT INTO scribble VALUES (1);")
+        .expect("writes the index file alone");
+    let second = rig.snapshot(T0 + 60_000);
+    assert_eq!(second.ranges_read, 0, "no range of vault.db changed");
+    assert_eq!(second.ranges_new, 0);
+    let root_two = root_of(&rig, &second);
+    assert_eq!(
+        ranges_of(&rig.state, &root).expect("ranges"),
+        ranges_of(&rig.state, &root_two).expect("ranges")
+    );
+}
+
+#[test]
+fn snapshot_succeeds_past_staging_budget_and_refuses_below_one_range() {
+    let rig = Rig::new("overflow_snap");
+    // Insert high-entropy notes so sealed ranges stay large after compression and exceed 150 KiB.
+    for i in 0..300_u64 {
+        let mut buf = [0_u8; 1024];
+        blake3::Hasher::new()
+            .update(b"overflow_snap")
+            .update(&i.to_le_bytes())
+            .finalize_xof()
+            .fill(&mut buf);
+        backup_support::common::insert_note(rig.vault(), &hex::encode(buf)).expect("commits");
+    }
+
+    // A staging budget too small to hold even a single sealed 64 KiB range must still refuse.
+    let tiny = centraid_vault::backup::staging::Staging::open(rig.scratch.join("tiny.staging"), 1)
+        .expect("tiny staging");
+    let err = centraid_vault::backup::snapshot::take(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &tiny,
+        &rig.directory,
+        Options::at(T0),
+    );
+    assert!(
+        matches!(err, Err(centraid_vault::backup::PlaneError::StagingFull)),
+        "a budget smaller than one range must still report StagingFull: {err:?}"
+    );
+    assert_eq!(live_pins(), 0);
+
+    // A staging budget that holds ~2 sealed ranges (~150 KiB) must NOT deadlock a larger vault.
+    let small = centraid_vault::backup::staging::Staging::open(
+        rig.scratch.join("small.staging"),
+        150 * 1024,
+    )
+    .expect("small staging");
+    let taken = centraid_vault::backup::snapshot::take(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small,
+        &rig.directory,
+        Options::at(T0),
+    )
+    .expect("snapshot succeeds without StagingFull");
+    let root = root_of(&rig, &taken);
+    assert!(
+        root.range_count() > 4,
+        "vault must span more ranges than the 150 KiB staging budget: {}",
+        root.range_count()
+    );
+    assert!(
+        small.used().expect("used") <= small.budget(),
+        "staging must stay within its budget"
+    );
+    let staged_count = small.names().expect("names").len() as u64;
+    assert!(
+        staged_count > 0 && staged_count < root.range_count(),
+        "expected partial staging (0 < {staged_count} < {})",
+        root.range_count()
+    );
+    assert_eq!(
+        rig.state.staged_all().expect("staged_all").len() as u64,
+        staged_count,
+        "only staged ranges are recorded in state.staged"
+    );
+    assert_eq!(live_pins(), 0);
+}
+
+#[test]
+fn note_only_edit_reuses_prior_blobs_and_subsequent_photo_add_or_delete_rescans() {
+    let rig = Rig::new("blob_reuse");
+    let add_photo = |bytes: &[u8]| {
+        let h = rig.add_original(bytes);
+        let id = rig.vault().ids().next();
+        let id_bytes = centraid_vault::id::parse_id_bytes(&id).expect("id bytes");
+        let now_ms = rig.vault().clock().now_ms();
+        let now = centraid_vault::clock::format_iso_ms(now_ms);
+        rig.vault()
+            .commit(|tx| {
+                tx.insert_entity(&id, centraid_vault::model::Kind::Photo, "", &now)?;
+                tx.connection().execute(
+                    "INSERT INTO photo (id, blob, media_type, form, effective_at)
+                     VALUES (?1, ?2, 'image/jpeg', 'photo', ?3)",
+                    rusqlite::params![id_bytes, h.as_bytes().as_slice(), now_ms],
+                )?;
+                Ok(())
+            })
+            .expect("inserts photo");
+        h
+    };
+    let first_photo = add_photo(b"first photo bytes");
+    let note_id =
+        backup_support::common::insert_note(rig.vault(), "Initial note").expect("inserts note");
+
+    let first = rig.snapshot(T0);
+    assert!(first.full);
+    assert!(!first.blobs_reused);
+    assert_eq!(first.entries_new, 1);
+    let first_root = root_of(&rig, &first);
+
+    // Edit only the 10-byte note: touches `note`, `entity.updated_at`, and `revision`, none of
+    // which mutate blobs, renters, or `purge_at`.
+    let note_bytes = centraid_vault::id::parse_id_bytes(&note_id).expect("note id bytes");
+    rig.vault()
+        .commit(|tx| {
+            tx.connection().execute(
+                "UPDATE note SET body = '10 bytes!!' WHERE id = ?1",
+                [note_bytes],
+            )?;
+            Ok(())
+        })
+        .expect("edits note");
+
+    let after_note = rig.snapshot(T0 + 1_000);
+    assert!(!after_note.full, "note edit snapshot is incremental");
+    assert!(
+        after_note.blobs_reused,
+        "note-only edit must reuse prior.blobs in O(1)"
+    );
+    assert_eq!(after_note.entries_new, 0);
+    let after_note_root = root_of(&rig, &after_note);
+    assert_eq!(after_note_root.blobs, first_root.blobs);
+
+    // Add a second photo: touches `blob` and `photo`, so the next incremental snapshot must rescan.
+    let second_photo = add_photo(b"second photo bytes");
+    let after_add = rig.snapshot(T0 + 2_000);
+    assert!(!after_add.full);
+    assert!(
+        !after_add.blobs_reused,
+        "adding a photo must trigger a blob scan"
+    );
+    assert_eq!(after_add.entries_new, 1);
+    let after_add_root = root_of(&rig, &after_add);
+    let entries = tree::entries_of(&rig.state, &after_add_root.blobs).expect("entries");
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().any(|e| e.h == first_photo));
+    assert!(entries.iter().any(|e| e.h == second_photo));
+
+    // Take the remaining incremental snapshot and then the periodic full snapshot so the delete
+    // check runs on a fresh incremental snapshot.
+    let _ = rig.snapshot(T0 + 3_000);
+    let periodic = rig.snapshot(T0 + 4_000);
+    assert!(periodic.full);
+
+    // Purge the second photo and collect its blob: next incremental snapshot must drop it.
+    rig.vault()
+        .commit(|tx| {
+            tx.connection().execute(
+                "DELETE FROM entity WHERE id IN (SELECT id FROM photo WHERE blob = ?1)",
+                [second_photo.as_bytes().as_slice()],
+            )?;
+            Ok(())
+        })
+        .expect("purges second photo");
+    rig.vault().collect_blobs().expect("collects");
+
+    let after_delete = rig.snapshot(T0 + 5_000);
+    assert!(!after_delete.full);
+    assert!(
+        !after_delete.blobs_reused,
+        "deleting a photo must trigger a blob scan"
+    );
+    let after_delete_root = root_of(&rig, &after_delete);
+    let remaining = tree::entries_of(&rig.state, &after_delete_root.blobs).expect("entries");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].h, first_photo);
 }

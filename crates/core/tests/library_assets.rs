@@ -33,8 +33,12 @@ fn imported(
     label: &str,
 ) -> (wire::StageHandle, String) {
     let bytes = bytes_of(label, 40_000);
-    let staged = stage(handle, library("image/heic", os_ref, &bytes, false), &bytes);
-    let asset = add_asset(handle, &staged, "photo");
+    let staged = library_photo_with_live_asset(handle, os_ref, "image/heic", &bytes);
+    let asset = asked(handle, &[os_ref])
+        .into_iter()
+        .next()
+        .expect("followed camera-roll item has one library asset")
+        .asset_id;
     (staged, asset)
 }
 

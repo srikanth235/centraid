@@ -45,6 +45,8 @@ use centraid_core::{Core, CoreConfig, Handle};
 use centraid_gateway::server::harness::{self, Spawned};
 use centraid_media::sealed::{self, CHUNK_BYTES, Class, Name};
 use centraid_vault::backup::state::DeviceState;
+use centraid_vault::commands::{Command, Registry};
+use centraid_vault::{CommandStatus, Principal};
 
 /// The BIP-39 test vector: the whole input to a restore.
 const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon abandon \
@@ -105,14 +107,18 @@ impl Gateway {
     }
 }
 
+#[path = "../../core/tests/common/writer.rs"]
+mod test_writer;
+
 fn ask(handle: &Handle, kind: wire::request::Kind) -> wire::response::Kind {
-    handle
-        .call(&wire::Request {
-            kind: Some(kind.clone()),
-        })
-        .unwrap_or_else(|error| panic!("refused: {error}"))
-        .kind
-        .expect("an answer has a kind")
+    test_writer::with_writer_credentials(kind, |request| {
+        handle
+            .call(&wire::Request {
+                kind: Some(request),
+            })
+            .map(|reply| reply.kind.expect("an answer has a kind"))
+    })
+    .unwrap_or_else(|error| panic!("refused: {error}"))
 }
 
 /// Bytes nobody else has: a label's hash, stretched.
@@ -240,7 +246,6 @@ fn at_home() -> wire::DrainRequest {
         wants_snapshot: true,
         exclude_videos: false,
         asked: false,
-        os_uploads: false,
     }
 }
 
@@ -299,12 +304,29 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
     let old = Core::open(CoreConfig::new(&old_path).with_seed(seed(), 0)).expect("opens");
     old.with_vault(|vault| Ok(vault.found("Household", "Ada")?))
         .expect("founds");
+    old.with_vault(|vault| {
+        let registry = Registry::with_system_commands()?;
+        let outcome = vault.execute(
+            &registry,
+            &Principal::owner("restore-drill"),
+            &Command::teaching_starter_note(serde_json::json!({
+                "title": "A teaching note",
+                "body": "The marker belongs in the restored vault."
+            })),
+        )?;
+        assert_eq!(outcome.status, CommandStatus::Executed);
+        assert!(outcome.output["id"].as_str().is_some(), "{outcome:?}");
+        Ok(())
+    })
+    .expect("creates a trusted teaching note");
     old.open_own_bytes(old_dir.path().join("vault.bytes"))
         .expect("the store opens");
     let wire::response::Kind::PairPhone(paired) = ask(
         &old,
         wire::request::Kind::PairPhone(wire::PairRequest {
+            credentials: None,
             payload: gateway.payload(),
+            short_code: String::new(),
         }),
     ) else {
         panic!("a pairing answers");
@@ -332,8 +354,18 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
         &photo_preview,
     );
     let still = bytes_of("a photograph the library holds", 300_000);
-    let still_handle = stage(&old, library("image/heic", "lib-still", &still), &still);
-    add_asset(&old, &still_handle, "photo");
+    // The row is named from bytes that really exist in this device store. The library stage
+    // records the OS reference for backup/rebuild; it deliberately does not copy those bytes.
+    let still_owned = stage(&old, owned("image/heic", &still), &still);
+    add_asset(&old, &still_owned, "photo");
+    stage(&old, library("image/heic", "lib-still", &still), &still);
+    old.bytes()
+        .expect("the device byte store is open")
+        .store()
+        .remove(centraid_blobs::ContentHash::from_bytes(
+            *blake3::hash(&still).as_bytes(),
+        ))
+        .expect("remove the temporary owned copy");
     let film = bytes_of("a film above one part", LARGE_FILM_BYTES);
     let film_handle = stage(&old, owned("video/mp4", &film), &film);
     add_asset(&old, &film_handle, "video");
@@ -445,7 +477,13 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
         needles.push((label.to_owned(), key));
     }
     let held = gateway.files();
-    assert!(held.len() > names.len(), "the gateway holds the objects");
+    let held_bytes: usize = held.iter().map(|(_, bytes)| bytes.len()).sum();
+    assert!(
+        held_bytes > 10 * 1024 * 1024,
+        "the gateway holds the objects on disk ({} files, {} bytes)",
+        held.len(),
+        held_bytes
+    );
     let leaked = found_in(&held, &needles);
     assert!(leaked.is_empty(), "the gateway can read: {leaked:?}");
 
@@ -502,6 +540,8 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
 
     // ---- 4. IT IS THE VAULT THAT WAS LOST ---------------------------------
     let reopened = centraid_vault::Vault::open(&path).expect("opens through the ladder");
+    // The full table dump below compares every restored row, including the private provenance
+    // marker, against the pre-loss vault without exposing that marker through a test-only API.
     let came_back = dump(&reopened);
     reopened.close().expect("closes");
     assert_eq!(

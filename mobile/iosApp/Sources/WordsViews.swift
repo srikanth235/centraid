@@ -27,7 +27,7 @@ import UIKit
 //    keyboard's dictionary or AutoFill.
 //
 // THE LOOK (#1173, the RecoveryKey, RestoreWords and RestoreHeld boards): a page
-// of cards in the shell's teal. The words are white chips in three columns, a notice is a
+// of cards in the ink. The words are white chips in three columns, a notice is a
 // tinted callout, the leave control is a round X, and the answers sit at the foot in one
 // stack: a tonal verb, then the ink one.
 
@@ -52,29 +52,6 @@ struct VaultWordsView: View {
                 identifier: "words-make"
             ) {
                 WordsHead(title: state.title, lead: state.body)
-
-                // CHOOSE (R-1047-E18): the vault's name, and whether it is
-                // kept on its own 24 words.
-                if !state.nameLabel.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(state.nameLabel)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
-                        MachineTextField(placeholder: "", value: state.name) { text in
-                            send(Self.event { $0.name = .with { $0.text = text } })
-                        }
-                        .textInputAutocapitalization(.words)
-                        .kitType(.row)
-                        .wordsFieldBox()
-                        .accessibilityLabel(state.nameLabel)
-                        .accessibilityIdentifier("words-make-name")
-                    }
-                }
-                if !state.ownLabel.isEmpty {
-                    WordsCheckbox(label: state.ownLabel, on: state.ownOn, identifier: "words-make-own") { on in
-                        send(Self.event { $0.own = .with { $0.on = on } })
-                    }
-                }
 
                 if !state.words.isEmpty {
                     ShownWords(cells: state.words)
@@ -150,6 +127,7 @@ struct WordsEntryView: View {
 
     var body: some View {
         let working = state.phase == .working
+        let answering = state.phase == .offer || state.phase == .stopped
         WordsShield(secure: state.secure) {
             WordsFrame(
                 closeLabel: state.secondaryLabel,
@@ -261,45 +239,9 @@ struct WordsEntryView: View {
                     .disabled(working)
                 }
 
-                // A HELD RESTORE NAMES the vaults on their own words it
-                // will also bring back (R-1047-E18).
-                if !state.heldKeysLabel.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(state.heldKeysLabel)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
-                            .fixedSize(horizontal: false, vertical: true)
-                        WordsHeldKeys(names: state.heldKeys)
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("words-held-keys")
-                }
-
                 if !state.progress.isEmpty {
                     KitSpinner(label: state.progress)
                         .accessibilityIdentifier("words-progress")
-                }
-                // R3 (#1209): the order the vault comes back in. The vault opens when the records
-                // are back; previews, then originals, follow. Counts are said on Home afterwards.
-                if !state.restoreRows.isEmpty {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(state.restoreRows.enumerated()), id: \.offset) { _, row in
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(row.name).kitType(.row).foregroundStyle(Surface.ink)
-                                    if !row.detail.isEmpty {
-                                        Text(row.detail).kitType(.meta).foregroundStyle(Surface.meta)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                Text(row.state).kitType(.meta).foregroundStyle(Surface.meta)
-                            }
-                            .padding(.vertical, 8)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("words-restore-\(row.name)")
-                        }
-                    }
-                    .accessibilityIdentifier("words-restore-rows")
                 }
             } footer: {
                 // LEAVE THE HELD SEED for the grid: a link, then the scan, then the verb.
@@ -310,12 +252,28 @@ struct WordsEntryView: View {
                     .frame(maxWidth: .infinity)
                     .foregroundStyle(AppAccent.shell.text)
                 }
-                // OFFER: a different backup device is a second, quieter control under the verb.
-                if !state.anotherLabel.isEmpty {
-                    WordsTonalButton(label: state.anotherLabel, iconKey: "Maximize", identifier: "words-another") {
-                        send(Self.event { $0.another = .init() })
+                // AN ANSWER TO WHAT THE RESTORE FOUND (RestoreOlder, RestoreNone, RestoreNewer,
+                // RestoreUnfinished): the verb tonal, another backup device outlined under it, and
+                // the way out as a link.
+                if answering {
+                    if !state.primaryLabel.isEmpty {
+                        WordsTonalButton(label: state.primaryLabel, identifier: "words-enter-primary") {
+                            send(Self.event { $0.primary = .init() })
+                        }
+                        .disabled(!state.primaryEnabled)
                     }
-                    .disabled(working)
+                    if !state.anotherLabel.isEmpty {
+                        KitOutlineButton(label: state.anotherLabel) {
+                            send(Self.event { $0.another = .init() })
+                        }
+                        .accessibilityIdentifier("words-another")
+                    }
+                    if !state.secondaryLabel.isEmpty {
+                        KitLink(label: state.secondaryLabel, tint: Surface.ink, identifier: "words-enter-leave") {
+                            send(Self.event { $0.secondary = .init() })
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
                 }
                 if !state.scanLabel.isEmpty, held {
                     WordsTonalButton(label: state.scanLabel, iconKey: "Maximize", identifier: "words-scan") {
@@ -323,7 +281,7 @@ struct WordsEntryView: View {
                     }
                     .disabled(working)
                 }
-                if !state.primaryLabel.isEmpty {
+                if !state.primaryLabel.isEmpty, !answering {
                     KitInkButton(label: state.primaryLabel) {
                         focus = nil
                         send(Self.event { $0.primary = .init() })
@@ -396,7 +354,7 @@ struct WordsEntryView: View {
 }
 
 /// One of the 24 cells: its number inside a white box, the field, and a mark on the edge: red
-/// for a word that is not on the list, the shell's teal for the cell being typed in.
+/// for a word that is not on the list, the ink for the cell being typed in.
 private struct EntryCell: View {
     let cell: Centraid_Core_V1_WordEntry
     let focus: Binding<UInt32?>
@@ -754,26 +712,31 @@ extension View {
 struct WordsHead: View {
     let title: String
     let lead: String
-    /// A badge page (PairDevice, PairCheck) centres its head over the badge.
+    /// A badge page (PairDevice, PairCheck) centres its title over the badge; the lead stays
+    /// flush left under it.
     var centered = false
 
     var body: some View {
-        VStack(alignment: centered ? .center : .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             if !title.isEmpty {
+                // A BADGE PAGE'S TITLE IS THE HERO RUNG (PairDevice, PairCheck): under its badge the
+                // page title's size broke "Pair with your backup device" into three lines.
                 Text(title)
-                    .kitType(.title)
+                    .kitType(centered ? .hero : .title)
                     .foregroundStyle(Surface.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(centered ? .center : .leading)
+                    .frame(maxWidth: centered ? .infinity : nil)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("words-title")
             }
             if !lead.isEmpty {
-                KitQuotedSentence(text: lead, centered: centered)
+                KitQuotedSentence(text: lead, centered: false)
                     .kitType(.row)
                     .foregroundStyle(Surface.body)
             }
         }
+        .frame(maxWidth: centered ? .infinity : nil, alignment: .leading)
     }
 }
 
@@ -841,7 +804,7 @@ struct WordsControls: View {
     }
 }
 
-/// A SECOND VERB IN THE SHELL'S TINT: the shell's teal over its own pale ground, full width,
+/// A SECOND VERB IN THE INK: the ink over its own pale ground, full width,
 /// beside the one ink button ("Save a copy", "Scan QR code", "Try again").
 struct WordsTonalButton: View {
     let label: String

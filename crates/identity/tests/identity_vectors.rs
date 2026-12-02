@@ -54,8 +54,6 @@ fn generated() -> Value {
                 // The vault id and the address. If this value moves, every
                 // contact who linked this vault is addressing a stranger.
                 "identityPublicHex": hex::encode(keys.identity.public().to_bytes()),
-                // Published beside the identity key; what a contact seals to.
-                "boxPublicHex": hex::encode(keys.box_key.public().to_bytes()),
                 // Never leaves the phone, so only the vectors can see it move.
                 "rootKeyHex": hex::encode(keys.root.as_bytes()),
                 // Locker's `K` (#1047, Q-1047-11). If it moves, every sealed
@@ -122,7 +120,7 @@ fn the_pinned_public_values_are_all_distinct() {
     let vectors = generated();
     let mut seen: Vec<String> = Vec::new();
     for vault in vectors["vaults"].as_array().expect("vaults") {
-        for field in ["identityPublicHex", "boxPublicHex", "rootKeyHex"] {
+        for field in ["identityPublicHex", "rootKeyHex"] {
             seen.push(vault[field].as_str().expect("hex").to_owned());
         }
     }

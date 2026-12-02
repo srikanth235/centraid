@@ -58,6 +58,7 @@ internal object Stage {
         byteSize: Long,
         osLibrary: Boolean = false,
         osRef: String = "",
+        hashOnly: Boolean = false,
         forHash: String = "",
         tier: String = "",
         archiveJobId: String = "",
@@ -70,6 +71,7 @@ internal object Stage {
         byteSize = byteSize,
         osLibrary = osLibrary,
         osRef = osRef,
+        hashOnly = hashOnly,
         forHash = forHash,
         tier = tier,
         archiveJobId = archiveJobId,
@@ -85,6 +87,7 @@ internal object Stage {
         byteSize: Long,
         osLibrary: Boolean = false,
         osRef: String = "",
+        hashOnly: Boolean = false,
         forHash: String = "",
         tier: String = "",
         archiveJobId: String = "",
@@ -104,6 +107,7 @@ internal object Stage {
             byte_size = byteSize.coerceAtLeast(0L),
             source = when {
                 archive -> StageSource.STAGE_SOURCE_EXPORT_ARCHIVE
+                hashOnly -> StageSource.STAGE_SOURCE_HASH_ONLY
                 osLibrary -> StageSource.STAGE_SOURCE_OS_LIBRARY
                 else -> StageSource.STAGE_SOURCE_OWNED
             },

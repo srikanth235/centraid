@@ -28,13 +28,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_gateway::client::SelectedPath;
 use centraid_media::sealed::{Class, Name, PlaintextHash};
 use centraid_vault::Vault;
 use centraid_vault::backup::PlaneError;
 use centraid_vault::backup::directory::{Directory, Entry as DirectoryEntry};
-use centraid_vault::backup::engine::{
-    self, Env, GatewayPass, Link, OS_BUNDLES, PassStats, Policy, Step, Stop,
-};
+use centraid_vault::backup::engine::{self, Env, GatewayPass, Link, PassStats, Policy, Step, Stop};
 use centraid_vault::backup::files::{ContentFile, content_files};
 use centraid_vault::backup::retention::{self, Collected};
 use centraid_vault::backup::snapshot::{self, Options};
@@ -172,8 +171,9 @@ fn directory_of(state: &DeviceState) -> Result<Directory> {
         .map_err(plane_error)?
         .into_iter()
         .map(|gateway| DirectoryEntry {
-            pin: centraid_gateway::rules::ids::Pin::of(&gateway.cert_der).to_string(),
+            relay_custom: Some(gateway.relay_custom),
             gateway_id: gateway.gateway_id,
+            relay_url: gateway.relay_url,
             addrs: gateway.addrs,
             label: gateway.label,
         })
@@ -291,6 +291,112 @@ fn stop_of(stops: &[Stop]) -> Option<wire::DrainStop> {
     worst
 }
 
+/// For any reached gateway with `claim_owed == true` (e.g. an offline gateway
+/// from `Directory` / discovery during restore), inspect its head first,
+/// durably pin its checkpoint if incomparable with or ahead of our lineage,
+/// then claim the writer epoch and clear `claim_owed` before any upload runs.
+fn resolve_owed_claims(
+    plane: &Plane,
+    state: &DeviceState,
+    keyring: &Keyring,
+    fleet: &mut Fleet,
+    now_ms: u64,
+    runtime: &tokio::runtime::Handle,
+) -> Result<()> {
+    let local_newest = state
+        .device()
+        .map_err(plane_error)?
+        .newest
+        .and_then(|(name, _)| {
+            let reference = status::node_ref(state, &keyring.backup, &name)?;
+            let root = tree::root_of(state, &reference).ok()?;
+            Some((name, root))
+        });
+
+    let mut kept = Vec::with_capacity(fleet.reached.len());
+    for mut reached in std::mem::take(&mut fleet.reached) {
+        if !reached.gateway.claim_owed {
+            kept.push(reached);
+            continue;
+        }
+        let gw_hex = reached.gateway.gateway_id.clone();
+        let gw_id = link::gateway_of(&gw_hex)?;
+        let Some(token) = plane.tokens().get(&gw_hex).copied() else {
+            continue;
+        };
+        let Ok(Some(read_grant)) =
+            super::pair::read_grant(reached.store.client(), keyring, &gw_id, runtime)
+        else {
+            continue;
+        };
+        reached.store.client().set_token(read_grant.token);
+        let Ok((epoch, head)) = reached.store.head_and_epoch() else {
+            continue;
+        };
+        if let Some(remote_head) = &head {
+            let mut bytes = Vec::new();
+            let remote_root = reached
+                .store
+                .get(&remote_head.name, &mut bytes)
+                .ok()
+                .and_then(|_| {
+                    centraid_media::sealed::open_checked(
+                        &keyring.backup,
+                        &remote_head.name,
+                        Class::Records,
+                        None,
+                        None,
+                        &bytes,
+                    )
+                    .ok()
+                })
+                .and_then(|plain| tree::Node::decode(&plain).ok())
+                .and_then(|node| match node {
+                    tree::Node::Root(root) => Some(*root),
+                    _ => None,
+                });
+            let should_pin = match (&local_newest, &remote_root) {
+                (Some((local_name, local_root)), Some(remote_root)) => matches!(
+                    tree::compare_lineage(local_name, local_root, &remote_head.name, remote_root),
+                    tree::LineageOrder::Divergent | tree::LineageOrder::SecondNewer
+                ),
+                (None, Some(_)) => true,
+                (_, None) => continue,
+            };
+            if should_pin {
+                state
+                    .pin_checkpoint(
+                        &gw_hex,
+                        &remote_head.name,
+                        i64::try_from(now_ms).unwrap_or(i64::MAX),
+                    )
+                    .map_err(plane_error)?;
+            }
+        }
+        let head_wire = head.as_ref().map(|h| link::wire_name(&h.name));
+        if let Ok(super::pair::ClaimAnswer::Claimed(granted)) = super::pair::try_claim(
+            reached.store.client(),
+            token,
+            keyring,
+            &gw_id,
+            epoch.saturating_add(1),
+            head_wire,
+            runtime,
+        ) {
+            reached.store.claimed(granted.token, granted.epoch);
+            if let Some(mut row) = state.gateway(&gw_hex).map_err(plane_error)? {
+                row.epoch = granted.epoch;
+                row.claim_owed = false;
+                state.add_gateway(&row).map_err(plane_error)?;
+                reached.gateway = row;
+            }
+            kept.push(reached);
+        }
+    }
+    fleet.reached = kept;
+    Ok(())
+}
+
 /// One pass: a snapshot when one is due, then every reached gateway's engine pass until nothing
 /// the rule admits is left, the deadline, or a stop.
 ///
@@ -351,6 +457,8 @@ pub(crate) fn run_cancellable(
         .filter(|ms| *ms > 0)
         .min()
         .unwrap_or_else(super::now_ms);
+
+    resolve_owed_claims(plane, &state, keyring, &mut fleet, now_ms, runtime)?;
 
     let carrier = Carrier::open(plane, handle)?;
     let peer_stores: Vec<&dyn centraid_vault::backup::store::Store> = fleet
@@ -422,18 +530,7 @@ pub(crate) fn run_cancellable(
                 }
                 Ok(out)
             };
-            let mut outcome = take_snapshot()?;
-            if matches!(outcome, Err(PlaneError::StagingFull)) {
-                // Records take precedence over background media bundles: if old OS bundle files
-                // (e.g. left over from before a restart) occupy staging, reclaim them and retry.
-                let gone = state.rotate_os_bundles(&[]).map_err(plane_error)?;
-                if !gone.is_empty() {
-                    for path in gone {
-                        let _ = std::fs::remove_file(path);
-                    }
-                    outcome = take_snapshot()?;
-                }
-            }
+            let outcome = take_snapshot()?;
             match outcome {
                 Ok(taken) => {
                     handle.note_walk(taken.ranges_read);
@@ -513,6 +610,12 @@ pub(crate) fn run_cancellable(
                         match passes[index].step().map_err(plane_error)? {
                             Step::Worked | Step::Done | Step::Restarted | Step::Stopped(_) => {}
                         }
+                        let path = fleet.reached[index].store.selected_path();
+                        let relayed =
+                            matches!(path, SelectedPath::PublicRelay | SelectedPath::CustomRelay);
+                        plane.note(&fleet.reached[index].gateway.gateway_id, |notes| {
+                            notes.relayed = relayed;
+                        });
                         continue 'run;
                     }
                 }
@@ -524,6 +627,7 @@ pub(crate) fn run_cancellable(
                 stats.held += pass.stats.held;
                 stats.bundles += pass.stats.bundles;
                 stats.waiting += pass.stats.waiting;
+                stats.waiting_relayed += pass.stats.waiting_relayed;
                 if let Some(stop) = pass.stop_reason() {
                     stops.push(stop.clone());
                     stopped_gateways.insert(pass.gateway_id().to_owned());
@@ -556,6 +660,15 @@ pub(crate) fn run_cancellable(
                 }
             }
             drop(passes);
+            for reached in &fleet.reached {
+                let relayed = matches!(
+                    reached.store.selected_path(),
+                    SelectedPath::PublicRelay | SelectedPath::CustomRelay
+                );
+                plane.note(&reached.gateway.gateway_id, |notes| {
+                    notes.relayed = relayed;
+                });
+            }
         }
         // A GATEWAY OWED A RANGE STAGING NO LONGER HOLDS (it was paired after the others
         // confirmed, and the ranges were released) is fed by a snapshot that stages them all
@@ -598,6 +711,10 @@ pub(crate) fn run_cancellable(
         )?;
     }
 
+    if !deadline_hit {
+        super::sync_dirty_discovery_slots(plane, keyring, &state, runtime);
+    }
+
     // Read-back and retention, only for a gateway whose pass ended whole, and retention only once
     // in a while: it lists everything the gateway holds. On a metered link, read-back only runs
     // when the member's rule allows cellular transfers (never under Wi-Fi-only or Manual).
@@ -617,7 +734,7 @@ pub(crate) fn run_cancellable(
             }
             if read_back_allowed && let Ok(report) = engine::read_back(&env, &reached.store) {
                 plane.note(gateway_id, |notes| {
-                    notes.sample_checked = u32::try_from(report.read).unwrap_or(u32::MAX);
+                    notes.sample_checked = u32::try_from(report.drawn).unwrap_or(u32::MAX);
                     notes.sample_of = u32::try_from(report.population).unwrap_or(u32::MAX);
                     notes.damaged = !report.damaged.is_empty();
                 });
@@ -684,7 +801,7 @@ pub(crate) fn run_cancellable(
         engine::housekeeping(&env, &[]).map_err(plane_error)?;
     }
 
-    // What the shell is asked to stream, and the files the OS is handed.
+    // What the shell is asked to stream.
     let files = handle.with_vault(|vault| content_files(vault).map_err(plane_error))?;
     let (need, plan) = need_bytes(
         &state,
@@ -695,23 +812,6 @@ pub(crate) fn run_cancellable(
         &fleet,
     )?;
     handle.plan_library(plan);
-    let os_bundles = if request.os_uploads {
-        hand_to_the_os(
-            plane,
-            &env,
-            &fleet,
-            keyring,
-            &conditions,
-            &state,
-            room_stop,
-            &stopped_gateways,
-        )?
-    } else {
-        for gone in state.rotate_os_bundles(&[]).map_err(plane_error)? {
-            let _ = std::fs::remove_file(gone);
-        }
-        Vec::new()
-    };
 
     let status =
         handle.with_vault(|vault| status::backup_status(plane, Some(vault), Some(keyring)))?;
@@ -755,7 +855,6 @@ pub(crate) fn run_cancellable(
         confirmed_parts: u32::try_from(stats.stored + stats.there + stats.held).unwrap_or(u32::MAX),
         waiting_bytes_parts: u32::try_from(need.len()).unwrap_or(u32::MAX),
         need_bytes: need,
-        os_bundles,
         classes: status.classes,
     })
 }
@@ -902,111 +1001,4 @@ fn need_bytes(
         });
     }
     Ok((need, plan))
-}
-
-/// Write the OS's bundle files for the classes still owed and describe each as one whole
-/// `POST bundle`, at most [`OS_BUNDLES`] in all (§6.5). Previous pass files not referenced by
-/// this pass go at the end: a task still reading one only fails and wakes a pass, while a file
-/// still needed in this pass is kept intact.
-#[allow(clippy::too_many_arguments)]
-fn hand_to_the_os(
-    plane: &Plane,
-    env: &Env<'_>,
-    fleet: &Fleet,
-    keyring: &Keyring,
-    conditions: &Conditions,
-    state: &DeviceState,
-    room_stop: bool,
-    stopped_gateways: &BTreeSet<String>,
-) -> Result<Vec<wire::HandoffPart>> {
-    let mut parts = Vec::new();
-    let mut written: Vec<(Name, std::path::PathBuf)> = Vec::new();
-    let mut written_paths: BTreeSet<std::path::PathBuf> = BTreeSet::new();
-    let mut staging_full = false;
-    'gateways: for reached in &fleet.reached {
-        if parts.len() >= OS_BUNDLES {
-            break 'gateways;
-        }
-        let gateway_id = &reached.gateway.gateway_id;
-        let Some(row) = state.gateway(gateway_id).map_err(plane_error)? else {
-            continue;
-        };
-        if row.reach != centraid_vault::backup::state::Reach::Ok
-            || stopped_gateways.contains(gateway_id)
-        {
-            continue;
-        }
-        let debt = engine::debt(env, gateway_id).map_err(plane_error)?;
-        for (class, owed) in [
-            (Class::Thumbnails, debt.thumbnails),
-            (Class::Originals, debt.originals),
-        ] {
-            if parts.len() >= OS_BUNDLES {
-                break 'gateways;
-            }
-            if owed == 0 || !conditions.admits(class, false) {
-                continue;
-            }
-            let remaining = OS_BUNDLES - parts.len();
-            let (bundles, full) =
-                engine::write_os_bundles_capped(env, &reached.store, class, remaining)
-                    .map_err(plane_error)?;
-            for bundle in bundles {
-                if parts.len() >= OS_BUNDLES {
-                    break 'gateways;
-                }
-                let name = bundle
-                    .path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let Ok(handoff) = reached
-                    .store
-                    .client()
-                    .presign_bundle(&keyring.vault_id(), bundle.bytes)
-                else {
-                    // Do not unlink here: an earlier part may share this deterministic path,
-                    // and `rotate_os_bundles` below unlinks every bundle not in `written`.
-                    continue;
-                };
-                if let Ok(bundle_name) = Name::from_hex(&name)
-                    && written_paths.insert(bundle.path.clone())
-                {
-                    written.push((bundle_name, bundle.path.clone()));
-                }
-                parts.push(wire::HandoffPart {
-                    name,
-                    path: bundle.path.to_string_lossy().into_owned(),
-                    url: handoff.url,
-                    method: handoff.method,
-                    headers: handoff
-                        .headers
-                        .into_iter()
-                        .map(|(name, value)| wire::Header { name, value })
-                        .collect(),
-                    size: bundle.bytes,
-                    gateway_id: gateway_id.clone(),
-                    vault_id: keyring.vault_hex(),
-                    allows_cellular: conditions.rule == wire::TransferRule::WifiAndCellularPhotos
-                        && !bundle.has_video,
-                });
-                if parts.len() >= OS_BUNDLES {
-                    break 'gateways;
-                }
-            }
-            if full {
-                staging_full = true;
-                break 'gateways;
-            }
-        }
-    }
-    if staging_full {
-        plane.set_no_room(true);
-    } else if !room_stop {
-        plane.set_no_room(false);
-    }
-    for gone in state.rotate_os_bundles(&written).map_err(plane_error)? {
-        let _ = std::fs::remove_file(gone);
-    }
-    Ok(parts)
 }

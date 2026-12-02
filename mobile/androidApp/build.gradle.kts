@@ -68,6 +68,16 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0-alpha.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // The native core is built for the supported phone ABI; do not advertise
+        // JNA-only architectures that cannot load centraid_core_ffi.
+        ndk { abiFilters += "arm64-v8a" }
+    }
+
+    compileOptions {
+        isCoreLibraryDesugaringEnabled = true
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     buildFeatures { compose = true }
@@ -115,6 +125,7 @@ androidComponents {
 }
 
 dependencies {
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(project(":core"))
     // WHAT `:core`'s PUBLIC TYPES ARE MADE OF: the Wire messages it generates and
     // the coroutines its session speaks. Named here, not inherited.
@@ -126,6 +137,7 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.haze)
     implementation(libs.androidx.compose.material.icons.core)
     implementation(libs.androidx.work.runtime)
     // Locker's unlock (#1047, D-5): `BiometricPrompt` needs a FragmentActivity,
@@ -133,6 +145,9 @@ dependencies {
     implementation(libs.androidx.biometric)
     // The secret stores' Block Store half (`kit/SecretStores.kt`) and the `Task.await` it uses.
     implementation(libs.gms.blockstore)
+    implementation(libs.mlkit.text)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
     implementation(libs.kotlinx.coroutines.play.services)
     // ...and a fragment runtime new enough to take Compose's request codes.
     implementation(libs.androidx.fragment)
@@ -158,9 +173,8 @@ dependencies {
     // VIRTUAL TIME for the gateway browse's window and cadence (`GatewayBrowseTest`).
     testImplementation(libs.kotlinx.coroutines.test)
 
-    // ROBORAZZI FOR COMPOSE SNAPSHOTS (D-1020-E7). Compile-gated with the rest
-    // of this module: a snapshot suite needs an Android runtime, and Robolectric
-    // needs an SDK jar to download.
+    // ROBOLECTRIC AND ROBORAZZI for the Compose unit tests and the opt-in review capture
+    // (`RustRoomReviewCaptureTest`). Robolectric needs an SDK jar to download.
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
@@ -178,4 +192,7 @@ dependencies {
 // (`UnsupportedClassVersionError` on every test, seen on a JDK 17 Mac).
 tasks.withType<Test>().configureEach {
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    System.getProperties().stringPropertyNames()
+        .filter { it.startsWith("roborazzi.") }
+        .forEach { key -> systemProperty(key, System.getProperty(key)) }
 }

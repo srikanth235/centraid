@@ -41,19 +41,20 @@ pub mod addrs;
 pub mod bonjour;
 #[cfg(feature = "test-harness")]
 pub mod harness;
-pub mod http;
+pub mod identity;
 #[cfg(feature = "test-harness")]
 pub mod knobs;
 pub mod operator;
 pub mod qr;
+pub mod recovery;
 pub mod report;
+pub mod rpc;
 pub mod serve;
 pub mod service;
 pub mod sql;
 pub mod state;
 pub mod store;
 pub mod sweeps;
-pub mod tls;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -62,25 +63,25 @@ use std::sync::{Arc, Mutex};
 use rand::TryRngCore as _;
 
 use crate::rules::engine::Gateway;
-use crate::rules::ids::{GatewayId, Secret, Token, VaultId};
+use crate::rules::ids::{Secret, Token, VaultId};
 use crate::rules::limits::SECRET_TTL_MS;
 use crate::rules::payload::{PAYLOAD_VERSION, PairPayload};
+use crate::rules::short_code::ShortCode;
 use crate::rules::state::{Fault, StoreFault};
 use crate::rules::wire::PairKind;
+use crate::server::identity::{Identity, IdentityError};
 use crate::server::state::{OpenStateError, STATE_FILE, SqliteState};
 use crate::server::store::ObjectStore;
-use crate::server::tls::{Identity, IdentityError};
 
 /// The port `serve` binds when told nothing.
 pub const DEFAULT_PORT: u16 = 8443;
 
-/// Where `serve` records the address, name and announced addresses it ran with,
-/// for `pair` and `health`: they run as second processes beside it and cannot
-/// ask the socket.
+/// Where `serve` records the address, name, relay and announced addresses it ran
+/// with, for `pair` and `health`.
 pub const SERVE_FILE: &str = "serve.json";
 
 /// Configuration persisted by `serve` in [`SERVE_FILE`] so `pair` and `health`
-/// inherit the bound address, `--name`, and `--announce` entries by default.
+/// inherit the bound address, `--name`, `--relay`, and `--announce` entries.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ServeRecord {
     pub bind: String,
@@ -88,6 +89,59 @@ pub struct ServeRecord {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub announce: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+    #[serde(default)]
+    pub relay_custom: bool,
+}
+
+/// Write `bytes` to `path` atomically: write a sibling `.tmp`, `sync_all()`,
+/// optionally set Unix permissions, rename into place, and sync the parent dir.
+///
+/// # Errors
+///
+/// Any I/O error creating, syncing, setting permissions, or renaming the file.
+pub(crate) fn atomic_write_synced(
+    path: &Path,
+    bytes: &[u8],
+    unix_mode: Option<u32>,
+) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid path"))?;
+    let staged = path.with_file_name(format!("{file_name}.tmp"));
+    let write_outcome = (|| -> std::io::Result<()> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        if let Some(mode) = unix_mode {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(mode);
+        }
+        let mut file = opts.open(&staged)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        if let Some(mode) = unix_mode {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        #[cfg(not(unix))]
+        let _ = unix_mode;
+        drop(file);
+        std::fs::rename(&staged, path)?;
+        if let Some(parent) = path.parent() {
+            crate::server::store::sync_dir(parent)?;
+        }
+        Ok(())
+    })();
+    if write_outcome.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    write_outcome
 }
 
 /// Record the bound address, optional gateway name, and announced addresses
@@ -103,15 +157,43 @@ pub fn record_served(
     name: Option<&str>,
     announce: &[String],
 ) -> std::io::Result<()> {
-    let staged = data_dir.join(format!("{SERVE_FILE}.tmp"));
+    record_served_with_relay(data_dir, bound, name, announce, None)
+}
+
+/// Record the bound address, optional gateway name, announced addresses, and
+/// relay configuration `serve` started with.
+///
+/// # Errors
+///
+/// If the data directory cannot be written.
+pub fn record_served_with_relay(
+    data_dir: &Path,
+    bound: SocketAddr,
+    name: Option<&str>,
+    announce: &[String],
+    relay: Option<&str>,
+) -> std::io::Result<()> {
+    record_served_relay_policy(data_dir, bound, name, announce, relay, false)
+}
+
+/// Persist the selected relay and whether the operator configured it explicitly.
+pub fn record_served_relay_policy(
+    data_dir: &Path,
+    bound: SocketAddr,
+    name: Option<&str>,
+    announce: &[String],
+    relay: Option<&str>,
+    relay_custom: bool,
+) -> std::io::Result<()> {
     let text = serde_json::to_string(&ServeRecord {
         bind: bound.to_string(),
         name: name.map(str::to_owned),
         announce: announce.to_vec(),
+        relay: relay.map(str::to_owned),
+        relay_custom,
     })
     .map_err(std::io::Error::other)?;
-    std::fs::write(&staged, text)?;
-    std::fs::rename(&staged, data_dir.join(SERVE_FILE))
+    atomic_write_synced(&data_dir.join(SERVE_FILE), text.as_bytes(), None)
 }
 
 /// Record the address `serve` bound.
@@ -191,8 +273,8 @@ pub enum OpenError {
     Refused(String),
     #[error("{0}: {1}")]
     Io(String, std::io::Error),
-    #[error("the TLS configuration: {0}")]
-    Tls(String),
+    #[error("the transport configuration: {0}")]
+    Transport(String),
 }
 
 /// One running gateway: its identity, its rules over its state, its objects
@@ -210,6 +292,9 @@ pub struct Shared {
     /// Detached bundle workers still streaming or committing completed frames
     /// after an HTTP/2 stream reset.
     active_bundles: (Mutex<usize>, std::sync::Condvar),
+    /// Non-empty when intact packs exist without matching catalog rows: all
+    /// destructive sweeps and mutating RPCs stand aside until rebuilt.
+    recovery_reason: Mutex<Option<String>>,
 }
 
 /// A commit between rename and row. While one is alive the orphan sweep
@@ -281,14 +366,7 @@ fn load_or_mint_nonce_key(data_dir: &Path) -> Result<[u8; 32], OpenError> {
     }
     let key = os_random::<32>()?;
     let io = |error| OpenError::Io(path.display().to_string(), error);
-    let staged = data_dir.join(format!("{NONCE_KEY_FILE}.tmp"));
-    std::fs::write(&staged, key).map_err(io)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600)).map_err(io)?;
-    }
-    std::fs::rename(&staged, &path).map_err(io)?;
+    atomic_write_synced(&path, &key, Some(0o600)).map_err(io)?;
     Ok(key)
 }
 
@@ -306,17 +384,21 @@ impl Shared {
         // a newer one, or another program's file, is refused before anything
         // else is written: no identity is minted beside it, no directory made
         // (#1191, R7), so the folder is exactly as the member left it.
-        let state = SqliteState::open(&data_dir.join(STATE_FILE)).map_err(|error| match error {
+        let state_path = data_dir.join(STATE_FILE);
+        let state_existed = state_path.is_file();
+        let state = SqliteState::open(&state_path).map_err(|error| match error {
             OpenStateError::Refused(sentence) => OpenError::Refused(sentence),
             OpenStateError::Fault(fault) => OpenError::State(fault),
         })?;
-        // Drawn on every open and used only on the first: the id is minted
-        // with the certificate, from the OS.
-        let fresh_id = GatewayId::from_bytes(os_random::<16>()?);
-        let identity = Identity::load_or_mint(data_dir, || fresh_id)?;
+        let identity = Identity::load_or_mint(data_dir)?;
         let nonce_key = load_or_mint_nonce_key(data_dir)?;
         let store = ObjectStore::open(data_dir)
             .map_err(|error| OpenError::Io(data_dir.display().to_string(), error))?;
+        let recovery_reason =
+            recovery::catalog_needs_recovery(data_dir, state_existed, &state, &store)?;
+        if let Some(ref reason) = recovery_reason {
+            tracing::warn!(%reason, "gateway entered read-only recovery mode");
+        }
         let persisted_name = last_served(data_dir).and_then(|record| record.name);
         let default_label = addrs::clean_gateway_name(persisted_name.as_deref());
         Ok(Self {
@@ -331,6 +413,7 @@ impl Shared {
             announcer: None,
             committing: std::sync::atomic::AtomicUsize::new(0),
             active_bundles: (Mutex::new(0), std::sync::Condvar::new()),
+            recovery_reason: Mutex::new(recovery_reason),
         })
     }
 
@@ -400,6 +483,33 @@ impl Shared {
         &self.data_dir
     }
 
+    /// Whether the gateway started in read-only recovery mode due to missing or
+    /// inconsistent catalog metadata beside intact packfiles.
+    #[must_use]
+    pub fn is_recovery_mode(&self) -> bool {
+        self.recovery_reason
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Why the gateway is in read-only recovery mode, if it is.
+    #[must_use]
+    pub fn recovery_reason(&self) -> Option<String> {
+        self.recovery_reason
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Exit read-only recovery mode after a successful catalog rebuild.
+    pub fn clear_recovery_mode(&self) {
+        *self
+            .recovery_reason
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
     /// The operator's `pair` verb: a fresh secret, good for one new vault for
     /// a day. Its plaintext exists only in what this returns.
     ///
@@ -418,18 +528,28 @@ impl Shared {
     /// # Errors
     ///
     /// A store fault.
-    pub fn payload(&self, addrs: Vec<String>) -> Result<PairPayload, Fault> {
+    pub fn payload(&self, addrs: Vec<String>, relay: Option<String>) -> Result<PairPayload, Fault> {
         let now = self.now();
         let secret = self.mint_secret()?;
         Ok(PairPayload {
+            relay_custom: None,
             v: PAYLOAD_VERSION,
             gw: self.identity.gateway_id(),
+            relay,
             addrs,
-            pin: self.identity.pin(),
             secret,
             exp_ms: now.saturating_add(SECRET_TTL_MS),
             label: Some(self.label()),
         })
+    }
+
+    /// Mint a fresh 8-character Crockford Base32 short pairing code from OS entropy.
+    ///
+    /// # Errors
+    ///
+    /// A store fault if the OS RNG fails.
+    pub fn mint_short_code(&self) -> Result<ShortCode, Fault> {
+        Ok(ShortCode::generate(os_random::<5>()?))
     }
 
     /// A fresh bearer token, from the OS.
@@ -455,6 +575,17 @@ impl Shared {
     #[must_use]
     pub fn commits_in_flight(&self) -> bool {
         self.committing.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+
+    /// Whether any bundle upload worker is currently streaming or committing.
+    #[must_use]
+    pub fn bundles_in_flight(&self) -> bool {
+        *self
+            .active_bundles
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            > 0
     }
 
     /// Track an active bundle upload / partial-pack commit worker.

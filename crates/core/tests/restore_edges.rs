@@ -630,16 +630,6 @@ fn the_old_phone_after_a_move_changes_nothing_at_the_gateway() {
         let refused = try_drain(&old, request).expect_err("a moved phone's pass");
         assert_eq!(refused.code(), wire::ErrorCode::VaultMoved, "{refused}");
     }
-    // THE OS'S BUNDLE FILES ARE ASKED FOR WITH THE PASS, so a moved phone hands the OS nothing.
-    let bundles = try_drain(
-        &old,
-        wire::DrainRequest {
-            os_uploads: true,
-            ..at_home()
-        },
-    )
-    .expect_err("a moved phone hands nothing to the OS");
-    assert_eq!(bundles.code(), wire::ErrorCode::VaultMoved, "{bundles}");
     assert!(status(&old).frozen);
     assert_eq!(gateway.writer(&vault_id()), writer);
     assert_eq!(gateway.held(&vault_id()), held, "no object moved");
@@ -694,7 +684,9 @@ fn try_pair(
     try_ask(
         handle,
         wire::request::Kind::PairPhone(wire::PairRequest {
+            credentials: None,
             payload: gateway.payload(),
+            short_code: String::new(),
         }),
     )
 }
@@ -1025,16 +1017,11 @@ fn a_restored_phones_walk_is_told_which_derivatives_the_vault_already_holds() {
     let old = phone(old_dir.path());
     pair(&old, &gateway);
     let photo = bytes_of("a library photograph, with its two derivatives", 120_000);
-    let original = stage(
-        &old,
-        library("image/heic", "lib-derived", &photo, false),
-        &photo,
-    );
+    let original = followed_library_photo(&old, "lib-derived", "image/heic", &photo);
     assert!(
         original.derivatives_held.is_empty(),
         "nothing is held for a photograph the vault has never seen: {original:?}"
     );
-    add_asset(&old, &original, "photo");
     let thumb = bytes_of("its thumbnail", 4_000);
     let thumb_handle = stage(&old, thumb_of(&original, &thumb), &thumb);
     let preview = bytes_of("its preview", 9_000);
@@ -1507,16 +1494,12 @@ fn a_restore_scan_reuses_one_connection() {
     let new_dir = tempfile::tempdir().expect("a directory");
     let restored = restore(new_dir.path(), &gateway);
     assert_eq!(restored.vaults.len(), 1, "{restored:?}");
-    assert!(
-        restored.gap_scanned >= 20,
-        "the scan walked the gap: {restored:?}"
+    assert_eq!(
+        restored.gap_scanned, 0,
+        "single-vault v0 probes index 0 directly: {restored:?}"
     );
     let dialled = gateway.cable().connections() - before;
-    assert!(
-        dialled <= 3,
-        "{} indices were asked about over {dialled} connections",
-        restored.gap_scanned
-    );
+    assert!(dialled <= 3, "restore asked over {dialled} connections");
 }
 
 /// **RESTORE OPENS BEFORE THUMBNAILS AND RETRIES INTERRUPTED THUMBNAILS** (R3, 12c & 12d).

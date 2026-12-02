@@ -6,12 +6,11 @@
 //! could not):
 //!
 //! - `history.restore_version`: the record goes back to what version `seq` held, field by field
-//!   and row by row.
+//!   and row by row, its home included when that home is still a live holder that may hold it
+//!   (else the record stays where it is and `entity.parent_id` is named in `kept_current`).
 //! - `history.keep_version`: the words a refused stale save held, kept as the newest earlier version beside
-//!   the record as it is (the record is not changed). Each kept field is `table.column`; an event's
-//!   times and alerts are stated as a member types them (a wall clock and its zone, minutes before)
-//!   and kept as the vault holds them, `attendee` is the list of the guests by person id, and `occurrence` is what one day of a series
-//!   changes, stated as `event.edit_occurrence` states it.
+//!   the record as it is (the record is not changed). Each kept field is `table.column`; a sealed cell
+//!   and a column that names bytes are refused.
 //! - `history.undo`: the record goes back to its newest earlier version, "undo the last change".
 //!   It is the generic inverse of every edit; it is not idempotent (twice undoes then redoes).
 //!   Given `seq` it undoes THAT change and nothing else: the version is the newest, or the record is
@@ -20,7 +19,16 @@
 //!   changed go back and the rest stays. A record whose same fields were changed again since is
 //!   refused ([`CHANGED_SINCE`]) rather than losing the later change.
 //!
+//! `history.restore_many` is Undo: it puts several records back in one commit, a holder before what
+//! it holds (a list's sections come back before the tasks that sit under them, whatever order Undo
+//! names them in). An item naming the record's newest version (`seq` = `expected_rev`, the version
+//! the undone change wrote) takes that version back with the change: an Undo leaves no version of
+//! its own, while a restore from Earlier versions is one.
+//!
 //! The versions are read with [`crate::history::earlier_versions`] through [`crate::Vault::read`].
+
+use rusqlite::OptionalExtension;
+use serde_json::json;
 
 use crate::commands::entity::lookup_live;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
@@ -32,23 +40,701 @@ fn alive(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 }
 
 fn newest(ctx: &CommandCtx<'_, '_>) -> Result<Option<i64>> {
+    newest_for(ctx, ctx.required_str("id")?)
+}
+
+fn newest_for(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<i64>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     Ok(ctx.connection().query_row(
         "SELECT MAX(seq) FROM revision WHERE entity_id = ?1",
-        [ctx.required_str("id")?],
+        [id_bytes],
         |row| row.get(0),
     )?)
 }
 
+fn revision_head(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<i64> {
+    crate::history::edit_version(ctx.connection(), id)
+}
+
 fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    if let Some(sentence) = alive(ctx)? {
+    pre_restore_pair(
+        ctx,
+        ctx.required_str("id")?,
+        ctx.input["seq"].as_i64().unwrap_or_default(),
+    )
+}
+
+fn pre_restore_pair(ctx: &CommandCtx<'_, '_>, id: &str, seq: i64) -> Result<Option<String>> {
+    if let Some(sentence) = lookup_live(ctx.connection(), id)?.err() {
         return Ok(Some(sentence));
     }
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let held: i64 = ctx.connection().query_row(
         "SELECT COUNT(*) FROM revision WHERE entity_id = ?1 AND seq = ?2",
-        rusqlite::params![ctx.required_str("id")?, ctx.input["seq"].as_i64()],
+        rusqlite::params![id_bytes, seq],
         |row| row.get(0),
     )?;
-    Ok((held == 0).then(|| "That version is not in this record's history.".to_owned()))
+    if held == 0 {
+        return Ok(Some(
+            "That version is not in this record's history.".to_owned(),
+        ));
+    }
+    let connection = ctx.connection();
+    let (Some(wanted), Some(now)) = (
+        history::version_state(connection, id, seq)?,
+        history::current_state(connection, id)?,
+    ) else {
+        return Ok(None);
+    };
+    let fixed = STATEMENT_FIXED.iter().any(|column| {
+        wanted["txn"].get(column) != now["txn"].get(column) && now["txn"].get(column).is_some()
+    });
+    if fixed && is_statement_line(connection, id)? {
+        return Ok(Some(STATEMENT_LINE_SAYS.to_owned()));
+    }
+    let category: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1 AND kind = 'category')",
+        [id_bytes],
+        |row| row.get(0),
+    )?;
+    if category
+        && wanted.pointer("/entity/title") != now.pointer("/entity/title")
+        && let Some(title) = wanted
+            .pointer("/entity/title")
+            .and_then(serde_json::Value::as_str)
+    {
+        return crate::commands::money::category_retitle_refusal(connection, id, title);
+    }
+    Ok(None)
+}
+
+#[derive(serde::Deserialize)]
+struct RestoreManyItem {
+    id: String,
+    seq: i64,
+    expected_rev: i64,
+}
+
+#[derive(serde::Deserialize)]
+struct TrashManyItem {
+    id: String,
+    expected_rev: i64,
+}
+
+#[derive(serde::Deserialize)]
+struct StatementLayoutUndo {
+    account_id: String,
+    expected_layout: serde_json::Value,
+    restore_layout: serde_json::Value,
+}
+
+#[derive(serde::Deserialize)]
+struct CheckpointUndo {
+    account_id: String,
+    day: String,
+    expected_balance_minor: Option<i64>,
+    restore_balance_minor: Option<i64>,
+}
+
+#[derive(serde::Deserialize)]
+struct MeasurementUndo {
+    person_id: String,
+    day: String,
+    metric: String,
+    expected_current: Option<MeasurementState>,
+    restore: Option<MeasurementState>,
+}
+
+#[derive(serde::Deserialize)]
+struct MeasurementState {
+    #[serde(default)]
+    value: Option<f64>,
+    #[serde(default)]
+    manual_value: Option<f64>,
+    stated: Option<f64>,
+    origin_id: Option<String>,
+}
+
+impl MeasurementState {
+    fn effective_manual(&self) -> Option<f64> {
+        if self.manual_value.is_some() {
+            return self.manual_value;
+        }
+        if self.stated.is_none() {
+            return self.value;
+        }
+        match (self.value, self.stated) {
+            (Some(v), Some(s)) if v.to_bits() != s.to_bits() => Some(v),
+            _ => None,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct BudgetUndo {
+    category_id: String,
+    month: String,
+    expected_current: Option<BudgetState>,
+    restore: Option<BudgetState>,
+}
+
+#[derive(serde::Deserialize)]
+struct BudgetState {
+    amount_minor: i64,
+    carry: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct RestoreManyInput {
+    #[serde(default)]
+    items: Vec<RestoreManyItem>,
+    #[serde(default)]
+    trash_items: Vec<TrashManyItem>,
+    #[serde(default)]
+    statement_layouts: Vec<StatementLayoutUndo>,
+    #[serde(default)]
+    checkpoints: Vec<CheckpointUndo>,
+    #[serde(default)]
+    measurements: Vec<MeasurementUndo>,
+    #[serde(default)]
+    budgets: Vec<BudgetUndo>,
+}
+
+/// A statement import may contain up to 20,000 lines. Undo handles those targets
+/// in bounded chunks, but keeps the whole request in the command transaction.
+const RESTORE_MANY_MAX_TARGETS: usize = 20_000;
+const RESTORE_MANY_CHUNK: usize = 500;
+
+fn trash_roots(ctx: &CommandCtx<'_, '_>, items: &[TrashManyItem]) -> Result<Vec<String>> {
+    let targets: std::collections::BTreeSet<&str> =
+        items.iter().map(|item| item.id.as_str()).collect();
+    let mut roots = Vec::new();
+    for item in items {
+        let item_bytes = crate::id::parse_id_bytes(&item.id)?;
+        let mut parent: Option<String> = ctx.connection().query_row(
+            "SELECT parent_id FROM entity WHERE id = ?1",
+            [item_bytes],
+            |row| crate::id::get_opt_id(row, 0),
+        )?;
+        let mut root = true;
+        let mut ancestors = std::collections::BTreeSet::new();
+        while let Some(parent_id) = parent {
+            if targets.contains(parent_id.as_str()) {
+                root = false;
+                break;
+            }
+            if !ancestors.insert(parent_id.clone()) {
+                return Err(crate::error::VaultError::Invariant {
+                    context: "entity parent chain contains a cycle".to_owned(),
+                });
+            }
+            let parent_bytes = crate::id::parse_id_bytes(&parent_id)?;
+            parent = ctx.connection().query_row(
+                "SELECT parent_id FROM entity WHERE id = ?1",
+                [parent_bytes],
+                |row| crate::id::get_opt_id(row, 0),
+            )?;
+        }
+        if root {
+            roots.push(item.id.clone());
+        }
+    }
+    Ok(roots)
+}
+
+fn import_layout(connection: &rusqlite::Connection, account_id: &str) -> Result<serde_json::Value> {
+    let account_bytes = crate::id::parse_id_bytes(account_id)?;
+    let stored: Option<String> = connection
+        .query_row(
+            "SELECT config FROM origin WHERE system = 'statement' AND fills = ?1",
+            [account_bytes],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(stored) = stored else {
+        return Ok(serde_json::Value::Null);
+    };
+    let mut layout: serde_json::Value =
+        serde_json::from_str(&stored).map_err(|_| crate::error::VaultError::Invariant {
+            context: "a statement import profile is not valid JSON".to_owned(),
+        })?;
+    if let Some(object) = layout.as_object_mut() {
+        object.remove("v");
+    }
+    Ok(layout)
+}
+
+fn pre_import_metadata(
+    ctx: &CommandCtx<'_, '_>,
+    input: &RestoreManyInput,
+) -> Result<Option<String>> {
+    if input.statement_layouts.len() > 1 || input.checkpoints.len() > 1 {
+        return Ok(Some(
+            "A statement import can restore one layout and one closing balance.".to_owned(),
+        ));
+    }
+    let statement_account = input
+        .statement_layouts
+        .first()
+        .map(|item| item.account_id.as_str())
+        .or_else(|| {
+            input
+                .checkpoints
+                .first()
+                .map(|item| item.account_id.as_str())
+        });
+    if statement_account.is_some_and(|account_id| {
+        input
+            .checkpoints
+            .iter()
+            .any(|item| item.account_id != account_id)
+    }) {
+        return Ok(Some(
+            "A statement import can restore metadata for only one account.".to_owned(),
+        ));
+    }
+    let mut accounts = std::collections::BTreeSet::new();
+    for item in &input.statement_layouts {
+        if !item.restore_layout.is_null() {
+            let valid = serde_json::from_value::<crate::commands::txn_import::SavedProfile>(
+                item.restore_layout.clone(),
+            )
+            .is_ok_and(|profile| profile.is_valid());
+            if !valid {
+                return Ok(Some(
+                    "That saved statement layout cannot be restored.".to_owned(),
+                ));
+            }
+        }
+        if !accounts.insert(item.account_id.as_str()) {
+            return Ok(Some(
+                "A statement account was included more than once.".to_owned(),
+            ));
+        }
+        let Some(entity) = crate::commands::entity::find(ctx.connection(), &item.account_id)?
+        else {
+            return Ok(Some("That account is no longer here.".to_owned()));
+        };
+        if entity.kind != crate::model::Kind::Account || entity.deleted_at.is_some() {
+            return Ok(Some("That account is no longer here.".to_owned()));
+        }
+        let account_bytes = crate::id::parse_id_bytes(&item.account_id)?;
+        let origin_exists: bool = ctx.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM origin WHERE system = 'statement' AND fills = ?1)",
+            [account_bytes],
+            |row| row.get(0),
+        )?;
+        if !origin_exists {
+            return Ok(Some(CHANGED_SINCE.to_owned()));
+        }
+        let held = import_layout(ctx.connection(), &item.account_id)?;
+        if held != item.expected_layout {
+            return Ok(Some(CHANGED_SINCE.to_owned()));
+        }
+    }
+    let mut checkpoint_keys = std::collections::BTreeSet::new();
+    for item in &input.checkpoints {
+        if !crate::commands::money::is_day(ctx.connection(), &item.day)? {
+            return Ok(Some("That statement date is not a real day.".to_owned()));
+        }
+        if !checkpoint_keys.insert((item.account_id.as_str(), item.day.as_str())) {
+            return Ok(Some(
+                "A statement account was included more than once.".to_owned(),
+            ));
+        }
+        let Some(entity) = crate::commands::entity::find(ctx.connection(), &item.account_id)?
+        else {
+            return Ok(Some("That account is no longer here.".to_owned()));
+        };
+        if entity.kind != crate::model::Kind::Account || entity.deleted_at.is_some() {
+            return Ok(Some("That account is no longer here.".to_owned()));
+        }
+        let account_bytes = crate::id::parse_id_bytes(&item.account_id)?;
+        let held: Option<i64> = ctx
+            .connection()
+            .query_row(
+                "SELECT balance_minor FROM checkpoint WHERE account_id = ?1 AND day = ?2",
+                rusqlite::params![account_bytes, item.day],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if held != item.expected_balance_minor {
+            return Ok(Some(CHANGED_SINCE.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
+fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let input: RestoreManyInput = ctx.parse_input()?;
+    let total = input.items.len().saturating_add(input.trash_items.len());
+    if total == 0
+        && input.statement_layouts.is_empty()
+        && input.checkpoints.is_empty()
+        && input.measurements.is_empty()
+        && input.budgets.is_empty()
+    {
+        return Ok(Some(
+            "Choose at least one record to restore or remove.".to_owned(),
+        ));
+    }
+    if total > RESTORE_MANY_MAX_TARGETS {
+        return Ok(Some(format!(
+            "At most {RESTORE_MANY_MAX_TARGETS} records can be restored at once."
+        )));
+    }
+    if let Some(sentence) = pre_import_metadata(ctx, &input)? {
+        return Ok(Some(sentence));
+    }
+    if input.measurements.len() > 1 || input.budgets.len() > 1 {
+        return Ok(Some(
+            "One undo can restore at most one daily figure and one budget.".to_owned(),
+        ));
+    }
+    let mut measurement_keys = std::collections::BTreeSet::new();
+    for item in &input.measurements {
+        if !measurement_keys.insert((
+            item.person_id.as_str(),
+            item.day.as_str(),
+            item.metric.as_str(),
+        )) {
+            return Ok(Some(
+                "A daily figure was included more than once.".to_owned(),
+            ));
+        }
+        let person_bytes = crate::id::parse_id_bytes(&item.person_id)?;
+        let live_person: bool = ctx.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM entity WHERE id = ?1 AND kind = 'person' AND deleted_at IS NULL)",
+            [person_bytes],
+            |row| row.get(0),
+        )?;
+        let valid_day: bool =
+            ctx.connection()
+                .query_row("SELECT date(?1) IS ?1", [&item.day], |row| row.get(0))?;
+        let metric_is_total: bool = ctx.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM health_metric WHERE code = ?1 AND cadence = 'total')",
+            [&item.metric],
+            |row| row.get(0),
+        )?;
+        if !live_person || !valid_day || !metric_is_total {
+            return Ok(Some(CHANGED_SINCE.to_owned()));
+        }
+        let held: Option<(Option<f64>, Option<f64>, Option<String>)> = ctx
+            .connection()
+            .query_row(
+                "SELECT manual_value, stated_value, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
+                rusqlite::params![person_bytes, item.day, item.metric],
+                |row| Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?)),
+            )
+            .optional()?;
+        let expected = item.expected_current.as_ref().map(|state| {
+            (
+                state.effective_manual(),
+                state.stated,
+                state.origin_id.as_deref(),
+            )
+        });
+        if !same_measurement_state(held, expected) {
+            return Ok(Some(CHANGED_SINCE.to_owned()));
+        }
+    }
+    let mut budget_keys = std::collections::BTreeSet::new();
+    for item in &input.budgets {
+        if !budget_keys.insert((item.category_id.as_str(), item.month.as_str())) {
+            return Ok(Some("A budget was included more than once.".to_owned()));
+        }
+        let valid_month: bool = ctx.connection().query_row(
+            "SELECT date(?1 || '-01') IS (?1 || '-01')",
+            [&item.month],
+            |row| row.get(0),
+        )?;
+        if !valid_month
+            || !crate::commands::money::is_live(
+                ctx.connection(),
+                &item.category_id,
+                crate::model::Kind::Category,
+            )?
+        {
+            return Ok(Some(CHANGED_SINCE.to_owned()));
+        }
+        let category_bytes = crate::id::parse_id_bytes(&item.category_id)?;
+        let held: Option<(i64, bool)> = ctx
+            .connection()
+            .query_row(
+                "SELECT amount_minor, carry FROM budget WHERE category_id = ?1 AND month = ?2",
+                rusqlite::params![category_bytes, item.month],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let expected = item
+            .expected_current
+            .as_ref()
+            .map(|state| (state.amount_minor, state.carry));
+        if held != expected {
+            return Ok(Some(CHANGED_SINCE.to_owned()));
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let trash_targets: std::collections::BTreeSet<&str> = input
+        .trash_items
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    for chunk in input.items.chunks(RESTORE_MANY_CHUNK) {
+        for item in chunk {
+            if !seen.insert(item.id.as_str()) {
+                return Ok(Some("A record was included more than once.".to_owned()));
+            }
+            if let Some(sentence) = pre_restore_pair(ctx, &item.id, item.seq)? {
+                return Ok(Some(sentence));
+            }
+            if history::edit_version(ctx.connection(), &item.id)? != item.expected_rev {
+                return Ok(Some(CHANGED_SINCE.to_owned()));
+            }
+        }
+    }
+    for chunk in input.trash_items.chunks(RESTORE_MANY_CHUNK) {
+        for item in chunk {
+            if !seen.insert(item.id.as_str()) {
+                return Ok(Some("A record was included more than once.".to_owned()));
+            }
+            let Some(found) = crate::commands::entity::find(ctx.connection(), &item.id)? else {
+                return Ok(Some("That record is no longer here.".to_owned()));
+            };
+            if found.deleted_at.is_some() {
+                return Ok(Some(CHANGED_SINCE.to_owned()));
+            }
+            if !found.kind.has_trash() {
+                return Ok(Some(
+                    "That kind of record cannot be moved to the trash.".to_owned(),
+                ));
+            }
+            if let Some(sentence) = crate::commands::entity::protected(ctx.connection(), &found)? {
+                return Ok(Some(sentence));
+            }
+            if revision_head(ctx, &item.id)? != item.expected_rev {
+                return Ok(Some(CHANGED_SINCE.to_owned()));
+            }
+        }
+    }
+    for root in trash_roots(ctx, &input.trash_items)? {
+        let closure = crate::commands::entity::trash_closure(
+            ctx.connection(),
+            &root,
+            RESTORE_MANY_MAX_TARGETS,
+        )?;
+        if closure.len() > RESTORE_MANY_MAX_TARGETS
+            || closure
+                .iter()
+                .any(|id| !trash_targets.contains(id.as_str()))
+        {
+            return Ok(Some(
+                "That holder now contains records outside this import, so it cannot be undone as one unit."
+                    .to_owned(),
+            ));
+        }
+    }
+    Ok(None)
+}
+
+fn same_measurement_state(
+    left: Option<(Option<f64>, Option<f64>, Option<String>)>,
+    right: Option<(Option<f64>, Option<f64>, Option<&str>)>,
+) -> bool {
+    match (left, right) {
+        (
+            Some((manual, stated, origin)),
+            Some((expected_manual, expected_stated, expected_origin)),
+        ) => {
+            same_optional_float(manual, expected_manual)
+                && same_optional_float(stated, expected_stated)
+                && origin.as_deref() == expected_origin
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn same_optional_float(left: Option<f64>, right: Option<f64>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => left.to_bits() == right.to_bits(),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// The items, each holder before the items of the batch it holds (stable otherwise): a record
+/// restored before its holder would find what it points at inside the holder still gone.
+fn holders_first<'a>(
+    ctx: &CommandCtx<'_, '_>,
+    items: &'a [RestoreManyItem],
+) -> Result<Vec<&'a RestoreManyItem>> {
+    let mut home = ctx
+        .connection()
+        .prepare_cached("SELECT parent_id FROM entity WHERE id = ?1")?;
+    let mut holders = std::collections::BTreeSet::new();
+    for item in items {
+        if let Some(parent) = home
+            .query_row([&item.id], |row| row.get::<_, Option<String>>(0))
+            .optional()?
+            .flatten()
+        {
+            holders.insert(parent);
+        }
+    }
+    let mut ordered: Vec<&RestoreManyItem> = items.iter().collect();
+    ordered.sort_by_key(|item| !holders.contains(&item.id));
+    Ok(ordered)
+}
+
+fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    let input: RestoreManyInput = ctx.parse_input()?;
+    let mut restored = Vec::new();
+    for chunk in holders_first(ctx, &input.items)?.chunks(RESTORE_MANY_CHUNK) {
+        for item in chunk {
+            let result = history::restore_version(ctx, &item.id, item.seq, Scope::All)?.unwrap_or(
+                history::Restored {
+                    restored: false,
+                    kept_current: Vec::new(),
+                },
+            );
+            if newest_for(ctx, &item.id)? == Some(item.seq) {
+                history::unwind(ctx.tx, &item.id, item.seq)?;
+            }
+            restored.push(serde_json::json!({
+                "id": item.id,
+                "seq": item.seq,
+                "restored": result.restored,
+                "kept_current": result.kept_current,
+            }));
+        }
+    }
+    if !input.items.is_empty() {
+        let has_member_item: bool = ctx.connection().query_row(
+            "SELECT EXISTS (
+               SELECT 1 FROM entity e
+                 LEFT JOIN note n ON n.id = e.id
+                WHERE e.deleted_at IS NULL
+                  AND e.id <> (SELECT self_id FROM vault WHERE id = 1)
+                  AND e.kind NOT IN (SELECT code FROM concept_kind)
+                  AND e.kind NOT IN ('notebook', 'folder', 'album', 'list', 'task_list', 'calendar')
+                  AND (e.kind <> 'note' OR COALESCE(n.teaching_starter, 0) = 0)
+             )",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? != 0;
+        if !has_member_item {
+            ctx.connection().execute(
+                "UPDATE vault SET first_member_item_at = NULL WHERE id = 1",
+                [],
+            )?;
+        }
+    }
+    let stamp = crate::commands::entity::trash_stamp(ctx)?;
+    let mut trashed = Vec::new();
+    let roots = trash_roots(ctx, &input.trash_items)?;
+    for chunk in roots.chunks(RESTORE_MANY_CHUNK) {
+        for id in chunk {
+            crate::commands::entity::trash_one(ctx, id, &stamp, &mut trashed)?;
+        }
+    }
+    let mut layouts = Vec::new();
+    for item in &input.statement_layouts {
+        let account_bytes = crate::id::parse_id_bytes(&item.account_id)?;
+        let stored = if item.restore_layout.is_null() {
+            None
+        } else {
+            let mut layout = item.restore_layout.clone();
+            if let Some(object) = layout.as_object_mut() {
+                object.insert("v".to_owned(), serde_json::json!(1));
+            }
+            Some(layout.to_string())
+        };
+        ctx.connection().execute(
+            "UPDATE origin SET config = ?2 WHERE system = 'statement' AND fills = ?1",
+            rusqlite::params![account_bytes, stored],
+        )?;
+        layouts.push(item.account_id.clone());
+    }
+    let mut checkpoints = Vec::new();
+    for item in &input.checkpoints {
+        let account_bytes = crate::id::parse_id_bytes(&item.account_id)?;
+        if let Some(balance) = item.restore_balance_minor {
+            ctx.connection().execute(
+                "INSERT INTO checkpoint(account_id, day, balance_minor) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(account_id, day) DO UPDATE SET balance_minor = excluded.balance_minor",
+                rusqlite::params![account_bytes, item.day, balance],
+            )?;
+        } else {
+            ctx.connection().execute(
+                "DELETE FROM checkpoint WHERE account_id = ?1 AND day = ?2",
+                rusqlite::params![account_bytes, item.day],
+            )?;
+        }
+        checkpoints.push(serde_json::json!({ "account_id": item.account_id, "day": item.day }));
+    }
+    for item in &input.measurements {
+        let person_bytes = crate::id::parse_id_bytes(&item.person_id)?;
+        if let Some(state) = &item.restore {
+            let origin_bytes = crate::id::parse_opt_id_bytes(state.origin_id.as_deref())?;
+            ctx.connection().execute(
+                "INSERT INTO measurement (person_id, day, metric, manual_value, stated_value, origin_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(person_id, day, metric) DO UPDATE SET
+                   manual_value = excluded.manual_value, stated_value = excluded.stated_value, origin_id = excluded.origin_id",
+                rusqlite::params![person_bytes, item.day, item.metric, state.effective_manual(), state.stated, origin_bytes],
+            )?;
+        } else {
+            ctx.connection().execute(
+                "DELETE FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
+                rusqlite::params![person_bytes, item.day, item.metric],
+            )?;
+        }
+    }
+    for item in &input.budgets {
+        let category_bytes = crate::id::parse_id_bytes(&item.category_id)?;
+        if let Some(state) = &item.restore {
+            ctx.connection().execute(
+                "INSERT INTO budget (category_id, month, amount_minor, carry)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(category_id, month) DO UPDATE SET
+                   amount_minor = excluded.amount_minor, carry = excluded.carry",
+                rusqlite::params![category_bytes, item.month, state.amount_minor, state.carry],
+            )?;
+        } else {
+            ctx.connection().execute(
+                "DELETE FROM budget WHERE category_id = ?1 AND month = ?2",
+                rusqlite::params![category_bytes, item.month],
+            )?;
+        }
+    }
+    Ok(
+        serde_json::json!({ "items": restored, "trashed": trashed, "statement_layouts": layouts, "checkpoints": checkpoints, "measurements": input.measurements.iter().map(|item| json!({"person_id": item.person_id, "day": item.day, "metric": item.metric})).collect::<Vec<_>>(), "budgets": input.budgets.iter().map(|item| json!({"category_id": item.category_id, "month": item.month})).collect::<Vec<_>>() }),
+    )
+}
+
+/// The columns of a line the bank stated that are never edited.
+const STATEMENT_FIXED: [&str; 5] = [
+    "account_id",
+    "posted_on",
+    "amount_minor",
+    "original_amount_minor",
+    "original_currency",
+];
+
+/// What a restore or an undo says when it would put the bank's figures back to what a hand line
+/// said before a statement confirmed it.
+const STATEMENT_LINE_SAYS: &str =
+    "The bank stated this line, so its day, amount and account stay the bank's.";
+
+fn is_statement_line(connection: &rusqlite::Connection, id: &str) -> Result<bool> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    Ok(connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM txn WHERE id = ?1 AND entered = 'statement')",
+        [id_bytes],
+        |row| row.get(0),
+    )?)
 }
 
 /// What an undo that names its version says when the record has changed again since.
@@ -63,20 +749,51 @@ fn pre_undo(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             "There is no earlier version to go back to.".to_owned(),
         ));
     };
-    let Some(seq) = ctx.input.get("seq").and_then(serde_json::Value::as_i64) else {
+    let seq = ctx
+        .input
+        .get("seq")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(newest);
+    let id = ctx.required_str("id")?;
+    if let Some(changes) = history::changes_by(ctx.connection(), id, seq)?
+        && changes.iter().any(|change| {
+            STATEMENT_FIXED
+                .iter()
+                .any(|column| change.field == format!("txn.{column}"))
+        })
+        && is_statement_line(ctx.connection(), id)?
+    {
+        return Ok(Some(STATEMENT_LINE_SAYS.to_owned()));
+    }
+    if seq != newest && !changed_back_since(ctx, seq)? {
+        // A later change to OTHER fields (a star, a tag, another edit) does not stand in the way
+        // of taking this one back; one to the same field does, because undoing would lose it.
+        let held = history::changes_by(ctx.connection(), id, seq)?.is_some();
+        if !held || history::changed_since(ctx.connection(), id, seq)? {
+            return Ok(Some(CHANGED_SINCE.to_owned()));
+        }
+    }
+    let Some(wanted) = history::version_state(ctx.connection(), id, seq)? else {
+        return Ok(Some(CHANGED_SINCE.to_owned()));
+    };
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let category: bool = ctx.connection().query_row(
+        "SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1 AND kind = 'category')",
+        [id_bytes],
+        |row| row.get(0),
+    )?;
+    let Some(now) = history::current_state(ctx.connection(), id)? else {
         return Ok(None);
     };
-    if seq == newest || changed_back_since(ctx, seq)? {
-        return Ok(None);
+    if category
+        && wanted.pointer("/entity/title") != now.pointer("/entity/title")
+        && let Some(title) = wanted
+            .pointer("/entity/title")
+            .and_then(serde_json::Value::as_str)
+    {
+        return crate::commands::money::category_retitle_refusal(ctx.connection(), id, title);
     }
-    // A later change to OTHER fields (a star, a tag, another edit) does not stand in the way of
-    // taking this one back; one to the same field does, because undoing would lose it.
-    let id = ctx.required_str("id")?;
-    let held = history::changes_by(ctx.connection(), id, seq)?.is_some();
-    Ok(
-        (!held || history::changed_since(ctx.connection(), id, seq)?)
-            .then(|| CHANGED_SINCE.to_owned()),
-    )
+    Ok(None)
 }
 
 /// Whether the record is, now, what the change that made version `seq` left it as: later changes
@@ -157,37 +874,12 @@ fn fields(ctx: &CommandCtx<'_, '_>) -> serde_json::Map<String, serde_json::Value
         .unwrap_or_default()
 }
 
-/// The overlay's field for a text document's words: not a column, the words themselves, which the
-/// handler writes into the content store and keeps by their hash.
-const DOCUMENT_TEXT: &str = "document.text";
-
 /// The record is there (in the trash or not: a record trashed elsewhere keeps the words that
 /// were being written to it) and each field is one its history keeps. A sealed cell of a Locker
 /// item is never one: the vault holds no key, so a secret the member typed is not kept this way (the
 /// overlay refuses it), and a Locker item's plain fields are kept like any other record's.
 fn pre_keep(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    let id = ctx.required_str("id")?;
-    let Some(found) = crate::commands::entity::find(ctx.connection(), id)? else {
-        return Ok(Some(format!("there is nothing with the id `{id}`")));
-    };
-    let mut overlay = fields(ctx);
-    if let Err(sentence) = crate::commands::event::shape_overlay(ctx.connection(), id, &mut overlay)
-    {
-        return Ok(Some(sentence));
-    }
-    if let Some(words) = overlay.remove(DOCUMENT_TEXT) {
-        let text_document = found.kind == crate::model::Kind::Document
-            && words.is_string()
-            && ctx.blobs().is_some()
-            && crate::commands::document::media_type_of(ctx, id)?
-                .is_some_and(|media_type| media_type.starts_with("text/"));
-        if !text_document {
-            return Ok(Some(format!(
-                "`{DOCUMENT_TEXT}` is the words of a text document"
-            )));
-        }
-    }
-    history::overlay_refusal(ctx.connection(), id, &overlay)
+    history::overlay_refusal(ctx.connection(), ctx.required_str("id")?, &fields(ctx))
 }
 
 #[derive(serde::Deserialize)]
@@ -198,14 +890,14 @@ struct KeepVersionInput {
 
 fn keep_version(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: KeepVersionInput = ctx.parse_input()?;
-    let mut overlay = input.fields;
-    crate::commands::event::shape_overlay(ctx.connection(), &input.id, &mut overlay)
-        .map_err(|sentence| crate::error::VaultError::Invariant { context: sentence })?;
-    if let Some(words) = overlay.remove(DOCUMENT_TEXT) {
-        let hash = crate::commands::document::write_words(ctx, words.as_str().unwrap_or_default())?;
-        overlay.insert("document.blob".to_owned(), hash.into());
-    }
-    let kept = history::keep_overlay(ctx.connection(), &input.id, &overlay, &ctx.now, ctx.command)?;
+    let overlay = input.fields;
+    let kept = history::keep_overlay(
+        ctx.connection(),
+        &input.id,
+        &overlay,
+        &ctx.now,
+        &ctx.settling_as(),
+    )?;
     Ok(match kept {
         history::Kept::Version(seq) => {
             serde_json::json!({ "id": input.id, "kept": true, "seq": seq })
@@ -222,6 +914,11 @@ const KEEP: &[CommandCondition] = &[CommandCondition {
 const RESTORE: &[CommandCondition] = &[CommandCondition {
     predicate: "the record is live and the version is in its history",
     check: pre_restore,
+}];
+
+const RESTORE_MANY: &[CommandCondition] = &[CommandCondition {
+    predicate: "every record is live and each version is in its history",
+    check: pre_restore_many,
 }];
 
 const UNDO: &[CommandCondition] = &[CommandCondition {
@@ -247,6 +944,147 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Idempotent,
             RESTORE,
             restore_version,
+        ),
+        CommandDefinition::plain(
+            "history.restore_many",
+            "history",
+            r##"{
+              "type": "object",
+            "required": [],
+              "additionalProperties": false,
+              "$defs": {
+                "statement_layout": {
+                  "type": ["object", "null"],
+                  "required": ["header_fingerprint", "delimiter", "date_order", "sign_mode", "date_col", "desc_col"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "header_fingerprint": { "type": "string", "minLength": 1, "maxLength": 200 },
+                    "delimiter": { "type": "string", "minLength": 1, "maxLength": 1 },
+                    "skip_lines": { "type": "integer", "minimum": 0, "maximum": 1000 },
+                    "date_order": { "enum": ["mdy", "dmy", "ymd"] },
+                    "sign_mode": { "enum": ["signed", "debit_credit", "indicator", "flip"] },
+                    "date_col": { "type": "integer", "minimum": 0 },
+                    "amount_col": { "type": ["integer", "null"], "minimum": 0 },
+                    "debit_col": { "type": ["integer", "null"], "minimum": 0 },
+                    "credit_col": { "type": ["integer", "null"], "minimum": 0 },
+                    "desc_col": { "type": "integer", "minimum": 0 },
+                    "memo_col": { "type": ["integer", "null"], "minimum": 0 },
+                    "indicator_col": { "type": ["integer", "null"], "minimum": 0 },
+                    "indicator_out_value": { "type": ["string", "null"] }
+                  }
+                },
+                "budget_state": {
+                  "oneOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object", "required": ["amount_minor", "carry"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "amount_minor": { "type": "integer", "minimum": 0 },
+                        "carry": { "type": "boolean" }
+                      }
+                    }
+                  ]
+                },
+                "measurement_state": {
+                  "oneOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object", "required": ["value", "stated", "origin_id"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "value": { "type": "number", "minimum": 0 },
+                        "manual_value": { "type": ["number", "null"], "minimum": 0 },
+                        "stated": { "type": ["number", "null"], "minimum": 0 },
+                        "origin_id": { "type": ["string", "null"], "minLength": 1 }
+                      }
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "items": {
+                  "type": "array", "maxItems": 20000,
+                  "items": {
+                    "type": "object", "required": ["id", "seq", "expected_rev"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": { "type": "string", "minLength": 1 },
+                      "seq": { "type": "integer", "minimum": 1 },
+                      "expected_rev": { "type": "integer", "minimum": 1 }
+                    }
+                  }
+                },
+                "trash_items": {
+                  "type": "array", "maxItems": 20000,
+                  "items": {
+                    "type": "object", "required": ["id", "expected_rev"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": { "type": "string", "minLength": 1 },
+                      "expected_rev": { "type": "integer", "minimum": 0 }
+                    }
+                  }
+                },
+                "statement_layouts": {
+                  "type": "array", "maxItems": 1,
+                  "items": {
+                    "type": "object", "required": ["account_id", "expected_layout", "restore_layout"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "account_id": { "type": "string", "minLength": 1 },
+                      "expected_layout": { "$ref": "#/$defs/statement_layout" },
+                      "restore_layout": { "$ref": "#/$defs/statement_layout" }
+                    }
+                  }
+                },
+                "checkpoints": {
+                  "type": "array", "maxItems": 1,
+                  "items": {
+                    "type": "object", "required": ["account_id", "day", "expected_balance_minor", "restore_balance_minor"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "account_id": { "type": "string", "minLength": 1 },
+                      "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+                      "expected_balance_minor": { "type": ["integer", "null"] },
+                      "restore_balance_minor": { "type": ["integer", "null"] }
+                    }
+                  }
+                },
+                "measurements": {
+                  "type": "array", "maxItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": ["person_id", "day", "metric", "expected_current", "restore"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "person_id": { "type": "string", "minLength": 1 },
+                      "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+                      "metric": { "type": "string", "minLength": 1 },
+                      "expected_current": { "$ref": "#/$defs/measurement_state" },
+                      "restore": { "$ref": "#/$defs/measurement_state" }
+                    }
+                  }
+                },
+                "budgets": {
+                  "type": "array", "maxItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": ["category_id", "month", "expected_current", "restore"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "category_id": { "type": "string", "minLength": 1 },
+                      "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+                      "expected_current": { "$ref": "#/$defs/budget_state" },
+                      "restore": { "$ref": "#/$defs/budget_state" }
+                    }
+                  }
+                }
+              }
+            }"##,
+            Idempotency::Idempotent,
+            RESTORE_MANY,
+            restore_many,
         ),
         CommandDefinition::plain(
             "history.keep_version",

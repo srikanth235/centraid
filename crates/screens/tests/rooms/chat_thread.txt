@@ -1,0 +1,20 @@
+room pushed_page key="chat/43268b44-6247-7599-853a-b80cfff7a81f"
+  header title="Who am I meeting?"
+    back "Chats" #back
+    key menu sym="MoreHoriz" "Chat" #key/menu
+      menu #thread/menu
+        section
+          item "Rename" #menu/rename
+          item "Move to trash" destructive #menu/trash
+  ready
+    chat_thread
+      setup checking "Checking this phone" body="Looking at memory and free space for the model."
+      mine "Who am I meeting?"
+        action "Copy" #msg/0/copy
+        action "Edit" #msg/0/edit
+        item "[A deleted item]" gone
+      answer "You are meeting Ana Diaz."
+        action "Copy" #msg/1/copy
+        action "Try again" #msg/1/retry
+        item "Ana Diaz" app="people" label="People" #msg/1/card/0
+        item "An item you deleted" gone

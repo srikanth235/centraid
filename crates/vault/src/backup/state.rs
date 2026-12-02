@@ -14,7 +14,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use centraid_media::sealed::{Class, Digest, Name, PlaintextHash, Ref};
+use centraid_media::sealed::{Class, Digest, EncodingProfile, Name, PlaintextHash, Ref};
+
+/// Maximum paired gateways discoverable via 24-word Pkarr slots (`0..8`).
+pub const MAX_DISCOVERY_SLOTS: u8 = 8;
 use rusqlite::{Connection, OptionalExtension as _, params};
 
 use super::tree::NodeSource;
@@ -24,7 +27,10 @@ use super::{Result, invariant};
 pub const STATE_APPLICATION_ID: i64 = 0x4342_5332;
 
 /// The rungs of the ladder, in order. `user_version` is how many are applied.
-const LADDER: &[&str] = &[include_str!("state_ladder/001_founding.sql")];
+const LADDER: &[&str] = &[
+    include_str!("state_ladder/001_founding.sql"),
+    include_str!("state_ladder/002_discovery_removal.sql"),
+];
 
 /// Whether a gateway can be reached, as the last pass found it (spec §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +94,8 @@ pub struct GatewayNotesRecord {
 pub struct Gateway {
     pub gateway_id: String,
     pub addrs: Vec<String>,
-    pub cert_der: Vec<u8>,
+    pub relay_url: Option<String>,
+    pub relay_custom: bool,
     pub label: String,
     pub epoch: u64,
     pub generation: u64,
@@ -109,6 +116,20 @@ pub struct Gateway {
     pub regressed: bool,
     /// Persistent housekeeping and health notes for this gateway.
     pub notes: GatewayNotesRecord,
+    /// Assigned 24-word Pkarr discovery slot (`0..MAX_DISCOVERY_SLOTS`).
+    pub discovery_slot: Option<u8>,
+    /// Whether this gateway's Pkarr discovery slot packet needs publishing.
+    pub discovery_dirty: bool,
+    /// When this gateway's Pkarr discovery slot was last published and verified.
+    pub discovery_published_ms: Option<i64>,
+    /// Whether this gateway still owes a writer-authority claim after restore.
+    pub claim_owed: bool,
+    /// When "Check my backup" last verified this gateway's checkpoint.
+    pub checked_ms: Option<i64>,
+    /// The checkpoint root name covered by the last backup check.
+    pub checked_head: Option<Name>,
+    /// Total original bytes read back and verified in the last backup check.
+    pub checked_bytes: u64,
 }
 
 impl Gateway {
@@ -117,7 +138,8 @@ impl Gateway {
     pub const fn paired(
         gateway_id: String,
         addrs: Vec<String>,
-        cert_der: Vec<u8>,
+        relay_url: Option<String>,
+        relay_custom: bool,
         label: String,
         epoch: u64,
         now_ms: u64,
@@ -125,7 +147,8 @@ impl Gateway {
         Self {
             gateway_id,
             addrs,
-            cert_der,
+            relay_url,
+            relay_custom,
             label,
             epoch,
             generation: 0,
@@ -150,6 +173,13 @@ impl Gateway {
                 sample_of: 0,
                 manifest_unreadable: false,
             },
+            discovery_slot: None,
+            discovery_dirty: true,
+            discovery_published_ms: None,
+            claim_owed: false,
+            checked_ms: None,
+            checked_head: None,
+            checked_bytes: 0,
         }
     }
 }
@@ -226,22 +256,49 @@ fn unsigned(value: i64) -> u64 {
     u64::try_from(value).unwrap_or(0)
 }
 
-fn name_of(text: &str) -> Result<Name> {
-    Name::from_hex(text).map_err(Into::into)
+fn name_from_bytes(bytes: &[u8]) -> Result<Name> {
+    <[u8; 32]>::try_from(bytes)
+        .map(Name::from_bytes)
+        .map_err(|_| invariant("a stored name is not 32 bytes"))
 }
 
-fn optional_name(text: Option<String>) -> Result<Option<Name>> {
-    text.as_deref().map(name_of).transpose()
+fn digest_from_bytes(bytes: &[u8]) -> Result<Digest> {
+    <[u8; 32]>::try_from(bytes)
+        .map(Digest::from_bytes)
+        .map_err(|_| invariant("a stored digest is not 32 bytes"))
 }
 
-fn pair_of(name: Option<String>, ms: Option<i64>) -> Result<Option<(Name, u64)>> {
-    Ok(optional_name(name)?.zip(ms.map(unsigned)))
+fn optional_name(bytes: Option<Vec<u8>>) -> Result<Option<Name>> {
+    bytes.as_deref().map(name_from_bytes).transpose()
 }
 
-const GATEWAY_COLUMNS: &str = "gateway_id, addrs, cert_der, label, epoch, generation, conf, conf_ms, \
+fn pair_of(name: Option<Vec<u8>>, ms: Option<i64>) -> Result<Option<(Name, u64)>> {
+    match (optional_name(name)?, ms) {
+        (Some(name), Some(ms)) => Ok(Some((name, unsigned(ms)))),
+        (None, None) => Ok(None),
+        _ => Err(invariant("a confirmation without its time")),
+    }
+}
+
+struct GatewayRaw {
+    addrs: String,
+    reach: String,
+    conf: Option<Vec<u8>>,
+    conf_ms: Option<i64>,
+    troot: Option<Vec<u8>>,
+    troot_ms: Option<i64>,
+    oroot: Option<Vec<u8>>,
+    oroot_ms: Option<i64>,
+    scrub_cursor: Option<Vec<u8>>,
+    checked_head: Option<Vec<u8>>,
+}
+
+const GATEWAY_COLUMNS: &str = "gateway_id, addrs, relay_url, relay_custom, label, epoch, generation, conf, conf_ms, \
      troot, troot_ms, oroot, oroot_ms, reach, moved_epoch, reach_ms, paired_ms, sample_counter, \
      scrub_cursor, directory_dirty, regressed, collected_ms, held_count, held_purge_at_ms, \
-     refusal_code, damaged_flag, sample_checked, sample_of, manifest_unreadable";
+     refusal_code, damaged_flag, sample_checked, sample_of, manifest_unreadable, \
+     discovery_slot, discovery_dirty, discovery_published_ms, claim_owed, \
+     checked_ms, checked_head, checked_bytes";
 
 impl DeviceState {
     /// Open (founding when new) the state at `path`.
@@ -322,7 +379,7 @@ impl DeviceState {
     // ── gateways ──
 
     /// Pair a gateway, or refresh the pairing of one already here (addresses,
-    /// certificate, label and epoch; what it confirmed is kept, unless the
+    /// relay URL, label and epoch; what it confirmed is kept, unless the
     /// epoch moved, which is a new writer and a new ask).
     ///
     /// # Errors
@@ -330,11 +387,42 @@ impl DeviceState {
     pub fn add_gateway(&self, gateway: &Gateway) -> Result<()> {
         let addrs = serde_json::to_string(&gateway.addrs)
             .map_err(|error| invariant(format!("the addresses: {error}")))?;
+        let slot = match gateway.discovery_slot {
+            Some(s) => Some(i64::from(s)),
+            None => {
+                // Keep existing slot if already paired; otherwise allocate the lowest free slot in 0..MAX_DISCOVERY_SLOTS.
+                let existing: Option<Option<i64>> = self
+                    .connection
+                    .query_row(
+                        "SELECT discovery_slot FROM gateway WHERE gateway_id = ?1",
+                        [&gateway.gateway_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                match existing {
+                    Some(Some(s)) => Some(s),
+                    _ => {
+                        let used: std::collections::BTreeSet<i64> = self
+                            .connection
+                            .prepare("SELECT discovery_slot FROM gateway WHERE discovery_slot IS NOT NULL")?
+                            .query_map([], |row| row.get(0))?
+                            .collect::<rusqlite::Result<_>>()?;
+                        (0..i64::from(MAX_DISCOVERY_SLOTS)).find(|s| !used.contains(s))
+                    }
+                }
+            }
+        };
         self.connection.execute(
-            "INSERT INTO gateway (gateway_id, addrs, cert_der, label, epoch, paired_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO gateway (gateway_id, addrs, relay_url, relay_custom, label, epoch, paired_ms, discovery_slot, discovery_dirty, claim_owed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)
              ON CONFLICT (gateway_id) DO UPDATE SET
-               addrs = excluded.addrs, cert_der = excluded.cert_der, label = excluded.label,
+               addrs = excluded.addrs,
+               relay_url = excluded.relay_url,
+               relay_custom = excluded.relay_custom,
+               label = excluded.label,
+               discovery_slot = COALESCE(excluded.discovery_slot, gateway.discovery_slot),
+               discovery_dirty = 1,
+               claim_owed = excluded.claim_owed,
                conf = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.conf END,
                conf_ms = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.conf_ms END,
                troot = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.troot END,
@@ -347,88 +435,84 @@ impl DeviceState {
             params![
                 gateway.gateway_id,
                 addrs,
-                gateway.cert_der,
+                gateway.relay_url,
+                i64::from(gateway.relay_custom),
                 gateway.label,
                 signed(gateway.epoch),
-                signed(gateway.paired_ms)
+                signed(gateway.paired_ms),
+                slot,
+                i64::from(gateway.claim_owed),
             ],
         )?;
         Ok(())
     }
 
-    fn gateway_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Gateway, Vec<String>)> {
-        let addrs: String = row.get(1)?;
-        let reach: String = row.get(12)?;
+    fn gateway_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Gateway, GatewayRaw)> {
         let gateway = Gateway {
             gateway_id: row.get(0)?,
             addrs: Vec::new(),
-            cert_der: row.get(2)?,
-            label: row.get(3)?,
-            epoch: unsigned(row.get(4)?),
-            generation: unsigned(row.get(5)?),
+            relay_url: row.get(2)?,
+            relay_custom: row.get::<_, i64>(3)? != 0,
+            label: row.get(4)?,
+            epoch: unsigned(row.get(5)?),
+            generation: unsigned(row.get(6)?),
             conf: None,
             troot: None,
             oroot: None,
             reach: Reach::Ok,
-            moved_epoch: row.get::<_, Option<i64>>(13)?.map(unsigned),
-            reach_ms: row.get::<_, Option<i64>>(14)?.map(unsigned),
-            paired_ms: unsigned(row.get(15)?),
-            sample_counter: unsigned(row.get(16)?),
+            moved_epoch: row.get::<_, Option<i64>>(14)?.map(unsigned),
+            reach_ms: row.get::<_, Option<i64>>(15)?.map(unsigned),
+            paired_ms: unsigned(row.get(16)?),
+            sample_counter: unsigned(row.get(17)?),
             scrub_cursor: None,
-            directory_dirty: row.get::<_, i64>(18)? != 0,
-            regressed: row.get::<_, i64>(19)? != 0,
+            directory_dirty: row.get::<_, i64>(19)? != 0,
+            regressed: row.get::<_, i64>(20)? != 0,
             notes: GatewayNotesRecord {
-                collected_ms: unsigned(row.get(20)?),
-                held_count: unsigned(row.get(21)?),
-                held_purge_at_ms: row.get(22)?,
+                collected_ms: unsigned(row.get(21)?),
+                held_count: unsigned(row.get(22)?),
+                held_purge_at_ms: row.get(23)?,
                 refusal_code: row
-                    .get::<_, Option<i64>>(23)?
+                    .get::<_, Option<i64>>(24)?
                     .map(|code| i32::try_from(code).unwrap_or(i32::MAX)),
-                damaged: row.get::<_, i64>(24)? != 0,
-                sample_checked: unsigned(row.get(25)?),
-                sample_of: unsigned(row.get(26)?),
-                manifest_unreadable: row.get::<_, i64>(27)? != 0,
+                damaged: row.get::<_, i64>(25)? != 0,
+                sample_checked: unsigned(row.get(26)?),
+                sample_of: unsigned(row.get(27)?),
+                manifest_unreadable: row.get::<_, i64>(28)? != 0,
             },
+            discovery_slot: row
+                .get::<_, Option<i64>>(29)?
+                .and_then(|v| u8::try_from(v).ok()),
+            discovery_dirty: row.get::<_, i64>(30)? != 0,
+            discovery_published_ms: row.get(31)?,
+            claim_owed: row.get::<_, i64>(32)? != 0,
+            checked_ms: row.get(33)?,
+            checked_head: None,
+            checked_bytes: unsigned(row.get(35)?),
         };
-        // The text columns are parsed by the caller, which can fail with the plane's error.
-        let texts = vec![
-            addrs,
-            reach,
-            row.get::<_, Option<String>>(6)?.unwrap_or_default(),
-            row.get::<_, Option<i64>>(7)?
-                .map_or_else(String::new, |ms| ms.to_string()),
-            row.get::<_, Option<String>>(8)?.unwrap_or_default(),
-            row.get::<_, Option<i64>>(9)?
-                .map_or_else(String::new, |ms| ms.to_string()),
-            row.get::<_, Option<String>>(10)?.unwrap_or_default(),
-            row.get::<_, Option<i64>>(11)?
-                .map_or_else(String::new, |ms| ms.to_string()),
-            row.get::<_, Option<String>>(17)?.unwrap_or_default(),
-        ];
-        Ok((gateway, texts))
+        let raw = GatewayRaw {
+            addrs: row.get(1)?,
+            reach: row.get(13)?,
+            conf: row.get(7)?,
+            conf_ms: row.get(8)?,
+            troot: row.get(9)?,
+            troot_ms: row.get(10)?,
+            oroot: row.get(11)?,
+            oroot_ms: row.get(12)?,
+            scrub_cursor: row.get(18)?,
+            checked_head: row.get(34)?,
+        };
+        Ok((gateway, raw))
     }
 
-    fn finish_gateway((mut gateway, texts): (Gateway, Vec<String>)) -> Result<Gateway> {
-        gateway.addrs = serde_json::from_str(&texts[0])
+    fn finish_gateway((mut gateway, raw): (Gateway, GatewayRaw)) -> Result<Gateway> {
+        gateway.addrs = serde_json::from_str(&raw.addrs)
             .map_err(|error| invariant(format!("the addresses: {error}")))?;
-        gateway.reach = Reach::parse(&texts[1])?;
-        let pair = |name: &str, ms: &str| -> Result<Option<(Name, u64)>> {
-            if name.is_empty() {
-                return Ok(None);
-            }
-            let ms = ms
-                .parse::<u64>()
-                .map_err(|_| invariant("a confirmation without its time"))?;
-            Ok(Some((name_of(name)?, ms)))
-        };
-        gateway.conf = pair(&texts[2], &texts[3])?;
-        gateway.troot = pair(&texts[4], &texts[5])?;
-        gateway.oroot = pair(&texts[6], &texts[7])?;
-        gateway.scrub_cursor = if texts[8].is_empty() {
-            None
-        } else {
-            Some(name_of(&texts[8])?)
-        };
+        gateway.reach = Reach::parse(&raw.reach)?;
+        gateway.conf = pair_of(raw.conf, raw.conf_ms)?;
+        gateway.troot = pair_of(raw.troot, raw.troot_ms)?;
+        gateway.oroot = pair_of(raw.oroot, raw.oroot_ms)?;
+        gateway.scrub_cursor = optional_name(raw.scrub_cursor)?;
+        gateway.checked_head = optional_name(raw.checked_head)?;
         Ok(gateway)
     }
 
@@ -472,6 +556,28 @@ impl DeviceState {
         Ok(())
     }
 
+    /// Forget membership and queue its discovery removal in the same transaction.
+    pub fn forget_gateway(&self, gateway_id: &str) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute("INSERT OR REPLACE INTO discovery_removal(slot, gateway_id) SELECT discovery_slot, gateway_id FROM gateway WHERE gateway_id=?1 AND discovery_slot IS NOT NULL",[gateway_id])?;
+        tx.execute("DELETE FROM gateway WHERE gateway_id=?1", [gateway_id])?;
+        tx.execute("UPDATE gateway SET directory_dirty=1", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn discovery_removals(&self) -> Result<Vec<(u8, String)>> {
+        Ok(self.connection.prepare("SELECT slot,gateway_id FROM discovery_removal WHERE slot NOT IN (SELECT discovery_slot FROM gateway WHERE discovery_slot IS NOT NULL) ORDER BY slot")?.query_map([],|row| Ok((row.get(0)?,row.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn finish_discovery_removal(&self, slot: u8, gateway: &str) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM discovery_removal WHERE slot=?1 AND gateway_id=?2",
+            params![slot, gateway],
+        )?;
+        Ok(())
+    }
+
     /// Records are held whole at `head`: `conf`.
     ///
     /// # Errors
@@ -479,7 +585,7 @@ impl DeviceState {
     pub fn confirm_records(&self, gateway_id: &str, head: &Name, now_ms: u64) -> Result<()> {
         self.connection.execute(
             "UPDATE gateway SET conf = ?2, conf_ms = ?3, regressed = 0 WHERE gateway_id = ?1",
-            params![gateway_id, head.to_hex(), signed(now_ms)],
+            params![gateway_id, head.as_bytes().as_slice(), signed(now_ms)],
         )?;
         Ok(())
     }
@@ -504,7 +610,7 @@ impl DeviceState {
     pub fn confirm_thumbnails(&self, gateway_id: &str, root: &Name, now_ms: u64) -> Result<()> {
         self.connection.execute(
             "UPDATE gateway SET troot = ?2, troot_ms = ?3 WHERE gateway_id = ?1",
-            params![gateway_id, root.to_hex(), signed(now_ms)],
+            params![gateway_id, root.as_bytes().as_slice(), signed(now_ms)],
         )?;
         Ok(())
     }
@@ -516,7 +622,7 @@ impl DeviceState {
     pub fn confirm_originals(&self, gateway_id: &str, root: &Name, now_ms: u64) -> Result<()> {
         self.connection.execute(
             "UPDATE gateway SET oroot = ?2, oroot_ms = ?3 WHERE gateway_id = ?1",
-            params![gateway_id, root.to_hex(), signed(now_ms)],
+            params![gateway_id, root.as_bytes().as_slice(), signed(now_ms)],
         )?;
         Ok(())
     }
@@ -590,7 +696,7 @@ impl DeviceState {
     pub fn set_scrub_cursor(&self, gateway_id: &str, cursor: Option<&Name>) -> Result<()> {
         self.connection.execute(
             "UPDATE gateway SET scrub_cursor = ?2 WHERE gateway_id = ?1",
-            params![gateway_id, cursor.map(Name::to_hex)],
+            params![gateway_id, cursor.map(|name| name.as_bytes().as_slice())],
         )?;
         Ok(())
     }
@@ -603,6 +709,133 @@ impl DeviceState {
         self.connection.execute(
             "UPDATE gateway SET directory_dirty = ?2 WHERE gateway_id = ?1",
             params![gateway_id, i64::from(dirty)],
+        )?;
+        Ok(())
+    }
+
+    /// Record that this gateway's Pkarr discovery slot packet was published and verified.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn set_discovery_published(&self, gateway_id: &str, now_ms: i64) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE gateway SET discovery_dirty = 0, discovery_published_ms = ?2 WHERE gateway_id = ?1",
+            params![gateway_id, now_ms],
+        )?;
+        tx.execute("DELETE FROM discovery_removal WHERE slot=(SELECT discovery_slot FROM gateway WHERE gateway_id=?1)",[gateway_id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Mark whether this gateway's Pkarr discovery slot needs republication.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn set_discovery_dirty(&self, gateway_id: &str, dirty: bool) -> Result<()> {
+        self.connection.execute(
+            "UPDATE gateway SET discovery_dirty = ?2 WHERE gateway_id = ?1",
+            params![gateway_id, i64::from(dirty)],
+        )?;
+        Ok(())
+    }
+
+    /// Mark whether this gateway still owes a writer-authority claim.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn set_claim_owed(&self, gateway_id: &str, owed: bool) -> Result<()> {
+        self.connection.execute(
+            "UPDATE gateway SET claim_owed = ?2 WHERE gateway_id = ?1",
+            params![gateway_id, i64::from(owed)],
+        )?;
+        Ok(())
+    }
+
+    /// Record verified backup-check evidence bound to a checkpoint and byte count.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn set_checked(
+        &self,
+        gateway_id: &str,
+        head: &Name,
+        checked_bytes: u64,
+        now_ms: i64,
+    ) -> Result<()> {
+        self.connection.execute(
+            "UPDATE gateway SET checked_ms = ?2, checked_head = ?3, checked_bytes = ?4 WHERE gateway_id = ?1",
+            params![
+                gateway_id,
+                now_ms,
+                head.as_bytes().as_slice(),
+                signed(checked_bytes)
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Durably pin a divergent checkpoint root for `gateway_id` so retention preserves it.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn pin_checkpoint(&self, gateway_id: &str, root: &Name, now_ms: i64) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO pinned_checkpoint (gateway_id, root_name, noted_ms)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT (gateway_id, root_name) DO UPDATE SET noted_ms = excluded.noted_ms",
+            params![gateway_id, root.as_bytes().as_slice(), now_ms],
+        )?;
+        Ok(())
+    }
+
+    /// All pinned divergent checkpoint roots for `gateway_id`.
+    ///
+    /// # Errors
+    /// SQLite's refusal or malformed name bytes.
+    pub fn pinned_checkpoints(&self, gateway_id: &str) -> Result<Vec<Name>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT root_name FROM pinned_checkpoint WHERE gateway_id = ?1 ORDER BY noted_ms, root_name",
+        )?;
+        let rows = stmt.query_map([gateway_id], |row| row.get::<_, Vec<u8>>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(name_from_bytes(&row?)?);
+        }
+        Ok(out)
+    }
+
+    /// All pinned divergent checkpoints across every gateway.
+    ///
+    /// # Errors
+    /// SQLite's refusal or malformed name bytes.
+    pub fn all_pinned_checkpoints(&self) -> Result<Vec<(String, Name, i64)>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT gateway_id, root_name, noted_ms FROM pinned_checkpoint ORDER BY noted_ms, gateway_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (gw, bytes, noted_ms) = row?;
+            out.push((gw, name_from_bytes(&bytes)?, noted_ms));
+        }
+        Ok(out)
+    }
+
+    /// Remove a pinned divergent checkpoint once the member resolves or discards it.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn clear_pinned_checkpoint(&self, gateway_id: &str, root: &Name) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM pinned_checkpoint WHERE gateway_id = ?1 AND root_name = ?2",
+            params![gateway_id, root.as_bytes().as_slice()],
         )?;
         Ok(())
     }
@@ -678,9 +911,39 @@ impl DeviceState {
     pub fn put_node(&self, name: &Name, plaintext: &[u8]) -> Result<()> {
         self.connection.execute(
             "INSERT INTO node (name, plaintext) VALUES (?1, ?2) ON CONFLICT (name) DO NOTHING",
-            params![name.to_hex(), plaintext],
+            params![name.as_bytes().as_slice(), plaintext],
         )?;
         Ok(())
+    }
+
+    /// Keep a batch of tree nodes' plaintexts in one transaction. Idempotent.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn put_nodes<'a>(
+        &self,
+        nodes: impl IntoIterator<Item = (&'a Name, &'a [u8])>,
+    ) -> Result<()> {
+        self.connection.execute_batch("BEGIN IMMEDIATE")?;
+        let outcome = (|| -> rusqlite::Result<()> {
+            let mut statement = self.connection.prepare_cached(
+                "INSERT INTO node (name, plaintext) VALUES (?1, ?2) ON CONFLICT (name) DO NOTHING",
+            )?;
+            for (name, plaintext) in nodes {
+                statement.execute(params![name.as_bytes().as_slice(), plaintext])?;
+            }
+            Ok(())
+        })();
+        match outcome {
+            Ok(()) => {
+                self.connection.execute_batch("COMMIT")?;
+                Ok(())
+            }
+            Err(error) => {
+                let _ = self.connection.execute_batch("ROLLBACK");
+                Err(error.into())
+            }
+        }
     }
 
     /// A node's plaintext.
@@ -692,7 +955,7 @@ impl DeviceState {
             .connection
             .query_row(
                 "SELECT plaintext FROM node WHERE name = ?1",
-                [name.to_hex()],
+                [name.as_bytes().as_slice()],
                 |row| row.get(0),
             )
             .optional()?)
@@ -715,7 +978,7 @@ impl DeviceState {
     /// # Errors
     /// SQLite's refusal.
     pub fn forget_nodes_except(&self, keep: &BTreeSet<Name>) -> Result<usize> {
-        let held: Vec<String> = {
+        let held: Vec<Vec<u8>> = {
             let mut statement = self.connection.prepare("SELECT name FROM node")?;
             statement
                 .query_map([], |row| row.get(0))?
@@ -723,9 +986,9 @@ impl DeviceState {
         };
         let mut gone = 0;
         for name in held {
-            if !keep.contains(&name_of(&name)?) {
+            if !keep.contains(&name_from_bytes(&name)?) {
                 self.connection
-                    .execute("DELETE FROM node WHERE name = ?1", [name])?;
+                    .execute("DELETE FROM node WHERE name = ?1", [name.as_slice()])?;
                 gone += 1;
             }
         }
@@ -742,7 +1005,7 @@ impl DeviceState {
         self.connection.execute(
             "INSERT INTO staged (name, path, size) VALUES (?1, ?2, ?3)
              ON CONFLICT (name) DO UPDATE SET path = excluded.path, size = excluded.size",
-            params![name.to_hex(), path, signed(size)],
+            params![name.as_bytes().as_slice(), path, signed(size)],
         )?;
         Ok(())
     }
@@ -755,7 +1018,7 @@ impl DeviceState {
         self.connection
             .query_row(
                 "SELECT path, size FROM staged WHERE name = ?1",
-                [name.to_hex()],
+                [name.as_bytes().as_slice()],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
             )
             .optional()?
@@ -780,7 +1043,7 @@ impl DeviceState {
         let rows = statement
             .query_map([], |row| {
                 Ok((
-                    row.get::<_, String>(0)?,
+                    row.get::<_, Vec<u8>>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, i64>(2)?,
                 ))
@@ -789,7 +1052,7 @@ impl DeviceState {
         rows.into_iter()
             .map(|(name, path, size)| {
                 Ok(Staged {
-                    name: name_of(&name)?,
+                    name: name_from_bytes(&name)?,
                     path,
                     size: unsigned(size),
                 })
@@ -802,8 +1065,10 @@ impl DeviceState {
     /// # Errors
     /// SQLite's refusal.
     pub fn unstage(&self, name: &Name) -> Result<()> {
-        self.connection
-            .execute("DELETE FROM staged WHERE name = ?1", [name.to_hex()])?;
+        self.connection.execute(
+            "DELETE FROM staged WHERE name = ?1",
+            [name.as_bytes().as_slice()],
+        )?;
         Ok(())
     }
 
@@ -814,30 +1079,32 @@ impl DeviceState {
     /// # Errors
     /// SQLite's refusal.
     pub fn device(&self) -> Result<Device> {
-        let (newest, newest_ms, since_full, full_ms, carry): (
-            Option<String>,
-            Option<i64>,
-            i64,
-            Option<i64>,
-            Vec<u8>,
-        ) = self.connection.query_row(
+        struct DeviceRaw {
+            newest: Option<Vec<u8>>,
+            newest_ms: Option<i64>,
+            since_full: i64,
+            full_ms: Option<i64>,
+            carry: Vec<u8>,
+        }
+        let raw = self.connection.query_row(
             "SELECT newest, newest_ms, since_full, full_ms, carry FROM device WHERE id = 1",
             [],
             |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
+                Ok(DeviceRaw {
+                    newest: row.get(0)?,
+                    newest_ms: row.get(1)?,
+                    since_full: row.get(2)?,
+                    full_ms: row.get(3)?,
+                    carry: row.get(4)?,
+                })
             },
         )?;
         Ok(Device {
-            newest: pair_of(newest, newest_ms)?,
-            since_full: unsigned(since_full),
-            full_ms: full_ms.map(unsigned),
-            carry: carry
+            newest: pair_of(raw.newest, raw.newest_ms)?,
+            since_full: unsigned(raw.since_full),
+            full_ms: raw.full_ms.map(unsigned),
+            carry: raw
+                .carry
                 .chunks_exact(4)
                 .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
                 .collect(),
@@ -860,7 +1127,10 @@ impl DeviceState {
                     disk_mark = NULL
               WHERE id = 1",
             params![
-                device.newest.map(|(name, _)| name.to_hex()),
+                device
+                    .newest
+                    .as_ref()
+                    .map(|(name, _)| name.as_bytes().as_slice()),
                 device.newest.map(|(_, ms)| signed(ms)),
                 signed(device.since_full),
                 device.full_ms.map(signed),
@@ -928,8 +1198,9 @@ impl DeviceState {
 
     // ── where bytes are ──
 
-    /// Record where a hash's bytes are on this device. A library row needs an identifier, a store
-    /// row must not carry one, and only a library row can be edited.
+    /// Record where a hash's bytes are on this device. Multiple locators per hash (e.g.
+    /// two identical OS photo assets, or an OS asset alongside `ByteStore`) coexist so removing
+    /// one leaves the remaining locator(s) available.
     ///
     /// # Errors
     /// A row that breaks those, or SQLite's refusal.
@@ -944,18 +1215,24 @@ impl DeviceState {
                 local.hash
             )));
         }
-        // RECORDED LAST IS RECORDED NEWEST: a hash recorded again moves to the end of the order.
+        let ref_key = local.os_ref.as_deref().unwrap_or("");
+        // RECORDED LAST IS RECORDED NEWEST: re-recording the exact locator refreshes its order
+        // without erasing sibling locators for the same content hash.
         let transaction = self.connection.unchecked_transaction()?;
         transaction.execute(
-            "DELETE FROM local_bytes WHERE hash = ?1",
-            [local.hash.to_hex()],
+            "DELETE FROM local_bytes WHERE hash = ?1 AND source = ?2 AND ref = ?3",
+            params![
+                local.hash.as_bytes().as_slice(),
+                local.source.as_str(),
+                ref_key,
+            ],
         )?;
         transaction.execute(
             "INSERT INTO local_bytes (hash, source, ref, edited) VALUES (?1, ?2, ?3, ?4)",
             params![
-                local.hash.to_hex(),
+                local.hash.as_bytes().as_slice(),
                 local.source.as_str(),
-                local.os_ref,
+                ref_key,
                 i64::from(local.edited)
             ],
         )?;
@@ -964,24 +1241,36 @@ impl DeviceState {
     }
 
     fn local_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalBytes> {
-        let hash: String = row.get(0)?;
+        let hash: Vec<u8> = row.get(0)?;
         let source: String = row.get(1)?;
-        let bad = |what: &str| {
+        let raw_ref: String = row.get(2)?;
+        let bad_blob = |what: &str| {
             rusqlite::Error::FromSqlConversionFailure(
                 0,
+                rusqlite::types::Type::Blob,
+                what.to_owned().into(),
+            )
+        };
+        let bad_text = |what: &str| {
+            rusqlite::Error::FromSqlConversionFailure(
+                1,
                 rusqlite::types::Type::Text,
                 what.to_owned().into(),
             )
         };
+        let hash_bytes: [u8; 32] = hash
+            .as_slice()
+            .try_into()
+            .map_err(|_| bad_blob("a local hash"))?;
         Ok(LocalBytes {
-            hash: PlaintextHash::from_hex(&hash).map_err(|_| bad("a local hash"))?,
-            source: LocalSource::parse(&source).ok_or_else(|| bad("a local source"))?,
-            os_ref: row.get(2)?,
+            hash: PlaintextHash::from_bytes(hash_bytes),
+            source: LocalSource::parse(&source).ok_or_else(|| bad_text("a local source"))?,
+            os_ref: (!raw_ref.is_empty()).then_some(raw_ref),
             edited: row.get::<_, i64>(3)? != 0,
         })
     }
 
-    /// Where a hash's bytes are, as recorded. `None` is no record: ask the store.
+    /// Where a hash's bytes are, returning the most recently recorded locator. `None` is no record.
     ///
     /// # Errors
     /// SQLite's refusal.
@@ -989,32 +1278,66 @@ impl DeviceState {
         Ok(self
             .connection
             .query_row(
-                "SELECT hash, source, ref, edited FROM local_bytes WHERE hash = ?1",
-                [hash.to_hex()],
+                "SELECT hash, source, ref, edited FROM local_bytes WHERE hash = ?1 ORDER BY seq DESC LIMIT 1",
+                [hash.as_bytes().as_slice()],
                 Self::local_from,
             )
             .optional()?)
     }
 
-    /// Every recorded hash, oldest record first.
+    /// All recorded local byte locators for `hash`, newest first.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn local_all(&self, hash: &PlaintextHash) -> Result<Vec<LocalBytes>> {
+        let mut statement = self.connection.prepare(
+            "SELECT hash, source, ref, edited FROM local_bytes WHERE hash = ?1 ORDER BY seq DESC",
+        )?;
+        let rows = statement.query_map([hash.as_bytes().as_slice()], Self::local_from)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Every recorded locator, oldest record first.
     ///
     /// # Errors
     /// SQLite's refusal.
     pub fn locals(&self) -> Result<Vec<LocalBytes>> {
         let mut statement = self
             .connection
-            .prepare("SELECT hash, source, ref, edited FROM local_bytes ORDER BY rowid")?;
+            .prepare("SELECT hash, source, ref, edited FROM local_bytes ORDER BY seq")?;
         let rows = statement.query_map([], Self::local_from)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// The bytes left this device: forget where they were.
+    /// Forget one specific locator for `hash`, leaving any other locators intact.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn forget_local_ref(
+        &self,
+        hash: &PlaintextHash,
+        source: LocalSource,
+        os_ref: Option<&str>,
+    ) -> Result<bool> {
+        Ok(self.connection.execute(
+            "DELETE FROM local_bytes WHERE hash = ?1 AND source = ?2 AND ref = ?3",
+            params![
+                hash.as_bytes().as_slice(),
+                source.as_str(),
+                os_ref.unwrap_or("")
+            ],
+        )? != 0)
+    }
+
+    /// All bytes for `hash` left this device: forget every locator for it.
     ///
     /// # Errors
     /// SQLite's refusal.
     pub fn forget_local(&self, hash: &PlaintextHash) -> Result<()> {
-        self.connection
-            .execute("DELETE FROM local_bytes WHERE hash = ?1", [hash.to_hex()])?;
+        self.connection.execute(
+            "DELETE FROM local_bytes WHERE hash = ?1",
+            [hash.as_bytes().as_slice()],
+        )?;
         Ok(())
     }
 
@@ -1031,24 +1354,25 @@ impl DeviceState {
                 "blob_chunk stores only thumbnails and originals, not records",
             ));
         }
-        let hex = hash.to_hex();
+        let hash_bytes = hash.as_bytes().as_slice();
         let class_byte = i64::from(class.byte());
         let transaction = self.connection.unchecked_transaction()?;
         transaction.execute(
             "DELETE FROM blob_chunk WHERE hash = ?1 AND class = ?2",
-            params![hex, class_byte],
+            params![hash_bytes, class_byte],
         )?;
         for (index, reference) in refs.iter().enumerate() {
             transaction.execute(
-                "INSERT INTO blob_chunk (hash, class, idx, name, digest, len)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO blob_chunk (hash, class, idx, name, digest, len, profile)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
-                    hex,
+                    hash_bytes,
                     class_byte,
                     signed(index as u64),
-                    reference.name.to_hex(),
-                    reference.digest.to_hex(),
+                    reference.name.as_bytes().as_slice(),
+                    reference.digest.as_bytes().as_slice(),
                     i64::from(reference.len),
+                    i64::from(reference.profile.byte()),
                 ],
             )?;
         }
@@ -1066,24 +1390,33 @@ impl DeviceState {
             return Ok(Vec::new());
         }
         let mut statement = self.connection.prepare(
-            "SELECT name, digest, len FROM blob_chunk WHERE hash = ?1 AND class = ?2 ORDER BY idx",
+            "SELECT name, digest, len, profile FROM blob_chunk WHERE hash = ?1 AND class = ?2 ORDER BY idx",
         )?;
-        let rows = statement.query_map(params![hash.to_hex(), i64::from(class.byte())], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        })?;
+        let rows = statement.query_map(
+            params![hash.as_bytes().as_slice(), i64::from(class.byte())],
+            |row| {
+                Ok((
+                    row.get::<_, Vec<u8>>(0)?,
+                    row.get::<_, Vec<u8>>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            },
+        )?;
         let mut out = Vec::new();
         for row in rows {
-            let (name, digest, len) = row?;
+            let (name, digest, len, profile_raw) = row?;
             let bad = || invariant("a blob_chunk row does not read back");
+            let profile = u8::try_from(profile_raw)
+                .ok()
+                .and_then(EncodingProfile::from_byte)
+                .ok_or_else(bad)?;
             out.push(Ref {
-                name: Name::from_hex(&name).map_err(|_| bad())?,
-                digest: Digest::from_hex(&digest).map_err(|_| bad())?,
+                name: name_from_bytes(&name).map_err(|_| bad())?,
+                digest: digest_from_bytes(&digest).map_err(|_| bad())?,
                 len: u32::try_from(len).map_err(|_| bad())?,
                 class,
+                profile,
             });
         }
         Ok(out)
@@ -1094,8 +1427,10 @@ impl DeviceState {
     /// # Errors
     /// SQLite's refusal.
     pub fn remove_blob_chunks(&self, hash: &PlaintextHash) -> Result<()> {
-        self.connection
-            .execute("DELETE FROM blob_chunk WHERE hash = ?1", [hash.to_hex()])?;
+        self.connection.execute(
+            "DELETE FROM blob_chunk WHERE hash = ?1",
+            [hash.as_bytes().as_slice()],
+        )?;
         Ok(())
     }
 
@@ -1210,7 +1545,7 @@ impl DeviceState {
             self.connection.execute(
                 "INSERT INTO undone (gateway_id, name, until_ms) VALUES (?1, ?2, ?3)
                  ON CONFLICT (gateway_id, name) DO UPDATE SET until_ms = excluded.until_ms",
-                params![gateway_id, name.to_hex(), signed(until_ms)],
+                params![gateway_id, name.as_bytes().as_slice(), signed(until_ms)],
             )?;
         }
         Ok(())
@@ -1229,78 +1564,9 @@ impl DeviceState {
             .connection
             .prepare("SELECT name FROM undone WHERE gateway_id = ?1")?;
         let names = statement
-            .query_map([gateway_id], |row| row.get::<_, String>(0))?
+            .query_map([gateway_id], |row| row.get::<_, Vec<u8>>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        names.iter().map(|name| name_of(name)).collect()
-    }
-
-    // ── OS background bundles ──
-
-    /// Record a bundle file written into staging for the OS background session (§6.5).
-    /// Persisted immediately so a crash before rotation still leaves it tracked.
-    ///
-    /// # Errors
-    /// SQLite's refusal.
-    pub fn put_os_bundle(&self, name: &Name, path: &str) -> Result<()> {
-        self.connection.execute(
-            "INSERT INTO os_bundle (name, path) VALUES (?1, ?2)
-             ON CONFLICT (name) DO UPDATE SET path = excluded.path",
-            params![name.to_hex(), path],
-        )?;
-        Ok(())
-    }
-
-    /// Every persisted OS bundle file, by name.
-    ///
-    /// # Errors
-    /// SQLite's refusal, or a row that will not read back.
-    pub fn os_bundles(&self) -> Result<Vec<(Name, PathBuf)>> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT name, path FROM os_bundle ORDER BY name")?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.into_iter()
-            .map(|(name, path)| Ok((name_of(&name)?, PathBuf::from(path))))
-            .collect()
-    }
-
-    /// Replace the persisted set of OS bundle files with `current` and return the paths from
-    /// the previous set that are no longer in `current`, so the caller can unlink them without
-    /// ever deleting a file still referenced by `current`.
-    ///
-    /// # Errors
-    /// SQLite's refusal.
-    pub fn rotate_os_bundles(&self, current: &[(Name, PathBuf)]) -> Result<Vec<PathBuf>> {
-        let transaction = self.connection.unchecked_transaction()?;
-        let previous: Vec<PathBuf> = {
-            let mut statement = transaction.prepare("SELECT path FROM os_bundle ORDER BY name")?;
-            let rows = statement
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows.into_iter().map(PathBuf::from).collect()
-        };
-        transaction.execute("DELETE FROM os_bundle", [])?;
-        for (name, path) in current {
-            transaction.execute(
-                "INSERT INTO os_bundle (name, path) VALUES (?1, ?2)
-                 ON CONFLICT (name) DO UPDATE SET path = excluded.path",
-                params![name.to_hex(), path.to_string_lossy().as_ref()],
-            )?;
-        }
-        transaction.commit()?;
-        let keep: BTreeSet<&Path> = current.iter().map(|(_, path)| path.as_path()).collect();
-        let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
-        let mut gone = Vec::new();
-        for path in previous {
-            if !keep.contains(path.as_path()) && seen.insert(path.clone()) {
-                gone.push(path);
-            }
-        }
-        Ok(gone)
+        names.iter().map(|name| name_from_bytes(name)).collect()
     }
 }
 

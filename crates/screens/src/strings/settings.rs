@@ -15,7 +15,15 @@ catalog! {
     plain settings_details = ("Show details on the lock screen", "Show details on the lock screen");
     plain settings_details_on = ("On", "On");
     plain settings_details_off = ("Off", "Off");
-    plain settings_details_note = ("Off shows only that a reminder or an event is due.", "Off shows only that a reminder or an event is due.");
+    plain settings_details_note = (
+        "On: reminders and events show their title, time and place. Off: they show only that a reminder or an event is due. Locker never appears in a notification.",
+        "On: reminders and events show their title, time and place. Off: they show only that a reminder or an event is due. Locker never appears in a notification."
+    );
+    plain settings_details_source = ("Centraid · now", "Centraid · now");
+    plain settings_details_sample_task = ("Call the dentist", "Call the dentist");
+    plain settings_details_sample_task_when = ("Tomorrow at 09:00 · Home", "Tomorrow at 09:00 · Home");
+    plain settings_details_sample_event = ("Design review", "Design review");
+    plain settings_details_sample_event_when = ("Today at 14:00 · Studio B", "Today at 14:00 · Studio B");
     plain settings_details_refused = ("Couldn't save that. Try again.", "Couldn't save that. Try again.");
     plain settings_units_refused = ("Couldn't save your units. Try again.", "Couldn't save your units. Try again.");
     plain settings_rule_refused = ("Couldn't save your download settings. Try again.", "Couldn't save your download settings. Try again.");
@@ -24,7 +32,6 @@ catalog! {
     plain settings_units_imperial = ("Imperial", "Imperial");
     plain settings_units_note = ("Distances, weights and temperatures. Phone's setting follows your region.", "Distances, weights and temperatures. Phone's setting follows your region.");
     plain settings_download_settings = ("Download settings", "Download settings");
-    plain settings_reconnect = ("Reconnect phone data", "Reconnect phone data");
     plain settings_export = ("Export everything", "Export everything");
     plain settings_export_title = ("Export everything", "Export everything");
     plain settings_export_lede = (

@@ -1,6 +1,6 @@
 [package]
 name = "centraid-assist"
-description = "The on-device chat plane: the native tool runtime, its turn loop, the attached and free replies and the Model trait an engine implements."
+description = "The on-device assistant plane (v0): pre-grounder, provenance GBNF, partial IR, session state, unified bundle planner, and Model trait."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,8 +13,7 @@ name = "centraid_assist"
 path = "src/lib.rs"
 
 [dependencies]
-centraid-apps-calendar = { path = "../apps/calendar" }
-centraid-apps-kit = { path = "../apps/kit" }
+centraid-domain = { path = "../domain" }
 centraid-search = { path = "../search" }
 centraid-vault = { path = "../vault" }
 blake3.workspace = true
@@ -24,8 +23,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [build-dependencies]
-centraid-apps-kit = { path = "../apps/kit" }
+serde.workspace = true
+blake3.workspace = true
+centraid-domain = { path = "../domain" }
 serde_json.workspace = true
-
-[dev-dependencies]
-flate2.workspace = true

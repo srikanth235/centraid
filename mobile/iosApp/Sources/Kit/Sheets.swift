@@ -1,15 +1,21 @@
 import SwiftUI
 
 /// THE CONFIRM: the machine's `Confirm` (title, the one full sentence the copy
-/// table allows, the verb) in a `SheetRoom`. **Destructive is the outlined
-/// `net` button** — the handoff's "destructive outline" — and Cancel is always
+/// table allows, the verb) in a `SheetRoom` the height of its words. **Destructive is
+/// the outlined `net` button** over a Cancel word, as PartConfirm draws it; the
+/// filled class (stop following) puts Cancel beside a filled red key. Cancel is always
 /// there, because a confirm with one way out is not a question.
 struct ConfirmSheet: View {
-    /// Its detents, named so a host that shields it can state them again.
-    static let detents: Set<PresentationDetent> = [.height(320), .medium]
 
-    let confirm: Centraid_Core_V1_Confirm
-    var cancelLabel: String = KitWords.CANCEL
+    let title: String
+    let bodyText: String
+    let warning: String
+    let confirmLabel: String
+    let confirmSelectorID: String
+    let cancelLabel: String
+    let cancelSelectorID: String
+    let destructive: Bool
+    var sideBySide: Bool = false
     let onConfirm: () -> Void
     let onDismiss: () -> Void
 
@@ -21,8 +27,32 @@ struct ConfirmSheet: View {
         onConfirm: @escaping () -> Void,
         onDismiss: @escaping () -> Void
     ) {
-        self.confirm = confirm
+        self.title = confirm.title
+        self.bodyText = confirm.body
+        self.warning = confirm.warning
+        self.confirmLabel = confirm.confirmLabel
+        self.confirmSelectorID = "kit-confirm-yes"
         self.cancelLabel = cancelLabel
+        self.cancelSelectorID = "kit-confirm-cancel"
+        self.destructive = confirm.destructive
+        self.onConfirm = onConfirm
+        self.onDismiss = onDismiss
+    }
+
+    init(
+        _ confirm: Centraid_Core_V1_RoomConfirm,
+        onConfirm: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.title = confirm.title
+        self.bodyText = confirm.body
+        self.warning = confirm.warning
+        self.confirmLabel = confirm.confirmLabel
+        self.confirmSelectorID = confirm.confirmSelectorID
+        self.cancelLabel = confirm.cancelLabel
+        self.cancelSelectorID = confirm.cancelSelectorID
+        self.destructive = confirm.`class` == .outlined || confirm.`class` == .filled
+        self.sideBySide = confirm.`class` == .filled
         self.onConfirm = onConfirm
         self.onDismiss = onDismiss
     }
@@ -30,27 +60,58 @@ struct ConfirmSheet: View {
     var body: some View {
         // THE VERB, THEN ITS WAY OUT UNDER IT: the same order as every sheet's answers.
         SheetRoom(
-            title: confirm.title,
-            primary: SheetPrimary(label: confirm.confirmLabel, destructive: confirm.destructive, action: onConfirm),
+            title: title,
+            primary: sideBySide || confirmLabel.isEmpty ? nil : SheetPrimary(
+                label: confirmLabel,
+                destructive: destructive,
+                identifier: confirmSelectorID,
+                action: onConfirm
+            ),
             // THE WAY OUT IS A TEXT KEY (the Trash and Cancel-event boards): bold, no outline.
-            outlines: [SheetOutline(label: cancelLabel, link: true, ink: true, identifier: "kit-confirm-cancel", action: onDismiss)],
-            titleIdentifier: "kit-confirm"
+            outlines: sideBySide ? [] : [SheetOutline(label: cancelLabel, link: true, ink: true, identifier: cancelSelectorID, action: onDismiss)],
+            titleIdentifier: "kit-confirm",
+            fit: true
         ) {
             // R4 (#1209): one amber line above the body, for a photograph no backup device holds
             // whole. The member can still delete; nothing else about the confirm changes.
-            if !confirm.warning.isEmpty {
-                Text(confirm.warning)
-                    .kitType(.row)
-                    .foregroundStyle(StateColor.amber.text)
-                    .accessibilityIdentifier("kit-confirm-warning")
+            if !warning.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    CentraidIconView(iconKey: "AlertTriangle", tint: StateColor.amber.text, size: 16)
+                        .accessibilityHidden(true)
+                    Text(warning)
+                        .kitType(.row)
+                        .foregroundStyle(StateColor.amber.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(12)
+                .background(StateColor.amber.tint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("kit-confirm-warning")
             }
-            if !confirm.body.isEmpty {
-                Text(confirm.body)
+            if !bodyText.isEmpty {
+                Text(bodyText)
                     .kitType(.row)
                     .foregroundStyle(Surface.body)
             }
+            if sideBySide {
+                // CANCEL BESIDE THE FILLED KEY (CalendarStopPhone, PeopleStopContacts), each half the
+                // width; one under the other at accessibility sizes.
+                KitReflowRow {
+                    KitOutlineButton(label: cancelLabel, action: onDismiss)
+                        .environment(\.inChoiceStack, true)
+                        .accessibilityIdentifier(cancelSelectorID)
+                    KitInkButton(
+                        label: confirmLabel,
+                        destructive: true,
+                        filled: true,
+                        identifier: confirmSelectorID,
+                        action: onConfirm
+                    )
+                }
+                .padding(.top, 8)
+            }
         }
-        .presentationDetents(Self.detents)
         // NO IDENTIFIER ON THE CONTAINER (#1047): one there is handed down to
         // every child and replaced theirs (`kit-destructive`,
         // `kit-confirm-cancel`) even under `.contain`. The sheet is found by
@@ -103,7 +164,6 @@ struct SheetRow: View {
     let onTap: () -> Void
 
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.appAccent) private var accent
 
     var body: some View {
         let ink = enabled ? (destructive ? StateColor.red.text : Surface.ink) : Surface.meta
@@ -134,7 +194,7 @@ struct SheetRow: View {
                 }
                 Spacer(minLength: 0)
                 if selected {
-                    CentraidIconView(iconKey: "Check", tint: accent.text, size: 16)
+                    CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
                 }
                 if chevron {
                     CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 16)

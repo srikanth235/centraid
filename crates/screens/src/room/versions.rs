@@ -1,0 +1,387 @@
+use centraid_api_proto::core_v1 as wire;
+use centraid_domain::apps::entity::{self as entity_reads, EarlierVersionRow};
+use centraid_domain::read::Args;
+use serde_json::{Value, json};
+
+use super::blocks::{self, glyph};
+use super::door::Door;
+use super::frame::room;
+use super::screen::{Build, Event, Input, Nav, Outcome, RoomScreen, Status};
+use super::selector::{Act, Handler};
+use crate::kit::civil;
+use crate::strings::{Locale, fill, shared};
+
+const EN: Locale = Locale::En;
+
+/// The values a version's summary line and preview show, at most.
+const SUMMARY_VALUES: usize = 3;
+
+pub fn page(key: &str, id: &str, parent_title: &str) -> Box<dyn RoomScreen> {
+    Box::new(VersionPage {
+        key: key.to_owned(),
+        id: id.to_owned(),
+        parent_title: parent_title.to_owned(),
+    })
+}
+
+/// `<prefix>/<id>/versions` is the list, `<prefix>/<id>/versions/<seq>` one version's preview.
+pub fn resolve(prefix: &str, rest: &str, parent_title: &str) -> Option<Box<dyn RoomScreen>> {
+    resolve_restoring(prefix, rest, parent_title, "history.restore_version")
+}
+
+/// [`resolve`] for a kind whose restore puts back only its content (a note's words, a document's
+/// bytes) through its own `restore` action.
+pub fn resolve_restoring(
+    prefix: &str,
+    rest: &str,
+    parent_title: &str,
+    restore: &'static str,
+) -> Option<Box<dyn RoomScreen>> {
+    if let Some(id) = rest.strip_suffix("/versions") {
+        return Some(page(&format!("{prefix}/{id}/versions"), id, parent_title));
+    }
+    let (id, seq) = rest.split_once("/versions/")?;
+    let seq = seq.parse::<i64>().ok()?;
+    Some(Box::new(VersionPreview {
+        list_key: format!("{prefix}/{id}/versions"),
+        id: id.to_owned(),
+        seq,
+        restore,
+    }))
+}
+
+struct VersionPage {
+    key: String,
+    id: String,
+    parent_title: String,
+}
+
+/// `Mon 2 November · 08:30`, in the vault's own time zone.
+pub(super) fn when(door: &dyn Door, instant: &str) -> String {
+    let local = door
+        .wall_time(instant)
+        .unwrap_or_else(|| instant.to_owned());
+    let Some(day) = local.get(..10) else {
+        return instant.to_owned();
+    };
+    let time = civil::clock_for(EN, &local, civil::HourCycle::H24);
+    if time.is_empty() {
+        return civil::day_month(EN, day);
+    }
+    fill(
+        &shared::version_when(EN),
+        &[("day", &civil::day_month(EN, day)), ("time", &time)],
+    )
+}
+
+/// A wall time with no zone (a floating due), worded as it is.
+fn wall(local: &str) -> String {
+    let day = civil::day_month(EN, &local[..10]);
+    let time = civil::clock_for(EN, local, civil::HourCycle::H24);
+    fill(&shared::version_when(EN), &[("day", &day), ("time", &time)])
+}
+
+/// The record's own row in a version: its kind row, the one object beside `entity`.
+fn kind_row(state: &Value) -> Option<&serde_json::Map<String, Value>> {
+    state
+        .as_object()?
+        .iter()
+        .find(|(key, value)| key.as_str() != "entity" && value.is_object())
+        .and_then(|(_, value)| value.as_object())
+}
+
+/// What a member can read of one value: never an id, a stamp or a flag.
+fn readable(door: &dyn Door, column: &str, value: &Value) -> Option<String> {
+    if column == "id"
+        || column.ends_with("_id")
+        || column.ends_with("_at")
+        || column.ends_with("_ref")
+        || matches!(
+            column,
+            "position" | "zone" | "rule" | "timing" | "n" | "blob" | "media_type" | "body"
+        )
+    {
+        return None;
+    }
+    match value {
+        Value::String(text) if text.trim().is_empty() => None,
+        Value::String(text) if text.len() >= 16 && text.as_bytes().get(10) == Some(&b'T') => {
+            if text.ends_with('Z') || text.get(19..).is_some_and(|tail| tail.contains(['+', '-'])) {
+                Some(when(door, text))
+            } else {
+                Some(wall(text))
+            }
+        }
+        // A code the vault keeps (`scheduled`, `floating`, `run`) is not a word for a member.
+        Value::String(text)
+            if text
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'_') =>
+        {
+            None
+        }
+        Value::String(text) if civil::epoch_day_of(text).is_some() && text.len() == 10 => {
+            Some(civil::short_day(EN, text))
+        }
+        Value::String(text) => Some(text.clone()),
+        // A bare number carries no unit or currency here (minor units, seconds, metres), so the
+        // generic preview leaves it out rather than show a figure that reads wrong.
+        _ => None,
+    }
+}
+
+/// The version's values in its own column order, the title first.
+fn values(door: &dyn Door, state: &Value) -> Vec<String> {
+    kind_row(state)
+        .into_iter()
+        .flatten()
+        .filter_map(|(column, value)| readable(door, column, value))
+        .collect()
+}
+
+fn title_of(state: &Value) -> String {
+    state
+        .pointer("/entity/title")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn read_versions(
+    b: &mut Build<'_>,
+    id: &str,
+) -> Result<(Vec<EarlierVersionRow>, Option<String>), String> {
+    let versions = b
+        .run(&entity_reads::EARLIER_VERSIONS, &Args::new().text("id", id))
+        .map_err(|error| error.0)?
+        .rows;
+    let created = b
+        .run(&entity_reads::META_BY_ID, &Args::new().text("id", id))
+        .map_err(|error| error.0)?
+        .rows
+        .into_iter()
+        .next()
+        .map(|meta| meta.created_at);
+    Ok((versions, created))
+}
+
+/// When version `at` of `versions` (newest first) began: the moment the one before it was
+/// replaced, else the record's birth.
+pub(super) fn began(
+    versions: &[EarlierVersionRow],
+    at: usize,
+    created: Option<&str>,
+) -> Option<String> {
+    versions
+        .get(at + 1)
+        .map(|older| older.at.clone())
+        .or_else(|| created.map(str::to_owned))
+}
+
+impl RoomScreen for VersionPage {
+    fn key(&self) -> String {
+        self.key.clone()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let (versions, created) = match read_versions(b, &self.id) {
+            Ok(read) => read,
+            Err(error) => {
+                return room(wire::RoomKind::PushedPage, &self.key)
+                    .title(&shared::versions_title(EN))
+                    .back(&mut b.sel, &self.parent_title)
+                    .failed(&mut b.sel, &error, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let content = if versions.is_empty() {
+            vec![blocks::empty(
+                glyph("History", ""),
+                &shared::empty_versions_title(EN),
+                &shared::empty_versions_body(EN),
+                None,
+            )]
+        } else {
+            let current_since = versions[0].at.clone();
+            let mut rows = vec![
+                blocks::still_row(&mut b.sel, "version/current", &when(b.door, &current_since))
+                    .trailing(&shared::version_current(EN), wire::RoomTone::Neutral)
+                    .into_block(),
+            ];
+            for (at, version) in versions.iter().enumerate() {
+                let state: Value = serde_json::from_str(&version.state).unwrap_or_default();
+                let since = began(&versions, at, created.as_deref())
+                    .map_or_else(|| when(b.door, &version.at), |since| when(b.door, &since));
+                let summary = values(b.door, &state)
+                    .into_iter()
+                    .take(SUMMARY_VALUES)
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                let seq = version.seq;
+                rows.push(
+                    blocks::row(
+                        &mut b.sel,
+                        &format!("version/{seq}"),
+                        &since,
+                        Handler::Open(format!("{}/{seq}", self.key)),
+                    )
+                    .meta(&summary)
+                    .trailing(&shared::restore_version(EN), wire::RoomTone::Accent)
+                    .into_block(),
+                );
+            }
+            vec![
+                blocks::section(&mut b.sel, "section/versions", "")
+                    .blocks(rows)
+                    .into_block(),
+            ]
+        };
+        room(wire::RoomKind::PushedPage, &self.key)
+            .title(&shared::versions_title(EN))
+            .back(&mut b.sel, &self.parent_title)
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, _: &mut Event<'_>, _: &str, _: &Input) -> Outcome {
+        Outcome::default()
+    }
+}
+
+/// One earlier version, read only, until the member restores it.
+struct VersionPreview {
+    list_key: String,
+    id: String,
+    seq: i64,
+    restore: &'static str,
+}
+
+impl RoomScreen for VersionPreview {
+    fn key(&self) -> String {
+        format!("{}/{}", self.list_key, self.seq)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let read = read_versions(b, &self.id).and_then(|(versions, created)| {
+            let at = versions
+                .iter()
+                .position(|version| version.seq == self.seq)
+                .ok_or_else(|| shared::read_failed(EN))?;
+            Ok((versions, created, at))
+        });
+        let (versions, created, at) = match read {
+            Ok(read) => read,
+            Err(error) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&shared::version_title(EN))
+                    .back(&mut b.sel, &shared::versions_title(EN))
+                    .failed(&mut b.sel, &error, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let version = &versions[at];
+        let state: Value = serde_json::from_str(&version.state).unwrap_or_default();
+        let since = began(&versions, at, created.as_deref()).unwrap_or_else(|| version.at.clone());
+        let mut hero = blocks::hero(&title_of(&state))
+            .line(&fill(
+                &shared::version_as_it_was(EN),
+                &[("when", &when(b.door, &since))],
+            ))
+            .line(&fill(
+                &shared::version_changed_on(EN),
+                &[("when", &when(b.door, &version.at))],
+            ))
+            .line(&shared::version_read_only(EN));
+        hero = hero.primary(blocks::action(
+            &mut b.sel,
+            "version/restore",
+            &shared::version_restore_this(EN),
+            "",
+            Handler::Tag("restore".to_owned()),
+        ));
+        let mut content = vec![hero.block()];
+        let facts: Vec<wire::RoomFact> = values(b.door, &state)
+            .iter()
+            .map(|value| blocks::fact("", value, wire::RoomFactKind::Text))
+            .collect();
+        if !facts.is_empty() {
+            content.push(blocks::facts(facts));
+        }
+        if let Some(body) = version
+            .body
+            .as_deref()
+            .filter(|body| !body.trim().is_empty())
+        {
+            content.push(blocks::prose(body));
+        }
+        content.push(
+            blocks::row(
+                &mut b.sel,
+                "version/close",
+                &shared::version_close(EN),
+                Handler::Back,
+            )
+            .into_block(),
+        );
+        room(wire::RoomKind::PushedPage, &self.key())
+            .title(&shared::version_title(EN))
+            .back(&mut b.sel, &shared::versions_title(EN))
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag != "restore" {
+            return Outcome::default();
+        }
+        let act = Act::new(self.restore, json!({ "id": self.id, "seq": self.seq }));
+        match e.door.act(&act) {
+            Ok(done) => Outcome {
+                nav: Nav::Pop,
+                status: Some(Status {
+                    sentence: shared::version_restored(EN),
+                    undo: done.undo,
+                    refused: false,
+                }),
+                ..Outcome::default()
+            },
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
+pub fn key(app: &str, kind: &str, id: &str) -> String {
+    format!("{app}/{kind}/{id}/versions")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn promised_app_routes_resolve_to_the_shared_versions_page() {
+        let routes = [
+            (super::super::money::registry(), "money/txn/id/versions"),
+            (super::super::people::registry(), "person/id/versions"),
+            (
+                super::super::calendar::registry(),
+                "calendar/event/id/versions",
+            ),
+            (
+                super::super::reminders::registry(),
+                "reminders/task/id/versions",
+            ),
+            (
+                super::super::health::registry(),
+                "health/workout/id/versions",
+            ),
+            (super::super::photos::registry(), "photos/photo/id/versions"),
+        ];
+        for (registry, route) in routes {
+            for route in [route.to_owned(), format!("{route}/3")] {
+                let page = registry
+                    .make(&route)
+                    .unwrap_or_else(|| panic!("route {route}"));
+                assert_eq!(page.key(), route);
+            }
+        }
+    }
+}

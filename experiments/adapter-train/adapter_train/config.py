@@ -45,6 +45,11 @@ REFUSED = {
     "embed_tokens": "embeddings stay frozen and no tokens are added (the converter refuses an adapter that carries them)",
     "lm_head": "the head is tied to the embedding, which stays frozen",
     "token_embd": "embeddings stay frozen",
+    "visual": "vision encoder stays 100% frozen (language-only LoRA targets)",
+    "vision": "vision encoder stays 100% frozen (language-only LoRA targets)",
+    "patch_embed": "vision encoder stays 100% frozen (language-only LoRA targets)",
+    "merger": "vision projector stays 100% frozen (language-only LoRA targets)",
+    "mmproj": "vision projector stays 100% frozen (language-only LoRA targets)",
 }
 WEIGHTS = ("hf", "q4_0_dequantised")
 SHA = re.compile(r"^[0-9a-f]{40}$")

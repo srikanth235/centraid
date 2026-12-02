@@ -27,6 +27,9 @@ enum StageDoor {
     struct Begin {
         var mediaType: String
         var byteSize: UInt64 = 0
+        /// Hash bytes for a non-mutating witness check without retaining them in the vault,
+        /// backup ledger, or blob store.
+        var hashOnly = false
         /// A PhotoKit local identifier with its role suffix, for bytes the
         /// operating system's library holds: no second copy is kept.
         var osRef = ""
@@ -49,7 +52,7 @@ enum StageDoor {
         var frame = Centraid_Core_V1_StageBegin()
         frame.mediaType = begin.mediaType.isEmpty ? "application/octet-stream" : begin.mediaType
         frame.byteSize = begin.byteSize
-        frame.source = !begin.exportJobID.isEmpty ? .exportArchive : (begin.osRef.isEmpty ? .owned : .osLibrary)
+        frame.source = !begin.exportJobID.isEmpty ? .exportArchive : (begin.hashOnly ? .hashOnly : (begin.osRef.isEmpty ? .owned : .osLibrary))
         frame.osRef = begin.osRef
         frame.forHash = raw(begin.forHash)
         frame.tier = begin.tier

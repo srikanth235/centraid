@@ -28,21 +28,18 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use centraid_gateway::client::Client;
-use centraid_gateway::client::tls::{Trust, client_config};
 #[cfg(target_os = "linux")]
 use centraid_gateway::client::{Part, Source};
 use centraid_gateway::rules::bundle::{Frame, HEADER_LEN, header as frame_header};
 use centraid_gateway::rules::ids::{Digest, Name, Token, VaultId};
 #[cfg(target_os = "linux")]
 use centraid_gateway::rules::limits::MAX_BUNDLE_BYTES;
-use centraid_gateway::rules::wire::{BundleAnswer, FrameResult, NameState};
+use centraid_gateway::rules::wire::{
+    ALPN, BundleAnswer, FrameResult, NameState, RpcOp, RpcRequest, RpcResponse,
+};
 use centraid_gateway::server::harness::pair_secret;
 use centraid_gateway::server::harness::{Spawned, put, spawn};
 use futures::StreamExt as _;
-use http_body_util::{BodyExt as _, StreamBody};
-use hyper_util::rt::TokioIo;
-use tokio_rustls::TlsConnector;
-use tokio_rustls::rustls::pki_types::ServerName;
 
 /// A vault paired with `gateway`, and the client holding its token.
 async fn paired(gateway: &Spawned, seed: u8) -> (VaultId, Client, Token) {
@@ -148,7 +145,7 @@ async fn a_frame_answer_is_an_acknowledgement_only_for_the_phones_own_bytes() {
     gateway.shutdown().await;
 }
 
-/// A raw HTTP/1.1 bundle upload whose body the test feeds by hand, so it can
+/// A raw iroh QUIC bundle upload whose body the test feeds by hand, so it can
 /// stop after any byte: the answer, when there is one, comes back through
 /// `answered`.
 struct Upload {
@@ -158,34 +155,57 @@ struct Upload {
 
 impl Upload {
     async fn open(gateway: &Spawned, vault: &VaultId, token: &Token, length: usize) -> Self {
-        let socket = tokio::net::TcpStream::connect(gateway.addr)
+        let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::RelayMode::Disabled)
+            .bind()
+            .await
+            .expect("client ep");
+        let conn = ep
+            .connect(gateway.endpoint_addr(), ALPN)
             .await
             .expect("connects");
-        let tls = TlsConnector::from(client_config(Trust::Certificate(gateway.cert_der.clone())))
-            .connect(ServerName::try_from("localhost").expect("a name"), socket)
+        let (mut send, mut recv) = conn.open_bi().await.expect("open_bi");
+        let req = RpcRequest {
+            op: RpcOp::Bundle {
+                vault: *vault,
+                content_length: length as u64,
+            },
+            token: Some(*token),
+        };
+        let req_bytes = serde_json::to_vec(&req).expect("json");
+        send.write_all(&u32::try_from(req_bytes.len()).expect("len").to_be_bytes())
             .await
-            .expect("handshakes");
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
-            .await
-            .expect("speaks HTTP/1.1");
-        tokio::spawn(connection);
-        let (feed, fed) = futures::channel::mpsc::unbounded::<Bytes>();
-        let body = StreamBody::new(
-            fed.map(|bytes| Ok::<_, std::io::Error>(hyper::body::Frame::data(bytes))),
-        );
-        let request = hyper::Request::builder()
-            .method("POST")
-            .uri(format!("/v1/v/{vault}/bundle"))
-            .header("host", gateway.addr.to_string())
-            .header("authorization", format!("Bearer {token}"))
-            .header("content-length", length)
-            .header("content-type", "application/octet-stream")
-            .body(body)
-            .expect("a request");
+            .expect("len");
+        send.write_all(&req_bytes).await.expect("req");
+
+        let (feed, mut fed) = futures::channel::mpsc::unbounded::<Bytes>();
         let answered = tokio::spawn(async move {
-            let response = sender.send_request(request).await.ok()?;
-            let bytes = response.into_body().collect().await.ok()?;
-            serde_json::from_slice::<BundleAnswer>(&bytes.to_bytes()).ok()
+            let writer = tokio::spawn(async move {
+                while let Some(chunk) = fed.next().await {
+                    if send.write_all(&chunk).await.is_err() {
+                        return;
+                    }
+                }
+                let _ = send.finish();
+            });
+            let mut len_buf = [0_u8; 4];
+            if recv.read_exact(&mut len_buf).await.is_err() {
+                writer.abort();
+                ep.close().await;
+                return None;
+            }
+            let mut body = vec![0_u8; u32::from_be_bytes(len_buf) as usize];
+            if recv.read_exact(&mut body).await.is_err() {
+                writer.abort();
+                ep.close().await;
+                return None;
+            }
+            let _ = writer.await;
+            ep.close().await;
+            match serde_json::from_slice::<RpcResponse>(&body).ok()? {
+                RpcResponse::Ok { body: Some(val) } => serde_json::from_value(val).ok(),
+                _ => None,
+            }
         });
         Self { feed, answered }
     }

@@ -18,6 +18,114 @@ fn findings(report: &RuleReport) -> String {
     report.findings.join("\n")
 }
 
+#[test]
+fn room_confirmation_cannot_bypass_the_shared_confirm_sheet() {
+    let root = fixture_dir("native-confirmation-red");
+    write(
+        &root,
+        "mobile/iosApp/Sources/Kit/RoomBlocks.swift",
+        "struct RoomConfirmBlock { KitInkButton(); KitLink(); .confirmationDialog(\"Delete?\") }\n// MARK: - Menu\n",
+    );
+    write(
+        &root,
+        "mobile/androidApp/src/main/kotlin/dev/centraid/android/room/RoomBlocks.kt",
+        "internal fun RoomConfirmBlock { ChoiceStack { InkButton() }; AlertDialog(\"Delete?\") }\ninternal fun RoomMenuBlock() {}\n",
+    );
+    write(
+        &root,
+        "mobile/iosApp/Sources/Kit/Sheets.swift",
+        "struct ConfirmSheet { SheetPrimary(destructive: destructive, identifier: confirmSelectorID); SheetOutline(identifier: cancelSelectorID) }\n/// A REFUSAL TOLD IN A SHEET\n",
+    );
+    write(
+        &root,
+        "mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/Sheets.kt",
+        "internal fun ConfirmSheet( confirm.warning; confirm.body; ChoiceStack { InkButton(destructive = confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_OUTLINED) } )\nA REFUSAL TOLD IN A SHEET\n",
+    );
+    let report = native_room_confirmation(&root);
+    let text = findings(&report);
+    assert!(report.findings.len() >= 4, "{text}");
+    assert!(text.contains("confirmationDialog"), "{text}");
+    assert!(text.contains("AlertDialog"), "{text}");
+    assert!(text.contains("ConfirmSheet("), "{text}");
+}
+
+#[test]
+fn destructive_room_confirms_delegate_to_complete_shared_sheets() {
+    let root = fixture_dir("native-confirmation-green");
+    write(
+        &root,
+        "mobile/iosApp/Sources/Kit/RoomBlocks.swift",
+        "struct RoomConfirmBlock { ConfirmSheet(confirm, onConfirm: { onTap(confirm.confirmSelectorID) }, onDismiss: { onTap(confirm.cancelSelectorID) }) }\n// MARK: - Menu\n",
+    );
+    write(
+        &root,
+        "mobile/androidApp/src/main/kotlin/dev/centraid/android/room/RoomBlocks.kt",
+        "internal fun RoomConfirmBlock { ConfirmSheet(confirm, onTap) }\ninternal fun RoomMenuBlock() {}\n",
+    );
+    write(
+        &root,
+        "mobile/iosApp/Sources/Kit/Sheets.swift",
+        "struct ConfirmSheet { let warning; let bodyText; SheetPrimary(destructive: destructive, identifier: confirmSelectorID); SheetOutline(identifier: cancelSelectorID) }\n/// A REFUSAL TOLD IN A SHEET\n",
+    );
+    write(
+        &root,
+        "mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/Sheets.kt",
+        "internal fun ConfirmSheet( confirm.warning; confirm.body; ChoiceStack( ) { InkButton(destructive = confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_OUTLINED, onPress = { onTap(confirm.confirm_selector_id) }); clickable { onTap(confirm.cancel_selector_id) } } )\nA REFUSAL TOLD IN A SHEET\n",
+    );
+    let report = native_room_confirmation(&root);
+    assert!(report.findings.is_empty(), "{}", findings(&report));
+}
+
+#[test]
+fn health_native_reader_cannot_gain_write_permissions_or_apis() {
+    let root = fixture_dir("health-readonly-red");
+    write(
+        &root,
+        "mobile/iosApp/Sources/RoomStore.swift",
+        "import HealthKit\nfunc setPhoneWatch() { enableBackgroundDelivery(.hourly) }\nprivate static func healthSnapshot(health.requestAuthorization(toShare: [stepsType], read: readTypes); health.saveObject(sample); HKAnchoredObjectQuery(); HKStatisticsCollectionQuery())",
+    );
+    write(
+        &root,
+        "mobile/androidApp/src/main/kotlin/dev/centraid/android/session/HealthFollowReader.kt",
+        "internal object HealthFollowReader { getReadPermission(StepsRecord::class); client.readRecords(request); aggregateGroupByPeriod(request); client.insertRecords(records) }",
+    );
+    write(
+        &root,
+        "mobile/androidApp/src/main/AndroidManifest.xml",
+        "<manifest><uses-permission android:name=\"android.permission.health.READ_STEPS\"/><uses-permission android:name=\"android.permission.health.WRITE_STEPS\"/></manifest>",
+    );
+    let report = health_read_only(&root);
+    let text = findings(&report);
+    assert!(report.findings.len() >= 4, "{text}");
+    assert!(text.contains("toShare: []"), "{text}");
+    assert!(text.contains("saveObject"), "{text}");
+    assert!(text.contains("insertRecords"), "{text}");
+    assert!(text.contains("WRITE_"), "{text}");
+    assert!(text.contains("enableBackgroundDelivery"), "{text}");
+}
+
+#[test]
+fn selected_health_data_is_read_only_on_both_native_shells() {
+    let root = fixture_dir("health-readonly-green");
+    write(
+        &root,
+        "mobile/iosApp/Sources/RoomStore.swift",
+        "import HealthKit\nprivate static func healthSnapshot(health.requestAuthorization(toShare: [], read: readTypes); HKAnchoredObjectQuery(); HKStatisticsCollectionQuery())",
+    );
+    write(
+        &root,
+        "mobile/androidApp/src/main/kotlin/dev/centraid/android/session/HealthFollowReader.kt",
+        "internal object HealthFollowReader { getReadPermission(StepsRecord::class); client.readRecords(request); aggregateGroupByPeriod(request) }",
+    );
+    write(
+        &root,
+        "mobile/androidApp/src/main/AndroidManifest.xml",
+        "<manifest><uses-permission android:name=\"android.permission.health.READ_STEPS\"/></manifest>",
+    );
+    let report = health_read_only(&root);
+    assert!(report.findings.is_empty(), "{}", findings(&report));
+}
+
 // ---- no-kmp-shared ----
 
 #[test]
@@ -181,6 +289,43 @@ fn labelled_icons_and_a_decorative_null_are_clean_and_a_comment_is_not_code() {
     );
     let report = native_accessibility(&root);
     assert!(report.findings.is_empty(), "{}", findings(&report));
+}
+
+fn room_a11y_fixture(name: &str) -> std::path::PathBuf {
+    let root = fixture_dir(name);
+    write(
+        &root,
+        "mobile/iosApp/Sources/Kit/RoomBlocks.swift",
+        "struct RoomChipView { KitWords.removeChip(label: chip.label) }\nstruct RoomMarkView {}\nstruct RoomRowBlock { .accessibilityAction(named: Text(KitWords.toggleMark(label: row.title))) { onTap(markSelectorID) }; check.selectorID }\nstruct RoomFactsBlock { KitWords.reveal(label: fact.label); KitWords.copy(label: fact.label) }\nstruct RoomChoiceBlock {}\n",
+    );
+    write(
+        &root,
+        "mobile/iosApp/Sources/Kit/RoomFormBlocks.swift",
+        "private struct RoomSecretField { KitWords.reveal(label: label) }\nprivate struct RoomPickField {}\n",
+    );
+    root
+}
+
+#[test]
+fn room_actions_use_their_catalogued_accessibility_labels_once() {
+    let root = room_a11y_fixture("native-room-a11y-green");
+    let report = native_room_accessibility_labels(&root);
+    assert!(report.findings.is_empty(), "{}", findings(&report));
+}
+
+#[test]
+fn room_accessibility_rule_catches_duplicate_or_missing_labels() {
+    let root = room_a11y_fixture("native-room-a11y-red");
+    write(
+        &root,
+        "mobile/iosApp/Sources/Kit/RoomBlocks.swift",
+        "struct RoomChipView { KitWords.removeChip(label: chip.label); KitWords.removeChip(label: chip.label) }\nstruct RoomMarkView {}\nstruct RoomRowBlock { .accessibilityAction(named: Text(KitWords.toggleMark(label: row.title))) { onTap(markSelectorID) }; check.selectorID }\nstruct RoomFactsBlock { KitWords.reveal(label: fact.label) }\nstruct RoomChoiceBlock {}\n",
+    );
+    let report = native_room_accessibility_labels(&root);
+    let text = findings(&report);
+    assert_eq!(report.findings.len(), 2, "{text}");
+    assert!(text.contains("RoomChipView` must contain"), "{text}");
+    assert!(text.contains("catalogued copy label"), "{text}");
 }
 
 #[test]
@@ -349,213 +494,6 @@ fn a_shell_that_names_a_vault_command_is_caught_and_a_test_may() {
     assert!(text.contains("C.kt:1"));
 }
 
-// ---- screens-per-app-layout ----
-
-fn layout(root: &Path) {
-    for owner in APPS.iter().copied().chain(["kit"]) {
-        write(
-            root,
-            &format!("crates/screens/src/{owner}/mod.rs"),
-            "use crate::kit::read;\n",
-        );
-    }
-}
-
-#[test]
-fn an_app_reaching_into_another_or_the_kit_naming_an_app_is_caught() {
-    let root = fixture_dir("native-layout-red");
-    layout(&root);
-    write(
-        &root,
-        "crates/screens/src/docs/drive.rs",
-        "use crate::{\n    kit::read,\n    photos::routes,\n};\n",
-    );
-    write(
-        &root,
-        "crates/screens/src/kit/trash.rs",
-        "fn back() -> Route { crate::notes::routes::home() }\n",
-    );
-    let report = screens_per_app_layout(&root);
-    let text = findings(&report);
-    assert_eq!(report.findings.len(), 2, "{text}");
-    assert!(text.contains("docs/drive.rs:1: docs names crate::photos"));
-    assert!(text.contains("kit/trash.rs:1: kit names crate::notes"));
-}
-
-#[test]
-fn an_app_using_the_kit_the_shell_or_itself_is_clean() {
-    let root = fixture_dir("native-layout-green");
-    layout(&root);
-    write(
-        &root,
-        "crates/screens/src/photos/picker.rs",
-        "use crate::photos::routes;\nuse crate::{kit, strings::photos as words};\nconst TO: &str = crate::chat::HOME;\n// crate::docs in a comment\n",
-    );
-    let report = screens_per_app_layout(&root);
-    assert!(report.findings.is_empty(), "{}", findings(&report));
-}
-
-// ---- healthkit-read-only ----
-
-fn kinds(root: &Path) {
-    write(
-        root,
-        "crates/screens/src/health/kinds.rs",
-        "pub const TABLE: [(&str, &str); 3] = [\n    (\"running\", RUN),\n    (\"other\", OTHER),\n    (\"EXERCISE_TYPE_RUNNING\", RUN),\n];\n",
-    );
-}
-
-fn healthkit_tree(name: &str, reader: &str) -> std::path::PathBuf {
-    let root = fixture_dir(name);
-    kinds(&root);
-    write(
-        &root,
-        "mobile/iosApp/Sources/Health/HealthKitReader.swift",
-        reader,
-    );
-    write(
-        &root,
-        "mobile/iosApp/Resources/Centraid.entitlements",
-        "<dict>\n  <key>com.apple.developer.healthkit</key>\n  <true/>\n  <key>com.apple.developer.healthkit.access</key>\n  <array/>\n</dict>\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/project.yml",
-        "# no NSHealthUpdateUsageDescription, and HealthSeeder is apart\n        com.apple.developer.healthkit.access: []\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/Resources/Info.plist",
-        "<key>NSHealthShareUsageDescription</key>\n",
-    );
-    root
-}
-
-const GOOD_READER: &str = "import HealthKit\nfunc connect() { store.requestAuthorization(toShare: [], read: types) { _, _ in } }\nfunc word(_ type: HKWorkoutActivityType) -> String {\n    switch type {\n    case .running: return \"running\"\n    default: return \"other\"\n    }\n}\n";
-
-#[test]
-fn a_healthkit_reader_that_shares_nothing_is_clean() {
-    let root = healthkit_tree("native-healthkit-green", GOOD_READER);
-    let report = healthkit_read_only(&root);
-    assert!(report.findings.is_empty(), "{}", findings(&report));
-}
-
-#[test]
-fn a_healthkit_write_a_share_or_a_kind_off_the_table_is_caught() {
-    let reader = "import HealthKit\nfunc connect() { store.requestAuthorization(toShare: [workout], read: types) { _, _ in } }\nfunc log() { store.save(sample) { _, _ in } }\nfunc word(_ type: HKWorkoutActivityType) -> String {\n    switch type {\n    case .running: return \"running\"\n    case .rowing: return \"rowing\"\n    default: return \"unknown\"\n    }\n}\n";
-    let root = healthkit_tree("native-healthkit-red", reader);
-    write(
-        &root,
-        "mobile/iosApp/Resources/Info.plist",
-        "<key>NSHealthShareUsageDescription</key>\n<key>NSHealthUpdateUsageDescription</key>\n",
-    );
-    let report = healthkit_read_only(&root);
-    let text = findings(&report);
-    assert_eq!(report.findings.len(), 5, "{text}");
-    for expected in [
-        "toShare is not []",
-        "(.save(",
-        "Rust's kind table holds",
-        "falls back to",
-        "Info.plist declares",
-    ] {
-        assert!(text.contains(expected), "{expected} missing from\n{text}");
-    }
-}
-
-// ---- health-connect-read-only ----
-
-fn health_connect_tree(name: &str, reader: &str, manifest: &str) -> std::path::PathBuf {
-    let root = fixture_dir(name);
-    kinds(&root);
-    let kit = "mobile/androidApp/src/main/kotlin/dev/centraid/android/kit";
-    write(
-        &root,
-        "mobile/androidApp/src/main/AndroidManifest.xml",
-        manifest,
-    );
-    write(&root, &format!("{kit}/HealthConnectReader.kt"), reader);
-    write(
-        &root,
-        &format!("{kit}/ScreenEffects.kt"),
-        "val sheet = launcher(reader.contract())\n",
-    );
-    for index in 0..50 {
-        write(&root, &format!("{kit}/K{index}.kt"), "package kit\n");
-    }
-    for screen in ["Home", "Metric"] {
-        write(
-            &root,
-            &format!(
-                "mobile/androidApp/src/main/kotlin/dev/centraid/android/screens/health/{screen}.kt"
-            ),
-            "package health\n",
-        );
-    }
-    root
-}
-
-const READS: [&str; 6] = [
-    "READ_STEPS",
-    "READ_ACTIVE_CALORIES_BURNED",
-    "READ_EXERCISE",
-    "READ_SLEEP",
-    "READ_RESTING_HEART_RATE",
-    "READ_WEIGHT",
-];
-
-fn manifest(extra: &str) -> String {
-    let mut text: String = READS
-        .iter()
-        .map(|read| {
-            format!("<uses-permission android:name=\"android.permission.health.{read}\" />\n")
-        })
-        .collect();
-    text.push_str(extra);
-    text
-}
-
-fn reader(extra: &str) -> String {
-    let mut text: String = READS
-        .iter()
-        .map(|read| format!("PREFIX + \"{read}\",\n"))
-        .collect();
-    text.push_str("fun contract() = createRequestPermissionResultContract()\n");
-    text.push_str("val types = mapOf(ExerciseSessionRecord.EXERCISE_TYPE_RUNNING to \"EXERCISE_TYPE_RUNNING\")\n");
-    text.push_str(extra);
-    text
-}
-
-#[test]
-fn a_health_connect_reader_that_only_reads_is_clean() {
-    let root = health_connect_tree("native-hc-green", &reader(""), &manifest(""));
-    let report = health_connect_read_only(&root);
-    assert!(report.findings.is_empty(), "{}", findings(&report));
-}
-
-#[test]
-fn a_health_connect_write_a_write_permission_or_a_second_launcher_is_caught() {
-    let root = health_connect_tree(
-        "native-hc-red",
-        &reader("suspend fun log() = client.insertRecords(listOf(record))\n"),
-        &manifest("<uses-permission android:name=\"android.permission.health.WRITE_STEPS\" />\n"),
-    );
-    write(
-        &root,
-        "mobile/androidApp/src/main/kotlin/dev/centraid/android/MainActivity.kt",
-        "val early = launcher(reader.contract())\n",
-    );
-    let report = health_connect_read_only(&root);
-    let text = findings(&report);
-    for expected in [
-        "asks Health Connect for WRITE_STEPS",
-        "insertRecords writes",
-        "launched from",
-    ] {
-        assert!(text.contains(expected), "{expected} missing from\n{text}");
-    }
-}
-
 // ---- walker-platform-law ----
 
 #[test]
@@ -618,38 +556,6 @@ fn a_library_original_is_copied_only_by_a_hand_off() {
     let text = findings(&report);
     assert_eq!(report.findings.len(), 1, "{text}");
     assert!(text.contains("in Roll.swift"), "{text}");
-}
-
-// ---- first-launch-asks-nothing ----
-
-#[test]
-fn a_first_launch_view_that_asks_or_types_app_ids_is_caught() {
-    let root = fixture_dir("native-first-launch-red");
-    write(
-        &root,
-        "mobile/iosApp/Sources/FirstLaunchView.swift",
-        "let apps = [\"photos\", \"docs\"]\nfunc go() { store.requestAuthorization(toShare: [], read: []) }\n",
-    );
-    let report = first_launch_asks_nothing(&root);
-    let text = findings(&report);
-    assert_eq!(report.findings.len(), 2, "{text}");
-    assert!(text.contains("requestAuthorization") && text.contains("\"photos\""));
-}
-
-#[test]
-fn a_first_launch_view_that_draws_the_roster_is_clean_and_no_view_is_pending() {
-    let root = fixture_dir("native-first-launch-green");
-    write(
-        &root,
-        "mobile/iosApp/Sources/FirstLaunchView.swift",
-        "ForEach(view.apps) { app in Tile(app) }\n",
-    );
-    assert!(first_launch_asks_nothing(&root).findings.is_empty());
-    let empty = fixture_dir("native-first-launch-none");
-    assert!(matches!(
-        first_launch_asks_nothing(&empty).state,
-        RuleState::Pending(_)
-    ));
 }
 
 // ---- native-effect-reasons ----

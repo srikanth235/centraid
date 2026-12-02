@@ -32,7 +32,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncSeekExt as _, AsyncWriteExt as _};
 
 use crate::rules::code::Refusal;
-use crate::rules::ids::{Digest, VaultId};
+use crate::rules::ids::{Digest, Name, VaultId};
 use crate::rules::state::{Fault, StoreFault};
 
 /// Where bundle packfiles and compacted packfiles are staged before promotion.
@@ -43,6 +43,87 @@ pub const PACKS_DIR: &str = "packs";
 const PACK_EXT: &str = ".pack";
 /// Buffer size for sequential packfile I/O (256 KiB).
 const IO_BUF_BYTES: usize = 256 * 1024;
+/// Self-describing packfile header magic and format version (8 bytes).
+pub const PACK_MAGIC: &[u8; 8] = b"CGP1\x00\x00\x00\x01";
+/// Per-entry header size in bytes: `name (32) || digest (32) || u32be(len) (4)`.
+pub const PACK_ENTRY_HEADER_BYTES: u64 = 68;
+
+/// Encode a 68-byte packfile entry header: `name[32] || digest[32] || u32be(len)`.
+#[must_use]
+pub fn encode_pack_entry_header(name: &Name, digest: &Digest, len: u64) -> [u8; 68] {
+    let mut header = [0_u8; 68];
+    header[..32].copy_from_slice(name.as_bytes());
+    header[32..64].copy_from_slice(digest.as_bytes());
+    let len_u32 = u32::try_from(len).unwrap_or(u32::MAX);
+    header[64..68].copy_from_slice(&len_u32.to_be_bytes());
+    header
+}
+
+/// Scan every entry in a self-describing packfile, returning
+/// `(name, digest, payload_offset, payload_len)` in file order.
+///
+/// # Errors
+///
+/// `InvalidData` on bad magic or length overflow, `UnexpectedEof` on a
+/// truncated header or payload, or any I/O error.
+pub fn scan_pack_entries(file: &std::fs::File) -> std::io::Result<Vec<(Name, Digest, u64, u64)>> {
+    let file_len = file.metadata()?.len();
+    let magic_len = PACK_MAGIC.len() as u64;
+    if file_len < magic_len {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidData,
+            "packfile shorter than magic header",
+        ));
+    }
+    let mut magic = [0_u8; 8];
+    ObjectStore::read_at(file, 0, &mut magic)?;
+    if &magic != PACK_MAGIC {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidData,
+            "invalid packfile magic header",
+        ));
+    }
+    let mut offset = magic_len;
+    let mut entries = Vec::new();
+    let mut header = [0_u8; 68];
+    while offset < file_len {
+        if offset.saturating_add(PACK_ENTRY_HEADER_BYTES) > file_len {
+            return Err(std::io::Error::new(
+                ErrorKind::UnexpectedEof,
+                "truncated packfile entry header",
+            ));
+        }
+        ObjectStore::read_at(file, offset, &mut header)?;
+        let mut name_bytes = [0_u8; 32];
+        name_bytes.copy_from_slice(&header[..32]);
+        let mut digest_bytes = [0_u8; 32];
+        digest_bytes.copy_from_slice(&header[32..64]);
+        let len = u64::from(u32::from_be_bytes([
+            header[64], header[65], header[66], header[67],
+        ]));
+        let payload_offset = offset + PACK_ENTRY_HEADER_BYTES;
+        let Some(next) = payload_offset.checked_add(len) else {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidData,
+                "packfile entry length overflow",
+            ));
+        };
+        if next > file_len {
+            return Err(std::io::Error::new(
+                ErrorKind::UnexpectedEof,
+                "truncated packfile entry payload",
+            ));
+        }
+        entries.push((
+            Name::from_bytes(name_bytes),
+            Digest::from_bytes(digest_bytes),
+            payload_offset,
+            len,
+        ));
+        offset = next;
+    }
+    Ok(entries)
+}
 
 /// A 16-byte random packfile identifier, rendered as 32 lowercase hex chars.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -637,7 +718,12 @@ impl PackStaging {
     /// # Errors
     ///
     /// `DiskFull`, `TooLarge`, or an I/O error creating the staged packfile.
-    pub async fn begin_frame(&mut self, limit: u64) -> Result<u64, StageError> {
+    pub async fn begin_frame(
+        &mut self,
+        name: &Name,
+        declared: &Digest,
+        limit: u64,
+    ) -> Result<u64, StageError> {
         #[cfg(feature = "test-harness")]
         if let Some(refusal) = self.knobs.refusing(limit) {
             return Err(refusal);
@@ -650,19 +736,34 @@ impl PackStaging {
             let path = self
                 .staging_dir
                 .join(format!("{}{PACK_EXT}", pack_id.hex()));
-            let file = tokio::fs::File::create(&path).await?;
+            let mut file = tokio::fs::File::create(&path).await?;
+            // Write magic directly to the file before buffering so `truncate_to_committed`
+            // dropping an unflushed `BufWriter` on the first frame never erases `PACK_MAGIC`.
+            if let Err(error) = file.write_all(PACK_MAGIC).await {
+                drop(file);
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(StageError::from(error));
+            }
+            self.committed_len = PACK_MAGIC.len() as u64;
             self.pack = Some((
                 pack_id,
                 path,
                 tokio::io::BufWriter::with_capacity(IO_BUF_BYTES, file),
             ));
         }
+        let entry_header = encode_pack_entry_header(name, declared, limit);
+        if let Some((_, _, writer)) = self.pack.as_mut()
+            && let Err(error) = writer.write_all(&entry_header).await
+        {
+            let _ = self.truncate_to_committed().await;
+            return Err(StageError::from(error));
+        }
         self.active = Some(ActiveFrame {
             hasher: blake3::Hasher::new(),
             written: 0,
             limit,
         });
-        Ok(self.committed_len)
+        Ok(self.committed_len + PACK_ENTRY_HEADER_BYTES)
     }
 
     /// Append bytes of the current frame to the staged packfile.
@@ -717,11 +818,37 @@ impl PackStaging {
             let _ = self.truncate_to_committed().await;
             return Err(StageError::from(error));
         }
-        let offset = self.committed_len;
-        self.committed_len = self.committed_len.saturating_add(active.written);
+        let payload_offset = self.committed_len + PACK_ENTRY_HEADER_BYTES;
+        if active.written != active.limit {
+            let len_bytes = u32::try_from(active.written)
+                .unwrap_or(u32::MAX)
+                .to_be_bytes();
+            let len_offset = self.committed_len + 64;
+            let end_offset = payload_offset.saturating_add(active.written);
+            if let Some((_, _, writer)) = self.pack.as_mut() {
+                let patch = async {
+                    writer
+                        .get_mut()
+                        .seek(std::io::SeekFrom::Start(len_offset))
+                        .await?;
+                    writer.get_mut().write_all(&len_bytes).await?;
+                    writer
+                        .get_mut()
+                        .seek(std::io::SeekFrom::Start(end_offset))
+                        .await?;
+                    Ok::<(), std::io::Error>(())
+                }
+                .await;
+                if let Err(error) = patch {
+                    let _ = self.truncate_to_committed().await;
+                    return Err(StageError::from(error));
+                }
+            }
+        }
+        self.committed_len = payload_offset.saturating_add(active.written);
         #[cfg(feature = "test-harness")]
         self.knobs.staged(active.written);
-        Ok(Some((computed, active.written, offset)))
+        Ok(Some((computed, active.written, payload_offset)))
     }
 
     /// Discard any partial bytes of an aborted, failed or truncated frame back
@@ -877,60 +1004,81 @@ mod tests {
         VaultId::from_bytes([0x11; 32])
     }
 
+    fn name(byte: u8) -> Name {
+        Name::from_bytes([byte; 32])
+    }
+
     #[tokio::test]
     async fn a_staged_pack_appends_frames_truncates_mismatches_and_promotes() {
         let dir = tempfile::tempdir().expect("a temp dir");
         let store = ObjectStore::open(dir.path()).expect("opens");
         let mut staging = store.stage_pack();
 
-        let off0 = staging.begin_frame(100).await.expect("frame 0");
-        assert_eq!(off0, 0);
+        let magic_len = PACK_MAGIC.len() as u64;
+        let expected_pos0 = magic_len + PACK_ENTRY_HEADER_BYTES;
+        let d0 = Digest::of(b"first object");
+        let off0 = staging
+            .begin_frame(&name(1), &d0, 100)
+            .await
+            .expect("frame 0");
+        assert_eq!(off0, expected_pos0);
         staging.write_frame(b"first ").await.expect("writes");
         staging.write_frame(b"object").await.expect("writes");
         let (_, len0, pos0) = staging
-            .finish_frame(&Digest::of(b"first object"))
+            .finish_frame(&d0)
             .await
             .expect("finishes")
             .expect("digest matches");
-        assert_eq!((pos0, len0), (0, 12));
+        assert_eq!((pos0, len0), (expected_pos0, 12));
 
-        // A frame with a bad digest truncates back to offset 12.
-        let off_bad = staging.begin_frame(100).await.expect("bad frame");
-        assert_eq!(off_bad, 12);
+        let expected_pos1 = expected_pos0 + 12 + PACK_ENTRY_HEADER_BYTES;
+        let d_bad = Digest::of(b"expected something else");
+        let off_bad = staging
+            .begin_frame(&name(2), &d_bad, 100)
+            .await
+            .expect("bad frame");
+        assert_eq!(off_bad, expected_pos1);
         staging
             .write_frame(b"corrupted frame")
             .await
             .expect("writes");
         assert!(
             staging
-                .finish_frame(&Digest::of(b"expected something else"))
+                .finish_frame(&d_bad)
                 .await
                 .expect("finishes")
                 .is_none(),
             "mismatch rolls back"
         );
 
-        // Next valid frame still starts at offset 12, followed by partial cut bytes.
-        let off1 = staging.begin_frame(100).await.expect("frame 1");
-        assert_eq!(off1, 12);
+        let d1 = Digest::of(b"second");
+        let off1 = staging
+            .begin_frame(&name(3), &d1, 100)
+            .await
+            .expect("frame 1");
+        assert_eq!(off1, expected_pos1);
         staging.write_frame(b"second").await.expect("writes");
         let (_, len1, pos1) = staging
-            .finish_frame(&Digest::of(b"second"))
+            .finish_frame(&d1)
             .await
             .expect("finishes")
             .expect("digest matches");
-        assert_eq!((pos1, len1), (12, 6));
+        assert_eq!((pos1, len1), (expected_pos1, 6));
 
-        // Start a 3rd frame and cut mid-way before finish_pack.
-        staging.begin_frame(100).await.expect("cut frame");
+        let d_cut = Digest::of(b"half");
+        staging
+            .begin_frame(&name(4), &d_cut, 100)
+            .await
+            .expect("cut frame");
         staging.write_frame(b"half").await.expect("partial");
 
+        let expected_pack_len = magic_len + 2 * PACK_ENTRY_HEADER_BYTES + 18;
         let pack = staging
             .finish_pack()
             .await
             .expect("syncs")
             .expect("has valid bytes");
-        assert_eq!(pack.len, 18);
+        assert_eq!(pack.len, expected_pack_len);
         let pack_id = store.promote_pack(pack, &vault()).expect("promotes");
 
         assert_eq!(
@@ -939,7 +1087,7 @@ mod tests {
                     &vault(),
                     PackLocation {
                         pack_id,
-                        pack_offset: 0
+                        pack_offset: pos0
                     },
                     12
                 )
@@ -952,15 +1100,68 @@ mod tests {
                     &vault(),
                     PackLocation {
                         pack_id,
-                        pack_offset: 12
+                        pack_offset: pos1
                     },
                     6
                 )
                 .expect("slice 1"),
             b"second"
         );
-        assert_eq!(store.pack_len(&vault(), &pack_id), Some(18));
+        assert_eq!(store.pack_len(&vault(), &pack_id), Some(expected_pack_len));
         assert!(store.staged_entries().expect("staging").is_empty());
+
+        let file = std::fs::File::open(store.pack_path(&vault(), &pack_id)).expect("opens pack");
+        let scanned = scan_pack_entries(&file).expect("scans");
+        assert_eq!(
+            scanned,
+            vec![(name(1), d0, pos0, 12), (name(3), d1, pos1, 6)]
+        );
+    }
+
+    #[tokio::test]
+    async fn scan_pack_entries_reads_self_describing_headers_and_rejects_corrupt_packs() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let store = ObjectStore::open(dir.path()).expect("opens");
+        let mut staging = store.stage_pack();
+
+        let d0 = Digest::of(b"exact");
+        let pos0 = staging.begin_frame(&name(10), &d0, 5).await.expect("f0");
+        staging.write_frame(b"exact").await.expect("w0");
+        assert_eq!(
+            staging.finish_frame(&d0).await.expect("fin0"),
+            Some((d0, 5, pos0))
+        );
+
+        // Limit exceeds written length: finish_frame must patch the 4-byte length in the header.
+        let d1 = Digest::of(b"shorter");
+        let pos1 = staging.begin_frame(&name(11), &d1, 1024).await.expect("f1");
+        staging.write_frame(b"shorter").await.expect("w1");
+        assert_eq!(
+            staging.finish_frame(&d1).await.expect("fin1"),
+            Some((d1, 7, pos1))
+        );
+
+        let pack = staging.finish_pack().await.expect("syncs").expect("pack");
+        let pack_id = store.promote_pack(pack, &vault()).expect("promotes");
+        let path = store.pack_path(&vault(), &pack_id);
+        let file = std::fs::File::open(&path).expect("opens");
+        let entries = scan_pack_entries(&file).expect("scans");
+        assert_eq!(
+            entries,
+            vec![(name(10), d0, pos0, 5), (name(11), d1, pos1, 7)]
+        );
+
+        // Bad magic is rejected.
+        let bad_magic = dir.path().join("bad.pack");
+        std::fs::write(&bad_magic, b"NOPE0000").expect("writes");
+        assert!(scan_pack_entries(&std::fs::File::open(&bad_magic).expect("opens")).is_err());
+
+        // Truncated payload is rejected.
+        let mut raw = std::fs::read(&path).expect("reads");
+        raw.pop();
+        let truncated = dir.path().join("trunc.pack");
+        std::fs::write(&truncated, &raw).expect("writes");
+        assert!(scan_pack_entries(&std::fs::File::open(&truncated).expect("opens")).is_err());
     }
 
     #[tokio::test]
@@ -968,7 +1169,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("a temp dir");
         let store = ObjectStore::open(dir.path()).expect("opens");
         let mut staging = store.stage_pack();
-        staging.begin_frame(4).await.expect("begins");
+        staging
+            .begin_frame(&name(1), &Digest::of(b"too long"), 4)
+            .await
+            .expect("begins");
         assert!(matches!(
             staging.write_frame(b"too long").await,
             Err(StageError::TooLarge { limit: 4 })
@@ -982,11 +1186,15 @@ mod tests {
         let dir = tempfile::tempdir().expect("a temp dir");
         let serving = ObjectStore::open(dir.path()).expect("opens");
         let mut staging = serving.stage_pack();
-        staging.begin_frame(100).await.expect("begins");
+        let d = Digest::of(b"in flight");
+        staging
+            .begin_frame(&name(1), &d, 100)
+            .await
+            .expect("begins");
         staging.write_frame(b"in flight").await.expect("writes");
         let _second = ObjectStore::open(dir.path()).expect("second process opens");
         staging
-            .finish_frame(&Digest::of(b"in flight"))
+            .finish_frame(&d)
             .await
             .expect("finishes")
             .expect("valid");
@@ -994,7 +1202,10 @@ mod tests {
         serving.promote_pack(pack, &vault()).expect("promotes");
 
         let mut leftover = serving.stage_pack();
-        leftover.begin_frame(100).await.expect("begins");
+        leftover
+            .begin_frame(&name(2), &Digest::of(b"left"), 100)
+            .await
+            .expect("begins");
         std::mem::forget(leftover);
         assert_eq!(serving.clear_staged().expect("clears"), 1);
     }

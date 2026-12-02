@@ -87,24 +87,7 @@ fn relative(path: &Path) -> String {
 /// protocol:
 const SHA256_ALLOWED: &[(&str, &str)] = &[
     (
-        "identity/src/sealed_box.rs",
-        "RFC 9180 `mode_base` with `kdf_id = 0x0001`, which IS HKDF-SHA256. The \
-         ciphersuite is the interoperability contract a non-Centraid peer \
-         implements, and `crates/identity` also carries BIP39's PBKDF2-HMAC-SHA512 \
-         and SLIP-0010's HMAC-SHA512 for the same reason (W0.5-R1). \
-         `crates/identity/src/lib.rs` carries the full reasoning and, critically, \
-         the BOUNDARY: the carve-out is that crate's alone. Everything this \
-         repository defines for itself — every object name, commitment and \
-         dictionary id, `crates/media` included — stays BLAKE3",
-    ),
-    (
-        "identity/tests/rfc9180.rs",
-        "opens RFC 9180 Appendix A.1's own ciphertexts with A.1's own key, so it \
-         must name A.1's ciphersuite. A vector we generated proves only that we \
-         agree with ourselves; the RFC's bytes are the point of the file (W0.5-R1)",
-    ),
-    (
-        "screens/src/chat/asset.rs",
+        "core/src/assist/asset.rs",
         "the digest of the two model files the chat downloads is SHA-256 because \
          that is what their publisher states for them (Hugging Face's LFS object \
          id): the value is someone else's, checked against the bytes that arrived. \
@@ -112,9 +95,20 @@ const SHA256_ALLOWED: &[(&str, &str)] = &[
          is SHA-256",
     ),
     (
-        "screens/src/chat/model.rs",
-        "carries `ModelDownload.sha256` from `asset.rs` to the shell, which hashes \
-         the file that arrived; same reason as `asset.rs`",
+        "core/src/assist/files.rs",
+        "carries `AssistFile.sha256` from `asset.rs` to the shell, which hashes the \
+         file that arrived, and its tests build a model record whose digests are the \
+         published files' SHA-256; same reason as `asset.rs`",
+    ),
+    (
+        "core/tests/assist_adapter_switch.rs",
+        "tests the adapter switch with a model record and an adapter, whose digests are \
+         the published files' SHA-256; same reason as `assist/src/record.rs`",
+    ),
+    (
+        "core/tests/assist_adapter_reload.rs",
+        "tests the model reloading an adapter, whose digests are the published files' \
+         SHA-256; same reason as `assist/src/record.rs`",
     ),
     (
         "assist/src/record.rs",
@@ -147,21 +141,6 @@ const SHA256_ALLOWED: &[(&str, &str)] = &[
         "assist-eval/src/bin/assist-eval.rs",
         "computes the SHA-256 of the model and adapter files it scores, for the report; \
          same reason as `assist/src/record.rs`. It hashes nothing inside a vault",
-    ),
-    (
-        "core/tests/assist_adapter_switch.rs",
-        "tests the adapter switch with a model record and an adapter, whose digests are \
-         the published files' SHA-256; same reason as `assist/src/record.rs`",
-    ),
-    (
-        "screens/tests/chat_model.rs",
-        "tests the chat's model download, whose digest is the published file's SHA-256; \
-         same reason as `screens/src/chat/asset.rs`",
-    ),
-    (
-        "screens/tests/chat_adapter_reload.rs",
-        "tests the chat reloading an adapter, whose digests are the published files' \
-         SHA-256; same reason as `assist/src/record.rs`",
     ),
     (
         "xtask/src/dev_paths.rs",

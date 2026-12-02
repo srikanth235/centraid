@@ -1,0 +1,1378 @@
+use std::path::Path;
+use std::time::Duration;
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_core::{Core, CoreConfig, Handle};
+use centraid_vault::clock::{FixedClock, SeededIds};
+use serde_json::{Value, json};
+
+const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon abandon \
+                     abandon abandon abandon abandon abandon abandon abandon abandon \
+                     abandon abandon abandon abandon abandon abandon abandon art";
+const NOW: i64 = 1_795_687_200_000;
+
+fn open(path: &Path) -> Handle {
+    let seed = centraid_identity::RecoveryPhrase::parse(WORDS)
+        .expect("the recovery phrase parses")
+        .seed();
+    let handle = Core::open(CoreConfig::new(path).with_seed(seed, 0).with_clock(
+        std::sync::Arc::new(FixedClock::at(NOW)),
+        std::sync::Arc::new(SeededIds::new("follow-restart")),
+    ))
+    .expect("the core opens");
+    handle
+        .open_own_bytes(path.with_extension("bytes"))
+        .expect("the test core has its normal content store");
+    handle
+}
+
+fn call(handle: &Handle, request: wire::FollowRequest) -> wire::FollowResponse {
+    match handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Follow(request)),
+        })
+        .expect("the core answers")
+        .kind
+    {
+        Some(wire::response::Kind::Follow(response)) => response,
+        other => panic!("unexpected response {other:?}"),
+    }
+}
+
+fn enrol_store(handle: &Handle, system: &str) -> wire::ShellEffect {
+    assert_eq!(
+        call(
+            handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Enrol as i32,
+                system: system.to_owned(),
+                ..Default::default()
+            }
+        )
+        .asked,
+        1
+    );
+    match handle
+        .next_event(Duration::from_millis(100))
+        .expect("the event queue reads")
+        .expect("the core asks for a store read")
+        .kind
+    {
+        Some(wire::event::Kind::Effect(effect)) => effect,
+        other => panic!("unexpected event {other:?}"),
+    }
+}
+
+fn enrol(handle: &Handle) -> wire::ShellEffect {
+    enrol_store(handle, "contacts")
+}
+
+fn drain_events(handle: &Handle) {
+    while handle
+        .next_event(Duration::ZERO)
+        .expect("the event queue reads")
+        .is_some()
+    {}
+}
+
+fn next_effect(handle: &Handle) -> wire::ShellEffect {
+    loop {
+        let event = handle
+            .next_event(Duration::from_millis(100))
+            .expect("the event queue reads")
+            .expect("the core sends the queued read")
+            .kind;
+        if let Some(wire::event::Kind::Effect(effect)) = event {
+            return effect;
+        }
+    }
+}
+
+fn next_store_read(handle: &Handle, system: &str) -> wire::ShellEffect {
+    loop {
+        let effect = next_effect(handle);
+        if let Some(wire::shell_effect::Kind::StoreRead(read)) = effect.kind.as_ref()
+            && read.system == system
+        {
+            return effect;
+        }
+    }
+}
+
+fn pass(handle: &Handle, ask: &wire::ShellEffect, input_json: String) -> wire::FollowResponse {
+    call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "contacts".to_owned(),
+            ask_id: ask.effect_id,
+            grant: wire::FollowGrant::Granted as i32,
+            input_json,
+            ..Default::default()
+        },
+    )
+}
+
+fn pass_store(
+    handle: &Handle,
+    system: &str,
+    ask: &wire::ShellEffect,
+    input_json: Value,
+) -> wire::FollowResponse {
+    call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: system.to_owned(),
+            ask_id: ask.effect_id,
+            grant: wire::FollowGrant::Granted as i32,
+            input_json: input_json.to_string(),
+            ..Default::default()
+        },
+    )
+}
+
+fn stage_pdf(handle: &Handle) -> String {
+    let bytes = b"files follow content";
+    let stage = |kind| {
+        let response = handle
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::Stage(wire::StageRequest {
+                    kind: Some(kind),
+                })),
+            })
+            .expect("staging succeeds");
+        let Some(wire::response::Kind::Stage(response)) = response.kind else {
+            panic!("stage answered with another response");
+        };
+        response.kind.expect("stage response has a kind")
+    };
+    let wire::stage_response::Kind::Begun(begun) =
+        stage(wire::stage_request::Kind::Begin(wire::StageBegin {
+            media_type: "application/pdf".to_owned(),
+            byte_size: bytes.len() as u64,
+            source: wire::StageSource::Owned as i32,
+            ..Default::default()
+        }))
+    else {
+        panic!("stage begins");
+    };
+    let wire::stage_response::Kind::Chunked(_) =
+        stage(wire::stage_request::Kind::Chunk(wire::StageChunk {
+            staging_id: begun.staging_id.clone(),
+            seq: 0,
+            payload: bytes.to_vec(),
+        }))
+    else {
+        panic!("stage chunk is accepted");
+    };
+    let wire::stage_response::Kind::Handle(staged) =
+        stage(wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: begun.staging_id,
+        }))
+    else {
+        panic!("stage ends with a handle");
+    };
+    staged.content_hash
+}
+
+fn put_device(handle: &Handle, key: &str, value: &str) {
+    let response = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Device(wire::DeviceRequest {
+                kind: Some(wire::device_request::Kind::Put(wire::DevicePut {
+                    key: key.to_owned(),
+                    value: value.to_owned(),
+                })),
+            })),
+        })
+        .expect("the device setting is written");
+    assert!(matches!(
+        response.kind,
+        Some(wire::response::Kind::Device(_))
+    ));
+}
+
+#[test]
+fn shell_device_requests_cannot_read_keychain_or_write_core_follow_state() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = open(&dir.path().join("vault.db"));
+
+    let read_recovery_seed = handle.call(&wire::Request {
+        kind: Some(wire::request::Kind::Device(wire::DeviceRequest {
+            kind: Some(wire::device_request::Kind::Get(wire::DeviceGet {
+                key: "recovery-seed".to_owned(),
+            })),
+        })),
+    });
+    assert!(read_recovery_seed.is_err(), "Keychain reads stay private");
+
+    let read_follow_snapshot = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Device(wire::DeviceRequest {
+                kind: Some(wire::device_request::Kind::Get(wire::DeviceGet {
+                    key: "follow.contacts".to_owned(),
+                })),
+            })),
+        })
+        .expect("documented Core device snapshots remain readable");
+    assert!(matches!(
+        read_follow_snapshot.kind,
+        Some(wire::response::Kind::Device(_))
+    ));
+
+    for kind in [
+        wire::device_request::Kind::Put(wire::DevicePut {
+            key: "follow.contacts".to_owned(),
+            value: r#"{"v":1}"#.to_owned(),
+        }),
+        wire::device_request::Kind::Delete(wire::DeviceDelete {
+            key: "follow.contacts".to_owned(),
+        }),
+    ] {
+        assert!(
+            handle
+                .call(&wire::Request {
+                    kind: Some(wire::request::Kind::Device(wire::DeviceRequest {
+                        kind: Some(kind),
+                    })),
+                })
+                .is_err(),
+            "native callers cannot write Core-owned follow snapshots"
+        );
+    }
+}
+
+fn file_records(count: usize, blob: &str) -> Vec<Value> {
+    (0..count)
+        .map(|index| {
+            let external_id = format!("file/{index:04}.pdf");
+            json!({
+                "external_id": external_id,
+                "device_id": "this-phone",
+                "size": 20,
+                "fields": {
+                    "title": format!("File {index:04}"),
+                    "blob": blob,
+                    "media_type": "application/pdf",
+                    "stat": "20:1"
+                }
+            })
+        })
+        .collect()
+}
+
+macro_rules! files_answer {
+    (
+        $cursor:expr,
+        $gone:expr,
+        $walk_complete:expr,
+        $fingerprint:expr,
+        $records:expr,
+        $complete:expr,
+        $has_more:expr,
+        $native_cursor:expr,
+        $folder:expr $(,)?
+    ) => {{
+        let gone: &[String] = $gone;
+        let records: Vec<Value> = $records;
+        json!({
+            "snapshots": [{
+                "walk_id": $cursor.walk_id,
+                "walk_complete": $walk_complete,
+                "walk_fingerprint": $fingerprint,
+                "gone": gone,
+                "has_more": $has_more,
+                "origin": {
+                    "ref": $cursor.r#ref,
+                    "label": "Documents",
+                    "fills": $folder,
+                    "device_id": "this-phone",
+                    "cursor": $native_cursor
+                },
+                "records": records,
+                "complete": $complete
+            }]
+        })
+    }};
+}
+
+fn file_folder(handle: &Handle) -> String {
+    handle
+        .command(
+            "container.create",
+            &json!({"kind":"folder","title":"Documents"}),
+            "files-test-folder",
+        )
+        .expect("the folder is created")
+        .output["id"]
+        .as_str()
+        .expect("the folder has an ID")
+        .to_owned()
+}
+
+fn read_file_sources(handle: &Handle, reference: &str) -> Vec<String> {
+    let reader = centraid_domain::read::Reader::open(handle.path()).expect("reader opens");
+    let mut cursor: Option<String> = None;
+    let mut ids = Vec::new();
+    loop {
+        let args = centraid_domain::read::Args::new().text("ref", reference);
+        let args = cursor
+            .as_ref()
+            .map_or(args.clone(), |after| args.after(after.clone()));
+        let page = reader
+            .run(&centraid_domain::apps::entity::FILE_SOURCE_IDS, &args)
+            .expect("source IDs are readable");
+        ids.extend(page.rows.into_iter().map(|row| row.external_id));
+        let Some(next) = page.next else { break };
+        cursor = Some(next);
+    }
+    ids
+}
+
+fn snapshot(title: &str) -> String {
+    json!({
+        "origin": {"ref": "icloud", "label": "iCloud", "device_id": "this-phone"},
+        "records": [{
+            "external_id": "contact-1",
+            "device_id": "this-phone",
+            "fields": {"title": title}
+        }],
+        "complete": false
+    })
+    .to_string()
+}
+
+fn title(handle: &Handle) -> Option<String> {
+    let reader = centraid_domain::read::Reader::open(handle.path()).expect("reader opens");
+    reader
+        .run(
+            &centraid_domain::apps::entity::BY_KIND_RECENT,
+            &centraid_domain::read::Args::new().text("kind", "person"),
+        )
+        .expect("the title reads")
+        .rows
+        .into_iter()
+        .find(|row| row.title == "First Name" || row.title == "Updated Name")
+        .map(|row| row.title)
+}
+
+#[test]
+fn the_first_follow_pass_after_a_restart_does_not_replay_the_previous_invoke_key() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let path = dir.path().join("vault.sqlite3");
+    {
+        let handle = open(&path);
+        let ask = enrol(&handle);
+        let response = pass(&handle, &ask, snapshot("First Name"));
+        assert!(!response.declined);
+        assert_eq!(title(&handle).as_deref(), Some("First Name"));
+    }
+    let handle = open(&path);
+    let ask = enrol(&handle);
+    let response = pass(&handle, &ask, snapshot("Updated Name"));
+    assert!(
+        !response.declined,
+        "{}: {}",
+        response.sentence, response.output_json
+    );
+    assert_eq!(title(&handle).as_deref(), Some("Updated Name"));
+}
+
+#[test]
+fn a_reopened_enrollment_resumes_once_and_coalesces_triggers_while_reading() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let path = dir.path().join("vault.sqlite3");
+    {
+        let handle = open(&path);
+        let ask = enrol(&handle);
+        let response = pass(&handle, &ask, snapshot("First Name"));
+        assert!(!response.declined);
+    }
+
+    // The screen shelf calls this when the restored vault becomes foreground. The enrollment
+    // lives in the vault's device state, while the pending ask is deliberately in-memory.
+    let handle = open(&path);
+    handle.resume_follow();
+    let first = next_store_read(&handle, "contacts");
+    let ask_id = first.effect_id;
+    let Some(wire::shell_effect::Kind::StoreRead(first_read)) = first.kind else {
+        panic!("resumption asks for a store read");
+    };
+    assert!(
+        !first_read.ask_permission,
+        "restored enrollment is permission-free"
+    );
+
+    // Repeated app-return/store triggers during a pending read coalesce to one follow-up.
+    handle.resume_follow();
+    assert!(
+        handle
+            .next_event(Duration::ZERO)
+            .expect("the event queue reads")
+            .is_none(),
+        "an in-flight read is not duplicated"
+    );
+    let first = wire::ShellEffect {
+        effect_id: ask_id,
+        kind: Some(wire::shell_effect::Kind::StoreRead(first_read)),
+    };
+    let response = pass(&handle, &first, snapshot("Updated Name"));
+    assert!(!response.declined, "{}", response.sentence);
+    assert_eq!(
+        response.asked, 1,
+        "one queued refresh is sent after the pass"
+    );
+    let queued = next_store_read(&handle, "contacts");
+    let Some(wire::shell_effect::Kind::StoreRead(queued_read)) = queued.kind else {
+        panic!("the coalesced follow-up is a store read");
+    };
+    assert!(!queued_read.ask_permission);
+    assert_eq!(title(&handle).as_deref(), Some("Updated Name"));
+}
+
+#[test]
+fn a_failed_merge_clears_asking_and_reports_a_plain_sentence() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let ask = enrol(&handle);
+    let response = pass(&handle, &ask, "{".to_owned());
+    assert!(response.declined);
+    assert_eq!(
+        response.sentence,
+        "The phone store could not be read. Try again."
+    );
+    let status = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: "contacts".to_owned(),
+            ..Default::default()
+        },
+    )
+    .status
+    .expect("the follow status is present");
+    assert!(!status.asking);
+}
+
+#[test]
+fn a_failed_merge_sends_a_queued_ask() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let initial = enrol(&handle);
+    let first_pass = pass(&handle, &initial, snapshot("First Name"));
+    assert!(!first_pass.declined);
+    drain_events(&handle);
+    assert_eq!(
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Trigger as i32,
+                system: "contacts".to_owned(),
+                ..Default::default()
+            }
+        )
+        .asked,
+        1
+    );
+    let ask = next_effect(&handle);
+    assert_eq!(
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Trigger as i32,
+                system: "contacts".to_owned(),
+                ..Default::default()
+            }
+        )
+        .asked,
+        0
+    );
+    let response = pass(&handle, &ask, "{".to_owned());
+    assert!(response.declined);
+    assert_eq!(response.asked, 1);
+    let _queued = next_effect(&handle);
+}
+
+#[test]
+fn one_calendar_answer_merges_every_snapshot_and_reports_partial_reads() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let ask = enrol_store(&handle, "calendar");
+    let event = |external_id: &str, title: &str| {
+        json!({
+            "origin": {
+                "ref": format!("calendar:{external_id}"),
+                "label": title,
+                "color": "teal"
+            },
+            "records": [{
+                "external_id": external_id,
+                "fields": {
+                    "title": title,
+                    "starts": "2026-03-02T09:00:00",
+                    "ends": "2026-03-02T10:00:00",
+                    "zone": "Europe/Paris"
+                }
+            }],
+            "complete": false
+        })
+    };
+    let response = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "calendar".to_owned(),
+            ask_id: ask.effect_id,
+            grant: wire::FollowGrant::Limited as i32,
+            input_json: json!({ "snapshots": [event("home", "Home"), event("work", "Work")] })
+                .to_string(),
+            ..Default::default()
+        },
+    );
+    assert!(!response.declined);
+    let status = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: "calendar".to_owned(),
+            ..Default::default()
+        },
+    )
+    .status
+    .expect("the follow status is present");
+    assert!(status.read);
+    assert_eq!(status.count, 2);
+    assert!(status.incomplete);
+    let reader = centraid_domain::read::Reader::open(handle.path()).expect("reader opens");
+    let origins = reader
+        .run(
+            &centraid_domain::apps::entity::FOLLOWED_STORES,
+            &centraid_domain::read::Args::new().text("system", "calendar"),
+        )
+        .expect("followed origins are readable");
+    let refs: Vec<_> = origins
+        .rows
+        .into_iter()
+        .map(|origin| origin.r#ref)
+        .collect();
+    assert!(refs.contains(&"calendar:home".to_owned()));
+    assert!(refs.contains(&"calendar:work".to_owned()));
+}
+
+#[test]
+fn one_reminders_answer_keeps_each_list_origin_and_parent_membership() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let ask = enrol_store(&handle, "reminders");
+    let list_snapshot = |ref_id: &str, label: &str, external_id: &str, title: &str| {
+        json!({
+            "origin": {"ref": ref_id, "label": label},
+            "records": [{
+                "external_id": external_id,
+                "fields": {"title": title, "status": "open", "done_at": null}
+            }],
+            "complete": true
+        })
+    };
+    let response = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "reminders".to_owned(),
+            ask_id: ask.effect_id,
+            grant: wire::FollowGrant::Granted as i32,
+            input_json: json!({
+                "snapshots": [
+                    list_snapshot("list:work", "Work", "reminder-work", "Send invoice"),
+                    list_snapshot("list:home", "Home", "reminder-home", "Buy milk")
+                ]
+            })
+            .to_string(),
+            ..Default::default()
+        },
+    );
+    assert!(!response.declined, "{}", response.sentence);
+    let status = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: "reminders".to_owned(),
+            ..Default::default()
+        },
+    )
+    .status
+    .expect("the follow status is present");
+    assert!(status.read);
+    assert_eq!(status.count, 2);
+
+    let reader = centraid_domain::read::Reader::open(handle.path()).expect("reader opens");
+    let origins = reader
+        .run(
+            &centraid_domain::apps::entity::FOLLOWED_STORES,
+            &centraid_domain::read::Args::new().text("system", "phone_reminders"),
+        )
+        .expect("reminder origins are readable");
+    assert_eq!(origins.rows.len(), 2);
+    for origin in origins.rows {
+        let list = origin.fills.expect("each origin fills its own list");
+        let tasks = reader
+            .run(
+                &centraid_domain::apps::reminders::IN_LIST,
+                &centraid_domain::read::Args::new().text("list_id", &list),
+            )
+            .expect("list tasks are readable");
+        assert_eq!(tasks.rows.len(), 1);
+        let expected_title = if origin.r#ref == "list:work" {
+            "Send invoice"
+        } else {
+            "Buy milk"
+        };
+        assert_eq!(tasks.rows[0].title, expected_title);
+    }
+}
+
+#[test]
+fn camera_roll_pages_merge_then_continue_from_the_committed_cursor() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let ask = enrol_store(&handle, "camera_roll");
+    let first_page = json!({
+        "origin": {"ref": "camera-roll", "label": "Camera roll", "cursor": "page-2"},
+        "records": [{
+            "external_id": "photo-1",
+            "size": 5,
+            "fields": {
+                "blob": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "media_type": "image/jpeg",
+                "taken_at": "2025-07-01T10:00:00.000Z"
+            }
+        }],
+        "complete": false
+    });
+    let response = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "camera_roll".to_owned(),
+            ask_id: ask.effect_id,
+            grant: wire::FollowGrant::Granted as i32,
+            input_json: first_page.to_string(),
+            ..Default::default()
+        },
+    );
+    assert!(!response.declined);
+    assert_eq!(response.asked, 1);
+    let next = next_store_read(&handle, "camera_roll");
+    let read = match next.kind.expect("the next effect has a kind") {
+        wire::shell_effect::Kind::StoreRead(read) => read,
+        other => panic!("unexpected effect {other:?}"),
+    };
+    assert_eq!(read.cursor, "page-2");
+    let final_page = json!({
+        "origin": {"ref": "camera-roll", "label": "Camera roll", "cursor": "done"},
+        "records": [],
+        "complete": true
+    });
+    let response = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "camera_roll".to_owned(),
+            ask_id: next.effect_id,
+            grant: wire::FollowGrant::Granted as i32,
+            input_json: final_page.to_string(),
+            ..Default::default()
+        },
+    );
+    assert!(!response.declined);
+    assert_eq!(response.asked, 0);
+    let status = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: "camera_roll".to_owned(),
+            ..Default::default()
+        },
+    )
+    .status
+    .expect("the follow status is present");
+    assert!(status.enrolled);
+    assert!(status.read);
+    assert_eq!(status.count, 1);
+    assert!(!status.incomplete);
+}
+
+#[test]
+fn camera_roll_deferred_cursor_keeps_good_assets_moving_without_a_hot_loop() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let ask = enrol_store(&handle, "camera_roll");
+    let deferred_cursor = "ios2:scan-after-good;deferred=oversize-asset";
+    let page_with_good_asset = json!({
+        "origin": {"ref": "camera-roll", "label": "Camera roll", "cursor": deferred_cursor},
+        "records": [{
+            "external_id": "good-after-oversize",
+            "size": 5,
+            "fields": {
+                "blob": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "media_type": "image/jpeg",
+                "taken_at": "2025-07-02T10:00:00.000Z"
+            }
+        }],
+        "complete": false,
+        "has_more": true
+    });
+    let response = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "camera_roll".to_owned(),
+            ask_id: ask.effect_id,
+            grant: wire::FollowGrant::Granted as i32,
+            input_json: page_with_good_asset.to_string(),
+            ..Default::default()
+        },
+    );
+    assert!(
+        !response.declined,
+        "{}: {}",
+        response.sentence, response.output_json
+    );
+    assert_eq!(
+        response.asked, 1,
+        "the cursor advanced, so the current scan continues"
+    );
+    let next = next_store_read(&handle, "camera_roll");
+    let read = match next.kind.expect("the next effect has a kind") {
+        wire::shell_effect::Kind::StoreRead(read) => read,
+        other => panic!("unexpected effect {other:?}"),
+    };
+    assert_eq!(read.cursor, deferred_cursor);
+
+    // The native page has reached the end of the current scan but still carries an oversize
+    // asset in its bounded deferred-ID set. It makes no cursor progress and must wait for a later
+    // foreground retry instead of spinning on the same item.
+    let retry_later = json!({
+        "origin": {"ref": "camera-roll", "label": "Camera roll", "cursor": deferred_cursor},
+        "records": [],
+        "complete": false,
+        "has_more": false
+    });
+    let response = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "camera_roll".to_owned(),
+            ask_id: next.effect_id,
+            grant: wire::FollowGrant::Granted as i32,
+            input_json: retry_later.to_string(),
+            ..Default::default()
+        },
+    );
+    assert!(!response.declined);
+    assert_eq!(
+        response.asked, 0,
+        "deferred items are not retried in a hot loop"
+    );
+    let status = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: "camera_roll".to_owned(),
+            ..Default::default()
+        },
+    )
+    .status
+    .expect("the status is present");
+    assert_eq!(
+        status.count, 1,
+        "the successfully staged later item remains filed once"
+    );
+    assert!(
+        status.incomplete,
+        "the deferred asset remains visible as incomplete"
+    );
+
+    drain_events(&handle);
+    assert_eq!(
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Trigger as i32,
+                system: "camera_roll".to_owned(),
+                ..Default::default()
+            }
+        )
+        .asked,
+        1
+    );
+    let retry = next_store_read(&handle, "camera_roll");
+    let read = match retry.kind.expect("the foreground retry has a kind") {
+        wire::shell_effect::Kind::StoreRead(read) => read,
+        other => panic!("unexpected effect {other:?}"),
+    };
+    assert_eq!(
+        read.cursor, deferred_cursor,
+        "the oversize ID was not forgotten"
+    );
+}
+
+#[test]
+fn files_cleanup_proves_all_source_id_pages_and_preserves_mass_loss_doubt() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let folder = file_folder(&handle);
+    let blob = stage_pdf(&handle);
+    drain_events(&handle);
+    let enroll = enrol_store(&handle, "files");
+    let seeded = files_answer!(
+        &wire::ShellFolderCursor {
+            r#ref: "/Documents".to_owned(),
+            ..Default::default()
+        },
+        &[],
+        true,
+        "tree-empty-proof",
+        file_records(60, &blob),
+        true,
+        false,
+        "native-at-end",
+        &folder,
+    );
+    let seeded_result = pass_store(&handle, "files", &enroll, seeded);
+    assert!(!seeded_result.declined, "{}", seeded_result.sentence);
+    assert_eq!(read_file_sources(&handle, "/Documents").len(), 60);
+
+    let trigger = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Trigger as i32,
+            system: "files".to_owned(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(trigger.asked, 1);
+    let first_proof = next_store_read(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(first_read)) = first_proof.kind.as_ref() else {
+        panic!("Files ask carries a store read");
+    };
+    let first_cursor = first_read.folder_cursors[0].clone();
+    assert_eq!(
+        wire::ShellFolderReadPhase::try_from(first_cursor.phase).unwrap(),
+        wire::ShellFolderReadPhase::ProveGone
+    );
+    assert_eq!(first_cursor.known_external_ids.len(), 50);
+    assert!(first_cursor.known_external_ids_more);
+    let first_page = files_answer!(
+        &first_cursor,
+        &first_cursor.known_external_ids,
+        true,
+        "tree-empty-proof",
+        Vec::new(),
+        false,
+        false,
+        &first_cursor.cursor,
+        &folder,
+    );
+    let first_result = pass_store(&handle, "files", &first_proof, first_page);
+    assert!(!first_result.declined, "{}", first_result.sentence);
+    assert_eq!(first_result.asked, 1);
+    assert_eq!(read_file_sources(&handle, "/Documents").len(), 60);
+
+    let second_proof = next_store_read(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(second_read)) = second_proof.kind.as_ref() else {
+        panic!("Files second page carries a store read");
+    };
+    let second_cursor = second_read.folder_cursors[0].clone();
+    assert_eq!(second_cursor.walk_id, first_cursor.walk_id);
+    assert_eq!(second_cursor.known_external_ids.len(), 10);
+    assert!(!second_cursor.known_external_ids_more);
+    let second_page = files_answer!(
+        &second_cursor,
+        &second_cursor.known_external_ids,
+        true,
+        "tree-empty-proof",
+        Vec::new(),
+        false,
+        false,
+        &second_cursor.cursor,
+        &folder,
+    );
+    let second_result = pass_store(&handle, "files", &second_proof, second_page);
+    assert!(!second_result.declined, "{}", second_result.sentence);
+    assert_eq!(second_result.asked, 1);
+
+    let import = next_store_read(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(import_read)) = import.kind.as_ref() else {
+        panic!("the content phase carries a store read");
+    };
+    let import_cursor = import_read.folder_cursors[0].clone();
+    assert_eq!(
+        wire::ShellFolderReadPhase::try_from(import_cursor.phase).unwrap(),
+        wire::ShellFolderReadPhase::Import
+    );
+    assert_eq!(import_cursor.walk_fingerprint, "tree-empty-proof");
+    let empty_provider = files_answer!(
+        &import_cursor,
+        &[],
+        true,
+        "tree-empty-proof",
+        Vec::new(),
+        true,
+        false,
+        "native-at-end",
+        &folder,
+    );
+    let final_result = pass_store(&handle, "files", &import, empty_provider);
+    assert!(!final_result.declined, "{}", final_result.sentence);
+    assert_eq!(final_result.asked, 0);
+    assert_eq!(read_file_sources(&handle, "/Documents").len(), 60);
+    let status = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: "files".to_owned(),
+            ..Default::default()
+        },
+    )
+    .status
+    .expect("Files status is present");
+    assert_eq!(status.doubted, 60);
+    assert!(status.incomplete, "mass loss stays visible as incomplete");
+}
+
+#[test]
+fn files_metadata_failure_or_changed_tree_cannot_authorize_cleanup() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let folder = file_folder(&handle);
+    let blob = stage_pdf(&handle);
+    drain_events(&handle);
+    let enroll = enrol_store(&handle, "files");
+    let seeded = files_answer!(
+        &wire::ShellFolderCursor {
+            r#ref: "/Documents".to_owned(),
+            ..Default::default()
+        },
+        &[],
+        true,
+        "unused",
+        file_records(2, &blob),
+        true,
+        false,
+        "native-at-end",
+        &folder,
+    );
+    assert!(!pass_store(&handle, "files", &enroll, seeded).declined);
+
+    let trigger = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Trigger as i32,
+            system: "files".to_owned(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(trigger.asked, 1);
+    let proof = next_store_read(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(proof_read)) = proof.kind.as_ref() else {
+        panic!("Files ask carries a store read");
+    };
+    let proof_cursor = proof_read.folder_cursors[0].clone();
+
+    let failed_walk = files_answer!(
+        &proof_cursor,
+        &[],
+        false,
+        "tree-v1",
+        Vec::new(),
+        false,
+        false,
+        &proof_cursor.cursor,
+        &folder,
+    );
+    let incomplete_walk = pass_store(&handle, "files", &proof, failed_walk);
+    assert_eq!(
+        incomplete_walk.asked, 1,
+        "bounded safe import follows the proof: {incomplete_walk:?}"
+    );
+    assert_eq!(read_file_sources(&handle, "/Documents").len(), 2);
+    let import = next_store_read(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(import_read)) = import.kind.as_ref() else {
+        panic!("an incomplete proof may still advance safe content");
+    };
+    let import_cursor = import_read.folder_cursors[0].clone();
+    assert_eq!(
+        wire::ShellFolderReadPhase::try_from(import_cursor.phase).unwrap(),
+        wire::ShellFolderReadPhase::Import
+    );
+    assert_eq!(import_cursor.walk_fingerprint, "tree-v1");
+    let safe_import = files_answer!(
+        &import_cursor,
+        &[],
+        false,
+        "tree-v1",
+        file_records(3, &blob),
+        false,
+        false,
+        &import_cursor.cursor,
+        &folder,
+    );
+    let imported = pass_store(&handle, "files", &import, safe_import);
+    assert!(!imported.declined, "{}", imported.sentence);
+    assert_eq!(read_file_sources(&handle, "/Documents").len(), 3);
+    let failed_status = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: "files".to_owned(),
+            ..Default::default()
+        },
+    )
+    .status
+    .expect("Files status is present");
+    assert!(failed_status.incomplete);
+
+    let trigger = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Trigger as i32,
+            system: "files".to_owned(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(trigger.asked, 1);
+    let proof = next_store_read(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(proof_read)) = proof.kind.as_ref() else {
+        panic!("Files ask carries a store read");
+    };
+    let proof_cursor = proof_read.folder_cursors[0].clone();
+    let valid_proof = files_answer!(
+        &proof_cursor,
+        &proof_cursor.known_external_ids,
+        true,
+        "tree-v1",
+        Vec::new(),
+        false,
+        false,
+        &proof_cursor.cursor,
+        &folder,
+    );
+    assert_eq!(pass_store(&handle, "files", &proof, valid_proof).asked, 1);
+    let import = next_store_read(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(import_read)) = import.kind.as_ref() else {
+        panic!("Files content phase carries a store read");
+    };
+    let import_cursor = import_read.folder_cursors[0].clone();
+    let changed_tree = files_answer!(
+        &import_cursor,
+        &[],
+        true,
+        "tree-v2",
+        Vec::new(),
+        true,
+        false,
+        "native-at-end",
+        &folder,
+    );
+    let changed = pass_store(&handle, "files", &import, changed_tree);
+    assert!(
+        changed.declined,
+        "a changed metadata tree is refused before deletion"
+    );
+    assert_eq!(read_file_sources(&handle, "/Documents").len(), 3);
+}
+
+#[test]
+fn a_files_cursor_from_another_installation_is_not_reused() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let folder = file_folder(&handle);
+    let blob = stage_pdf(&handle);
+    drain_events(&handle);
+    let enroll = enrol_store(&handle, "files");
+    let mut seed = files_answer!(
+        &wire::ShellFolderCursor {
+            r#ref: "/Documents".to_owned(),
+            ..Default::default()
+        },
+        &[],
+        true,
+        "unused",
+        file_records(1, &blob),
+        true,
+        false,
+        "cursor-from-old-install",
+        &folder,
+    );
+    seed["snapshots"][0]["origin"]["device_id"] = json!("old-install");
+    assert!(!pass_store(&handle, "files", &enroll, seed).declined);
+    put_device(&handle, "install-id", "new-install");
+
+    drain_events(&handle);
+    let trigger = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Trigger as i32,
+            system: "files".to_owned(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(trigger.asked, 1);
+    let read = next_store_read(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(read)) = read.kind.as_ref() else {
+        panic!("Files asks for a fresh install-scoped walk");
+    };
+    assert_eq!(read.folder_cursors[0].cursor, "");
+    assert_eq!(
+        wire::ShellFolderReadPhase::try_from(read.folder_cursors[0].phase).unwrap(),
+        wire::ShellFolderReadPhase::ProveGone
+    );
+}
+
+#[test]
+fn files_restart_between_proof_and_import_discards_cleanup_authority() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let path = dir.path().join("vault.sqlite3");
+    let (folder, old_import, fingerprint) = {
+        let handle = open(&path);
+        let folder = file_folder(&handle);
+        let blob = stage_pdf(&handle);
+        drain_events(&handle);
+        let enroll = enrol_store(&handle, "files");
+        let seeded = files_answer!(
+            &wire::ShellFolderCursor {
+                r#ref: "/Documents".to_owned(),
+                ..Default::default()
+            },
+            &[],
+            true,
+            "unused",
+            file_records(1, &blob),
+            true,
+            false,
+            "native-at-end",
+            &folder,
+        );
+        assert!(!pass_store(&handle, "files", &enroll, seeded).declined);
+        let trigger = call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Trigger as i32,
+                system: "files".to_owned(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(trigger.asked, 1);
+        let proof = next_store_read(&handle, "files");
+        let Some(wire::shell_effect::Kind::StoreRead(proof_read)) = proof.kind.as_ref() else {
+            panic!("Files ask carries a store read");
+        };
+        let proof_cursor = proof_read.folder_cursors[0].clone();
+        let fingerprint = "stable-tree".to_owned();
+        let response = files_answer!(
+            &proof_cursor,
+            &proof_cursor.known_external_ids,
+            true,
+            &fingerprint,
+            Vec::new(),
+            false,
+            false,
+            &proof_cursor.cursor,
+            &folder,
+        );
+        assert_eq!(pass_store(&handle, "files", &proof, response).asked, 1);
+        let old_import = next_store_read(&handle, "files");
+        (folder, old_import, fingerprint)
+    };
+
+    let reopened = open(&path);
+    let response = call(
+        &reopened,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Trigger as i32,
+            system: "files".to_owned(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(response.asked, 1);
+    let fresh = next_store_read(&reopened, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(fresh_read)) = fresh.kind.as_ref() else {
+        panic!("reopened Files ask carries a store read");
+    };
+    let fresh_cursor = fresh_read.folder_cursors[0].clone();
+    assert_eq!(
+        wire::ShellFolderReadPhase::try_from(fresh_cursor.phase).unwrap(),
+        wire::ShellFolderReadPhase::ProveGone,
+        "reopen starts a fresh proof, never reuses Import approval"
+    );
+    assert_ne!(fresh_cursor.walk_fingerprint, fingerprint);
+    let stale = pass_store(
+        &reopened,
+        "files",
+        &old_import,
+        files_answer!(
+            &fresh_cursor,
+            &[],
+            true,
+            &fingerprint,
+            Vec::new(),
+            true,
+            false,
+            "native-at-end",
+            &folder,
+        ),
+    );
+    assert!(stale.stale, "the previous process's import answer is stale");
+    assert_eq!(read_file_sources(&reopened, "/Documents").len(), 1);
+}
+
+#[test]
+fn a_retired_files_origin_drops_its_pending_proof_before_the_next_folder_runs() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let documents = file_folder(&handle);
+    let archive = handle
+        .command(
+            "container.create",
+            &json!({"kind":"folder","title":"Archive"}),
+            "files-test-archive-folder",
+        )
+        .expect("the second folder is created")
+        .output["id"]
+        .as_str()
+        .expect("the second folder has an ID")
+        .to_owned();
+    drain_events(&handle);
+    let enroll = enrol_store(&handle, "files");
+    let enrolled = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "files".to_owned(),
+            ask_id: enroll.effect_id,
+            grant: wire::FollowGrant::Granted as i32,
+            input_json: json!({
+                "snapshots": [
+                    {"origin":{"ref":"/Documents","label":"Documents","fills":documents},"records":[],"complete":true},
+                    {"origin":{"ref":"/Archive","label":"Archive","fills":archive},"records":[],"complete":true}
+                ]
+            }).to_string(),
+            ..Default::default()
+        },
+    );
+    assert!(!enrolled.declined, "{}", enrolled.sentence);
+
+    drain_events(&handle);
+    assert_eq!(
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Trigger as i32,
+                system: "files".to_owned(),
+                ..Default::default()
+            }
+        )
+        .asked,
+        1
+    );
+    let retired_ask = next_store_read(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(read)) = retired_ask.kind.as_ref() else {
+        panic!("the current folder receives a cursor")
+    };
+    assert_eq!(read.folder_cursors[0].r#ref, "/Archive");
+
+    handle
+        .command(
+            "follow.stop",
+            &json!({"system":"files","ref":"/Archive"}),
+            "files-stop-archive",
+        )
+        .expect("the in-flight folder is retired");
+    let stale = pass_store(
+        &handle,
+        "files",
+        &retired_ask,
+        files_answer!(
+            &read.folder_cursors[0],
+            &[],
+            true,
+            "retired-tree",
+            Vec::new(),
+            false,
+            false,
+            &read.folder_cursors[0].cursor,
+            &archive,
+        ),
+    );
+    assert!(
+        stale.declined || stale.stale,
+        "a retired origin cannot complete its old proof: {stale:?}"
+    );
+
+    drain_events(&handle);
+    assert_eq!(
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Trigger as i32,
+                system: "files".to_owned(),
+                ..Default::default()
+            }
+        )
+        .asked,
+        1
+    );
+    let next = next_store_read(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(read)) = next.kind.as_ref() else {
+        panic!("the remaining folder receives the next cursor")
+    };
+    assert_eq!(read.folder_cursors[0].r#ref, "/Documents");
+    let proof = files_answer!(
+        &read.folder_cursors[0],
+        &[],
+        true,
+        "documents-tree",
+        Vec::new(),
+        false,
+        false,
+        &read.folder_cursors[0].cursor,
+        &documents,
+    );
+    assert_eq!(pass_store(&handle, "files", &next, proof).asked, 1);
+    let import = next_store_read(&handle, "files");
+    let Some(wire::shell_effect::Kind::StoreRead(import_read)) = import.kind.as_ref() else {
+        panic!("the remaining folder proceeds to import")
+    };
+    assert_eq!(
+        wire::ShellFolderReadPhase::try_from(import_read.folder_cursors[0].phase).unwrap(),
+        wire::ShellFolderReadPhase::Import
+    );
+    let final_page = files_answer!(
+        &import_read.folder_cursors[0],
+        &[],
+        true,
+        "documents-tree",
+        Vec::new(),
+        true,
+        false,
+        "documents-end",
+        &documents,
+    );
+    assert!(!pass_store(&handle, "files", &import, final_page).declined);
+    let status = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: "files".to_owned(),
+            ..Default::default()
+        },
+    )
+    .status
+    .expect("Files status is present");
+    assert!(
+        !status.incomplete,
+        "the retired proof did not poison the next folder"
+    );
+}

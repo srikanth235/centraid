@@ -34,18 +34,27 @@ impl Vault {
         owner_name: &str,
         base_currency: &str,
     ) -> Result<Founded> {
-        let now = self.clock().now_text();
+        let now_ms = self.clock().now_ms();
+        let now = crate::clock::format_iso_ms(now_ms);
         let self_id = self.ids().next();
+        let self_id_bytes = crate::id::parse_id_bytes(&self_id)?;
+        let match_secret = blake3::derive_key("centraid vault match secret v1", &self_id_bytes);
         self.commit(|tx| {
             tx.set_producer("vault.found");
             tx.connection().execute(
-                "INSERT INTO vault (id, name, self_id, currency, zone, created_at)
-                 VALUES (1, ?1, ?2, ?3, NULL, ?4)",
-                rusqlite::params![display_name, self_id, base_currency, now],
+                "INSERT INTO vault (id, name, self_id, currency, zone, created_at, match_secret)
+                 VALUES (1, ?1, ?2, ?3, NULL, ?4, ?5)",
+                rusqlite::params![
+                    display_name,
+                    self_id_bytes,
+                    base_currency,
+                    now_ms,
+                    match_secret.as_slice()
+                ],
             )?;
             tx.insert_entity(&self_id, Kind::Person, owner_name, &now)?;
             tx.connection()
-                .execute("INSERT INTO person (id) VALUES (?1)", [&self_id])?;
+                .execute("INSERT INTO person (id) VALUES (?1)", [self_id_bytes])?;
             Ok(())
         })?;
         Ok(Founded { self_id })
@@ -81,7 +90,9 @@ impl Vault {
     pub fn self_id(&self) -> Result<Option<String>> {
         self.read(|connection| {
             Ok(connection
-                .query_row("SELECT self_id FROM vault", [], |row| row.get(0))
+                .query_row("SELECT self_id FROM vault", [], |row| {
+                    crate::id::get_id(row, 0)
+                })
                 .ok())
         })
     }

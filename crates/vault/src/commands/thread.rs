@@ -6,10 +6,16 @@
 //! message ([#1135](https://github.com/srikanth235/centraid/issues/1135)). Nothing writes them but
 //! these commands, so a chat is backed up and indexed exactly as a note is.
 //!
-//! What the shared verbs already do is not written again: **deleting a chat is `entity.purge`**
-//! (a chat has no trash, R-CHAT-8, so `Kind::has_trash` is false for it and the purge needs no
-//! trashing first), and the thumbnails nothing rents then are collected in the same commit.
-//! A chat is retitled by `entity.retitle` like any entity (R-1146-0-3): this module has no rename.
+//! What the shared verbs already do is not written again (L5: a chat is an ordinary trashable
+//! entity): **a chat is trashed, restored and deleted forever by `entity.trash`, `entity.restore`
+//! and `entity.purge`**, and a purge removes its messages and attachments in the same commit and
+//! releases the thumbnails nothing rents then. A chat is retitled by `entity.retitle` like any
+//! entity: this module has no rename. A chat in the trash is out of every list and out of search,
+//! and nothing is saved into it until it is restored.
+//!
+//! A chat is not a link end, not a `[[title]]` target and takes no tag (`entity_kind.linkable` is
+//! 0): `link.add`, `edge.add` and `tag.add` refuse it with a sentence, and the database refuses it
+//! as well.
 //!
 //! ## A proposal has a life, and the vault keeps its end (#1088)
 //!
@@ -19,8 +25,14 @@
 //! its thread is reopened (R-1088-10); the vault stores only the outcome and the line the member
 //! was told. A `proposed` message nobody settled is dismissed by the next turn saved into its
 //! thread, as a new message dismisses the card in a live session, so a thread holds at most one
-//! and it is its last. The `message` table's two triggers hold the rest: a message is never born
-//! settled, and only a proposal settles, once.
+//! and it is its last (a unique index holds the one). The `message` table's two triggers hold the
+//! rest: a message is never born settled, and only a proposal settles, once.
+//!
+//! ## What the vault defines, and what a lookup says
+//!
+//! A refusal's reason and a notice are rows of `message_refusal` and `message_notice` (A1): this
+//! module names none of them, it asks the table. `message.outcome` is the one closed state machine
+//! and keeps its CHECK and triggers.
 //!
 //! ## One turn is one commit
 //!
@@ -30,59 +42,46 @@
 //!
 //! ## A REFUSAL MUST NOT QUOTE WHAT A DELETE REMOVES
 //!
-//! A conversation's text, its cards (titles read out of other apps) and its thumbnails are exactly
-//! what "delete this chat" removes. `turn`, `title` and a settled `text` are therefore SEALED input
-//! keys: a refusal's sentence never quotes the value, the mechanism Locker uses for a password
-//! (R-CHAT-6).
+//! A conversation's text and its thumbnails are exactly what "delete this chat" removes. `turn`,
+//! `title` and a settled `text` are therefore SEALED input keys: a refusal's sentence never quotes
+//! the value, the mechanism Locker uses for a password (R-CHAT-6).
 //!
 //! ## What a card is, and what is never stored
 //!
-//! A card is a JSON snapshot in the answer's own row (R-CHAT-3): no reference to the row it names, so
-//! a member's deleting a task is never a refusal or a hole in their history. The apps a card may name
-//! and a chat may be scoped to are [`crate::roster`], read here for the input schema and nowhere else.
-//! A camera-roll image is stored as a thumbnail of at most 256 pixels the caller made; the original
-//! never is. A vault photograph or document is stored as the `entity_id` it is, which the engine sets
-//! to NULL if the entity is purged: the chat keeps the question and its label.
+//! A card is a `message_card` row: the `entity_id` it shows and a closed `qualifier` code, and no
+//! word of the item. The thread read resolves the title live, so purging an item leaves none of its
+//! words in a card, and the engine sets `entity_id` to NULL, which the read draws as a tombstone.
+//! The apps a chat may be scoped to are [`crate::roster`], read here for the input schema and
+//! nowhere else. A camera-roll image is stored as a thumbnail of at most 256 pixels the caller made,
+//! with the label the member's phone gave it; the original never is. A vault photograph or document
+//! is stored as the `entity_id` it is and no words of its own: its title is read live too.
 
 use std::sync::OnceLock;
 
 use base64::Engine as _;
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
 use crate::chat::title_of;
-use crate::commands::entity::{find, purge_one};
+use crate::commands::entity::find;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk};
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
 use crate::roster;
 
+/// How an answer may end: the outcomes a turn is saved with (a closed state machine, A1; the
+/// question is `sent` and a proposal settles later, by `thread.settle_proposal`).
 const OUTCOMES: [&str; 4] = ["answered", "stopped", "refused", "proposed"];
-const REFUSALS: [&str; 9] = [
-    "no_tool_fits",
-    "query_failed",
-    "unparsable",
-    "model_absent",
-    "model_failed",
-    "vision_absent",
-    "attachment_unsupported",
-    "attachment_unreadable",
-    "attachment_too_large",
-];
 
-/// One card a message snapshots. `app` is the roster's.
+/// One card a message shows: the item and a closed code, and no word of the item.
 fn card_schema() -> Value {
     json!({
       "type": "object",
-      "required": ["app", "entity", "id", "title"],
+      "required": ["entity_id"],
       "additionalProperties": false,
       "properties": {
-        "app": { "enum": roster::ids().collect::<Vec<_>>() },
-        "entity": { "type": "string", "minLength": 1 },
-        "id": { "type": "string", "minLength": 1 },
-        "qualifier": { "type": "string" },
-        "title": { "type": "string" },
-        "subtitle": { "type": "string" },
-        "meta": { "type": "string" }
+        "entity_id": { "type": "string", "minLength": 1 },
+        "qualifier": { "type": "string", "pattern": "^[a-z][a-z_]{0,23}$" }
       }
     })
 }
@@ -90,11 +89,11 @@ fn card_schema() -> Value {
 fn attachment_schema() -> Value {
     json!({
       "type": "object",
-      "required": ["form", "label"],
+      "required": ["form"],
       "additionalProperties": false,
       "properties": {
         "form": { "enum": ["photo", "document", "image"] },
-        "label": { "type": "string", "maxLength": 300 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 300 },
         "entity_id": { "type": "string", "minLength": 1 },
         "thumbnail_data_uri": { "type": "string", "maxLength": 400_000 }
       }
@@ -121,9 +120,8 @@ fn answer_schema() -> Value {
       "properties": {
         "outcome": { "enum": OUTCOMES },
         "text": { "type": "string", "maxLength": 20_000 },
-        "refusal": { "enum": REFUSALS },
-        "notice": { "enum": ["doc_truncated"] },
-        "record_json": { "type": "string", "maxLength": 20_000 },
+        "refusal": { "type": "string", "minLength": 1 },
+        "notice": { "type": "string", "minLength": 1 },
         "cards": { "type": "array", "maxItems": 50, "items": card_schema() }
       }
     })
@@ -141,7 +139,9 @@ fn save_turn_schema() -> &'static str {
           "properties": {
             "thread_id": { "type": "string", "minLength": 1 },
             "replace_last": { "type": "boolean" },
+            "append_to": {"type":"integer","minimum":0},
             "scope_app": { "enum": scopes },
+            "turn_context": { "type": ["string", "null"], "maxLength": 262_144 },
             "turn": {
               "type": "object",
               "required": ["question", "answer"],
@@ -161,19 +161,30 @@ const SETTLE_SCHEMA: &str = r#"{
   "properties": {
     "thread_id": { "type": "string", "minLength": 1 },
     "outcome": { "enum": ["applied", "dismissed", "stale", "failed"] },
+    "turn_context": { "type": ["string", "null"], "maxLength": 262144 },
+    "assistant_ordinal": {"type":"integer","minimum":0},
     "text": { "type": "string", "minLength": 1, "maxLength": 20000 }
   }
 }"#;
 
-const EMPTY_SCHEMA: &str =
-    r#"{ "type": "object", "additionalProperties": false, "properties": {} }"#;
+const RENAME_SCHEMA: &str = r#"{
+  "type": "object",
+  "required": ["id", "title"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 }
+  }
+}"#;
 
-fn is_thread(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<bool> {
-    Ok(find(ctx.connection(), id)?.is_some_and(|found| found.kind == Kind::Thread))
-}
-
-fn gone() -> Option<String> {
-    Some("This chat is gone.".to_owned())
+/// Why this id is no chat to write into, as a sentence: there is none, or it is in the trash.
+fn unusable(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<String>> {
+    Ok(match find(ctx.connection(), id)? {
+        Some(found) if found.kind == Kind::Thread => found
+            .deleted_at
+            .map(|_| "This chat is in the trash; restore it first.".to_owned()),
+        _ => Some("This chat is gone.".to_owned()),
+    })
 }
 
 fn str_of<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -199,16 +210,19 @@ fn replaces(ctx: &CommandCtx<'_, '_>) -> bool {
 }
 
 /// The ordinal and outcome of a thread's last assistant message.
-fn last_answer(ctx: &CommandCtx<'_, '_>, thread_id: &str) -> Result<Option<(i64, String)>> {
-    Ok(ctx
-        .connection()
+fn last_answer(
+    connection: &rusqlite::Connection,
+    thread_id: &str,
+) -> Result<Option<(i64, String)>> {
+    let thread_bytes = crate::id::parse_id_bytes(thread_id)?;
+    Ok(connection
         .query_row(
             "SELECT ordinal, outcome FROM message
               WHERE thread_id = ?1 AND role = 'assistant' ORDER BY ordinal DESC LIMIT 1",
-            [thread_id],
+            [thread_bytes],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .ok())
+        .optional()?)
 }
 
 // ---------------------------------------------------------------------------
@@ -217,7 +231,7 @@ fn last_answer(ctx: &CommandCtx<'_, '_>, thread_id: &str) -> Result<Option<(i64,
 
 fn pre_thread_named(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     match ctx.optional_str("thread_id") {
-        Some(id) => Ok((!is_thread(ctx, id)?).then(gone).flatten()),
+        Some(id) => unusable(ctx, id),
         None => Ok(None),
     }
 }
@@ -230,7 +244,7 @@ fn pre_replace(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let Some(thread_id) = ctx.optional_str("thread_id") else {
         return Ok(nothing());
     };
-    Ok(last_answer(ctx, thread_id)?.map_or_else(nothing, |_| None))
+    Ok(last_answer(ctx.connection(), thread_id)?.map_or_else(nothing, |_| None))
 }
 
 fn pre_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -238,6 +252,37 @@ fn pre_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let refused = str_of(answer, "outcome") == "refused";
     Ok((refused != answer.get("refusal").is_some())
         .then(|| "A refused turn names its reason, and no other does.".to_owned()))
+}
+
+/// A reason and a notice are rows of their lookups: an unknown one is refused with a sentence that
+/// quotes neither (the turn is sealed).
+fn pre_lookups(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let answer = &turn(ctx)["answer"];
+    for (key, domain, sentence) in [
+        (
+            "refusal",
+            "message_refusal",
+            "That is not a reason a reply is refused for.",
+        ),
+        (
+            "notice",
+            "message_notice",
+            "That is not a notice a reply carries.",
+        ),
+    ] {
+        let Some(code) = answer.get(key).and_then(Value::as_str) else {
+            continue;
+        };
+        let known: bool = ctx.connection().query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM vocab WHERE domain = '{domain}' AND code = ?1)"),
+            [code],
+            |row| row.get(0),
+        )?;
+        if !known {
+            return Ok(Some(sentence.to_owned()));
+        }
+    }
+    Ok(None)
 }
 
 fn pre_title(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -250,10 +295,13 @@ fn pre_attachments(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     for attachment in attachments(ctx) {
         let form = str_of(&attachment, "form");
         let has = |key: &str| attachment.get(key).is_some();
+        // An image is its thumbnail and its label and no vault item; a photo or a document is a
+        // vault item and no label or thumbnail, its title is read live (the table's CHECKs say the
+        // same).
         let names_itself = if form == "image" {
-            !has("entity_id")
+            has("thumbnail_data_uri") && has("label") && !has("entity_id")
         } else {
-            has("entity_id") && !has("thumbnail_data_uri")
+            has("entity_id") && !has("thumbnail_data_uri") && !has("label")
         };
         if !names_itself {
             return Ok(Some(
@@ -328,22 +376,14 @@ fn keep_thumbnail(ctx: &CommandCtx<'_, '_>, uri: &str) -> Result<String> {
 
 #[derive(serde::Deserialize)]
 struct CardInput {
-    app: String,
-    entity: String,
-    id: String,
-    #[serde(default)]
-    qualifier: String,
-    title: String,
-    #[serde(default)]
-    subtitle: String,
-    #[serde(default)]
-    meta: String,
+    entity_id: String,
+    qualifier: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
 struct AttachmentInput {
     form: String,
-    label: String,
+    label: Option<String>,
     entity_id: Option<String>,
     thumbnail_data_uri: Option<String>,
 }
@@ -361,7 +401,6 @@ struct AnswerInput {
     text: Option<String>,
     refusal: Option<String>,
     notice: Option<String>,
-    record_json: Option<String>,
     #[serde(default)]
     cards: Vec<CardInput>,
 }
@@ -376,7 +415,9 @@ struct TurnInput {
 struct SaveTurnInput {
     thread_id: Option<String>,
     replace_last: Option<bool>,
+    append_to: Option<i64>,
     scope_app: Option<String>,
+    turn_context: Option<String>,
     turn: TurnInput,
 }
 
@@ -389,35 +430,61 @@ fn insert_message(
     text: &str,
     answer: &AnswerInput,
 ) -> Result<()> {
-    let snapshot: Vec<Value> = answer
-        .cards
-        .iter()
-        .map(|card| {
-            json!({
-                "app": card.app, "entity": card.entity, "id": card.id,
-                "qualifier": card.qualifier, "title": card.title,
-                "subtitle": card.subtitle, "meta": card.meta,
-            })
-        })
-        .collect();
+    let thread_bytes = crate::id::parse_id_bytes(thread_id)?;
     ctx.connection().execute(
         "INSERT INTO message
-           (thread_id, ordinal, role, text, outcome, refusal, notice, record, cards, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+           (thread_id, ordinal, role, text, outcome, refusal, notice, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
         rusqlite::params![
-            thread_id,
+            thread_bytes,
             ordinal,
             role,
             text,
             outcome,
             answer.refusal,
             answer.notice,
-            answer.record_json,
-            Value::Array(snapshot).to_string(),
-            ctx.now,
+            ctx.now_ms,
         ],
     )?;
+    append_cards(ctx.connection(), &thread_bytes, ordinal, &answer.cards)
+}
+
+fn append_cards(
+    conn: &rusqlite::Connection,
+    thread: &[u8; 16],
+    ordinal: i64,
+    cards: &[CardInput],
+) -> Result<()> {
+    if cards.is_empty() {
+        return Ok(());
+    }
+    let mut next:i64=conn.query_row("SELECT CAST(coalesce(max(position),-1) AS INTEGER)+1 FROM message_card WHERE thread_id=?1 AND ordinal=?2",rusqlite::params![thread,ordinal],|r|r.get(0))?;
+    let mut insert=conn.prepare_cached("INSERT INTO message_card(thread_id,ordinal,position,entity_id,qualifier)
+        SELECT ?1,?2,?3,?4,?5 WHERE ?4 IS NULL OR NOT EXISTS(SELECT 1 FROM message_card WHERE thread_id=?1 AND ordinal=?2 AND entity_id=?4 AND qualifier IS ?5)")?;
+    for card in cards {
+        let id = if find(conn, &card.entity_id)?.is_some() {
+            Some(crate::id::parse_id_bytes(&card.entity_id)?)
+        } else {
+            None
+        };
+        if insert.execute(rusqlite::params![thread, ordinal, next, id, card.qualifier])? != 0 {
+            next += 1;
+        }
+    }
     Ok(())
+}
+
+fn decode_turn_context(encoded: Option<&str>) -> Result<Option<Vec<u8>>> {
+    encoded
+        .map(|s| {
+            base64::engine::general_purpose::STANDARD
+                .decode(s)
+                .map_err(|_| VaultError::InvalidInput {
+                    name: "thread.turn_context".into(),
+                    detail: "turn_context must be valid base64".into(),
+                })
+        })
+        .transpose()
 }
 
 fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
@@ -425,26 +492,56 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let question = &input.turn.question;
     let answer = &input.turn.answer;
     let connection = ctx.connection();
+    let turn_context = decode_turn_context(input.turn_context.as_deref())?;
 
-    // THE THREAD: the named one, or a new one titled by its first question.
     let (thread_id, created) = match input.thread_id {
         Some(existing) => (existing, false),
         None => {
             let id = ctx.insert_entity(Kind::Thread, &title_of(&question.text))?;
+            let id_bytes = crate::id::parse_id_bytes(&id)?;
             connection.execute(
-                "INSERT INTO thread (id, scope) VALUES (?1, ?2)",
-                rusqlite::params![id, input.scope_app],
+                "INSERT INTO thread (id, scope, turn_context) VALUES (?1, ?2, ?3)",
+                rusqlite::params![id_bytes, input.scope_app, turn_context],
             )?;
             (id, true)
         }
     };
+    let thread_bytes = crate::id::parse_id_bytes(&thread_id)?;
+    if !created && turn_context.is_some() {
+        connection.execute(
+            "UPDATE thread SET turn_context = ?2 WHERE id = ?1",
+            rusqlite::params![thread_bytes, turn_context],
+        )?;
+    }
+
+    if let Some(ordinal) = input.append_to {
+        let target = last_answer(connection, &thread_id)?;
+        if created
+            || !target.is_some_and(|(last, outcome)| last == ordinal && outcome == "answered")
+        {
+            return Err(VaultError::InvalidInput {
+                name: "thread.save_turn".into(),
+                detail: "This result belongs to an earlier answer.".into(),
+            });
+        }
+        append_cards(connection, &thread_bytes, ordinal, &answer.cards)?;
+        ctx.touch(&thread_id)?;
+        let title: String = connection.query_row(
+            "SELECT title FROM entity WHERE id=?1",
+            [thread_bytes],
+            |r| r.get(0),
+        )?;
+        return Ok(
+            json!({"thread_id":thread_id,"assistant_ordinal":ordinal,"title":title,"created":false,"released":[]}),
+        );
+    }
 
     // A REGENERATE REPLACES THE LAST TURN: its two messages (and their attachments, by cascade) go.
     if input.replace_last.unwrap_or(false) && !created {
-        let last = last_answer(ctx, &thread_id)?.map_or(0, |(ordinal, _)| ordinal);
+        let last = last_answer(ctx.connection(), &thread_id)?.map_or(0, |(ordinal, _)| ordinal);
         connection.execute(
             "DELETE FROM message WHERE thread_id = ?1 AND ordinal >= ?2",
-            rusqlite::params![thread_id, (last - 1).max(0)],
+            rusqlite::params![thread_bytes, (last - 1).max(0)],
         )?;
     }
 
@@ -453,11 +550,11 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     connection.execute(
         "UPDATE message SET outcome = 'dismissed', updated_at = ?2
           WHERE thread_id = ?1 AND outcome = 'proposed'",
-        rusqlite::params![thread_id, ctx.now],
+        rusqlite::params![thread_bytes, ctx.now_ms],
     )?;
     let user_ordinal: i64 = connection.query_row(
         "SELECT COALESCE(MAX(ordinal) + 1, 0) FROM message WHERE thread_id = ?1",
-        [&thread_id],
+        [thread_bytes],
         |row| row.get(0),
     )?;
     let assistant_ordinal = user_ordinal + 1;
@@ -483,26 +580,35 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
 
     // THE ATTACHMENTS: an entity the engine keeps honest, or a thumbnail rented from the blob plane.
     for (position, attachment) in question.attachments.iter().enumerate() {
-        let entity_id = attachment
-            .entity_id
-            .as_deref()
-            .filter(|id| matches!(find(connection, id), Ok(Some(_))));
+        let entity_bytes = if let Some(id) = attachment.entity_id.as_deref() {
+            if find(connection, id)?.is_some() {
+                Some(crate::id::parse_id_bytes(id)?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let thumb = attachment
             .thumbnail_data_uri
             .as_deref()
             .map(|uri| keep_thumbnail(ctx, uri))
             .transpose()?;
+        let thumb_bytes = thumb
+            .as_deref()
+            .map(|h| crate::blob::require_hash("thumb", h))
+            .transpose()?;
         connection.execute(
             "INSERT INTO message_attachment (thread_id, ordinal, position, form, label, entity_id, thumb)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![
-                thread_id,
+                thread_bytes,
                 user_ordinal,
                 i64::try_from(position).unwrap_or(0),
                 attachment.form,
                 attachment.label,
-                entity_id,
-                thumb,
+                entity_bytes,
+                thumb_bytes.as_ref().map(<[u8; 32]>::as_slice),
             ],
         )?;
     }
@@ -514,7 +620,7 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let released = crate::blob::collect(connection)?;
     let title: String = connection.query_row(
         "SELECT title FROM entity WHERE id = ?1",
-        [&thread_id],
+        [thread_bytes],
         |row| row.get(0),
     )?;
     Ok(json!({
@@ -523,36 +629,43 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
         "created": created,
         "user_ordinal": user_ordinal,
         "assistant_ordinal": assistant_ordinal,
+        "created_at":ctx.now_ms,
         "released": released,
     }))
 }
 
 // ---------------------------------------------------------------------------
-// thread.settle_proposal, thread.clear
+// thread.settle_proposal
 // ---------------------------------------------------------------------------
 
 fn pre_settle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let thread_id = ctx.required_str("thread_id")?;
-    if !is_thread(ctx, thread_id)? {
-        return Ok(gone());
+    if let Some(sentence) = unusable(ctx, thread_id)? {
+        return Ok(Some(sentence));
     }
     // ONLY THE LAST ANSWER CAN BE WAITING: `save_turn` dismisses the one before it.
     let asked = ctx.required_str("outcome")?;
-    let waiting = last_answer(ctx, thread_id)?
-        .is_some_and(|(_, outcome)| outcome == "proposed" || outcome == asked);
+    let waiting = last_answer(ctx.connection(), thread_id)?.is_some_and(|(ordinal, outcome)| {
+        ctx.input
+            .get("assistant_ordinal")
+            .and_then(Value::as_i64)
+            .is_none_or(|expected| expected == ordinal)
+            && (outcome == "proposed" || outcome == asked)
+    });
     Ok((!waiting).then(|| "Nothing is waiting on that.".to_owned()))
 }
 
 #[derive(serde::Deserialize)]
 struct SettleProposalInput {
     thread_id: String,
+    turn_context: Option<String>,
     outcome: String,
     text: Option<String>,
 }
 
 fn settle_proposal(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let input: SettleProposalInput = ctx.parse_input()?;
-    let Some((ordinal, current)) = last_answer(ctx, &input.thread_id)? else {
+    let Some((ordinal, current)) = last_answer(ctx.connection(), &input.thread_id)? else {
         return Ok(json!({ "thread_id": input.thread_id, "settled": false }));
     };
     // A tap delivered twice settles once: the second finds it settled the way it asks.
@@ -561,29 +674,37 @@ fn settle_proposal(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
             json!({ "thread_id": input.thread_id, "assistant_ordinal": ordinal, "settled": false }),
         );
     }
+    let thread_bytes = crate::id::parse_id_bytes(&input.thread_id)?;
     // The settled line replaces the proposal's, in the statement that moves the outcome (the trigger
     // lets the outcome move only from `proposed`).
     ctx.connection().execute(
         "UPDATE message SET outcome = ?1, text = COALESCE(?2, text), updated_at = ?3
           WHERE thread_id = ?4 AND ordinal = ?5",
-        rusqlite::params![input.outcome, input.text, ctx.now, input.thread_id, ordinal],
+        rusqlite::params![input.outcome, input.text, ctx.now_ms, thread_bytes, ordinal],
     )?;
+    if let Some(checkpoint) = decode_turn_context(input.turn_context.as_deref())? {
+        ctx.connection().execute(
+            "UPDATE thread SET turn_context=?1 WHERE id=?2",
+            rusqlite::params![checkpoint, thread_bytes],
+        )?;
+    }
     ctx.touch(&input.thread_id)?;
     Ok(json!({ "thread_id": input.thread_id, "assistant_ordinal": ordinal, "settled": true }))
 }
 
-fn clear(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
-    let ids: Vec<String> = ctx
-        .connection()
-        .prepare("SELECT id FROM thread")?
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut purged = Vec::new();
-    for id in &ids {
-        purge_one(ctx, id, &mut purged)?;
+fn pre_rename(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if ctx.required_str("title")?.trim().is_empty() {
+        return Ok(Some("A chat needs a title.".to_owned()));
     }
-    let released = crate::blob::collect(ctx.connection())?;
-    Ok(json!({ "deleted": purged.len(), "released": released }))
+    unusable(ctx, ctx.required_str("id")?)
+}
+
+/// The member's own title for a chat (owner ruling 2026-12-01): the model never writes one.
+fn rename(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
+    let id = ctx.required_str("id")?.to_owned();
+    let title = title_of(ctx.required_str("title")?);
+    crate::commands::entity::rename(ctx, &id, &title)?;
+    Ok(json!({ "id": id, "title": title }))
 }
 
 #[must_use]
@@ -612,6 +733,10 @@ pub fn definitions() -> Vec<CommandDefinition> {
                     check: pre_refusal,
                 },
                 CommandCondition {
+                    predicate: "a_reason_and_a_notice_are_lookup_rows",
+                    check: pre_lookups,
+                },
+                CommandCondition {
                     predicate: "a_new_chat_is_titled_by_words",
                     check: pre_title,
                 },
@@ -624,7 +749,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
             handler: save_turn,
             // THE WHOLE TURN IS SEALED: what was said, the cards' titles and the thumbnail never
             // appear in a refusal's sentence (R-CHAT-6).
-            sealed_input: &["turn"],
+            sealed_input: &["turn", "turn_context"],
         },
         CommandDefinition {
             name: "thread.settle_proposal",
@@ -640,19 +765,70 @@ pub fn definitions() -> Vec<CommandDefinition> {
             postconditions: &[],
             handler: settle_proposal,
             // The settled line is what was said, like the turn it replaces.
-            sealed_input: &["text"],
+            sealed_input: &["text", "turn_context"],
         },
-        // Permanent, and the member asked for it: every chat, with its messages and thumbnails.
-        CommandDefinition {
-            risk: Risk::High,
-            ..CommandDefinition::plain(
-                "thread.clear",
-                "thread",
-                EMPTY_SCHEMA,
-                Idempotency::Idempotent,
-                &[],
-                clear,
-            )
-        },
+        CommandDefinition::plain(
+            "thread.rename",
+            "thread",
+            RENAME_SCHEMA,
+            Idempotency::Idempotent,
+            &[CommandCondition {
+                predicate: "the_chat_is_live_and_the_title_has_words",
+                check: pre_rename,
+            }],
+            rename,
+        ),
     ]
+}
+
+#[cfg(test)]
+mod read_error_tests {
+    use super::last_answer;
+
+    #[test]
+    fn last_answer_propagates_a_sqlite_read_failure() {
+        let connection = rusqlite::Connection::open_in_memory().expect("in-memory connection");
+        let result = last_answer(&connection, "thread");
+        assert!(
+            result.is_err(),
+            "a failed SELECT must not look like no answer"
+        );
+    }
+
+    #[test]
+    fn turn_context_round_trips_through_save_turn_and_chat_thread() {
+        use base64::Engine as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("vault.db");
+        let vault = crate::file::Vault::create(&path).expect("create vault");
+        vault.found("Test", "Owner").expect("found vault");
+        let registry = crate::commands::Registry::with_system_commands().expect("registry");
+        let payload = b"v0-checkpoint-bytes";
+        let encoded = base64::engine::general_purpose::STANDARD.encode(payload);
+        let cmd = crate::commands::Command::new(
+            "thread.save_turn",
+            serde_json::json!({
+                "scope_app": "reminders",
+                "turn_context": encoded,
+                "turn": {
+                    "question": { "text": "What is due today?" },
+                    "answer": { "outcome": "answered", "text": "Nothing due." }
+                }
+            }),
+        );
+        let outcome = vault
+            .execute(
+                &registry,
+                &crate::commands::Principal::owner("test-device"),
+                &cmd,
+            )
+            .expect("save_turn");
+        assert_eq!(outcome.status, crate::commands::CommandStatus::Executed);
+        let thread_id = outcome.output["thread_id"].as_str().expect("thread_id");
+        let loaded = vault
+            .chat_thread(thread_id)
+            .expect("chat_thread")
+            .expect("thread exists");
+        assert_eq!(loaded.turn_context.as_deref(), Some(payload.as_slice()));
+    }
 }

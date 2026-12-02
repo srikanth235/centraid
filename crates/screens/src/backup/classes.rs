@@ -41,6 +41,18 @@ fn theirs(device: &Destination, class: Class) -> Option<&ClassRow> {
     device.classes.iter().find(|row| row.class == class as i32)
 }
 
+/// Whether `device` holds `class` whole: the core says so, or it acknowledged every file of a media
+/// class, counted against the larger of its own total and the class's (a device's own total can
+/// lag the vault's; the snapshot naming them may be newer, which is the Records row's to say). A device that
+/// no longer knows this phone holds nothing this phone can count on.
+fn holds_whole(device: &Destination, class: Class, total: u64) -> bool {
+    !device.pair_again
+        && theirs(device, class).is_some_and(|row| {
+            let whole = row.total.max(total);
+            row.backed_up || (class != Class::Records && whole > 0 && row.held >= whole)
+        })
+}
+
 fn row(
     locale: Locale,
     reading: &Reading,
@@ -54,7 +66,7 @@ fn row(
     // has never been fed.
     let holders: Vec<&&Destination> = fed
         .iter()
-        .filter(|device| theirs(device, class).is_some_and(|row| row.backed_up))
+        .filter(|device| holds_whole(device, class, aggregate.total))
         .collect();
     let all = holders.len() == fed.len();
     let (name, icon_key, key) = match class {
@@ -100,6 +112,7 @@ fn row(
         // NO DEVICE HOLDS IT WHOLE: the most any holds.
         let best = fed
             .iter()
+            .filter(|device| !device.pair_again)
             .filter_map(|device| theirs(device, class))
             .map(|row| row.held)
             .max()
@@ -183,7 +196,7 @@ fn counted(locale: Locale, class: Class, count: u64) -> String {
 }
 
 /// What waits in a class: with several devices and some already holding it, one line per device
-/// that does not ("184 waiting for Office NAS"); otherwise the core's reasons.
+/// that does not ("184 waiting for Office Mac"); otherwise the core's reasons.
 fn waiting_notes(
     locale: Locale,
     fed: &[&Destination],
@@ -192,10 +205,11 @@ fn waiting_notes(
 ) -> Vec<String> {
     let behind: Vec<(&Destination, u64)> = fed
         .iter()
+        .filter(|device| !device.pair_again)
         .filter_map(|device| {
             let row = theirs(device, class)?;
             let owed = aggregate.total.saturating_sub(row.held);
-            (!row.backed_up && owed > 0).then_some((*device, owed))
+            (!holds_whole(device, class, aggregate.total) && owed > 0).then_some((*device, owed))
         })
         .collect();
     if fed.len() > 1 && !behind.is_empty() && behind.len() < fed.len() {

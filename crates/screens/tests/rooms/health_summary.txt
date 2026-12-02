@@ -1,0 +1,25 @@
+room app_place key="health"
+  header title="Summary" subtitle="Thursday 26 November · read from Apple Health"
+  band home=#band/home search=#band/search more=#band/more
+    tab "Summary" sym="Heart" selected #tab/summary
+    tab "Trends" sym="BarChart2" #tab/trends
+    tab "Workouts" sym="Gym" #tab/workouts
+    menu title="Health" sheet #band/more/menu
+      section
+        item "Follow Health" sym="Refresh" chevron #more/follow-health
+        item "Vitals" secondary="Weight, blood pressure, glucose" sym="Heart" chevron #more/vitals
+        item "Workout kinds" secondary="Names for your workouts" sym="Gym" chevron #more/kinds
+        item "Export" secondary="Daily totals and workouts as a spreadsheet" sym="Upload" chevron #more/export
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
+  ready
+    section #section/pinned "Pinned" count="against your own typical" style=title
+      health_metrics
+        metric "Steps" when="So far today" value="9,000" unit="steps" typical="Above your typical 2,500–5,500" good wide spark=2222,3333,4444,5556,6667,7778,10000 sym="Footprints" #metric/steps
+        metric "Sleep" when="Last night" value="7 h 30 min" wide spark=-1,-1,-1,-1,-1,-1,10000 sym="Moon" #metric/sleep_min
+        metric "Active energy" when="Nothing yet today" value="—" sym="Flame" #metric/active_energy_kcal
+        metric "Exercise" when="Nothing yet today" value="—" sym="Activity" #metric/exercise_min
+        metric "Resting heart rate" when="Nothing yet today" value="—" sym="HeartFilled" #metric/resting_hr_bpm
+        metric "Weight" when="Today" value="72.4" unit="kg" sym="Scale" #metric/weight_kg
+    says phone "Apple Health says" take="Use Apple Health’s"
+      field "Steps" stated="8,100 steps" mine="9,000 steps" #says/clear/steps
+  search placeholder="Search Health" #search

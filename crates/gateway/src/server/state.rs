@@ -24,8 +24,8 @@ use rusqlite::{Connection, Row, params};
 use crate::rules::engine::Finding;
 use crate::rules::ids::{Digest, Name, Nonce, SecretHash, Signature, TokenHash, VaultId};
 use crate::rules::state::{
-    ClaimRecord, Fault, HeadRecord, Hold, ObjectRecord, RevokedToken, SecretRecord, SnapshotRecord,
-    State, StoreFault, TokenRecord, VaultRecord,
+    ClaimRecord, DiscoveryPacketRecord, Fault, GrantReceipt, HeadRecord, Hold, ObjectRecord,
+    RevokedToken, SecretRecord, SnapshotRecord, State, StoreFault, TokenRecord, VaultRecord,
 };
 use crate::rules::wire::PairKind;
 use crate::server::sql;
@@ -821,6 +821,33 @@ impl State for SqliteState {
         Ok(taken)
     }
 
+    fn prune_read_tokens(&mut self, before_ms: i64) -> Result<u64, StoreFault> {
+        let expired = rows(
+            &self.connection,
+            sql::TOKENS_PRUNE_READ,
+            params![before_ms],
+            |row| {
+                Ok((
+                    TokenHash::from_bytes(blob(row, 0)?),
+                    VaultId::from_bytes(blob(row, 1)?),
+                ))
+            },
+        )?;
+        let mut removed = 0_u64;
+        for (hash, vault) in expired {
+            if self
+                .vault(&vault)?
+                .is_some_and(|record| record.frozen_at_ms.is_some())
+            {
+                continue;
+            }
+            if self.remove_token(&hash)? {
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
     fn revoked_token(&self, hash: &TokenHash) -> Result<Option<RevokedToken>, StoreFault> {
         Ok(rows(
             &self.connection,
@@ -871,8 +898,9 @@ impl State for SqliteState {
                     epoch: unsigned(row.get(1).map_err(fault)?)?,
                     head_seen: optional_name(row, 2)?,
                     nonce: Nonce::from_bytes(blob(row, 3)?),
-                    signature: Signature::from_bytes(blob(row, 4)?),
-                    claimed_at_ms: row.get(5).map_err(fault)?,
+                    token_hash: TokenHash::from_bytes(blob(row, 4)?),
+                    signature: Signature::from_bytes(blob(row, 5)?),
+                    claimed_at_ms: row.get(6).map_err(fault)?,
                 })
             },
         )?
@@ -887,6 +915,7 @@ impl State for SqliteState {
                 signed(record.epoch)?,
                 record.head_seen.as_ref().map(Name::as_bytes),
                 record.nonce.as_bytes(),
+                record.token_hash.as_bytes(),
                 record.signature.as_bytes(),
                 record.claimed_at_ms,
             ],
@@ -999,17 +1028,7 @@ impl State for SqliteState {
     fn put_head(&mut self, vault: &VaultId, head: &HeadRecord) -> Result<(), StoreFault> {
         self.run(
             sql::HEAD_UPSERT,
-            params![
-                vault.as_bytes(),
-                head.name.as_bytes(),
-                head.prev.as_ref().map(Name::as_bytes),
-                head.taken_at_ms,
-                signed(head.epoch)?,
-                signed(head.generation)?,
-                signed(head.writes)?,
-                head.set_at_ms,
-                head.signature.as_bytes(),
-            ],
+            params![vault.as_bytes(), head.name.as_bytes(), head.set_at_ms],
         )?;
         Ok(())
     }
@@ -1292,6 +1311,110 @@ impl State for SqliteState {
         self.run(sql::HOLDS_SHIFT_ALL_SNAPSHOTS, params![delta_ms])?;
         Ok(())
     }
+
+    fn grant_receipt(
+        &self,
+        vault: &VaultId,
+        request_sig: &Signature,
+    ) -> Result<Option<GrantReceipt>, StoreFault> {
+        Ok(rows(
+            &self.connection,
+            sql::GRANT_RECEIPT_SELECT,
+            params![vault.as_bytes(), request_sig.as_bytes()],
+            |row| {
+                Ok(GrantReceipt {
+                    vault: VaultId::from_bytes(blob(row, 0)?),
+                    request_sig: Signature::from_bytes(blob(row, 1)?),
+                    token_hash: TokenHash::from_bytes(blob(row, 2)?),
+                    kind: kind_of(&row.get::<_, String>(3).map_err(fault)?)?,
+                    epoch: unsigned(row.get(4).map_err(fault)?)?,
+                    created_at_ms: row.get(5).map_err(fault)?,
+                })
+            },
+        )?
+        .pop())
+    }
+
+    fn put_grant_receipt(&mut self, receipt: &GrantReceipt) -> Result<(), StoreFault> {
+        self.run(
+            sql::GRANT_RECEIPT_UPSERT,
+            params![
+                receipt.vault.as_bytes(),
+                receipt.request_sig.as_bytes(),
+                receipt.token_hash.as_bytes(),
+                receipt.kind.as_str(),
+                signed(receipt.epoch)?,
+                receipt.created_at_ms,
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn prune_grant_receipts(&mut self, before_ms: i64) -> Result<u64, StoreFault> {
+        Ok(self.run(sql::GRANT_RECEIPT_PRUNE, params![before_ms])? as u64)
+    }
+
+    fn discovery_packet(
+        &self,
+        vault: &VaultId,
+    ) -> Result<Option<DiscoveryPacketRecord>, StoreFault> {
+        Ok(rows(
+            &self.connection,
+            sql::DISCOVERY_PACKET_SELECT,
+            params![vault.as_bytes()],
+            |row| {
+                let slot_i64: i64 = row.get(1).map_err(fault)?;
+                let slot = u8::try_from(slot_i64)
+                    .map_err(|_| StoreFault::new("discovery slot out of range"))?;
+                Ok(DiscoveryPacketRecord {
+                    vault: VaultId::from_bytes(blob(row, 0)?),
+                    slot,
+                    packet: row.get(2).map_err(fault)?,
+                    updated_ms: row.get(3).map_err(fault)?,
+                })
+            },
+        )?
+        .pop())
+    }
+
+    fn put_discovery_packet(&mut self, record: &DiscoveryPacketRecord) -> Result<(), StoreFault> {
+        self.run(
+            sql::DISCOVERY_PACKET_UPSERT,
+            params![
+                record.vault.as_bytes(),
+                i64::from(record.slot),
+                record.packet.as_slice(),
+                record.updated_ms,
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn discovery_packets(
+        &self,
+        after: Option<&VaultId>,
+        page: usize,
+    ) -> Result<Vec<DiscoveryPacketRecord>, StoreFault> {
+        rows(
+            &self.connection,
+            sql::DISCOVERY_PACKETS_SELECT,
+            params![
+                after.map_or(BEFORE_ANY, |vault| &vault.as_bytes()[..]),
+                limit(page),
+            ],
+            |row| {
+                let slot_i64: i64 = row.get(1).map_err(fault)?;
+                let slot = u8::try_from(slot_i64)
+                    .map_err(|_| StoreFault::new("discovery slot out of range"))?;
+                Ok(DiscoveryPacketRecord {
+                    vault: VaultId::from_bytes(blob(row, 0)?),
+                    slot,
+                    packet: row.get(2).map_err(fault)?,
+                    updated_ms: row.get(3).map_err(fault)?,
+                })
+            },
+        )
+    }
 }
 
 #[cfg(test)]
@@ -1450,7 +1573,7 @@ mod tests {
     /// end to end.
     #[test]
     fn the_rules_run_over_sqlite() {
-        let gateway_id = GatewayId::from_bytes([3; 16]);
+        let gateway_id = GatewayId::from_bytes([3; 32]);
         let mut gateway = Gateway::new(
             SqliteState::in_memory().expect("opens"),
             gateway_id,
@@ -1460,24 +1583,33 @@ mod tests {
         gateway.mint_secret(&secret, 0).expect("mints");
         let nonce = gateway.issue_nonce([7; 16], 0).expect("issues").nonce;
         let key = ed25519_dalek::SigningKey::from_bytes(&[5; 32]);
+        let token = crate::rules::ids::Token::from_bytes([6; 32]);
+        let token_hash = token.hash();
         let request = crate::rules::wire::PairRequest {
             vault_id: VaultId::from_bytes(key.verifying_key().to_bytes()),
             label: "phone".to_owned(),
             kind: PairKind::Secret,
             nonce,
+            token_hash,
             secret: Some(crate::rules::wire::SecretBody {
                 secret,
-                signature: crate::rules::signing::sign_pair(&key, &gateway_id, &secret, &nonce),
+                signature: crate::rules::signing::sign_pair(
+                    &key,
+                    &gateway_id,
+                    &secret,
+                    &nonce,
+                    &token_hash,
+                ),
             }),
             claim: None,
             read: None,
         };
-        let token = crate::rules::ids::Token::from_bytes([6; 32]);
-        let paired = gateway.pair(&request, &token, 1).expect("pairs");
+        let paired = gateway.pair(&request, 1).expect("pairs");
         assert_eq!(paired.epoch, 1);
+        assert_eq!(paired.token_hash, token_hash);
         let vault = VaultId::from_bytes(key.verifying_key().to_bytes());
         let tokens = gateway.state.tokens_of(&vault, None, 10).expect("reads");
         assert_eq!(tokens.len(), 1);
-        assert_eq!(tokens[0].hash, token.hash());
+        assert_eq!(tokens[0].hash, token_hash);
     }
 }

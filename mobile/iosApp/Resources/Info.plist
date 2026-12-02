@@ -7,6 +7,7 @@
 		<string>dev.centraid.sync-pass</string>
 		<string>dev.centraid.upload-pass</string>
 		<string>dev.centraid.nudge-pass</string>
+		<string>dev.centraid.continued-pass</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
@@ -75,5 +76,51 @@
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>OFX bank statement</string>
+			<key>UTTypeIdentifier</key>
+			<string>dev.centraid.ofx</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ofx</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/x-ofx</string>
+					<string>application/ofx</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>QFX bank statement</string>
+			<key>UTTypeIdentifier</key>
+			<string>dev.centraid.qfx</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>qfx</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/x-qfx</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 </dict>
 </plist>

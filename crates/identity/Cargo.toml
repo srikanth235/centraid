@@ -17,17 +17,10 @@ blake3.workspace = true
 ed25519-dalek.workspace = true
 hex.workspace = true
 hmac.workspace = true
-# `getrandom` is named HERE rather than in the workspace table: it is what draws
-# the ephemeral encapsulation key inside `hpke`, once per seal, and this is the
-# one crate that seals. It was a `mint` feature while the hosted adapter had to
-# link this crate on `wasm32` without an RNG backend; that adapter is struck
-# from v0 (#1029, scope amendment 2026-09-21), so the feature is gone and the
-# dependency is plain.
-hpke = { workspace = true, features = ["getrandom"] }
 rand.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-x25519-dalek.workspace = true
+zeroize = "1"
 
 [dev-dependencies]
 serde_json.workspace = true

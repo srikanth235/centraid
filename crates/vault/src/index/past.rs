@@ -7,11 +7,12 @@
 //!
 //! ## The rows
 //!
-//! One `search_past` row per kept version whose typed text is not empty, keyed
-//! `entity.n << 24 | revision.seq` ([`past_rowid`]): the row names its entity and its version,
-//! and every row of an entity is one rowid range ([`forget_entity`]). The index is contentless,
-//! so a row is written once, when the version is born, and never rewritten; it goes with the
-//! entity's trash or purge, in the same transaction as the change that sent it away.
+//! One `search_past_doc` row and matching `search_past` row per kept version whose typed text is
+//! not empty, sharing an auto-assigned 64-bit `rowid`: `search_past_doc` holds `(entity_n,
+//! revision_seq, title, body)` so there is no bit-packing overflow cliff and snippet rendering
+//! reads one row without re-parsing revision JSON. The FTS index is contentless, so a row is
+//! written once, when the version is born, and never rewritten; it goes with the entity's trash or
+//! purge ([`forget_entity`]).
 //!
 //! ## What a row holds, and what it does not
 //!
@@ -29,16 +30,13 @@
 //! live item's, not something that was typed into an earlier version, so a row never holds one.
 //!
 //! **Only a kind with an Earlier versions page has past rows** ([`EARLIER_KINDS`]): the hit
-//! opens that page, where the words can be read. A Locker item has none: its history is sealed
-//! (owner decisions D4 and D11), and the plain cells it keeps are no more findable from the past
-//! than a sealed one.
+//! opens that page, where the words can be read. A Locker item has past rows for plain fields;
+//! sealed cells remain masked in history and are excluded from text indexing.
 //!
 //! ## What a reader may ask
 //!
 //! The door asks `search_past` only for an item that does not match what it says now, and says
 //! so on the row ("In an earlier version"): an item that matches both is the live item once.
-
-use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value as Json;
@@ -49,37 +47,39 @@ use crate::model::Kind;
 /// The typed text of an earlier state, by table: a kind's own columns and its children's. Each
 /// is a column of the live census (`Reach::Own`), which a test holds.
 pub const EARLIER_COLUMNS: &[(&str, &[&str])] = &[
-    ("person", &["nickname", "role", "met"]),
+    (
+        "person",
+        &[
+            "given", "family", "phonetic", "nickname", "role", "org", "met",
+        ],
+    ),
+    ("person_date", &["label"]),
     ("contact_point", &["value", "label"]),
     ("place", &["address", "locality"]),
+    ("txn", &["memo"]),
+    ("txn_split", &["memo"]),
     ("event", &["description", "url"]),
-    ("occurrence", &["title", "description", "url"]),
+    // Guest names and addresses belong to their event. They are ordinary text, but still pass the
+    // common ciphertext-prefix gate in `plain` before tokenisation.
+    ("event_guest", &["name", "address"]),
     ("task", &["description", "url"]),
+    // A Locker item's PLAIN fields and a passkey's site (K3): never `value_sealed`, `private_key`
+    // or any `lk1:` value ([`plain`]).
+    ("locker_item_field", &["value_text"]),
+    ("locker_item_passkey", &["rp_id"]),
 ];
-
-/// The bits of the rowid a version's number takes; a version numbered beyond them is not
-/// indexed (sixteen million edits of one record).
-const SEQ_BITS: u32 = 24;
-
-/// The rowid of one version's row.
-#[must_use]
-pub fn past_rowid(n: i64, seq: i64) -> Option<i64> {
-    (0..(1_i64 << SEQ_BITS))
-        .contains(&seq)
-        .then_some((n << SEQ_BITS) | seq)
-}
 
 /// The kinds that have past rows: the ones with an Earlier versions page to open, where the
 /// words a hit matched can be read (note, event, task, person, document, photo, transaction,
 /// activity: a workout's page is Health's). A container, a chat thread or a place keeps
 /// versions, but no screen lists them, and a hit that opens an item whose past cannot be seen
-/// would be a hit the member cannot check. A Locker item has none: its history is sealed (owner
-/// decisions D4 and D11).
+/// would be a hit the member cannot check. Locker item's plain fields have Earlier versions rows;
+/// sealed cells are masked and excluded from this index.
 ///
 /// An activity has no typed text column of its own (its kind, its place and its times are
 /// concepts, links and instants, and a workout's measures are numbers), so its past row holds
 /// the title the member gave it, and [`EARLIER_COLUMNS`] has no line for it.
-pub const EARLIER_KINDS: [Kind; 8] = [
+pub const EARLIER_KINDS: [Kind; 10] = [
     Kind::Note,
     Kind::Event,
     Kind::Task,
@@ -87,7 +87,9 @@ pub const EARLIER_KINDS: [Kind; 8] = [
     Kind::Document,
     Kind::Photo,
     Kind::Txn,
-    Kind::Activity,
+    Kind::Workout,
+    Kind::Touch,
+    Kind::LockerItem,
 ];
 
 fn has_past(kind: Kind) -> bool {
@@ -123,6 +125,7 @@ pub fn version_text(state: &Json, older: Option<&Json>, body: Option<&str>) -> (
             for column in *columns {
                 if let Some(text) = row.get(column).and_then(Json::as_str)
                     && !text.trim().is_empty()
+                    && plain(text)
                 {
                     lines.push(text);
                 }
@@ -135,6 +138,12 @@ pub fn version_text(state: &Json, older: Option<&Json>, body: Option<&str>) -> (
     (title, lines.join("\n"))
 }
 
+/// Whether a value may be tokenised: never a Locker ciphertext, wherever one turns up (a sealed
+/// cell kept in a state is `lk1:` text, and no plain column holds one).
+pub(super) fn plain(value: &str) -> bool {
+    !value.starts_with(crate::custody::locker_key::LOCKER_CIPHERTEXT_PREFIX)
+}
+
 fn parse(text: &str) -> Result<Json> {
     serde_json::from_str(text).map_err(|source| VaultError::Json {
         context: "a revision's state as the index reads it".to_owned(),
@@ -142,87 +151,119 @@ fn parse(text: &str) -> Result<Json> {
     })
 }
 
-/// The entity's row the past index needs: its `n` and its kind, `None` when it is gone, in the
-/// trash, or of a kind that has no past rows.
-fn eligible(connection: &Connection, id: &str) -> Result<Option<i64>> {
-    let row: Option<(i64, String, Option<String>)> = connection
-        .query_row(
-            "SELECT n, kind, deleted_at FROM entity WHERE id = ?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    Ok(row.and_then(|(n, kind, deleted_at)| {
-        (deleted_at.is_none() && Kind::parse(&kind).is_some_and(has_past)).then_some(n)
-    }))
-}
-
 fn write(connection: &Connection, n: i64, seq: i64, title: &str, body: &str) -> Result<()> {
-    let Some(rowid) = past_rowid(n, seq) else {
-        return Ok(());
-    };
     if title.trim().is_empty() && body.trim().is_empty() {
         return Ok(());
     }
+    let rowid: i64 = connection
+        .prepare_cached(
+            "INSERT INTO search_past_doc (entity_n, revision_seq, title, body)
+             VALUES (?1, ?2, ?3, ?4)
+             RETURNING rowid",
+        )?
+        .query_row(rusqlite::params![n, seq, title, body], |row| row.get(0))?;
     connection
         .prepare_cached("INSERT INTO search_past (rowid, title, body) VALUES (?1, ?2, ?3)")?
         .execute(rusqlite::params![rowid, title, body])?;
-    super::remember(connection, title, body)
+    Ok(())
 }
 
-/// A version was just kept (`history::keep`): index its row. `state` is the state as kept (a
-/// note's words are in `body`, not in it), `seq` the number it was given.
+/// A version was just kept (`history::keep`, in the commit that replaced it): owe the entity to
+/// the index file, whose pass writes the version's row ([`sync`]). The commit that kept a version
+/// changed the entity, so it is queued already; this is the same row, and says so at the place
+/// the version is born.
 ///
 /// # Errors
 /// SQLite's refusal.
 pub(crate) fn version_kept(
     connection: &Connection,
     id: &str,
-    seq: i64,
-    state: &Json,
-    body: Option<&str>,
+    _seq: i64,
+    _state: &Json,
+    _body: Option<&str>,
 ) -> Result<()> {
-    let Some(n) = eligible(connection, id)? else {
-        return Ok(());
-    };
-    let older: Option<String> = if seq > 1 {
-        connection
-            .prepare_cached("SELECT state FROM revision WHERE entity_id = ?1 AND seq = ?2")?
-            .query_row(rusqlite::params![id, seq - 1], |row| row.get(0))
-            .optional()?
-    } else {
-        None
-    };
-    let older = older.as_deref().map(parse).transpose()?;
-    let (title, text) = version_text(state, older.as_ref(), body);
-    write(connection, n, seq, &title, &text)
+    super::queue_id(connection, id)
 }
 
-/// Whether the entity has any past row.
-fn present(connection: &Connection, n: i64) -> Result<bool> {
-    let (low, high) = (n << SEQ_BITS, (n << SEQ_BITS) | ((1 << SEQ_BITS) - 1));
+/// The newest version of an entity that has a row.
+fn newest_present(connection: &Connection, n: i64) -> Result<Option<i64>> {
     Ok(connection
-        .prepare_cached("SELECT 1 FROM search_past WHERE rowid BETWEEN ?1 AND ?2 LIMIT 1")?
-        .exists(rusqlite::params![low, high])?)
+        .prepare_cached(
+            "SELECT revision_seq FROM search_past_doc
+              WHERE entity_n = ?1
+              ORDER BY revision_seq DESC
+              LIMIT 1",
+        )?
+        .query_row([n], |row| row.get(0))
+        .optional()?)
 }
 
-/// The rows of a live entity are there: written when it has none (it came out of the trash, or
-/// the index was thrown away). Work is the entity's own versions, once.
+/// THE ROWS OF A LIVE ENTITY ARE THERE: every version after the newest one that has a row is
+/// written (all of them for an entity with none: it came out of the trash, or the index was
+/// thrown away). Work is the versions since the last pass, plus the one before them.
+///
+/// A version's row names the words that version introduced, so it never changes once written, and
+/// the rows are exactly the rows a rebuild writes.
 ///
 /// # Errors
 /// SQLite's refusal.
-pub(crate) fn ensure(connection: &Connection, id: &str) -> Result<()> {
-    let Some(n) = eligible(connection, id)? else {
-        return Ok(());
-    };
-    let has_versions = connection
-        .prepare_cached("SELECT 1 FROM revision WHERE entity_id = ?1 LIMIT 1")?
-        .exists([id])?;
-    if !has_versions || present(connection, n)? {
+pub(super) fn sync(connection: &Connection, n: i64, id: &str, kind: Kind) -> Result<()> {
+    if !has_past(kind) {
         return Ok(());
     }
-    for (seq, title, text) in texts(connection, id)? {
+    let last = newest_present(connection, n)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT seq, state, body FROM revision WHERE entity_id = ?1 AND seq >= ?2 ORDER BY seq",
+    )?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let rows = statement
+        .query_map(rusqlite::params![id_bytes, last.unwrap_or(1)], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut older: Option<Json> = None;
+    for (seq, state, body) in rows {
+        let state = parse(&state)?;
+        if last.is_none_or(|last| seq > last) {
+            let (title, text) = version_text(&state, older.as_ref(), body.as_deref());
+            write(connection, n, seq, &title, &text)?;
+        }
+        older = Some(state);
+    }
+    Ok(())
+}
+
+/// Populate `search_past` and `search_past_doc` for every live entity with kept revisions in one
+/// ordered scan.
+pub(super) fn rebuild_all(connection: &Connection) -> Result<()> {
+    let mut statement = connection.prepare_cached(
+        "SELECT e.n, r.seq, r.state, r.body
+           FROM revision r
+           JOIN entity e ON e.id = r.entity_id
+          WHERE e.deleted_at IS NULL
+            AND e.kind IN ('note', 'event', 'task', 'person', 'document', 'photo', 'txn', 'workout', 'touch', 'locker_item')
+          ORDER BY e.n, r.seq",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut current_n: Option<i64> = None;
+    let mut older: Option<Json> = None;
+    while let Some(row) = rows.next()? {
+        let n: i64 = row.get(0)?;
+        let seq: i64 = row.get(1)?;
+        let state_text: String = row.get(2)?;
+        let body: Option<String> = row.get(3)?;
+        if current_n != Some(n) {
+            current_n = Some(n);
+            older = None;
+        }
+        let state = parse(&state_text)?;
+        let (title, text) = version_text(&state, older.as_ref(), body.as_deref());
         write(connection, n, seq, &title, &text)?;
+        older = Some(state);
     }
     Ok(())
 }
@@ -232,80 +273,93 @@ pub(crate) fn ensure(connection: &Connection, id: &str) -> Result<()> {
 /// # Errors
 /// SQLite's refusal.
 pub(crate) fn forget_entity(connection: &Connection, n: i64) -> Result<()> {
-    let (low, high) = (n << SEQ_BITS, (n << SEQ_BITS) | ((1 << SEQ_BITS) - 1));
+    let rowids: Vec<i64> = connection
+        .prepare_cached("SELECT rowid FROM search_past_doc WHERE entity_n = ?1")?
+        .query_map([n], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut drop_fts = connection.prepare_cached("DELETE FROM search_past WHERE rowid = ?1")?;
+    for rowid in rowids {
+        drop_fts.execute([rowid])?;
+    }
     connection
-        .prepare_cached("DELETE FROM search_past WHERE rowid BETWEEN ?1 AND ?2")?
-        .execute(rusqlite::params![low, high])?;
+        .prepare_cached("DELETE FROM search_past_doc WHERE entity_n = ?1")?
+        .execute([n])?;
     Ok(())
 }
 
-/// What each kept version of an entity indexes, oldest first: its number, its title and its text.
-fn texts(connection: &Connection, id: &str) -> Result<Vec<(i64, String, String)>> {
-    let mut statement = connection.prepare_cached(
-        "SELECT seq, state, body FROM revision WHERE entity_id = ?1 ORDER BY seq",
-    )?;
-    let rows = statement
-        .query_map([id], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut older: Option<Json> = None;
-    let mut out = Vec::with_capacity(rows.len());
-    for (seq, state, body) in rows {
-        let state = parse(&state)?;
-        let (title, text) = version_text(&state, older.as_ref(), body.as_deref());
-        out.push((seq, title, text));
-        older = Some(state);
-    }
-    Ok(out)
-}
-
-/// The text each earlier version of an item indexes, newest first, for a reader that wants a
-/// snippet of a match found in the past. A Locker item has none.
+/// The text each earlier version of an item indexes, newest first, read directly from
+/// `ix.search_past_doc`. Plain Locker fields are included; sealed cells are never stored.
 ///
 /// # Errors
 /// SQLite's refusal.
 pub fn earlier_texts(connection: &Connection, id: &str) -> Result<Vec<String>> {
-    let kind: Option<String> = connection
-        .query_row("SELECT kind FROM entity WHERE id = ?1", [id], |row| {
-            row.get(0)
-        })
-        .optional()?;
-    if !kind.as_deref().and_then(Kind::parse).is_some_and(has_past) {
-        return Ok(Vec::new());
-    }
-    Ok(texts(connection, id)?
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT d.title, d.body
+           FROM ix.search_past_doc d
+           JOIN entity e ON e.n = d.entity_n
+          WHERE e.id = ?1
+          ORDER BY d.revision_seq DESC",
+    )?;
+    let rows = statement
+        .query_map([id_bytes], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
         .into_iter()
-        .rev()
-        .map(|(_, title, text)| format!("{title}\n{text}"))
+        .map(|(title, body)| format!("{title}\n{body}"))
         .collect())
 }
 
-/// The words a purged entity's past rows hold, each once.
-///
-/// # Errors
-/// SQLite's refusal.
-pub(crate) fn words_of(connection: &Connection, id: &str) -> Result<Vec<String>> {
-    let kind: Option<String> = connection
-        .query_row("SELECT kind FROM entity WHERE id = ?1", [id], |row| {
-            row.get(0)
-        })
-        .optional()?;
-    if !kind.as_deref().and_then(Kind::parse).is_some_and(has_past) {
-        return Ok(Vec::new());
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_past_doc_handles_revision_seq_above_24_bits() {
+        let dir = centraid_ontology::scratch::scratch_dir();
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let vault = crate::Vault::create(dir.join("vault.db")).expect("a vault");
+        vault.found("Test", "Test Owner").expect("founded");
+        let id = crate::test_ids::uuid(99);
+        let id_bytes = crate::id::parse_id_bytes(&id).expect("id bytes");
+        vault
+            .commit(|tx| {
+                tx.insert_entity(&id, Kind::Note, "Current", "2026-03-01T09:00:00.000Z")?;
+                tx.connection()
+                    .execute("INSERT INTO note (id, body) VALUES (?1, 'now')", [id_bytes])?;
+                Ok(())
+            })
+            .expect("commits");
+
+        let large_seq: i64 = (1_i64 << 24) + 42;
+        vault
+            .commit(|tx| {
+                let n: i64 = tx.connection().query_row(
+                    "SELECT n FROM entity WHERE id = ?1",
+                    [id_bytes],
+                    |row| row.get(0),
+                )?;
+                write(tx.connection(), n, large_seq, "OldTitle", "quokka_past")?;
+                assert_eq!(newest_present(tx.connection(), n)?, Some(large_seq));
+                let found: i64 = tx.connection().query_row(
+                    "SELECT count(*) FROM search_past t
+                       JOIN search_past_doc d ON d.rowid = t.rowid
+                      WHERE search_past MATCH '\"quokka_past\"'
+                        AND d.entity_n = ?1 AND d.revision_seq = ?2",
+                    rusqlite::params![n, large_seq],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(found, 1);
+                let texts = earlier_texts(tx.connection(), &id)?;
+                assert_eq!(texts, vec!["OldTitle\nquokka_past".to_owned()]);
+                forget_entity(tx.connection(), n)?;
+                assert_eq!(newest_present(tx.connection(), n)?, None);
+                Ok(())
+            })
+            .expect("writes and cleans up");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
-    let mut seen = HashSet::new();
-    let mut words = Vec::new();
-    for (_, title, text) in texts(connection, id)? {
-        for word in super::distinct_words(&[&title, &text]) {
-            if seen.insert(word.clone()) {
-                words.push(word);
-            }
-        }
-    }
-    Ok(words)
 }

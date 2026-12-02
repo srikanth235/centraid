@@ -4,9 +4,9 @@
 //! ## Where `K` is, and where it is not
 //!
 //! `K` is the 24 words' own leaf, `seed / vault'(i) / locker'`
-//! (`centraid_identity::derive`). The core derives it at open into its
-//! in-memory keyring and hands it to a Locker session after the phone's unlock;
-//! it is **never a file** and this crate never holds it. Every function here
+//! (`centraid_identity::derive`). The core re-derives it only after the phone's
+//! owner check and holds it in the volatile Locker session until relock; it is
+//! **never a file** and this crate never holds it. Every function here
 //! takes the key **by value**, so there is no ambient `K` for a read path to
 //! reach for. The vault stores only the live generation's **id**, in
 //! `locker_key`, and a restore from the 24 words re-derives the same `K` for
@@ -22,7 +22,7 @@
 //! reason Locker is usable on a phone in airplane mode.
 //!
 //! Wire form `lk1:<base64(nonce ‖ ct ‖ tag)>`, AES-256-GCM, a fresh random
-//! 96-bit nonce per value, **AAD = `<rowId>‖<keyId>`**. The `keyId` half is as
+//! 96-bit nonce per value, **AAD = `lk1\x1f<rowId>‖<keyId>`**. The `keyId` half is as
 //! load-bearing as the row half: a ciphertext is unopenable under a generation
 //! it was not sealed with, so a mismatch is a *distinguishable* refusal rather
 //! than a corrupt secret.
@@ -46,6 +46,7 @@ use aes_gcm::aead::{Aead, Payload};
 use aes_gcm::{Aes256Gcm, KeyInit};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use rusqlite::OptionalExtension;
 
 /// `K` is 32 bytes. Anything else is not a Locker key.
 pub const LOCKER_KEY_BYTES: usize = 32;
@@ -64,7 +65,7 @@ const TAG_BYTES: usize = 16;
 /// still needs.
 pub const LOCKER_ENCRYPTED_COLUMNS: &[(&str, &str, &[&str])] = &[
     ("locker_item_field", "id", &["value_sealed"]),
-    ("locker_item_passkey", "item_id", &["private_key"]),
+    ("locker_item_passkey", "id", &["private_key"]),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,10 +137,10 @@ pub fn live_locker_key_id(connection: &rusqlite::Connection) -> Result<Option<St
     })
 }
 
-/// AAD binding a ciphertext to its row AND its key generation.
+/// AAD binding a ciphertext to its format version, its row, AND its key generation.
 #[must_use]
 pub fn locker_aad(row_id: &str, key_id: &str) -> String {
-    format!("{row_id}‖{key_id}")
+    format!("lk1\x1f{row_id}‖{key_id}")
 }
 
 /// The structural predicate, not a prefix test: a plaintext that merely begins
@@ -326,9 +327,11 @@ impl crate::file::Vault {
             })? {
                 return Ok(live);
             }
+            let created_at_ms =
+                crate::clock::parse_iso_ms(&created_at).unwrap_or_else(|| self.clock().now_ms());
             tx.connection().execute(
                 "INSERT INTO locker_key (key_id, created_at) VALUES (?1, ?2)",
-                (&key_id, &created_at),
+                rusqlite::params![&key_id, created_at_ms],
             )?;
             Ok(key_id.clone())
         })
@@ -340,41 +343,77 @@ impl crate::file::Vault {
     }
 
     /// The unlocks the phone refused since the last one it allowed, and when
-    /// the latest was (#1146): `(0, None)` on a vault with no key row yet.
-    /// Plain figures on the Locker's one key row — they are the shell's report,
-    /// written by `locker.mark_unlock_failed` and cleared by
-    /// `locker.mark_unlocked`, and they hold nothing a locked Locker hides.
+    /// the latest was (#1146): `(0, None)` on a vault with no refused unlock yet.
+    /// Kept in a device-local sidecar beside `vault.db` so failed passcode attempts
+    /// never mutate `vault.db` or dirty backup ranges.
     ///
     /// # Errors
     /// A failed read.
     pub fn locker_failed_unlocks(&self) -> crate::error::Result<(u32, Option<String>)> {
-        self.read(|connection| {
-            let mut statement =
-                connection.prepare("SELECT failed_unlocks, failed_unlock_at FROM locker_key")?;
-            let mut rows = statement.query([])?;
-            Ok(match rows.next()? {
-                Some(row) => (
-                    u32::try_from(row.get::<_, i64>(0)?).unwrap_or(u32::MAX),
-                    row.get(1)?,
-                ),
-                None => (0, None),
-            })
-        })
+        read_failed_unlocks(self.path())
     }
+}
 
-    /// One built-in sealed cell of a LIVE item, for a reveal. `None` when no
-    /// live item has `item_id` or `column` is not one of the five sealed item
-    /// cells; `Some(SealedItemCell { ciphertext: None, key_id: None })` when
-    /// the live item has no value stored for that field.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct UnlockAttempts {
+    failed_unlocks: u32,
+    failed_unlock_at: Option<String>,
+}
+
+fn unlocks_sidecar_path(vault_path: &std::path::Path) -> std::path::PathBuf {
+    let mut name = vault_path.file_stem().unwrap_or_default().to_os_string();
+    name.push(".unlocks.json");
+    vault_path.with_file_name(name)
+}
+
+pub(crate) fn read_failed_unlocks(
+    vault_path: &std::path::Path,
+) -> crate::error::Result<(u32, Option<String>)> {
+    let path = unlocks_sidecar_path(vault_path);
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            let state: UnlockAttempts = serde_json::from_slice(&bytes).unwrap_or_default();
+            Ok((state.failed_unlocks, state.failed_unlock_at))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((0, None)),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(crate) fn write_failed_unlocks(
+    vault_path: &std::path::Path,
+    failed_unlocks: u32,
+    failed_unlock_at: Option<&str>,
+) -> crate::error::Result<()> {
+    let path = unlocks_sidecar_path(vault_path);
+    let tmp = path.with_extension("json.tmp");
+    let state = UnlockAttempts {
+        failed_unlocks,
+        failed_unlock_at: failed_unlock_at.map(str::to_owned),
+    };
+    let bytes =
+        serde_json::to_vec(&state).map_err(|error| crate::error::VaultError::Invariant {
+            context: format!("serializing unlock attempts: {error}"),
+        })?;
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+impl crate::file::Vault {
+    /// One single-instance built-in secret of a LIVE item, by its stable `field_key`
+    /// (`password`, `card_number`, `otp_seed`), for a reveal. `None` when no live item has
+    /// `item_id` or `field_key` is not a built-in secret key; `Some` with no ciphertext when the
+    /// live item holds no value for it.
     ///
     /// # Errors
     /// A failed read.
     pub fn locker_sealed_item_cell(
         &self,
         item_id: &str,
-        column: &str,
+        field_key: &str,
     ) -> crate::error::Result<Option<SealedItemCell>> {
-        if !crate::commands::locker::SEALED_ITEM_CELLS.contains(&column) {
+        if !crate::commands::locker::secret_keys().contains(&field_key) {
             return Ok(None);
         }
         self.read(|connection| {
@@ -383,37 +422,24 @@ impl crate::file::Vault {
                    FROM locker_item i
                    JOIN entity e ON e.id = i.id
                    LEFT JOIN locker_item_field f
-                     ON f.item_id = i.id AND f.field_key = ?2
+                     ON f.item_id = i.id AND f.field_key = ?2 AND f.single = 1
                   WHERE i.id = ?1 AND e.deleted_at IS NULL",
             )?;
-            let mut rows = statement.query([item_id, column])?;
+            let mut rows = statement.query([item_id, field_key])?;
             Ok(match rows.next()? {
-                Some(row) => {
-                    let ciphertext: Option<String> = row.get(0)?;
-                    let ciphertext = ciphertext.filter(|value| !value.is_empty());
-                    Some(SealedItemCell {
-                        key_id: if ciphertext.is_some() {
-                            row.get(1)?
-                        } else {
-                            None
-                        },
-                        ciphertext,
-                    })
-                }
+                Some(row) => Some(cell_of(row.get(0)?, row.get(1)?)),
                 None => None,
             })
         })
     }
 
-    /// One custom field's sealed value, for a reveal (#1047 T2). `None` when
-    /// no field `field_id` of a LIVE item `item_id` exists, or the field is not
-    /// of the `sealed` kind — the same `None` for each, so a reveal adds no
-    /// existence oracle beside the item's own (#873's sidecar rule: a trashed
-    /// item's sidecars stop revealing with it).
+    /// One sealed secret's value, for a reveal behind the owner check. `None` when no field
+    /// `field_id` of a LIVE item `item_id` exists or it is not a `sealed` field: the same `None`
+    /// for each, so a reveal adds no existence oracle beside the item's own. A one-time-code
+    /// seed is never answered here; [`Self::locker_otp_field_cell`] hands it to the core, which
+    /// shows the code and never the seed.
     ///
-    /// The ciphertext's additional data binds it to the FIELD's id, not the
-    /// item's: a new sealed field carries the id it was sealed against
-    /// (D-1020-L9), and `locker.set_field` refuses one that does not.
+    /// The ciphertext's additional data binds it to the FIELD's id, not the item's.
     ///
     /// # Errors
     /// A failed read.
@@ -422,12 +448,30 @@ impl crate::file::Vault {
         item_id: &str,
         field_id: &str,
     ) -> crate::error::Result<Option<SealedItemCell>> {
-        self.field_cell(item_id, field_id, "sealed")
+        let (Some(item_bytes), Some(field_bytes)) = (
+            crate::id::try_parse_id_bytes(item_id),
+            crate::id::try_parse_id_bytes(field_id),
+        ) else {
+            return Ok(None);
+        };
+        self.read(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT f.value_sealed, f.key_id
+                   FROM locker_item_field f
+                   JOIN entity i ON i.id = f.item_id
+                  WHERE f.id = ?1 AND f.item_id = ?2
+                    AND f.kind = 'sealed' AND i.deleted_at IS NULL",
+            )?;
+            let mut rows = statement.query([field_bytes, item_bytes])?;
+            Ok(match rows.next()? {
+                Some(row) => Some(cell_of(row.get(0)?, row.get(1)?)),
+                None => None,
+            })
+        })
     }
 
-    /// One custom one-time-code (`otp`) field's sealed seed, for the rolling code and for an
-    /// export: never for a reveal, which refuses a seed. Bound to the FIELD's id like a sealed
-    /// field's value, and `None` in the same cases (no live item, no such field, not `otp`).
+    /// One one-time-code field's sealed seed, for the core to compute the current code from.
+    /// `None` unless `field_id` is an `otp` field of a LIVE item `item_id`.
     ///
     /// # Errors
     /// A failed read.
@@ -436,16 +480,134 @@ impl crate::file::Vault {
         item_id: &str,
         field_id: &str,
     ) -> crate::error::Result<Option<SealedItemCell>> {
-        self.field_cell(item_id, field_id, "otp")
+        let (Some(item_bytes), Some(field_bytes)) = (
+            crate::id::try_parse_id_bytes(item_id),
+            crate::id::try_parse_id_bytes(field_id),
+        ) else {
+            return Ok(None);
+        };
+        self.read(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT f.value_sealed, f.key_id
+                   FROM locker_item_field f
+                   JOIN entity i ON i.id = f.item_id
+                  WHERE f.id = ?1 AND f.item_id = ?2
+                    AND f.kind = 'otp' AND i.deleted_at IS NULL",
+            )?;
+            let mut rows = statement.query([field_bytes, item_bytes])?;
+            Ok(match rows.next()? {
+                Some(row) => Some(cell_of(row.get(0)?, row.get(1)?)),
+                None => None,
+            })
+        })
     }
 
-    /// One sealed cell of a LIVE item as an EARLIER version held it, for a reveal of a changed
-    /// secret: a built-in cell (`column`, one of the sealed item cells) or, when `field_id`
-    /// is stated, that field row's `sealed`-kind value. `None` when the item is not live, the
-    /// version is not in its history, or the cell is not one a reveal may open (a one-time-code
-    /// seed is `SEED_NOT_SHOWN` for the item and for a field, as it is live). The ciphertext is
-    /// as the version kept it, bound to the same field id and key generation it was sealed with, so
-    /// the core opens it with the same key and the same AAD as the live cell.
+    /// One passkey's sealed private key, for the core to sign with behind the unlock. `None`
+    /// unless the passkey is one of a LIVE item's.
+    ///
+    /// # Errors
+    /// A failed read.
+    pub fn locker_sealed_passkey_cell(
+        &self,
+        item_id: &str,
+        passkey_id: &str,
+    ) -> crate::error::Result<Option<SealedItemCell>> {
+        let (Some(item_bytes), Some(passkey_bytes)) = (
+            crate::id::try_parse_id_bytes(item_id),
+            crate::id::try_parse_id_bytes(passkey_id),
+        ) else {
+            return Ok(None);
+        };
+        self.read(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT p.private_key, p.key_id
+                   FROM locker_item_passkey p JOIN entity i ON i.id = p.item_id
+                  WHERE p.id = ?1 AND p.item_id = ?2 AND i.deleted_at IS NULL",
+            )?;
+            let mut rows = statement.query([passkey_bytes, item_bytes])?;
+            Ok(match rows.next()? {
+                Some(row) => Some(cell_of(row.get(0)?, row.get(1)?)),
+                None => None,
+            })
+        })
+    }
+
+    /// A sealed file of a LIVE item, for the core to open: the stored (sealed) bytes' hash, and
+    /// the sealed cell that holds its name and media type. With `seq`, the file as that earlier
+    /// version held it, from the history slot `field:<id>` (a replaced or removed file stays
+    /// readable). The bytes are `lkf1` ciphertext; opening them is the core's.
+    ///
+    /// # Errors
+    /// A failed read.
+    pub fn locker_sealed_file(
+        &self,
+        item_id: &str,
+        field_id: &str,
+        seq: Option<i64>,
+    ) -> crate::error::Result<Option<SealedFile>> {
+        let (Some(item_bytes), Some(field_bytes)) = (
+            crate::id::try_parse_id_bytes(item_id),
+            crate::id::try_parse_id_bytes(field_id),
+        ) else {
+            return Ok(None);
+        };
+        self.read(|connection| {
+            let live: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM locker_item i JOIN entity e ON e.id = i.id
+                  WHERE i.id = ?1 AND e.deleted_at IS NULL",
+                [item_bytes],
+                |row| row.get(0),
+            )?;
+            if live != 1 {
+                return Ok(None);
+            }
+            let Some(seq) = seq else {
+                let mut statement = connection.prepare(
+                    "SELECT value_blob, value_sealed, key_id FROM locker_item_field
+                      WHERE id = ?1 AND item_id = ?2 AND kind = 'file'",
+                )?;
+                let mut rows = statement.query([field_bytes, item_bytes])?;
+                return Ok(match rows.next()? {
+                    Some(row) => Some(SealedFile {
+                        blob: crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?),
+                        name: cell_of(row.get(1)?, row.get(2)?),
+                    }),
+                    None => None,
+                });
+            };
+            let Some(state) = crate::history::version_state(connection, item_id, seq)? else {
+                return Ok(None);
+            };
+            let row = state
+                .get("locker_item_field")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|row| text_of(row, "id").as_deref() == Some(field_id));
+            let Some(row) = row.filter(|row| text_of(row, "kind").as_deref() == Some("file"))
+            else {
+                return Ok(None);
+            };
+            let slot = format!("field:{field_id}");
+            let blob: Option<String> = connection
+                .query_row(
+                    "SELECT blob FROM revision_blob WHERE entity_id = ?1 AND seq = ?2 AND slot = ?3",
+                    rusqlite::params![item_bytes, seq, slot],
+                    |row| Ok(crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?)),
+                )
+                .optional()?;
+            Ok(blob.map(|blob| SealedFile {
+                blob,
+                name: cell_of(text_of(row, "value_sealed"), text_of(row, "key_id")),
+            }))
+        })
+    }
+
+    /// One sealed field of a LIVE item as an EARLIER version held it, for a reveal of a changed
+    /// secret. `None` when the item is not live or the version does not hold that `sealed` field;
+    /// a one-time-code seed is never answered. The ciphertext is as the version kept it, bound to the same
+    /// field id and key generation it was sealed with, so the core opens it with the same key
+    /// and the same AAD as the live cell.
     ///
     /// # Errors
     /// A failed read.
@@ -453,23 +615,16 @@ impl crate::file::Vault {
         &self,
         item_id: &str,
         seq: i64,
-        column: &str,
         field_id: &str,
     ) -> crate::error::Result<Option<SealedItemCell>> {
-        let by_field = !field_id.is_empty();
-        if by_field && column != "value_sealed"
-            || !by_field && !crate::commands::locker::SEALED_ITEM_CELLS.contains(&column)
-        {
+        let Some(item_bytes) = crate::id::try_parse_id_bytes(item_id) else {
             return Ok(None);
-        }
-        if !by_field && column == "otp_seed" {
-            return Ok(None);
-        }
+        };
         self.read(|connection| {
             let live: i64 = connection.query_row(
                 "SELECT COUNT(*) FROM locker_item i JOIN entity e ON e.id = i.id
                   WHERE i.id = ?1 AND e.deleted_at IS NULL",
-                [item_id],
+                [item_bytes],
                 |row| row.get(0),
             )?;
             if live != 1 {
@@ -478,73 +633,44 @@ impl crate::file::Vault {
             let Some(state) = crate::history::version_state(connection, item_id, seq)? else {
                 return Ok(None);
             };
-            let text = |row: &serde_json::Value, name: &str| {
-                row.get(name)
-                    .and_then(serde_json::Value::as_str)
-                    .filter(|value| !value.is_empty())
-                    .map(str::to_owned)
-            };
             let field = state
                 .get("locker_item_field")
                 .and_then(serde_json::Value::as_array)
                 .into_iter()
                 .flatten()
-                .find(|row| {
-                    if by_field {
-                        text(row, "id").as_deref() == Some(field_id)
-                    } else {
-                        text(row, "field_key").as_deref() == Some(column)
-                    }
-                });
-            match field {
-                Some(row) if text(row, "kind").as_deref() == Some("sealed") => {
-                    let ciphertext = text(row, "value_sealed");
-                    Ok(Some(SealedItemCell {
-                        key_id: ciphertext.as_ref().and_then(|_| text(row, "key_id")),
-                        ciphertext,
-                    }))
-                }
-                None if !by_field => Ok(Some(SealedItemCell {
-                    ciphertext: None,
-                    key_id: None,
-                })),
-                _ => Ok(None),
-            }
-        })
-    }
-
-    fn field_cell(
-        &self,
-        item_id: &str,
-        field_id: &str,
-        kind: &str,
-    ) -> crate::error::Result<Option<SealedItemCell>> {
-        self.read(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT f.value_sealed, f.key_id
-                   FROM locker_item_field f
-                   JOIN entity i ON i.id = f.item_id
-                  WHERE f.id = ?1 AND f.item_id = ?2
-                    AND f.kind = ?3 AND i.deleted_at IS NULL",
-            )?;
-            let mut rows = statement.query([field_id, item_id, kind])?;
-            Ok(match rows.next()? {
-                Some(row) => {
-                    let ciphertext: Option<String> = row.get(0)?;
-                    let ciphertext = ciphertext.filter(|value| !value.is_empty());
-                    Some(SealedItemCell {
-                        key_id: if ciphertext.is_some() {
-                            row.get(1)?
-                        } else {
-                            None
-                        },
-                        ciphertext,
-                    })
-                }
-                None => None,
+                .find(|row| text_of(row, "id").as_deref() == Some(field_id));
+            Ok(match field {
+                Some(row) if text_of(row, "kind").as_deref() == Some("sealed") => Some(cell_of(
+                    text_of(row, "value_sealed"),
+                    text_of(row, "key_id"),
+                )),
+                _ => None,
             })
         })
     }
+}
+
+fn text_of(row: &serde_json::Value, name: &str) -> Option<String> {
+    row.get(name)
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+fn cell_of(ciphertext: Option<String>, key_id: Option<String>) -> SealedItemCell {
+    let ciphertext = ciphertext.filter(|value| !value.is_empty());
+    SealedItemCell {
+        key_id: if ciphertext.is_some() { key_id } else { None },
+        ciphertext,
+    }
+}
+
+/// A sealed file as it is at rest: the hash of its `lkf1` bytes in the content store, and the
+/// sealed cell holding its name and media type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedFile {
+    pub blob: String,
+    pub name: SealedItemCell,
 }
 
 #[cfg(test)]
@@ -573,7 +699,7 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO locker_key (key_id, created_at) \
-                 VALUES ('k-1', '2026-01-01T00:00:00.000Z')",
+                 VALUES ('k-1', 1767225600000)",
                 [],
             )
             .unwrap();
@@ -585,50 +711,46 @@ mod tests {
     }
 
     fn insert_item(connection: &rusqlite::Connection, item_id: &str, password: &str, key_id: &str) {
+        let item_bytes = crate::id::parse_id_bytes(item_id).unwrap();
         connection
             .execute(
                 "INSERT INTO entity (id, kind, title, created_at, updated_at) \
-                 VALUES (?1, 'locker_item', 'a login', '2026-01-01T00:00:00.000Z', \
-                         '2026-01-01T00:00:00.000Z')",
-                [item_id],
+                 VALUES (?1, 'locker_item', 'a login', 1767225600000, 1767225600000)",
+                [item_bytes],
             )
             .unwrap();
         connection
             .execute(
                 "INSERT INTO locker_item (id, type) VALUES (?1, 'login')",
-                [item_id],
+                [item_bytes],
             )
             .unwrap();
-        let field_id = crate::commands::locker::built_in_field_id(item_id, "password");
+        let field_id = crate::commands::locker::field_id_of(item_id, "password");
+        let field_bytes = crate::id::parse_id_bytes(&field_id).unwrap();
         connection
             .execute(
                 "INSERT INTO locker_item_field \
-                   (id, item_id, field_key, section, label, kind, value_sealed, \
-                    created_at, updated_at, key_id) \
-                 VALUES (?1, ?2, 'password', '', 'Password', 'sealed', ?3, \
-                         '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ?4)",
-                (&field_id, item_id, password, key_id),
+                   (id, item_id, item_type, field_key, single, section, label, kind, value_sealed, \
+                    created_at, updated_at, key_id, value_set_at) \
+                 VALUES (?1, ?2, 'login', 'password', 1, '', 'Password', 'sealed', ?3, \
+                         1767225600000, 1767225600000, ?4, 1767225600000)",
+                rusqlite::params![field_bytes, item_bytes, password, key_id],
             )
             .unwrap();
     }
 
     #[test]
-    fn a_second_generation_is_unrepresentable() {
+    fn a_second_generation_is_representable_for_rekeying() {
         let fixture = founded();
-        let error = fixture
+        let inserted = fixture
             .connection
             .execute(
                 "INSERT INTO locker_key (key_id, created_at) \
-                 VALUES ('k-2', '2026-01-02T00:00:00.000Z')",
+                 VALUES ('k-2', 1767312000000)",
                 [],
             )
-            .unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("CHECK constraint failed: id = 1"),
-            "the singleton key must refuse a second row: {error}"
-        );
+            .expect("second key generation inserts without rebuilding locker_key");
+        assert_eq!(inserted, 1);
     }
 
     /// THE FOUNDED `locker_key` IS ONE ROW (R-1047-D2): the table carries the generation's id
@@ -662,14 +784,8 @@ mod tests {
         assert_eq!(objects, ["locker_key"]);
         assert_eq!(
             columns,
-            [
-                "id",
-                "key_id",
-                "created_at",
-                "failed_unlocks",
-                "failed_unlock_at"
-            ],
-            "no `retired_at`"
+            ["key_id", "created_at"],
+            "no `id`, `retired_at`, or `failed_unlocks`"
         );
         assert_eq!(live.as_deref(), Some("k-1"));
     }
@@ -722,8 +838,8 @@ mod tests {
         let key = [0x5a_u8; LOCKER_KEY_BYTES];
         let secrets = ["s3cret", "otp-seed-bytes", "4111111111111111"];
         for (index, plaintext) in secrets.iter().enumerate() {
-            let item = format!("item-{index}");
-            let field_id = crate::commands::locker::built_in_field_id(&item, "password");
+            let item = crate::test_ids::uuid(index as u64 + 1);
+            let field_id = crate::commands::locker::field_id_of(&item, "password");
             let sealed = encrypt_under_locker_key(&key, "k-1", &field_id, plaintext).unwrap();
             insert_item(&fixture.connection, &item, &sealed, "k-1");
         }
@@ -736,7 +852,7 @@ mod tests {
         let cells = statement
             .query_map([], |row| {
                 Ok((
-                    row.get::<_, String>(0)?,
+                    crate::id::get_id(row, 0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                 ))

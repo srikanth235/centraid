@@ -1,156 +1,227 @@
-//! `cargo xtask model-pin`: the one command that writes the model record (#1188 C1).
+//! `cargo xtask model-pin`: write the v0 unified bundle manifest (`crates/assist/model.json`).
 //!
-//! It reads the model file you name (size and SHA-256 are computed here, never typed), takes the
-//! tool-catalogue and prompt hashes from the runtime (`cargo run -p centraid-assist --example
-//! runtime_hashes`, so they are the ones the build computes), checks the URL is a Hugging Face file
-//! pinned to a commit, and writes `crates/assist/model.json`. The record that stood becomes
-//! `previous` (the two-model window) unless `--replace` is given. Nothing is fetched or uploaded.
+//! Computes SHA-256 and byte sizes from the local GGUF files (never typed), reads the base
+//! model's special tokens from its GGUF tokenizer metadata, reads `centraid.*` lineage keys
+//! from an adapter's GGUF header, validates `PROTOCOL_HASH`, commit-pinned Hugging Face URLs,
+//! and `AdapterLineage`, and writes `crates/assist/model.json`. Nothing is fetched or uploaded.
 
 use std::io::Read;
 use std::path::Path;
-use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
-use serde_json::Value;
+use centraid_assist::bundle::{
+    AdapterEval, AdapterLineage, AssetPin, BundleSpec, GgufLineageHeader, ModelManifest,
+    adapter_problems, is_pinned_hf_url, problems, validate_gguf_lineage,
+};
+use centraid_assist::manifest::PROTOCOL_HASH;
 use sha2::{Digest, Sha256};
 
-/// Where the record lives, from the repository root.
 const RECORD: &str = "crates/assist/model.json";
 
-pub struct Base<'a> {
+pub struct AssetInput<'a> {
     pub url: &'a str,
     pub file: &'a Path,
-    pub tools_mode: &'a str,
-    pub score: Option<f64>,
-    pub replace: bool,
 }
 
-/// An adapter, pinned against whichever base the record holds once the base (if any) is written.
-pub struct AdapterPin<'a> {
+pub struct AdapterInput<'a> {
     pub url: &'a str,
     pub file: &'a Path,
-    pub score: Option<f64>,
+    pub dataset_tag: Option<&'a str>,
+    pub dataset_sha256: Option<&'a str>,
+    pub heldout_tag: Option<&'a str>,
+    pub trained_catalog_hash: Option<&'a str>,
+    pub git_commit: Option<&'a str>,
+    pub seed: Option<u64>,
+    pub eval: Option<AdapterEval>,
 }
 
 pub struct Pin<'a> {
-    pub base: Option<Base<'a>>,
-    pub adapter: Option<AdapterPin<'a>>,
+    pub base: Option<AssetInput<'a>>,
+    pub mmproj: Option<AssetInput<'a>>,
+    pub adapter: Option<AdapterInput<'a>>,
     pub no_adapter: bool,
+    pub keep_compatible: bool,
 }
 
 pub fn run(root: &Path, pin: &Pin<'_>) -> Result<()> {
-    if pin.base.is_none() && pin.adapter.is_none() && !pin.no_adapter {
+    if pin.base.is_none() && pin.mmproj.is_none() && pin.adapter.is_none() && !pin.no_adapter {
         bail!(
-            "name a base (--url, --file, --tools-mode), an adapter (--adapter-url, --adapter-file) or --no-adapter"
+            "specify at least one of --url/--file (base), --mmproj-url/--mmproj-file, \
+             --adapter-url/--adapter-file, or --no-adapter"
         );
     }
+
     let path = root.join(RECORD);
-    let mut record: Value = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_else(|| serde_json::json!({"current": Value::Null, "previous": Value::Null}));
-    if let Some(base) = &pin.base {
-        write_base(root, base, &mut record)?;
-    }
-    if pin.no_adapter {
-        record.as_object_mut().map(|o| o.remove("adapter"));
-    }
-    if let Some(adapter) = &pin.adapter {
-        let entry = adapter_entry(root, adapter, &record)?;
-        println!(
-            "model-pin: adapter {}, {} bytes, sha256 {}, trained against the base {}",
-            adapter.url, entry["bytes"], entry["sha256"], entry["base_sha256"]
-        );
-        record["adapter"] = entry;
-    } else if let Some(standing) = record.get("adapter").cloned() {
-        // a new base leaves the adapter made for the old one behind: it would never be used
-        if standing["base_sha256"] != record["current"]["sha256"] {
-            record.as_object_mut().map(|o| o.remove("adapter"));
-            println!("model-pin: dropped the adapter, which was made for the base that stood");
+    let mut manifest: ModelManifest = if path.is_file() {
+        let raw =
+            std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        serde_json::from_str(&raw).with_context(|| format!("parse {}", path.display()))?
+    } else {
+        ModelManifest {
+            current: BundleSpec {
+                protocol_hash: PROTOCOL_HASH.to_owned(),
+                base: AssetPin {
+                    url: String::new(),
+                    file_name: String::new(),
+                    sha256: String::new(),
+                    bytes: 0,
+                    special_tokens: Vec::new(),
+                    special_tokens_source: None,
+                },
+                mmproj: AssetPin {
+                    url: String::new(),
+                    file_name: String::new(),
+                    sha256: String::new(),
+                    bytes: 0,
+                    special_tokens: Vec::new(),
+                    special_tokens_source: None,
+                },
+                adapter: None,
+            },
+            compatible: Vec::new(),
         }
+    };
+
+    let standing = manifest.current.clone();
+    manifest.current.protocol_hash = PROTOCOL_HASH.to_owned();
+
+    if let Some(base) = &pin.base {
+        let asset = build_base_asset(base)?;
+        if pin.keep_compatible
+            && !standing.base.sha256.is_empty()
+            && standing.base.sha256 != asset.sha256
+            && standing.protocol_hash == PROTOCOL_HASH
+            && !manifest
+                .compatible
+                .iter()
+                .any(|c| c.base.sha256 == standing.base.sha256)
+        {
+            manifest.compatible.push(standing);
+        } else if !pin.keep_compatible {
+            manifest.compatible.clear();
+        }
+        println!(
+            "model-pin: base {}, {} bytes, sha256 {}",
+            asset.file_name, asset.bytes, asset.sha256
+        );
+        manifest.current.base = asset;
     }
-    std::fs::write(&path, serde_json::to_string_pretty(&record)? + "\n")
+
+    if let Some(mmproj) = &pin.mmproj {
+        let asset = build_plain_asset(mmproj)?;
+        println!(
+            "model-pin: mmproj {}, {} bytes, sha256 {}",
+            asset.file_name, asset.bytes, asset.sha256
+        );
+        manifest.current.mmproj = asset;
+    }
+
+    if pin.no_adapter {
+        manifest.current.adapter = None;
+        println!("model-pin: cleared adapter (zero-shot base + mmproj)");
+    } else if let Some(adapter) = &pin.adapter {
+        let lineage = build_adapter_lineage(adapter, &manifest.current)?;
+        println!(
+            "model-pin: adapter {}, {} bytes, sha256 {}, dataset {}",
+            lineage.asset.file_name, lineage.asset.bytes, lineage.asset.sha256, lineage.dataset_tag
+        );
+        manifest.current.adapter = Some(lineage);
+    } else if let Some(existing) = &manifest.current.adapter
+        && existing.base_sha256 != manifest.current.base.sha256
+    {
+        manifest.current.adapter = None;
+        println!("model-pin: dropped adapter trained for prior base");
+    }
+
+    let found = problems(&manifest.current);
+    if !found.is_empty() {
+        bail!(
+            "refusing to write invalid {RECORD}:\n- {}",
+            found.join("\n- ")
+        );
+    }
+
+    std::fs::write(&path, serde_json::to_string_pretty(&manifest)? + "\n")
         .with_context(|| format!("write {}", path.display()))?;
     println!("model-pin: wrote {RECORD}");
     Ok(())
 }
 
-/// The adapter's entry: size and digest from the file, the base it is for from the record, the
-/// catalogue and prompt hashes from the runtime in the base's mode.
-fn adapter_entry(root: &Path, adapter: &AdapterPin<'_>, record: &Value) -> Result<Value> {
-    let file_name = adapter
-        .url
-        .rsplit('/')
+fn file_name_from_url(url: &str) -> Result<String> {
+    if !is_pinned_hf_url(url) {
+        bail!("url must be a commit-pinned Hugging Face URL: {url}");
+    }
+    url.rsplit('/')
         .next()
         .filter(|name| !name.is_empty())
-        .ok_or_else(|| anyhow!("{} has no file name", adapter.url))?
-        .to_owned();
-    let (sha256, bytes) = digest(adapter.file)?;
-    let current = record
-        .get("current")
-        .filter(|current| !current.is_null())
-        .ok_or_else(|| anyhow!("pin the base first: the record holds none"))?;
-    let mode = current["tools_mode"]
-        .as_str()
-        .ok_or_else(|| anyhow!("the base names no tools_mode"))?;
-    let hashes = runtime_hashes(root)?;
-    let hashes = hashes
-        .get(mode)
-        .ok_or_else(|| anyhow!("{mode:?} is not a catalogue mode"))?;
-    Ok(serde_json::json!({
-        "url": adapter.url,
-        "file_name": file_name,
-        "sha256": sha256,
-        "bytes": bytes,
-        "base_sha256": current["sha256"],
-        "tools_hash": hashes["tools_hash"],
-        "prompt_hash": hashes["prompt_hash"],
-        "score": adapter.score,
-    }))
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow!("{url} has no file name"))
 }
 
-/// Write `current` (and `previous`) into `record`, leaving anything else in it (the adapter) as it
-/// stood.
-fn write_base(root: &Path, pin: &Base<'_>, record: &mut Value) -> Result<()> {
-    let file_name = pin
-        .url
-        .rsplit('/')
-        .next()
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| anyhow!("{} has no file name", pin.url))?
-        .to_owned();
-    let (sha256, bytes) = digest(pin.file)?;
-    let hashes = runtime_hashes(root)?;
-    let mode = hashes
-        .get(pin.tools_mode)
-        .ok_or_else(|| anyhow!("{:?} is not a catalogue mode", pin.tools_mode))?;
-    let entry = serde_json::json!({
-        "url": pin.url,
-        "file_name": file_name,
-        "sha256": sha256,
-        "bytes": bytes,
-        "tools_mode": pin.tools_mode,
-        "tools_hash": mode["tools_hash"],
-        "prompt_hash": mode["prompt_hash"],
-        "special_tokens": gguf_specials(pin.file)?,
-        "special_tokens_source": "file",
-        "score": pin.score,
-    });
-    let standing = record.get("current").filter(|c| !c.is_null()).cloned();
-    let previous = if pin.replace {
-        Value::Null
-    } else {
-        standing
-            .filter(|current| current["sha256"] != entry["sha256"])
-            .unwrap_or(Value::Null)
+fn build_base_asset(input: &AssetInput<'_>) -> Result<AssetPin> {
+    let file_name = file_name_from_url(input.url)?;
+    let (sha256, bytes) = digest(input.file)?;
+    let special_tokens = gguf_specials(input.file)?;
+    Ok(AssetPin {
+        url: input.url.to_owned(),
+        file_name,
+        sha256,
+        bytes,
+        special_tokens,
+        special_tokens_source: Some("file".to_owned()),
+    })
+}
+
+fn build_plain_asset(input: &AssetInput<'_>) -> Result<AssetPin> {
+    let file_name = file_name_from_url(input.url)?;
+    let (sha256, bytes) = digest(input.file)?;
+    Ok(AssetPin {
+        url: input.url.to_owned(),
+        file_name,
+        sha256,
+        bytes,
+        special_tokens: Vec::new(),
+        special_tokens_source: None,
+    })
+}
+
+fn build_adapter_lineage(input: &AdapterInput<'_>, bundle: &BundleSpec) -> Result<AdapterLineage> {
+    let asset = build_plain_asset(&AssetInput {
+        url: input.url,
+        file: input.file,
+    })?;
+    let hdr = gguf_lineage(input.file)?.context("adapter GGUF has no training lineage")?;
+    let lineage = AdapterLineage {
+        asset,
+        dataset_tag: input.dataset_tag.unwrap_or(&hdr.dataset_tag).to_owned(),
+        dataset_sha256: input
+            .dataset_sha256
+            .unwrap_or(&hdr.dataset_sha256)
+            .to_owned(),
+        heldout_tag: input.heldout_tag.unwrap_or(&hdr.heldout_tag).to_owned(),
+        trained_catalog_hash: input
+            .trained_catalog_hash
+            .unwrap_or(&hdr.trained_catalog_hash)
+            .to_owned(),
+        protocol_hash: PROTOCOL_HASH.to_owned(),
+        base_sha256: bundle.base.sha256.clone(),
+        git_commit: input.git_commit.unwrap_or(&hdr.git_commit).to_owned(),
+        seed: input.seed.unwrap_or(hdr.seed),
+        eval: Some(input.eval.as_ref().unwrap_or(&hdr.eval).clone()),
     };
-    record["current"] = entry;
-    record["previous"] = previous;
-    println!(
-        "model-pin: base {file_name}, {bytes} bytes, sha256 {sha256}, mode {}",
-        pin.tools_mode
-    );
-    Ok(())
+    let mismatches = validate_gguf_lineage(&hdr, &lineage);
+    if !mismatches.is_empty() {
+        bail!(
+            "adapter GGUF header disagrees with requested pin: {}",
+            mismatches.join(", ")
+        );
+    }
+
+    let found = adapter_problems(bundle, &lineage);
+    if !found.is_empty() {
+        bail!("invalid adapter lineage:\n- {}", found.join("\n- "));
+    }
+    Ok(lineage)
 }
 
 /// The control and user-defined tokens of a GGUF file's tokenizer, sorted: what the engine
@@ -163,89 +234,67 @@ pub fn gguf_specials(file: &Path) -> Result<Vec<String>> {
     read_specials(&mut reader).with_context(|| format!("read the tokenizer of {}", file.display()))
 }
 
-fn read_specials(reader: &mut impl Read) -> Result<Vec<String>> {
-    fn u32_of(r: &mut impl Read) -> Result<u32> {
-        let mut b = [0u8; 4];
-        r.read_exact(&mut b)?;
-        Ok(u32::from_le_bytes(b))
+/// Reads embedded `centraid.*` lineage keys from an adapter GGUF header when present.
+pub fn gguf_lineage(file: &Path) -> Result<Option<GgufLineageHeader>> {
+    let mut reader = std::io::BufReader::new(
+        std::fs::File::open(file).with_context(|| format!("open {}", file.display()))?,
+    );
+    read_lineage(&mut reader).with_context(|| format!("read lineage of {}", file.display()))
+}
+
+fn u32_of(r: &mut impl Read) -> Result<u32> {
+    let mut b = [0u8; 4];
+    r.read_exact(&mut b)?;
+    Ok(u32::from_le_bytes(b))
+}
+
+fn u64_of(r: &mut impl Read) -> Result<u64> {
+    let mut b = [0u8; 8];
+    r.read_exact(&mut b)?;
+    Ok(u64::from_le_bytes(b))
+}
+
+fn string_of(r: &mut impl Read) -> Result<String> {
+    let len = usize::try_from(u64_of(r)?)?;
+    if len > 1 << 24 {
+        bail!("a string of {len} bytes in the metadata");
     }
-    fn u64_of(r: &mut impl Read) -> Result<u64> {
-        let mut b = [0u8; 8];
-        r.read_exact(&mut b)?;
-        Ok(u64::from_le_bytes(b))
+    let mut bytes = vec![0u8; len];
+    r.read_exact(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn skip_bytes(r: &mut impl Read, n: u64) -> Result<()> {
+    let copied = std::io::copy(&mut r.take(n), &mut std::io::sink())?;
+    if copied != n {
+        bail!("the metadata ends early");
     }
-    fn string_of(r: &mut impl Read) -> Result<String> {
-        let len = usize::try_from(u64_of(r)?)?;
-        if len > 1 << 24 {
-            bail!("a string of {len} bytes in the metadata");
+    Ok(())
+}
+
+fn skip_value(r: &mut impl Read, kind: u32) -> Result<()> {
+    match kind {
+        0 | 1 | 7 => skip_bytes(r, 1),
+        2 | 3 => skip_bytes(r, 2),
+        4..=6 => skip_bytes(r, 4),
+        10..=12 => skip_bytes(r, 8),
+        8 => {
+            string_of(r)?;
+            Ok(())
         }
-        let mut bytes = vec![0u8; len];
-        r.read_exact(&mut bytes)?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
-    }
-    fn skip(r: &mut impl Read, n: u64) -> Result<()> {
-        let copied = std::io::copy(&mut r.take(n), &mut std::io::sink())?;
-        if copied != n {
-            bail!("the metadata ends early");
+        9 => {
+            let item = u32_of(r)?;
+            let count = u64_of(r)?;
+            for _ in 0..count {
+                skip_value(r, item)?;
+            }
+            Ok(())
         }
-        Ok(())
+        other => bail!("a metadata value of kind {other}"),
     }
-    // `tokens` and `types` are filled as the keys go by
-    enum Held {
-        Tokens(Vec<String>),
-        Types(Vec<i32>),
-    }
-    fn value(r: &mut impl Read, kind: u32, keep: Option<&str>) -> Result<Option<Held>> {
-        Ok(match kind {
-            0 | 1 | 7 => {
-                skip(r, 1)?;
-                None
-            }
-            2 | 3 => {
-                skip(r, 2)?;
-                None
-            }
-            4..=6 => {
-                skip(r, 4)?;
-                None
-            }
-            10..=12 => {
-                skip(r, 8)?;
-                None
-            }
-            8 => {
-                string_of(r)?;
-                None
-            }
-            9 => {
-                let item = u32_of(r)?;
-                let count = u64_of(r)?;
-                match (keep, item) {
-                    (Some("tokenizer.ggml.tokens"), 8) => {
-                        let mut all = Vec::new();
-                        for _ in 0..count {
-                            all.push(string_of(r)?);
-                        }
-                        Some(Held::Tokens(all))
-                    }
-                    (Some("tokenizer.ggml.token_type"), 5) => {
-                        let mut all = Vec::new();
-                        for _ in 0..count {
-                            all.push(u32_of(r)? as i32);
-                        }
-                        Some(Held::Types(all))
-                    }
-                    _ => {
-                        for _ in 0..count {
-                            value(r, item, None)?;
-                        }
-                        None
-                    }
-                }
-            }
-            other => bail!("a metadata value of kind {other}"),
-        })
-    }
+}
+
+fn read_gguf_header(reader: &mut impl Read) -> Result<u64> {
     let mut magic = [0u8; 4];
     reader.read_exact(&mut magic)?;
     if &magic != b"GGUF" {
@@ -256,15 +305,41 @@ fn read_specials(reader: &mut impl Read) -> Result<Vec<String>> {
         bail!("GGUF version {version} is not read");
     }
     let _tensors = u64_of(reader)?;
-    let entries = u64_of(reader)?;
+    u64_of(reader)
+}
+
+fn read_specials(reader: &mut impl Read) -> Result<Vec<String>> {
+    let entries = read_gguf_header(reader)?;
     let (mut tokens, mut types) = (None, None);
     for _ in 0..entries {
         let key = string_of(reader)?;
         let kind = u32_of(reader)?;
-        match value(reader, kind, Some(&key))? {
-            Some(Held::Tokens(all)) => tokens = Some(all),
-            Some(Held::Types(all)) => types = Some(all),
-            None => {}
+        if kind == 9 {
+            let item = u32_of(reader)?;
+            let count = u64_of(reader)?;
+            match (key.as_str(), item) {
+                ("tokenizer.ggml.tokens", 8) => {
+                    let mut all = Vec::new();
+                    for _ in 0..count {
+                        all.push(string_of(reader)?);
+                    }
+                    tokens = Some(all);
+                }
+                ("tokenizer.ggml.token_type", 5) => {
+                    let mut all = Vec::new();
+                    for _ in 0..count {
+                        all.push(u32_of(reader)? as i32);
+                    }
+                    types = Some(all);
+                }
+                _ => {
+                    for _ in 0..count {
+                        skip_value(reader, item)?;
+                    }
+                }
+            }
+        } else {
+            skip_value(reader, kind)?;
         }
     }
     let tokens = tokens.ok_or_else(|| anyhow!("the file has no tokenizer.ggml.tokens"))?;
@@ -279,6 +354,128 @@ fn read_specials(reader: &mut impl Read) -> Result<Vec<String>> {
     specials.sort();
     specials.dedup();
     Ok(specials)
+}
+
+fn read_lineage(reader: &mut impl Read) -> Result<Option<GgufLineageHeader>> {
+    let entries = read_gguf_header(reader)?;
+    let mut dataset_tag = None;
+    let mut dataset_sha256 = None;
+    let mut heldout_tag = None;
+    let mut trained_catalog_hash = None;
+    let mut protocol_hash = None;
+    let mut base_sha256 = None;
+    let mut git_commit = None;
+    let mut seed = None;
+    let mut eval = None;
+
+    for _ in 0..entries {
+        let key = string_of(reader)?;
+        let kind = u32_of(reader)?;
+        match (key.as_str(), kind) {
+            ("centraid.dataset_tag", 8) => dataset_tag = Some(string_of(reader)?),
+            ("centraid.dataset_sha256", 8) => dataset_sha256 = Some(string_of(reader)?),
+            ("centraid.heldout_tag", 8) => heldout_tag = Some(string_of(reader)?),
+            ("centraid.trained_catalog_hash", 8) => {
+                trained_catalog_hash = Some(string_of(reader)?);
+            }
+            ("centraid.protocol_hash", 8) => protocol_hash = Some(string_of(reader)?),
+            ("centraid.base_sha256", 8) => base_sha256 = Some(string_of(reader)?),
+            ("centraid.git_commit", 8) => git_commit = Some(string_of(reader)?),
+            ("centraid.eval", 8) => eval = Some(serde_json::from_str(&string_of(reader)?)?),
+            ("centraid.seed", 10) => seed = Some(u64_of(reader)?),
+            ("centraid.seed", 4) => seed = Some(u64::from(u32_of(reader)?)),
+            ("centraid.seed", 8) => {
+                let s = string_of(reader)?;
+                seed = s.parse::<u64>().ok();
+            }
+            _ => skip_value(reader, kind)?,
+        }
+    }
+
+    let any_present = dataset_tag.is_some()
+        || dataset_sha256.is_some()
+        || heldout_tag.is_some()
+        || trained_catalog_hash.is_some()
+        || protocol_hash.is_some()
+        || base_sha256.is_some()
+        || git_commit.is_some();
+
+    if !any_present {
+        return Ok(None);
+    }
+
+    Ok(Some(GgufLineageHeader {
+        dataset_tag: dataset_tag.context("GGUF missing dataset_tag")?,
+        dataset_sha256: dataset_sha256.context("GGUF missing dataset_sha256")?,
+        heldout_tag: heldout_tag.context("GGUF missing heldout_tag")?,
+        trained_catalog_hash: trained_catalog_hash.context("GGUF missing trained_catalog_hash")?,
+        protocol_hash: protocol_hash.context("GGUF missing protocol_hash")?,
+        base_sha256: base_sha256.context("GGUF missing base_sha256")?,
+        git_commit: git_commit.context("GGUF missing git_commit")?,
+        seed: seed.context("GGUF missing seed")?,
+        eval: eval.context("GGUF missing eval")?,
+    }))
+}
+
+/// Verify the released bytes independently of the manifest that names them.
+pub fn verify_recorded_adapters() -> Result<()> {
+    let manifest = centraid_assist::bundle::manifest();
+    let local_dir = std::env::var_os("CENTRAID_ASSIST_ASSET_DIR").map(std::path::PathBuf::from);
+    for bundle in std::iter::once(&manifest.current).chain(&manifest.compatible) {
+        let Some(adapter) = &bundle.adapter else {
+            continue;
+        };
+        let invalid = adapter_problems(bundle, adapter);
+        anyhow::ensure!(
+            invalid.is_empty(),
+            "invalid pinned adapter: {}",
+            invalid.join(", ")
+        );
+        if let Some(dir) = &local_dir {
+            verify_adapter_bytes(adapter, &dir.join(&adapter.asset.file_name))?;
+        } else {
+            let tmp = tempfile::NamedTempFile::new()?;
+            let status = std::process::Command::new("curl")
+                .args([
+                    "--fail",
+                    "--silent",
+                    "--show-error",
+                    "--location",
+                    "--proto",
+                    "=https",
+                    "--proto-redir",
+                    "=https",
+                    "--output",
+                ])
+                .arg(tmp.path())
+                .arg(&adapter.asset.url)
+                .status()
+                .context("fetch pinned adapter GGUF")?;
+            anyhow::ensure!(
+                status.success(),
+                "could not fetch {}",
+                adapter.asset.file_name
+            );
+            verify_adapter_bytes(adapter, tmp.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn verify_adapter_bytes(adapter: &AdapterLineage, file: &Path) -> Result<()> {
+    let (sha, bytes) = digest(file)?;
+    anyhow::ensure!(
+        sha == adapter.asset.sha256 && bytes == adapter.asset.bytes,
+        "pinned adapter bytes or SHA-256 mismatch"
+    );
+    let header = gguf_lineage(file)?.context("pinned adapter has no embedded lineage")?;
+    let errors = validate_gguf_lineage(&header, adapter);
+    anyhow::ensure!(
+        errors.is_empty(),
+        "pinned adapter lineage mismatch: {}",
+        errors.join(", ")
+    );
+    Ok(())
 }
 
 fn digest(file: &Path) -> Result<(String, u64)> {
@@ -305,39 +502,16 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub(crate) fn runtime_hashes(root: &Path) -> Result<Value> {
-    let out = Command::new("cargo")
-        .args([
-            "run",
-            "-q",
-            "-p",
-            "centraid-assist",
-            "--example",
-            "runtime_hashes",
-        ])
-        .current_dir(root)
-        .output()
-        .context("run the runtime-hashes example")?;
-    if !out.status.success() {
-        bail!(
-            "runtime_hashes failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    serde_json::from_slice(&out.stdout).context("read the runtime's hashes")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::read_specials;
+    use super::{read_lineage, read_specials};
 
     fn string(out: &mut Vec<u8>, text: &str) {
         out.extend((text.len() as u64).to_le_bytes());
         out.extend(text.as_bytes());
     }
 
-    /// A GGUF header with a few unrelated entries and a four-token vocabulary.
-    fn gguf() -> Vec<u8> {
+    fn gguf_base() -> Vec<u8> {
         let mut out = b"GGUF".to_vec();
         out.extend(3u32.to_le_bytes());
         out.extend(0u64.to_le_bytes());
@@ -365,11 +539,63 @@ mod tests {
         out
     }
 
+    fn gguf_adapter() -> Vec<u8> {
+        let mut out = b"GGUF".to_vec();
+        out.extend(3u32.to_le_bytes());
+        out.extend(0u64.to_le_bytes());
+        out.extend(9u64.to_le_bytes());
+        for (k, v) in [
+            (
+                "centraid.eval",
+                r#"{"id_em":0.9,"unseen_em":0.8,"schema_mutation_em":0.7}"#,
+            ),
+            ("centraid.dataset_tag", "assist-data@v0"),
+            (
+                "centraid.dataset_sha256",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            ),
+            ("centraid.heldout_tag", "assist-heldout@v0"),
+            (
+                "centraid.trained_catalog_hash",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            ),
+            (
+                "centraid.protocol_hash",
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            ),
+            (
+                "centraid.base_sha256",
+                "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            ),
+            (
+                "centraid.git_commit",
+                "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            ),
+        ] {
+            string(&mut out, k);
+            out.extend(8u32.to_le_bytes());
+            string(&mut out, v);
+        }
+        string(&mut out, "centraid.seed");
+        out.extend(10u32.to_le_bytes());
+        out.extend(42u64.to_le_bytes());
+        out
+    }
+
     #[test]
     fn control_and_user_defined_tokens_are_read_sorted() {
-        let bytes = gguf();
+        let bytes = gguf_base();
         let specials = read_specials(&mut bytes.as_slice()).unwrap();
         assert_eq!(specials, ["<think>", "<|im_start|>"]);
+    }
+
+    #[test]
+    fn adapter_lineage_keys_are_read_from_gguf_header() {
+        let bytes = gguf_adapter();
+        let lineage = read_lineage(&mut bytes.as_slice()).unwrap().unwrap();
+        assert_eq!(lineage.dataset_tag, "assist-data@v0");
+        assert_eq!(lineage.heldout_tag, "assist-heldout@v0");
+        assert_eq!(lineage.seed, 42);
     }
 
     #[test]

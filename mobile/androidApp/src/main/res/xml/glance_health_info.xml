@@ -5,11 +5,11 @@
   timer is the inexact alarm `HealthWidget` sets for the snapshot's `refresh_after`. Sizes: 2x2 by
   default, resizable to 4x2. Name and description are the generated strings, because the launcher
   reads them before any code runs.
-  Privacy ruling (as Agenda's, #1173): body figures never show on a locked phone, so the widget is
+  Body figures never show on a locked phone, so the widget is
   `home_screen` only, never `keyguard`.
 -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:description="@string/glance_widget_health_description"
+    android:description="@string/widget_health_description"
     android:initialLayout="@layout/glance_health_small"
     android:maxResizeHeight="180dp"
     android:maxResizeWidth="320dp"

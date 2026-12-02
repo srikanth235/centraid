@@ -1,0 +1,139 @@
+//! Reminders' smart lists (`AndroidReminders.dc.html`, `Today.dc.html`): the four tiles and the
+//! Completed bar on the root, and Today's groups (main's `reminders/buckets.rs`).
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_domain::apps::reminders::SmartCounts;
+
+use super::selector::{Handler, Sel};
+use crate::strings::{Locale, fill, reminders as words};
+
+pub const SMART_PREFIX: &str = "reminders/smart/";
+pub const SMART_LISTS: [&str; 5] = ["today", "scheduled", "all", "starred", "completed"];
+
+/// Morning ends, and Afternoon begins, at this hour; Tonight begins at the next. The cuts are the
+/// product's call until the owner rules.
+const AFTERNOON_FROM: &str = "12:00";
+const TONIGHT_FROM: &str = "18:00";
+
+#[must_use]
+pub fn label(locale: Locale, list: &str) -> String {
+    match list {
+        "scheduled" => words::list_scheduled(locale),
+        "all" => words::list_all(locale),
+        "starred" => words::list_starred(locale),
+        "completed" => words::list_completed(locale),
+        _ => words::list_today(locale),
+    }
+}
+
+fn tile(
+    sel: &mut Sel,
+    locale: Locale,
+    list: &str,
+    count: Option<i64>,
+    (icon, hue): (&str, &str),
+) -> wire::RoomCategoryTile {
+    let name = label(locale, list);
+    let count_label = count.map(|n| n.max(0).to_string()).unwrap_or_default();
+    let a11y_label = if count_label.is_empty() {
+        name.clone()
+    } else {
+        fill(
+            &words::smart_spoken(locale),
+            &[("list", &name), ("count", &count_label)],
+        )
+    };
+    wire::RoomCategoryTile {
+        selector_id: sel.on(
+            format!("smart/{list}"),
+            Handler::Open(format!("{SMART_PREFIX}{list}")),
+        ),
+        label: name,
+        count_label,
+        glyph: Some(wire::RoomGlyph {
+            icon: icon.to_owned(),
+            hue_key: hue.to_owned(),
+            tinted: false,
+        }),
+        a11y_label,
+        trailing: String::new(),
+    }
+}
+
+#[must_use]
+pub fn smart_lists(sel: &mut Sel, locale: Locale, counts: SmartCounts) -> wire::RoomBlock {
+    let lists = vec![
+        tile(
+            sel,
+            locale,
+            "today",
+            Some(counts.today),
+            ("Calendar", "blue"),
+        ),
+        tile(
+            sel,
+            locale,
+            "scheduled",
+            Some(counts.scheduled),
+            ("Clock", "raspberry"),
+        ),
+        tile(sel, locale, "all", Some(counts.all), ("Inbox", "graphite")),
+        tile(
+            sel,
+            locale,
+            "starred",
+            Some(counts.starred),
+            ("Star", "app.reminders"),
+        ),
+    ];
+    let mut completed = tile(sel, locale, "completed", None, ("Check", "graphite"));
+    completed.trailing = words::logbook(locale);
+    wire::RoomBlock {
+        kind: Some(wire::room_block::Kind::CategoryGrid(
+            wire::RoomCategoryGrid {
+                tiles: lists,
+                bar: Some(completed),
+                card: false,
+            },
+        )),
+    }
+}
+
+/// Which of Today's groups a task due today falls in: its clock time cut at 12:00 and 18:00, or the
+/// untimed head ("Today") when it has no time.
+#[must_use]
+pub fn part_of(time: &str) -> usize {
+    if time.is_empty() {
+        0
+    } else if time < AFTERNOON_FROM {
+        1
+    } else if time < TONIGHT_FROM {
+        2
+    } else {
+        3
+    }
+}
+
+#[must_use]
+pub fn part_heading(locale: Locale, part: usize) -> String {
+    match part {
+        1 => words::part_morning(locale),
+        2 => words::part_afternoon(locale),
+        3 => words::part_tonight(locale),
+        _ => words::list_today(locale),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn today_cuts_at_noon_and_six() {
+        assert_eq!(part_of(""), 0);
+        assert_eq!(part_of("09:30"), 1);
+        assert_eq!(part_of("12:00"), 2);
+        assert_eq!(part_of("17:59"), 2);
+        assert_eq!(part_of("18:00"), 3);
+    }
+}

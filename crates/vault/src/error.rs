@@ -227,6 +227,15 @@ impl From<rusqlite::Error> for VaultError {
                 detail: error.to_string(),
             };
         }
+        if matches!(
+            error,
+            rusqlite::Error::SqliteFailure(inner, _)
+                if inner.code == rusqlite::ErrorCode::AuthorizationForStatementDenied
+        ) {
+            return Self::Invariant {
+                context: crate::lookups::REFUSAL.to_owned(),
+            };
+        }
         Self::Sqlite(error)
     }
 }

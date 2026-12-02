@@ -8,10 +8,14 @@
 //!   vault's convention) unless front matter says `title:`; its folder, if it had one
 //!   below the picked root, is its notebook (the top folder only); its words are the file
 //!   without the front matter.
-//! - **`[[links]]` become links.** The note command already compiles `[[Title]]` into a
-//!   `links` edge; the parse only has to normalise Obsidian's `[[Title|alias]]` and
+//! - **`[[links]]` become mentions.** The note command rebuilds a note's `mention` rows from its
+//!   words on every save; the parse only has to normalise Obsidian's `[[Title|alias]]` and
 //!   `[[Title#Heading]]` to `[[Title]]`, because the vault resolves a title and nothing
 //!   narrower.
+//! - **A dated note is a journal entry.** Front matter `journal: 2026-03-01` is the note's
+//!   `journal_on` and `mood:` its mood (read only beside a day), and an export writes both back.
+//! - **An asset travels beside its note**: `<Folder>/<Stem>.assets/<name>`. On import such a
+//!   file (the shell hands it over as a held blob, not text) joins the note of that stem.
 //! - **`#tags` become tags.** An inline `#tag` outside code (not a heading: a `#` followed
 //!   by a space is one), and front matter `tags:` in any of its three spellings. The
 //!   `#tag` stays in the words, as Obsidian keeps it.
@@ -28,6 +32,10 @@ use crate::portable::zip::ZipWriter;
 pub struct SourceFile {
     pub path: String,
     pub text: String,
+    /// The hash of the bytes the shell has put in the content store, for a file that is not text
+    /// (an asset). `None` for a text file.
+    pub blob: Option<String>,
+    pub media_type: Option<String>,
 }
 
 /// A file read as a note.
@@ -37,6 +45,8 @@ pub struct Parsed {
     pub body: String,
     pub tags: Vec<String>,
     pub notebook: Option<String>,
+    pub journal_on: Option<String>,
+    pub mood: Option<String>,
 }
 
 const EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
@@ -57,7 +67,7 @@ pub fn is_readable(path: &str) -> bool {
 /// words and no name.
 #[must_use]
 pub fn parse(file: &SourceFile) -> Option<Parsed> {
-    if !is_readable(&file.path) {
+    if file.blob.is_some() || !is_readable(&file.path) {
         return None;
     }
     let (front, rest) = split_front_matter(&file.text);
@@ -72,7 +82,11 @@ pub fn parse(file: &SourceFile) -> Option<Parsed> {
     let notebook = notebook.filter(|folder| !folder.is_empty() && !folder.starts_with('.'));
     let mut title = stem.to_owned();
     let mut tags: Vec<String> = Vec::new();
+    let mut journal_on = None;
+    let mut mood = None;
     if let Some(front) = front {
+        journal_on = front_value(front, "journal").filter(|day| !day.is_empty());
+        mood = front_value(front, "mood").filter(|mood| !mood.trim().is_empty());
         if let Some(named) = front_value(front, "title").filter(|named| !named.is_empty()) {
             title = named;
         }
@@ -93,8 +107,35 @@ pub fn parse(file: &SourceFile) -> Option<Parsed> {
         body,
         tags,
         notebook,
+        journal_on,
+        mood,
     })
 }
+
+/// Where an asset file belongs: `(the note's folder, the note's stem)` for a path like
+/// `Trip/Paris.assets/pic.png`, with the asset's own name. `None` for any other path.
+#[must_use]
+pub fn asset_owner(path: &str) -> Option<((Option<String>, String), String)> {
+    let mut parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    let name = parts.pop()?;
+    let holder = parts.pop()?;
+    let stem = holder.strip_suffix(ASSETS_SUFFIX)?;
+    let folder = parts.first().map(|folder| (*folder).trim().to_owned());
+    Some(((folder, stem.trim().to_lowercase()), name.to_owned()))
+}
+
+/// The note a parsed file would be, as an asset's owner key: the same `(folder, stem)` pair.
+#[must_use]
+pub fn owner_key(path: &str) -> Option<(Option<String>, String)> {
+    let mut parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    let name = parts.pop()?;
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let folder = parts.first().map(|folder| (*folder).trim().to_owned());
+    Some((folder, stem.trim().to_lowercase()))
+}
+
+/// The folder an exported note's assets sit in, beside it.
+pub const ASSETS_SUFFIX: &str = ".assets";
 
 /// `---` … `---` at the very top, if there is one.
 fn split_front_matter(text: &str) -> (Option<&str>, &str) {
@@ -155,10 +196,15 @@ fn front_tags(front: &str) -> Vec<String> {
         {
             in_list = false;
             if name.trim().eq_ignore_ascii_case("tags") || name.trim().eq_ignore_ascii_case("tag") {
-                let value = value.trim().trim_start_matches('[').trim_end_matches(']');
+                let value = value.trim();
                 if value.is_empty() {
                     in_list = true;
+                } else if value.starts_with('[')
+                    && let Ok(tags) = serde_json::from_str::<Vec<String>>(value)
+                {
+                    out.extend(tags.into_iter().map(|tag| clean_tag(&tag)));
                 } else {
+                    let value = value.trim_start_matches('[').trim_end_matches(']');
                     out.extend(value.split(',').map(|tag| clean_tag(unquote(tag))));
                 }
             }
@@ -401,22 +447,42 @@ pub fn zip(entries: &[Entry]) -> Vec<u8> {
 /// one, and its tags as a front-matter list, so a re-import finds them again. Links stay
 /// as written.
 #[must_use]
-pub fn markdown_of(title: &str, body: &str, tags: &[String]) -> String {
+pub fn markdown_of(
+    title: &str,
+    body: &str,
+    tags: &[String],
+    journal_on: Option<&str>,
+    mood: Option<&str>,
+) -> String {
     let mut out = String::new();
     // The title is the file's name, and a name loses what a file system refuses and is cut short:
     // when it would not read back as the title, the file says the title itself.
     let named = file_stem(title) != title.trim();
-    if named || !tags.is_empty() {
+    // A body beginning with a BOM is normalized by the importer before it checks
+    // for front matter. An empty header keeps the body from being reinterpreted.
+    let body_needs_front_matter =
+        body.starts_with('\u{feff}') || body.starts_with("---\n") || body.starts_with("---\r\n");
+    if named || !tags.is_empty() || journal_on.is_some() || body_needs_front_matter {
         out.push_str("---\n");
         if named {
             out.push_str("title: ");
             out.push_str(&serde_json::to_string(title).unwrap_or_default());
             out.push('\n');
         }
+        if let Some(day) = journal_on {
+            out.push_str("journal: ");
+            out.push_str(day);
+            out.push('\n');
+            if let Some(mood) = mood {
+                out.push_str("mood: ");
+                out.push_str(&serde_json::to_string(mood).unwrap_or_default());
+                out.push('\n');
+            }
+        }
         if !tags.is_empty() {
-            out.push_str("tags: [");
-            out.push_str(&tags.join(", "));
-            out.push_str("]\n");
+            out.push_str("tags: ");
+            out.push_str(&serde_json::to_string(tags).unwrap_or_else(|_| "[]".to_owned()));
+            out.push('\n');
         }
         out.push_str("---\n\n");
     }
@@ -433,6 +499,8 @@ mod tests {
         SourceFile {
             path: path.to_owned(),
             text: text.to_owned(),
+            blob: None,
+            media_type: None,
         }
     }
 
@@ -449,6 +517,23 @@ mod tests {
         assert!(parsed.body.starts_with("# Paris"));
         assert!(parsed.body.contains("[[Hotel]]") && parsed.body.contains("[[Plan]]"));
         assert!(!parsed.body.contains("---"));
+    }
+
+    #[test]
+    fn a_journal_entrys_day_and_mood_leave_and_come_back() {
+        let text = markdown_of(
+            "Tuesday",
+            "A walk.",
+            &[],
+            Some("2026-03-03"),
+            Some("calm: mostly"),
+        );
+        let parsed = parse(&file("Tuesday.md", &text)).expect("a note");
+        assert_eq!(parsed.journal_on.as_deref(), Some("2026-03-03"));
+        assert_eq!(parsed.mood.as_deref(), Some("calm: mostly"));
+        assert_eq!(parsed.body, "A walk.");
+        let plain = markdown_of("Plain", "Words.", &[], None, Some("calm"));
+        assert!(!plain.contains("mood"), "only an entry carries a mood");
     }
 
     #[test]
@@ -555,19 +640,38 @@ mod tests {
             "x".repeat(300).as_str(),
             "plain",
         ] {
-            let text = markdown_of(title, "Body", &[]);
+            let text = markdown_of(title, "Body", &[], None, None);
             let parsed = parse(&SourceFile {
                 path: format!("{}.md", file_stem(title)),
                 text,
+                blob: None,
+                media_type: None,
             })
             .expect("a note");
             assert_eq!(parsed.title, title);
             assert_eq!(parsed.body, "Body");
         }
         assert_eq!(
-            markdown_of("plain", "Body", &[]),
+            markdown_of("plain", "Body", &[], None, None),
             "Body\n",
             "a plain title adds nothing"
         );
+    }
+
+    #[test]
+    fn markdown_round_trip_preserves_front_matter_lookalikes_and_comma_tags() {
+        for body in ["---\nMeeting notes\n---\nAgenda", "---\n\n# Heading\n\n---"] {
+            let tags = vec!["work, urgent".to_owned()];
+            let text = markdown_of("plain", body, &tags, None, None);
+            let parsed = parse(&SourceFile {
+                path: "plain.md".to_owned(),
+                text,
+                blob: None,
+                media_type: None,
+            })
+            .expect("a note");
+            assert_eq!(parsed.body, body);
+            assert_eq!(parsed.tags, tags);
+        }
     }
 }

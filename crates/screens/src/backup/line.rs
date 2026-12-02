@@ -31,13 +31,14 @@ pub const CLOCK_TOLERANCE_MS: i64 = 5 * MINUTE_MS;
 pub const BACKLOG_STOOD_MS: i64 = DAY_MS;
 
 /// Every reason that can hold items, in the order the line lists them.
-const REASONS: [wire::WaitReason; 13] = [
+const REASONS: [wire::WaitReason; 14] = [
     wire::WaitReason::Wifi,
     wire::WaitReason::Charger,
     wire::WaitReason::Gateway,
     wire::WaitReason::Icloud,
     wire::WaitReason::Bytes,
     wire::WaitReason::Window,
+    wire::WaitReason::Relayed,
     wire::WaitReason::Ask,
     wire::WaitReason::Untrusted,
     wire::WaitReason::Refused,
@@ -269,7 +270,11 @@ pub fn line(
         } as i32,
         ..Default::default()
     };
-    finish(name_the_one_behind(locale, reading, built))
+    if names_a_device(reading, running) {
+        finish(name_the_one_behind(locale, reading, built))
+    } else {
+        finish(built)
+    }
 }
 
 /// "Restoring previews. 312 of 1,240 back." while previews are missing, then "Restoring photos. 410
@@ -307,6 +312,13 @@ pub fn device_name(locale: Locale, destination: &super::reading::Destination) ->
     }
 }
 
+/// Whether the card names its worst device. A device that is only behind is not named while a pass
+/// runs: the pass is what catches it up, and the card says the pass.
+#[must_use]
+pub fn names_a_device(reading: &Reading, running: bool) -> bool {
+    worst(reading).is_some_and(|d| !(running && d.footing() == Footing::Behind))
+}
+
 /// The device furthest from current (rolled back, then full, then behind), if any is not current.
 #[must_use]
 pub fn worst(reading: &Reading) -> Option<&super::reading::Destination> {
@@ -334,6 +346,7 @@ fn name_the_one_behind(
         Footing::Full => words_home::device_full(locale),
         Footing::TooLarge => words_home::device_too_large(locale),
         Footing::Refusing => words_home::device_refusing(locale),
+        Footing::PairAgain => words_home::device_unknown(locale),
         Footing::Paused => words_home::device_paused(locale),
         Footing::TooOld => words_home::device_too_old(locale),
         Footing::Moved => words_home::device_moved(locale),
@@ -346,7 +359,7 @@ fn name_the_one_behind(
     line
 }
 
-/// "Backed up to Srikanth's Mac mini 10 minutes ago": what the devices that are current hold, under
+/// "Backed up to Studio Mac mini 10 minutes ago": what the devices that are current hold, under
 /// the headline that names the one behind. Empty when none is behind or none is current.
 #[must_use]
 pub fn behind_last_good(locale: Locale, reading: &Reading, now_ms: i64) -> String {
@@ -405,9 +418,7 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
             &words_home::device_refusing_reason(locale),
             &[("name", &name)],
         ),
-        _ if worst.reach == wire::WaitReason::PairAgain as i32 => {
-            words::backup_line_pair_again(locale)
-        }
+        Footing::PairAgain => words::backup_line_pair_again(locale),
         _ if worst.reach == wire::WaitReason::Gateway as i32 => match worst.last_seen_ms {
             Some(at) => fill(
                 &words_home::device_silent_since(locale),
@@ -543,6 +554,7 @@ fn waiting_words(locale: Locale, reason: wire::WaitReason, count: u64) -> String
         R::Icloud => words::backup_photos_icloud(locale, count),
         R::Bytes => words::backup_photos_bytes(locale, count),
         R::Window => words::backup_photos_window(locale, count),
+        R::Relayed => words::backup_photos_relayed(locale, count),
         R::Ask => words::backup_wait_ask(locale),
         R::Untrusted => words::backup_wait_untrusted(locale),
         R::Refused => words::backup_wait_refused(locale),
@@ -565,6 +577,7 @@ pub fn row_words(locale: Locale, reason: i32) -> String {
         R::Icloud => words::backup_wait_icloud(locale),
         R::Bytes => words::backup_wait_bytes(locale),
         R::Window => words::backup_wait_window(locale),
+        R::Relayed => words::backup_wait_relayed(locale),
         R::Ask => words::backup_wait_ask(locale),
         R::Untrusted => words::backup_wait_untrusted(locale),
         R::Refused => words::backup_wait_refused(locale),
@@ -597,6 +610,7 @@ fn row_reason(reason: wire::WaitReason) -> wire::backup_waiting_row::Reason {
         R::Icloud => W::Icloud,
         R::Bytes => W::Bytes,
         R::Window => W::Window,
+        R::Relayed => W::Relayed,
         R::Ask => W::Ask,
         R::Untrusted => W::Untrusted,
         R::Refused => W::Refused,

@@ -128,6 +128,9 @@ public data class CoreConfiguration(
             append("{\"shelf\":").append(quote(shelfDir))
             devSeedHex?.let { append(",\"devSeed\":").append(quote(it)) }
             append(",\"uiThreadName\":").append(quote(uiThreadName))
+            if (expectedDigest.isNotBlank() && expectedDigest != ArtifactIdentity.DEV) {
+                append(",\"expectedIdentity\":").append(quote(expectedDigest))
+            }
             if (restoreDamaged) append(",\"restoreDamaged\":true")
             append('}')
             return@buildString
@@ -156,10 +159,12 @@ public data class CoreConfiguration(
             dir: String,
             devSeedHex: String? = null,
             restoreDamaged: Boolean = false,
+            expectedDigest: String = ArtifactIdentity.DEV,
         ): CoreConfiguration =
             CoreConfiguration(
                 databasePath = "${dir.trimEnd('/')}/$FRONT_FILE",
                 create = false,
+                expectedDigest = expectedDigest,
                 shelfDir = dir,
                 devSeedHex = devSeedHex,
                 restoreDamaged = restoreDamaged,

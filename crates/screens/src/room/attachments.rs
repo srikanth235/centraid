@@ -1,0 +1,263 @@
+//! Attach a shell-picked, core-staged file to the item whose detail page opened the picker.
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_domain::apps::entity::AttachmentRow;
+use serde_json::json;
+
+use super::blocks;
+use super::screen::{Event, Input, Outcome};
+use super::selector::{Act, Handler, Sel};
+use crate::strings::{Locale, fill, shared};
+
+const EN: Locale = Locale::En;
+const PREFIX: &str = "attachment:pick:";
+
+/// The tag an edited copy of `home` comes back under, however the shell made it.
+#[must_use]
+pub fn edited_tag(home: &str) -> String {
+    format!("{PREFIX}edited:{home}")
+}
+
+pub fn ask(kind: &str, home: &str) -> Outcome {
+    let suffix = format!("{kind}:{home}");
+    match kind {
+        "scan" => Outcome::effect(
+            &format!("{PREFIX}{suffix}"),
+            wire::shell_effect::Kind::ScanDocument(wire::ShellScanDocument {}),
+        ),
+        "photo" | "edited" => Outcome::effect(
+            &format!("{PREFIX}{suffix}"),
+            wire::shell_effect::Kind::PickPhoto(wire::ShellPickPhoto {
+                multiple: false,
+                video: false,
+                for_chat: false,
+            }),
+        ),
+        _ => Outcome::effect(
+            &format!("{PREFIX}{kind}:{home}"),
+            wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
+                types: Vec::new(),
+                multiple: false,
+            }),
+        ),
+    }
+}
+
+pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
+    let suffix = tag.strip_prefix(PREFIX)?;
+    let Some((kind, home)) = suffix.split_once(':') else {
+        return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
+    };
+    let Input::Effect(result) = input else {
+        return Some(Outcome::default());
+    };
+    let Some(outcome) = result.outcome.as_ref() else {
+        return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
+    };
+    match outcome {
+        wire::shell_effect_result::Outcome::Failed(failed) if failed.cancelled => {
+            Some(Outcome::default())
+        }
+        wire::shell_effect_result::Outcome::Picked(picked) => {
+            let Some(item) = picked.items.first() else {
+                return Some(Outcome::default());
+            };
+            let Some(staged) = item.stage_handle.as_ref() else {
+                return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
+            };
+            let blob = staged.content_hash.as_str();
+            let media_type = item.media_type.trim();
+            if !valid_hash(blob) || media_type.is_empty() || media_type.len() > 128 {
+                return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
+            }
+            let size = i64::try_from(staged.byte_size).ok();
+            let Some(size) = size else {
+                return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
+            };
+            let title = display_name(&item.name);
+            if kind.starts_with("note-") {
+                let act = Act::new(
+                    "note.asset_add",
+                    json!({
+                        "id": home,
+                        "blob": blob,
+                        "name": title,
+                        "media_type": media_type,
+                    }),
+                );
+                return Some(match e.door.act(&act) {
+                    Ok(done) => Outcome::done(&done.sentence, done.undo),
+                    Err(_) => Outcome::refuse(&shared::attachment_unavailable(EN)),
+                });
+            }
+            let is_image = media_type.starts_with("image/");
+            if kind == "edited" && !is_image {
+                return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
+            }
+            let (command, arrived_via) = match (kind, is_image) {
+                ("photo" | "edited", true) => ("photo.add", "picker"),
+                ("scan", true) => ("photo.add", "scan"),
+                ("scan", false) => ("document.add", "scan"),
+                _ => ("document.add", "picker"),
+            };
+            let mut input = json!({
+                "arrived_label": title,
+                "arrived_via": arrived_via,
+                "blob": blob,
+                "media_type": media_type,
+                "size": size,
+            });
+            if !home.is_empty() && kind == "edited" {
+                input["edited_from"] = json!(home);
+            } else if !home.is_empty() {
+                input["home"] = json!(home);
+                input["title"] = json!(title);
+            } else {
+                input["title"] = json!(title);
+            }
+            if command == "photo.add" && kind == "scan" {
+                input["form"] = json!("scan");
+            }
+            let act = Act::new(command, input);
+            Some(match e.door.act(&act) {
+                Ok(done) => Outcome::done(&done.sentence, done.undo),
+                Err(_) => Outcome::refuse(&shared::attachment_unavailable(EN)),
+            })
+        }
+        _ => Some(Outcome::refuse(&shared::attachment_unavailable(EN))),
+    }
+}
+
+#[must_use]
+pub fn item(sel: &mut Sel, att: &AttachmentRow, handler: Handler, hue: &str) -> wire::RoomRow {
+    let photo = att.kind == "photo";
+    let kind = if photo {
+        shared::footer_photo(EN)
+    } else {
+        super::doc_kind::kind_of(&att.media_type, &att.title).name(EN)
+    };
+    let meta = match att.size {
+        Some(size) => fill(
+            &shared::footer_kind_size(EN),
+            &[("kind", &kind), ("size", &super::docs::format_bytes(size))],
+        ),
+        None => kind,
+    };
+    let mark = if photo {
+        blocks::thumb_mark(&att.id, &att.title, hue)
+    } else {
+        blocks::glyph_mark("FileText", hue)
+    };
+    blocks::row(sel, &format!("att/{}", att.id), &att.title, handler)
+        .meta(&meta)
+        .mark(mark)
+        .build()
+}
+
+#[must_use]
+pub fn add_menu(sel: &mut Sel) -> wire::RoomMenu {
+    let item = |sel: &mut Sel, kind: &str, label: String, icon: &str| wire::RoomMenuItem {
+        icon: icon.to_owned(),
+        ..blocks::menu_item(
+            sel,
+            &format!("attach/add/{kind}"),
+            &label,
+            Handler::Tag(format!("attach:{kind}")),
+        )
+    };
+    let photo = item(sel, "photo", shared::footer_add_photo(EN), "Image");
+    let file = item(sel, "file", shared::footer_add_file(EN), "Paperclip");
+    let scan = item(sel, "scan", shared::footer_scan(EN), "Camera");
+    blocks::menu(
+        "attach/add",
+        vec![
+            blocks::menu_section("", vec![photo, file]),
+            blocks::menu_section("", vec![scan]),
+        ],
+        sel,
+    )
+}
+
+fn valid_hash(hash: &str) -> bool {
+    hash.len() == 64
+        && hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn display_name(name: &str) -> String {
+    let leaf = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
+    if leaf.is_empty() || leaf.chars().any(char::is_control) {
+        "Attachment".to_owned()
+    } else {
+        leaf.chars().take(200).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use centraid_api_proto::core_v1 as wire;
+    use centraid_domain::apps::entity::AttachmentRow;
+
+    use super::super::selector::{Handler, Sel};
+    use super::{add_menu, display_name, item, valid_hash};
+
+    fn attached(kind: &str, media_type: &str, size: Option<i64>) -> AttachmentRow {
+        AttachmentRow {
+            id: "a1".to_owned(),
+            kind: kind.to_owned(),
+            title: "Design review deck".to_owned(),
+            media_type: media_type.to_owned(),
+            size,
+        }
+    }
+
+    #[test]
+    fn an_attachment_says_its_kind_and_size_over_its_tile() {
+        let mut sel = Sel::new();
+        let pdf = item(
+            &mut sel,
+            &attached("document", "application/pdf", Some(212_000)),
+            Handler::Back,
+            "notes",
+        );
+        assert_eq!(pdf.meta, "PDF · 212 KB");
+        assert!(matches!(
+            pdf.mark.and_then(|mark| mark.kind),
+            Some(wire::room_mark::Kind::Glyph(_))
+        ));
+        let photo = item(
+            &mut sel,
+            &attached("photo", "", Some(1_400_000)),
+            Handler::Back,
+            "notes",
+        );
+        assert_eq!(photo.meta, "Photo · 1.4 MB");
+        assert!(matches!(
+            photo.mark.and_then(|mark| mark.kind),
+            Some(wire::room_mark::Kind::Thumb(_))
+        ));
+    }
+
+    #[test]
+    fn the_add_menu_leads_with_add_photo_and_add_file() {
+        let menu = add_menu(&mut Sel::new());
+        let first: Vec<&str> = menu.sections[0]
+            .items
+            .iter()
+            .map(|item| item.label.as_str())
+            .collect();
+        assert_eq!(first, ["Add photo", "Add file"]);
+        assert_eq!(menu.sections[1].items[0].label, "Scan");
+    }
+
+    #[test]
+    fn staged_content_hash_and_filename_are_checked_before_command() {
+        assert!(valid_hash(&"a".repeat(64)));
+        assert!(!valid_hash("../secret"));
+        assert!(!valid_hash(&"g".repeat(64)));
+        assert_eq!(display_name("/tmp/scan.pdf"), "scan.pdf");
+        assert_eq!(display_name("C:\\tmp\\scan.pdf"), "scan.pdf");
+        assert_eq!(display_name("../"), "Attachment");
+    }
+}

@@ -1,0 +1,673 @@
+package dev.centraid.android.room
+
+import android.os.Build
+import centraid.core.v1.DeviceGet
+import centraid.core.v1.DeviceRequest
+import centraid.core.v1.ContentRef
+import centraid.core.v1.ContentSource
+import centraid.core.v1.ContentUrlRequest
+import centraid.core.v1.Event
+import centraid.core.v1.Envelope
+import centraid.core.v1.Request
+import centraid.core.v1.RoomCanvasEvent
+import centraid.core.v1.RoomChange
+import centraid.core.v1.RoomEvent
+import centraid.core.v1.RoomOpen
+import centraid.core.v1.RoomLifecycle
+import centraid.core.v1.RoomLoading
+import centraid.core.v1.Room
+import centraid.core.v1.RoomRequest
+import centraid.core.v1.RoomScrolled
+import centraid.core.v1.RoomSend
+import centraid.core.v1.RoomShown
+import centraid.core.v1.RoomTap
+import centraid.core.v1.RoomTransition
+import centraid.core.v1.ShellEffect
+import centraid.core.v1.ShellEffectResult
+import centraid.core.v1.ShellFailed
+import centraid.core.v1.FollowRequest
+import centraid.core.v1.ShareInRequest
+import centraid.core.v1.ShareInResponse
+import dev.centraid.android.kit.EffectReason
+import dev.centraid.android.session.RoomShellEffectPerformer
+import dev.centraid.core.CentraidCore
+import dev.centraid.core.CoreOutcome
+import dev.centraid.core.ShellEffectAnswers
+import dev.centraid.design.KitWords
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.ZoneId
+import java.io.File
+import java.util.LinkedHashSet
+import java.util.LinkedHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+internal class RoomClient internal constructor(
+    private val eventStream: Flow<Event>?,
+    private val callCore: suspend (Envelope) -> CoreOutcome<Envelope>,
+    private val scope: CoroutineScope,
+) {
+    constructor(core: CentraidCore, scope: CoroutineScope) : this(core.events, { core.call(it) }, scope)
+
+    internal constructor(callCore: suspend (Envelope) -> CoreOutcome<Envelope>, scope: CoroutineScope) :
+        this(null, callCore, scope)
+    private val sendLock = Mutex()
+    private val secureCacheLock = Any()
+    private val effectClaimLock = Any()
+    private val photoResolutionLock = Any()
+    private val activePhotoResolutionScopes = mutableMapOf<String, PhotoResolutionState>()
+    private var nextPhotoScopeRevision = 0L
+    private val claimedRoomEffects = LinkedHashSet<Pair<Long, Long>>()
+    private val claimedGlobalControls = LinkedHashSet<Long>()
+    /** Per-instance revision fences reject delayed secure snapshots after their tab was covered. */
+    private val secureRevisionFloors = LinkedHashMap<Long, Long>()
+    /** Invalidates a pending native owner prompt before its cancelled callback can reach Core. */
+    private val ownerPromptCancellationRevision = AtomicLong(0)
+    private val byTab = MutableStateFlow<Map<String, RoomShown>>(emptyMap())
+    private val selectedTab = MutableStateFlow(DEFAULT_TAB)
+    private val appearanceState = MutableStateFlow(APPEARANCE_SYSTEM)
+    private val noticeState = MutableStateFlow<List<String>>(emptyList())
+    @Volatile private var backgrounded = false
+    /** Secure snapshots older than this epoch must never re-enter the rendered cache. */
+    @Volatile private var minimumSecureEpoch = 0L
+    /** A chat room arrived that was not shown before: the facts it decides its phase from go again. */
+    @Volatile var onChatRoomShown: (() -> Unit)? = null
+    private val chatRoomsShown = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    @Volatile var shellEffectPerformer: (suspend (ShellEffect) -> ShellEffectResult)? = null
+    @Volatile var followReadPerformer: (suspend (ShellEffect) -> FollowRequest)? = null
+    private val roomEffectDispatcher = RoomShellEffectPerformer(::performShellEffect)
+
+    val tabs: StateFlow<Map<String, RoomShown>> = byTab.asStateFlow()
+    val activeTab: StateFlow<String> = selectedTab.asStateFlow()
+    val appearance: StateFlow<String> = appearanceState.asStateFlow()
+    val notices: StateFlow<List<String>> = noticeState.asStateFlow()
+
+    fun attach(): Job {
+        val events = eventStream ?: return scope.launch {}
+        return scope.launch {
+            events.collect { event ->
+                event.room?.let(::applyShown)
+                event.effect?.let(::performCoreEffect)
+                if (event.change?.table == "appearance") loadAppearance()
+            }
+        }
+    }
+
+    suspend fun loadAppearance() {
+        val outcome = callCore(
+            Envelope(
+                request_id = 0,
+                request = Request(
+                    device = DeviceRequest(get_ = DeviceGet(key = APPEARANCE_KEY)),
+                ),
+            ),
+        )
+        val response = (outcome as? CoreOutcome.Answered)?.value?.response?.device ?: run {
+            showCoreFailure(outcome)
+            return
+        }
+        appearanceState.value = appearanceValue(response.found, response.value_)
+    }
+
+    suspend fun open(key: String, tab: String = DEFAULT_TAB, root: Boolean = false): CoreOutcome<Unit> =
+        sendLock.withLock {
+            val outcome = callCore(
+                Envelope(
+                    request_id = 0,
+                    request = Request(
+                        room = RoomRequest(
+                            open_ = RoomOpen(
+                                key = key,
+                                tab = tab,
+                                root = root,
+                                platform = PLATFORM,
+                                time_zone = ZoneId.systemDefault().id,
+                                photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
+                                biometry = biometry,
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            applyResponse(outcome, asker = null)
+        }
+
+    suspend fun send(instance: Long, event: RoomEvent): CoreOutcome<Unit> =
+        sendLock.withLock {
+            val outcome = callCore(
+                Envelope(
+                    request_id = 0,
+                    request = Request(
+                        room = RoomRequest(send = RoomSend(instance = instance, event = event)),
+                    ),
+                ),
+            )
+            val result = applyResponse(outcome, asker = instance)
+            result
+        }
+
+    /** What the phone says of itself, for Chat's model plan; sent at launch and on every change. */
+    suspend fun reportDeviceFacts(facts: centraid.core.v1.AssistFacts, modelsDir: String, cacheDir: String): CoreOutcome<Unit> =
+        sendRequest(RoomRequest(facts = centraid.core.v1.RoomDeviceFacts(facts = facts, models_dir = modelsDir, cache_dir = cacheDir)))
+
+    private val lastProgress = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Boolean>>()
+
+    /** How far a model transfer has come, at most once per tenth of a percent. */
+    suspend fun reportDownloadProgress(fileName: String, done: Long, total: Long, waiting: Boolean): CoreOutcome<Unit> {
+        val permille = if (total <= 0L) 0L else (done * 1000L / total).coerceAtMost(1000L)
+        if (lastProgress.put(fileName, permille to waiting) == (permille to waiting)) return CoreOutcome.Answered(Unit)
+        return sendRequest(
+            RoomRequest(
+                progress = centraid.core.v1.RoomDownloadProgress(
+                    file_name = fileName,
+                    done_bytes = done,
+                    total_bytes = total,
+                    waiting_for_wifi = waiting,
+                ),
+            ),
+        )
+    }
+
+    /** What the phone reports on its own: the member did nothing, so a refusal shows no sentence. */
+    private suspend fun sendRequest(request: RoomRequest): CoreOutcome<Unit> =
+        sendLock.withLock {
+            when (val outcome = callCore(Envelope(request_id = 0, request = Request(room = request)))) {
+                is CoreOutcome.Failed -> outcome
+                is CoreOutcome.Answered -> applyResponse(outcome, asker = null)
+            }
+        }
+
+    suspend fun tap(instance: Long, selectorId: String): CoreOutcome<Unit> =
+        send(instance, RoomEvent(tap = RoomTap(selector_id = selectorId)))
+
+    suspend fun change(instance: Long, change: RoomChange): CoreOutcome<Unit> =
+        send(instance, RoomEvent(change = change))
+
+    suspend fun scrolled(instance: Long, anchorSelectorId: String, fractionMilli: Int): CoreOutcome<Unit> =
+        send(
+            instance,
+            RoomEvent(
+                scrolled = RoomScrolled(
+                    anchor_selector_id = anchorSelectorId,
+                    anchor_fraction_milli = fractionMilli,
+                ),
+            ),
+        )
+
+    suspend fun canvas(instance: Long, event: RoomCanvasEvent): CoreOutcome<Unit> =
+        send(instance, RoomEvent(canvas = event))
+
+    /** Resolve photo owner refs to existing, explicitly embeddable Store image paths. */
+    suspend fun resolvePhotoPaths(scopeKey: String, refs: List<String>): Map<String, String> {
+        val revision = synchronized(photoResolutionLock) {
+            val state = activePhotoResolutionScopes[scopeKey] ?: return emptyMap()
+            ++state.requestRevision
+            state.scopeRevision to state.requestRevision
+        }
+        val paths = linkedMapOf<String, String>()
+        for (batch in refs.asSequence().filter(String::isNotBlank).distinct().chunked(MAX_CONTENT_URLS)) {
+            currentCoroutineContext().ensureActive()
+            val response = when (
+                val outcome = callCore(
+                    Envelope(
+                        request_id = 0,
+                        request = Request(
+                            content_urls = ContentUrlRequest(
+                                refs = batch.map { ref ->
+                                    ContentRef(content_id = ref, owner_type = "photo", owner_id = ref)
+                                },
+                            ),
+                        ),
+                    ),
+                )
+            ) {
+                is CoreOutcome.Answered -> outcome.value.response?.content_urls
+                is CoreOutcome.Failed -> null
+            } ?: break
+
+            currentCoroutineContext().ensureActive()
+            if (!isCurrentPhotoResolution(scopeKey, revision.first, revision.second)) return emptyMap()
+            val asked = batch.toHashSet()
+            response.urls.forEach { url ->
+                if (url.content_id !in asked || !url.embeddable ||
+                    url.source != ContentSource.CONTENT_SOURCE_STORE || !url.media_type.startsWith("image/")
+                ) {
+                    return@forEach
+                }
+                val path = url.path.orEmpty()
+                if (path.isNotEmpty()) {
+                    val validPath = withContext(Dispatchers.IO) {
+                        File(path).takeIf { it.isAbsolute && it.isFile }?.absolutePath
+                    }
+                    if (validPath != null) paths[url.content_id] = validPath
+                }
+            }
+        }
+        return if (isCurrentPhotoResolution(scopeKey, revision.first, revision.second)) paths else emptyMap()
+    }
+
+    fun activatePhotoResolutionScope(scopeKey: String) {
+        synchronized(photoResolutionLock) {
+            val state = activePhotoResolutionScopes[scopeKey]
+            if (state == null) activePhotoResolutionScopes[scopeKey] = PhotoResolutionState(++nextPhotoScopeRevision)
+            else state.activeOwners++
+        }
+    }
+
+    fun clearPhotoResolutionScope(scopeKey: String) {
+        synchronized(photoResolutionLock) {
+            val state = activePhotoResolutionScopes[scopeKey] ?: return
+            state.activeOwners--
+            if (state.activeOwners <= 0) {
+                activePhotoResolutionScopes.remove(scopeKey)
+            }
+        }
+    }
+
+    private fun isCurrentPhotoResolution(scopeKey: String, scopeRevision: Long, requestRevision: Long): Boolean =
+        synchronized(photoResolutionLock) {
+            val state = activePhotoResolutionScopes[scopeKey]
+            state != null && state.scopeRevision == scopeRevision && state.requestRevision == requestRevision
+        }
+
+    private class PhotoResolutionState(val scopeRevision: Long) {
+        var requestRevision: Long = 0L
+        var activeOwners: Int = 1
+    }
+
+    suspend fun background() {
+        // Mask synchronously before waiting behind an in-flight room request. ON_STOP can be
+        // followed by an app-switcher capture before the queued Core lifecycle request runs.
+        synchronized(secureCacheLock) {
+            backgrounded = true
+            val cachedEpoch = byTab.value.values
+                .filter { it.room?.secure == true }
+                .maxOfOrNull { it.secure_epoch } ?: 0L
+            minimumSecureEpoch = maxOf(minimumSecureEpoch, cachedEpoch) + 1L
+            byTab.value = byTab.value.filterValues { it.room?.secure != true }
+        }
+        sendLock.withLock {
+            val outcome = callCore(
+                Envelope(
+                    request_id = 0,
+                    request = Request(
+                        room = RoomRequest(lifecycle = RoomLifecycle(phase = RoomLifecycle.Phase.PHASE_BACKGROUND)),
+                    ),
+                ),
+            )
+            showCoreFailure(applyResponse(outcome, asker = null))
+        }
+    }
+
+    suspend fun foreground() {
+        sendLock.withLock {
+            // Core returns an authoritative locked top for secure tabs. Keep the epoch floor
+            // raised while applying it so queued pre-background events cannot win this race.
+            val outcome = callCore(
+                Envelope(
+                    request_id = 0,
+                    request = Request(
+                        room = RoomRequest(lifecycle = RoomLifecycle(phase = RoomLifecycle.Phase.PHASE_FOREGROUND)),
+                    ),
+                ),
+            )
+            if (outcome is CoreOutcome.Answered) synchronized(secureCacheLock) { backgrounded = false }
+            showCoreFailure(applyResponse(outcome, asker = null))
+        }
+    }
+
+    suspend fun openDeepLink(
+        url: String,
+        tab: String = activeTab.value,
+        ownerVaultId: String = "",
+    ): CoreOutcome<Unit> {
+        return sendOpen(
+            RoomOpen(
+                deep_link = url,
+                tab = tab,
+                root = false,
+                platform = PLATFORM,
+                time_zone = ZoneId.systemDefault().id,
+                photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
+                biometry = biometry,
+                owner_vault_id = ownerVaultId,
+            ),
+        )
+    }
+
+    private suspend fun sendOpen(open: RoomOpen): CoreOutcome<Unit> = sendLock.withLock {
+        val outcome = callCore(
+            Envelope(request_id = 0, request = Request(room = RoomRequest(open_ = open))),
+        )
+        applyResponse(outcome, asker = null)
+    }
+
+    suspend fun drainShareIn(inboxDir: String): CoreOutcome<ShareInResponse> =
+        when (
+            val outcome = callCore(
+                Envelope(
+                    request_id = 0,
+                    request = Request(share_in = ShareInRequest(inbox_dir = inboxDir)),
+                ),
+            )
+        ) {
+            is CoreOutcome.Failed -> outcome
+            is CoreOutcome.Answered -> {
+                val response = outcome.value.response?.share_in ?: ShareInResponse()
+                val kept = response.items
+                    .filter { it.fate == centraid.core.v1.ShareInFate.SHARE_IN_FATE_KEPT }
+                    .map { it.detail }
+                    .filter(String::isNotBlank)
+                if (kept.isNotEmpty()) appendNotice(kept)
+                CoreOutcome.Answered(response)
+            }
+        }
+
+    fun dismissNotice() {
+        noticeState.value = emptyList()
+    }
+
+    fun appendNotice(message: String) = appendNotice(listOf(message))
+
+    private fun appendNotice(messages: List<String>) {
+        noticeState.value = (noticeState.value + messages).filter(String::isNotBlank).distinct()
+    }
+
+    private fun applyResponse(outcome: CoreOutcome<Envelope>, asker: Long?): CoreOutcome<Unit> = when (outcome) {
+        is CoreOutcome.Failed -> {
+            showCoreFailure(outcome)
+            outcome
+        }
+        is CoreOutcome.Answered -> {
+            val room = outcome.value.response?.room
+            val priorFloor = minimumSecureEpoch
+            val staleRoomResponse = room != null && room.secure_epoch < priorFloor
+            val responseActiveTab = room?.shown.orEmpty()
+                .lastOrNull { it.transition != RoomTransition.ROOM_TRANSITION_RELOAD }
+                ?.tab
+                ?.ifEmpty { DEFAULT_TAB }
+                ?: selectedTab.value
+            val inactiveSecureInstances = room?.shown.orEmpty()
+                .filter { shown ->
+                    shown.room?.secure == true &&
+                        shown.transition == RoomTransition.ROOM_TRANSITION_RELOAD &&
+                        shown.tab.ifEmpty { DEFAULT_TAB } != responseActiveTab
+                }
+                .mapTo(HashSet()) { it.instance }
+            room?.takeUnless { staleRoomResponse }?.let {
+                val shownEpoch = it.shown.filter { shown -> shown.room?.secure == true }.maxOfOrNull { shown -> shown.secure_epoch } ?: 0L
+                minimumSecureEpoch = maxOf(minimumSecureEpoch, it.secure_epoch, shownEpoch)
+            }
+            room?.shown.orEmpty().forEach(::applyShown)
+            val effects = room?.effects.orEmpty().filterNot { effect ->
+                staleRoomResponse && (
+                    effect.owner_check != null ||
+                        effect.clipboard_copy?.clear_owned == true ||
+                        effect.clipboard_copy?.sealed_ == true
+                    )
+            }.filterNot { effect ->
+                val ownerCancel = effect.owner_check?.cancel == true
+                val inactiveRoomEffect = asker ?: room?.shown?.lastOrNull()?.instance
+                inactiveRoomEffect in inactiveSecureInstances && !ownerCancel &&
+                    (effect.owner_check != null || effect.clipboard_copy?.sealed_ == true)
+            }
+            if (effects.any { it.owner_check?.cancel == true }) {
+                ownerPromptCancellationRevision.incrementAndGet()
+            }
+            val instance = asker ?: room?.shown?.lastOrNull()?.instance
+            if (effects.isNotEmpty() && instance != null) {
+                performRoomEffects(
+                    instance,
+                    effects,
+                    room?.secure_epoch ?: minimumSecureEpoch,
+                    ownerPromptCancellationRevision.get(),
+                )
+            }
+            CoreOutcome.Answered(Unit)
+        }
+    }
+
+    private fun performRoomEffects(
+        instance: Long,
+        effects: List<ShellEffect>,
+        responseEpoch: Long,
+        ownerRevisionAtResponse: Long,
+    ) {
+        scope.launch {
+            effects.forEach { effect ->
+                if (!claimRoomEffect(instance, effect.effect_id)) return@forEach
+                // The epoch may advance after the response was accepted but before this coroutine
+                // reaches the platform. Never open a stale Locker prompt or restore its clipboard.
+                if (isSecureEffect(effect) && responseEpoch < minimumSecureEpoch) return@forEach
+                // A front-core cancel can arrive after the response but before this queued prompt
+                // starts. Do not briefly reopen a prompt whose old room has already been evicted.
+                if (effect.owner_check != null && !effect.owner_check!!.cancel &&
+                    ownerRevisionAtResponse != ownerPromptCancellationRevision.get()
+                ) return@forEach
+                if (effect.store_read != null) {
+                    val answer = try {
+                        followReadPerformer?.invoke(effect)
+                            ?: FollowRequest(
+                                verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
+                                system = effect.store_read!!.system,
+                                ask_id = effect.effect_id,
+                                grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
+                            )
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        FollowRequest(
+                            verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
+                            system = effect.store_read!!.system,
+                            ask_id = effect.effect_id,
+                            grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
+                        )
+                    }
+                    val outcome = callCore(Envelope(request_id = 0, request = Request(follow = answer)))
+                    followNotice(outcome)?.let { noticeState.value = listOf(it) }
+                } else {
+                    answerRoomEffect(instance, effect, ownerRevisionAtResponse)
+                }
+            }
+        }
+    }
+
+    private suspend fun answerRoomEffect(instance: Long, effect: ShellEffect, ownerRevisionAtResponse: Long) {
+        val ownerRevision = if (effect.owner_check != null && !effect.owner_check!!.cancel) {
+            ownerRevisionAtResponse
+        } else {
+            null
+        }
+        if (ownerRevision != null && ownerPromptCancellationRevision.get() != ownerRevision) return
+        val result = roomEffectDispatcher.perform(effect)
+        // A vault switch or relock can cancel a native prompt while this performer is suspended.
+        // Its callback belongs to the evicted room and must not be sent into the new foreground.
+        if (ownerRevision != null && ownerPromptCancellationRevision.get() != ownerRevision) return
+        send(instance, ShellEffectAnswers.roomResult(effect, result))
+    }
+
+    private fun isSecureEffect(effect: ShellEffect): Boolean =
+        effect.owner_check != null || effect.clipboard_copy?.clear_owned == true || effect.clipboard_copy?.sealed_ == true
+
+    /** Room responses can be replayed while the caller is reloading; every effect runs once. */
+    private fun claimRoomEffect(instance: Long, effectId: Long): Boolean = synchronized(effectClaimLock) {
+        val key = instance to effectId
+        if (!claimedRoomEffects.add(key)) return@synchronized false
+        while (claimedRoomEffects.size > MAX_CLAIMED_ROOM_EFFECTS) {
+            claimedRoomEffects.remove(claimedRoomEffects.first())
+        }
+        true
+    }
+
+    private suspend fun performShellEffect(effect: ShellEffect): ShellEffectResult =
+        try {
+            shellEffectPerformer?.invoke(effect)
+                ?: ShellEffectResult(effect_id = effect.effect_id, failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            ShellEffectResult(effect_id = effect.effect_id, failed = ShellFailed(reason = EffectReason.FAILED))
+        }
+
+    private fun performCoreEffect(effect: ShellEffect) {
+        val ownerCancel = effect.owner_check?.cancel == true
+        val clearOwnedClipboard = effect.clipboard_copy?.clear_owned == true
+        if (ownerCancel || clearOwnedClipboard) {
+            // These are one-way controls from the front core, not room asks. Their IDs are
+            // allocated by the originating Home entry; ignore a replay but never dedupe the
+            // ID-zero PhoneWatch/ReleaseGrant updates that share this event stream.
+            if (effect.effect_id != 0L && !claimGlobalControl(effect.effect_id)) return
+            if (ownerCancel) ownerPromptCancellationRevision.incrementAndGet()
+        }
+        scope.launch {
+            if (effect.store_read == null) {
+                try {
+                    shellEffectPerformer?.invoke(effect)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Out-of-band controls have no result channel to send a failure on.
+                }
+                return@launch
+            }
+            val answer = try {
+                followReadPerformer?.invoke(effect)
+                    ?: FollowRequest(
+                        verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
+                        system = effect.store_read!!.system,
+                        ask_id = effect.effect_id,
+                        grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
+                    )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                FollowRequest(
+                    verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
+                    system = effect.store_read!!.system,
+                    ask_id = effect.effect_id,
+                    grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
+                )
+            }
+            val outcome = callCore(Envelope(request_id = 0, request = Request(follow = answer)))
+            followNotice(outcome)?.let { noticeState.value = listOf(it) }
+        }
+    }
+
+    private fun claimGlobalControl(effectId: Long): Boolean = synchronized(effectClaimLock) {
+        if (!claimedGlobalControls.add(effectId)) return@synchronized false
+        while (claimedGlobalControls.size > MAX_CLAIMED_ROOM_EFFECTS) {
+            claimedGlobalControls.remove(claimedGlobalControls.first())
+        }
+        true
+    }
+
+    private fun applyShown(shown: RoomShown) {
+        synchronized(secureCacheLock) {
+            if (shown.room?.secure == true) {
+                if (backgrounded || shown.secure_epoch < minimumSecureEpoch) return
+                val revisionFloor = secureRevisionFloors[shown.instance]
+                if (revisionFloor != null && shown.revision <= revisionFloor) return
+                minimumSecureEpoch = maxOf(minimumSecureEpoch, shown.secure_epoch)
+            }
+            val tab = shown.tab.ifEmpty { DEFAULT_TAB }
+            if (tab == CHAT_TAB && chatRoomsShown.add(shown.instance)) onChatRoomShown?.invoke()
+            val current = byTab.value[tab]
+            if (current?.instance == shown.instance && shown.revision <= current.revision) return
+            val inactiveSecureReload = shown.room?.secure == true &&
+                shown.transition == RoomTransition.ROOM_TRANSITION_RELOAD && selectedTab.value != tab
+            if (inactiveSecureReload) ownerPromptCancellationRevision.incrementAndGet()
+            if (shown.transition != RoomTransition.ROOM_TRANSITION_RELOAD && selectedTab.value != tab) {
+                maskCachedSecureTab(selectedTab.value)
+            }
+            byTab.value = byTab.value + (tab to if (inactiveSecureReload) maskedSecureSnapshot(shown) else shown)
+            if (shown.room?.secure == true) rememberSecureRevision(shown.instance, shown.revision)
+            if (shown.transition != RoomTransition.ROOM_TRANSITION_RELOAD) {
+                selectedTab.value = tab
+            }
+        }
+    }
+
+    /** Drop cached headers, blocks, forms, and effects before a secure tab becomes covered. */
+    private fun maskCachedSecureTab(tab: String) {
+        val cached = byTab.value[tab] ?: return
+        if (cached.room?.secure != true) return
+        ownerPromptCancellationRevision.incrementAndGet()
+        byTab.value = byTab.value + (tab to maskedSecureSnapshot(cached))
+    }
+
+    private fun maskedSecureSnapshot(shown: RoomShown): RoomShown {
+        val room = shown.room ?: return shown
+        return RoomShown(
+            tab = shown.tab,
+            instance = shown.instance,
+            depth = shown.depth,
+            transition = shown.transition,
+            room = Room(
+                kind = room.kind,
+                key = room.key,
+                loading = RoomLoading(),
+                secure = true,
+                hue_key = room.hue_key,
+            ),
+            secure_epoch = shown.secure_epoch,
+            revision = shown.revision,
+        )
+    }
+
+    private fun rememberSecureRevision(instance: Long, revision: Long) {
+        secureRevisionFloors.remove(instance)
+        secureRevisionFloors[instance] = revision
+        while (secureRevisionFloors.size > MAX_SECURE_REVISION_FLOORS) {
+            val visibleSecureInstances = byTab.value.values
+                .filter { it.room?.secure == true }
+                .mapTo(HashSet()) { it.instance }
+            val expired = secureRevisionFloors.keys.firstOrNull { it !in visibleSecureInstances } ?: break
+            secureRevisionFloors.remove(expired)
+        }
+    }
+
+    private fun showCoreFailure(outcome: CoreOutcome<*>) {
+        if (outcome is CoreOutcome.Failed) noticeState.value = listOf(KitWords.CORE_REQUEST_FAILED)
+    }
+
+    companion object {
+        const val PLATFORM: String = "android"
+
+        @Volatile
+        var biometry: String = ""
+        const val DEFAULT_TAB: String = "home"
+        const val CHAT_TAB: String = "chat"
+        const val APPEARANCE_KEY: String = "settings.appearance"
+        const val APPEARANCE_SYSTEM: String = "system"
+        const val APPEARANCE_LIGHT: String = "light"
+        const val APPEARANCE_DARK: String = "dark"
+        const val MAX_CONTENT_URLS = 100
+        private const val MAX_CLAIMED_ROOM_EFFECTS = 2_048
+        private const val MAX_SECURE_REVISION_FLOORS = 2_048
+    }
+}
+
+internal fun followNotice(outcome: CoreOutcome<Envelope>): String? {
+    val response = (outcome as? CoreOutcome.Answered)?.value?.response?.follow ?: return null
+    return response.sentence.takeIf(String::isNotBlank)
+}
+
+internal fun appearanceValue(found: Boolean, json: String): String {
+    if (!found || json.isEmpty()) return RoomClient.APPEARANCE_SYSTEM
+    val parsed = runCatching { Regex("\\\"value\\\"\\s*:\\s*\\\"([^\\\"]*)\\\"").find(json)?.groupValues?.get(1) }
+        .getOrDefault(RoomClient.APPEARANCE_SYSTEM)
+    return parsed?.takeIf {
+        it == RoomClient.APPEARANCE_SYSTEM || it == RoomClient.APPEARANCE_LIGHT || it == RoomClient.APPEARANCE_DARK
+    } ?: RoomClient.APPEARANCE_SYSTEM
+}

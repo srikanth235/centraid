@@ -51,12 +51,23 @@ pub const LEAF_RANGES: usize = 1024;
 /// Entries one blobs leaf holds before it splits by the next byte of `h`.
 pub const LEAF_ENTRIES: usize = 256;
 
+/// Maximum chunk refs stored inline in a [`BlobsNode`] leaf entry before spilling to a
+/// [`ChunksNode`].
+pub const INLINE_CHUNKS: usize = 64;
+
+/// Maximum chunk refs stored in a single [`ChunksNode`].
+pub const CHUNKS_PER_NODE: usize = 16_384;
+
 /// The vault range: 64 KiB, a whole number of pages at any page size.
 pub const RANGE_BYTES: usize = 64 * 1024;
+
+/// Maximum ancestor checkpoint names carried in a [`Root`] (in addition to `parent_root`).
+pub const MAX_ANCESTORS: usize = 64;
 
 const KIND_ROOT: u8 = 1;
 const KIND_LEAF: u8 = 2;
 const KIND_BLOBS: u8 = 3;
+const KIND_CHUNKS: u8 = 4;
 
 /// What kind of blob an [`Entry`] represents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -93,6 +104,89 @@ pub struct Entry {
     pub taken_at_ms: i64,
     pub original: Vec<Ref>,
     pub thumbnail: Vec<Ref>,
+}
+
+/// How a stored [`LeafEntry`] references its sealed chunks: inline when at most
+/// [`INLINE_CHUNKS`] chunks, or indirect through a [`ChunksNode`] (class `records`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChunksRef {
+    Inline(Vec<Ref>),
+    Indirect(Ref),
+}
+
+impl ChunksRef {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Inline(refs) => refs.is_empty(),
+            Self::Indirect(_) => false,
+        }
+    }
+}
+
+/// One blob entry as stored inside a [`BlobsNode`] leaf.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeafEntry {
+    pub h: PlaintextHash,
+    pub kind: EntryKind,
+    pub size: u64,
+    pub media_type: String,
+    pub taken_at_ms: i64,
+    pub original: ChunksRef,
+    pub thumbnail: ChunksRef,
+}
+
+impl LeafEntry {
+    /// The single-entry contribution to [`BlobsStats`].
+    #[must_use]
+    pub fn stats(&self) -> BlobsStats {
+        let mut stats = BlobsStats::default();
+        match self.kind {
+            EntryKind::Original => {
+                stats.orig_files = 1;
+                stats.orig_bytes = self.size;
+                if self.size > 0 && self.original.is_empty() {
+                    stats.unheld_orig_files = 1;
+                    stats.unheld_orig_bytes = self.size;
+                }
+            }
+            EntryKind::Thumbnail => {
+                stats.thumb_files = 1;
+                stats.thumb_bytes = self.size;
+                if self.size > 0 && self.thumbnail.is_empty() {
+                    stats.unheld_thumb_files = 1;
+                    stats.unheld_thumb_bytes = self.size;
+                }
+            }
+            EntryKind::ExcludedOriginal => {
+                stats.excluded_orig_files = 1;
+                stats.excluded_orig_bytes = self.size;
+            }
+        }
+        stats
+    }
+}
+
+impl From<Entry> for LeafEntry {
+    fn from(entry: Entry) -> Self {
+        Self {
+            h: entry.h,
+            kind: entry.kind,
+            size: entry.size,
+            media_type: entry.media_type,
+            taken_at_ms: entry.taken_at_ms,
+            original: ChunksRef::Inline(entry.original),
+            thumbnail: ChunksRef::Inline(entry.thumbnail),
+        }
+    }
+}
+
+/// An indirect chunk-list node for an entry with more than [`INLINE_CHUNKS`] chunks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunksNode {
+    pub class: Class,
+    pub chunks: Vec<Ref>,
+    pub next: Option<Ref>,
 }
 
 /// Rolled-up counts and byte sizes across a [`BlobsNode`] subtree.
@@ -135,6 +229,64 @@ impl BlobsStats {
         self.excluded_orig_bytes = self
             .excluded_orig_bytes
             .saturating_add(other.excluded_orig_bytes);
+    }
+
+    fn sub_assign_checked(&mut self, other: Self) -> bool {
+        let Some(orig_files) = self.orig_files.checked_sub(other.orig_files) else {
+            return false;
+        };
+        let Some(orig_bytes) = self.orig_bytes.checked_sub(other.orig_bytes) else {
+            return false;
+        };
+        let Some(thumb_files) = self.thumb_files.checked_sub(other.thumb_files) else {
+            return false;
+        };
+        let Some(thumb_bytes) = self.thumb_bytes.checked_sub(other.thumb_bytes) else {
+            return false;
+        };
+        let Some(unheld_orig_files) = self.unheld_orig_files.checked_sub(other.unheld_orig_files)
+        else {
+            return false;
+        };
+        let Some(unheld_orig_bytes) = self.unheld_orig_bytes.checked_sub(other.unheld_orig_bytes)
+        else {
+            return false;
+        };
+        let Some(unheld_thumb_files) = self
+            .unheld_thumb_files
+            .checked_sub(other.unheld_thumb_files)
+        else {
+            return false;
+        };
+        let Some(unheld_thumb_bytes) = self
+            .unheld_thumb_bytes
+            .checked_sub(other.unheld_thumb_bytes)
+        else {
+            return false;
+        };
+        let Some(excluded_orig_files) = self
+            .excluded_orig_files
+            .checked_sub(other.excluded_orig_files)
+        else {
+            return false;
+        };
+        let Some(excluded_orig_bytes) = self
+            .excluded_orig_bytes
+            .checked_sub(other.excluded_orig_bytes)
+        else {
+            return false;
+        };
+        self.orig_files = orig_files;
+        self.orig_bytes = orig_bytes;
+        self.thumb_files = thumb_files;
+        self.thumb_bytes = thumb_bytes;
+        self.unheld_orig_files = unheld_orig_files;
+        self.unheld_orig_bytes = unheld_orig_bytes;
+        self.unheld_thumb_files = unheld_thumb_files;
+        self.unheld_thumb_bytes = unheld_thumb_bytes;
+        self.excluded_orig_files = excluded_orig_files;
+        self.excluded_orig_bytes = excluded_orig_bytes;
+        true
     }
 }
 
@@ -214,6 +366,11 @@ pub struct Root {
     pub range_leaves: Vec<Ref>,
     pub blobs: Ref,
     pub directory: Ref,
+    /// Immediate predecessor checkpoint root name, or `None` for a founding snapshot.
+    pub parent_root: Option<Name>,
+    /// Bounded list (up to [`MAX_ANCESTORS`]) of earlier ancestor checkpoint root names so
+    /// lineage remains verifiable even after intermediate unkept snapshots are pruned.
+    pub ancestors: Vec<Name>,
 }
 
 impl Root {
@@ -224,6 +381,55 @@ impl Root {
             .saturating_mul(self.page_count)
             .div_ceil(RANGE_BYTES as u64)
     }
+
+    /// Whether `name` appears as this root's immediate parent or in its bounded ancestor list.
+    #[must_use]
+    pub fn has_ancestor(&self, name: &Name) -> bool {
+        self.parent_root.as_ref() == Some(name) || self.ancestors.contains(name)
+    }
+}
+
+/// How two checkpoints relate by immutable parent ancestry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineageOrder {
+    /// Both names refer to the exact same checkpoint.
+    Same,
+    /// The first checkpoint descends from the second.
+    FirstNewer,
+    /// The second checkpoint descends from the first.
+    SecondNewer,
+    /// Neither checkpoint appears in the other's ancestry (divergent branches or disjoint history).
+    Divergent,
+}
+
+/// Compare two checkpoints purely from their names and embedded ancestry.
+#[must_use]
+pub fn compare_lineage(a_name: &Name, a: &Root, b_name: &Name, b: &Root) -> LineageOrder {
+    if a_name == b_name {
+        return LineageOrder::Same;
+    }
+    match (a.has_ancestor(b_name), b.has_ancestor(a_name)) {
+        (true, false) => LineageOrder::FirstNewer,
+        (false, true) => LineageOrder::SecondNewer,
+        _ => LineageOrder::Divergent,
+    }
+}
+
+/// Derive a child checkpoint's bounded `ancestors` list from its immediate parent checkpoint.
+#[must_use]
+pub fn ancestors_from_parent(parent_name: &Name, parent: &Root) -> Vec<Name> {
+    let mut out = Vec::with_capacity(MAX_ANCESTORS);
+    let mut seen = BTreeSet::new();
+    seen.insert(*parent_name);
+    for name in parent.parent_root.iter().chain(parent.ancestors.iter()) {
+        if out.len() >= MAX_ANCESTORS {
+            break;
+        }
+        if seen.insert(*name) {
+            out.push(*name);
+        }
+    }
+    out
 }
 
 /// A leaf of range refs.
@@ -246,7 +452,7 @@ pub struct BlobsNode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlobsBody {
     Children(Vec<(u8, Ref)>),
-    Entries(Vec<Entry>),
+    Entries(Vec<LeafEntry>),
 }
 
 /// Any node.
@@ -255,6 +461,7 @@ pub enum Node {
     Root(Box<Root>),
     Leaf(RangeLeaf),
     Blobs(BlobsNode),
+    Chunks(ChunksNode),
 }
 
 // ─── canonical encoding ─────────────────────────────────────────────────────
@@ -371,6 +578,37 @@ impl<'a> Reader<'a> {
     }
 }
 
+fn encode_chunks_ref(w: &mut Writer, chunks: &ChunksRef) {
+    match chunks {
+        ChunksRef::Inline(refs) => {
+            w.field(&[0]);
+            w.count(refs.len());
+            for chunk in refs {
+                w.reference(chunk);
+            }
+        }
+        ChunksRef::Indirect(reference) => {
+            w.field(&[1]);
+            w.reference(reference);
+        }
+    }
+}
+
+fn decode_chunks_ref(r: &mut Reader<'_>, class: Class) -> Result<ChunksRef> {
+    match r.byte()? {
+        0 => {
+            let count = r.count(INLINE_CHUNKS, 4 + REF_BYTES)?;
+            let mut refs = Vec::with_capacity(count);
+            for _ in 0..count {
+                refs.push(r.reference(class)?);
+            }
+            Ok(ChunksRef::Inline(refs))
+        }
+        1 => Ok(ChunksRef::Indirect(r.reference(Class::Records)?)),
+        _ => Err(invariant("a chunks ref has an invalid tag")),
+    }
+}
+
 impl Node {
     /// The canonical plaintext.
     #[must_use]
@@ -395,6 +633,15 @@ impl Node {
                 }
                 w.reference(&root.blobs);
                 w.reference(&root.directory);
+                w.field(
+                    root.parent_root
+                        .as_ref()
+                        .map_or(&[][..], |name| name.as_bytes().as_slice()),
+                );
+                w.count(root.ancestors.len());
+                for ancestor in &root.ancestors {
+                    w.field(ancestor.as_bytes());
+                }
                 w.0
             }
             Self::Leaf(leaf) => {
@@ -438,15 +685,25 @@ impl Node {
                             w.int(entry.size);
                             w.field(entry.media_type.as_bytes());
                             w.signed_int(entry.taken_at_ms);
-                            w.count(entry.original.len());
-                            for chunk in &entry.original {
-                                w.reference(chunk);
-                            }
-                            w.count(entry.thumbnail.len());
-                            for chunk in &entry.thumbnail {
-                                w.reference(chunk);
-                            }
+                            encode_chunks_ref(&mut w, &entry.original);
+                            encode_chunks_ref(&mut w, &entry.thumbnail);
                         }
+                    }
+                }
+                w.0
+            }
+            Self::Chunks(node) => {
+                let mut w = Writer::header(KIND_CHUNKS);
+                w.field(&[node.class.byte()]);
+                w.count(node.chunks.len());
+                for chunk in &node.chunks {
+                    w.reference(chunk);
+                }
+                match &node.next {
+                    None => w.field(&[0]),
+                    Some(next) => {
+                        w.field(&[1]);
+                        w.reference(next);
                     }
                 }
                 w.0
@@ -499,6 +756,34 @@ impl Node {
                 }
                 let blobs = r.reference(Class::Records)?;
                 let directory = r.reference(Class::Records)?;
+                let parent_root = match r.field()? {
+                    [] => None,
+                    other => Some(Name::from_bytes(
+                        <[u8; 32]>::try_from(other)
+                            .map_err(|_| invariant("a parent_root is not 32 bytes"))?,
+                    )),
+                };
+                let ancestor_count = r.count(MAX_ANCESTORS, 4 + 32)?;
+                if parent_root.is_none() && ancestor_count > 0 {
+                    return Err(invariant("a root lists ancestors without a parent_root"));
+                }
+                let mut ancestors = Vec::with_capacity(ancestor_count);
+                let mut seen_ancestors = BTreeSet::new();
+                if let Some(parent) = parent_root {
+                    seen_ancestors.insert(parent);
+                }
+                for _ in 0..ancestor_count {
+                    let ancestor = Name::from_bytes(
+                        <[u8; 32]>::try_from(r.field()?)
+                            .map_err(|_| invariant("an ancestor name is not 32 bytes"))?,
+                    );
+                    if !seen_ancestors.insert(ancestor) {
+                        return Err(invariant(
+                            "a root's ancestors repeats parent_root or another ancestor",
+                        ));
+                    }
+                    ancestors.push(ancestor);
+                }
                 Self::Root(Box::new(Root {
                     writes,
                     user_version,
@@ -510,6 +795,8 @@ impl Node {
                     range_leaves,
                     blobs,
                     directory,
+                    parent_root,
+                    ancestors,
                 }))
             }
             KIND_LEAF => {
@@ -553,8 +840,8 @@ impl Node {
                         BlobsBody::Children(children)
                     }
                     1 => {
-                        let count = r.count(LEAF_ENTRIES, 77)?;
-                        let mut entries: Vec<Entry> = Vec::with_capacity(count);
+                        let count = r.count(LEAF_ENTRIES, 87)?;
+                        let mut entries: Vec<LeafEntry> = Vec::with_capacity(count);
                         let mut computed_stats = BlobsStats::default();
                         for _ in 0..count {
                             let h = PlaintextHash::from_bytes(
@@ -572,16 +859,8 @@ impl Node {
                                 .map_err(|_| invariant("a media type is not text"))?
                                 .to_owned();
                             let taken_at_ms = r.signed_int()?;
-                            let originals = r.count(1 << 24, 4 + REF_BYTES)?;
-                            let mut original = Vec::with_capacity(originals);
-                            for _ in 0..originals {
-                                original.push(r.reference(Class::Originals)?);
-                            }
-                            let thumbs = r.count(1 << 24, 4 + REF_BYTES)?;
-                            let mut thumbnail = Vec::with_capacity(thumbs);
-                            for _ in 0..thumbs {
-                                thumbnail.push(r.reference(Class::Thumbnails)?);
-                            }
+                            let original = decode_chunks_ref(&mut r, Class::Originals)?;
+                            let thumbnail = decode_chunks_ref(&mut r, Class::Thumbnails)?;
                             match kind {
                                 EntryKind::Original if !thumbnail.is_empty() => {
                                     return Err(invariant(
@@ -600,7 +879,7 @@ impl Node {
                                 }
                                 _ => {}
                             }
-                            let entry = Entry {
+                            let entry = LeafEntry {
                                 h,
                                 kind,
                                 size,
@@ -624,6 +903,31 @@ impl Node {
                     prefix,
                     stats,
                     body,
+                })
+            }
+            KIND_CHUNKS => {
+                let class = match r.byte()? {
+                    2 => Class::Thumbnails,
+                    3 => Class::Originals,
+                    _ => return Err(invariant("a chunks node has an invalid media class")),
+                };
+                let count = r.count(CHUNKS_PER_NODE, 4 + REF_BYTES)?;
+                if count == 0 {
+                    return Err(invariant("a chunks node is empty"));
+                }
+                let mut chunks = Vec::with_capacity(count);
+                for _ in 0..count {
+                    chunks.push(r.reference(class)?);
+                }
+                let next = match r.byte()? {
+                    0 => None,
+                    1 => Some(r.reference(Class::Records)?),
+                    _ => return Err(invariant("a chunks node has an invalid next tag")),
+                };
+                Self::Chunks(ChunksNode {
+                    class,
+                    chunks,
+                    next,
                 })
             }
             _ => return Err(invariant("an unknown tree node kind")),
@@ -659,19 +963,74 @@ fn make(keys: &BackupKeys, node: &Node, out: &mut Vec<Made>) -> Result<Ref> {
     Ok(reference)
 }
 
+fn make_chunks_ref(
+    keys: &BackupKeys,
+    class: Class,
+    refs: &[Ref],
+    out: &mut Vec<Made>,
+) -> Result<ChunksRef> {
+    if refs.len() <= INLINE_CHUNKS {
+        return Ok(ChunksRef::Inline(refs.to_vec()));
+    }
+    let mut next: Option<Ref> = None;
+    for chunk_slice in refs.chunks(CHUNKS_PER_NODE).rev() {
+        let node = Node::Chunks(ChunksNode {
+            class,
+            chunks: chunk_slice.to_vec(),
+            next,
+        });
+        next = Some(make(keys, &node, out)?);
+    }
+    Ok(ChunksRef::Indirect(next.ok_or_else(|| {
+        invariant("an indirect chunk list was empty")
+    })?))
+}
+
+fn leaf_entry_from(keys: &BackupKeys, entry: &Entry, out: &mut Vec<Made>) -> Result<LeafEntry> {
+    let original = make_chunks_ref(keys, Class::Originals, &entry.original, out)?;
+    let thumbnail = make_chunks_ref(keys, Class::Thumbnails, &entry.thumbnail, out)?;
+    Ok(LeafEntry {
+        h: entry.h,
+        kind: entry.kind,
+        size: entry.size,
+        media_type: entry.media_type.clone(),
+        taken_at_ms: entry.taken_at_ms,
+        original,
+        thumbnail,
+    })
+}
+
 /// The range leaves for `ranges` (one ref per 64 KiB range, in order).
 ///
 /// # Errors
 /// A node that does not seal.
 pub fn build_leaves(keys: &BackupKeys, ranges: &[Ref], out: &mut Vec<Made>) -> Result<Vec<Ref>> {
+    build_leaves_incremental(keys, ranges, None, out)
+}
+
+fn build_leaves_incremental(
+    keys: &BackupKeys,
+    ranges: &[Ref],
+    prior: Option<(&dyn NodeSource, &Root)>,
+    out: &mut Vec<Made>,
+) -> Result<Vec<Ref>> {
     ranges
         .chunks(LEAF_RANGES)
         .enumerate()
         .map(|(n, chunk)| {
+            let first = (n * LEAF_RANGES) as u64;
+            if let Some((source, prior_root)) = prior
+                && let Some(prior_ref) = prior_root.range_leaves.get(n)
+                && let Ok(Node::Leaf(prior_leaf)) = node_of(source, prior_ref)
+                && prior_leaf.first == first
+                && prior_leaf.ranges == chunk
+            {
+                return Ok(*prior_ref);
+            }
             make(
                 keys,
                 &Node::Leaf(RangeLeaf {
-                    first: (n * LEAF_RANGES) as u64,
+                    first,
                     ranges: chunk.to_vec(),
                 }),
                 out,
@@ -694,26 +1053,31 @@ pub fn build_blobs(keys: &BackupKeys, entries: &[Entry], out: &mut Vec<Made>) ->
 }
 
 /// Split a blobs leaf before it approaches [`CHUNK_BYTES`] (4 MiB), even when
-/// it holds fewer than [`LEAF_ENTRIES`] entries (e.g. large videos with many
-/// chunk refs).
+/// it holds fewer than [`LEAF_ENTRIES`] entries.
 const LEAF_TARGET_BYTES: usize = 3 * 1024 * 1024;
+
+fn chunks_ref_encoded_bytes(len: usize) -> usize {
+    let ref_bytes = 4 + REF_BYTES;
+    if len <= INLINE_CHUNKS {
+        5_usize
+            .saturating_add(4)
+            .saturating_add(len.saturating_mul(ref_bytes))
+    } else {
+        5_usize.saturating_add(ref_bytes)
+    }
+}
 
 /// Exact encoded byte length of a [`BlobsNode`] carrying `entries` at `depth`.
 fn entries_encoded_bytes(depth: usize, entries: &[Entry]) -> usize {
     // 10 (header) + 5 (depth) + 4 (prefix len) + depth + 120 (10 stats u64 fields) + 5 (body tag) + 4 (count) = 148 + depth
     let mut total = 148_usize.saturating_add(depth);
-    let ref_bytes = 4 + REF_BYTES;
     for entry in entries {
-        let refs = entry
-            .original
-            .len()
-            .saturating_add(entry.thumbnail.len())
-            .saturating_mul(ref_bytes);
-        // 36 (h) + 5 (kind) + 12 (size) + 4 (media_type len) + 12 (taken_at_ms) + 4 (orig count) + 4 (thumb count) = 77
+        // 36 (h) + 5 (kind) + 12 (size) + 4 (media_type len) + 12 (taken_at_ms) = 69
         total = total
-            .saturating_add(77)
+            .saturating_add(69)
             .saturating_add(entry.media_type.len())
-            .saturating_add(refs);
+            .saturating_add(chunks_ref_encoded_bytes(entry.original.len()))
+            .saturating_add(chunks_ref_encoded_bytes(entry.thumbnail.len()));
     }
     total
 }
@@ -735,8 +1099,10 @@ fn blobs_node(
             && entries_encoded_bytes(depth, entries) <= LEAF_TARGET_BYTES);
     if fits_leaf {
         let mut stats = BlobsStats::default();
+        let mut leaf_entries = Vec::with_capacity(entries.len());
         for entry in entries {
             stats.add_assign(entry.stats());
+            leaf_entries.push(leaf_entry_from(keys, entry, out)?);
         }
         let reference = make(
             keys,
@@ -744,7 +1110,7 @@ fn blobs_node(
                 depth: depth_byte,
                 prefix,
                 stats,
-                body: BlobsBody::Entries(entries.to_vec()),
+                body: BlobsBody::Entries(leaf_entries),
             }),
             out,
         )?;
@@ -772,6 +1138,200 @@ fn blobs_node(
             prefix,
             stats,
             body: BlobsBody::Children(children),
+        }),
+        out,
+    )?;
+    Ok((reference, stats))
+}
+
+fn has_prefix_in(set: &BTreeSet<PlaintextHash>, prefix: &[u8]) -> bool {
+    if set.is_empty() {
+        return false;
+    }
+    if prefix.is_empty() {
+        return true;
+    }
+    let mut low = [0_u8; 32];
+    low[..prefix.len()].copy_from_slice(prefix);
+    let bound = PlaintextHash::from_bytes(low);
+    set.range(bound..)
+        .next()
+        .is_some_and(|h| h.as_bytes().starts_with(prefix))
+}
+
+fn chunks_ref_matches(
+    source: &dyn NodeSource,
+    class: Class,
+    stored: &ChunksRef,
+    want: &[Ref],
+) -> Result<bool> {
+    match stored {
+        ChunksRef::Inline(refs) => Ok(refs.as_slice() == want),
+        ChunksRef::Indirect(_) => {
+            if want.len() <= INLINE_CHUNKS {
+                return Ok(false);
+            }
+            Ok(resolve_chunks(source, class, stored.clone())?.as_slice() == want)
+        }
+    }
+}
+
+fn leaf_entry_matches(source: &dyn NodeSource, stored: &LeafEntry, want: &Entry) -> Result<bool> {
+    if stored.h != want.h
+        || stored.kind != want.kind
+        || stored.size != want.size
+        || stored.media_type != want.media_type
+        || stored.taken_at_ms != want.taken_at_ms
+    {
+        return Ok(false);
+    }
+    Ok(
+        chunks_ref_matches(source, Class::Originals, &stored.original, &want.original)?
+            && chunks_ref_matches(
+                source,
+                Class::Thumbnails,
+                &stored.thumbnail,
+                &want.thumbnail,
+            )?,
+    )
+}
+
+fn blobs_node_incremental(
+    keys: &BackupKeys,
+    entries: &[Entry],
+    depth: usize,
+    prior: Option<(&dyn NodeSource, &Ref)>,
+    dirty: Option<&BTreeSet<PlaintextHash>>,
+    out: &mut Vec<Made>,
+) -> Result<(Ref, BlobsStats)> {
+    let Some((source, prior_ref)) = prior else {
+        return blobs_node(keys, entries, depth, out);
+    };
+    let prefix = entries
+        .first()
+        .map(|entry| entry.h.as_bytes()[..depth].to_vec())
+        .unwrap_or_default();
+    let depth_byte = u8::try_from(depth).map_err(|_| invariant("a blobs tree is too deep"))?;
+    let fits_leaf = entries.len() <= 1
+        || depth >= 32
+        || (entries.len() <= LEAF_ENTRIES
+            && entries_encoded_bytes(depth, entries) <= LEAF_TARGET_BYTES);
+    let prior_node = blobs_node_of(source, prior_ref)?;
+    if fits_leaf {
+        if let BlobsBody::Entries(prior_leaf_entries) = prior_node.body {
+            if dirty.is_some_and(|set| !has_prefix_in(set, &prefix)) {
+                return Ok((*prior_ref, prior_node.stats));
+            }
+            let mut leaf_entries = Vec::with_capacity(entries.len());
+            let mut stats = BlobsStats::default();
+            for entry in entries {
+                stats.add_assign(entry.stats());
+                if let Ok(idx) = prior_leaf_entries.binary_search_by(|le| le.h.cmp(&entry.h)) {
+                    let unchanged = dirty.is_some_and(|set| !set.contains(&entry.h))
+                        || leaf_entry_matches(source, &prior_leaf_entries[idx], entry)?;
+                    if unchanged {
+                        leaf_entries.push(prior_leaf_entries[idx].clone());
+                        continue;
+                    }
+                }
+                leaf_entries.push(leaf_entry_from(keys, entry, out)?);
+            }
+            if leaf_entries == prior_leaf_entries {
+                return Ok((*prior_ref, prior_node.stats));
+            }
+            let reference = make(
+                keys,
+                &Node::Blobs(BlobsNode {
+                    depth: depth_byte,
+                    prefix,
+                    stats,
+                    body: BlobsBody::Entries(leaf_entries),
+                }),
+                out,
+            )?;
+            return Ok((reference, stats));
+        }
+        return blobs_node(keys, entries, depth, out);
+    }
+
+    let BlobsBody::Children(prior_children) = prior_node.body else {
+        return blobs_node(keys, entries, depth, out);
+    };
+
+    let mut new_children = Vec::new();
+    let mut stats = prior_node.stats;
+    let mut stats_ok = true;
+    let mut changed = false;
+    let mut pi = 0;
+    let mut start = 0;
+    let mut child_prefix = Vec::with_capacity(depth + 1);
+    child_prefix.extend_from_slice(&prefix);
+    child_prefix.push(0);
+
+    while start < entries.len() {
+        let byte = entries[start].h.as_bytes()[depth];
+        let end = start
+            + entries[start..]
+                .iter()
+                .take_while(|entry| entry.h.as_bytes()[depth] == byte)
+                .count();
+        while pi < prior_children.len() && prior_children[pi].0 < byte {
+            changed = true;
+            let old_stats = blobs_node_of(source, &prior_children[pi].1)?.stats;
+            stats_ok &= stats.sub_assign_checked(old_stats);
+            pi += 1;
+        }
+        child_prefix[depth] = byte;
+        if pi < prior_children.len() && prior_children[pi].0 == byte {
+            let prior_child = prior_children[pi].1;
+            pi += 1;
+            if dirty.is_some_and(|set| !has_prefix_in(set, &child_prefix)) {
+                new_children.push((byte, prior_child));
+            } else {
+                let old_child_stats = blobs_node_of(source, &prior_child)?.stats;
+                let (new_child_ref, new_child_stats) = blobs_node_incremental(
+                    keys,
+                    &entries[start..end],
+                    depth + 1,
+                    Some((source, &prior_child)),
+                    dirty,
+                    out,
+                )?;
+                if new_child_ref != prior_child {
+                    changed = true;
+                    stats_ok &= stats.sub_assign_checked(old_child_stats);
+                    stats.add_assign(new_child_stats);
+                }
+                new_children.push((byte, new_child_ref));
+            }
+        } else {
+            changed = true;
+            let (new_child_ref, new_child_stats) =
+                blobs_node(keys, &entries[start..end], depth + 1, out)?;
+            stats.add_assign(new_child_stats);
+            new_children.push((byte, new_child_ref));
+        }
+        start = end;
+    }
+    while pi < prior_children.len() {
+        changed = true;
+        let old_stats = blobs_node_of(source, &prior_children[pi].1)?.stats;
+        stats_ok &= stats.sub_assign_checked(old_stats);
+        pi += 1;
+    }
+    if !changed {
+        return Ok((*prior_ref, prior_node.stats));
+    }
+    if !stats_ok {
+        return Err(invariant("a blobs branch's stats underflowed"));
+    }
+    let reference = make(
+        keys,
+        &Node::Blobs(BlobsNode {
+            depth: depth_byte,
+            prefix,
+            stats,
+            body: BlobsBody::Children(new_children),
         }),
         out,
     )?;
@@ -806,6 +1366,52 @@ fn blobs_node_of(source: &dyn NodeSource, reference: &Ref) -> Result<BlobsNode> 
         Node::Blobs(node) => Ok(node),
         _ => Err(invariant("a blobs ref names something else")),
     }
+}
+
+fn chunks_node_of(source: &dyn NodeSource, reference: &Ref, class: Class) -> Result<ChunksNode> {
+    match node_of(source, reference)? {
+        Node::Chunks(node) => {
+            if node.class != class {
+                return Err(invariant("a chunks node carries refs of the wrong class"));
+            }
+            Ok(node)
+        }
+        _ => Err(invariant("a chunks ref names something else")),
+    }
+}
+
+fn resolve_chunks(source: &dyn NodeSource, class: Class, chunks: ChunksRef) -> Result<Vec<Ref>> {
+    match chunks {
+        ChunksRef::Inline(refs) => Ok(refs),
+        ChunksRef::Indirect(first) => {
+            let mut out = Vec::new();
+            let mut seen = BTreeSet::new();
+            let mut current = Some(first);
+            while let Some(reference) = current {
+                if !seen.insert(reference.name) {
+                    return Err(invariant("a chunks node chain has a cycle"));
+                }
+                let node = chunks_node_of(source, &reference, class)?;
+                out.extend(node.chunks);
+                current = node.next;
+            }
+            Ok(out)
+        }
+    }
+}
+
+fn resolve_leaf_entry(source: &dyn NodeSource, entry: LeafEntry) -> Result<Entry> {
+    let original = resolve_chunks(source, Class::Originals, entry.original)?;
+    let thumbnail = resolve_chunks(source, Class::Thumbnails, entry.thumbnail)?;
+    Ok(Entry {
+        h: entry.h,
+        kind: entry.kind,
+        size: entry.size,
+        media_type: entry.media_type,
+        taken_at_ms: entry.taken_at_ms,
+        original,
+        thumbnail,
+    })
 }
 
 /// The root a ref names.
@@ -847,10 +1453,11 @@ pub fn lookup_entry(
         }
         match node.body {
             BlobsBody::Entries(entries) => {
-                return Ok(entries
+                return entries
                     .binary_search_by(|entry| entry.h.cmp(h))
                     .ok()
-                    .map(|idx| entries[idx].clone()));
+                    .map(|idx| resolve_leaf_entry(source, entries[idx].clone()))
+                    .transpose();
             }
             BlobsBody::Children(children) => {
                 let Some(&byte) = h.as_bytes().get(usize::from(node.depth)) else {
@@ -894,11 +1501,11 @@ pub fn diff_entries(
                 }
                 if i < old_entries.len() && old_entries[i].h == new_entries[j].h {
                     if old_entries[i] != new_entries[j] {
-                        out.push(new_entries[j].clone());
+                        out.push(resolve_leaf_entry(source, new_entries[j].clone())?);
                     }
                     i += 1;
                 } else {
-                    out.push(new_entries[j].clone());
+                    out.push(resolve_leaf_entry(source, new_entries[j].clone())?);
                 }
                 j += 1;
             }
@@ -935,7 +1542,7 @@ pub fn diff_entries(
                     i += 1;
                 }
                 if i < old_entries.len() && old_entries[i].h == entry.h {
-                    if old_entries[i] != entry {
+                    if !leaf_entry_matches(source, &old_entries[i], &entry)? {
                         out.push(entry);
                     }
                     i += 1;
@@ -949,17 +1556,17 @@ pub fn diff_entries(
             let old_entries = entries_from_children(source, old_children)?;
             let mut out = Vec::new();
             let mut i = 0;
-            for entry in new_entries {
-                while i < old_entries.len() && old_entries[i].h < entry.h {
+            for leaf_entry in new_entries {
+                while i < old_entries.len() && old_entries[i].h < leaf_entry.h {
                     i += 1;
                 }
-                if i < old_entries.len() && old_entries[i].h == entry.h {
-                    if old_entries[i] != entry {
-                        out.push(entry);
+                if i < old_entries.len() && old_entries[i].h == leaf_entry.h {
+                    if !leaf_entry_matches(source, &leaf_entry, &old_entries[i])? {
+                        out.push(resolve_leaf_entry(source, leaf_entry)?);
                     }
                     i += 1;
                 } else {
-                    out.push(entry);
+                    out.push(resolve_leaf_entry(source, leaf_entry)?);
                 }
             }
             Ok(out)
@@ -983,7 +1590,9 @@ fn collect_blobs_entries(
     let node = blobs_node_of(source, reference)?;
     match node.body {
         BlobsBody::Entries(entries) => {
-            out.extend(entries);
+            for entry in entries {
+                out.push(resolve_leaf_entry(source, entry)?);
+            }
             Ok(node.stats)
         }
         BlobsBody::Children(children) => {
@@ -1014,8 +1623,28 @@ pub fn entries_of(source: &dyn NodeSource, blobs: &Ref) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
+fn collect_chunks_node_refs(
+    source: &dyn NodeSource,
+    class: Class,
+    chunks: &ChunksRef,
+    out: &mut BTreeMap<Name, Ref>,
+) -> Result<()> {
+    let ChunksRef::Indirect(first) = chunks else {
+        return Ok(());
+    };
+    let mut current = Some(*first);
+    while let Some(reference) = current {
+        if out.insert(reference.name, reference).is_some() {
+            break;
+        }
+        let node = chunks_node_of(source, &reference, class)?;
+        current = node.next;
+    }
+    Ok(())
+}
+
 /// Every records-class ref reachable from a root: the root itself, its range
-/// leaves, the range chunks, the blobs nodes and the directory.
+/// leaves, the range chunks, the blobs nodes, any indirect chunks nodes, and the directory.
 ///
 /// # Errors
 /// A missing or malformed node.
@@ -1038,19 +1667,55 @@ pub fn records_of(source: &dyn NodeSource, root_ref: &Ref) -> Result<BTreeMap<Na
     let mut stack = vec![root.blobs];
     while let Some(reference) = stack.pop() {
         out.insert(reference.name, reference);
-        if let BlobsNode {
-            body: BlobsBody::Children(children),
-            ..
-        } = blobs_node_of(source, &reference)?
-        {
-            stack.extend(children.into_iter().map(|(_, child)| child));
+        match blobs_node_of(source, &reference)? {
+            BlobsNode {
+                body: BlobsBody::Children(children),
+                ..
+            } => {
+                stack.extend(children.into_iter().map(|(_, child)| child));
+            }
+            BlobsNode {
+                body: BlobsBody::Entries(entries),
+                ..
+            } => {
+                for entry in &entries {
+                    collect_chunks_node_refs(source, Class::Originals, &entry.original, &mut out)?;
+                    collect_chunks_node_refs(
+                        source,
+                        Class::Thumbnails,
+                        &entry.thumbnail,
+                        &mut out,
+                    )?;
+                }
+            }
         }
     }
     Ok(out)
 }
 
-/// Memoized collection of every node name (root, range leaves, blobs nodes, directory)
-/// reachable from `root`, skipping subtrees whose [`Name`] is already in `visited`.
+fn collect_chunks_node_names(
+    source: &dyn NodeSource,
+    class: Class,
+    chunks: &ChunksRef,
+    visited: &mut BTreeSet<Name>,
+) -> Result<()> {
+    let ChunksRef::Indirect(first) = chunks else {
+        return Ok(());
+    };
+    let mut current = Some(*first);
+    while let Some(reference) = current {
+        if !visited.insert(reference.name) {
+            break;
+        }
+        let node = chunks_node_of(source, &reference, class)?;
+        current = node.next;
+    }
+    Ok(())
+}
+
+/// Memoized collection of every node name (root, range leaves, blobs nodes, indirect chunks
+/// nodes, directory) reachable from `root`, skipping subtrees whose [`Name`] is already in
+/// `visited`.
 ///
 /// # Errors
 /// A missing or malformed node.
@@ -1072,24 +1737,39 @@ pub fn collect_nodes_into(
         stack.push(root.blobs);
     }
     while let Some(reference) = stack.pop() {
-        if let BlobsNode {
-            body: BlobsBody::Children(children),
-            ..
-        } = blobs_node_of(source, &reference)?
-        {
-            for (_, child) in children {
-                if !visited.insert(child.name) {
-                    continue;
+        match blobs_node_of(source, &reference)? {
+            BlobsNode {
+                body: BlobsBody::Children(children),
+                ..
+            } => {
+                for (_, child) in children {
+                    if !visited.insert(child.name) {
+                        continue;
+                    }
+                    stack.push(child);
                 }
-                stack.push(child);
+            }
+            BlobsNode {
+                body: BlobsBody::Entries(entries),
+                ..
+            } => {
+                for entry in &entries {
+                    collect_chunks_node_names(source, Class::Originals, &entry.original, visited)?;
+                    collect_chunks_node_names(
+                        source,
+                        Class::Thumbnails,
+                        &entry.thumbnail,
+                        visited,
+                    )?;
+                }
             }
         }
     }
     Ok(())
 }
 
-/// Every node (root, range leaves, blobs nodes, directory) of the tree a root names: what the
-/// node cache keeps for it.
+/// Every node (root, range leaves, blobs nodes, indirect chunks nodes, directory) of the tree a
+/// root names: what the node cache keeps for it.
 ///
 /// # Errors
 /// A missing or malformed node.
@@ -1116,6 +1796,37 @@ pub fn media_of(
         }
     }
     Ok(out)
+}
+
+fn collect_chunks_everything(
+    source: &dyn NodeSource,
+    class: Class,
+    chunks: &ChunksRef,
+    visited_nodes: &mut BTreeSet<Name>,
+    keep_names: &mut BTreeSet<Name>,
+) -> Result<()> {
+    match chunks {
+        ChunksRef::Inline(refs) => {
+            for chunk in refs {
+                keep_names.insert(chunk.name);
+            }
+        }
+        ChunksRef::Indirect(first) => {
+            let mut current = Some(*first);
+            while let Some(reference) = current {
+                keep_names.insert(reference.name);
+                if !visited_nodes.insert(reference.name) {
+                    break;
+                }
+                let node = chunks_node_of(source, &reference, class)?;
+                for chunk in &node.chunks {
+                    keep_names.insert(chunk.name);
+                }
+                current = node.next;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Memoized collection of every reachable object name (records, thumbnails, originals)
@@ -1171,13 +1882,21 @@ pub fn collect_everything_into(
                 body: BlobsBody::Entries(entries),
                 ..
             } => {
-                for entry in entries {
-                    for chunk in &entry.original {
-                        keep_names.insert(chunk.name);
-                    }
-                    for chunk in &entry.thumbnail {
-                        keep_names.insert(chunk.name);
-                    }
+                for entry in &entries {
+                    collect_chunks_everything(
+                        source,
+                        Class::Originals,
+                        &entry.original,
+                        visited_nodes,
+                        keep_names,
+                    )?;
+                    collect_chunks_everything(
+                        source,
+                        Class::Thumbnails,
+                        &entry.thumbnail,
+                        visited_nodes,
+                        keep_names,
+                    )?;
                 }
             }
         }
@@ -1215,7 +1934,7 @@ pub fn ranges_of(source: &dyn NodeSource, root: &Root) -> Result<Vec<Ref>> {
 #[derive(Debug, Clone)]
 pub struct Assembled {
     pub root: Ref,
-    /// Every node, the root last.
+    /// Every node sealed during this assembly, the root last.
     pub nodes: Vec<Made>,
 }
 
@@ -1240,6 +1959,8 @@ pub struct Header {
     pub taken_at_ms: u64,
     pub census: BTreeMap<String, u64>,
     pub db_hash: Option<[u8; 32]>,
+    pub parent_root: Option<Name>,
+    pub ancestors: Vec<Name>,
 }
 
 /// Build a whole tree from the vault's range refs, its blobs entries (sorted
@@ -1254,9 +1975,66 @@ pub fn assemble(
     entries: &[Entry],
     directory: Ref,
 ) -> Result<Assembled> {
+    assemble_incremental(keys, header, ranges, entries, directory, None, None)
+}
+
+/// Build a tree incrementally by reusing unchanged `RangeLeaf` and `BlobsNode` subtrees from
+/// `prior` (when present) without re-serializing, compressing, or sealing them.
+///
+/// When `dirty_blobs` is `Some`, any `BlobsNode` subtree whose prefix contains no hash in
+/// `dirty_blobs` is reused in `O(1)` without descending into it.
+///
+/// # Errors
+/// Unsorted entries, missing/malformed prior nodes, or a node that does not seal.
+pub fn assemble_incremental(
+    keys: &BackupKeys,
+    header: Header,
+    ranges: &[Ref],
+    entries: &[Entry],
+    directory: Ref,
+    prior: Option<(&dyn NodeSource, &Root)>,
+    dirty_blobs: Option<&BTreeSet<PlaintextHash>>,
+) -> Result<Assembled> {
+    if entries.windows(2).any(|pair| pair[0].h >= pair[1].h) {
+        return Err(invariant("blobs entries are not sorted and distinct"));
+    }
+    if header.parent_root.is_none() && !header.ancestors.is_empty() {
+        return Err(invariant("a root lists ancestors without a parent_root"));
+    }
+    if header.ancestors.len() > MAX_ANCESTORS {
+        return Err(invariant("a root lists more ancestors than allowed"));
+    }
+    let mut seen_ancestors = BTreeSet::new();
+    if let Some(parent) = header.parent_root {
+        seen_ancestors.insert(parent);
+    }
+    for ancestor in &header.ancestors {
+        if !seen_ancestors.insert(*ancestor) {
+            return Err(invariant(
+                "a root's ancestors repeats parent_root or another ancestor",
+            ));
+        }
+    }
     let mut nodes = Vec::new();
-    let range_leaves = build_leaves(keys, ranges, &mut nodes)?;
-    let blobs = build_blobs(keys, entries, &mut nodes)?;
+    let range_leaves = build_leaves_incremental(keys, ranges, prior, &mut nodes)?;
+    let blobs = match prior {
+        Some((_, prior_root)) if dirty_blobs.is_some_and(BTreeSet::is_empty) => prior_root.blobs,
+        Some((source, prior_root)) => {
+            let (root_ref, _) = blobs_node_incremental(
+                keys,
+                entries,
+                0,
+                Some((source, &prior_root.blobs)),
+                dirty_blobs,
+                &mut nodes,
+            )?;
+            root_ref
+        }
+        None => {
+            let (root_ref, _) = blobs_node(keys, entries, 0, &mut nodes)?;
+            root_ref
+        }
+    };
     let root = Node::Root(Box::new(Root {
         writes: header.writes,
         user_version: header.user_version,
@@ -1268,6 +2046,8 @@ pub fn assemble(
         range_leaves,
         blobs,
         directory,
+        parent_root: header.parent_root,
+        ancestors: header.ancestors,
     }));
     let root_ref = make(keys, &root, &mut nodes)?;
     Ok(Assembled {
@@ -1278,3 +2058,134 @@ pub fn assemble(
 
 /// `REF_BYTES`, re-exported for callers that size lists.
 pub const REF: usize = REF_BYTES;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_ref(seed: u8) -> Ref {
+        let keys = BackupKeys::from_root(&[0x11; 32]);
+        sealed::seal(&keys, Class::Records, &[seed; 16])
+            .expect("seals")
+            .reference()
+    }
+
+    fn make_root(writes: u64, parent_root: Option<Name>, ancestors: Vec<Name>) -> (Name, Root) {
+        let keys = BackupKeys::from_root(&[0x22; 32]);
+        let root = Root {
+            writes,
+            user_version: 1,
+            page_size: 4096,
+            page_count: 16,
+            taken_at_ms: writes * 1000,
+            census: BTreeMap::new(),
+            db_hash: None,
+            range_leaves: Vec::new(),
+            blobs: sample_ref(1),
+            directory: sample_ref(2),
+            parent_root,
+            ancestors,
+        };
+        let sealed = Node::Root(Box::new(root.clone()))
+            .seal(&keys)
+            .expect("seals root");
+        (sealed.name, root)
+    }
+
+    #[test]
+    fn compare_lineage_handles_linear_pruned_and_divergent_equal_writes() {
+        let (s1_name, s1) = make_root(1, None, Vec::new());
+        let (s2_name, s2) = make_root(2, Some(s1_name), ancestors_from_parent(&s1_name, &s1));
+        let (s3_name, s3) = make_root(3, Some(s2_name), ancestors_from_parent(&s2_name, &s2));
+        let (s4_name, s4) = make_root(4, Some(s3_name), ancestors_from_parent(&s3_name, &s3));
+
+        // Same checkpoint.
+        assert_eq!(
+            compare_lineage(&s1_name, &s1, &s1_name, &s1),
+            LineageOrder::Same
+        );
+        // Direct parent-child linear ancestry.
+        assert_eq!(
+            compare_lineage(&s2_name, &s2, &s1_name, &s1),
+            LineageOrder::FirstNewer
+        );
+        assert_eq!(
+            compare_lineage(&s1_name, &s1, &s2_name, &s2),
+            LineageOrder::SecondNewer
+        );
+        // Pruned intermediate snapshots (s2 and s3 absent; comparing s4 directly against s1).
+        assert_eq!(
+            compare_lineage(&s4_name, &s4, &s1_name, &s1),
+            LineageOrder::FirstNewer
+        );
+        assert_eq!(
+            compare_lineage(&s1_name, &s1, &s4_name, &s4),
+            LineageOrder::SecondNewer
+        );
+
+        // Two divergent offline branches forked from s2 with identical `writes = 5`.
+        let mut branch_a = Root {
+            writes: 5,
+            user_version: 1,
+            page_size: 4096,
+            page_count: 16,
+            taken_at_ms: 5000,
+            census: BTreeMap::from([("note".to_owned(), 1)]),
+            db_hash: None,
+            range_leaves: Vec::new(),
+            blobs: sample_ref(10),
+            directory: sample_ref(2),
+            parent_root: Some(s2_name),
+            ancestors: ancestors_from_parent(&s2_name, &s2),
+        };
+        let mut branch_b = branch_a.clone();
+        branch_b.blobs = sample_ref(11);
+        let keys = BackupKeys::from_root(&[0x22; 32]);
+        let a_name = Node::Root(Box::new(branch_a.clone()))
+            .seal(&keys)
+            .expect("seals a")
+            .name;
+        let b_name = Node::Root(Box::new(branch_b.clone()))
+            .seal(&keys)
+            .expect("seals b")
+            .name;
+        assert_ne!(a_name, b_name);
+        assert_eq!(branch_a.writes, branch_b.writes);
+        assert_eq!(
+            compare_lineage(&a_name, &branch_a, &b_name, &branch_b),
+            LineageOrder::Divergent
+        );
+        // Both branches still recognize their shared ancestor s1.
+        assert_eq!(
+            compare_lineage(&a_name, &branch_a, &s1_name, &s1),
+            LineageOrder::FirstNewer
+        );
+        assert_eq!(
+            compare_lineage(&b_name, &branch_b, &s1_name, &s1),
+            LineageOrder::FirstNewer
+        );
+
+        // Strict decode refuses ancestors without parent_root and duplicate ancestors.
+        branch_a.parent_root = None;
+        assert!(Node::decode(&Node::Root(Box::new(branch_a)).encode()).is_err());
+        branch_b.ancestors.push(s1_name);
+        assert!(Node::decode(&Node::Root(Box::new(branch_b)).encode()).is_err());
+    }
+
+    #[test]
+    fn ancestors_from_parent_truncates_to_max_ancestors() {
+        let mut prev_name = Name::from_bytes([1; 32]);
+        let mut prev_root = make_root(1, None, Vec::new()).1;
+        for step in 2..=80_u64 {
+            let ancestors = ancestors_from_parent(&prev_name, &prev_root);
+            assert!(ancestors.len() <= MAX_ANCESTORS);
+            let (name, root) = make_root(step, Some(prev_name), ancestors);
+            prev_name = name;
+            prev_root = root;
+        }
+        assert_eq!(prev_root.ancestors.len(), MAX_ANCESTORS);
+        let decoded = Node::decode(&Node::Root(Box::new(prev_root.clone())).encode())
+            .expect("decodes bounded ancestors");
+        assert_eq!(decoded, Node::Root(Box::new(prev_root)));
+    }
+}

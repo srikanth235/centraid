@@ -7,12 +7,58 @@
 #![allow(dead_code)]
 
 pub mod edge_shapes;
+pub mod event_schema_fault;
+pub mod follow;
+pub mod index;
+pub mod locker;
+pub mod world;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use centraid_vault::clock::{FixedClock, SeededIds};
 use centraid_vault::{Result, Vault};
+
+pub fn hex_id(id: &str) -> String {
+    hex::encode_upper(centraid_vault::id::parse_id_bytes(id).expect("an id"))
+}
+
+pub fn sql_id(id: &str) -> String {
+    format!("x'{}'", hex_id(id))
+}
+
+pub fn bind_param(text: &str) -> rusqlite::types::Value {
+    use rusqlite::types::Value;
+    let canonical = text.len() == 36 && text.as_bytes().get(8) == Some(&b'-');
+    if (canonical || text.starts_with("category:") || text.starts_with("label:"))
+        && let Some(id) = centraid_vault::id::try_parse_id_bytes(text)
+    {
+        return Value::Blob(id.to_vec());
+    }
+    if text.len() == 64
+        && let Ok(bytes) = hex::decode(text)
+    {
+        return Value::Blob(bytes);
+    }
+    Value::Text(text.to_owned())
+}
+
+pub fn first_column<T: rusqlite::types::FromSql>(row: &rusqlite::Row<'_>) -> rusqlite::Result<T> {
+    use rusqlite::types::ValueRef;
+    match row.get(0) {
+        Err(error @ rusqlite::Error::InvalidColumnType(..)) => {
+            if let ValueRef::Blob(bytes) = row.get_ref(0)?
+                && bytes.len() == 16
+            {
+                let id = centraid_vault::id::format_id_bytes(bytes)
+                    .map_err(|_| rusqlite::Error::InvalidQuery)?;
+                return T::column_result(ValueRef::Text(id.as_bytes())).map_err(|_| error);
+            }
+            Err(error)
+        }
+        result => result,
+    }
+}
 
 /// A founded vault on a deterministic clock and id sequence, removed on drop.
 pub struct Scratch {
@@ -127,14 +173,20 @@ impl Drop for Scratch {
 /// Insert a note, returning its id: an entity and its kind row, written as a
 /// command would, through the commit guard.
 pub fn insert_note(vault: &Vault, title: &str) -> Result<String> {
+    insert_note_with(vault, title, &format!("the body of {title}"))
+}
+
+/// [`insert_note`] with the note's own words.
+pub fn insert_note_with(vault: &Vault, title: &str, body: &str) -> Result<String> {
     let id = vault.ids().next();
     let now = vault.clock().now_text();
     vault.commit(|tx| {
         tx.set_producer("test.insert_note");
         tx.insert_entity(&id, centraid_vault::model::Kind::Note, title, &now)?;
+        let id_bytes = centraid_vault::id::parse_id_bytes(&id)?;
         tx.connection().execute(
             "INSERT INTO note (id, body) VALUES (?1, ?2)",
-            rusqlite::params![id, format!("the body of {title}")],
+            rusqlite::params![id_bytes.as_slice(), body],
         )?;
         Ok(())
     })?;
@@ -145,8 +197,9 @@ pub fn insert_note(vault: &Vault, title: &str) -> Result<String> {
 /// would.
 pub fn add_person(tx: &centraid_vault::CommitTx<'_>, id: &str, name: &str, at: &str) -> Result<()> {
     tx.insert_entity(id, centraid_vault::model::Kind::Person, name, at)?;
+    let id_bytes = centraid_vault::id::parse_id_bytes(id)?;
     tx.connection()
-        .execute("INSERT INTO person (id) VALUES (?1)", [id])?;
+        .execute("INSERT INTO person (id) VALUES (?1)", [id_bytes.as_slice()])?;
     Ok(())
 }
 

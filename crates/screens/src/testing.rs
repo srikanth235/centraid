@@ -3,7 +3,7 @@
 //! This is where screen behaviour is tested, and it goes through the same door
 //! a shell does — `Handle::call` with a `Request::Screen`, and `next_event` for
 //! pushes — so a test here is a test of what SwiftUI and Compose will see.
-//! `Driver::founded` opens a scratch vault seeded with the example scenario.
+//! `Driver::founded` opens a scratch vault.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -140,30 +140,16 @@ impl Drop for Driver {
 }
 
 impl Driver {
-    /// A founded, seeded vault with `runtime` attached.
+    /// A founded scratch vault with `runtime` attached.
     ///
     /// # Panics
     /// When the scratch vault cannot be made; this is test support.
     #[must_use]
     pub fn with_runtime(runtime: Runtime) -> Self {
-        Self::opened(runtime, false, centraid_core::example::now_ms())
+        Self::opened_on(runtime, false, None)
     }
 
-    /// [`Self::with_runtime`] with the example scenario seeded as of `now_ms`
-    /// instead of the machine's clock. The scenario is laid out from "now" (a
-    /// weekly series starts tomorrow, so which weekday it falls on moves with the
-    /// day the suite runs), so a test that asserts on exact days passes a fixed
-    /// instant and sees the same vault on every day it runs.
-    ///
-    /// # Panics
-    /// When the scratch vault cannot be made.
-    #[must_use]
-    pub fn with_runtime_at(runtime: Runtime, now_ms: i64) -> Self {
-        Self::opened(runtime, false, now_ms)
-    }
-
-    /// [`Self::with_runtime`] with the VAULT'S OWN CLOCK stopped at `clock`'s instant, and the
-    /// scenario seeded as of it. Every read that asks "today" (`vault.clock()`), every
+    /// [`Self::with_runtime`] with the vault's clock stopped at `clock`'s instant. Every read that asks "today" (`vault.clock()`), every
     /// `committed_at` and every minted id come from `clock`, so a test can stand the vault at a
     /// moment where the UTC day and a member's zone day differ (late in the UTC day for a zone
     /// ahead of UTC, early for one behind) and see the same vault on every hour it runs. The
@@ -176,8 +162,7 @@ impl Driver {
         runtime: Runtime,
         clock: std::sync::Arc<centraid_vault::clock::FixedClock>,
     ) -> Self {
-        let seeded_at_ms = centraid_vault::Clock::now_ms(&*clock);
-        Self::opened_on(runtime, false, seeded_at_ms, Some(clock))
+        Self::opened_on(runtime, false, Some(clock))
     }
 
     /// [`Self::with_runtime`] over a core that holds the vault's keys, so a
@@ -187,7 +172,7 @@ impl Driver {
     /// When the scratch vault cannot be made.
     #[must_use]
     pub fn keyed(runtime: Runtime) -> Self {
-        Self::opened(runtime, true, centraid_core::example::now_ms())
+        Self::opened_on(runtime, true, None)
     }
 
     /// A FIRST VAULT, as a member's first launch founds it: the starter rows of
@@ -272,14 +257,9 @@ impl Driver {
         }
     }
 
-    fn opened(runtime: Runtime, keyed: bool, seeded_at_ms: i64) -> Self {
-        Self::opened_on(runtime, keyed, seeded_at_ms, None)
-    }
-
     fn opened_on(
         runtime: Runtime,
         keyed: bool,
-        seeded_at_ms: i64,
         clock: Option<std::sync::Arc<centraid_vault::clock::FixedClock>>,
     ) -> Self {
         let dir = centraid_ontology::scratch::scratch_dir();
@@ -315,18 +295,6 @@ impl Driver {
             })
             .expect("the vault founds");
         assert!(matches!(found.kind, Some(wire::response::Kind::Found(_))));
-        let report = handle
-            .with_vault(|vault| {
-                centraid_core::example::seed(
-                    vault,
-                    handle.registry(),
-                    &handle.owner(),
-                    &|_| true,
-                    seeded_at_ms,
-                )
-            })
-            .expect("the scenario seeds");
-        assert!(report.is_whole(), "the scenario seeds whole: {report:?}");
         handle.attach_screens(std::sync::Arc::new(runtime));
         Self {
             handle,
@@ -376,7 +344,35 @@ impl Driver {
     ) -> Self {
         let mut config = centraid_core::ShelfConfig::new(dir);
         config.dev_seed = dev_seed.map(str::to_owned);
-        let handle = Core::open(CoreConfig::fronting(config)).expect("the front core opens");
+        Self::fronting(runtime, shelf, CoreConfig::fronting(config), prepare)
+    }
+
+    /// [`Self::shelved`] as a shell opens it after the open answered damaged: `restoreDamaged`.
+    ///
+    /// # Panics
+    /// When the core cannot be opened.
+    #[must_use]
+    pub fn shelved_over_damaged(
+        runtime: Runtime,
+        shelf: &std::sync::Arc<crate::vault::Shelf>,
+        dir: &std::path::Path,
+    ) -> Self {
+        let config = CoreConfig::fronting(centraid_core::ShelfConfig::new(dir)).without_vault();
+        Self::fronting(
+            runtime,
+            shelf,
+            config,
+            std::sync::Arc::new(crate::vault::default_prepare),
+        )
+    }
+
+    fn fronting(
+        runtime: Runtime,
+        shelf: &std::sync::Arc<crate::vault::Shelf>,
+        config: CoreConfig,
+        prepare: crate::vault::Prepare,
+    ) -> Self {
+        let handle = Core::open(config).expect("the front core opens");
         handle.attach_screens(std::sync::Arc::new(runtime));
         assert!(shelf.bind(&handle, prepare), "the shelf binds to its front");
         Self {

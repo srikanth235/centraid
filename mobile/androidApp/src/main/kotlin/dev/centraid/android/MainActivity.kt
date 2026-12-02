@@ -21,13 +21,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
-import dev.centraid.android.backup.MediaStoreDeleter
-import dev.centraid.android.glance.AgendaIntents
-import dev.centraid.android.glance.HealthIntents
-import dev.centraid.android.kit.AndroidHealth
 import dev.centraid.android.kit.ClipboardDeadline
+import dev.centraid.android.kit.KitWords
+import dev.centraid.android.kit.OwnerPrompt
 import dev.centraid.android.notify.Notify
 import dev.centraid.android.notify.NotifyTaps
+import dev.centraid.android.room.RoomClient
 import dev.centraid.android.screens.RustRoot
 import dev.centraid.android.screens.words.VaultDamagedScreen
 import dev.centraid.android.session.AppSession
@@ -49,16 +48,7 @@ import kotlinx.coroutines.withContext
 // A `FragmentActivity` AND NOT A PLAIN `ComponentActivity` for one reason: Locker's unlock raises
 // `BiometricPrompt`, which hosts itself in a fragment of the activity it is given (#1047, D-5).
 public class MainActivity : FragmentActivity() {
-    /** HEALTH CONNECT (#1129): the reader and the phone's facts Health's screens are stamped with. Read only. */
-    private val health: AndroidHealth by lazy { AndroidHealth(this) }
-
-    /**
-     * FREE UP SPACE'S HAND ON MEDIASTORE (#1080 A20). A FIELD, NEVER `lazy`: its activity result
-     * launcher must be registered before this activity starts.
-     */
-    private val libraryDeleter: MediaStoreDeleter = MediaStoreDeleter(this)
-
-    private val rust: RustRoot by lazy { RustRoot(health, libraryDeleter) }
+    private val rust: RustRoot by lazy { RustRoot() }
 
     /**
      * THE OS ASKING FOR MEMORY BACK (#1025 S7-13). Every held vault's core is open so a switch is a
@@ -68,7 +58,14 @@ public class MainActivity : FragmentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         val open = AppSession.current.value ?: return
-        open.scope.launch { open.screens.memoryWarning() }
+        open.scope.launch {
+            open.screens.memoryWarning()
+            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+            ) {
+                open.unloadAssistModel()
+            }
+        }
     }
 
     /** A clipboard read denied while the window was unfocused is retried when it becomes visible. */
@@ -85,10 +82,11 @@ public class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         NotifyTaps.note(intent)
-        AgendaIntents.accept(intent)
-        HealthIntents.accept(intent)
         val open = AppSession.current.value ?: return
-        open.scope.launch { NotifyTaps.flush(open.screens) }
+        open.scope.launch {
+            deliverShareFailure(open)
+            NotifyTaps.flush(open.rooms, open.screens, open.awaitCurrentVaultOwnerId())
+        }
     }
 
     override fun onDestroy() {
@@ -106,25 +104,24 @@ public class MainActivity : FragmentActivity() {
         // EDGE TO EDGE: the page ground is the emitted `bg` and reaches the notch; the insets are paid
         // back by `safeDrawingPadding` below, the only place this shell knows a system bar exists.
         enableEdgeToEdge()
+        RoomClient.biometry = OwnerPrompt.biometryWord(this)
         // Demo databases are developer fixtures, never content in a member's vault. Release may
         // have been built from a checkout that contains ignored local fixture assets.
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             placeDemoVaults()
         }
-        // THE LAUNCHER SHORTCUT'S "ADD A REMINDER" AND A WIDGET'S TAPS (#1173), queued until the session
-        // reports it. A recreated activity (a rotation) is handed the same intent again: not twice.
-        if (savedInstanceState == null) {
-            AgendaIntents.accept(intent)
-            HealthIntents.accept(intent)
-        }
+        // Demo vaults placed above for debug builds.
         // THE DEMO VAULT'S SEED, HANDED TO A DEBUG BUILD AT LAUNCH (#1047 W2):
-        // `mobile/scripts/demo-vault.sh android` starts the activity with the public all-`abandon`
+        // `mobile/scripts/demo-vault.sh android` starts the activity with the public 24 demo
         // words' seed as an extra, and the shelf stores it where a real seed lives. A build that is
         // not debuggable never reads the extra.
         val devSeed = if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             intent?.getStringExtra(DEV_SEED_EXTRA)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         } else {
             null
+        }
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            intent?.getStringExtra(DEBUG_FACTS_EXTRA)?.let { dev.centraid.android.kit.ChatDeviceFacts.debugText = it }
         }
         setContent {
             // THE MEMBER'S APPEARANCE (R-CHROME-7) is Rust's: Home's header key flips it.
@@ -141,9 +138,9 @@ public class MainActivity : FragmentActivity() {
                     AppSession.unpin()
                     try {
                         rust.attach(opened, scope)
+                        deliverShareFailure(opened)
                         value = opened
-                        NotifyTaps.flush(opened.screens)
-                        // PRESSES THAT NEVER REACHED THE CORE (a receiver the process outlived) go now.
+                        NotifyTaps.flush(opened.rooms, opened.screens, opened.awaitCurrentVaultOwnerId())
                         opened.scope.launch { Notify.drain(applicationContext) }
                         awaitCancellation()
                     } finally {
@@ -205,7 +202,20 @@ public class MainActivity : FragmentActivity() {
         /** The launch extra a debug build reads its demo seed from. */
         const val DEV_SEED_EXTRA: String = "dev.centraid.DEV_SEED"
 
+        /** The launch extra a debug build reads the chat's device facts from (`ChatDeviceFacts.debugText`). */
+        const val DEBUG_FACTS_EXTRA: String = "dev.centraid.DEBUG_FACTS"
+
         /** One vault's file in its directory (`vault::files`). */
         const val VAULT_FILE: String = "vault.db"
+    }
+
+    private fun deliverShareFailure(open: AppSession.Open) {
+        val incoming = intent ?: return
+        val failed = incoming.getIntExtra(dev.centraid.android.share.ShareInReceiverActivity.EXTRA_FAILED_ITEMS, 0)
+        if (failed > 0) {
+            open.rooms.appendNotice(KitWords.shareInFailed(failed))
+            incoming.removeExtra(dev.centraid.android.share.ShareInReceiverActivity.EXTRA_FAILED_ITEMS)
+            setIntent(incoming)
+        }
     }
 }

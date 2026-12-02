@@ -107,6 +107,7 @@ fn wire_device(value: &Value) -> wire::Destination {
         reach_state: reach(&text(value, "reach_state")) as i32,
         classes: wire_classes(&value["classes"]),
         manifest_unreadable: flag(value, "manifest_unreadable"),
+        pair_again: flag(value, "pair_again"),
         held_count: count("held_count"),
         held_purge_at_ms: time(value, "held_purge_at_ms").unwrap_or(0),
         held_undoable: count("held_undoable"),

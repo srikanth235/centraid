@@ -7,8 +7,7 @@
 //! - sealed vault ranges between the pin and their confirmation (the vault
 //!   moves on, so the page bytes of that moment cannot be read again);
 //! - originals whose bytes only the OS photo library holds, until every
-//!   gateway confirms them;
-//! - bundle files handed to the OS background session.
+//!   gateway confirms them.
 //!
 //! **The budget** is the smaller of 512 MiB and a tenth of the free space. A
 //! file reaches its name by rename after fsync, so a name is either whole or
@@ -17,6 +16,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use centraid_media::sealed::Name;
 
@@ -39,6 +39,7 @@ pub fn budget_for(free_bytes: u64) -> u64 {
 pub struct Staging {
     dir: PathBuf,
     budget: u64,
+    used_bytes: AtomicU64,
 }
 
 impl Staging {
@@ -49,8 +50,20 @@ impl Staging {
     pub fn open(dir: impl AsRef<Path>, budget: u64) -> Result<Self> {
         let dir = dir.as_ref().to_owned();
         fs::create_dir_all(&dir)?;
-        let staging = Self { dir, budget };
+        let staging = Self {
+            dir,
+            budget,
+            used_bytes: AtomicU64::new(0),
+        };
         staging.sweep()?;
+        let mut used = 0_u64;
+        for entry in fs::read_dir(&staging.dir)? {
+            let entry = entry?;
+            if !entry.file_name().to_string_lossy().ends_with(PARTIAL) {
+                used = used.saturating_add(entry.metadata()?.len());
+            }
+        }
+        staging.used_bytes.store(used, Ordering::Relaxed);
         Ok(staging)
     }
 
@@ -72,6 +85,11 @@ impl Staging {
 
     /// The path a name has in the area.
     #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.dir
+    }
+
+    #[must_use]
     pub fn path_of(&self, name: &Name) -> PathBuf {
         self.dir.join(name.to_hex())
     }
@@ -81,14 +99,7 @@ impl Staging {
     /// # Errors
     /// The filesystem's refusal.
     pub fn used(&self) -> Result<u64> {
-        let mut used = 0;
-        for entry in fs::read_dir(&self.dir)? {
-            let entry = entry?;
-            if !entry.file_name().to_string_lossy().ends_with(PARTIAL) {
-                used += entry.metadata()?.len();
-            }
-        }
-        Ok(used)
+        Ok(self.used_bytes.load(Ordering::Relaxed))
     }
 
     /// The budget.
@@ -107,13 +118,73 @@ impl Staging {
         if path.exists() {
             return Ok(path);
         }
-        if self.used()?.saturating_add(bytes.len() as u64) > self.budget {
+        let add = bytes.len() as u64;
+        if self.used_bytes.load(Ordering::Relaxed).saturating_add(add) > self.budget {
             return Err(PlaneError::StagingFull);
         }
         let partial = self.write_partial(name, bytes)?;
         fs::rename(&partial, &path)?;
         File::open(&self.dir)?.sync_all()?;
+        self.used_bytes.fetch_add(add, Ordering::Relaxed);
         Ok(path)
+    }
+
+    /// Stage `bytes` under `name` without per-file or per-directory `fsync`; callers must follow
+    /// a batch with [`Self::sync_dir`] before committing metadata that references these files.
+    ///
+    /// Used by snapshot range sealing where `vault.db` remains the durable source of truth and
+    /// every staged range's digest is verified on read.
+    ///
+    /// # Errors
+    /// [`PlaneError::StagingFull`] past the budget; the filesystem's refusal.
+    pub fn put_unsynced(&self, name: &Name, bytes: &[u8]) -> Result<PathBuf> {
+        let path = self.path_of(name);
+        let add = bytes.len() as u64;
+        let existing_len = match fs::metadata(&path) {
+            Ok(meta) if meta.len() == add => return Ok(path),
+            Ok(meta) => meta.len(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(error) => return Err(error.into()),
+        };
+        let net_add = add.saturating_sub(existing_len);
+        if self
+            .used_bytes
+            .load(Ordering::Relaxed)
+            .saturating_add(net_add)
+            > self.budget
+        {
+            return Err(PlaneError::StagingFull);
+        }
+        let partial = self.dir.join(format!("{}{PARTIAL}", name.to_hex()));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&partial)?;
+        file.write_all(bytes)?;
+        drop(file);
+        fs::rename(&partial, &path)?;
+        if add >= existing_len {
+            self.used_bytes
+                .fetch_add(add - existing_len, Ordering::Relaxed);
+        } else {
+            let diff = existing_len - add;
+            let _ = self
+                .used_bytes
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+                    Some(cur.saturating_sub(diff))
+                });
+        }
+        Ok(path)
+    }
+
+    /// Flush the staging directory metadata once after a batch of [`Self::put_unsynced`] calls.
+    ///
+    /// # Errors
+    /// The filesystem's refusal.
+    pub fn sync_dir(&self) -> Result<()> {
+        File::open(&self.dir)?.sync_all()?;
+        Ok(())
     }
 
     /// Write and fsync the partial file and stop, as a crash between the
@@ -157,8 +228,21 @@ impl Staging {
     /// # Errors
     /// The filesystem's refusal.
     pub fn release(&self, name: &Name) -> Result<()> {
-        match fs::remove_file(self.path_of(name)) {
-            Ok(()) => Ok(()),
+        let path = self.path_of(name);
+        let len = match fs::metadata(&path) {
+            Ok(meta) => meta.len(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        match fs::remove_file(&path) {
+            Ok(()) => {
+                let _ = self
+                    .used_bytes
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+                        Some(cur.saturating_sub(len))
+                    });
+                Ok(())
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error.into()),
         }
@@ -208,5 +292,31 @@ mod tests {
 
         staging.release(&whole).expect("release");
         assert!(!staging.contains(&whole));
+    }
+
+    #[test]
+    fn put_unsynced_and_sync_dir_respect_budget_and_heal_truncated_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let staging = Staging::open(dir.path(), 100).expect("open");
+        let a = Name::from_bytes([10; 32]);
+        let b = Name::from_bytes([11; 32]);
+
+        staging.put_unsynced(&a, &[1; 60]).expect("fits");
+        assert_eq!(staging.used().expect("used"), 60);
+        assert!(matches!(
+            staging.put_unsynced(&b, &[2; 60]),
+            Err(PlaneError::StagingFull)
+        ));
+        // A truncated file at the final name (e.g. power loss before data flush) is overwritten.
+        fs::write(staging.path_of(&a), [1; 10]).expect("truncate");
+        let reopened = Staging::open(dir.path(), 100).expect("reopen");
+        assert_eq!(reopened.used().expect("used"), 10);
+        reopened.put_unsynced(&a, &[1; 60]).expect("heals");
+        reopened.sync_dir().expect("sync_dir");
+        assert_eq!(reopened.used().expect("used"), 60);
+        assert_eq!(
+            reopened.get(&a).expect("get").as_deref(),
+            Some(&[1; 60][..])
+        );
     }
 }

@@ -1,0 +1,38 @@
+package dev.centraid.android.session
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import centraid.core.v1.FollowGrant
+
+/** Returns the permission state already held by Android, without depending on an Activity. */
+internal fun existingStoreGrant(context: Context, system: String): FollowGrant = when (system) {
+    "contacts" -> if (context.has(Manifest.permission.READ_CONTACTS)) {
+        FollowGrant.FOLLOW_GRANT_GRANTED
+    } else {
+        FollowGrant.FOLLOW_GRANT_REFUSED
+    }
+    "calendar" -> if (context.has(Manifest.permission.READ_CALENDAR)) {
+        FollowGrant.FOLLOW_GRANT_GRANTED
+    } else {
+        FollowGrant.FOLLOW_GRANT_REFUSED
+    }
+    "camera_roll" -> {
+        val full = if (Build.VERSION.SDK_INT >= 33) {
+            context.has(Manifest.permission.READ_MEDIA_IMAGES)
+        } else {
+            context.has(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        when {
+            full -> FollowGrant.FOLLOW_GRANT_GRANTED
+            Build.VERSION.SDK_INT >= 34 && context.has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ->
+                FollowGrant.FOLLOW_GRANT_LIMITED
+            else -> FollowGrant.FOLLOW_GRANT_REFUSED
+        }
+    }
+    else -> FollowGrant.FOLLOW_GRANT_UNAVAILABLE
+}
+
+private fun Context.has(permission: String): Boolean =
+    checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED

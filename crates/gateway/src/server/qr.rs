@@ -35,23 +35,24 @@ pub fn width(text: &str) -> Result<usize, qrcode::types::QrError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::ids::{GatewayId, Pin, Secret};
+    use crate::rules::ids::{GatewayId, Secret};
     use crate::rules::payload::{PAYLOAD_VERSION, PairPayload};
 
-    /// A realistic payload — four addresses, a host name — fits a QR a phone
-    /// reads across a desk: version 14 (73 modules) or smaller.
+    /// A realistic payload — four addresses, a relay, a host name — fits a QR a
+    /// phone reads across a desk: version 14 (73 modules) or smaller.
     #[test]
     fn a_full_payload_fits_a_scannable_qr() {
         let payload = PairPayload {
+            relay_custom: None,
             v: PAYLOAD_VERSION,
-            gw: GatewayId::from_bytes([0xa1; 16]),
+            gw: GatewayId::from_bytes([0xa1; 32]),
+            relay: Some("https://use1-1.relay.n0.iroh-canary.iroh.link/".to_owned()),
             addrs: vec![
                 "192.168.100.200:8443".to_owned(),
                 "10.200.100.250:8443".to_owned(),
                 "[fd00:1234:5678::abcd]:8443".to_owned(),
                 "adas-macbook-pro.local:8443".to_owned(),
             ],
-            pin: Pin::from_bytes([0xb2; 32]),
             secret: Secret::from_bytes([0xc3; 16]),
             exp_ms: 1_790_000_000_000,
             label: Some("adas-macbook-pro".to_owned()),

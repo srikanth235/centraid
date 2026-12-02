@@ -122,6 +122,12 @@ pub trait Store {
     /// The gateway this store reaches. Confirmations are filed under it.
     fn gateway_id(&self) -> &str;
 
+    /// Whether this store is currently reaching the gateway through a relay rather than a direct
+    /// LAN or hole-punched P2P path.
+    fn is_relayed(&self) -> bool {
+        false
+    }
+
     /// Which of `names` (at most [`NAMES_PER_CALL`]) the destination does not
     /// hold. A tombstoned object is not held.
     ///
@@ -223,6 +229,19 @@ pub trait Store {
             }
         }
         Ok(handed)
+    }
+
+    /// Fetch several objects in one batched call, returning the subset this destination holds.
+    ///
+    /// # Errors
+    /// As [`Store::get_many`].
+    fn fetch_batch(&self, names: &[Name]) -> Result<BTreeMap<Name, Vec<u8>>, StoreError> {
+        let mut out = BTreeMap::new();
+        self.get_many(names, &mut |name, bytes| {
+            out.insert(*name, bytes.to_vec());
+            Ok(())
+        })?;
+        Ok(out)
     }
 
     /// The vault's head, or `None` before the first snapshot is registered.
@@ -726,6 +745,7 @@ struct Shared {
     draws: u64,
     clock_ms: Option<u64>,
     counts: Counts,
+    relayed: bool,
 }
 
 impl Shared {
@@ -770,8 +790,9 @@ impl Shared {
             .expect("mints secret");
         let nonce = self.draw_nonce(now_ms);
         let gid = self.gateway_id;
-        let signature = sign_pair(identity, &gid, &secret, &nonce);
         let token = Token::from_bytes(self.draw_bytes());
+        let token_hash = token.hash();
+        let signature = sign_pair(identity, &gid, &secret, &nonce, &token_hash);
         self.gateway
             .pair(
                 &PairRequest {
@@ -779,11 +800,11 @@ impl Shared {
                     label: label.to_owned(),
                     kind: PairKind::Secret,
                     nonce,
+                    token_hash,
                     secret: Some(SecretBody { secret, signature }),
                     claim: None,
                     read: None,
                 },
-                &token,
                 now_ms,
             )
             .expect("pairs initial writer");
@@ -833,9 +854,7 @@ impl MemoryStore {
     /// A gateway named `gateway_id`, with one vault paired at writer epoch 1.
     #[must_use]
     pub fn new(gateway_id: &str) -> Self {
-        let mut gid_bytes = [0_u8; 16];
-        gid_bytes.copy_from_slice(&blake3::hash(gateway_id.as_bytes()).as_bytes()[..16]);
-        let gid = GatewayId::from_bytes(gid_bytes);
+        let gid = GatewayId::from_bytes(*blake3::hash(gateway_id.as_bytes()).as_bytes());
         let nonce_key = blake3::derive_key("centraid memory store nonce", gateway_id.as_bytes());
         let id_bytes = blake3::derive_key("centraid memory store identity", gateway_id.as_bytes());
         let identity = SigningKey::from_bytes(&id_bytes);
@@ -848,6 +867,7 @@ impl MemoryStore {
             draws: 1,
             clock_ms: None,
             counts: Counts::default(),
+            relayed: false,
         };
         let (vault, token) = shared.pair_vault(&identity, "memory");
         Self {
@@ -857,6 +877,11 @@ impl MemoryStore {
             token,
             epoch: 1,
         }
+    }
+
+    /// Mark whether this store reaches its gateway over a relay (`true`) or directly (`false`).
+    pub fn set_relayed(&self, relayed: bool) {
+        self.lock().relayed = relayed;
     }
 
     /// Another vault on the same gateway, paired under a key seeded from `seed`: nothing of the
@@ -899,8 +924,16 @@ impl MemoryStore {
         let identity = ctx.identity.clone();
         let nonce = shared.draw_nonce(now_ms);
         let gid = shared.gateway_id;
-        let signature = sign_claim(&identity, &gid, next_epoch, head_seen.as_ref(), &nonce);
         let new_token = Token::from_bytes(shared.draw_bytes());
+        let token_hash = new_token.hash();
+        let signature = sign_claim(
+            &identity,
+            &gid,
+            next_epoch,
+            head_seen.as_ref(),
+            &nonce,
+            &token_hash,
+        );
         shared
             .gateway
             .pair(
@@ -909,6 +942,7 @@ impl MemoryStore {
                     label: format!("memory-{next_epoch}"),
                     kind: PairKind::Claim,
                     nonce,
+                    token_hash,
                     secret: None,
                     claim: Some(ClaimBody {
                         epoch: next_epoch,
@@ -917,7 +951,6 @@ impl MemoryStore {
                     }),
                     read: None,
                 },
-                &new_token,
                 now_ms,
             )
             .expect("claims next writer epoch");
@@ -1086,6 +1119,10 @@ impl MemoryStore {
 impl Store for MemoryStore {
     fn gateway_id(&self) -> &str {
         &self.gateway_id
+    }
+
+    fn is_relayed(&self) -> bool {
+        self.lock().relayed
     }
 
     fn exists(&self, names: &[Name]) -> Result<Vec<Name>, StoreError> {

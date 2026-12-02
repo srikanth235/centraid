@@ -32,6 +32,22 @@ pub fn escape_text(value: &str) -> String {
     out
 }
 
+/// A URI property is not a TEXT value. Percent-encode ASCII controls so CR/LF cannot start a new
+/// iCalendar content line, while leaving URI punctuation and non-ASCII characters intact.
+#[must_use]
+pub fn escape_uri(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for character in value.chars() {
+        if character.is_ascii_control() {
+            use std::fmt::Write as _;
+            let _ = write!(out, "%{:02X}", character as u32);
+        } else {
+            out.push(character);
+        }
+    }
+    out
+}
+
 /// One content line folded at 75 octets (a continuation starts with one space, which counts),
 /// never inside a character, ending in CRLF.
 #[must_use]

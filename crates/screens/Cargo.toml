@@ -13,25 +13,17 @@ name = "centraid_screens"
 path = "src/lib.rs"
 
 [dependencies]
+centraid-domain = { path = "../domain" }
 centraid-api-proto = { path = "../api-proto" }
 centraid-core = { path = "../core" }
-# Quick add reads a typed date with the app's own `nl_date` parser (#1173).
-centraid-apps-calendar = { path = "../apps/calendar" }
-centraid-apps-reminders = { path = "../apps/reminders" }
-# The folder walk: a document's path, a folder page's crumbs and a Move sheet's labels are
-# the docs crate's one `folder_path` (#1135).
-centraid-apps-docs = { path = "../apps/docs" }
-# The chat's scopes are the assistant's apps (`App::ALL`) and a scope's name is the app's own.
-centraid-assist = { path = "../assist" }
+centraid-search = { path = "../search" }
 prost.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
 base64.workspace = true
 # THE ONE PARTY HUE WHEEL: a project and a calendar are drawn in the hue their id lands on.
 centraid-design = { path = "../design" }
-# Locker's one-time-code seed rule is the app crate's (`totp::seed_of`): the
-# editor says why a seed is refused with the core's own sentence, not a copy.
-centraid-apps-locker = { path = "../apps/locker" }
-# The generator draws from the operating system's CSPRNG.
+# OS CSPRNG for generated ids and secrets.
 rand.workspace = true
 zeroize = "1"
 # The keyed test driver derives the vault seed from the recovery words.
@@ -47,9 +39,14 @@ centraid-ontology = { path = "../ontology" }
 # expands and one it reads is the rule that was stored.
 centraid-vault = { path = "../vault" }
 
+# The pairing code's one parser, to name the device a restore stopped at: rules only, no I/O.
+centraid-gateway = { path = "../gateway", default-features = false }
+
 [dev-dependencies]
 # A REAL GATEWAY ON A REAL SOCKET for the backup-survives-a-restart test (#1202): the gateway crate's
 # own test harness, spawned on 127.0.0.1:0, as the core's tests do.
 centraid-gateway = { path = "../gateway", features = ["test-harness"] }
+# THE DEMO VAULT AS `mobile/scripts/demo-vault.sh` SEEDS IT, opened through the shelf.
+rusqlite.workspace = true
 tokio.workspace = true
 tempfile.workspace = true

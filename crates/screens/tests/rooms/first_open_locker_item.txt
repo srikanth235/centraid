@@ -1,0 +1,17 @@
+room app_place key="locker" secure
+  header title="Locker" subtitle="Step 2 of 2"
+    key tool sym="Lock" "Lock now" #key/lock
+    key add sym="Plus" "Add item" #key/add
+  band home=#band/home search=#band/search more=#band/more
+    tab "Items" sym="Key" selected #tab/items
+    menu title="Locker" sheet #band/more/menu
+      section
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
+        item "Export" secondary="Unencrypted file" sym="Upload" chevron #more/export
+        item "Expiry alerts" secondary="Before a card or document expires" sym="Bell" chevron #more/alerts
+        item "Lock" secondary="Cover every item now" sym="Lock" #more/lock
+  ready
+    empty glyph="Lock" "Add your first item." body="A password, a card, a Wi‑Fi network or a code."
+      action "Add item" sym="Plus" #empty/add
+  search placeholder="Search titles and usernames" #search
+  selection

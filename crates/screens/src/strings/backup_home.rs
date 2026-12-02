@@ -24,6 +24,11 @@ catalog! {
     // Store hands the key back during the new-phone setup and at no other time.
     plain key_place_ios = ("iCloud Keychain", "iCloud Keychain");
     plain key_place_android = ("Google", "Google");
+    plain key_move_on_title = ("Save your recovery key in {place}?", "Save your recovery key in {place}?");
+    plain key_move_on_body = ("Your recovery key goes to {place}, so a new phone signed in to your account can restore your vault.", "Your recovery key goes to {place}, so a new phone signed in to your account can restore your vault.");
+    plain key_move_off_title = ("Keep your recovery key off {place}?", "Keep your recovery key off {place}?");
+    plain key_move_off_body = ("Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.", "Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.");
+    plain key_move_label = ("Move", "Move");
     plain key_saved_ios = ("Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.", "Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.");
     plain key_saved_ios_off = ("iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.", "iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.");
     plain key_saved_android = ("Backed up with Google. It returns when you restore this phone's backup while setting up a new one. If you skip that step, you'll need your recovery key.", "Backed up with Google. It returns when you restore this phone's backup while setting up a new one. If you skip that step, you'll need your recovery key.");
@@ -33,7 +38,7 @@ catalog! {
     plain background_off_ios = ("Background App Refresh is off, so Centraid only catches up when you open it.", "Background App Refresh is off, so Centraid only catches up when you open it.");
     plain background_off_android = ("Centraid cannot catch up in the background on this phone.", "Centraid cannot catch up in the background on this phone.");
 
-    // HOW BACKUP RUNS, on the Backup page under "What travels when": it is foreground work and
+    // HOW BACKUP RUNS, on the Backup page under "Wi-Fi and cellular": it is foreground work and
     // the windows the OS grants, never continuous, and a force-quit stops it until the next launch.
     plain pass_in_flight_title = ("Backing up", "Backing up");
     plain pass_posture = ("Centraid backs up while open. Your phone keeps uploading after you leave.", "Centraid backs up while open. Your phone keeps uploading after you leave.");
@@ -50,6 +55,7 @@ catalog! {
     plain device_silent_since = ("{name} hasn't answered since {day}. Check it's awake and on the same network as this phone.", "{name} hasn't answered since {day}. Check it's awake and on the same network as this phone.");
     plain device_too_large = ("{name} refused a file", "{name} refused a file");
     plain device_refusing = ("{name} is refusing the backup", "{name} is refusing the backup");
+    plain device_unknown = ("{name} doesn't know this phone", "{name} doesn't know this phone");
     plain device_too_large_reason = ("{name} refused a file as over its {limit} limit. Update Centraid on this phone and on {name}, then back up again.", "{name} refused a file as over its {limit} limit. Update Centraid on this phone and on {name}, then back up again.");
     plain device_refusing_reason = ("{name} keeps refusing part of the backup. Check its disk and that Centraid on it is up to date, then back up again.", "{name} keeps refusing part of the backup. Check its disk and that Centraid on it is up to date, then back up again.");
     plain device_full_reason = ("{name} has no room left. Free some space on it, then back up again.", "{name} has no room left. Free some space on it, then back up again.");

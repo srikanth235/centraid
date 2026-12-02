@@ -1,0 +1,42 @@
+room app_place key="money/spending"
+  header title="Spending"
+  band home=#band/home search=#band/search more=#band/more
+    tab "Activity" sym="ListDots" #tab/activity
+    tab "Spending" sym="Pie" selected #tab/spending
+    tab "Cash flow" sym="BarChart2" #tab/cashflow
+    menu title="Money" sheet #band/more/menu
+      section
+        item "Accounts" secondary="Balances and statement checks" sym="Card" chevron #more/accounts
+        item "Categories" secondary="Groups and categories" sym="Tag" chevron #more/categories
+        item "Rules" secondary="Name and file rows" sym="Lines" chevron #more/rules
+        item "Budgets" secondary="Monthly plans by category" sym="BarChart2" chevron #more/budgets
+        item "Recurring" secondary="Bills and income that repeat" sym="Repeat" chevron #more/recurring
+        item "Transfers" secondary="Moves between your accounts" sym="Transfer" chevron #more/transfers
+        item "Add transaction" secondary="Enter one by hand" sym="Plus" chevron #more/new-txn
+        item "Match lines" secondary="Pair statement lines with entries" sym="ListDots" chevron #more/match-lines
+        item "Match dismissals" secondary="Pairs you turned down" sym="X" chevron #more/dismissals
+        item "Import statement" secondary="CSV, OFX or QFX" sym="Download" chevron #more/import-csv
+        item "Export" secondary="Transactions as a spreadsheet" sym="Upload" chevron #more/export
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
+  ready
+    choice link "Month" #month
+      option "November 2026" id="2026-11" selected
+      option "October 2026" id="2026-10"
+      option "September 2026" id="2026-09"
+      option "August 2026" id="2026-08"
+      option "July 2026" id="2026-07"
+      option "June 2026" id="2026-06"
+      option "May 2026" id="2026-05"
+      option "April 2026" id="2026-04"
+      option "March 2026" id="2026-03"
+      option "February 2026" id="2026-02"
+      option "January 2026" id="2026-01"
+      option "December 2025" id="2025-12"
+    section #section/currency/USD "USD" count="Spent · budget" style=card
+      figure "$144.50 of $400.00"
+        part "$144.50"
+        unit "of $400.00"
+        share 8615 hue="indigo"
+        share 1384 hue="graphite"
+      row #spending/USD/01900000-0000-7000-8000-000000000201 "Groceries" trailing="$124.50"
+      row #spending/USD/01900000-0000-7000-8000-000000000202 "Dining" trailing="$20.00"

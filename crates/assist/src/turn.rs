@@ -1,748 +1,1078 @@
-//! THE SHARED VOCABULARY OF A TURN, the attached turn, and the free reply.
-//!
-//! The native plane (`native_turn`) answers every question about the vault: the model drives the
-//! runtime one call per message and the member reads cards and a line the runtime composes. What
-//! is here is what that loop and the two paths beside it share:
-//!
-//! ```text
-//! question + attachment ──► attached (one streamed answer over it, no tools)
-//! question the vault cannot answer ──► chat (a few free words, streamed, no tools)
-//! ```
-//!
-//! **Every way out is typed.** A turn ends as [`Answered`] or as a [`Refusal`], and the sink has
-//! seen the matching [`Event`] by then, so a shell that only watches events and one that only
-//! reads the return value draw the same thing.
+use std::collections::BTreeMap;
 
-use crate::app::App;
-use crate::attach::{ATTACH_MAX_TOKENS, Attachments, Notice, attach_prompt};
-use crate::model::{Cancel, Control, Finish, GenerateRequest, ImageInput, Model, ModelError};
-use crate::prompt::{Budget, END_OF_TURN, Recorded, Turn, chat_prompt, question};
-use crate::result::Card;
+use crate::escape;
+use crate::grammar::compile_provenance_gbnf_with_state;
+use crate::ground::{CeixHit, GroundedTurn, PreGrounder, ScreenFocus};
+use crate::ir::{
+    ActCall, AstGuard, ChatCall, Handle, IntentIr, ParsedTurn, QueryCall, ResolvedWrite, SlotValue,
+    parse_ir, resolve_partial_ir,
+};
+use crate::manifest::CatalogManifest;
+use crate::model::{
+    CancelFlag, GenerateOutput, GenerateRequest, LoraMode, Model, ModelError, VisionInput,
+};
+use crate::result::{CARD_CAP, Card, Chip, ChipKind, Guide};
+use crate::state::{EntityHandle, PendingProposal, SessionState, WorkingSet, static_system_prefix};
 
-/// The longest free reply, in tokens.
-pub const CHAT_MAX_TOKENS: u32 = 256;
+/// What a read that matches nothing says, in the live chat and in the saved one.
+pub const NOTHING_FOUND: &str = "Nothing in your vault answers that.";
+const BEAM_PROB_THRESHOLD: f32 = 0.85;
 
-/// Why a turn did not answer.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Refusal {
-    /// The turn had no question to answer. Stored threads and the wire keep the word
-    /// (`NO_TOOL_FITS`): the routed plane said it when no tool fit.
-    #[error("no tool fits")]
-    NoToolFits,
-    /// The vault could not answer.
-    #[error("the read failed: {0}")]
-    QueryFailed(String),
-    /// The model's output was not usable. Nothing produces it now; the wire and stored
-    /// threads keep the word (`UNPARSABLE`).
-    #[error("the model's output was not usable: {0}")]
-    Unparsable(String),
-    /// The member stopped it.
-    #[error("cancelled")]
-    Cancelled,
-    /// There is no model to ask.
-    #[error("there is no model loaded")]
-    ModelAbsent,
-    /// The engine failed.
-    #[error("the model failed: {0}")]
-    ModelFailed(String),
-    /// A turn is already running on this session.
-    #[error("a turn is already running")]
-    Busy,
-    /// A photo was attached and no vision projector is loaded.
-    #[error("there is no vision projector loaded")]
-    VisionAbsent,
-    /// The attachment is a kind the chat does not read (a PDF, a Word file).
-    #[error("that attachment is not a kind the chat reads")]
-    AttachmentUnsupported,
-    /// The attachment would not open: bytes that are not an image, a photo
-    /// whose file is not on this phone, a document that is not text.
-    #[error("the attachment would not open")]
-    AttachmentUnreadable,
-    /// The attachment is bigger than the chat will take.
-    #[error("the attachment is too large")]
-    AttachmentTooLarge,
-    /// The message, or what answering it needs read, is more than the chat can read at once.
-    #[error("that is too long for the chat to read at once")]
-    TooLong,
-}
-
-/// What the model is reading before it answers: shown while a long prefill
-/// runs, so the pause has a name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reading {
-    Photo,
-    Document,
-}
-
-/// What a running turn tells its watcher, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
-    /// A step is looking in an app: "Looking in Notes".
-    Activity { app: App, tool: &'static str },
-    /// The rows the turn found, to draw while the line is written.
+pub enum TurnEvent {
+    Activity { app: String, op: String },
     Cards(Vec<Card>),
-    /// The model is reading an attachment: "Reading the photo".
-    Reading(Reading),
-    /// A piece of the words being generated (the free reply, an attachment's answer).
     Token(String),
-    /// The turn is done and this is its answer.
-    Answer {
+    Pending(PendingProposal),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TurnOutcome {
+    Answered {
         text: String,
         cards: Vec<Card>,
-        notices: Vec<Notice>,
+        chips: Vec<Chip>,
+        guide: Option<Guide>,
+        pending: Option<PendingProposal>,
     },
-    /// The turn ended in a write that waits for the member's tap (native plane, R-1088-2). The
-    /// `Answer` that follows says it in words; this is the card, which the core puts on the wire as
-    /// `AssistPending`.
-    Pending(crate::native_turn::PendingCard),
-    /// The turn is over and did not answer.
-    Failed(Refusal),
+    Refused {
+        reason: String,
+        detail: String,
+    },
 }
 
-/// A finished, answering turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Answered {
-    pub text: String,
+pub struct SavepointPreview {
+    pub proposal: PendingProposal,
+    pub summary_lines: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommitOutcome {
+    Applied {
+        line: String,
+        committed_entities: Vec<EntityHandle>,
+    },
+    Stale {
+        line: String,
+    },
+    Refused {
+        line: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryResult {
+    pub working_set: WorkingSet,
     pub cards: Vec<Card>,
-    /// What the member is told beside the answer (a document was cut).
-    pub notices: Vec<Notice>,
+    pub has_more: bool,
+    pub summary: Option<String>,
+    pub next_page_count: Option<usize>,
 }
 
-/// One conversation as an attachment's prompt sees it: in memory, the last turns only.
-///
-/// Nothing here is written to the vault or to disk. What the member said and was
-/// told is saved by `crates/core` (`chat.save_turn`, R-CHAT-1), and a stored
-/// thread is read back into a session with [`Session::restore`].
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Session {
-    scope: Option<App>,
-    history: Vec<Turn>,
-    last_user: Option<String>,
-    /// The last turn's user line **as the history holds it**: the question, or
-    /// the attachment marker and the question.
-    last_recorded_user: Option<String>,
-    /// The last turn's attachments, in memory until the next turn, a new chat
-    /// or the end of the app, so that Retry asks the same question of the same
-    /// attachment. See [`crate::attach`].
-    last_attachments: Option<Attachments>,
-}
-
-impl Session {
-    /// A chat, scoped to an app when opened from one.
-    #[must_use]
-    pub fn new(scope: Option<App>) -> Self {
-        Self {
-            scope,
-            ..Self::default()
-        }
-    }
-
-    #[must_use]
-    pub const fn scope(&self) -> Option<App> {
-        self.scope
-    }
-
-    /// The turns that answered, oldest first.
-    #[must_use]
-    pub fn history(&self) -> &[Turn] {
-        &self.history
-    }
-
-    /// A chat reopened from its stored turns: the history an attachment follow-up reads,
-    /// and the last question a Retry asks again.
-    ///
-    /// Nothing is asked of the model here. The prompt still shows only the last
-    /// [`prompt::HISTORY_TURNS`] turns, so a long thread costs the same as a
-    /// short one; the stored history is as long as the caller read.
-    #[must_use]
-    pub fn restore(scope: Option<App>, history: Vec<Turn>, last_question: Option<String>) -> Self {
-        Self {
-            scope,
-            last_recorded_user: history.last().map(|turn| turn.user.clone()),
-            history,
-            last_user: last_question,
-            last_attachments: None,
-        }
-    }
-
-    /// Start a new chat: the scope stays, the transcript goes.
-    pub fn clear(&mut self) {
-        self.history.clear();
-        self.last_user = None;
-        self.last_recorded_user = None;
-        self.last_attachments = None;
-    }
-
-    /// Remember a question whose turn never reached the plane (its attachment
-    /// would not open), so that Retry asks it again. The attachments are the
-    /// retry's to carry: see [`Self::last_attachments`].
-    pub fn note_question(&mut self, text: &str) {
-        let user = question(text);
-        self.last_user = Some(user.clone());
-        self.last_recorded_user = Some(user);
-        self.last_attachments = None;
-    }
-
-    /// The last turn's attachments, for a Retry.
-    #[must_use]
-    pub const fn last_attachments(&self) -> Option<&Attachments> {
-        self.last_attachments.as_ref()
-    }
-
-    /// Take the last question back for a retry: drop its turn if it was
-    /// recorded, and return the text to ask again. `None` before any question.
-    pub fn prepare_regenerate(&mut self) -> Option<String> {
-        let last = self.last_user.clone()?;
-        let recorded = self.last_recorded_user.as_deref().unwrap_or(&last);
-        if self
-            .history
-            .last()
-            .is_some_and(|turn| turn.user == recorded)
-        {
-            self.history.pop();
-        }
-        Some(last)
-    }
-}
-
-/// What a turn over an attachment, or a free reply, needs besides its session.
-pub struct Plane<'a> {
-    pub model: &'a dyn Model,
-    pub budget: Budget,
-}
-
-impl Plane<'_> {
-    /// Run one turn over `attachments`, calling `sink` with each [`Event`] as it happens: the
-    /// reading, the streamed words, then the answer. The photograph or the document is read over
-    /// the question by one unconstrained generation ([`crate::attach`]).
+pub trait VaultDoor: Send + Sync {
+    /// Runs `calls` inside `SAVEPOINT assist_preview`, captures row diffs and pre-images, then rolls back.
     ///
     /// # Errors
-    /// A [`Refusal`], which the sink has already been told as [`Event::Failed`].
-    pub fn run_attached_turn(
-        &self,
-        session: &mut Session,
-        text: &str,
-        attachments: &Attachments,
-        cancel: &Cancel,
-        sink: &mut dyn FnMut(Event),
-    ) -> Result<Answered, Refusal> {
-        let result = self.turn(session, text, attachments, cancel, sink);
-        match &result {
-            Ok(answered) => sink(Event::Answer {
-                text: answered.text.clone(),
-                cards: answered.cards.clone(),
-                notices: answered.notices.clone(),
-            }),
-            Err(refusal) => sink(Event::Failed(refusal.clone())),
-        }
-        result
-    }
+    /// Returns a human-readable error if validation or preview execution fails.
+    fn dry_run_savepoint(&self, calls: &[ActCall], tz: &str) -> Result<SavepointPreview, String>;
 
-    fn turn(
-        &self,
-        session: &mut Session,
-        text: &str,
-        attachments: &Attachments,
-        cancel: &Cancel,
-        sink: &mut dyn FnMut(Event),
-    ) -> Result<Answered, Refusal> {
-        let user = question(text);
-        if user.is_empty() {
-            return Err(Refusal::NoToolFits);
-        }
-        session.last_user = Some(user.clone());
-        session.last_recorded_user = Some(user.clone());
-        session.last_attachments = Some(attachments.clone());
-        self.attached(session, &user, attachments, cancel, sink)
-    }
-
-    /// A TURN OVER AN ATTACHMENT: one streamed answer, no tools.
+    /// Re-checks pre-images and commits `proposal` atomically.
     ///
-    /// The prompt is [`attach_prompt`]'s; the pixels of an image travel beside
-    /// it in the request and are dropped with it. What the history keeps is the
-    /// marker line and the model's words ([`Recorded::Attachment`]).
-    fn attached(
+    /// # Errors
+    /// Returns an error on vault I/O failure.
+    fn commit_pending(&self, proposal: &PendingProposal, tz: &str)
+    -> Result<CommitOutcome, String>;
+
+    /// Executes a structured query against SQLite and returns a bounded page + [`WorkingSet`].
+    ///
+    /// # Errors
+    /// Returns an error if the query cannot be executed.
+    fn execute_query(&self, query: &QueryCall, tz: &str) -> Result<QueryResult, String>;
+
+    /// Resolves navigation and set references against this session's working sets.
+    ///
+    /// # Errors
+    /// Returns the vault's query error.
+    fn execute_scoped_query(
         &self,
-        session: &mut Session,
-        user: &str,
-        attachments: &Attachments,
-        cancel: &Cancel,
-        sink: &mut dyn FnMut(Event),
-    ) -> Result<Answered, Refusal> {
-        if attachments.image.is_some() && !self.model.has_vision() {
-            return Err(Refusal::VisionAbsent);
+        query: &QueryCall,
+        _state: &SessionState,
+        tz: &str,
+    ) -> Result<QueryResult, String> {
+        self.execute_query(query, tz)
+    }
+
+    /// Obtains permitted index hits and current focus for this turn.
+    ///
+    /// # Errors
+    /// Returns an error if the vault cannot be read.
+    fn grounding(
+        &self,
+        _text: &str,
+        _state: &SessionState,
+    ) -> Result<(Vec<CeixHit>, Option<ScreenFocus>), String> {
+        Ok((Vec::new(), None))
+    }
+
+    /// Reads a bounded page of actual rows for grounded free-form answers.
+    ///
+    /// # Errors
+    /// Returns an error when the context was removed or cannot be read.
+    fn grounded_cards(
+        &self,
+        _context: &Handle,
+        _state: &SessionState,
+        _tz: &str,
+    ) -> Result<Vec<Card>, String> {
+        Err("The referenced items are unavailable.".to_owned())
+    }
+
+    /// Revalidates entity handles in the salience ring against SQLite at turn start, marking
+    /// deleted/trashed rows with `deleted = true`.
+    fn revalidate_entities(&self, entities: &mut [EntityHandle]);
+}
+
+pub struct TurnEngine {
+    grounder: PreGrounder,
+    catalog: CatalogManifest,
+}
+
+impl TurnEngine {
+    #[must_use]
+    pub fn new(catalog: CatalogManifest) -> Self {
+        Self {
+            grounder: PreGrounder::new(),
+            catalog,
         }
-        if attachments.image.is_some() {
-            sink(Event::Reading(Reading::Photo));
-        }
-        if attachments.doc.is_some() {
-            sink(Event::Reading(Reading::Document));
-        }
-        let prompt = attach_prompt(&session.history, attachments, user, self.budget);
-        let images: Vec<ImageInput<'_>> = attachments
-            .image
-            .iter()
-            .map(|image| ImageInput {
-                width: image.width,
-                height: image.height,
-                rgb: &image.rgb,
-            })
-            .collect();
-        let generated = self.generate(
-            &GenerateRequest {
-                prompt: &prompt.text,
-                grammar: None,
-                max_tokens: ATTACH_MAX_TOKENS,
-                stop: &[END_OF_TURN],
-                temperature: 0.0,
-                cancel,
-                images: &images,
-            },
-            &mut |piece| {
-                sink(Event::Token(piece.to_owned()));
-                Control::Continue
-            },
+    }
+
+    #[must_use]
+    pub fn compiled() -> &'static Self {
+        static ENGINE: std::sync::OnceLock<TurnEngine> = std::sync::OnceLock::new();
+        ENGINE.get_or_init(|| Self::new(CatalogManifest::compiled()))
+    }
+
+    #[must_use]
+    pub fn catalog(&self) -> &CatalogManifest {
+        &self.catalog
+    }
+
+    /// Runs a single turn against `model` and `door`, updating `state`.
+    ///
+    /// # Errors
+    /// Returns [`ModelError`] on engine failure or cancellation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_turn(
+        &self,
+        model: &dyn Model,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        user_text: &str,
+        ocr_lines: &[String],
+        vision: Option<VisionInput>,
+        tz: &str,
+        cancel: CancelFlag,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> Result<TurnOutcome, ModelError> {
+        let mut staged = state.clone();
+        let outcome = self.compile_turn(
+            model,
+            door,
+            &mut staged,
+            user_text,
+            ocr_lines,
+            vision,
+            tz,
+            cancel.clone(),
+            on_event,
         )?;
-        if generated.finish == Finish::Cancelled {
-            return Err(Refusal::Cancelled);
+        if cancel.is_cancelled() {
+            return Err(ModelError::Cancelled);
         }
-        let text = generated.text.trim().to_owned();
-        if text.is_empty() {
-            return Err(Refusal::ModelFailed("the model said nothing".to_owned()));
+        if let TurnOutcome::Answered { text, .. } = &outcome {
+            staged.record_turn(user_text, text);
+            *state = staged;
         }
-        session.last_recorded_user = Some(prompt.user_line.clone());
-        session.history.push(Turn {
-            user: prompt.user_line,
-            record: Recorded::Attachment(text.clone()),
+        Ok(outcome)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_turn(
+        &self,
+        model: &dyn Model,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        user_text: &str,
+        ocr_lines: &[String],
+        vision: Option<VisionInput>,
+        tz: &str,
+        cancel: CancelFlag,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> Result<TurnOutcome, ModelError> {
+        if cancel.is_cancelled() {
+            return Err(ModelError::Cancelled);
+        }
+        door.revalidate_entities(&mut state.salience_ring);
+        state.retain_ocr(ocr_lines);
+
+        if let Some(capacity) = model.context_capacity() {
+            let inputs = std::iter::once(user_text).chain(
+                state
+                    .ocr_retention
+                    .iter()
+                    .flat_map(|r| r.lines.iter().map(String::as_str)),
+            );
+            if inputs.clone().map(str::len).sum::<usize>() > capacity {
+                let tokens = inputs
+                    .filter_map(|input| model.token_count(input))
+                    .try_fold(0usize, |n, count| {
+                        n.checked_add(count).filter(|total| *total <= capacity)
+                    });
+                if tokens.is_none() {
+                    return Err(ModelError::TooLong);
+                }
+            }
+        }
+        let (hits, focus) = match door.grounding(user_text, state) {
+            Ok(context) => context,
+            Err(detail) => {
+                return Ok(TurnOutcome::Refused {
+                    reason: "grounding_failed".to_owned(),
+                    detail,
+                });
+            }
+        };
+        let mut grounded = self.grounder.ground_for_model(
+            user_text,
+            ocr_lines,
+            state,
+            &self.catalog,
+            &hits,
+            focus.as_ref(),
+            tz,
+            model,
+        );
+        if model.token_count("").is_some() {
+            let _ = grounded.fit_token_budget_for_input(
+                state,
+                &self.catalog,
+                vision.is_some(),
+                |text| model.token_count(text).unwrap_or(usize::MAX),
+            );
+        }
+        state.set_visible_entities(grounded.entities.clone());
+        let grammar = compile_provenance_gbnf_with_state(&grounded, &self.catalog, state);
+        let lora_mode = if model.has_adapter() {
+            LoraMode::On
+        } else {
+            LoraMode::Off
+        };
+        let request = GenerateRequest {
+            static_prefix: static_system_prefix().to_owned(),
+            dynamic_prompt: grounded.render_for_input(state, &self.catalog, vision.is_some()),
+            gbnf_grammar: Some(grammar),
+            lora_mode,
+            kv_cartridge: model.cartridge_key(static_system_prefix(), lora_mode),
+            vision,
+            max_tokens: 64,
+            stop: vec!["<|im_end|>".to_owned()],
+            cancel: cancel.clone(),
+        };
+
+        let first = model.generate(&request, &mut |_| {})?;
+        let mut generations = vec![first];
+        if generations[0]
+            .decision_prob
+            .is_some_and(|p| p < BEAM_PROB_THRESHOLD)
+            && let Some(next) = model.alternate(&request)?
+        {
+            generations.push(next);
+        }
+        let mut candidates = Vec::new();
+        let mut diagnostic = String::new();
+        for generation in generations {
+            match Self::parse_generation(generation) {
+                Ok((parsed, probability)) => {
+                    candidates.push((parsed, probability.unwrap_or_default()))
+                }
+                Err(error) => diagnostic = error,
+            }
+        }
+        if candidates.is_empty() {
+            return Ok(TurnOutcome::Refused {
+                reason: "unparsable".to_owned(),
+                detail: diagnostic,
+            });
+        }
+        let best = AstGuard::pick_best_beam(&candidates, &grounded).unwrap_or(0);
+        let chosen = candidates.swap_remove(best).0;
+
+        if let Err(err) = AstGuard::check(&chosen.ir) {
+            return Ok(TurnOutcome::Refused {
+                reason: "ast_guard".to_owned(),
+                detail: err.to_string(),
+            });
+        }
+
+        let next_focus = grounded.date_anchor(&chosen.ir);
+        let outcome = self.dispatch_parsed(
+            chosen,
+            &grounded,
+            model,
+            door,
+            state,
+            user_text,
+            tz,
+            request.vision,
+            cancel,
+            on_event,
+        )?;
+        if let Some(date) = next_focus {
+            state.date_focus = Some(date);
+        }
+        Ok(outcome)
+    }
+
+    /// Handles a 0-ms quick-tap chip (`ResolveSlot`, `ShowMore`, `OpenRoute`) without invoking the LLM.
+    pub fn handle_chip_tap(
+        &self,
+        chip: &Chip,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> TurnOutcome {
+        match chip.kind {
+            ChipKind::ResolveSlot => {
+                let mut staged = state.clone();
+                let outcome = self.apply_draft_chip(chip, door, &mut staged, tz, on_event);
+                if let TurnOutcome::Answered { text, .. } = &outcome {
+                    staged.replace_recent_reply(text);
+                    *state = staged;
+                }
+                outcome
+            }
+            ChipKind::ShowMore => self.advance_working_set(chip, door, state, tz, on_event),
+            ChipKind::OpenRoute => {
+                let Some(route) = self
+                    .catalog
+                    .guides
+                    .iter()
+                    .find(|g| g.route == chip.payload || g.id == chip.payload)
+                else {
+                    return TurnOutcome::Refused {
+                        reason: "unknown_guide".to_owned(),
+                        detail: "That screen is unavailable.".to_owned(),
+                    };
+                };
+                let guide = Guide {
+                    id: route.id.clone(),
+                    title: route.title.clone(),
+                    route: route.route.clone(),
+                };
+                TurnOutcome::Answered {
+                    text: format!("Open {}.", guide.title),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: Some(guide),
+                    pending: None,
+                }
+            }
+        }
+    }
+
+    /// Commits the currently parked [`PendingProposal`] and promotes committed rows to `[LAST_COMMITTED]` + `@u0`.
+    ///
+    /// # Errors
+    /// Returns an error if no proposal is pending or the vault commit fails.
+    pub fn confirm_pending(
+        &self,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+    ) -> Result<CommitOutcome, String> {
+        let proposal = state
+            .pending_proposal
+            .clone()
+            .ok_or_else(|| "no pending proposal to confirm".to_owned())?;
+        let outcome = door.commit_pending(&proposal, tz)?;
+        if let CommitOutcome::Applied {
+            line,
+            committed_entities,
+        } = &outcome
+        {
+            state.promote_committed(committed_entities.clone(), line.clone());
+        }
+        Ok(outcome)
+    }
+
+    // Single unescape-before-parse site enforced by `tests/unescape_guard.rs`.
+    fn parse_generation(generated: GenerateOutput) -> Result<(ParsedTurn, Option<f32>), String> {
+        let unescaped = escape::unescape(&generated.text);
+        parse_ir(&unescaped).map(|parsed| (parsed, generated.decision_prob))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_parsed(
+        &self,
+        parsed: ParsedTurn,
+        grounded: &GroundedTurn,
+        model: &dyn Model,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        user_text: &str,
+        tz: &str,
+        vision: Option<VisionInput>,
+        cancel: CancelFlag,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> Result<TurnOutcome, ModelError> {
+        match parsed.ir {
+            IntentIr::Act(calls) => {
+                if calls.iter().any(|c| c.op.starts_with("locker")) {
+                    return Ok(self.locker_wall_outcome());
+                }
+                if let Some(deleted_handle) = find_deleted_entity_ref(&calls, state) {
+                    return Ok(TurnOutcome::Refused {
+                        reason: "entity_deleted".to_owned(),
+                        detail: format!(
+                            "Referenced item {deleted_handle} was deleted since it was last shown."
+                        ),
+                    });
+                }
+                if is_retract_pending(&calls) {
+                    if !state.retract_pending() {
+                        return Ok(TurnOutcome::Refused {
+                            reason: "no_pending_change".to_owned(),
+                            detail: "There is no change to cancel.".to_owned(),
+                        });
+                    }
+                    let text = "Cancelled the pending change.".to_owned();
+                    return Ok(TurnOutcome::Answered {
+                        text,
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    });
+                }
+
+                if calls.len() == 1 && calls[0].op == "undo" {
+                    if state.last_undo_calls.is_empty()
+                        || !matches!(
+                            calls[0].slots.get("id"),
+                            Some(SlotValue::Handle(Handle::Undo(_)))
+                        )
+                    {
+                        return Ok(TurnOutcome::Refused {
+                            reason: "undo_unavailable".to_owned(),
+                            detail: "There is no change to undo.".to_owned(),
+                        });
+                    }
+                    return Ok(self.preview_write(
+                        state.last_undo_calls.clone(),
+                        door,
+                        state,
+                        tz,
+                        on_event,
+                    ));
+                }
+                let effective_calls = match merge_pending_revision(&calls, state) {
+                    Ok(calls) => calls,
+                    Err(detail) => {
+                        return Ok(TurnOutcome::Refused {
+                            reason: "ambiguous_revision".to_owned(),
+                            detail,
+                        });
+                    }
+                };
+                match resolve_partial_ir(&effective_calls, grounded, state, &self.catalog) {
+                    ResolvedWrite::Draft {
+                        draft,
+                        chips,
+                        question,
+                    } => {
+                        state.pending_proposal = None;
+                        state.pending_draft = Some(draft);
+                        state.draft_choices.clone_from(&chips);
+                        Ok(TurnOutcome::Answered {
+                            text: question,
+                            cards: Vec::new(),
+                            chips,
+                            guide: None,
+                            pending: None,
+                        })
+                    }
+                    ResolvedWrite::Complete { calls: resolved } => {
+                        Ok(self.preview_write(resolved, door, state, tz, on_event))
+                    }
+                }
+            }
+            IntentIr::Query(mut query) => {
+                if query.kind == "locker" || query.kind == "locker_item" {
+                    return Ok(self.locker_wall_outcome());
+                }
+                for value in query.filters.values_mut() {
+                    if let SlotValue::Handle(h) = value {
+                        *value = crate::ir::substitute_handle(h, grounded, state);
+                    }
+                }
+                Ok(self.run_query(&query, door, state, tz, on_event))
+            }
+            IntentIr::Guide(guide_call) => {
+                let Some(known) = self
+                    .catalog
+                    .guide(&guide_call.id)
+                    .filter(|guide| guide.route == guide_call.route)
+                else {
+                    return Ok(TurnOutcome::Refused {
+                        reason: "unknown_guide".to_owned(),
+                        detail: "That screen is unavailable.".to_owned(),
+                    });
+                };
+                let title = known.title.clone();
+                let guide = Guide {
+                    id: guide_call.id.clone(),
+                    title: title.clone(),
+                    route: guide_call.route.clone(),
+                };
+                let chip = Chip {
+                    id: format!("open_{}", guide.id),
+                    label: title.clone(),
+                    kind: ChipKind::OpenRoute,
+                    payload: guide.route.clone(),
+                };
+                let text = format!("Open {title} to continue.");
+                Ok(TurnOutcome::Answered {
+                    text,
+                    cards: Vec::new(),
+                    chips: vec![chip],
+                    guide: Some(guide),
+                    pending: None,
+                })
+            }
+            IntentIr::Chat(chat_call) => self.run_chat(
+                &chat_call,
+                model,
+                door,
+                state,
+                user_text,
+                &grounded.ocr_lines,
+                tz,
+                vision,
+                cancel,
+                on_event,
+            ),
+        }
+    }
+
+    fn preview_write(
+        &self,
+        calls: Vec<ActCall>,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> TurnOutcome {
+        if let Some(first) = calls.first() {
+            let app = self
+                .catalog
+                .action(&first.op)
+                .map_or_else(|| "vault".to_owned(), |a| a.app.clone());
+            on_event(TurnEvent::Activity {
+                app,
+                op: first.op.clone(),
+            });
+        }
+        match door.dry_run_savepoint(&calls, tz) {
+            Ok(preview) => {
+                let text = if preview.summary_lines.is_empty() {
+                    "Ready to apply this change.".to_owned()
+                } else {
+                    preview.summary_lines.join("\n")
+                };
+                state.pending_draft = None;
+                state.draft_choices.clear();
+                state.pending_proposal = Some(preview.proposal.clone());
+                on_event(TurnEvent::Pending(preview.proposal.clone()));
+                TurnOutcome::Answered {
+                    text,
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: Some(preview.proposal),
+                }
+            }
+            Err(detail) => TurnOutcome::Refused {
+                reason: "savepoint_rejected".to_owned(),
+                detail,
+            },
+        }
+    }
+
+    fn run_query(
+        &self,
+        query: &QueryCall,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> TurnOutcome {
+        let app = self
+            .catalog
+            .read(&query.kind)
+            .map_or_else(|| "vault".to_owned(), |r| r.app.clone());
+        on_event(TurnEvent::Activity {
+            app,
+            op: query.kind.clone(),
         });
-        Ok(Answered {
-            text,
+        match door.execute_scoped_query(query, state, tz) {
+            Ok(result) => {
+                let total = result.working_set.total_count;
+                let kind = result.working_set.kind.clone();
+                let set_handle = state.register_working_set(result.working_set);
+                let visible: Vec<EntityHandle> = result
+                    .cards
+                    .iter()
+                    .take(CARD_CAP)
+                    .enumerate()
+                    .map(|(i, c)| EntityHandle {
+                        handle: format!("@e{}", i + 1),
+                        kind: c.entity.clone(),
+                        entity_id: c.id.clone(),
+                        title: c.title.clone(),
+                        exact: false,
+                        last_committed: false,
+                        deleted: false,
+                    })
+                    .collect();
+                state.visible_ids = visible.iter().map(|ent| ent.entity_id.clone()).collect();
+                if !visible.is_empty() {
+                    state.set_visible_entities(visible);
+                }
+                if !result.cards.is_empty() {
+                    on_event(TurnEvent::Cards(result.cards.clone()));
+                }
+                let mut chips = Vec::new();
+                if result.has_more
+                    && let Some(set) = state.working_set(&set_handle)
+                {
+                    let next = result.next_page_count.or_else(|| {
+                        (query.kind != "page").then(|| {
+                            total
+                                .saturating_sub(result.cards.len() as u64)
+                                .min(CARD_CAP as u64) as usize
+                        })
+                    });
+                    let label = match next {
+                        Some(1) => "Show 1 more result".to_owned(),
+                        Some(n) if n > 0 => format!("Show {n} more results"),
+                        _ => "Show more".to_owned(),
+                    };
+                    chips.push(Chip {
+                        id: page_chip_id(set),
+                        label,
+                        kind: ChipKind::ShowMore,
+                        payload: set_handle,
+                    });
+                }
+                let text = match result.summary {
+                    Some(summary) => summary,
+                    None if total == 0 => NOTHING_FOUND.to_owned(),
+                    None => format!("Found {total} {}.", kind_label(&kind, total)),
+                };
+                TurnOutcome::Answered {
+                    text,
+                    cards: result.cards,
+                    chips,
+                    guide: None,
+                    pending: None,
+                }
+            }
+            Err(detail) => TurnOutcome::Refused {
+                reason: "query_failed".to_owned(),
+                detail,
+            },
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_chat(
+        &self,
+        chat_call: &ChatCall,
+        model: &dyn Model,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        user_text: &str,
+        ocr: &[String],
+        tz: &str,
+        vision: Option<VisionInput>,
+        cancel: CancelFlag,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> Result<TurnOutcome, ModelError> {
+        const PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely. For questions about their vault or image use only supplied facts, and say what is missing.\n<|im_end|>\n";
+        let mut dynamic = String::from("<|im_start|>user\n");
+        if vision.is_some() {
+            dynamic.push_str("<__media__>\n");
+        }
+        if !ocr.is_empty() {
+            dynamic.push_str("Recognized text:\n");
+            for line in ocr {
+                dynamic.push_str(&escape::vault_text(line));
+                dynamic.push('\n');
+            }
+        }
+        if let Some(ctx) = &chat_call.context {
+            let rows = match door.grounded_cards(ctx, state, tz) {
+                Ok(rows) => rows,
+                Err(detail) => {
+                    return Ok(TurnOutcome::Refused {
+                        reason: "context_unavailable".to_owned(),
+                        detail,
+                    });
+                }
+            };
+            if let Handle::Set(h) = ctx
+                && let Some(set) = state.working_set(h)
+            {
+                dynamic.push_str(&format!(
+                    "Matching rows: {}. Showing up to {}.\n",
+                    set.total_count, CARD_CAP
+                ));
+            }
+            for card in rows.iter().take(CARD_CAP) {
+                if matches!(card.entity.as_str(), "locker" | "locker_item") || card.app == "locker"
+                {
+                    return Ok(self.locker_wall_outcome());
+                }
+                for field in [&card.title, &card.subtitle, &card.meta, &card.qualifier] {
+                    if !field.is_empty() {
+                        let bounded: String = field.chars().take(180).collect();
+                        dynamic.push_str(&escape::vault_text(&bounded));
+                        dynamic.push(' ');
+                    }
+                }
+                dynamic.push('\n');
+            }
+        }
+        dynamic.push_str(&state.render_session_state());
+        dynamic.push_str(&escape::vault_text(user_text));
+        dynamic.push_str(crate::state::ASSISTANT_START);
+
+        let req = GenerateRequest {
+            static_prefix: PREFIX.to_owned(),
+            dynamic_prompt: dynamic,
+            gbnf_grammar: None,
+            lora_mode: LoraMode::Off,
+            kv_cartridge: model.cartridge_key(PREFIX, LoraMode::Off),
+            vision,
+            max_tokens: 256,
+            stop: vec!["<|im_end|>".to_owned()],
+            cancel,
+        };
+        let out = model.generate(&req, &mut |tok| {
+            on_event(TurnEvent::Token(tok.to_owned()));
+        })?;
+        let reply = out.text.trim().to_owned();
+        Ok(TurnOutcome::Answered {
+            text: reply,
             cards: Vec::new(),
-            notices: prompt.notices,
+            chips: Vec::new(),
+            guide: None,
+            pending: None,
         })
     }
 
-    /// THE FREE REPLY: the vault has no answer to give, so the model talks — unconstrained,
-    /// streamed, short — over the last [`crate::prompt::HISTORY_TURNS`] turns that said
-    /// something. It reads nothing and does nothing ([`chat_prompt`] says so).
-    ///
-    /// # Errors
-    /// [`Refusal::Cancelled`] when stopped, [`Refusal::ModelFailed`] when the engine fails or says
-    /// nothing. The caller chooses what the member reads then; no event is sunk for the refusal.
-    pub fn chat(
+    fn apply_draft_chip(
         &self,
-        history: &[Turn],
-        user: &str,
-        cancel: &Cancel,
-        sink: &mut dyn FnMut(Event),
-    ) -> Result<String, Refusal> {
-        let prompt = chat_prompt(history, user);
-        let generated = self.generate(
-            &GenerateRequest {
-                prompt: &prompt,
-                grammar: None,
-                max_tokens: CHAT_MAX_TOKENS,
-                stop: &[END_OF_TURN],
-                temperature: 0.0,
-                cancel,
-                images: &[],
-            },
-            &mut |piece| {
-                sink(Event::Token(piece.to_owned()));
-                Control::Continue
-            },
-        )?;
-        if generated.finish == Finish::Cancelled {
-            return Err(Refusal::Cancelled);
+        chip: &Chip,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> TurnOutcome {
+        if !state.draft_choices.iter().any(|offered| offered == chip) {
+            return TurnOutcome::Refused {
+                reason: "stale_chip".to_owned(),
+                detail: "This choice is no longer available.".to_owned(),
+            };
         }
-        let text = generated.text.trim().to_owned();
-        if text.is_empty() {
-            return Err(Refusal::ModelFailed("the model said nothing".to_owned()));
+        let Some(mut draft) = state.pending_draft.take() else {
+            return TurnOutcome::Refused {
+                reason: "no_pending_draft".to_owned(),
+                detail: "There is no active draft to update.".to_owned(),
+            };
+        };
+        let Some((lhs, raw_val)) = chip.payload.split_once('=') else {
+            state.pending_draft = Some(draft);
+            return TurnOutcome::Refused {
+                reason: "invalid_chip_payload".to_owned(),
+                detail: format!("Malformed chip payload: {}", chip.payload),
+            };
+        };
+        let Some((step_str, slot_name)) = lhs.split_once(':') else {
+            state.pending_draft = Some(draft);
+            return TurnOutcome::Refused {
+                reason: "invalid_chip_payload".to_owned(),
+                detail: format!("Malformed chip slot key: {lhs}"),
+            };
+        };
+        let Ok(step_idx) = step_str.parse::<usize>() else {
+            state.pending_draft = Some(draft);
+            return TurnOutcome::Refused {
+                reason: "invalid_chip_payload".to_owned(),
+                detail: format!("Invalid step index: {step_str}"),
+            };
+        };
+
+        if !draft.missing_slots.iter().any(|missing| missing == lhs)
+            || step_idx >= draft.calls.len()
+        {
+            state.pending_draft = Some(draft);
+            return TurnOutcome::Refused {
+                reason: "stale_chip".to_owned(),
+                detail: "This choice is no longer needed.".to_owned(),
+            };
         }
-        Ok(text)
+        let slot_val = if let Some(id) = raw_val.strip_prefix("entity:") {
+            let mut entity = EntityHandle {
+                handle: String::new(),
+                kind: String::new(),
+                entity_id: id.to_owned(),
+                title: chip.label.clone(),
+                exact: false,
+                last_committed: false,
+                deleted: false,
+            };
+            door.revalidate_entities(std::slice::from_mut(&mut entity));
+            if entity.deleted {
+                state.pending_draft = Some(draft);
+                return TurnOutcome::Refused {
+                    reason: "stale_chip".to_owned(),
+                    detail: "This item is no longer available.".to_owned(),
+                };
+            }
+            SlotValue::Handle(Handle::Entity(id.to_owned()))
+        } else if let Some(value) = raw_val.strip_prefix("value:") {
+            SlotValue::Text(value.to_owned())
+        } else if let Ok(value) = raw_val.parse::<bool>() {
+            SlotValue::Bool(value)
+        } else {
+            SlotValue::Enum(raw_val.to_owned())
+        };
+        let slots = &mut draft.calls[step_idx].slots;
+        if let Some((name, index)) = slot_name.strip_suffix(']').and_then(|s| s.split_once('[')) {
+            let target = index
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| match slots.get_mut(name) {
+                    Some(SlotValue::HandleList(list)) => list.get_mut(i),
+                    _ => None,
+                });
+            let (Some(target), SlotValue::Handle(bound)) = (target, slot_val) else {
+                state.pending_draft = Some(draft);
+                return TurnOutcome::Refused {
+                    reason: "stale_chip".to_owned(),
+                    detail: "This choice is no longer available.".to_owned(),
+                };
+            };
+            *target = bound;
+        } else {
+            slots.insert(slot_name.to_owned(), slot_val);
+        }
+        draft.missing_slots.retain(|missing| missing != lhs);
+        state.draft_choices.retain(|choice| {
+            choice
+                .payload
+                .split_once('=')
+                .is_some_and(|(slot, _)| draft.missing_slots.iter().any(|missing| missing == slot))
+        });
+
+        if draft.missing_slots.is_empty() {
+            self.preview_write(draft.calls, door, state, tz, on_event)
+        } else {
+            let remaining = draft.missing_slots.join(", ");
+            state.pending_draft = Some(draft);
+            TurnOutcome::Answered {
+                text: format!("Still need: {remaining}."),
+                cards: Vec::new(),
+                chips: state.draft_choices.clone(),
+                guide: None,
+                pending: None,
+            }
+        }
     }
 
-    fn generate(
+    fn advance_working_set(
         &self,
-        request: &GenerateRequest<'_>,
-        on_token: &mut dyn FnMut(&str) -> Control,
-    ) -> Result<crate::model::Generation, Refusal> {
-        self.model
-            .generate(request, on_token)
-            .map_err(|error| match error {
-                ModelError::Load(detail)
-                | ModelError::AdapterLoad(detail)
-                | ModelError::Generate(detail) => Refusal::ModelFailed(detail),
-                ModelError::NoVision => Refusal::VisionAbsent,
-                other @ ModelError::ContextExceeded { .. } => {
-                    Refusal::ModelFailed(other.to_string())
-                }
+        chip: &Chip,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> TurnOutcome {
+        if state
+            .working_set(&chip.payload)
+            .is_none_or(|set| page_chip_id(set) != chip.id)
+        {
+            return TurnOutcome::Refused {
+                reason: "stale_chip".to_owned(),
+                detail: "This page has already changed.".to_owned(),
+            };
+        }
+        let mut filters = BTreeMap::new();
+        filters.insert("dir".to_owned(), SlotValue::Enum("next".to_owned()));
+        let query = QueryCall {
+            kind: "page".to_owned(),
+            within: Some(Handle::Set(chip.payload.clone())),
+            exclude: Vec::new(),
+            filters,
+            aggregate: None,
+            page: Some(CARD_CAP as u32),
+        };
+        self.run_query(&query, door, state, tz, on_event)
+    }
+
+    fn locker_wall_outcome(&self) -> TurnOutcome {
+        let guide = self
+            .catalog
+            .guide("locker.wall")
+            .map(|g| Guide {
+                id: g.id.clone(),
+                title: g.title.clone(),
+                route: g.route.clone(),
             })
+            .unwrap_or_else(|| Guide {
+                id: "locker.wall".to_owned(),
+                title: "Open Locker".to_owned(),
+                route: "@screen.locker".to_owned(),
+            });
+        TurnOutcome::Answered {
+            text:
+                "Locker secrets stay private on their own screen. Open Locker to view or edit them."
+                    .to_owned(),
+            cards: Vec::new(),
+            chips: vec![Chip {
+                id: "open_locker_wall".to_owned(),
+                label: guide.title.clone(),
+                kind: ChipKind::OpenRoute,
+                payload: guide.route.clone(),
+            }],
+            guide: Some(guide),
+            pending: None,
+        }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::attach::{ImageData, TextDoc};
-    use crate::model::MEDIA_MARKER;
-    use crate::testing::ScriptedModel;
+pub fn page_chip_id(set: &WorkingSet) -> String {
+    let cursor_hash = blake3::hash(set.cursor.as_deref().unwrap_or_default().as_bytes()).to_hex();
+    format!("show_more_{}_{}", set.handle, &cursor_hash[..16])
+}
 
-    fn photo() -> Attachments {
-        Attachments {
-            image: Some(ImageData {
-                width: 64,
-                height: 32,
-                rgb: vec![7; 64 * 32 * 3],
-                label: "Truckee river bend".to_owned(),
-            }),
-            doc: None,
+fn kind_label(kind: &str, count: u64) -> &str {
+    centraid_domain::chat::KINDS
+        .iter()
+        .find(|k| k.id == kind || k.entity == kind)
+        .map_or(if count == 1 { "item" } else { "items" }, |k| {
+            if count == 1 { k.name } else { k.plural }
+        })
+}
+
+fn find_deleted_entity_ref(calls: &[ActCall], state: &SessionState) -> Option<String> {
+    for call in calls {
+        for val in call.slots.values() {
+            match val {
+                SlotValue::Handle(Handle::Entity(h)) => {
+                    if state
+                        .salience_ring
+                        .iter()
+                        .any(|e| e.handle == *h && e.deleted)
+                    {
+                        return Some(h.clone());
+                    }
+                }
+                SlotValue::HandleList(list) => {
+                    for h in list {
+                        if let Handle::Entity(eh) = h
+                            && state
+                                .salience_ring
+                                .iter()
+                                .any(|e| e.handle == *eh && e.deleted)
+                        {
+                            return Some(eh.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
     }
+    None
+}
 
-    fn packing_list(lines: usize) -> Attachments {
-        Attachments {
-            image: None,
-            doc: Some(TextDoc {
-                name: "Tahoe packing list".to_owned(),
-                text: (0..lines).map(|n| format!("Item {n}: a thing\n")).collect(),
-            }),
-        }
-    }
-
-    fn run_attached(
-        model: &ScriptedModel,
-        session: &mut Session,
-        text: &str,
-        attachments: &Attachments,
-    ) -> (Result<Answered, Refusal>, Vec<Event>) {
-        let plane = Plane {
-            model,
-            budget: Budget::DEFAULT,
-        };
-        let mut events = Vec::new();
-        let result =
-            plane.run_attached_turn(session, text, attachments, &Cancel::new(), &mut |event| {
-                events.push(event)
-            });
-        (result, events)
-    }
-
-    fn chat(
-        model: &ScriptedModel,
-        history: &[Turn],
-        cancel: &Cancel,
-    ) -> (Result<String, Refusal>, Vec<Event>) {
-        let plane = Plane {
-            model,
-            budget: Budget::DEFAULT,
-        };
-        let mut events = Vec::new();
-        let result = plane.chat(history, "hello", cancel, &mut |event| events.push(event));
-        (result, events)
-    }
-
-    #[test]
-    fn a_photo_turn_streams_one_answer_over_the_image() {
-        let model = ScriptedModel::new(["A river bends past a stand of pines."]).seeing();
-        let mut session = Session::new(Some(App::Notes));
-        let (result, events) =
-            run_attached(&model, &mut session, "What is in this photo?", &photo());
-
-        let answered = result.expect("the turn answers");
-        assert_eq!(answered.text, "A river bends past a stand of pines.");
-        assert!(answered.cards.is_empty() && answered.notices.is_empty());
-
-        // ONE generation: no tools, no grammar.
-        let requests = model.requests();
-        assert_eq!(requests.len(), 1);
-        let request = &requests[0];
-        assert_eq!(request.grammar, None);
-        assert_eq!(request.images, vec![(64, 32)]);
-        assert_eq!(request.prompt.matches(MEDIA_MARKER).count(), 1);
-        assert!(
-            !request.prompt.contains("<tools>"),
-            "the runtime's prompt is not used"
-        );
-        assert!(request.prompt.ends_with(crate::prompt::ASSISTANT_TURN));
-
-        assert_eq!(events.first(), Some(&Event::Reading(Reading::Photo)));
-        assert!(!events.iter().any(|e| matches!(e, Event::Activity { .. })));
-        let streamed: String = events
-            .iter()
-            .filter_map(|event| match event {
-                Event::Token(piece) => Some(piece.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(streamed, "A river bends past a stand of pines.");
-        assert!(matches!(events.last(), Some(Event::Answer { notices, .. }) if notices.is_empty()));
-    }
-
-    #[test]
-    fn a_photo_with_no_projector_is_a_typed_refusal_and_asks_nothing() {
-        let model = ScriptedModel::new(["never said"]);
-        let mut session = Session::new(None);
-        let (result, events) = run_attached(&model, &mut session, "What is this?", &photo());
-        assert_eq!(result.unwrap_err(), Refusal::VisionAbsent);
-        assert!(model.requests().is_empty());
-        assert!(matches!(
-            events.last(),
-            Some(Event::Failed(Refusal::VisionAbsent))
-        ));
-        assert!(
-            session.history().is_empty(),
-            "a refused turn is not remembered"
-        );
-    }
-
-    #[test]
-    fn a_document_turn_needs_no_projector_and_carries_the_text_not_an_image() {
-        let model = ScriptedModel::new(["Bring the tent and the stove."]);
-        let mut session = Session::new(None);
-        let (result, events) = run_attached(
-            &model,
-            &mut session,
-            "What should I not forget?",
-            &packing_list(3),
-        );
-        result.expect("the turn answers");
-        let request = &model.requests()[0];
-        assert!(request.images.is_empty());
-        assert!(request.prompt.contains("Item 2: a thing"));
-        assert!(!request.prompt.contains(MEDIA_MARKER));
-        assert_eq!(events.first(), Some(&Event::Reading(Reading::Document)));
-    }
-
-    #[test]
-    fn a_cut_document_tells_the_member_on_the_answer() {
-        let model = ScriptedModel::new(["The start of a very long list."]);
-        let mut session = Session::new(None);
-        let (result, events) =
-            run_attached(&model, &mut session, "Summarise it", &packing_list(5000));
-        let answered = result.expect("the turn answers");
-        assert_eq!(answered.notices, vec![Notice::DocTruncated]);
-        assert!(
-            matches!(events.last(), Some(Event::Answer { notices, .. }) if notices == &vec![Notice::DocTruncated])
-        );
-        let prompt = &model.requests()[0].prompt;
-        assert!(prompt.contains("the document goes on"));
-        assert!(!prompt.contains("Item 4999"));
-        assert!(crate::prompt::estimate_tokens(prompt) <= Budget::DEFAULT.attach_limit());
-    }
-
-    #[test]
-    fn an_empty_question_is_a_typed_refusal_and_asks_nothing() {
-        let model = ScriptedModel::new(["never said"]).seeing();
-        let mut session = Session::new(None);
-        let (result, _) = run_attached(&model, &mut session, "  \n ", &photo());
-        assert_eq!(result.unwrap_err(), Refusal::NoToolFits);
-        assert!(model.requests().is_empty());
-    }
-
-    #[test]
-    fn the_history_keeps_a_marker_and_the_words_never_the_bytes() {
-        let model = ScriptedModel::new(["A river."]).seeing();
-        let mut session = Session::new(None);
-        run_attached(&model, &mut session, "What is in this photo?", &photo())
-            .0
-            .unwrap();
-        let turn = &session.history()[0];
-        assert_eq!(
-            turn.user,
-            "[Photo: Truckee river bend] What is in this photo?"
-        );
-        assert_eq!(turn.record, Recorded::Attachment("A river.".to_owned()));
-
-        // A free reply after it sees the marker and the earlier answer, and carries no image.
-        let follow = ScriptedModel::new(["It is on the left."]);
-        let (said, _) = chat(&follow, session.history(), &Cancel::new());
-        assert_eq!(said.unwrap(), "It is on the left.");
-        let requests = follow.requests();
-        assert!(
-            requests[0]
-                .prompt
-                .contains("[Photo: Truckee river bend] What is in this photo?")
-        );
-        assert!(requests[0].prompt.contains("A river."));
-        assert!(requests.iter().all(|r| r.images.is_empty()));
-    }
-
-    #[test]
-    fn retry_asks_the_same_question_of_the_same_attachment() {
-        let model = ScriptedModel::new(["First.", "Second."]).seeing();
-        let mut session = Session::new(None);
-        run_attached(&model, &mut session, "What is in this photo?", &photo())
-            .0
-            .unwrap();
-        assert_eq!(session.history().len(), 1);
-
-        let text = session
-            .prepare_regenerate()
-            .expect("a question to ask again");
-        assert_eq!(text, "What is in this photo?");
-        assert!(
-            session.history().is_empty(),
-            "the attachment turn is dropped"
-        );
-        let attachments = session.last_attachments().cloned().expect("kept for retry");
-        let (result, _) = run_attached(&model, &mut session, &text, &attachments);
-        assert_eq!(result.unwrap().text, "Second.");
-        assert_eq!(session.history().len(), 1);
-
-        // A new chat forgets it.
-        session.clear();
-        assert!(session.last_attachments().is_none());
-    }
-
-    #[test]
-    fn a_question_noted_for_retry_forgets_the_attachment() {
-        let model = ScriptedModel::new(["A river."]).seeing();
-        let mut session = Session::new(None);
-        run_attached(&model, &mut session, "What is in this photo?", &photo())
-            .0
-            .unwrap();
-        assert!(session.last_attachments().is_some());
-        session.note_question("  hi  ");
-        assert!(session.last_attachments().is_none());
-        assert_eq!(session.prepare_regenerate().as_deref(), Some("hi"));
-    }
-
-    #[test]
-    fn cancelling_an_attachment_turn_is_cancelled_and_is_not_remembered() {
-        let model = ScriptedModel::new(["A long description of the river."])
-            .seeing()
-            .cancelling_during(0, 2);
-        let mut session = Session::new(None);
-        let (result, _) = run_attached(&model, &mut session, "Describe it", &photo());
-        assert_eq!(result.unwrap_err(), Refusal::Cancelled);
-        assert!(session.history().is_empty());
-    }
-
-    #[test]
-    fn an_engine_failure_is_a_typed_refusal() {
-        let mut session = Session::new(None);
-        let (result, events) = run_attached(
-            &ScriptedModel::empty(),
-            &mut session,
-            "hi",
-            &packing_list(1),
-        );
-        assert!(matches!(result, Err(Refusal::ModelFailed(_))));
-        assert!(matches!(
-            events.last(),
-            Some(Event::Failed(Refusal::ModelFailed(_)))
-        ));
-    }
-
-    #[test]
-    fn regenerate_after_a_failed_turn_keeps_the_history_and_returns_the_question() {
-        let mut session = Session::new(None);
-        run_attached(
-            &ScriptedModel::empty(),
-            &mut session,
-            "what is due?",
-            &packing_list(1),
+fn is_retract_pending(calls: &[ActCall]) -> bool {
+    calls.len() == 1
+        && matches!(
+            calls[0].op.as_str(),
+            "proposal.retract" | "pending.retract" | "proposal.cancel" | "cancel"
         )
-        .0
-        .unwrap_err();
-        assert_eq!(
-            session.prepare_regenerate().as_deref(),
-            Some("what is due?")
-        );
-        assert_eq!(Session::new(None).prepare_regenerate(), None);
+        && calls[0]
+            .slots
+            .values()
+            .any(|v| matches!(v, SlotValue::Handle(Handle::Proposal(_))))
+}
+
+fn merge_pending_revision(calls: &[ActCall], state: &SessionState) -> Result<Vec<ActCall>, String> {
+    let patches: Vec<_> = calls
+        .iter()
+        .filter(|call| {
+            matches!(
+                call.slots.get("id"),
+                Some(SlotValue::Handle(Handle::Proposal(_)))
+            )
+        })
+        .collect();
+    if patches.is_empty() {
+        return Ok(calls.to_vec());
     }
-
-    /// A chat reopened from the vault keeps what an attachment follow-up reads (R-CHAT-1).
-    #[test]
-    fn a_restored_session_keeps_only_the_last_two_turns_in_a_prompt() {
-        let history: Vec<Turn> = (1..=6)
-            .map(|n| Turn {
-                user: format!("question {n}"),
-                record: Recorded::Tool {
-                    call_json: r#"{"tool":"agenda.task_list","args":{}}"#.to_owned(),
-                    headline: "2 tasks".to_owned(),
-                    answer: format!("answer {n}"),
-                },
-            })
-            .collect();
-        let restored =
-            Session::restore(Some(App::Reminders), history, Some("question 6".to_owned()));
-        assert_eq!(restored.scope(), Some(App::Reminders));
-        let model = ScriptedModel::new(["ok."]);
-        let (said, _) = chat(&model, restored.history(), &Cancel::new());
-        said.unwrap();
-        let prompt = &model.prompts()[0];
-        assert!(!prompt.contains("question 4"), "no prompt growth: {prompt}");
-        assert!(prompt.contains("question 5") && prompt.contains("question 6"));
-        assert!(
-            prompt.contains("answer 6"),
-            "a stored read's words are shown"
-        );
-        assert!(!prompt.contains("agenda.task_list"), "and its call is not");
+    let existing = state
+        .pending_calls()
+        .ok_or("The change is no longer pending.")?;
+    if patches.len() != calls.len() {
+        return Err("Revise the pending change separately from new actions.".to_owned());
     }
-
-    #[test]
-    fn a_restored_session_can_ask_the_last_question_again() {
-        let history = vec![Turn {
-            user: "what is due?".to_owned(),
-            record: Recorded::Answer("Nothing.".to_owned()),
-        }];
-        let mut session = Session::restore(None, history, Some("what is due?".to_owned()));
-        assert_eq!(
-            session.prepare_regenerate().as_deref(),
-            Some("what is due?")
-        );
-        assert!(session.history().is_empty(), "the recorded turn is dropped");
-    }
-
-    #[test]
-    fn clear_starts_a_new_chat_and_keeps_the_scope() {
-        let mut session = Session::restore(
-            Some(App::Notes),
-            vec![Turn {
-                user: "hi".to_owned(),
-                record: Recorded::Answer("Hi.".to_owned()),
-            }],
-            Some("hi".to_owned()),
-        );
-        session.clear();
-        assert!(session.history().is_empty());
-        assert_eq!(session.scope(), Some(App::Notes));
-        assert_eq!(session.prepare_regenerate(), None);
-    }
-
-    // ---------------------------------------------------------------- free reply --
-
-    #[test]
-    fn a_free_reply_streams_without_a_grammar_and_is_capped() {
-        let model = ScriptedModel::new(["I can look things up, not do them."]);
-        let (result, events) = chat(&model, &[], &Cancel::new());
-        assert_eq!(result.unwrap(), "I can look things up, not do them.");
-        let request = &model.requests()[0];
-        assert_eq!(request.grammar, None);
-        assert_eq!(request.max_tokens, CHAT_MAX_TOKENS);
-        assert_eq!(request.stop, vec![END_OF_TURN.to_owned()]);
-        assert!(request.prompt.contains("cannot send messages"));
-        let streamed: String = events
-            .iter()
-            .filter_map(|event| match event {
-                Event::Token(piece) => Some(piece.as_str()),
+    let mut merged = existing.to_vec();
+    for patch in patches {
+        let step = if patch.op == "proposal.revise" {
+            let index = match patch.slots.get("step") {
+                Some(SlotValue::Enum(raw)) => {
+                    raw.parse::<usize>().ok().and_then(|n| n.checked_sub(1))
+                }
                 _ => None,
-            })
-            .collect();
-        assert_eq!(streamed, "I can look things up, not do them.");
+            };
+            index
+                .and_then(|i| merged.get_mut(i))
+                .ok_or("That step is no longer pending.")?
+        } else {
+            let (kind, "edit") = patch.op.split_once('.').ok_or("Unknown revision.")? else {
+                return Err("Choose a step in the pending change to revise.".to_owned());
+            };
+            let mut matching = merged
+                .iter_mut()
+                .filter(|call| call.op.split('.').next() == Some(kind));
+            let step = matching
+                .next()
+                .ok_or("That item is not in the pending change.")?;
+            if matching.next().is_some() {
+                return Err("Choose which step in the pending change to revise.".to_owned());
+            }
+            step
+        };
+        for (k, v) in &patch.slots {
+            if k != "id" && k != "step" {
+                step.slots.insert(k.clone(), v.clone());
+            }
+        }
     }
-
-    #[test]
-    fn a_free_reply_that_says_nothing_cancels_or_fails_is_a_typed_refusal() {
-        let (silent, _) = chat(&ScriptedModel::new(["   "]), &[], &Cancel::new());
-        assert!(matches!(silent, Err(Refusal::ModelFailed(_))));
-        let (broken, _) = chat(&ScriptedModel::empty(), &[], &Cancel::new());
-        assert!(matches!(broken, Err(Refusal::ModelFailed(_))));
-        let stopped =
-            ScriptedModel::new(["Hello there, how are you today?"]).cancelling_during(0, 2);
-        let (stopped, _) = chat(&stopped, &[], &Cancel::new());
-        assert_eq!(stopped.unwrap_err(), Refusal::Cancelled);
-    }
+    Ok(merged)
 }

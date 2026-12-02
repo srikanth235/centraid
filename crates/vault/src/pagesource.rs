@@ -262,7 +262,7 @@ impl PinnedPages {
     /// SQLite's refusal.
     pub fn history(&self) -> Result<(u64, Option<u64>)> {
         use rusqlite::OptionalExtension as _;
-        let row: Option<(i64, Option<String>)> = self
+        let row: Option<(i64, Option<i64>)> = self
             .connection
             .query_row("SELECT writes, written_at FROM vault", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
@@ -271,9 +271,7 @@ impl PinnedPages {
         let (writes, at) = row.unwrap_or((0, None));
         Ok((
             u64::try_from(writes).unwrap_or(0),
-            at.as_deref()
-                .and_then(crate::clock::parse_iso_ms)
-                .and_then(|at| u64::try_from(at).ok()),
+            at.and_then(|at| u64::try_from(at).ok()),
         ))
     }
 
@@ -295,11 +293,12 @@ impl PinnedPages {
             .prepare("SELECT hash, size FROM blob ORDER BY hash")?;
         let rows = statement
             .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows.into_iter()
-            .map(|(hash, size)| {
+            .map(|(hash_bytes, size)| {
+                let hash = crate::blob::encode_hash(&hash_bytes);
                 let h = PlaintextHash::from_hex(&hash).map_err(|_| {
                     invariant(format!("a content row's hash `{hash}` cannot be named"))
                 })?;
@@ -348,6 +347,26 @@ impl PinnedPages {
         now_ms: i64,
     ) -> crate::backup::Result<Vec<crate::backup::files::ContentFile>> {
         crate::backup::files::content_files_on(&self.connection, now_text, now_ms)
+    }
+
+    /// Whether `now_ms` is credible against the vault's last commit at the pin.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn is_clock_credible(&self, now_ms: i64) -> Result<bool> {
+        Ok(crate::clock::is_credible(&self.connection, now_ms)?)
+    }
+
+    /// Earliest future `entity.purge_at` strictly after `now_ms` (uses `entity_purge` index).
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn next_purge_at_after(&self, now_ms: i64) -> Result<Option<i64>> {
+        Ok(self.connection.query_row(
+            "SELECT MIN(purge_at) FROM entity WHERE purge_at IS NOT NULL AND purge_at > ?1",
+            [now_ms],
+            |row| row.get(0),
+        )?)
     }
 
     /// End the pin.

@@ -8,21 +8,15 @@ mod vault_support;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::vaults::Vaults;
+use centraid_domain::apps::notes as note_reads;
+use centraid_domain::read::{Args, Reader};
 use centraid_screens::strings::{self, Locale};
 use centraid_screens::vault::{Found, FoundRefusal, Restored, files};
 use vault_support::*;
 
-/// Whether the core in front can open Locker: only a keyed core holds `K`.
+/// Whether the core in front holds the vault's keys: only a keyed core does.
 fn unlocks(phone: &Phone) -> bool {
-    phone
-        .driver
-        .handle
-        .locker_session(&wire::LockerSessionRequest {
-            step: Some(wire::locker_session_request::Step::Unlock(
-                wire::LockerUnlock::default(),
-            )),
-        })
-        .is_ok()
+    phone.driver.handle.keyed().expect("keyed() answers")
 }
 
 fn made(found: &Found) -> &str {
@@ -65,7 +59,6 @@ fn a_vault_the_phone_holds_is_whole_and_named_by_its_own_file() {
         held.frozen.is_none(),
         "an ordinary vault draws no frozen line"
     );
-    assert!(!held.own_words);
     assert_eq!(phone.holdings().foreground, id);
 }
 
@@ -268,7 +261,6 @@ fn a_store_that_lists_only_what_it_indexed_still_opens_each_vault_keyed_by_id() 
     phone.launch_blind();
     assert!(phone.held(&id).keyed);
     assert!(phone.held(&own_id).keyed);
-    assert!(phone.held(&own_id).own_words);
     assert_eq!(phone.secrets.vault_index(&id), Some(2));
 }
 
@@ -342,6 +334,53 @@ fn two_vaults_made_before_the_first_is_recorded_never_share_an_index() {
 }
 
 #[test]
+fn only_the_first_founded_vault_receives_the_two_starter_notes() {
+    let mut phone = Phone::new();
+    phone.keep_seed();
+    phone.launch();
+
+    let first = phone.shelf.found(None, "First");
+    assert!(matches!(first.value, Found::Made(_)));
+    phone.apply(&first.writes);
+    let first_home = phone.homes().into_iter().next().expect("first vault home");
+    let first_path = first_home.join(files::VAULT_FILE);
+    let first_titles: std::collections::BTreeSet<_> = Reader::open(first_path)
+        .expect("first vault reader")
+        .run(&note_reads::LIST, &Args::new())
+        .expect("first vault notes")
+        .rows
+        .into_iter()
+        .map(|row| row.title)
+        .collect();
+    assert_eq!(
+        first_titles,
+        ["Link with [[", "This note is yours"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    );
+
+    let second = phone.shelf.found(None, "Second");
+    assert!(matches!(second.value, Found::Made(_)));
+    phone.apply(&second.writes);
+    let second_path = phone
+        .homes()
+        .into_iter()
+        .find(|home| home != &first_home)
+        .expect("second vault home")
+        .join(files::VAULT_FILE);
+    let second_titles = Reader::open(second_path)
+        .expect("second vault reader")
+        .run(&note_reads::LIST, &Args::new())
+        .expect("second vault notes")
+        .rows;
+    assert!(
+        second_titles.is_empty(),
+        "second vault does not get starters"
+    );
+}
+
+#[test]
 fn a_vault_is_founded_in_a_directory_of_its_own_and_forgetting_deletes_it_whole() {
     let mut phone = Phone::new();
     phone.launch();
@@ -364,60 +403,6 @@ fn a_vault_is_founded_in_a_directory_of_its_own_and_forgetting_deletes_it_whole(
     assert!(!home.exists(), "the directory goes whole");
     assert!(phone.dir.exists(), "the shelf's own directory stays");
     assert!(phone.holdings().vaults.is_empty());
-}
-
-#[test]
-fn the_first_vault_gets_the_starter_rows_and_the_second_does_not() {
-    let mut phone = Phone::new();
-    phone.launch();
-    phone.shelf.found(None, "First");
-    // The starter notes are ordinary rows of Notes: read through its library query.
-    let rows = |phone: &Phone| {
-        let core = phone.shelf.foreground_core().expect("a core in front");
-        let mut request = centraid_screens::catalog::load::notes::Library::default().request();
-        request.zone = "UTC".to_owned();
-        let answer = core.load(&request).expect("the library reads");
-        match answer.answer.and_then(|a| a.answer) {
-            Some(wire::app_query_response::Answer::NotesLibrary(library)) => library.notes.len(),
-            other => panic!("a library answered {other:?}"),
-        }
-    };
-    let first = rows(&phone);
-    phone.shelf.found(None, "Second");
-    let second = rows(&phone);
-    assert!(
-        first > second,
-        "starters add rows to the first vault only: {first} vs {second}"
-    );
-}
-
-#[test]
-fn the_first_vaults_starter_notes_read_newest_first_for_the_day_one_tile() {
-    let mut phone = Phone::new();
-    phone.launch();
-    phone.shelf.found(None, "First");
-    let core = phone.shelf.foreground_core().expect("a core in front");
-    let mut request = centraid_screens::catalog::load::notes::Library::default().request();
-    request.zone = "UTC".to_owned();
-    let answer = core.load(&request).expect("the library reads");
-    let Some(wire::app_query_response::Answer::NotesLibrary(library)) =
-        answer.answer.and_then(|a| a.answer)
-    else {
-        panic!("no library answered");
-    };
-    // THE HOME TILE SHOWS THESE TWO IN THIS ORDER (FirstHome board): the one written last is the
-    // newest, and the tie between two notes made in the same instant is broken the same way
-    // every time.
-    let titles: Vec<&str> = library
-        .notes
-        .iter()
-        .filter_map(|row| row.title.as_deref())
-        .collect();
-    assert_eq!(
-        titles.get(..2),
-        Some(&["Link with [[", "This note is yours"][..]),
-        "{titles:?}"
-    );
 }
 
 #[test]
@@ -566,7 +551,6 @@ fn a_vault_on_its_own_words_is_founded_on_its_entrys_seed_at_zero_and_the_member
     phone.apply(&found.writes);
     let id = phone.holdings().foreground;
     assert!(phone.held(&id).keyed);
-    assert!(phone.held(&id).own_words);
     assert_eq!(
         phone.secrets.vault_key(&id),
         Some(centraid_screens::custody::secrets::VaultKey {
@@ -638,7 +622,6 @@ fn a_vault_on_its_own_words_reopens_with_its_own_seed_at_launch_and_a_dead_found
     .expect("a marker");
     phone.launch();
     assert!(phone.held(&id).keyed);
-    assert!(phone.held(&id).own_words);
     assert!(!dead.exists());
     assert_eq!(
         phone.secrets.own_seed(orphan),

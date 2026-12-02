@@ -1,0 +1,141 @@
+room app_place key="everything"
+  header title="Everything" subtitle="Scope"
+    back "Home" #back
+    key add sym="plus" "New" #key/add
+  band home=#band/home
+    tab "A" sym="a" selected #tab/a
+    tab "B" sym="b" #tab/b
+  ready
+    hero "Bread" noun="note" mark=glyph:note chips="Pinned":accent
+      line "Edited today"
+      primary "Catch up" sym="check" #hero/catch-up
+    section #section/a "Recent" count="2 of 9" next=#section/a/next
+      trailing "Show all" #section/a/all
+      row #row/1 "Banana bread" meta="Yesterday" trailing="$4.20":warning chips="Shared":net mark=glyph:note a11y="Banana bread, yesterday" swipe="Move to trash" #row/1/trash
+        menu #row/1/menu
+          section
+            item "Star" #row/1/star
+            item "Select" #row/1/select
+      row #row/2 "Pending one" dimmed pending
+      row #row/3 "Work" mark=dot:petrol
+    facts
+      fact "Phone" "555 0100" kind=phone open=#fact/phone/open copy=#fact/phone/copy
+      fact "Password" kind=secret sealed reveal=#fact/pw/reveal
+    form
+      text #field/title "Title" "Bread" rev=0 hint="What is it?" required focused
+      money #field/amount "Amount" "$4.20" minor=420 currency="USD" exponent=2
+      moment #field/due "Due" "Nov 30" value="2026-11-30" zone=
+      toggle #field/flag "Flagged" on
+      choice #field/kind "Kind"
+        option "A" selected
+        option "B"
+      item #field/home "In" "Recipes"
+      file #field/file "File" "scan.pdf"
+      secret #field/secret "Secret" masked
+      repeat "Guests" #guests
+        group #guest/1 remove=#guest/1/remove
+          text #field/guest-1 "Name" "Ana" rev=0
+        add "Add a guest" sym="plus" #guests/add
+      explicit save="Save"#form/save cancel="Cancel"#form/cancel dirty
+    form
+      autosave conflict "Changed elsewhere" refused reload="Reload"#autosave/reload
+    choice chips "View" multiple #choice/view
+      option "Day" id="day" selected
+      option "Week" id="week"
+    choice link "Month" #choice/month
+      option "November 2026" id="2026-11" selected
+      option "October 2026" id="2026-10"
+    figure "Balance" "$1,204.00" caption="as of today" tone=seam
+    section #section/card "USD" count="Spent · budget" style=card
+      figure "$68,420 of $75,000" mono bare
+        part "$68,420"
+        unit "of $75,000"
+        share 6000 hue="petrol"
+        share 3000 hue="blue"
+        share 1000
+      row #row/card "Groceries" trailing="$18,200"
+    prose "See [[Taxes]] later"
+      link 4..13 #link/taxes
+    prose mark=glyph:TrendingUp/tinted
+      para
+        text "Over the last 30 days you walked "
+        text "12% more" bold
+        text " than the 30 days before."
+    actions
+      pill "Share" #pill/share
+      pill "Move to trash" destructive #pill/trash
+    media image #media/1 thumb="thumb:1"
+    progress "Exporting" done=3 total=10 count="3 of 10"
+      cancel "Cancel" #progress/cancel
+    empty glyph="note" "No notes" body="Make one."
+      action "New note" sym="plus" #empty/add
+    wall "Locker is locked" body="Unlock with Face ID."
+      unlock "Unlock" #wall/unlock
+    tiles
+      tile "Notes" subtitle="12" glyph="note" #tile/notes
+    widgets
+      row "calendar"
+      widget calendar "Calendar" size=medium tall state=content app="calendar" sym="Calendar" hue="calendar" #tile/calendar
+        day "Wednesday" date="4" foot="Calendar"
+          event "Lunch" span="11:15 – 12:30" hue="blue"
+    trash "Trash · 1"
+      row #trash/1 "Old note" meta="Deleted today · Erased in 30 days" mark=glyph:FileText restore=#trash/1/restore purge=#trash/1/purge
+      empty_trash "Empty Trash" destructive #trash/empty
+    confirm outlined "Erase this note?" body="It cannot come back." yes="Erase"#confirm/yes no="Cancel"#confirm/no
+    menu #more
+      section
+        item "Sort"
+          item "Title" #more/sort/title
+    attachments "Attachments · 1"
+      row #att/1 "Item"
+      menu #att/add
+        section
+          item "Scan" #att/add/scan
+    linked "Linked to"
+      row #lnk/1 "Item"
+      add "Link" #lnk/add
+    mentioned_in "Mentioned in"
+      row #men/1 "Item"
+    says phone "Phone says" take="Take"
+      field "Name" stated="Ana B." mine="Ana" #says/name
+    earlier_versions "3 earlier versions" count=3 #earlier
+    origin "From Contacts, 3 Nov" #origin
+    calendar_grid day anchor="2026-11-26" create=#canvas
+      day "2026-11-26" label="Thu 26" today
+        item unspecified #cal/item/1 "Lunch" time="12:00"
+    photo_grid months
+      section "November 2026" day="Wed, Nov 4"
+        tile kind=unspecified #photo/1 a11y="Loaf"
+    note_editor #editor title="Bread"
+      body "Flour"
+    chart #chart summary="Up"
+      series line "Weight" points=1
+        point "p1" x="Nov" y="70 kg"
+    category_grid
+      tile "Today" count="5" sym="Calendar" hue="blue" say="Today, 5" #smart/today
+      tile "Scheduled" count="14" sym="Clock" hue="raspberry" say="Scheduled, 14" #smart/scheduled
+      tile "All" count="31" sym="Inbox" hue="graphite" say="All, 31" #smart/all
+      tile "Starred" count="3" sym="Star" hue="app.reminders" say="Starred, 3" #smart/starred
+      tile "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
+    locker_code "Verification code" code="482 913" left=17 copy="Copy" #code/copy refresh=#code/refresh
+    chat_thread
+      mine "When am I seeing Ana?"
+      answer "Lunch today."
+        item "Lunch with Ana" meta="Today" app="calendar" label="Calendar" #chat/item
+      composer "Ask your vault" note="Not yet."
+    intro "Welcome" body="What this is."
+      point "Apps" body="On this phone." sym="Grid"
+      primary "Get started" #intro/start
+    photo_shelves
+      shelf "Summer" count="48" sym="Layers" #shelf/summer
+    health_metrics
+      metric "Steps" when="So far today" value="9,108" unit="steps" typical="Above your typical 6,900–8,100" good wide spark=5000,-1,10000 sym="Footprints" note="Apple Health says 5.0 km" take="Use Apple Health’s" #metric/steps/take #metric/steps
+    tags #tags "Lisbon" a11y="Tags: Lisbon"
+      add "Add a tag" sym="Plus" #tags/add
+    notice #notice app="reminders" sym="Bell" source="Centraid · now" "Pay rent" body="Due today, 09:00"
+    doc_cards
+      card #doc/1 "Passport scan" meta="28 Oct · 2.1 MB" badge="PDF" sym="FileText"
+    photo_crop #crop aspect=1500 crop=0,0,1000,1000
+  status "Done" action="Undo" #status/undo
+  search placeholder="Search" #search
+  selection

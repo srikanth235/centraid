@@ -1,0 +1,12 @@
+room pushed_page key="people/lists"
+  header title="Lists"
+    back "People" #back
+    key add sym="Plus" "New list" #key/add
+  ready
+    section #section/lists "Lists"
+      row #row/01900000-0000-7000-8000-000000000040 "Studio" meta="0 people" mark=glyph:List chevron swipe="Move to trash" #row/01900000-0000-7000-8000-000000000040/trash
+        menu #list/01900000-0000-7000-8000-000000000040/menu
+          section
+            item "Open" #list/01900000-0000-7000-8000-000000000040/open
+            item "Rename" #list/01900000-0000-7000-8000-000000000040/rename
+            item "Move to trash" destructive #list/01900000-0000-7000-8000-000000000040/trash

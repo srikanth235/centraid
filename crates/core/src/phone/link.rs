@@ -16,8 +16,8 @@
 //! phone holds** (#1191, E4) — otherwise it is a refusal like any other,
 //! `HEAD_CONFLICT` is [`StoreError::HeadConflict`], `NOT_FOUND` is
 //! [`StoreError::Missing`], `NO_HEAD` is a `head()` of `None`, and the
-//! gateway's own fault (`INTERNAL`) is [`StoreError::Unreachable`], retried
-//! later. `NAME_TAKEN` carries the digest the gateway holds and the name's
+//! gateway's own fault (`INTERNAL`) is a refusal: it answered, so it is never
+//! said to be silent, and the next pass tries again. `NAME_TAKEN` carries the digest the gateway holds and the name's
 //! state, and is an acknowledgement only when that digest is the one sent
 //! (decision 30). Every other code is a [`Refusal`] by its spelling.
 //!
@@ -61,7 +61,7 @@ use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use centraid_gateway::client::{Client, ClientError, Destination as Pinned, Part, Source};
+use centraid_gateway::client::{Client, ClientError, Destination, Part, SelectedPath, Source};
 use centraid_gateway::rules::code::Refusal as WireRefusal;
 use centraid_gateway::rules::ids::{GatewayId, Name as WireName, Token, VaultId};
 use centraid_gateway::rules::signing::{
@@ -91,16 +91,16 @@ fn signed(ms: u64) -> i64 {
     i64::try_from(ms).unwrap_or(i64::MAX)
 }
 
-/// A gateway id in its one spelling, 32 lower-case hex, as the protocol's.
+/// A gateway id in its one spelling, 64 lower-case hex (32-byte Ed25519 EndpointId).
 ///
 /// # Errors
 /// [`CoreError::Invariant`] for a row whose id will not read.
 pub(crate) fn gateway_of(gateway_id: &str) -> Result<GatewayId> {
-    let bytes: [u8; 16] = hex::decode(gateway_id)
+    let bytes: [u8; 32] = hex::decode(gateway_id)
         .ok()
         .and_then(|bytes| bytes.try_into().ok())
         .ok_or_else(|| CoreError::Invariant {
-            context: format!("gateway id {gateway_id} is not 32 hex characters"),
+            context: format!("gateway id {gateway_id} is not 64 hex characters"),
         })?;
     Ok(GatewayId::from_bytes(bytes))
 }
@@ -111,9 +111,11 @@ pub(crate) fn gateway_of(gateway_id: &str) -> Result<GatewayId> {
 fn plain_error(error: ClientError) -> StoreError {
     match error {
         ClientError::Refused(refusal) => error_of_wire_refusal(&refusal),
-        ClientError::GatewayFault => {
-            StoreError::Unreachable("INTERNAL: the gateway's own store failed".to_owned())
-        }
+        ClientError::GatewayFault => StoreError::Refused(Refusal::Other(
+            centraid_gateway::rules::code::Code::Internal
+                .as_str()
+                .to_owned(),
+        )),
         ClientError::Unreachable(detail) => StoreError::Unreachable(detail),
         ClientError::Untrusted => {
             StoreError::Untrusted("the machine that answered is not the pinned gateway".to_owned())
@@ -155,8 +157,8 @@ pub struct GatewayStore {
 }
 
 impl GatewayStore {
-    /// The store for a paired gateway row, trusting its certificate by its
-    /// exact bytes and writing under `token`.
+    /// The store for a paired gateway row, authenticating its 32-byte Ed25519
+    /// EndpointId over iroh and writing under `token`.
     ///
     /// # Errors
     /// [`CoreError::Invariant`] for a row whose id will not read.
@@ -166,12 +168,17 @@ impl GatewayStore {
         identity: &ed25519_dalek::SigningKey,
         runtime: &tokio::runtime::Handle,
     ) -> Result<Self> {
+        let gateway = gateway_of(&row.gateway_id)?;
         Self::over(
-            Client::new(&Pinned {
-                addrs: row.addrs.clone(),
-                cert_der: row.cert_der.clone(),
+            Client::new(
+                &Destination {
+                    gateway_id: gateway,
+                    relay_url: row.relay_url.clone(),
+                    addrs: row.addrs.clone(),
+                    custom_relay: row.relay_custom,
+                },
                 token,
-            }),
+            ),
             identity,
             row.gateway_id.clone(),
             row.epoch,
@@ -284,8 +291,14 @@ impl GatewayStore {
                 claim.epoch,
                 claim.head_seen.as_ref(),
                 &claim.nonce,
+                &claim.token_hash,
                 &claim.signature,
             )
+    }
+
+    #[must_use]
+    pub fn selected_path(&self) -> SelectedPath {
+        self.client.selected_path()
     }
 
     /// `NOT_FOUND` naming nothing, from a call about `name`, is `name` missing.
@@ -398,6 +411,13 @@ impl GatewayStore {
 impl Store for GatewayStore {
     fn gateway_id(&self) -> &str {
         &self.gateway_id
+    }
+
+    fn is_relayed(&self) -> bool {
+        matches!(
+            self.client.selected_path(),
+            SelectedPath::PublicRelay | SelectedPath::CustomRelay
+        )
     }
 
     fn exists(&self, names: &[Name]) -> std::result::Result<Vec<Name>, StoreError> {
@@ -845,7 +865,24 @@ pub fn reach_all_capped(
     ordered.sort_by_key(|gateway| gateway.reach == Reach::PairAgain);
     let mut asking: Vec<(&Gateway, GatewayStore)> = Vec::new();
     for gateway in ordered {
-        let Some(token) = tokens.get(&gateway.gateway_id) else {
+        let store = if let Some(token) = tokens.get(&gateway.gateway_id) {
+            GatewayStore::for_gateway(gateway, *token, identity, runtime)?
+        } else if gateway.claim_owed {
+            let gw_id = gateway_of(&gateway.gateway_id)?;
+            GatewayStore::over(
+                Client::first_contact(&Destination {
+                    gateway_id: gw_id,
+                    relay_url: gateway.relay_url.clone(),
+                    addrs: gateway.addrs.clone(),
+                    custom_relay: gateway.relay_custom,
+                }),
+                identity,
+                gateway.gateway_id.clone(),
+                gateway.epoch,
+                gateway.generation,
+                runtime,
+            )?
+        } else {
             // NO TOKEN HELD (E12): the shell's secret store lost it, or never had it. The row says to
             // pair again; opening and every other door go on.
             state
@@ -854,10 +891,7 @@ pub fn reach_all_capped(
             fleet.pair_again.push(gateway.gateway_id.clone());
             continue;
         };
-        asking.push((
-            gateway,
-            GatewayStore::for_gateway(gateway, *token, identity, runtime)?,
-        ));
+        asking.push((gateway, store));
     }
     let answers = runtime.block_on(probe_all(
         asking.iter().map(|(_, store)| store.probe()),
@@ -957,9 +991,19 @@ where
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_gateway_that_answered_with_its_own_fault_answered_and_refused() {
+        let error = plain_error(ClientError::GatewayFault);
+        assert!(
+            matches!(&error, StoreError::Refused(Refusal::Other(code)) if code == "INTERNAL"),
+            "{error:?}"
+        );
+        assert_eq!(reach_of(&error), None);
+    }
+
     fn answer(time_ms: i64) -> std::result::Result<Info, StoreError> {
         Ok(Info {
-            gateway_id: centraid_gateway::rules::ids::GatewayId::from_bytes([1; 16]),
+            gateway_id: centraid_gateway::rules::ids::GatewayId::from_bytes([1; 32]),
             protocol: centraid_gateway::rules::limits::PROTOCOL,
             time_ms,
             label: None,
@@ -1019,10 +1063,15 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().expect("a runtime");
         let mine = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
         let stranger = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
-        let gateway = GatewayId::from_bytes([3; 16]);
-        let elsewhere = GatewayId::from_bytes([4; 16]);
+        let gateway = GatewayId::from_bytes([3; 32]);
+        let elsewhere = GatewayId::from_bytes([4; 32]);
         let store = GatewayStore::over(
-            Client::trusting(vec!["127.0.0.1:1".to_owned()], vec![1]),
+            Client::first_contact(&Destination {
+                gateway_id: gateway,
+                relay_url: None,
+                addrs: vec!["127.0.0.1:1".to_owned()],
+                custom_relay: false,
+            }),
             &mine,
             gateway.hex(),
             2,
@@ -1031,6 +1080,7 @@ mod tests {
         )
         .expect("a store");
         let nonce = Nonce::from_bytes([5; 40]);
+        let token_hash = Token::from_bytes([9; 32]).hash();
         let moved = |key: &ed25519_dalek::SigningKey, at: &GatewayId, epoch: u64| {
             ClientError::Refused(WireRefusal::Moved {
                 epoch,
@@ -1038,7 +1088,8 @@ mod tests {
                     epoch,
                     head_seen: None,
                     nonce,
-                    signature: sign_claim(key, at, epoch, None, &nonce),
+                    token_hash,
+                    signature: sign_claim(key, at, epoch, None, &nonce, &token_hash),
                 }),
             })
         };

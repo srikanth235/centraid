@@ -19,6 +19,116 @@ use centraid_api_proto::core_v1 as wire;
 use crate::error::Result;
 use crate::handle::{Handle, HandleState};
 
+static ROOM_EXPORT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static ROOM_EXPORT_FILES: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>>,
+> = std::sync::OnceLock::new();
+static ROOM_EXPORT_BUDGET_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> =
+    std::sync::OnceLock::new();
+
+fn room_export_files() -> &'static std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>>
+{
+    ROOM_EXPORT_FILES.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeSet::new()))
+}
+
+fn room_export_budget_lock() -> std::sync::MutexGuard<'static, ()> {
+    ROOM_EXPORT_BUDGET_LOCK
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn room_export_bytes(dir: &std::path::Path) -> std::io::Result<u64> {
+    let mut bytes = 0_u64;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Ok(0);
+    };
+    for entry in entries {
+        let entry = entry?;
+        let metadata = entry.metadata()?;
+        if metadata.is_file() {
+            bytes = bytes.saturating_add(metadata.len());
+        }
+    }
+    Ok(bytes)
+}
+
+fn room_export_over_budget(
+    staging: &centraid_vault::backup::staging::Staging,
+    blob_staging_dir: &std::path::Path,
+    export_dir: &std::path::Path,
+    additional: u64,
+    ceiling: u64,
+) -> bool {
+    let Ok(staged) = room_export_bytes(staging.root()) else {
+        return true;
+    };
+    let Ok(exports) = room_export_bytes(export_dir) else {
+        return true;
+    };
+    let Ok(blob_staging) = room_export_bytes(blob_staging_dir) else {
+        return true;
+    };
+    staged
+        .saturating_add(blob_staging)
+        .saturating_add(exports)
+        .saturating_add(additional)
+        > ceiling
+}
+
+trait HeldContent {
+    fn size(&self, hash: &str) -> Result<u64>;
+    fn get(&self, hash: &str) -> Result<Vec<u8>>;
+}
+
+impl HeldContent for centraid_blobs::ContentBytes {
+    fn size(&self, hash: &str) -> Result<u64> {
+        centraid_vault::bytes::BlobStore::size(self, hash).map_err(|_| {
+            crate::error::CoreError::Unavailable {
+                reason: "held content is unavailable".to_owned(),
+            }
+        })
+    }
+
+    fn get(&self, hash: &str) -> Result<Vec<u8>> {
+        centraid_vault::bytes::BlobStore::get(self, hash).map_err(|_| {
+            crate::error::CoreError::Unavailable {
+                reason: "held content is unavailable".to_owned(),
+            }
+        })
+    }
+}
+
+fn read_held_bounded(store: &dyn HeldContent, hash: &str, max_bytes: u64) -> Result<Vec<u8>> {
+    if store.size(hash)? > max_bytes {
+        return Err(crate::error::CoreError::InvalidRequest {
+            detail: "held content exceeds the import limit".to_owned(),
+        });
+    }
+    let bytes = store.get(hash)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > max_bytes {
+        return Err(crate::error::CoreError::InvalidRequest {
+            detail: "held content exceeds the import limit".to_owned(),
+        });
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn clear_stale_room_exports(staging: &std::path::Path) {
+    let export_dir = staging.parent().unwrap_or(staging).join("room-exports");
+    let active = room_export_files()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Ok(entries) = std::fs::read_dir(export_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !active.contains(&path) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
 /// The work of an off-thread job: it gets its own handle to the core and
 /// answers bytes.
 pub type OffThreadWork = Box<dyn FnOnce(&Handle) -> Vec<u8> + Send + 'static>;
@@ -36,9 +146,6 @@ pub enum VaultRequest {
     RefreshDestination(wire::RefreshDestinationRequest),
     ForgetDestination(wire::ForgetDestinationRequest),
     UndoHeld(wire::UndoHeldRequest),
-    Handoff(wire::HandoffRequest),
-    Settle(wire::SettleRequest),
-    Reconcile(wire::ReconcileRequest),
     Pins(wire::PinsRequest),
     FetchOriginal(wire::FetchOriginalRequest),
     Releasable(wire::ReleasableRequest),
@@ -65,9 +172,6 @@ impl VaultRequest {
             Self::RefreshDestination(r) => K::RefreshDestination(r),
             Self::ForgetDestination(r) => K::ForgetDestination(r),
             Self::UndoHeld(r) => K::UndoHeld(r),
-            Self::Handoff(r) => K::Handoff(r),
-            Self::Settle(r) => K::Settle(r),
-            Self::Reconcile(r) => K::Reconcile(r),
             Self::Pins(r) => K::Pins(r),
             Self::FetchOriginal(r) => K::FetchOriginal(r),
             Self::Releasable(r) => K::Releasable(r),
@@ -85,6 +189,32 @@ pub trait ScreenCtx {
     /// The mounted foreground vault's injected UTC clock, in milliseconds.
     /// A host without a mounted vault clock reports absence rather than inventing an instant.
     fn now_ms(&self) -> Option<i64> {
+        None
+    }
+
+    /// Offer notices to Core's one notification scheduler.
+    ///
+    /// # Errors
+    /// Refuses when this Core has no notification service.
+    fn notify_offer(&self, producer: &str, offer: crate::notify::Offer) -> Result<()> {
+        let _ = (producer, offer);
+        Err(crate::error::CoreError::Unsupported {
+            type_url: "centraid.core.v1.NotifyRequest".to_owned(),
+        })
+    }
+
+    /// Ask for notification permission through Core's one scheduler.
+    ///
+    /// # Errors
+    /// Refuses when this Core has no notification service.
+    fn notify_ask_permission(&self) -> Result<()> {
+        Err(crate::error::CoreError::Unsupported {
+            type_url: "centraid.core.v1.NotifyRequest".to_owned(),
+        })
+    }
+
+    /// The latest OS facts accepted by Core's scheduler, if the shell has answered yet.
+    fn notify_facts(&self) -> Option<wire::NotificationsScheduled> {
         None
     }
 
@@ -123,6 +253,30 @@ pub trait ScreenCtx {
         })
     }
 
+    fn stage_room_file(&self, bytes: &[u8]) -> Result<String> {
+        let _ = bytes;
+        Err(crate::error::CoreError::Unavailable {
+            reason: "this door cannot stage a room export".to_owned(),
+        })
+    }
+
+    fn stage_room_archive(&self) -> Result<String> {
+        Err(crate::error::CoreError::Unavailable {
+            reason: "this door cannot stage a room archive".to_owned(),
+        })
+    }
+
+    fn held_bytes(&self, hash: &str, max_bytes: u64) -> Result<Vec<u8>> {
+        let _ = (hash, max_bytes);
+        Err(crate::error::CoreError::Unavailable {
+            reason: "held content is unavailable".to_owned(),
+        })
+    }
+
+    fn remove_room_file(&self, path: &str) {
+        let _ = path;
+    }
+
     /// The keep list and the census of originals on this phone
     /// (`originals.proto`): a fact about this phone's disk, so it has no
     /// catalogue query. A host that does not carry the door refuses.
@@ -146,20 +300,6 @@ pub trait ScreenCtx {
         })
     }
 
-    /// One step of the Locker session (unlock, relock, a reveal, a one-time
-    /// code, an export, an import): the session `Request.locker` drives, on the
-    /// same core. The plaintext of a reveal comes back to the screen that asked
-    /// and nowhere else. A door with no session says so.
-    ///
-    /// # Errors
-    /// The session's own refusals.
-    fn locker(&self, request: &wire::LockerSessionRequest) -> Result<wire::LockerSessionResponse> {
-        let _ = request;
-        Err(crate::error::CoreError::Unavailable {
-            reason: "this door holds no Locker session".to_owned(),
-        })
-    }
-
     /// A vault lifecycle door that is neither a read nor a write of an app's
     /// rows, and is quick: the 24 words (`phrase`), founding a vault. The type
     /// limits what a screen can send to `vault.proto` and `phone.proto`; there
@@ -167,6 +307,16 @@ pub trait ScreenCtx {
     ///
     /// # Errors
     /// Whatever the door refuses with.
+    /// Whether this core holds the vault's keys.
+    ///
+    /// # Errors
+    /// Refuses with no vault open.
+    fn keyed(&self) -> Result<bool> {
+        Err(crate::error::CoreError::Unavailable {
+            reason: "this door holds no keys".to_owned(),
+        })
+    }
+
     fn vault(&self, request: VaultRequest) -> Result<wire::Response> {
         let _ = request;
         Err(crate::error::CoreError::Unavailable {
@@ -245,6 +395,27 @@ impl ScreenCtx for HandleState {
         self.with_vault(|vault| Ok(vault.clock().now_ms())).ok()
     }
 
+    fn notify_offer(&self, producer: &str, offer: crate::notify::Offer) -> Result<()> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return front.notify_offer(producer, offer);
+        }
+        self.screen_notify_offer(producer, offer)
+    }
+
+    fn notify_ask_permission(&self) -> Result<()> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return front.notify_ask_permission();
+        }
+        self.screen_notify_ask()
+    }
+
+    fn notify_facts(&self) -> Option<wire::NotificationsScheduled> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return front.notify_facts();
+        }
+        self.screen_notify_facts()
+    }
+
     fn cancel_vault_export(&self, job_id: &str) {
         HandleState::cancel_vault_export(self, job_id);
     }
@@ -264,6 +435,206 @@ impl ScreenCtx for HandleState {
         invoke_key: &str,
     ) -> Result<centraid_vault::commands::CommandOutcome> {
         HandleState::command(self, name, input, invoke_key)
+    }
+
+    fn stage_room_file(&self, bytes: &[u8]) -> Result<String> {
+        self.with_vault(|vault| {
+            let _budget_guard = room_export_budget_lock();
+            let staging = vault
+                .blobs()
+                .and_then(centraid_vault::bytes::BlobStore::staging_dir)
+                .ok_or_else(|| crate::error::CoreError::Unavailable {
+                    reason: "this vault has no file staging area".to_owned(),
+                })?;
+            let export_dir = staging
+                .parent()
+                .unwrap_or(staging.as_path())
+                .join("room-exports");
+            let budget_staging =
+                self.plane()
+                    .staging()
+                    .map_err(|_| crate::error::CoreError::Unavailable {
+                        reason: "the vault staging area is unavailable".to_owned(),
+                    })?;
+            if room_export_over_budget(
+                &budget_staging,
+                &staging,
+                &export_dir,
+                u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                self.plane().budget(),
+            ) {
+                return Err(crate::error::CoreError::Unavailable {
+                    reason: "the vault staging area is full".to_owned(),
+                });
+            }
+            std::fs::create_dir_all(&export_dir).map_err(|error| {
+                crate::error::CoreError::InvalidRequest {
+                    detail: format!("could not prepare export staging: {error}"),
+                }
+            })?;
+            let id = ROOM_EXPORT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = export_dir.join(format!("room-export-{}-{id}.tmp", std::process::id()));
+            room_export_files()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(path.clone());
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .map_err(|error| {
+                    room_export_files()
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(&path);
+                    crate::error::CoreError::InvalidRequest {
+                        detail: format!("could not stage export: {error}"),
+                    }
+                })?;
+            use std::io::Write as _;
+            if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+                let _ = std::fs::remove_file(&path);
+                room_export_files()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&path);
+                return Err(crate::error::CoreError::InvalidRequest {
+                    detail: format!("could not stage export: {error}"),
+                });
+            }
+            Ok(path.to_string_lossy().into_owned())
+        })
+    }
+
+    fn stage_room_archive(&self) -> Result<String> {
+        self.with_vault(|vault| {
+            let _budget_guard = room_export_budget_lock();
+            let staging = vault
+                .blobs()
+                .and_then(centraid_vault::bytes::BlobStore::staging_dir)
+                .ok_or_else(|| crate::error::CoreError::Unavailable {
+                    reason: "this vault has no file staging area".to_owned(),
+                })?;
+            let source = staging.join("export.zip");
+            let source_size = std::fs::metadata(&source)
+                .map_err(|_| crate::error::CoreError::Unavailable {
+                    reason: "the prepared archive is unavailable".to_owned(),
+                })?
+                .len();
+            let export_dir = staging
+                .parent()
+                .unwrap_or(staging.as_path())
+                .join("room-exports");
+            let budget_staging =
+                self.plane()
+                    .staging()
+                    .map_err(|_| crate::error::CoreError::Unavailable {
+                        reason: "the vault staging area is unavailable".to_owned(),
+                    })?;
+            // The ordinary archive is already counted in `used`; this extra reservation accounts
+            // for its private copy until the ordinary staging file is removed below.
+            if room_export_over_budget(
+                &budget_staging,
+                &staging,
+                &export_dir,
+                source_size,
+                self.plane().budget(),
+            ) {
+                return Err(crate::error::CoreError::Unavailable {
+                    reason: "the vault staging area is full".to_owned(),
+                });
+            }
+            std::fs::create_dir_all(&export_dir).map_err(|error| {
+                crate::error::CoreError::InvalidRequest {
+                    detail: format!("could not prepare export staging: {error}"),
+                }
+            })?;
+            let id = ROOM_EXPORT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let target = export_dir.join(format!("room-export-{}-{id}.tmp", std::process::id()));
+            room_export_files()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(target.clone());
+            let result = (|| {
+                let mut input = std::fs::File::open(&source).map_err(|error| {
+                    crate::error::CoreError::InvalidRequest {
+                        detail: format!("could not read prepared archive: {error}"),
+                    }
+                })?;
+                let mut output = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&target)
+                    .map_err(|error| crate::error::CoreError::InvalidRequest {
+                        detail: format!("could not stage archive: {error}"),
+                    })?;
+                std::io::copy(&mut input, &mut output).map_err(|error| {
+                    crate::error::CoreError::InvalidRequest {
+                        detail: format!("could not stage archive: {error}"),
+                    }
+                })?;
+                output
+                    .sync_all()
+                    .map_err(|error| crate::error::CoreError::InvalidRequest {
+                        detail: format!("could not stage archive: {error}"),
+                    })?;
+                std::fs::remove_file(&source).map_err(|error| {
+                    crate::error::CoreError::InvalidRequest {
+                        detail: format!("could not finish staging archive: {error}"),
+                    }
+                })?;
+                Ok(target.to_string_lossy().into_owned())
+            })();
+            if result.is_err() {
+                let _ = std::fs::remove_file(&target);
+                room_export_files()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&target);
+            }
+            result
+        })
+    }
+
+    fn held_bytes(&self, hash: &str, max_bytes: u64) -> Result<Vec<u8>> {
+        let bytes = self
+            .bytes()
+            .ok_or_else(|| crate::error::CoreError::Unavailable {
+                reason: "held content is unavailable".to_owned(),
+            })?;
+        read_held_bounded(&bytes, hash, max_bytes)
+    }
+
+    fn remove_room_file(&self, path: &str) {
+        let candidate = std::path::Path::new(path);
+        let _ = self.with_vault(|vault| {
+            let _budget_guard = room_export_budget_lock();
+            let Some(staging) = vault
+                .blobs()
+                .and_then(centraid_vault::bytes::BlobStore::staging_dir)
+            else {
+                return Ok(());
+            };
+            let export_dir = staging
+                .parent()
+                .unwrap_or(staging.as_path())
+                .join("room-exports");
+            let file_name = candidate.file_name().and_then(std::ffi::OsStr::to_str);
+            let generated_file = candidate.parent() == Some(export_dir.as_path())
+                && file_name
+                    .is_some_and(|name| name.starts_with("room-export-") && name.ends_with(".tmp"));
+            let streamed_archive =
+                candidate.parent() == Some(staging.as_path()) && file_name == Some("export.zip");
+            let valid = generated_file || streamed_archive;
+            if valid {
+                let _ = std::fs::remove_file(candidate);
+                room_export_files()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(candidate);
+            }
+            Ok(())
+        });
     }
 
     fn originals(&self, request: &wire::OriginalsRequest) -> Result<wire::OriginalsResponse> {
@@ -298,8 +669,8 @@ impl ScreenCtx for HandleState {
         }
     }
 
-    fn locker(&self, request: &wire::LockerSessionRequest) -> Result<wire::LockerSessionResponse> {
-        HandleState::locker_session(self, request)
+    fn keyed(&self) -> Result<bool> {
+        HandleState::keyed(self)
     }
 
     fn vault(&self, request: VaultRequest) -> Result<wire::Response> {
@@ -366,5 +737,1194 @@ impl ScreenCtx for HandleState {
                 kind: Some(wire::event::Kind::Wake(wire::ScreenWake {})),
             });
         });
+    }
+}
+
+impl crate::rooms::RoomCtx for HandleState {
+    fn now_ms(&self) -> i64 {
+        ScreenCtx::now_ms(self).unwrap_or_default()
+    }
+
+    fn command(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+        invoke_key: &str,
+    ) -> Result<centraid_vault::commands::CommandOutcome> {
+        if name == "locker.export" {
+            if let Some(front) = self.foreground_if_shelved() {
+                return crate::rooms::RoomCtx::command(&*front, name, input, invoke_key);
+            }
+            if !self.locker_session_live(true) {
+                return Err(crate::error::CoreError::InvalidRequest {
+                    detail: "unlock Locker before exporting".to_owned(),
+                });
+            }
+            let (key, expected_key_id) = {
+                let session = self
+                    .locker_session
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let Some(active) = session.as_ref() else {
+                    return Err(crate::error::CoreError::InvalidRequest {
+                        detail: "unlock Locker before exporting".to_owned(),
+                    });
+                };
+                (active.key.clone(), active.key_id.clone())
+            };
+            let mut outcome = HandleState::command(self, name, input, invoke_key)?;
+            if let Some(items) = outcome
+                .output
+                .get_mut("items")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                for item in items {
+                    if let Some(fields) = item
+                        .get_mut("fields")
+                        .and_then(serde_json::Value::as_array_mut)
+                    {
+                        for field in fields {
+                            let sealed = field
+                                .get("sealed")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned);
+                            let key_id = field
+                                .get("key_id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned);
+                            let field_id = field
+                                .get("field_id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned);
+                            if let (Some(ct), Some(kid), Some(fid)) = (sealed, key_id, field_id) {
+                                if kid != expected_key_id {
+                                    return Err(crate::error::CoreError::InvalidRequest {
+                                        detail: "a Locker field belongs to a different key"
+                                            .to_owned(),
+                                    });
+                                }
+                                let plaintext =
+                                    centraid_vault::custody::locker_key::decrypt_under_locker_key(
+                                        key.as_bytes(),
+                                        &kid,
+                                        &fid,
+                                        &ct,
+                                    )
+                                    .map_err(|error| {
+                                        crate::error::CoreError::InvalidRequest {
+                                            detail: error.to_string(),
+                                        }
+                                    })?;
+                                if let Some(obj) = field.as_object_mut() {
+                                    obj.remove("sealed");
+                                    obj.remove("key_id");
+                                    obj.insert(
+                                        "value".to_owned(),
+                                        serde_json::Value::String(plaintext),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if let Some(passkeys) = item
+                        .get_mut("passkeys")
+                        .and_then(serde_json::Value::as_array_mut)
+                    {
+                        for passkey in passkeys {
+                            let sealed = passkey
+                                .get("private_key")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned);
+                            let key_id = passkey
+                                .get("key_id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned);
+                            let passkey_id = passkey
+                                .get("passkey_id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned);
+                            if let (Some(ct), Some(kid), Some(pid)) = (sealed, key_id, passkey_id) {
+                                if kid != expected_key_id {
+                                    return Err(crate::error::CoreError::InvalidRequest {
+                                        detail: "a Locker passkey belongs to a different key"
+                                            .to_owned(),
+                                    });
+                                }
+                                let plaintext =
+                                    centraid_vault::custody::locker_key::decrypt_under_locker_key(
+                                        key.as_bytes(),
+                                        &kid,
+                                        &pid,
+                                        &ct,
+                                    )
+                                    .map_err(|error| {
+                                        crate::error::CoreError::InvalidRequest {
+                                            detail: error.to_string(),
+                                        }
+                                    })?;
+                                if let Some(obj) = passkey.as_object_mut() {
+                                    obj.remove("key_id");
+                                    obj.insert(
+                                        "private_key".to_owned(),
+                                        serde_json::Value::String(plaintext),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return Ok(outcome);
+        }
+        HandleState::command(self, name, input, invoke_key)
+    }
+
+    fn autosave_command(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+        invoke_key: &str,
+    ) -> Result<centraid_vault::commands::CommandOutcome> {
+        HandleState::command_as(self, name, input, invoke_key, true)
+    }
+
+    fn stage_room_file(&self, bytes: &[u8]) -> Result<String> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return ScreenCtx::stage_room_file(&*front, bytes);
+        }
+        ScreenCtx::stage_room_file(self, bytes)
+    }
+
+    fn stage_room_archive(&self) -> Result<String> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return ScreenCtx::stage_room_archive(&*front);
+        }
+        ScreenCtx::stage_room_archive(self)
+    }
+
+    fn held_bytes(&self, hash: &str, max_bytes: u64) -> Result<Vec<u8>> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return ScreenCtx::held_bytes(&*front, hash, max_bytes);
+        }
+        ScreenCtx::held_bytes(self, hash, max_bytes)
+    }
+
+    fn remove_room_file(&self, path: &str) {
+        if let Some(vaults) = HandleState::vaults(self).cloned() {
+            // A save sheet may finish after the foreground changes. Ask each
+            // awake child to apply its own staging-root and generated-name
+            // checks; only the child that created this path can remove it.
+            for front in vaults.awake() {
+                ScreenCtx::remove_room_file(&*front, path);
+            }
+            return;
+        }
+        ScreenCtx::remove_room_file(self, path)
+    }
+
+    fn call(&self, request: &wire::Request) -> Result<wire::Response> {
+        HandleState::call(self, request)
+    }
+
+    fn device(&self) -> Result<std::sync::Arc<crate::device::Checked<crate::device::DirStore>>> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return HandleState::device(&front);
+        }
+        HandleState::device(self)
+    }
+
+    fn device_core_write(&self, key: &str, value: Option<&str>) -> Result<()> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return front.device_core_write(key, value);
+        }
+        HandleState::device_core_write(self, key, value)
+    }
+
+    fn vault_id(&self) -> String {
+        self.foreground_if_shelved()
+            .map_or_else(|| self.device_vault_id(), |front| front.device_vault_id())
+    }
+
+    fn founded(&self) -> bool {
+        self.foreground_if_shelved().is_some() || (self.vaults().is_none() && self.path().exists())
+    }
+
+    fn reader(&self) -> Result<centraid_domain::read::Reader> {
+        let reader = if let Some(front) = self.foreground_if_shelved() {
+            centraid_domain::read::Reader::open(front.path())
+        } else {
+            centraid_domain::read::Reader::open(self.path())
+        };
+        reader.map_err(|error| crate::error::CoreError::InvalidRequest {
+            detail: error.to_string(),
+        })
+    }
+
+    fn search(
+        &self,
+        request: &centraid_search::EachRequest,
+    ) -> Result<Vec<centraid_search::Target>> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::search(&*front, request);
+        }
+        use centraid_search::{Principal, Search as _};
+        self.with_vault(|vault| {
+            let result = vault
+                .read(|connection| {
+                    let result = (|| {
+                        let door = centraid_search::SqliteDoor::open(connection, vault.words())
+                            .map_err(|error| error.to_string())?;
+                        match door.query_each(&Principal::Owner, request) {
+                            Ok(rows) => Ok(rows),
+                            Err(centraid_search::SearchError::NoSearchableWords { .. }) => {
+                                Ok(Vec::new())
+                            }
+                            Err(error) => Err(error.to_string()),
+                        }
+                    })();
+                    Ok(result)
+                })
+                .map_err(|_| crate::error::CoreError::InvalidRequest {
+                    detail: "Search is unavailable right now. Try again.".to_owned(),
+                })?;
+            result.map_err(|_| crate::error::CoreError::InvalidRequest {
+                detail: "Search is unavailable right now. Try again.".to_owned(),
+            })
+        })
+    }
+
+    fn search_page(
+        &self,
+        request: &centraid_search::SearchRequest,
+    ) -> Result<centraid_search::Answer> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::search_page(&*front, request);
+        }
+        use centraid_search::{Principal, Search as _};
+        self.with_vault(|vault| {
+            let result = vault
+                .read(|connection| {
+                    let result = (|| {
+                        let door = centraid_search::SqliteDoor::open(connection, vault.words())
+                            .map_err(|error| error.to_string())?;
+                        match door.query(&Principal::Owner, request) {
+                            Ok(answer) => Ok(answer),
+                            Err(centraid_search::SearchError::NoSearchableWords { .. }) => {
+                                Ok(centraid_search::Answer::Data {
+                                    page: centraid_search::Page {
+                                        rows: Vec::new(),
+                                        next: None,
+                                    },
+                                    window: request.page.limit,
+                                })
+                            }
+                            Err(error) => Err(error.to_string()),
+                        }
+                    })();
+                    Ok(result)
+                })
+                .map_err(|_| crate::error::CoreError::InvalidRequest {
+                    detail: "Search is unavailable right now. Try again.".to_owned(),
+                })?;
+            result.map_err(|_| crate::error::CoreError::InvalidRequest {
+                detail: "Search is unavailable right now. Try again.".to_owned(),
+            })
+        })
+    }
+
+    fn search_correction(
+        &self,
+        kinds: &[String],
+        query: &str,
+        thin: bool,
+    ) -> Result<Option<String>> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::search_correction(&*front, kinds, query, thin);
+        }
+        use centraid_search::{Principal, Search as _};
+        let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+        self.with_vault(|vault| {
+            let result = vault
+                .read(|connection| {
+                    let result = (|| {
+                        let door = centraid_search::SqliteDoor::open(connection, vault.words())
+                            .map_err(|error| error.to_string())?;
+                        let answer = if thin {
+                            door.correct_thin(&Principal::Owner, &kinds, query)
+                        } else {
+                            door.correct(&Principal::Owner, &kinds, query)
+                        };
+                        match answer {
+                            Ok(answer) => Ok(answer),
+                            Err(centraid_search::SearchError::NoSearchableWords { .. }) => Ok(None),
+                            Err(error) => Err(error.to_string()),
+                        }
+                    })();
+                    Ok(result)
+                })
+                .map_err(|_| crate::error::CoreError::InvalidRequest {
+                    detail: "Search is unavailable right now. Try again.".to_owned(),
+                })?;
+            result.map_err(|_| crate::error::CoreError::InvalidRequest {
+                detail: "Search is unavailable right now. Try again.".to_owned(),
+            })
+        })
+    }
+
+    fn locker_unlocked(&self) -> bool {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_unlocked(&*front);
+        }
+        self.locker_session_live(false)
+    }
+
+    fn locker_epoch(&self) -> u64 {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_epoch(&*front);
+        }
+        self.locker_epoch.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn locker_cancel_check(&self) {
+        if let Some(front) = self.foreground_if_shelved() {
+            crate::rooms::RoomCtx::locker_cancel_check(&*front);
+            return;
+        }
+        self.locker_epoch.store(
+            crate::handle::next_locker_epoch(),
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+
+    fn locker_unlock(&self) -> Result<(u32, Option<String>)> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_unlock(&*front);
+        }
+        use std::sync::atomic::Ordering;
+        let epoch = self.locker_epoch.load(Ordering::SeqCst);
+        let keyring =
+            self.keys
+                .as_ref()
+                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "Locker cannot open without this vault's key".to_owned(),
+                })?;
+        let seed = keyring.locker_seed.as_ref().ok_or_else(|| {
+            crate::error::CoreError::InvalidRequest {
+                detail: "Locker cannot open without this vault's seed".to_owned(),
+            }
+        })?;
+        let key = centraid_identity::derive::derive_locker_key(seed, keyring.vault.index).map_err(
+            |error| crate::error::CoreError::InvalidRequest {
+                detail: error.to_string(),
+            },
+        )?;
+        let key_id = {
+            let mut vault = self
+                .vault
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            vault
+                .as_mut()
+                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "there is no vault to open Locker".to_owned(),
+                })?
+                .locker_generation()
+                .map_err(|error| crate::error::CoreError::InvalidRequest {
+                    detail: error.to_string(),
+                })?
+        };
+        let invoke_key = format!(
+            "locker-unlock-{}-{}",
+            self.locker_command_nonce,
+            crate::handle::NEXT_LOCKER_COMMAND_ID.fetch_add(1, Ordering::Relaxed),
+        );
+        let outcome = HandleState::command(
+            self,
+            "locker.mark_unlocked",
+            &serde_json::json!({}),
+            &invoke_key,
+        )?;
+        if outcome.status != centraid_vault::CommandStatus::Executed {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: outcome
+                    .reason
+                    .unwrap_or_else(|| "Locker could not record the unlock".to_owned()),
+            });
+        }
+        let cleared = outcome
+            .output
+            .get("failed_unlocks")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        let at = outcome
+            .output
+            .get("failed_unlock_at")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        let mut session = self
+            .locker_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.locker_epoch.load(Ordering::SeqCst) != epoch {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker was locked while the phone check was completing".to_owned(),
+            });
+        }
+        *session = Some(crate::handle::LockerSession {
+            key,
+            key_id,
+            epoch,
+            touched_ms: crate::rooms::RoomCtx::now_ms(self),
+        });
+        Ok((u32::try_from(cleared).unwrap_or(u32::MAX), at))
+    }
+
+    fn locker_unlock_failed(&self) -> Result<u32> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_unlock_failed(&*front);
+        }
+        use std::sync::atomic::Ordering;
+        {
+            let mut vault = self
+                .vault
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(vault) = vault.as_mut() {
+                vault.locker_generation().map_err(|error| {
+                    crate::error::CoreError::InvalidRequest {
+                        detail: error.to_string(),
+                    }
+                })?;
+            }
+        }
+        let invoke_key = format!(
+            "locker-failed-{}-{}",
+            self.locker_command_nonce,
+            crate::handle::NEXT_LOCKER_COMMAND_ID.fetch_add(1, Ordering::Relaxed),
+        );
+        let outcome = HandleState::command(
+            self,
+            "locker.mark_unlock_failed",
+            &serde_json::json!({}),
+            &invoke_key,
+        )?;
+        if outcome.status != centraid_vault::CommandStatus::Executed {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: outcome
+                    .reason
+                    .unwrap_or_else(|| "Locker could not record the refusal".to_owned()),
+            });
+        }
+        Ok(outcome
+            .output
+            .get("failed_unlocks")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or_default())
+    }
+
+    fn locker_failed_unlocks(&self) -> Result<(u32, Option<String>)> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_failed_unlocks(&*front);
+        }
+        let vault = self
+            .vault
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(vault) = vault.as_ref() else {
+            return Ok((0, None));
+        };
+        vault
+            .locker_failed_unlocks()
+            .map_err(|error| crate::error::CoreError::InvalidRequest {
+                detail: error.to_string(),
+            })
+    }
+
+    fn locker_lock(&self) -> Result<()> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_lock(&*front);
+        }
+        use std::sync::atomic::Ordering;
+        self.locker_epoch
+            .store(crate::handle::next_locker_epoch(), Ordering::SeqCst);
+        self.locker_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        Ok(())
+    }
+
+    fn locker_reveal_field(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<zeroize::Zeroizing<String>> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_reveal_field(&*front, item_id, field_id);
+        }
+        self.locker_open_live_field(item_id, field_id, true, |vault| {
+            vault.locker_sealed_field_cell(item_id, field_id)
+        })
+    }
+
+    fn locker_otp_code(&self, item_id: &str, field_id: &str) -> Result<crate::rooms::LockerCode> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_otp_code(&*front, item_id, field_id);
+        }
+        let seed = self.locker_open_live_field(item_id, field_id, false, |vault| {
+            vault.locker_otp_field_cell(item_id, field_id)
+        })?;
+        let code = crate::locker_totp::code_at(&seed, crate::rooms::RoomCtx::now_ms(self))
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: crate::locker_totp::SeedRefusal::NotASeed
+                    .sentence()
+                    .to_owned(),
+            })?;
+        Ok(crate::rooms::LockerCode {
+            code: code.code,
+            remaining_seconds: u32::try_from(code.remaining).unwrap_or(30),
+        })
+    }
+
+    fn locker_reveal_earlier_field(
+        &self,
+        item_id: &str,
+        seq: i64,
+        field_id: &str,
+    ) -> Result<zeroize::Zeroizing<String>> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_reveal_earlier_field(
+                &*front, item_id, seq, field_id,
+            );
+        }
+        if !self.locker_session_live(true) {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker is locked".to_owned(),
+            });
+        }
+        use std::sync::atomic::Ordering;
+        let (key, expected_key_id, epoch) = {
+            let session = self
+                .locker_session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let session =
+                session
+                    .as_ref()
+                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                        detail: "Locker is locked".to_owned(),
+                    })?;
+            (session.key.clone(), session.key_id.clone(), session.epoch)
+        };
+        let invoke_key = format!(
+            "locker-used-{}-{}",
+            self.locker_command_nonce,
+            crate::handle::NEXT_LOCKER_COMMAND_ID.fetch_add(1, Ordering::Relaxed),
+        );
+        let outcome = HandleState::command(
+            self,
+            "locker.mark_used",
+            &serde_json::json!({ "item_id": item_id }),
+            &invoke_key,
+        )?;
+        if outcome.status != centraid_vault::CommandStatus::Executed {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: outcome
+                    .reason
+                    .unwrap_or_else(|| "Locker could not record this use".to_owned()),
+            });
+        }
+        let cell = {
+            let vault = self
+                .vault
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            vault
+                .as_ref()
+                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "there is no vault to open Locker".to_owned(),
+                })?
+                .locker_sealed_earlier_cell(item_id, seq, field_id)
+                .map_err(|error| crate::error::CoreError::InvalidRequest {
+                    detail: error.to_string(),
+                })?
+        }
+        .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+            detail: "that earlier sealed field is unavailable".to_owned(),
+        })?;
+        let ciphertext =
+            cell.ciphertext
+                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "that earlier sealed field has no value".to_owned(),
+                })?;
+        let key_id = cell
+            .key_id
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "that earlier sealed field has no key id".to_owned(),
+            })?;
+        if key_id != expected_key_id {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "that earlier sealed field belongs to a different Locker key".to_owned(),
+            });
+        }
+        let plaintext = centraid_vault::custody::locker_key::decrypt_under_locker_key(
+            key.as_bytes(),
+            &key_id,
+            field_id,
+            &ciphertext,
+        )
+        .map_err(|error| crate::error::CoreError::InvalidRequest {
+            detail: error.to_string(),
+        })?;
+        let plaintext = zeroize::Zeroizing::new(plaintext);
+        if self.locker_epoch.load(Ordering::SeqCst) != epoch || !self.locker_unlocked() {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker locked before the earlier value could be shown".to_owned(),
+            });
+        }
+        Ok(plaintext)
+    }
+
+    fn locker_earlier_preview(
+        &self,
+        item_id: &str,
+        seq: i64,
+    ) -> Result<crate::rooms::LockerEarlierPreview> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_earlier_preview(&*front, item_id, seq);
+        }
+        use centraid_domain::read::Args;
+        use serde_json::Value;
+        use std::sync::atomic::Ordering;
+
+        let preview_epoch = {
+            let session = self
+                .locker_session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let session =
+                session
+                    .as_ref()
+                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                        detail: "Locker is locked".to_owned(),
+                    })?;
+            session.epoch
+        };
+
+        let reader = crate::rooms::RoomCtx::reader(self)?;
+        let _current_item = reader
+            .run(
+                &centraid_domain::apps::locker::ITEM_BY_ID,
+                &Args::new().text("id", item_id),
+            )
+            .map_err(|error| crate::error::CoreError::InvalidRequest {
+                detail: error.to_string(),
+            })?
+            .rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "that Locker item is unavailable".to_owned(),
+            })?;
+        let vault_guard = self
+            .vault
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let vault =
+            vault_guard
+                .as_ref()
+                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "there is no vault to open Locker".to_owned(),
+                })?;
+        let (historical, current) = vault
+            .read(|connection| {
+                Ok((
+                    centraid_vault::history::version_state(connection, item_id, seq)?,
+                    centraid_vault::history::current_state(connection, item_id)?,
+                ))
+            })
+            .map_err(|error| crate::error::CoreError::InvalidRequest {
+                detail: error.to_string(),
+            })?;
+        let historical = historical.ok_or_else(|| crate::error::CoreError::InvalidRequest {
+            detail: "that earlier Locker version is unavailable".to_owned(),
+        })?;
+        let current = current.ok_or_else(|| crate::error::CoreError::InvalidRequest {
+            detail: "that Locker item is unavailable".to_owned(),
+        })?;
+        // Do not hold the vault lock while checking the session: lock order is session then vault.
+        drop(vault_guard);
+        let text = |row: &Value, key: &str| row.get(key).and_then(Value::as_str).map(str::to_owned);
+        let title = historical
+            .get("entity")
+            .and_then(|entity| entity.get("title"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "that earlier Locker version has no title".to_owned(),
+            })?;
+        let item_type = historical
+            .get("locker_item")
+            .and_then(|item| item.get("type"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "that earlier Locker version has no item type".to_owned(),
+            })?;
+        let historical_fields = historical
+            .get("locker_item_field")
+            .and_then(Value::as_array)
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "that earlier Locker version has invalid field metadata".to_owned(),
+            })?;
+        let current_fields = current
+            .get("locker_item_field")
+            .and_then(Value::as_array)
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "the current Locker item has invalid field metadata".to_owned(),
+            })?;
+
+        let mut fields = Vec::new();
+        let mut passkeys = Vec::new();
+        for value in historical_fields {
+            let id = text(value, "id").ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "a historical Locker field has no id".to_owned(),
+            })?;
+            let kind = text(value, "kind").unwrap_or_default();
+            let sealed_or_otp = matches!(kind.as_str(), "sealed" | "otp");
+            let changed = match current_fields
+                .iter()
+                .find(|current| text(current, "id").as_deref() == Some(id.as_str()))
+            {
+                None => true,
+                Some(current) => {
+                    let metadata_changed = text(value, "field_key") != text(current, "field_key")
+                        || text(value, "section").unwrap_or_default()
+                            != text(current, "section").unwrap_or_default()
+                        || text(value, "label").unwrap_or_default()
+                            != text(current, "label").unwrap_or_default()
+                        || kind != text(current, "kind").unwrap_or_default()
+                        || value.get("position").and_then(Value::as_f64)
+                            != current.get("position").and_then(Value::as_f64)
+                        || (!sealed_or_otp
+                            && kind != "file"
+                            && text(value, "value_text") != text(current, "value_text"));
+                    // Ciphertext equality is inspected only in Core and is never part of the
+                    // typed preview. This is one in-memory comparison over the two loaded states.
+                    let sealed_changed = if sealed_or_otp {
+                        value.get("value_sealed") != current.get("value_sealed")
+                            || value.get("key_id") != current.get("key_id")
+                    } else if kind == "file" {
+                        value.get("value_blob") != current.get("value_blob")
+                            || value.get("value_sealed") != current.get("value_sealed")
+                            || value.get("key_id") != current.get("key_id")
+                    } else {
+                        false
+                    };
+                    metadata_changed || sealed_changed
+                }
+            };
+            fields.push(crate::rooms::LockerEarlierFieldPreview {
+                id,
+                field_key: text(value, "field_key"),
+                section: text(value, "section").unwrap_or_default(),
+                label: text(value, "label").unwrap_or_default(),
+                kind: kind.clone(),
+                position: value
+                    .get("position")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                        detail: "a historical Locker field has an invalid position".to_owned(),
+                    })?,
+                value: if matches!(kind.as_str(), "sealed" | "otp" | "file") {
+                    None
+                } else {
+                    text(value, "value_text")
+                },
+                revealable: kind == "sealed"
+                    && value.get("value_sealed").and_then(Value::as_str).is_some()
+                    && value.get("key_id").and_then(Value::as_str).is_some(),
+                changed,
+            });
+        }
+        // The private_key column is deliberately never copied to the preview type.
+        for value in historical
+            .get("locker_item_passkey")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let rp_id =
+                text(value, "rp_id").ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "a historical passkey has no relying party".to_owned(),
+                })?;
+            passkeys.push(crate::rooms::LockerEarlierPasskeyPreview {
+                rp_id,
+                display_name: text(value, "display_name"),
+            });
+        }
+        if self.locker_epoch.load(Ordering::SeqCst) != preview_epoch || !self.locker_unlocked() {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker locked before the earlier version could be shown".to_owned(),
+            });
+        }
+        Ok(crate::rooms::LockerEarlierPreview {
+            title: title.to_owned(),
+            item_type: item_type.to_owned(),
+            fields,
+            passkeys,
+        })
+    }
+
+    fn locker_seal_field(&self, field_id: &str, plaintext: &str) -> Result<(String, String)> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_seal_field(&*front, field_id, plaintext);
+        }
+        if !self.locker_session_live(true) {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker is locked".to_owned(),
+            });
+        }
+        use std::sync::atomic::Ordering;
+        let (key, key_id, epoch) = {
+            let session = self
+                .locker_session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let session =
+                session
+                    .as_ref()
+                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                        detail: "Locker is locked".to_owned(),
+                    })?;
+            (session.key.clone(), session.key_id.clone(), session.epoch)
+        };
+        let ciphertext = centraid_vault::custody::locker_key::encrypt_under_locker_key(
+            key.as_bytes(),
+            &key_id,
+            field_id,
+            plaintext,
+        )
+        .map_err(|error| crate::error::CoreError::InvalidRequest {
+            detail: error.to_string(),
+        })?;
+        if self.locker_epoch.load(Ordering::SeqCst) != epoch || !self.locker_unlocked() {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker locked before the field could be saved".to_owned(),
+            });
+        }
+        Ok((ciphertext, key_id))
+    }
+
+    fn push(&self, shown: wire::RoomShown) {
+        self.events().push(wire::Event {
+            kind: Some(wire::event::Kind::Room(Box::new(shown))),
+        });
+    }
+
+    fn push_effect(&self, effect: wire::ShellEffect) {
+        self.events().push(wire::Event {
+            kind: Some(wire::event::Kind::Effect(effect)),
+        });
+    }
+}
+
+impl HandleState {
+    /// Whether Locker is open, locking it first when it sat idle past [`LOCKER_IDLE_MS`]; `touch`
+    /// counts this call as use.
+    ///
+    /// [`LOCKER_IDLE_MS`]: crate::handle::LOCKER_IDLE_MS
+    fn locker_session_live(&self, touch: bool) -> bool {
+        let now = crate::rooms::RoomCtx::now_ms(self);
+        let mut session = self
+            .locker_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(open) = session.as_mut() else {
+            return false;
+        };
+        if now.saturating_sub(open.touched_ms) >= crate::handle::LOCKER_IDLE_MS {
+            session.take();
+            self.locker_epoch.store(
+                crate::handle::next_locker_epoch(),
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            return false;
+        }
+        if touch {
+            open.touched_ms = now;
+        }
+        true
+    }
+
+    fn locker_open_live_field(
+        &self,
+        item_id: &str,
+        field_id: &str,
+        stamp: bool,
+        cell_of: impl FnOnce(
+            &centraid_vault::Vault,
+        ) -> centraid_vault::error::Result<
+            Option<centraid_vault::custody::locker_key::SealedItemCell>,
+        >,
+    ) -> Result<zeroize::Zeroizing<String>> {
+        if !self.locker_session_live(stamp) {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker is locked".to_owned(),
+            });
+        }
+        use std::sync::atomic::Ordering;
+        let (key, expected_key_id, epoch) = {
+            let session = self
+                .locker_session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let session =
+                session
+                    .as_ref()
+                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                        detail: "Locker is locked".to_owned(),
+                    })?;
+            (session.key.clone(), session.key_id.clone(), session.epoch)
+        };
+        if stamp {
+            let invoke_key = format!(
+                "locker-used-{}-{}",
+                self.locker_command_nonce,
+                crate::handle::NEXT_LOCKER_COMMAND_ID.fetch_add(1, Ordering::Relaxed),
+            );
+            let outcome = HandleState::command(
+                self,
+                "locker.mark_used",
+                &serde_json::json!({ "item_id": item_id }),
+                &invoke_key,
+            )?;
+            if outcome.status != centraid_vault::CommandStatus::Executed {
+                return Err(crate::error::CoreError::InvalidRequest {
+                    detail: outcome
+                        .reason
+                        .unwrap_or_else(|| "Locker could not record this use".to_owned()),
+                });
+            }
+        }
+        let cell = {
+            let vault = self
+                .vault
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            vault
+                .as_ref()
+                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "there is no vault to open Locker".to_owned(),
+                })
+                .and_then(|vault| {
+                    cell_of(vault).map_err(|error| crate::error::CoreError::InvalidRequest {
+                        detail: error.to_string(),
+                    })
+                })?
+        }
+        .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+            detail: "that sealed field is unavailable".to_owned(),
+        })?;
+        let ciphertext =
+            cell.ciphertext
+                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "that sealed field has no value".to_owned(),
+                })?;
+        let key_id = cell
+            .key_id
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "that sealed field has no key id".to_owned(),
+            })?;
+        if key_id != expected_key_id {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "that sealed field belongs to a different Locker key".to_owned(),
+            });
+        }
+        let plaintext = centraid_vault::custody::locker_key::decrypt_under_locker_key(
+            key.as_bytes(),
+            &key_id,
+            field_id,
+            &ciphertext,
+        )
+        .map_err(|error| crate::error::CoreError::InvalidRequest {
+            detail: error.to_string(),
+        })?;
+        let plaintext = zeroize::Zeroizing::new(plaintext);
+        if self.locker_epoch.load(Ordering::SeqCst) != epoch
+            || !crate::rooms::RoomCtx::locker_unlocked(self)
+        {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker locked before the value could be shown".to_owned(),
+            });
+        }
+        Ok(plaintext)
+    }
+}
+
+#[cfg(test)]
+mod room_export_budget_tests {
+    use super::{
+        HeldContent, ScreenCtx, read_held_bounded, room_export_budget_lock, room_export_over_budget,
+    };
+    use centraid_vault::backup::staging::Staging;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct CountedContent {
+        size: u64,
+        gets: AtomicUsize,
+    }
+
+    impl HeldContent for CountedContent {
+        fn size(&self, _: &str) -> crate::Result<u64> {
+            Ok(self.size)
+        }
+
+        fn get(&self, _: &str) -> crate::Result<Vec<u8>> {
+            self.gets.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![0; usize::try_from(self.size).unwrap_or(usize::MAX)])
+        }
+    }
+
+    #[test]
+    fn held_text_import_checks_size_before_allocating_blob_bytes() {
+        let store = CountedContent {
+            size: 1024,
+            gets: AtomicUsize::new(0),
+        };
+        assert!(read_held_bounded(&store, "hash", 32).is_err());
+        assert_eq!(store.gets.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn private_exports_share_the_plane_budget_and_release_it_on_cleanup() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let staging_dir = root.path().join("vault.staging");
+        let blob_staging_dir = root.path().join("vault.exports");
+        let export_dir = root.path().join("room-exports");
+        std::fs::create_dir_all(&export_dir).expect("export dir");
+        std::fs::create_dir_all(&blob_staging_dir).expect("blob staging dir");
+        let staging = Staging::open(&staging_dir, 10).expect("staging");
+
+        std::fs::write(export_dir.join("one.tmp"), b"12345").expect("private export");
+        assert!(room_export_over_budget(
+            &staging,
+            &blob_staging_dir,
+            &export_dir,
+            6,
+            10
+        ));
+        std::fs::remove_file(export_dir.join("one.tmp")).expect("cleanup");
+        assert!(!room_export_over_budget(
+            &staging,
+            &blob_staging_dir,
+            &export_dir,
+            10,
+            10
+        ));
+
+        // `export.zip` remains in ordinary staging until its adopted copy is complete, so the
+        // requested extra reservation must count both copies at once.
+        std::fs::write(staging_dir.join("export.zip"), b"123456").expect("archive source");
+        assert!(room_export_over_budget(
+            &staging,
+            &blob_staging_dir,
+            &export_dir,
+            6,
+            10
+        ));
+    }
+
+    #[test]
+    fn concurrent_private_exports_cannot_both_spend_the_same_remaining_budget() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let staging_dir = root.path().join("vault.staging");
+        let blob_staging_dir = root.path().join("vault.exports");
+        let export_dir = root.path().join("room-exports");
+        std::fs::create_dir_all(&export_dir).expect("export dir");
+        std::fs::create_dir_all(&blob_staging_dir).expect("blob staging dir");
+        let staging = Arc::new(Staging::open(&staging_dir, 8).expect("staging"));
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let mut workers = Vec::new();
+        for index in 0..2 {
+            let staging = Arc::clone(&staging);
+            let accepted = Arc::clone(&accepted);
+            let dir = export_dir.clone();
+            let blob_dir = blob_staging_dir.clone();
+            workers.push(std::thread::spawn(move || {
+                let _guard = room_export_budget_lock();
+                if !room_export_over_budget(&staging, &blob_dir, &dir, 5, 8) {
+                    std::fs::write(dir.join(format!("{index}.tmp")), b"12345")
+                        .expect("private export");
+                    accepted.fetch_add(1, Ordering::SeqCst);
+                }
+            }));
+        }
+        for worker in workers {
+            worker.join().expect("worker");
+        }
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn actual_core_stage_file_refuses_over_budget_without_partial_and_cleanup_releases_budget() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let path = root.path().join("vault.db");
+        let handle =
+            crate::Core::open(crate::CoreConfig::new(&path).with_staging_ceiling(5)).expect("core");
+        handle
+            .open_own_bytes(root.path().join("vault.bytes"))
+            .expect("byte store");
+
+        assert!(ScreenCtx::stage_room_file(&*handle, b"123456").is_err());
+        assert!(!root.path().join("room-exports").exists());
+
+        let first = ScreenCtx::stage_room_file(&*handle, b"12345").expect("fits the ceiling");
+        assert!(std::path::Path::new(&first).is_file());
+        assert!(ScreenCtx::stage_room_file(&*handle, b"x").is_err());
+        ScreenCtx::remove_room_file(&*handle, &first);
+        let after_cleanup = ScreenCtx::stage_room_file(&*handle, b"12345")
+            .expect("cleanup returns the reserved space");
+        assert!(std::path::Path::new(&after_cleanup).is_file());
+        ScreenCtx::remove_room_file(&*handle, &after_cleanup);
+    }
+
+    #[test]
+    fn two_core_handles_cannot_overcommit_one_vaults_private_export_budget() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let path = root.path().join("vault.db");
+        let bytes = root.path().join("vault.bytes");
+        let open = || {
+            let handle = crate::Core::open(crate::CoreConfig::new(&path).with_staging_ceiling(5))
+                .expect("core");
+            handle.open_own_bytes(&bytes).expect("byte store");
+            handle
+        };
+        let left = open();
+        let right = open();
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let mut workers = Vec::new();
+        for handle in [left, right] {
+            let barrier = Arc::clone(&barrier);
+            workers.push(std::thread::spawn(move || {
+                barrier.wait();
+                ScreenCtx::stage_room_file(&*handle, b"12345")
+            }));
+        }
+        let paths: Vec<String> = workers
+            .into_iter()
+            .filter_map(|worker| worker.join().expect("worker").ok())
+            .collect();
+        assert_eq!(paths.len(), 1);
+        let export_dir = root.path().join("room-exports");
+        let entries: Vec<_> = std::fs::read_dir(&export_dir)
+            .expect("room exports")
+            .collect::<std::io::Result<Vec<_>>>()
+            .expect("entries");
+        assert_eq!(entries.len(), 1);
+        ScreenCtx::remove_room_file(&*open(), &paths[0]);
+        assert!(ScreenCtx::stage_room_file(&*open(), b"12345").is_ok());
     }
 }

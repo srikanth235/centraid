@@ -81,8 +81,8 @@ pub const NONCE_BYTES: usize = 24;
 /// The clear wire header: magic, version and nonce (`29` bytes).
 pub const OUTER_HEADER_BYTES: usize = HEADER_BYTES + NONCE_BYTES;
 
-/// The encrypted inner header: `flags (1) ‖ class (1) ‖ u32be(body.len()) (4)`.
-pub const INNER_HEADER_BYTES: usize = 1 + 1 + 4;
+/// The encrypted inner header: `flags (1) ‖ class (1) ‖ profile (1) ‖ u32be(body.len()) (4)`.
+pub const INNER_HEADER_BYTES: usize = 1 + 1 + 1 + 4;
 
 /// Poly1305's tag.
 pub const TAG_BYTES: usize = 16;
@@ -90,25 +90,25 @@ pub const TAG_BYTES: usize = 16;
 /// **R2: a chunk is at most 4 MiB of plaintext.**
 pub const CHUNK_BYTES: usize = 4 * 1024 * 1024;
 
-/// The largest unsealed inner frame (`6 + CHUNK_BYTES = 4,194,310` bytes).
+/// The largest unsealed inner frame (`7 + CHUNK_BYTES = 4,194,311` bytes).
 pub const MAX_INNER_BYTES: usize = INNER_HEADER_BYTES + CHUNK_BYTES;
 
 /// The smallest Padmé-padded inner frame (`64` bytes).
 pub const MIN_INNER_BYTES: usize = 64;
 
-/// What sealing adds at a full chunk: outer header, inner header and tag (`51` bytes).
+/// What sealing adds at a full chunk: outer header, inner header and tag (`52` bytes).
 pub const OVERHEAD_BYTES: usize = OUTER_HEADER_BYTES + INNER_HEADER_BYTES + TAG_BYTES;
 
 /// The smallest valid sealed object (`29 + 64 + 16 = 109` bytes).
 pub const MIN_OBJECT_BYTES: usize = OUTER_HEADER_BYTES + MIN_INNER_BYTES + TAG_BYTES;
 
-/// The largest sealed object a 4 MiB chunk makes (`4,194,355` bytes, the gateway's cap).
+/// The largest sealed object a 4 MiB chunk makes (`4,194,356` bytes, the gateway's cap).
 pub const MAX_OBJECT_BYTES: usize = CHUNK_BYTES + OVERHEAD_BYTES;
 
-/// Flag bit 0: the body is zstd (`Class::Records` only).
+/// Flag bit 0: the body is zstd (`Class::Records` with a zstd encoding profile only).
 pub const FLAG_ZSTD: u8 = 0b0000_0001;
 
-/// zstd level; the crate is pinned exactly so output never drifts.
+/// zstd level; the crate is pinned exactly so output never drifts for `EncodingProfile::Zstd157L3`.
 pub const ZSTD_LEVEL: i32 = 3;
 
 const ROOT_CONTEXT: &str = "centraid backup v2 root";
@@ -348,8 +348,46 @@ impl Class {
     }
 }
 
+/// Explicit encoding profile bound into object naming, the inner frame, and [`Ref`]
+/// so future encoder upgrades get a distinct object-name namespace and older checkpoints
+/// remain byte-for-byte repairable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EncodingProfile {
+    /// Uncompressed plaintext (`flags = 0x00`).
+    Raw = 0,
+    /// Pinned `zstd 1.5.7` level 3 when strictly shorter (`Class::Records` only).
+    Zstd157L3 = 1,
+}
+
+impl EncodingProfile {
+    /// Wire byte representation.
+    #[must_use]
+    pub const fn byte(self) -> u8 {
+        self as u8
+    }
+
+    /// Decode a wire byte.
+    #[must_use]
+    pub const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::Raw),
+            1 => Some(Self::Zstd157L3),
+            _ => None,
+        }
+    }
+
+    /// Default encoding profile for newly sealed chunks of `class`.
+    #[must_use]
+    pub const fn default_for(class: Class) -> Self {
+        match class {
+            Class::Records => Self::Zstd157L3,
+            Class::Thumbnails | Class::Originals => Self::Raw,
+        }
+    }
+}
+
 /// A reference to one stored object (spec §2):
-/// `{name: 32, digest: 32, len: u32 (sealed length), class: u8}`.
+/// `{name: 32, digest: 32, len: u32 (sealed length), class: u8, profile: u8}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Ref {
     pub name: Name,
@@ -357,13 +395,14 @@ pub struct Ref {
     /// The sealed object's length.
     pub len: u32,
     pub class: Class,
+    pub profile: EncodingProfile,
 }
 
-/// A ref's encoding: 32 + 32 + 4 + 1.
-pub const REF_BYTES: usize = 69;
+/// A ref's encoding: 32 + 32 + 4 + 1 + 1.
+pub const REF_BYTES: usize = 70;
 
 impl Ref {
-    /// The 69-byte encoding.
+    /// The 70-byte encoding.
     #[must_use]
     pub fn encode(&self) -> [u8; REF_BYTES] {
         let mut out = [0_u8; REF_BYTES];
@@ -371,13 +410,14 @@ impl Ref {
         out[32..64].copy_from_slice(self.digest.as_bytes());
         out[64..68].copy_from_slice(&self.len.to_be_bytes());
         out[68] = self.class.byte();
+        out[69] = self.profile.byte();
         out
     }
 
     /// Read a ref back.
     ///
     /// # Errors
-    /// [`SealedError::BadRef`] for a wrong length or an unknown class.
+    /// [`SealedError::BadRef`] for a wrong length, unknown class, or unknown profile.
     pub fn decode(bytes: &[u8]) -> Result<Self, SealedError> {
         let bytes: &[u8; REF_BYTES] = bytes.try_into().map_err(|_| SealedError::BadRef)?;
         let mut name = [0_u8; 32];
@@ -386,11 +426,17 @@ impl Ref {
         digest.copy_from_slice(&bytes[32..64]);
         let mut len = [0_u8; 4];
         len.copy_from_slice(&bytes[64..68]);
+        let class = Class::from_byte(bytes[68]).ok_or(SealedError::BadRef)?;
+        let profile = EncodingProfile::from_byte(bytes[69]).ok_or(SealedError::BadRef)?;
+        if class != Class::Records && profile != EncodingProfile::Raw {
+            return Err(SealedError::BadRef);
+        }
         Ok(Self {
             name: Name(name),
             digest: Digest(digest),
             len: u32::from_be_bytes(len),
-            class: Class::from_byte(bytes[68]).ok_or(SealedError::BadRef)?,
+            class,
+            profile,
         })
     }
 }
@@ -401,6 +447,7 @@ pub struct Sealed {
     pub name: Name,
     pub digest: Digest,
     pub class: Class,
+    pub profile: EncodingProfile,
     pub flags: u8,
     pub object: Vec<u8>,
 }
@@ -411,6 +458,7 @@ impl fmt::Debug for Sealed {
             .debug_struct("Sealed")
             .field("name", &self.name)
             .field("class", &self.class)
+            .field("profile", &self.profile)
             .field("flags", &self.flags)
             .field("len", &self.object.len())
             .finish()
@@ -426,6 +474,7 @@ impl Sealed {
             digest: self.digest,
             len: u32::try_from(self.object.len()).unwrap_or(u32::MAX),
             class: self.class,
+            profile: self.profile,
         }
     }
 }
@@ -437,7 +486,7 @@ pub enum SealedError {
     TooLarge(usize),
     #[error("{what} is not 64 lowercase hex characters")]
     NotHex { what: &'static str },
-    #[error("a reference is 69 bytes of a known class")]
+    #[error("a reference is 70 bytes of a known class and encoding profile")]
     BadRef,
     /// **The one refusal of opening**, with the check that found it.
     #[error("the object is damaged: {0}")]
@@ -446,14 +495,25 @@ pub enum SealedError {
     Seal,
 }
 
-/// `name = blake3_keyed(K_name, "obj4" ‖ c ‖ p)`.
+/// `name = blake3_keyed(K_name, "obj4" ‖ c ‖ profile ‖ p)`.
 #[must_use]
-pub fn name_of(keys: &BackupKeys, class: Class, plaintext: &[u8]) -> Name {
+pub fn name_of_with_profile(
+    keys: &BackupKeys,
+    class: Class,
+    profile: EncodingProfile,
+    plaintext: &[u8],
+) -> Name {
     let mut hasher = blake3::Hasher::new_keyed(keys.k_name());
     hasher.update(NAME_PREIMAGE);
-    hasher.update(&[class.byte()]);
+    hasher.update(&[class.byte(), profile.byte()]);
     hasher.update(plaintext);
     Name(*hasher.finalize().as_bytes())
+}
+
+/// `name = blake3_keyed(K_name, "obj4" ‖ c ‖ default_profile(c) ‖ p)`.
+#[must_use]
+pub fn name_of(keys: &BackupKeys, class: Class, plaintext: &[u8]) -> Name {
+    name_of_with_profile(keys, class, EncodingProfile::default_for(class), plaintext)
 }
 
 fn aad_of(class: u8, name: &Name) -> [u8; AAD_BYTES] {
@@ -479,6 +539,7 @@ fn nonce_of(keys: &BackupKeys, aad: &[u8; AAD_BYTES], padded_inner: &[u8]) -> [u
 fn build_padded_inner(
     flags: u8,
     inner_class: u8,
+    inner_profile: u8,
     body: &[u8],
     padded_len: usize,
 ) -> Result<Vec<u8>, SealedError> {
@@ -492,7 +553,8 @@ fn build_padded_inner(
     let mut padded_inner = vec![0_u8; padded_len];
     padded_inner[0] = flags;
     padded_inner[1] = inner_class;
-    padded_inner[2..INNER_HEADER_BYTES].copy_from_slice(&body_len.to_be_bytes());
+    padded_inner[2] = inner_profile;
+    padded_inner[3..INNER_HEADER_BYTES].copy_from_slice(&body_len.to_be_bytes());
     padded_inner[INNER_HEADER_BYTES..inner_len].copy_from_slice(body);
     Ok(padded_inner)
 }
@@ -521,74 +583,99 @@ fn encrypt_inner_with_nonce(
     Ok(object)
 }
 
-/// Frame `body` as an object under `name`, `flags` and `class`: the part of
+/// Frame `body` as an object under `name`, `flags`, `class` and `profile`: the part of
 /// sealing after the body is chosen.
 fn frame(
     keys: &BackupKeys,
     name: &Name,
     flags: u8,
     class: u8,
+    profile: u8,
     body: &[u8],
 ) -> Result<Vec<u8>, SealedError> {
     let inner_len = INNER_HEADER_BYTES
         .checked_add(body.len())
         .ok_or(SealedError::TooLarge(body.len()))?;
-    let padded_inner = build_padded_inner(flags, class, body, padme_len(inner_len))?;
+    let padded_inner = build_padded_inner(flags, class, profile, body, padme_len(inner_len))?;
     let aad = aad_of(class, name);
     let nonce = nonce_of(keys, &aad, &padded_inner);
     encrypt_inner_with_nonce(keys, &aad, nonce, &padded_inner)
 }
 
-/// Seal one chunk.
-///
-/// [`Class::Records`] uses `zstd` level 3 when strictly shorter than
-/// `plaintext`; [`Class::Thumbnails`] and [`Class::Originals`] never run
-/// `zstd`.
+/// Seal one chunk under an explicit [`EncodingProfile`], enabling byte-exact repair of
+/// historical checkpoints across encoder generations.
 ///
 /// # Errors
-/// [`SealedError::TooLarge`] past [`CHUNK_BYTES`].
-pub fn seal(keys: &BackupKeys, class: Class, plaintext: &[u8]) -> Result<Sealed, SealedError> {
+/// [`SealedError::TooLarge`] past [`CHUNK_BYTES`], or [`SealedError::Seal`] if a media
+/// class is paired with a compressed profile.
+pub fn seal_with_profile(
+    keys: &BackupKeys,
+    class: Class,
+    profile: EncodingProfile,
+    plaintext: &[u8],
+) -> Result<Sealed, SealedError> {
     if plaintext.len() > CHUNK_BYTES {
         return Err(SealedError::TooLarge(plaintext.len()));
     }
-    let name = name_of(keys, class, plaintext);
-    let compressed = match class {
-        Class::Records => {
+    if class != Class::Records && profile != EncodingProfile::Raw {
+        return Err(SealedError::Seal);
+    }
+    let name = name_of_with_profile(keys, class, profile, plaintext);
+    let compressed = match (class, profile) {
+        (Class::Records, EncodingProfile::Zstd157L3) => {
             let candidate =
                 zstd::bulk::compress(plaintext, ZSTD_LEVEL).map_err(|_| SealedError::Seal)?;
             (candidate.len() < plaintext.len()).then_some(candidate)
         }
-        Class::Thumbnails | Class::Originals => None,
+        (_, EncodingProfile::Raw) => None,
+        _ => return Err(SealedError::Seal),
     };
     let (flags, body): (u8, &[u8]) = match compressed.as_deref() {
         Some(shorter) => (FLAG_ZSTD, shorter),
         None => (0, plaintext),
     };
-    let object = frame(keys, &name, flags, class.byte(), body)?;
+    let object = frame(keys, &name, flags, class.byte(), profile.byte(), body)?;
     Ok(Sealed {
         name,
         digest: Digest::of(&object),
         class,
+        profile,
         flags,
         object,
     })
 }
 
-/// Open an object **strictly**: the reference's length and digest, the outer
-/// bounds and header, the AEAD tag over the AAD naming `class` and `name`, the
-/// inner flags and class, the uncompressed media rule, canonical Padmé length
-/// and zero padding, the nonce derived from `aad ‖ blake3(padded_inner)`, a
-/// bounded decompression, and a recomputed name that equals `name`.
+/// Recover a records reference when the checkpoint stores only the keyed name.
 ///
-/// `digest` and `len` are `None` only when opening an object known by name
-/// alone (a head's root).
+/// # Errors
+/// Returns `Damaged` when no supported encoding names these bytes.
+pub fn records_ref(keys: &BackupKeys, name: &Name, plaintext: &[u8]) -> Result<Ref, SealedError> {
+    let profile = [EncodingProfile::Zstd157L3, EncodingProfile::Raw]
+        .into_iter()
+        .find(|&profile| name_of_with_profile(keys, Class::Records, profile, plaintext) == *name)
+        .ok_or(SealedError::Damaged(
+            "records name does not match its plaintext",
+        ))?;
+    Ok(seal_with_profile(keys, Class::Records, profile, plaintext)?.reference())
+}
+
+/// Seal one chunk using [`EncodingProfile::default_for`] its class.
+///
+/// # Errors
+/// [`SealedError::TooLarge`] past [`CHUNK_BYTES`].
+pub fn seal(keys: &BackupKeys, class: Class, plaintext: &[u8]) -> Result<Sealed, SealedError> {
+    seal_with_profile(keys, class, EncodingProfile::default_for(class), plaintext)
+}
+
+/// Open an object **strictly**, optionally asserting an expected [`EncodingProfile`].
 ///
 /// # Errors
 /// [`SealedError::Damaged`] for any mismatch.
-pub fn open_checked(
+pub fn open_checked_with_profile(
     keys: &BackupKeys,
     name: &Name,
     class: Class,
+    expected_profile: Option<EncodingProfile>,
     digest: Option<&Digest>,
     len: Option<u32>,
     object: &[u8],
@@ -631,7 +718,9 @@ pub fn open_checked(
     }
     let flags = padded_inner[0];
     let inner_class = padded_inner[1];
-    let body_len_bytes: [u8; 4] = padded_inner[2..INNER_HEADER_BYTES]
+    let inner_profile = EncodingProfile::from_byte(padded_inner[2])
+        .ok_or(SealedError::Damaged("its encoding profile is unknown"))?;
+    let body_len_bytes: [u8; 4] = padded_inner[3..INNER_HEADER_BYTES]
         .try_into()
         .map_err(|_| SealedError::Damaged("its inner header is cut short"))?;
     let body_len = usize::try_from(u32::from_be_bytes(body_len_bytes))
@@ -642,8 +731,21 @@ pub fn open_checked(
     if inner_class != class.byte() {
         return Err(SealedError::Damaged("its class is not the one asked for"));
     }
-    if class != Class::Records && (flags & FLAG_ZSTD != 0) {
+    if let Some(expected) = expected_profile
+        && inner_profile != expected
+    {
+        return Err(SealedError::Damaged(
+            "its encoding profile is not the reference's",
+        ));
+    }
+    if class != Class::Records && (flags & FLAG_ZSTD != 0 || inner_profile != EncodingProfile::Raw)
+    {
         return Err(SealedError::Damaged("media classes are never compressed"));
+    }
+    if inner_profile == EncodingProfile::Raw && (flags & FLAG_ZSTD != 0) {
+        return Err(SealedError::Damaged(
+            "raw encoding profile cannot set compression flag",
+        ));
     }
     let inner_len = INNER_HEADER_BYTES
         .checked_add(body_len)
@@ -677,28 +779,44 @@ pub fn open_checked(
     if plaintext.len() > CHUNK_BYTES {
         return Err(SealedError::Damaged("it is larger than a chunk"));
     }
-    if name_of(keys, class, &plaintext) != *name {
+    if name_of_with_profile(keys, class, inner_profile, &plaintext) != *name {
         return Err(SealedError::Damaged("its plaintext is not the one named"));
     }
     Ok(plaintext)
 }
 
-/// [`open_checked`] against a reference.
+/// Open an object **strictly** by name and class (e.g. a head's root).
+///
+/// # Errors
+/// [`SealedError::Damaged`] for any mismatch.
+pub fn open_checked(
+    keys: &BackupKeys,
+    name: &Name,
+    class: Class,
+    digest: Option<&Digest>,
+    len: Option<u32>,
+    object: &[u8],
+) -> Result<Vec<u8>, SealedError> {
+    open_checked_with_profile(keys, name, class, None, digest, len, object)
+}
+
+/// [`open_checked_with_profile`] against a reference.
 ///
 /// # Errors
 /// [`SealedError::Damaged`].
 pub fn open(keys: &BackupKeys, reference: &Ref, object: &[u8]) -> Result<Vec<u8>, SealedError> {
-    open_checked(
+    open_checked_with_profile(
         keys,
         &reference.name,
         reference.class,
+        Some(reference.profile),
         Some(&reference.digest),
         Some(reference.len),
         object,
     )
 }
 
-/// Seal with chosen flags and body, for tests that forge an object whose
+/// Seal with chosen flags, class, and body, for tests that forge an object whose
 /// every layer is valid except the one under test.
 #[cfg(test)]
 #[doc(hidden)]
@@ -709,7 +827,10 @@ pub fn forge(
     class: u8,
     body: &[u8],
 ) -> Result<Vec<u8>, SealedError> {
-    frame(keys, name, flags, class, body)
+    let profile = Class::from_byte(class)
+        .map_or(EncodingProfile::Raw, EncodingProfile::default_for)
+        .byte();
+    frame(keys, name, flags, class, profile, body)
 }
 
 #[cfg(test)]
@@ -757,14 +878,14 @@ mod tests {
         assert_eq!(HEADER_BYTES, 5);
         assert_eq!(NONCE_BYTES, 24);
         assert_eq!(OUTER_HEADER_BYTES, 29);
-        assert_eq!(INNER_HEADER_BYTES, 6);
+        assert_eq!(INNER_HEADER_BYTES, 7);
         assert_eq!(TAG_BYTES, 16);
         assert_eq!(CHUNK_BYTES, 4_194_304);
-        assert_eq!(MAX_INNER_BYTES, 4_194_310);
+        assert_eq!(MAX_INNER_BYTES, 4_194_311);
         assert_eq!(MIN_INNER_BYTES, 64);
-        assert_eq!(OVERHEAD_BYTES, 51);
+        assert_eq!(OVERHEAD_BYTES, 52);
         assert_eq!(MIN_OBJECT_BYTES, 109);
-        assert_eq!(MAX_OBJECT_BYTES, 4_194_355);
+        assert_eq!(MAX_OBJECT_BYTES, 4_194_356);
         assert_eq!(
             OUTER_HEADER_BYTES + MAX_INNER_BYTES + TAG_BYTES,
             MAX_OBJECT_BYTES
@@ -971,8 +1092,14 @@ mod tests {
         );
 
         // Inner class disagrees with AAD class.
-        let mismatched_inner =
-            build_padded_inner(0, Class::Originals.byte(), b"hi", MIN_INNER_BYTES).unwrap();
+        let mismatched_inner = build_padded_inner(
+            0,
+            Class::Originals.byte(),
+            EncodingProfile::Raw.byte(),
+            b"hi",
+            MIN_INNER_BYTES,
+        )
+        .unwrap();
         let mismatched_obj = seal_raw_inner(
             &keys(),
             Class::Records.byte(),
@@ -994,7 +1121,8 @@ mod tests {
         // Declared body_len exceeds the decrypted inner frame.
         let mut bad_len_inner = vec![0_u8; MIN_INNER_BYTES];
         bad_len_inner[1] = Class::Records.byte();
-        bad_len_inner[2..INNER_HEADER_BYTES].copy_from_slice(&100_u32.to_be_bytes());
+        bad_len_inner[2] = EncodingProfile::Zstd157L3.byte();
+        bad_len_inner[3..INNER_HEADER_BYTES].copy_from_slice(&100_u32.to_be_bytes());
         let bad_len_obj =
             seal_raw_inner(&keys(), Class::Records.byte(), &sealed.name, &bad_len_inner);
         assert!(
@@ -1031,8 +1159,15 @@ mod tests {
     fn non_canonical_padding_length_is_refused() {
         let plain = b"ten bytes!";
         let name = name_of(&keys(), Class::Records, plain);
-        // Canonical padme_len(6 + 10) is 64; pad to 72 (the next Padmé bucket) instead.
-        let non_canonical = build_padded_inner(0, Class::Records.byte(), plain, 72).unwrap();
+        // Canonical padme_len(7 + 10) is 64; pad to 72 (the next Padmé bucket) instead.
+        let non_canonical = build_padded_inner(
+            0,
+            Class::Records.byte(),
+            EncodingProfile::Zstd157L3.byte(),
+            plain,
+            72,
+        )
+        .unwrap();
         let forged = seal_raw_inner(&keys(), Class::Records.byte(), &name, &non_canonical);
         let why = damaged(open_checked(
             &keys(),
@@ -1050,8 +1185,14 @@ mod tests {
         let plain = b"ten bytes!";
         let name = name_of(&keys(), Class::Records, plain);
         for dirty_index in [INNER_HEADER_BYTES + plain.len(), MIN_INNER_BYTES - 1] {
-            let mut inner =
-                build_padded_inner(0, Class::Records.byte(), plain, MIN_INNER_BYTES).unwrap();
+            let mut inner = build_padded_inner(
+                0,
+                Class::Records.byte(),
+                EncodingProfile::Zstd157L3.byte(),
+                plain,
+                MIN_INNER_BYTES,
+            )
+            .unwrap();
             inner[dirty_index] = 1;
             let forged = seal_raw_inner(&keys(), Class::Records.byte(), &name, &inner);
             let why = damaged(open_checked(
@@ -1092,13 +1233,30 @@ mod tests {
         let name = name_of(&k, Class::Records, b"same name");
         let aad_records = aad_of(Class::Records.byte(), &name);
         let aad_originals = aad_of(Class::Originals.byte(), &name);
-        let inner_a =
-            build_padded_inner(0, Class::Records.byte(), b"body A", MIN_INNER_BYTES).unwrap();
-        let inner_b =
-            build_padded_inner(0, Class::Records.byte(), b"body B", MIN_INNER_BYTES).unwrap();
-        let inner_flagged =
-            build_padded_inner(FLAG_ZSTD, Class::Records.byte(), b"body A", MIN_INNER_BYTES)
-                .unwrap();
+        let inner_a = build_padded_inner(
+            0,
+            Class::Records.byte(),
+            EncodingProfile::Zstd157L3.byte(),
+            b"body A",
+            MIN_INNER_BYTES,
+        )
+        .unwrap();
+        let inner_b = build_padded_inner(
+            0,
+            Class::Records.byte(),
+            EncodingProfile::Zstd157L3.byte(),
+            b"body B",
+            MIN_INNER_BYTES,
+        )
+        .unwrap();
+        let inner_flagged = build_padded_inner(
+            FLAG_ZSTD,
+            Class::Records.byte(),
+            EncodingProfile::Zstd157L3.byte(),
+            b"body A",
+            MIN_INNER_BYTES,
+        )
+        .unwrap();
 
         let n_a = nonce_of(&k, &aad_records, &inner_a);
         let n_b = nonce_of(&k, &aad_records, &inner_b);
@@ -1121,8 +1279,14 @@ mod tests {
         let plain = b"valid plaintext";
         let name = name_of(&k, Class::Records, plain);
         let aad = aad_of(Class::Records.byte(), &name);
-        let padded_inner =
-            build_padded_inner(0, Class::Records.byte(), plain, MIN_INNER_BYTES).unwrap();
+        let padded_inner = build_padded_inner(
+            0,
+            Class::Records.byte(),
+            EncodingProfile::Zstd157L3.byte(),
+            plain,
+            MIN_INNER_BYTES,
+        )
+        .unwrap();
         let mut wrong_nonce = nonce_of(&k, &aad, &padded_inner);
         wrong_nonce[0] ^= 1;
 
@@ -1138,6 +1302,35 @@ mod tests {
             &forged,
         ));
         assert!(why.contains("nonce"), "{why}");
+    }
+
+    #[test]
+    fn encoding_profiles_isolate_names_and_support_byte_exact_repair() {
+        let k = keys();
+        let plain = compressible(2048);
+        let raw = seal_with_profile(&k, Class::Records, EncodingProfile::Raw, &plain).unwrap();
+        let zstd =
+            seal_with_profile(&k, Class::Records, EncodingProfile::Zstd157L3, &plain).unwrap();
+        assert_ne!(
+            raw.name, zstd.name,
+            "distinct encoding profiles must occupy disjoint object names"
+        );
+        assert_eq!(raw.flags, 0);
+        assert_eq!(zstd.flags, FLAG_ZSTD);
+
+        // Both open cleanly and re-sealing using ref.profile reproduces exact bytes & digest.
+        let raw_ref = raw.reference();
+        let zstd_ref = zstd.reference();
+        assert_eq!(open(&k, &raw_ref, &raw.object).unwrap(), plain);
+        assert_eq!(open(&k, &zstd_ref, &zstd.object).unwrap(), plain);
+
+        let repaired_raw = seal_with_profile(&k, raw_ref.class, raw_ref.profile, &plain).unwrap();
+        let repaired_zstd =
+            seal_with_profile(&k, zstd_ref.class, zstd_ref.profile, &plain).unwrap();
+        assert_eq!(repaired_raw.object, raw.object);
+        assert_eq!(repaired_raw.digest, raw_ref.digest);
+        assert_eq!(repaired_zstd.object, zstd.object);
+        assert_eq!(repaired_zstd.digest, zstd_ref.digest);
     }
 
     #[test]

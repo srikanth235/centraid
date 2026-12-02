@@ -127,6 +127,46 @@ fn the_archive_holds_every_original_byte_for_byte_under_the_members_folders() {
 }
 
 #[test]
+fn a_whole_vault_archive_names_documents_homed_inside_items_instead_of_dropping_them() {
+    let w = World::new();
+    let person = w.id("person.add", json!({ "title": "Ada" }));
+    let hash = w
+        .scratch
+        .vault
+        .blobs()
+        .expect("a store")
+        .put(b"scan bytes")
+        .expect("stored");
+    w.ok("blob.stage", json!({ "hash": hash, "size": 10 }));
+    w.id(
+        "document.add",
+        json!({
+            "title": "Scan.pdf",
+            "blob": hash,
+            "media_type": "application/pdf",
+            "home": person
+        }),
+    );
+
+    let (out, entries) = w.zip(json!({}));
+    assert_eq!(out["count"], 0);
+    assert_eq!(
+        out["left_out"],
+        json!([{ "name": "Scan.pdf", "why": "not in an exportable folder path" }])
+    );
+    let note = String::from_utf8(
+        entries
+            .iter()
+            .find(|(name, _)| name == "Left out.txt")
+            .expect("left-out note")
+            .1
+            .clone(),
+    )
+    .expect("text");
+    assert!(note.contains("Scan.pdf"));
+}
+
+#[test]
 fn the_trash_the_missing_and_the_duplicates() {
     let w = World::new();
     w.document("Same.pdf", b"one", None);
@@ -137,12 +177,26 @@ fn the_trash_the_missing_and_the_duplicates() {
     let folder = w.folder("Old", None);
     w.document("Inside.pdf", b"inside", Some(&folder));
     w.ok("entity.trash", json!({ "id": folder }));
-    // A document whose bytes never arrived on this phone is counted, not written.
-    let hash = centraid_vault::blob::content_digest(b"far away");
+    // Bytes a later loss removed from this phone are counted, not written.
+    let hash = w
+        .scratch
+        .vault
+        .blobs()
+        .expect("a store")
+        .put(b"far away")
+        .expect("stored");
     w.ok("blob.stage", json!({ "hash": hash, "size": 8 }));
     w.ok(
         "document.add",
         json!({ "title": "Far.pdf", "blob": hash, "media_type": "application/pdf" }),
+    );
+    assert!(
+        w.scratch
+            .vault
+            .blobs()
+            .expect("a store")
+            .remove(&hash)
+            .expect("removed")
     );
 
     let (out, entries) = w.zip(json!({}));
@@ -226,4 +280,49 @@ fn a_folder_that_is_not_there_is_refused_in_words() {
     let outcome = w.run("document.export_zip", json!({ "folder_id": "nope" }));
     assert_eq!(outcome.status, CommandStatus::Failed);
     assert!(outcome.reason.is_some_and(|reason| !reason.is_empty()));
+}
+
+#[test]
+fn a_claim_cannot_name_bytes_missing_from_the_attached_store() {
+    let w = World::new();
+    let missing = "0".repeat(64);
+    let outcome = w.run(
+        "document.add",
+        json!({ "title": "Missing", "blob": missing, "size": 12,
+                 "media_type": "application/pdf" }),
+    );
+    assert_eq!(outcome.status, CommandStatus::Failed);
+    assert!(
+        outcome
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("not in this device's content store"),
+        "{:?}",
+        outcome.reason
+    );
+    assert_eq!(
+        w.scratch
+            .vault
+            .read(|connection| Ok(connection.query_row(
+                "SELECT COUNT(*) FROM entity WHERE title = 'Missing'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )?))
+            .expect("the document was not written"),
+        0
+    );
+    let missing_photo = "1".repeat(64);
+    let photo = w.run(
+        "photo.add",
+        json!({ "blob": missing_photo, "size": 12, "media_type": "image/jpeg" }),
+    );
+    assert_eq!(photo.status, CommandStatus::Failed);
+    assert!(
+        photo
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("not in this device's content store")
+    );
 }

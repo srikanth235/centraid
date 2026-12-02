@@ -25,12 +25,14 @@
 use std::collections::BTreeSet;
 
 use crate::rules::code::{Code, Refusal};
-use crate::rules::ids::{Digest, GatewayId, Name, Secret, Token, TokenHash, VaultId};
+use crate::rules::discovery::{MAX_DISCOVERY_PACKET_BYTES, MAX_DISCOVERY_SLOTS};
+use crate::rules::ids::{Digest, GatewayId, Name, Secret, Signature, Token, TokenHash, VaultId};
 use crate::rules::limits::{
     BUSY_RETRY_MS, CHECK_WINDOW_MS, GRACE_MS, LIST_LIMIT, MAX_BUNDLE_BYTES, MAX_CHECKS_PER_WINDOW,
     MAX_CLOCK_AHEAD_MS, MAX_GENERATION_JUMP, MAX_LABEL_BYTES, MAX_LIVE_NONCES, MAX_LIVE_SECRETS,
     MAX_NAMES, MAX_OBJECT_BYTES, MAX_REVOKED_PER_VAULT, NONCE_TTL_MS, ORPHAN_MIN_AGE_MS, PROTOCOL,
-    PURGE_GAP_INTERVALS, PURGE_INTERVAL_MS, REVOKED_TOKEN_KEEP_MS, SECRET_KEEP_MS, SECRET_TTL_MS,
+    PURGE_GAP_INTERVALS, PURGE_INTERVAL_MS, READ_TOKEN_TTL_MS, REVOKED_TOKEN_KEEP_MS,
+    SECRET_KEEP_MS, SECRET_TTL_MS,
 };
 use crate::rules::nonce;
 use crate::rules::signing::{
@@ -38,8 +40,8 @@ use crate::rules::signing::{
     verify_undo,
 };
 use crate::rules::state::{
-    ClaimRecord, Fault, HeadRecord, Hold, ObjectRecord, RevokedToken, SecretRecord, SnapshotRecord,
-    State, TokenRecord, VaultRecord,
+    ClaimRecord, DiscoveryPacketRecord, Fault, GrantReceipt, HeadRecord, Hold, ObjectRecord,
+    RevokedToken, SecretRecord, SnapshotRecord, State, TokenRecord, VaultRecord,
 };
 use crate::rules::wire::{
     CheckRequest, CheckState, Checked, ClaimView, DeleteAnswer, DeleteRequest, HeadView, HeldEntry,
@@ -157,6 +159,7 @@ pub struct Pruned {
     pub nonces: u64,
     pub secrets: u64,
     pub revoked_tokens: u64,
+    pub read_tokens: u64,
 }
 
 /// One paired vault as `pairings` lists it. No token value: the gateway does
@@ -281,44 +284,37 @@ impl<S: State> Gateway<S> {
         })
     }
 
-    /// `POST /v1/pair`. `token` is the fresh token the adapter drew; it is
-    /// handed back only if the pairing succeeds.
+    /// `POST /v1/pair`. The client generates the bearer token and signs its
+    /// [`TokenHash`] into the request; the raw token never crosses the wire
+    /// during grant.
     ///
-    /// The checks run shape, then the nonce's MAC and age, then the credential
-    /// (the live secret, the vault, the signature over the nonce), and only
-    /// then **the nonce is spent, in a step of its own, so a refusal below
-    /// does not give it back**; a malformed request is `BAD_REQUEST` whoever
-    /// sent it; a wrong secret or signature is `UNAUTHORIZED` before anything
-    /// about the vault is revealed; only a caller who proved something learns
-    /// `VAULT_KNOWN`, `FROZEN`, the epoch or the head.
+    /// An exact retry of an accepted request (same vault, kind, nonce,
+    /// `token_hash` and signature) after a dropped reply answers with the
+    /// token's current status without spending another secret or bumping
+    /// `writer_epoch`: `Paired` if active, `MOVED` if superseded by a claim,
+    /// or `UNAUTHORIZED` if revoked.
     ///
     /// # Errors
     ///
-    /// `BAD_REQUEST`, `UNAUTHORIZED`, `VAULT_KNOWN`, `FROZEN`,
+    /// `BAD_REQUEST`, `UNAUTHORIZED`, `MOVED`, `VAULT_KNOWN`, `FROZEN`,
     /// `EPOCH_CONFLICT`, `HEAD_CONFLICT`, or a store fault.
-    pub fn pair(
-        &mut self,
-        request: &PairRequest,
-        token: &Token,
-        now_ms: i64,
-    ) -> Result<Paired, Fault> {
-        let shaped = match request.kind {
-            PairKind::Secret => {
-                request.secret.is_some() && request.claim.is_none() && request.read.is_none()
-            }
-            PairKind::Claim => {
-                request.claim.is_some() && request.secret.is_none() && request.read.is_none()
-            }
-            PairKind::Read => {
-                request.read.is_some() && request.secret.is_none() && request.claim.is_none()
-            }
+    pub fn pair(&mut self, request: &PairRequest, now_ms: i64) -> Result<Paired, Fault> {
+        let request_sig = match (request.kind, request.secret, request.claim, request.read) {
+            (PairKind::Secret, Some(secret), None, None) => secret.signature,
+            (PairKind::Claim, None, Some(claim), None) => claim.signature,
+            (PairKind::Read, None, None, Some(read)) => read.signature,
+            _ => return Err(Refusal::BadRequest.into()),
         };
         let label_fits =
             request.label.len() <= MAX_LABEL_BYTES && !request.label.chars().any(char::is_control);
-        if !shaped || !label_fits || request.vault_id.verifying_key().is_none() {
+        if !label_fits || request.vault_id.verifying_key().is_none() {
             return Err(Refusal::BadRequest.into());
         }
         let gateway = self.id;
+        // Exact retry of an already-accepted grant: resolve by current token status.
+        if let Some(replayed) = check_grant_retry(&self.state, gateway, request, &request_sig)? {
+            return Ok(replayed);
+        }
         // The nonce must be this gateway's own and young: a pure check.
         let opened = nonce::open(&self.nonce_key, &gateway, &request.nonce, now_ms)
             .ok_or(Refusal::Unauthorized)?;
@@ -333,9 +329,41 @@ impl<S: State> Gateway<S> {
             Ok(())
         })?;
         self.state.atomically(|state| match request.kind {
-            PairKind::Secret => pair_by_secret(state, gateway, request, token, now_ms),
-            PairKind::Claim => pair_by_claim(state, gateway, request, token, now_ms),
-            PairKind::Read => grant_read(state, gateway, request, token, now_ms),
+            PairKind::Secret => pair_by_secret(state, gateway, request, request_sig, now_ms),
+            PairKind::Claim => pair_by_claim(state, gateway, request, request_sig, now_ms),
+            PairKind::Read => grant_read(state, gateway, request, request_sig, now_ms),
+        })
+    }
+
+    /// Store or replace a vault's opaque signed Pkarr discovery packet for
+    /// hourly re-announcement. Requires a writer token and an unfrozen vault.
+    ///
+    /// # Errors
+    ///
+    /// `UNAUTHORIZED`, `MOVED`, `FROZEN`, `BAD_REQUEST`, or a store fault.
+    pub fn put_discovery_packet(
+        &mut self,
+        vault: &VaultId,
+        token: &Token,
+        slot: u8,
+        packet: &[u8],
+        now_ms: i64,
+    ) -> Result<(), Fault> {
+        self.state.atomically(|state| {
+            authorize(state, vault, token, Access::Write)?;
+            if slot >= MAX_DISCOVERY_SLOTS
+                || packet.is_empty()
+                || packet.len() > MAX_DISCOVERY_PACKET_BYTES
+            {
+                return Err(Refusal::BadRequest.into());
+            }
+            state.put_discovery_packet(&DiscoveryPacketRecord {
+                vault: *vault,
+                slot,
+                packet: packet.to_vec(),
+                updated_ms: now_ms,
+            })?;
+            Ok(())
         })
     }
 
@@ -998,6 +1026,7 @@ impl<S: State> Gateway<S> {
     /// A store fault.
     pub fn prune(&mut self, now_ms: i64) -> Result<Pruned, Fault> {
         self.state.atomically(|state| {
+            let _ = state.prune_grant_receipts(now_ms.saturating_sub(REVOKED_TOKEN_KEEP_MS))?;
             Ok(Pruned {
                 nonces: state.prune_nonces(now_ms.saturating_sub(NONCE_TTL_MS))?,
                 secrets: state.prune_secrets(
@@ -1006,6 +1035,7 @@ impl<S: State> Gateway<S> {
                 )?,
                 revoked_tokens: state
                     .prune_revoked(now_ms.saturating_sub(REVOKED_TOKEN_KEEP_MS))?,
+                read_tokens: state.prune_read_tokens(now_ms.saturating_sub(READ_TOKEN_TTL_MS))?,
             })
         })
     }
@@ -1349,6 +1379,7 @@ const fn claim_view(claim: &ClaimRecord) -> ClaimView {
         epoch: claim.epoch,
         head_seen: claim.head_seen,
         nonce: claim.nonce,
+        token_hash: claim.token_hash,
         signature: claim.signature,
     }
 }
@@ -1501,56 +1532,105 @@ fn authorize<S: State>(
     })
 }
 
+fn verify_pair_signature(gateway: GatewayId, request: &PairRequest) -> Result<bool, Fault> {
+    let verified = match request.kind {
+        PairKind::Secret => {
+            let body = request.secret.ok_or(Refusal::BadRequest)?;
+            verify_pair(
+                &gateway,
+                &request.vault_id,
+                &body.secret,
+                &request.nonce,
+                &request.token_hash,
+                &body.signature,
+            )
+        }
+        PairKind::Claim => {
+            let claim = request.claim.ok_or(Refusal::BadRequest)?;
+            verify_claim(
+                &gateway,
+                &request.vault_id,
+                claim.epoch,
+                claim.head_seen.as_ref(),
+                &request.nonce,
+                &request.token_hash,
+                &claim.signature,
+            )
+        }
+        PairKind::Read => {
+            let read = request.read.ok_or(Refusal::BadRequest)?;
+            verify_claim(
+                &gateway,
+                &request.vault_id,
+                READ_EPOCH,
+                None,
+                &request.nonce,
+                &request.token_hash,
+                &read.signature,
+            )
+        }
+    };
+    Ok(verified)
+}
+
+fn check_grant_retry<S: State>(
+    state: &S,
+    gateway: GatewayId,
+    request: &PairRequest,
+    request_sig: &Signature,
+) -> Result<Option<Paired>, Fault> {
+    let Some(receipt) = state.grant_receipt(&request.vault_id, request_sig)? else {
+        return Ok(None);
+    };
+    if receipt.kind != request.kind
+        || receipt.token_hash != request.token_hash
+        || !verify_pair_signature(gateway, request)?
+    {
+        return Err(Refusal::Unauthorized.into());
+    }
+    if let Some(tok) = state.token(&receipt.token_hash)?
+        && tok.vault == request.vault_id
+    {
+        return Ok(Some(Paired {
+            token_hash: receipt.token_hash,
+            epoch: tok.epoch,
+            gateway_id: gateway,
+        }));
+    }
+    if state
+        .revoked_token(&receipt.token_hash)?
+        .is_some_and(|revoked| revoked.vault == request.vault_id)
+        && let Some(claim) = state.claim(&request.vault_id)?
+    {
+        return Err(Refusal::Moved {
+            epoch: claim.epoch,
+            claim: Box::new(claim_view(&claim)),
+        }
+        .into());
+    }
+    Err(Refusal::Unauthorized.into())
+}
+
 /// Prove the request is the vault key holder's, before anything is written:
-/// the secret is live and the signature over it and the nonce verifies (a
-/// pairing by secret); the vault is known and the signature over the claim or
-/// the grant verifies. `UNAUTHORIZED` for any failure.
+/// the secret is live and the signature over it, the nonce, and `token_hash`
+/// verifies (a pairing by secret); the vault is known and the signature over
+/// the claim or the grant verifies. `UNAUTHORIZED` for any failure.
 fn authenticate<S: State>(
     state: &S,
     gateway: GatewayId,
     request: &PairRequest,
     now_ms: i64,
 ) -> Result<(), Fault> {
-    let verified = match request.kind {
+    let prereq = match request.kind {
         PairKind::Secret => {
             let body = request.secret.ok_or(Refusal::BadRequest)?;
             state
                 .secret(&body.secret.hash())?
                 .is_some_and(|record| record.is_live(now_ms))
-                && verify_pair(
-                    &gateway,
-                    &request.vault_id,
-                    &body.secret,
-                    &request.nonce,
-                    &body.signature,
-                )
         }
-        PairKind::Claim => {
-            let claim = request.claim.ok_or(Refusal::BadRequest)?;
-            state.vault(&request.vault_id)?.is_some()
-                && verify_claim(
-                    &gateway,
-                    &request.vault_id,
-                    claim.epoch,
-                    claim.head_seen.as_ref(),
-                    &request.nonce,
-                    &claim.signature,
-                )
-        }
-        PairKind::Read => {
-            let read = request.read.ok_or(Refusal::BadRequest)?;
-            state.vault(&request.vault_id)?.is_some()
-                && verify_claim(
-                    &gateway,
-                    &request.vault_id,
-                    READ_EPOCH,
-                    None,
-                    &request.nonce,
-                    &read.signature,
-                )
-        }
+        PairKind::Claim | PairKind::Read => state.vault(&request.vault_id)?.is_some(),
     };
-    if verified {
+    if prereq && verify_pair_signature(gateway, request)? {
         Ok(())
     } else {
         Err(Refusal::Unauthorized.into())
@@ -1560,14 +1640,14 @@ fn authenticate<S: State>(
 /// A secret admits a vault the gateway has never seen, at epoch 1, **to a
 /// phone that proves it holds the vault key**: the nonce is spent (by the
 /// caller), then the secret is checked, then the signature over the secret's
-/// hash and the nonce. Any failure is `UNAUTHORIZED` and spends nothing; a
-/// good secret offered for a known vault is `VAULT_KNOWN` (or `FROZEN`) and
-/// is not spent.
+/// hash, the nonce, and `token_hash`. Any failure is `UNAUTHORIZED` and spends
+/// nothing; a good secret offered for a known vault is `VAULT_KNOWN` (or
+/// `FROZEN`) and is not spent.
 fn pair_by_secret<S: State>(
     state: &mut S,
     gateway: GatewayId,
     request: &PairRequest,
-    token: &Token,
+    request_sig: Signature,
     now_ms: i64,
 ) -> Result<Paired, Fault> {
     let body = request.secret.ok_or(Refusal::BadRequest)?;
@@ -1586,21 +1666,21 @@ fn pair_by_secret<S: State>(
     record.used_by = Some(request.vault_id);
     state.put_secret(&record)?;
     state.put_vault(&VaultRecord::founded(request.vault_id, now_ms))?;
-    mint(state, gateway, request, token, 1, now_ms)
+    mint(state, gateway, request, request_sig, 1, now_ms)
 }
 
 /// A claim moves the writer to the next epoch, signed by the vault's
-/// identity key over a fresh nonce, and only while the head is the one the
-/// claimer checked. Signature first, so only the key's holder learns the
-/// epoch and the head. **A takeover leaves no live older token**: every
-/// token of the vault, reads included, is deleted and leaves a tombstone;
-/// every held delete is lifted; the claim is kept to be carried by `MOVED`;
-/// the counters start again.
+/// identity key over a fresh nonce and `token_hash`, and only while the head
+/// is the one the claimer checked. Signature first, so only the key's holder
+/// learns the epoch and the head. **A takeover leaves no live older token**:
+/// every token of the vault, reads included, is deleted and leaves a
+/// tombstone; every held delete is lifted; the claim is kept to be carried by
+/// `MOVED`; the counters start again.
 fn pair_by_claim<S: State>(
     state: &mut S,
     gateway: GatewayId,
     request: &PairRequest,
-    token: &Token,
+    request_sig: Signature,
     now_ms: i64,
 ) -> Result<Paired, Fault> {
     let claim = request.claim.ok_or(Refusal::BadRequest)?;
@@ -1642,6 +1722,7 @@ fn pair_by_claim<S: State>(
         epoch: claim.epoch,
         head_seen: claim.head_seen,
         nonce: request.nonce,
+        token_hash: request.token_hash,
         signature: claim.signature,
         claimed_at_ms: now_ms,
     })?;
@@ -1650,7 +1731,7 @@ fn pair_by_claim<S: State>(
     vault.generation = 0;
     vault.writes = 0;
     state.put_vault(&vault)?;
-    mint(state, gateway, request, token, claim.epoch, now_ms)
+    mint(state, gateway, request, request_sig, claim.epoch, now_ms)
 }
 
 /// A read grant: a token at epoch 0, which reads and never writes. It
@@ -1659,23 +1740,24 @@ fn grant_read<S: State>(
     state: &mut S,
     gateway: GatewayId,
     request: &PairRequest,
-    token: &Token,
+    request_sig: Signature,
     now_ms: i64,
 ) -> Result<Paired, Fault> {
     state
         .vault(&request.vault_id)?
         .ok_or(Refusal::Unauthorized)?;
-    mint(state, gateway, request, token, READ_EPOCH, now_ms)
+    mint(state, gateway, request, request_sig, READ_EPOCH, now_ms)
 }
 
-/// Mint a token. Its kind and its epoch must agree — a read at 0, a secret
+/// Mint a token record for the client-generated `token_hash` and persist its
+/// grant receipt. Its kind and its epoch must agree — a read at 0, a secret
 /// at 1, a claim at 2 or more — and a rule that would mint otherwise has a
 /// bug, which is a fault and never a token.
 fn mint<S: State>(
     state: &mut S,
     gateway: GatewayId,
     request: &PairRequest,
-    token: &Token,
+    request_sig: Signature,
     epoch: u64,
     now_ms: i64,
 ) -> Result<Paired, Fault> {
@@ -1687,16 +1769,29 @@ fn mint<S: State>(
     if !agrees {
         return Err(crate::rules::state::StoreFault::new("a token kind and epoch disagree").into());
     }
+    if state.token(&request.token_hash)?.is_some()
+        || state.revoked_token(&request.token_hash)?.is_some()
+    {
+        return Err(Refusal::Unauthorized.into());
+    }
     state.put_token(&TokenRecord {
-        hash: token.hash(),
+        hash: request.token_hash,
         vault: request.vault_id,
         epoch,
         kind: request.kind,
         label: request.label.clone(),
         created_at_ms: now_ms,
     })?;
+    state.put_grant_receipt(&GrantReceipt {
+        vault: request.vault_id,
+        request_sig,
+        token_hash: request.token_hash,
+        kind: request.kind,
+        epoch,
+        created_at_ms: now_ms,
+    })?;
     Ok(Paired {
-        token: *token,
+        token_hash: request.token_hash,
         epoch,
         gateway_id: gateway,
     })

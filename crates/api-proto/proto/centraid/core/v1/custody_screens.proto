@@ -62,14 +62,9 @@ message WordsMakeState {
   string accessibility_label = 12;
   // SHOW: the label of "Save a copy" (`SaveCopy`). Empty in every other phase.
   string save_label = 13;
-  // CHOOSE: the checkbox that keeps this vault on its own 24 words
-  // (`OwnToggled`); `own_on` is whether it is ticked. Empty hides it.
-  string own_label = 14;
-  bool own_on = 15;
-  // CHOOSE: the vault's name, as typed (`NameTyped`). A vault on its own words
-  // needs one: it is how a restore lists it. Empty label hides the field.
-  string name_label = 16;
-  string name = 17;
+  // 14-17 were `own_label`, `own_on`, `name_label`, `name` (multi-vault / custom-seed, stripped).
+  reserved 14, 15, 16, 17;
+  reserved "own_label", "own_on", "name_label", "name";
   // The flow is over; the shell pops the screen.
   bool finished = 18;
   // Set with `finished` after a vault was made: the sentence Home's status line
@@ -89,13 +84,16 @@ message WordsMakeState {
     // This phone holds a key from another phone and no record of which vaults
     // it made: restore them first (R-1047-E2).
     PHASE_RESTORE_FIRST = 5;
-    // A phone whose words already root its vaults makes the next one here: a
-    // name, and whether it is kept on its own words (R-1047-E18).
-    PHASE_CHOOSE = 6;
+    // 6 was `PHASE_CHOOSE` (multi-vault / custom-seed, stripped).
+    reserved 6;
+    reserved "PHASE_CHOOSE";
   }
 }
 
 message WordsMakeEvent {
+  // 5 and 6 were `own` (`WordsOwnToggled`) and `name` (`WordsNameTyped`), stripped.
+  reserved 5, 6;
+  reserved "own", "name";
   oneof kind {
     // The phase's primary control, whatever it is labelled.
     WordsPrimary primary = 1;
@@ -104,10 +102,6 @@ message WordsMakeEvent {
     WordsDismissed dismissed = 3;
     // INTENT: open the restore screen.
     WordsRestoreTapped restore = 4;
-    // The own-words checkbox was tapped. CHOOSE only.
-    WordsOwnToggled own = 5;
-    // The name field changed. CHOOSE only.
-    WordsNameTyped name = 6;
     // "Save a copy": the words go to the platform's share sheet as one line.
     WordsSaveCopy save_copy = 7;
   }
@@ -119,23 +113,9 @@ message WordsDismissed {}
 message WordsRestoreTapped {}
 message WordsSaveCopy {}
 
-message WordsOwnToggled {
-  bool on = 1;
-}
-
-message WordsNameTyped {
-  string text = 1;
-}
-
 // ---------------------------------------------------------------------------
 // words.enter: type the words back
 // ---------------------------------------------------------------------------
-
-message WordsRestoreRow {
-  string name = 1;
-  string detail = 2;
-  string state = 3;
-}
 
 message WordsEnterState {
   Phase phase = 1;
@@ -170,10 +150,9 @@ message WordsEnterState {
   // ENTERING a held-seed restore: the control that sends `UseWords` and draws
   // the grid instead. Empty hides it.
   string words_label = 19;
-  // ENTERING a held-seed restore: each vault on its own words the keychain also
-  // carried, by name (R-1047-E18), under `held_keys_label`.
-  repeated string held_keys = 20;
-  string held_keys_label = 21;
+  // 20 and 21 were `held_keys` and `held_keys_label` (custom-seed vaults, stripped).
+  reserved 20, 21;
+  reserved "held_keys", "held_keys_label";
   // THE PAIRING CODE IS SCANNED AS WELL AS PASTED. With a camera the control
   // opens it (`scan_camera`); without one it opens the photo picker. What it
   // reads comes back as `Scanned` and fills `endpoint`; a photo with no square
@@ -197,9 +176,9 @@ message WordsEnterState {
   // claimed until the member picks the first.
   repeated WordsOfferRow offer_rows = 29;
   string another_label = 30;
-  // WORKING a restore (#1209, R3): the three classes in the order they come back, each with what
-  // it is and where it stands ("Restoring", "Next", "Then"). Empty for a re-key.
-  repeated WordsRestoreRow restore_rows = 31;
+  // 31 was `restore_rows`: the working screen draws no form and no rows (BA-9, RestoreWorking).
+  reserved 31;
+  reserved "restore_rows";
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;
@@ -208,6 +187,9 @@ message WordsEnterState {
     PHASE_DONE = 3;
     // The restore found an older backup to offer in place of the newest (#1188, B5).
     PHASE_OFFER = 4;
+    // The restore stopped with nothing to take (BA-9): no backup here opens, a newer Centraid
+    // made it, or the claim landed and keeping it failed. `offer_rows` names the device.
+    PHASE_STOPPED = 5;
   }
 }
 

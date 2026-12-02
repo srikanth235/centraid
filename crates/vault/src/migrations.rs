@@ -52,6 +52,29 @@ pub struct Migration {
 /// order, and the rows founding seeds. Rung one.
 pub const BASELINE_SQL: &str = include_str!("../../../contracts/migrations/001_baseline.sql");
 
+/// The words `column`'s `CHECK (column IN (...))` allows in the baseline DDL's `table`.
+///
+/// # Panics
+/// When the baseline has no such table or no such check.
+#[must_use]
+pub fn check_words(table: &str, column: &str) -> Vec<String> {
+    let start = BASELINE_SQL
+        .find(&format!("CREATE TABLE {table} ("))
+        .unwrap_or_else(|| panic!("no table {table}"));
+    let body = &BASELINE_SQL[start..];
+    let body = &body[..body.find(") STRICT;").unwrap_or(body.len())];
+    let needle = format!("CHECK ({column} IN (");
+    let at = body
+        .find(&needle)
+        .unwrap_or_else(|| panic!("no CHECK on {table}.{column}"));
+    let list = &body[at + needle.len()..];
+    let list = &list[..list.find(')').unwrap_or(list.len())];
+    list.split(',')
+        .map(|word| word.trim().trim_matches('\'').to_owned())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
 /// The ladder, in order. Rung one is the baseline.
 ///
 /// A NEW RUNG IS APPENDED, NEVER INSERTED. Before the first release the
@@ -63,6 +86,31 @@ pub const LADDER: &[Migration] = &[Migration {
     name: "baseline",
     sql: BASELINE_SQL,
 }];
+
+/// The index file's baseline (#1214, A15): the derived tables (`search`, `search_past`, the word
+/// list, `alert`, the spatial index) and its one state row. Its own ladder, with its own
+/// `application_id` ([`crate::format::INDEX_APPLICATION_ID`]); founded beside the vault and
+/// attached to its connection ([`crate::file`]).
+pub const INDEX_BASELINE_SQL: &str =
+    include_str!("../../../contracts/migrations/index/001_index.sql");
+
+/// The index ladder, in order. Rung one is its baseline; it is appended to like the vault's.
+pub const INDEX_LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "index baseline",
+    sql: INDEX_BASELINE_SQL,
+}];
+
+/// The `user_version` an index file this build wrote carries.
+#[must_use]
+pub fn index_head_version() -> i64 {
+    INDEX_LADDER.last().map_or(0, |rung| rung.version)
+}
+
+/// Run every index rung above `from` on a connection to the index file itself.
+pub fn run_index_from(connection: &Connection, from: i64) -> Result<i64> {
+    run_rungs(connection, INDEX_LADDER, from)
+}
 
 /// The `user_version` a file this build wrote carries.
 #[must_use]
@@ -234,7 +282,10 @@ mod tests {
                 "`{table}` is missing from the baseline"
             );
         }
-        assert!(BASELINE_SQL.contains("CREATE VIRTUAL TABLE search "));
+        // The derived tables are not the vault's: they are the index file's own ladder.
+        assert!(!BASELINE_SQL.contains("CREATE VIRTUAL TABLE search "));
+        assert!(INDEX_BASELINE_SQL.contains("CREATE VIRTUAL TABLE search "));
+        assert!(INDEX_BASELINE_SQL.contains("CREATE TABLE alert "));
     }
 
     #[test]

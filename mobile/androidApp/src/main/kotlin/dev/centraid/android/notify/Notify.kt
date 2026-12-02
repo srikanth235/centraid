@@ -3,6 +3,7 @@ package dev.centraid.android.notify
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -16,49 +17,52 @@ import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import centraid.core.v1.NotificationAnswered
 import centraid.core.v1.DeliveredNotification
+import centraid.core.v1.Envelope
+import centraid.core.v1.NotificationAction
+import centraid.core.v1.NotificationAnswered
+import centraid.core.v1.NotificationCategory
 import centraid.core.v1.NotificationPermission
 import centraid.core.v1.NotificationVerb
 import centraid.core.v1.NotificationsScheduled
+import centraid.core.v1.NotifyLaunched
+import centraid.core.v1.NotifyPress
+import centraid.core.v1.NotifyPressOutcome
+import centraid.core.v1.NotifyPresses
+import centraid.core.v1.NotifyRequest
 import centraid.core.v1.PendingNotification
+import centraid.core.v1.Request
 import centraid.core.v1.ScheduleNotifications
-import centraid.core.v1.ShellFact
 import dev.centraid.android.MainActivity
 import dev.centraid.android.session.AppSession
+import dev.centraid.core.CentraidCore
+import dev.centraid.core.CoreOutcome
+import java.util.Locale
+import java.util.TimeZone
 import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * ANDROID'S NOTIFICATIONS, AS AGENDA ASKS FOR THEM (#1173).
- *
- * Rust sends future alarms and explicit delivered-card withdrawals (`ScheduleNotifications`).
- * This performs both and reports the actual delivered cards. Every word (titles, bodies, the
- * channel's name, each button's label) is Rust's.
- * The alarms are `AlarmManager`'s and the record of them is [NotifyStore]; a reboot re-arms from it
- * ([NotifyBootReceiver]), an alarm posts from it ([NotifyAlarmReceiver]) and a button or tap is reported
- * as `ShellFact.notification_answered` ([NotifyActionReceiver], [NotifyTaps]).
- *
- * EXACT OR INEXACT: `SCHEDULE_EXACT_ALARM` is declared (not `USE_EXACT_ALARM`; see the manifest). Exact
- * (`setExactAndAllowWhileIdle`) while the platform lets this app, which is always below API 31; else
- * `setAndAllowWhileIdle`, a few minutes late at worst. The member is never sent to settings for it.
- */
 internal object Notify {
-    const val CHANNEL: String = "agenda-reminders"
-
-    /** The backup warnings' own channel, so switching off reminders does not silence them (and the reverse). */
+    const val CHANNEL: String = "reminders"
     const val BACKUP_CHANNEL: String = "backup-warnings"
     const val EXTRA_ID: String = "dev.centraid.notify.ID"
     const val EXTRA_VERB: String = "dev.centraid.notify.VERB"
+    const val EXTRA_ENTITY_ID: String = "dev.centraid.notify.ENTITY_ID"
+    const val EXTRA_DATE_ID: String = "dev.centraid.notify.DATE_ID"
+    const val EXTRA_FIELD_ID: String = "dev.centraid.notify.FIELD_ID"
+    const val EXTRA_OPEN_URL: String = "dev.centraid.notify.OPEN_URL"
+    const val EXTRA_OWNER_VAULT_ID: String = "dev.centraid.notify.OWNER_VAULT_ID"
+    const val PENDING_CAP: Int = 50
+    internal const val ANSWER_GRACE_MS: Long = 8_000L
     private const val EXTRA_FINGERPRINT: String = "dev.centraid.notify.SOURCE_FINGERPRINT"
+    private val NON_TASK_TARGET_CATEGORIES: Set<String> = setOf(
+        "alert.event",
+        "alert.person",
+        "alert.locker_item",
+        "event",
+        "person",
+        "locker_item",
+    )
 
-    /**
-     * How long a button's session is held for its matching terminal answer to be performed, including
-     * any durable receipt write. This bounds a performer that never completes and stays under the
-     * ten seconds `goAsync` gives a receiver.
-     */
-    private const val ANSWER_GRACE_MS: Long = 8_000L
-
-    /** Only the matching fully performed answer releases its OS background window. */
     private val performed = NotifyAnswers()
 
     /** The tag every notification is posted under (with id 0), so one is cancelled by its id alone. */
@@ -72,6 +76,9 @@ internal object Notify {
         val app = context.applicationContext
         val store = NotifyStore(app)
         val manager = NotificationManagerCompat.from(app)
+        if (request.owner_vault_id != store.activeOwner()) {
+            return NotificationsScheduled(delivered = delivered(app, store.activeOwner()))
+        }
         val held = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         val permission = when (
@@ -94,12 +101,15 @@ internal object Notify {
             }
         }
         val count = when (permission) {
-            NotificationPermission.NOTIFICATION_PERMISSION_GRANTED -> hold(app, store, manager, request)
+            NotificationPermission.NOTIFICATION_PERMISSION_GRANTED ->
+                if (request.owner_vault_id == store.activeOwner()) hold(app, store, manager, request) else 0
             // REFUSED IS QUIET: everything held goes, nothing is scheduled and nothing is said.
             NotificationPermission.NOTIFICATION_PERMISSION_DENIED -> {
-                store.load().all.forEach { cancel(app, manager, it.notification_id) }
-                delivered(app).forEach { manager.cancel(it.notification_id, SLOT) }
-                store.save(ScheduleNotifications())
+                if (request.owner_vault_id == store.activeOwner()) {
+                    store.load(request.owner_vault_id).all.forEach { cancel(app, manager, it.notification_id) }
+                    delivered(app, request.owner_vault_id).forEach { manager.cancel(it.notification_id, SLOT) }
+                    store.save(ScheduleNotifications(owner_vault_id = request.owner_vault_id))
+                }
                 0
             }
             else -> 0
@@ -124,17 +134,18 @@ internal object Notify {
             channel_shown = channel?.name?.toString().orEmpty(),
             backup_channel_off = backup != null && backup.importance == NotificationManagerCompat.IMPORTANCE_NONE,
             backup_channel_shown = backup?.name?.toString().orEmpty(),
-            delivered = delivered(app),
+            delivered = delivered(app, request.owner_vault_id),
         )
     }
 
     /** Make the OS hold [request]'s set; how many alarms are pending now. */
     private fun hold(app: Context, store: NotifyStore, manager: NotificationManagerCompat, request: ScheduleNotifications): Int {
         val now = System.currentTimeMillis()
-        val recorded = store.load().all
-        val showing = showingIds(manager)
+        val owner = request.owner_vault_id
+        val recorded = store.load(owner).all
+        val showing = showingIds(manager, owner)
         val immediates = request.all.filter { it.immediate }.map { it.notification_id }.toSet()
-        val seen = NotifyPlan.rememberedImmediates(immediates, store.seenImmediates(), showing.toSet())
+        val seen = NotifyPlan.rememberedImmediates(immediates, store.seenImmediates(owner), showing.toSet())
         val plan = NotifyPlan.reconcile(
             wanted = request.all,
             live = request.live_ids,
@@ -158,7 +169,7 @@ internal object Notify {
                 .build(),
         )
         plan.removePending.forEach { cancelAlarm(app, it) }
-        plan.removeShowing.forEach { manager.cancel(it, SLOT) }
+        (plan.removeShowing + request.cancel_delivered_ids).distinct().forEach { manager.cancel(it, SLOT) }
 
         // THE RECORD FIRST: an alarm that fires the moment it is set finds its words in it.
         val next = request.copy(
@@ -174,19 +185,23 @@ internal object Notify {
         store.save(next)
         plan.schedule.forEach { arm(app, it.notification_id, it.fire_at_ms) }
         val posted = plan.post.filter { post(app, it, next) }.map { it.notification_id }
-        store.rememberImmediates(seen + posted)
+        store.rememberImmediates(seen + posted, owner)
         return plan.schedule.size
     }
 
     /** The ids of the notifications this app has on the screen now, asked of the OS and not remembered. */
-    private fun showingIds(manager: NotificationManagerCompat): List<String> =
-        manager.activeNotifications.filter { it.id == SLOT }.mapNotNull { it.tag }
+    private fun showingIds(manager: NotificationManagerCompat, ownerVaultId: String): List<String> =
+        manager.activeNotifications.filter { shown ->
+            shown.id == SLOT && shown.notification.extras.getString(EXTRA_OWNER_VAULT_ID).orEmpty() == ownerVaultId
+        }.mapNotNull { it.tag }
 
     /** An alarm fired: the notification it was set for, worded from the record. */
     fun deliver(context: Context, notificationId: String) {
         val app = context.applicationContext
         val store = NotifyStore(app)
-        val record = store.load()
+        val owner = store.activeOwner()
+        if (owner.isEmpty()) return
+        val record = store.load(owner)
         val item = record.all.firstOrNull { it.notification_id == notificationId } ?: return
         if (post(app, item, record) && !item.immediate && !store.deliveredTimed(item)) {
             // This is only a rearm cache. A failed disk commit cannot promise no replay after a crash.
@@ -198,11 +213,14 @@ internal object Notify {
     fun rearm(context: Context) {
         val app = context.applicationContext
         val store = NotifyStore(app)
-        val record = store.load()
-        if (record.all.isEmpty() || !NotificationManagerCompat.from(app).areNotificationsEnabled()) return
+        val owner = store.activeOwner()
+        if (owner.isEmpty() || !NotificationManagerCompat.from(app).areNotificationsEnabled()) return
+        val record = store.load(owner)
+        if (record.all.isEmpty()) return
         val now = System.currentTimeMillis()
+        val manager = NotificationManagerCompat.from(app)
         // ONE THAT ALREADY SOUNDED (its alarm fired before this broadcast) IS NOT SAID AGAIN.
-        val showing = showingIds(NotificationManagerCompat.from(app)).toSet()
+        val showing = showingIds(manager, owner).toSet()
         val kept = mutableListOf<PendingNotification>()
         for (item in record.all) {
             if (item.immediate) {
@@ -225,46 +243,153 @@ internal object Notify {
         store.save(record.copy(all = kept))
     }
 
-    /**
-     * A button was pressed (or the notification tapped): write it down FIRST, then tell Rust. The press
-     * leaves the outbox only once the core has taken it; a press the process could not deliver is sent
-     * again by [drain] at the next start (#1188, A6).
-     */
-    suspend fun answer(context: Context, notificationId: String, verb: Int) {
-        val press = NotifyOutbox(context).add(notificationId, verb) ?: return
-        // Only a durably recorded genuine gesture consumes the card.
-        NotificationManagerCompat.from(context.applicationContext).cancel(notificationId, SLOT)
-        deliverPress(context, press)
-    }
-
-    /** Replay only presses that have not received an exact terminal acknowledgement. */
-    suspend fun drain(context: Context) {
-        NotifyOutbox(context).pending().forEach { deliverPress(context, it) }
-    }
-
-    private suspend fun deliverPress(context: Context, press: NotifyOutbox.Press) {
-        val said = NotificationAnswered(
-            notification_id = press.notificationId,
-            verb = NotificationVerb.fromValue(press.verb) ?: NotificationVerb.NOTIFICATION_VERB_UNSPECIFIED,
-            press_id = press.pressId,
+    suspend fun answer(
+        context: Context,
+        notificationId: String,
+        verb: Int,
+        entityId: String = "",
+        dateId: String = "",
+        fieldId: String = "",
+        ownerVaultId: String = "",
+    ): Boolean {
+        val app = context.applicationContext
+        return answerWith(
+            outbox = NotifyOutbox(app),
+            cancelBanner = { id -> NotificationManagerCompat.from(app).cancel(id, SLOT) },
+            replay = { AppSession.use(app) { open -> replayPresses(app, open.core) } },
+            notificationId = notificationId,
+            verb = verb,
+            entityId = entityId,
+            dateId = dateId,
+            fieldId = fieldId,
+            ownerVaultId = ownerVaultId,
         )
-        // HELD UNTIL RUST'S ANSWER IS PERFORMED: the write answers with a new set (the receipt and its
-        // Undo, the reminder gone), and letting go of the session first would cancel its performer.
-        AppSession.use(context.applicationContext) { open ->
-            val waiting = performed.hold(said)
-            try {
-                if (waiting.owner) open.screens.shellFact(ShellFact(notification_answered = said))
-                withTimeoutOrNull(ANSWER_GRACE_MS) { waiting.done.await() }
-                // Expiry releases this receiver, never the durable outbox entry.
-            } finally {
-                performed.release(waiting)
+    }
+
+    internal suspend fun answerWith(
+        outbox: NotifyOutbox,
+        cancelBanner: (String) -> Unit,
+        replay: suspend (NotifyOutbox.Press) -> Unit,
+        notificationId: String,
+        verb: Int,
+        entityId: String = "",
+        dateId: String = "",
+        fieldId: String = "",
+        atMs: Long = System.currentTimeMillis(),
+        ownerVaultId: String = "",
+        replayTimeoutMs: Long = ANSWER_GRACE_MS,
+    ): Boolean {
+        val press = outbox.add(
+            notificationId = notificationId,
+            verb = verb,
+            entityId = entityId,
+            dateId = dateId,
+            fieldId = fieldId,
+            atMs = atMs,
+            ownerVaultId = ownerVaultId,
+        ) ?: return false
+        cancelBanner(notificationId)
+        withTimeoutOrNull(replayTimeoutMs) { replay(press) }
+        return true
+    }
+
+    suspend fun launched(context: Context, core: CentraidCore, ask: suspend () -> Boolean?): String? {
+        val outcome = core.call(
+            Envelope(
+                request_id = 0,
+                request = Request(
+                    notify = NotifyRequest(
+                        launched = NotifyLaunched(
+                            pending_cap = PENDING_CAP,
+                            zone = TimeZone.getDefault().id,
+                            locale = Locale.getDefault().toLanguageTag(),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val schedule = (outcome as? CoreOutcome.Answered)?.value?.response?.notify?.schedule ?: return null
+        if (!switchActiveOwner(context.applicationContext, schedule.owner_vault_id)) return null
+        applyAndReport(context, core, schedule, ask)
+        return schedule.owner_vault_id.ifEmpty { null }
+    }
+
+    suspend fun applyAndReport(
+        context: Context,
+        core: CentraidCore,
+        request: ScheduleNotifications,
+        ask: suspend () -> Boolean?,
+    ) {
+        val scheduled = schedule(context, request, ask)
+        core.call(
+            Envelope(
+                request_id = 0,
+                request = Request(notify = NotifyRequest(scheduled = scheduled)),
+            ),
+        )
+    }
+
+    suspend fun replayPresses(context: Context, core: CentraidCore) {
+        val outbox = NotifyOutbox(context)
+        val pending = outbox.pending()
+        if (pending.isEmpty()) return
+        val items = pending.map { press ->
+            NotifyPress(
+                id = press.pressId,
+                verb = NotificationVerb.fromValue(press.verb) ?: NotificationVerb.NOTIFICATION_VERB_UNSPECIFIED,
+                entity_id = press.entityId,
+                date_id = press.dateId,
+                field_id = press.fieldId,
+                at_ms = press.atMs,
+                key = press.pressId,
+                owner_vault_id = press.ownerVaultId,
+            )
+        }
+        val outcome = core.call(
+            Envelope(
+                request_id = 0,
+                request = Request(notify = NotifyRequest(presses = NotifyPresses(items = items))),
+            ),
+        )
+        val response = (outcome as? CoreOutcome.Answered)?.value?.response?.notify ?: return
+        val submitted = pending.associateBy(NotifyOutbox.Press::pressId)
+        response.results.forEach { result ->
+            val original = submitted[result.id] ?: return@forEach
+            if (result.owner_vault_id != original.ownerVaultId) return@forEach
+            when (result.outcome) {
+                NotifyPressOutcome.NOTIFY_PRESS_OUTCOME_APPLIED,
+                NotifyPressOutcome.NOTIFY_PRESS_OUTCOME_ALREADY,
+                NotifyPressOutcome.NOTIFY_PRESS_OUTCOME_EXPIRED,
+                NotifyPressOutcome.NOTIFY_PRESS_OUTCOME_WRONG_VAULT,
+                -> outbox.remove(result.id)
+                else -> Unit
             }
         }
+        response.schedule?.let { updated ->
+            applyAndReport(context, core, updated) { null }
+        }
+    }
+
+    suspend fun drain(context: Context) {
+        val app = context.applicationContext
+        if (NotifyOutbox(app).pending().isEmpty()) return
+        AppSession.use(app) { open -> replayPresses(app, open.core) }
     }
 
     private fun cancel(app: Context, manager: NotificationManagerCompat, notificationId: String) {
         cancelAlarm(app, notificationId)
         manager.cancel(notificationId, SLOT)
+    }
+
+    private fun switchActiveOwner(context: Context, nextOwner: String): Boolean {
+        val store = NotifyStore(context)
+        val previous = store.activeOwner()
+        if (previous == nextOwner) return true
+        val manager = NotificationManagerCompat.from(context)
+        // Empty `previous` can be a legacy unbound record from before owner-scoped partitions.
+        store.load(previous).all.forEach { cancel(context, manager, it.notification_id) }
+        delivered(context, previous).forEach { manager.cancel(it.notification_id, SLOT) }
+        return store.setActiveOwner(nextOwner)
     }
 
     private fun arm(app: Context, notificationId: String, atMs: Long) {
@@ -300,68 +425,107 @@ internal object Notify {
     private fun uriOf(kind: String, notificationId: String, verb: String): Uri =
         Uri.Builder().scheme("centraid-notify").authority(kind).appendPath(notificationId).appendPath(verb).build()
 
-    @SuppressLint("MissingPermission") // `areNotificationsEnabled` is checked first: no grant, nothing posted.
-    private fun post(app: Context, item: PendingNotification, record: ScheduleNotifications): Boolean {
-        val manager = NotificationManagerCompat.from(app)
-        if (!manager.areNotificationsEnabled()) return false
-        val open = PendingIntent.getActivity(
-            app,
-            NotifyPlan.requestCode(item.notification_id),
+    internal fun actionsFor(
+        item: PendingNotification,
+        categories: List<NotificationCategory>,
+    ): List<NotificationAction> {
+        if (item.category_id.isEmpty()) return emptyList()
+        val actions = categories.firstOrNull { it.category_id == item.category_id }?.actions.orEmpty()
+        return if (item.category_id in NON_TASK_TARGET_CATEGORIES) {
+            actions.filter { it.verb != NotificationVerb.NOTIFICATION_VERB_DONE }
+        } else {
+            actions
+        }
+    }
+
+    internal fun contentIntentFor(app: Context, item: PendingNotification): Intent =
+        if (item.open_url.isNotEmpty()) {
+            Intent(Intent.ACTION_VIEW, Uri.parse(item.open_url), app, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra(EXTRA_OPEN_URL, item.open_url)
+                .putExtra(EXTRA_ID, item.notification_id)
+                .putExtra(EXTRA_OWNER_VAULT_ID, item.owner_vault_id)
+                .putExtra(EXTRA_VERB, NotificationVerb.NOTIFICATION_VERB_OPEN.value)
+        } else {
             Intent(app, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .setData(uriOf("open", item.notification_id, ""))
                 .putExtra(EXTRA_ID, item.notification_id)
-                .putExtra(EXTRA_VERB, NotificationVerb.NOTIFICATION_VERB_OPEN.value),
+                .putExtra(EXTRA_OWNER_VAULT_ID, item.owner_vault_id)
+                .putExtra(EXTRA_VERB, NotificationVerb.NOTIFICATION_VERB_OPEN.value)
+        }
+
+    internal fun buildNotification(app: Context, item: PendingNotification, record: ScheduleNotifications): Notification {
+        val open = PendingIntent.getActivity(
+            app,
+            NotifyPlan.requestCode(item.notification_id),
+            contentIntentFor(app, item),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val backupWarning = item.channel_id == "backup"
         val builder = NotificationCompat.Builder(app, if (backupWarning) BACKUP_CHANNEL else CHANNEL)
-            // THE PLATFORM'S OWN REMINDER GLYPH: the app ships no drawable of its own (as `BackupNotices`).
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(item.title)
             .setContentText(item.body)
             .setWhen(item.fire_at_ms)
             .setCategory(if (backupWarning) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
-            // WHAT THE LOCK SCREEN SHOWS IS DECIDED IN RUST: with "show details" off the title and body
-            // it sends already say only that something is due, so the notification itself is public.
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open)
-            .addExtras(Bundle().apply { putString(EXTRA_FINGERPRINT, item.source_fingerprint) })
+            .addExtras(Bundle().apply {
+                putString(EXTRA_FINGERPRINT, item.source_fingerprint)
+                putString(EXTRA_OWNER_VAULT_ID, item.owner_vault_id)
+            })
         if (item.thread_id.isNotEmpty()) builder.setGroup(item.thread_id)
-        val buttons = record.categories.firstOrNull { it.category_id == item.category_id && item.category_id.isNotEmpty() }
-        buttons?.actions.orEmpty().forEach { action ->
+        actionsFor(item, record.categories).forEach { action ->
             val answered = PendingIntent.getBroadcast(
                 app,
                 NotifyPlan.requestCode(item.notification_id + "#" + action.verb.value),
                 Intent(app, NotifyActionReceiver::class.java)
                     .setData(uriOf("verb", item.notification_id, action.verb.value.toString()))
                     .putExtra(EXTRA_ID, item.notification_id)
-                    .putExtra(EXTRA_VERB, action.verb.value),
+                    .putExtra(EXTRA_VERB, action.verb.value)
+                    .putExtra(EXTRA_ENTITY_ID, item.entity_id)
+                    .putExtra(EXTRA_DATE_ID, item.date_id)
+                    .putExtra(EXTRA_FIELD_ID, item.field_id)
+                    .putExtra(EXTRA_OWNER_VAULT_ID, item.owner_vault_id),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            // DONE, SNOOZE AND THE REST WORK FROM THE LOCK SCREEN with no unlock (#1188, NA4): a broadcast
-            // that records the press, never an activity. Each is reversible through Undo and history.
             builder.addAction(
                 NotificationCompat.Action.Builder(0, action.label, answered).setAuthenticationRequired(false).build(),
             )
         }
-        manager.notify(item.notification_id, SLOT, builder.build())
+        return builder.build()
+    }
+
+    @SuppressLint("MissingPermission") // `areNotificationsEnabled` is checked first: no grant, nothing posted.
+    private fun post(app: Context, item: PendingNotification, record: ScheduleNotifications): Boolean {
+        val manager = NotificationManagerCompat.from(app)
+        if (!manager.areNotificationsEnabled()) return false
+        manager.notify(item.notification_id, SLOT, buildNotification(app, item, record))
         return true
     }
 
-    /** Only this performer's tagged cards; unrelated foreground-service notices are untouched. */
-    private fun delivered(app: Context): List<DeliveredNotification> =
+    private fun delivered(app: Context, ownerVaultId: String): List<DeliveredNotification> =
         app.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
             .filter { it.id == SLOT && it.tag != null }
             .mapNotNull { shown ->
                 val id = shown.tag ?: return@mapNotNull null
-                if (!id.startsWith("task|") && !id.startsWith("event|") && !id.startsWith("receipt|") && !id.startsWith("paused|")) {
+                val owner = shown.notification.extras.getString(EXTRA_OWNER_VAULT_ID).orEmpty()
+                if (owner != ownerVaultId) return@mapNotNull null
+                if (
+                    !id.startsWith("alert|") &&
+                    !id.startsWith("task|") &&
+                    !id.startsWith("event|") &&
+                    !id.startsWith("receipt|") &&
+                    !id.startsWith("paused|")
+                ) {
                     return@mapNotNull null
                 }
                 DeliveredNotification(
                     notification_id = id,
                     source_fingerprint = shown.notification.extras.getString(EXTRA_FINGERPRINT).orEmpty(),
+                    owner_vault_id = owner,
                 )
             }
 }

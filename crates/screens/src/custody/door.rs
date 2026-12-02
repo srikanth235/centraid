@@ -201,6 +201,7 @@ pub struct RestoreAnswer {
     /// The tokens the restore's claims minted. The shell keeps them in the device store (#1191 E12);
     /// the core holds none on disk.
     pub tokens: Vec<MintedToken>,
+    pub credentials_to_store: Vec<wire::GatewayToken>,
 }
 
 /// One token a claim minted, with the path of the vault file it belongs to. Never printed.
@@ -281,6 +282,7 @@ impl RestoreAnswer {
             offers: self.offers.clone(),
             unproven: self.unproven.clone(),
             tokens: self.tokens.clone(),
+            credentials_to_store: self.credentials_to_store.clone(),
         }
     }
 
@@ -297,6 +299,10 @@ impl RestoreAnswer {
             offers: answers.iter().flat_map(|a| a.offers.clone()).collect(),
             unproven: answers.iter().flat_map(|a| a.unproven.clone()).collect(),
             tokens: answers.iter().flat_map(|a| a.tokens.clone()).collect(),
+            credentials_to_store: answers
+                .iter()
+                .flat_map(|a| a.credentials_to_store.clone())
+                .collect(),
         }
     }
 }
@@ -340,6 +346,7 @@ pub fn restore_request(source: &Source, payload: &str) -> Option<wire::RestoreRe
 #[must_use]
 pub fn restore_answer(response: &wire::RestoreResponse) -> RestoreAnswer {
     RestoreAnswer {
+        credentials_to_store: response.credentials_to_store.clone(),
         vaults: response
             .vaults
             .iter()

@@ -73,14 +73,22 @@ use crate::error::{CoreError, Result};
 /// Built at `centraid_open` from the seed the shell handed in
 /// (`CONTRACT.md` §4b), and dropped when the handle is.
 pub struct Keyring {
-    /// The vault's own keys, at its derivation index — including Locker's
-    /// `K` (`seed / vault'(i) / locker'`, #1047 Q-1047-11), which a Locker
-    /// unlock copies into its session and a relock zeroes there, and the
-    /// identity key a claim is signed with.
-    pub vault: centraid_identity::VaultKeys,
+    /// The vault's long-lived non-Locker keys.
+    pub vault: PhoneVaultKeys,
     /// `K_backup` and `K_name`: every part is sealed under the first and
     /// named under the second (#1080, "Identity, keys and names").
     pub backup: BackupKeys,
+    pub(crate) locker_seed: Option<centraid_identity::Seed>,
+}
+
+/// The keys the phone keeps available outside a Locker unlock session.
+pub struct PhoneVaultKeys {
+    /// The vault's derivation index.
+    pub index: u32,
+    /// The vault identity used to sign requests.
+    pub identity: centraid_identity::VaultIdentityKey,
+    /// The root key used for backup sealing.
+    pub root: centraid_identity::VaultRootKey,
 }
 
 impl Keyring {
@@ -96,14 +104,32 @@ impl Keyring {
                     detail: format!("the vault seed will not derive: {error}"),
                 }
             })?;
-        Ok(Self::of(vault))
+        let mut keyring = Self::of(vault);
+        keyring.locker_seed = Some(seed.clone());
+        Ok(keyring)
     }
 
     /// The keyring over keys already derived.
     #[must_use]
     pub fn of(vault: centraid_identity::VaultKeys) -> Self {
+        let centraid_identity::VaultKeys {
+            index,
+            identity,
+            root,
+            locker,
+        } = vault;
+        drop(locker);
+        let vault = PhoneVaultKeys {
+            index,
+            identity,
+            root,
+        };
         let backup = keys_from_root(vault.root.as_bytes());
-        Self { vault, backup }
+        Self {
+            vault,
+            backup,
+            locker_seed: None,
+        }
     }
 
     /// The vault's id: its identity public key.
@@ -138,6 +164,8 @@ pub(crate) struct GatewayNotes {
     /// Whether the last read-back found missing or damaged chunks at this gateway, until a clean
     /// repair or clean read-back clears it.
     pub damaged: bool,
+    /// Whether the last pass reached this gateway over a relayed connection (in-memory only).
+    pub relayed: bool,
 }
 
 /// THE PLANE'S FILES FOR ONE VAULT, beside the vault file, stated once.
@@ -175,11 +203,13 @@ pub struct Plane {
     snapshot_owed: std::sync::atomic::AtomicBool,
     /// What the last pass learned of each gateway that the status shows and does not dial for.
     notes: std::sync::Mutex<BTreeMap<String, GatewayNotes>>,
-    /// The last snapshot or OS bundle could not be staged for want of room.
+    /// The last snapshot could not be staged for want of room.
     no_room: std::sync::atomic::AtomicBool,
     /// Whether an unlocked snapshot is actively running in this process, so in-process writes
     /// skip `fold_wal_if_oversized` while the snapshot pins the WAL.
     snapshot_in_flight: std::sync::atomic::AtomicBool,
+    /// Optional Pkarr relay override (`CoreConfig::pkarr_relays`).
+    pkarr_relays: Option<Vec<String>>,
 }
 
 impl Plane {
@@ -198,7 +228,21 @@ impl Plane {
             notes: std::sync::Mutex::new(BTreeMap::new()),
             no_room: std::sync::atomic::AtomicBool::new(false),
             snapshot_in_flight: std::sync::atomic::AtomicBool::new(false),
+            pkarr_relays: None,
         }
+    }
+
+    /// Override the Pkarr relay URLs for short-code pairing and encrypted discovery.
+    #[must_use]
+    pub fn with_pkarr_relays(mut self, relays: Option<Vec<String>>) -> Self {
+        self.pkarr_relays = relays;
+        self
+    }
+
+    /// Configured Pkarr relay override, if any.
+    #[must_use]
+    pub fn pkarr_relays(&self) -> Option<&[String]> {
+        self.pkarr_relays.as_deref()
     }
 
     /// Remember what a drain request said (the rule and the link).
@@ -553,7 +597,6 @@ pub fn wire_destination(gateway: &Gateway) -> wire::Destination {
         gateway_id: gateway.gateway_id.clone(),
         label: gateway.label.clone(),
         addrs: gateway.addrs.clone(),
-        cert_der: gateway.cert_der.clone(),
         last_seen_ms: gateway
             .reach_ms
             .and_then(|ms| i64::try_from(ms).ok())
@@ -573,7 +616,6 @@ pub fn wire_destination(gateway: &Gateway) -> wire::Destination {
         reach: wire::WaitReason::Unspecified as i32,
         rolled_back: gateway.regressed,
         paired_at_ms: i64::try_from(gateway.paired_ms).unwrap_or(0),
-        waiting_apps: Vec::new(),
         refused_limit_bytes: 0,
         reach_state: wire::DestinationReach::Unspecified as i32,
         held_count: 0,
@@ -583,6 +625,246 @@ pub fn wire_destination(gateway: &Gateway) -> wire::Destination {
         sample_of: 0,
         manifest_unreadable: false,
         classes: Vec::new(),
+        relay_url: gateway.relay_url.clone().unwrap_or_default(),
+    }
+}
+
+/// How long a best-effort Pkarr discovery publish may wait so air-gapped
+/// `--relay off` pairing or forgetting never stalls or fails.
+const DISCOVERY_PUBLISH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether `relay` names a custom (self-hosted) relay rather than iroh's
+/// default public relay network (`*.iroh.network` / `*.iroh.link`).
+#[must_use]
+pub(crate) fn is_custom_relay_url(relay: Option<&str>) -> bool {
+    let Some(raw) = relay.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let without_scheme = raw.split_once("://").map_or(raw, |(_, rest)| rest);
+    let authority = without_scheme.split('/').next().unwrap_or("");
+    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+        bracketed.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let lower = host.to_ascii_lowercase();
+    !(lower.ends_with(".iroh.network")
+        || lower == "iroh.network"
+        || lower.ends_with(".iroh.link")
+        || lower == "iroh.link")
+}
+
+/// Allocate a free `CD2` discovery slot (`0..MAX_DISCOVERY_SLOTS`), reusing the
+/// gateway's existing slot on re-pair or any slot freed by forgetting.
+pub(crate) fn allocate_discovery_slot(
+    state: &DeviceState,
+    existing_gateway_id: Option<&str>,
+) -> Result<u8> {
+    use centraid_gateway::rules::discovery::MAX_DISCOVERY_SLOTS;
+
+    let rows = state.gateways().map_err(plane_error)?;
+    if let Some(existing_id) = existing_gateway_id
+        && let Some(row) = rows.iter().find(|r| r.gateway_id == existing_id)
+        && let Some(slot) = row.discovery_slot
+        && slot < MAX_DISCOVERY_SLOTS
+    {
+        return Ok(slot);
+    }
+    let mut used = [false; MAX_DISCOVERY_SLOTS as usize];
+    for row in &rows {
+        if existing_gateway_id.is_some_and(|id| row.gateway_id == id) {
+            continue;
+        }
+        if let Some(slot) = row.discovery_slot
+            && (slot as usize) < used.len()
+        {
+            used[slot as usize] = true;
+        }
+    }
+    for (index, taken) in used.iter().enumerate() {
+        if !taken {
+            return Ok(u8::try_from(index).unwrap_or(0));
+        }
+    }
+    Err(CoreError::InvalidRequest {
+        detail: format!(
+            "at most {MAX_DISCOVERY_SLOTS} gateways can be paired at once; forget one before pairing another"
+        ),
+    })
+}
+
+/// Publish one gateway's `CD2` discovery slot (or an `active: false` tombstone)
+/// to Pkarr and, for non-`--relay off` active gateways, push the signed packet
+/// bytes to the gateway for hourly blind re-announcement.
+///
+/// Clears `discovery_dirty` via `set_discovery_published` only when publish
+/// succeeds; on failure leaves `discovery_dirty = true` so the next drain
+/// retries.
+pub(crate) fn publish_discovery_slot_for(
+    plane: &Plane,
+    keyring: &Keyring,
+    state: &DeviceState,
+    row: &centraid_vault::backup::state::Gateway,
+    active: bool,
+    runtime: &tokio::runtime::Handle,
+) -> bool {
+    use centraid_gateway::client::pkarr::{
+        build_discovery_slot_packet, default_pkarr_client, pkarr_client_with_relays,
+        publish_discovery_slot,
+    };
+    use centraid_gateway::client::{Client, Destination};
+    use centraid_gateway::rules::discovery::{DISCOVERY_VERSION, DiscoverySlot};
+
+    let Some(slot_num) = row.discovery_slot else {
+        return true;
+    };
+    let Ok(gw) = link::gateway_of(&row.gateway_id) else {
+        return false;
+    };
+    let updated_ms = i64::try_from(now_ms()).unwrap_or(i64::MAX);
+    let slot = DiscoverySlot {
+        v: DISCOVERY_VERSION,
+        slot: slot_num,
+        updated_ms,
+        active,
+        gw,
+        relay_custom: row.relay_custom,
+        relay: active.then(|| row.relay_url.clone()).flatten(),
+        addrs: if active {
+            row.addrs.clone()
+        } else {
+            Vec::new()
+        },
+    };
+    let k_backup = *keyring.backup.k_backup();
+    let relays = plane.pkarr_relays().map(ToOwned::to_owned);
+    let packet = if matches!(relays.as_deref(), Some([])) {
+        match build_discovery_slot_packet(&k_backup, &slot) {
+            Ok(packet) => Some(packet),
+            Err(error) => {
+                tracing::debug!(%error, slot = slot_num, "CD2 discovery packet build failed");
+                None
+            }
+        }
+    } else {
+        let pkarr = match relays.as_deref() {
+            Some(list) => {
+                let refs: Vec<&str> = list.iter().map(String::as_str).collect();
+                pkarr_client_with_relays(&refs)
+            }
+            None => default_pkarr_client(),
+        };
+        match pkarr {
+            Ok(pkarr) => {
+                let outcome = runtime.block_on(async {
+                    tokio::time::timeout(DISCOVERY_PUBLISH_TIMEOUT, async {
+                        let packet = publish_discovery_slot(&k_backup, &slot, &pkarr).await?;
+                        let visible = centraid_gateway::client::pkarr::resolve_discovery_slot(
+                            &k_backup, slot_num, &pkarr,
+                        )
+                        .await?;
+                        Ok::<_, centraid_gateway::client::pkarr::PkarrError>(
+                            visible.filter(|read| read == &slot).map(|_| packet),
+                        )
+                    })
+                    .await
+                });
+                match outcome {
+                    Ok(Ok(packet)) => packet,
+                    Ok(Err(error)) => {
+                        tracing::debug!(%error, slot = slot_num, "Pkarr CD2 slot publish failed");
+                        None
+                    }
+                    Err(_) => {
+                        tracing::debug!(slot = slot_num, "Pkarr CD2 slot publish timed out");
+                        None
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::debug!(%error, slot = slot_num, "Pkarr client creation failed");
+                None
+            }
+        }
+    };
+    let Some(packet) = packet else {
+        return false;
+    };
+    if active && row.relay_url.is_some() {
+        let Some(token) = plane.tokens().get(&row.gateway_id).copied() else {
+            return false;
+        };
+        let client = Client::new(
+            &Destination {
+                gateway_id: gw,
+                relay_url: row.relay_url.clone(),
+                addrs: row.addrs.clone(),
+                custom_relay: row.relay_custom,
+            },
+            token,
+        );
+        let bytes = packet.as_bytes().to_vec();
+        let push = runtime.block_on(async {
+            tokio::time::timeout(
+                DISCOVERY_PUBLISH_TIMEOUT,
+                client.put_discovery_packet(&keyring.vault_id(), slot_num, bytes),
+            )
+            .await
+        });
+        match push {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::debug!(%error, slot = slot_num, "gateway discovery packet push failed");
+                return false;
+            }
+            Err(_) => {
+                tracing::debug!(slot = slot_num, "gateway discovery packet push timed out");
+                return false;
+            }
+        }
+    }
+    if active {
+        let _ = state.set_discovery_published(&row.gateway_id, updated_ms);
+    }
+    true
+}
+
+/// Retry publishing every active gateway whose `CD2` discovery slot is marked
+/// dirty.
+pub(crate) fn sync_dirty_discovery_slots(
+    plane: &Plane,
+    keyring: &Keyring,
+    state: &DeviceState,
+    runtime: &tokio::runtime::Handle,
+) {
+    let Ok(rows) = state.gateways() else {
+        return;
+    };
+    for row in rows {
+        let expired = row.discovery_published_ms.is_none_or(|stamp| {
+            i64::try_from(now_ms())
+                .unwrap_or(i64::MAX)
+                .saturating_sub(stamp)
+                >= 24 * 60 * 60 * 1000
+        });
+        if (row.discovery_dirty || expired) && row.moved_epoch.is_none() {
+            let _ = publish_discovery_slot_for(plane, keyring, state, &row, true, runtime);
+        }
+    }
+    for (slot, id) in state.discovery_removals().unwrap_or_default() {
+        let mut row = centraid_vault::backup::state::Gateway::paired(
+            id.clone(),
+            Vec::new(),
+            None,
+            false,
+            String::new(),
+            1,
+            now_ms(),
+        );
+        row.discovery_slot = Some(slot);
+        if publish_discovery_slot_for(plane, keyring, state, &row, false, runtime) {
+            let _ = state.finish_discovery_removal(slot, &id);
+        }
     }
 }
 
@@ -804,20 +1086,22 @@ pub fn forget_destination(
     // The row goes (with what it confirmed); the token is read from memory first.
     let token = plane.tokens().get(&request.gateway_id).copied();
     state
-        .remove_gateway(&request.gateway_id)
+        .forget_gateway(&request.gateway_id)
         .map_err(plane_error)?;
     plane
         .notes
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(&request.gateway_id);
-    // THE DIRECTORY OF GATEWAYS CHANGED (E8): every gateway left owes a snapshot that writes it.
-    for left in state.gateways().map_err(plane_error)? {
+    plane.set_snapshot_owed(true);
+    if let Some(keyring) = keyring
+        && let Some(slot) = destination.discovery_slot
+        && publish_discovery_slot_for(plane, keyring, &state, &destination, false, runtime)
+    {
         state
-            .set_directory_dirty(&left.gateway_id, true)
+            .finish_discovery_removal(slot, &destination.gateway_id)
             .map_err(plane_error)?;
     }
-    plane.set_snapshot_owed(true);
     let revoked = keyring.is_some_and(|keyring| revoke(&destination, token, keyring, runtime));
     Ok(wire::ForgetDestinationResponse {
         forgotten: true,
@@ -841,18 +1125,10 @@ const ADDRESS_CAP: usize = 8;
 const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// **A paired gateway found again at new addresses** (`refresh_destination`,
-/// Q-1080-D3). The shell's foreground browse of `_centraid-gateway._tcp` hands
-/// over the addresses of whatever advertised this gateway's id; **the shell's
-/// match is a hint and this is the check**. Each candidate is dialled with the
-/// certificate this phone pinned at pairing, so a machine that only claims the
-/// id is refused by TLS, and must answer `GET /v1/info` with this gateway's own
+/// Q-1080-D3). Each candidate is dialled over iroh authenticating the gateway's
+/// 32-byte Ed25519 EndpointId and must answer `info` with this gateway's own
 /// id. The ones that did are recorded first, ahead of what the ledger had; the
 /// ones that did not are not recorded at all.
-///
-/// It sends no token and writes nothing to the gateway, and it changes only the
-/// addresses of one ledger row: the certificate, the token and every
-/// acknowledgement stay. A superseded phone refuses it like every other door
-/// that reaches a gateway ([`CoreError::VaultMoved`]).
 ///
 /// # Errors
 /// [`CoreError::VaultMoved`] for a phone a gateway superseded; the ledger's
@@ -862,7 +1138,7 @@ pub fn refresh_destination(
     runtime: &tokio::runtime::Handle,
     request: &wire::RefreshDestinationRequest,
 ) -> Result<wire::RefreshDestinationResponse> {
-    use centraid_gateway::client::Client;
+    use centraid_gateway::client::{Client, Destination};
 
     let state = plane.state()?;
     let Some(destination) = state.gateway(&request.gateway_id).map_err(plane_error)? else {
@@ -876,18 +1152,22 @@ pub fn refresh_destination(
             moved_at_ms: 0,
         });
     }
+    let gateway_id = link::gateway_of(&destination.gateway_id)?;
     let candidates = refresh_candidates(&request.candidates);
     let mut answered: Vec<String> = Vec::new();
     for candidate in candidates {
-        let client = Client::trusting(vec![candidate.clone()], destination.cert_der.clone());
+        let client = Client::first_contact(&Destination {
+            gateway_id,
+            relay_url: None,
+            addrs: vec![candidate.clone()],
+            custom_relay: false,
+        });
         let info = runtime.block_on(async {
             tokio::time::timeout(REFRESH_TIMEOUT, client.info())
                 .await
                 .ok()
                 .and_then(std::result::Result::ok)
         });
-        // THE GATEWAY'S OWN ID, NOT THE ADVERTISEMENT'S: TLS has already shown
-        // the certificate is the pinned one, and this is the second check.
         if info.is_some_and(|info| info.gateway_id.hex() == destination.gateway_id) {
             answered.push(candidate);
         }
@@ -901,6 +1181,9 @@ pub fn refresh_destination(
     let addrs = merge_refreshed_addrs(answered, &destination.addrs);
     let mut renewed = destination.clone();
     renewed.addrs.clone_from(&addrs);
+    if renewed.addrs != destination.addrs {
+        renewed.discovery_dirty = true;
+    }
     // The row is written over, and what it confirmed stays (the epoch is the same): only where
     // to reach it changed, which the directory records, so it is marked stale.
     state.add_gateway(&renewed).map_err(plane_error)?;
@@ -1016,16 +1299,9 @@ fn revoke(
 pub use status::backup_status;
 pub(crate) use status::restore_progress;
 
-/// THE MEMBER'S FIRST ITEM: the earliest `created_at` of a row they made or imported. One bounded
-/// read, a `MIN` per kind over the `entity_by_created` index (nothing is scanned or counted). The
-/// starter notes and the retired starter tasks are not the member's, and nor is the founding person.
+/// THE MEMBER'S FIRST ITEM: O(1) read of `vault.first_member_item_at`.
 pub(crate) fn first_item_ms(vault: &Vault) -> Option<i64> {
-    let titles: Vec<&str> = crate::starters::NOTES
-        .iter()
-        .map(|(title, _)| *title)
-        .chain(crate::starters::RETIRED_TASKS.iter().copied())
-        .collect();
-    centraid_vault::first_item::first_item_at(vault, &titles)
+    centraid_vault::first_item::first_item_at(vault)
         .and_then(|at| centraid_vault::clock::parse_iso_ms(&at))
 }
 
@@ -1104,8 +1380,9 @@ pub fn releasable(
         });
     }
     let state = plane.state()?;
-    // HELD WHOLE AT EVERY GATEWAY THIS PHONE FEEDS, and at least one: a file one gateway lacks
-    // is not safe to release.
+    // HELD WHOLE AND VERIFIED AT EVERY GATEWAY THIS PHONE FEEDS, and at least one: a file one
+    // gateway lacks, or a gateway whose current head has not passed "Check my backup", is not
+    // safe to release from the phone.
     let mut fed = 0_usize;
     let mut holders: BTreeMap<PlaintextHash, usize> = BTreeMap::new();
     for gateway in state.gateways().map_err(plane_error)? {
@@ -1113,6 +1390,16 @@ pub fn releasable(
             continue;
         }
         fed += 1;
+        let verified_at_head = gateway.checked_ms.is_some_and(|time| {
+            let age = i64::try_from(now_ms())
+                .unwrap_or(i64::MAX)
+                .saturating_sub(time);
+            (0..=centraid_gateway::rules::limits::GRACE_MS).contains(&age)
+        }) && gateway.checked_head.is_some()
+            && gateway.checked_head == gateway.conf.map(|(head, _)| head);
+        if !verified_at_head {
+            continue;
+        }
         for h in status::listed_hashes(&state, &keys.backup, gateway.oroot, Class::Originals) {
             *holders.entry(h).or_default() += 1;
         }
@@ -1208,16 +1495,34 @@ pub fn released(
     let ledger = plane.state()?;
     let mut recorded = 0_u32;
     let mut gone: BTreeSet<String> = BTreeSet::new();
+    let mut locators = BTreeSet::new();
+    for item in &request.locators {
+        if item.os_ref.is_empty() {
+            return Err(CoreError::InvalidRequest {
+                detail: "a released library item needs its identifier".to_owned(),
+            });
+        }
+        locators.insert((hash_of(&item.content_hash)?, item.os_ref.clone()));
+    }
     for raw in &request.content_hash {
-        let h = hash_of(raw)?;
-        let in_library = ledger
-            .local(&h)
+        let hash = hash_of(raw)?;
+        let refs: Vec<_> = ledger
+            .local_all(&hash)
             .map_err(plane_error)?
-            .is_some_and(|local| local.source == LocalSource::Os);
-        if in_library {
-            ledger.forget_local(&h).map_err(plane_error)?;
+            .into_iter()
+            .filter_map(|row| row.os_ref)
+            .collect();
+        if let [os_ref] = refs.as_slice() {
+            locators.insert((hash, os_ref.clone()));
+        }
+    }
+    for (hash, os_ref) in locators {
+        if ledger
+            .forget_local_ref(&hash, LocalSource::Os, Some(&os_ref))
+            .map_err(plane_error)?
+        {
             recorded = recorded.saturating_add(1);
-            gone.insert(h.to_hex());
+            gone.insert(hash.to_hex());
         }
     }
     let assets =
@@ -1311,17 +1616,31 @@ mod asked_tests {
 
 #[cfg(test)]
 mod first_item_tests {
-    use centraid_vault::clock::{FixedClock, SeededIds};
-    use centraid_vault::model::Kind;
+    use std::sync::Arc;
 
-    fn note(vault: &centraid_vault::Vault, id: &str, title: &str, at: &str) {
-        vault
-            .commit(|tx| {
-                tx.set_producer("test.note");
-                tx.insert_entity(id, Kind::Note, title, at)?;
-                Ok(())
-            })
-            .expect("a note");
+    use centraid_vault::Principal;
+    use centraid_vault::clock::{Clock, FixedClock, SeededIds};
+    use centraid_vault::commands::{Command, CommandStatus, Registry};
+    use serde_json::json;
+
+    fn note(
+        vault: &centraid_vault::Vault,
+        registry: &Registry,
+        principal: &Principal,
+        title: &str,
+    ) {
+        let outcome = vault
+            .execute(
+                registry,
+                principal,
+                &Command::new(
+                    "note.create",
+                    json!({"title": title, "body": "Typed note body"}),
+                ),
+            )
+            .expect("typed note creation executes");
+        assert_eq!(outcome.status, CommandStatus::Executed, "{outcome:?}");
+        assert!(outcome.output["id"].as_str().is_some(), "{outcome:?}");
     }
 
     /// **THE STATUS'S `first_item_ms`**: only the starter notes and the founding person give none;
@@ -1329,26 +1648,140 @@ mod first_item_tests {
     #[test]
     fn the_first_item_is_the_first_note_in_milliseconds_and_never_a_starter() {
         let dir = tempfile::tempdir().expect("a directory");
+        let clock = Arc::new(FixedClock::at(
+            centraid_vault::clock::parse_iso_ms("2026-01-01T00:00:00.000Z").unwrap(),
+        ));
         let vault = centraid_vault::Vault::create_with(
             dir.path().join("vault.db"),
-            Box::new(FixedClock::frozen()),
+            Box::new(Arc::clone(&clock)),
             Box::new(SeededIds::new("first-item-core")),
         )
         .expect("a vault");
         vault.found("Test", "Test Owner").expect("founded");
-        for (at, (title, _)) in ["2026-01-01T00:00:00.000Z", "2026-01-01T00:00:01.000Z"]
-            .iter()
-            .zip(crate::starters::NOTES)
-        {
-            note(&vault, &format!("starter-{at}"), title, at);
+        let registry = Registry::with_system_commands().expect("the command registry");
+        let principal = Principal::owner("test-device");
+        for (index, (title, body)) in crate::starters::NOTES.iter().enumerate() {
+            clock.set_ms(
+                centraid_vault::clock::parse_iso_ms(if index == 0 {
+                    "2026-01-01T00:00:00.000Z"
+                } else {
+                    "2026-01-01T00:00:01.000Z"
+                })
+                .unwrap(),
+            );
+            let outcome = vault
+                .execute(
+                    &registry,
+                    &principal,
+                    &Command::teaching_starter_note(json!({"title": title, "body": body})),
+                )
+                .expect("trusted teaching starter executes");
+            assert_eq!(outcome.status, CommandStatus::Executed, "{outcome:?}");
+            assert!(outcome.output["id"].as_str().is_some(), "{outcome:?}");
         }
         assert_eq!(super::first_item_ms(&vault), None);
-        note(&vault, "mine", "Groceries", "2026-02-03T04:05:06.000Z");
-        note(&vault, "later", "Later", "2026-03-01T00:00:00.000Z");
-        assert_eq!(
-            super::first_item_ms(&vault),
-            centraid_vault::clock::parse_iso_ms("2026-02-03T04:05:06.000Z")
+        clock.set_ms(centraid_vault::clock::parse_iso_ms("2026-02-03T04:05:06.000Z").unwrap());
+        note(&vault, &registry, &principal, "Groceries");
+        let expected = clock.now_ms();
+        clock.set_ms(centraid_vault::clock::parse_iso_ms("2026-03-01T00:00:00.000Z").unwrap());
+        note(&vault, &registry, &principal, "Later");
+        assert_eq!(super::first_item_ms(&vault), Some(expected));
+    }
+
+    #[test]
+    fn a_teaching_note_becomes_member_content_on_real_edit_and_undo_restores_its_marker() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let vault = centraid_vault::Vault::create_with(
+            dir.path().join("vault.db"),
+            Box::new(FixedClock::frozen()),
+            Box::new(SeededIds::new("teaching-starter-edit")),
+        )
+        .expect("a vault");
+        vault.found("Test", "Test Owner").expect("founded");
+        let registry = Registry::with_system_commands().expect("the registry");
+        let principal = Principal::owner("test-device");
+        let written = crate::starters::write(&vault, &registry, &principal);
+        assert!(written.is_whole(), "starter writes: {:?}", written.refused);
+
+        let reader =
+            centraid_domain::read::Reader::open(vault.path()).expect("the typed reader opens");
+        let starter = reader
+            .run(
+                &centraid_domain::apps::entity::TITLE_MATCHES_BY_KIND_PAGE,
+                &centraid_domain::read::Args::new()
+                    .text("kind", "note")
+                    .text("query", crate::starters::NOTES[0].0),
+            )
+            .expect("the typed title read finds the starter");
+        let id = starter
+            .rows
+            .iter()
+            .find(|row| row.title == crate::starters::NOTES[0].0)
+            .expect("the trusted starter is stored")
+            .id
+            .clone();
+        let detail = reader
+            .run(
+                &centraid_domain::apps::notes::BY_ID,
+                &centraid_domain::read::Args::new().text("id", &id),
+            )
+            .expect("the typed note read succeeds");
+        assert_eq!(detail.rows[0].body, crate::starters::NOTES[0].1);
+        assert_eq!(super::first_item_ms(&vault), None);
+
+        let noop = vault
+            .execute(
+                &registry,
+                &principal,
+                &Command::new(
+                    "note.edit",
+                    json!({"id":id,"body":crate::starters::NOTES[0].1}),
+                ),
+            )
+            .expect("no-op note edit");
+        assert_eq!(noop.status, CommandStatus::Executed);
+        assert!(
+            noop.settled_entities.is_empty(),
+            "a no-op has no settled receipt"
         );
+        assert_eq!(super::first_item_ms(&vault), None);
+
+        let edit = vault
+            .execute(
+                &registry,
+                &principal,
+                &Command::new("note.edit", json!({"id":id,"body":"My own words"})),
+            )
+            .expect("real note edit");
+        assert_eq!(edit.status, CommandStatus::Executed);
+        let settled = edit
+            .settled_entities
+            .iter()
+            .find(|entity| entity.id == id && !entity.created)
+            .expect("the edit receipt is transaction-settled");
+        let expected_rev = settled.revision_head;
+        assert!(expected_rev >= 1);
+        assert!(super::first_item_ms(&vault).is_some());
+
+        let undone = vault
+            .execute(
+                &registry,
+                &principal,
+                &Command::new(
+                    "history.restore_many",
+                    json!({"items":[{"id":id,"seq":expected_rev,"expected_rev":expected_rev}]}),
+                ),
+            )
+            .expect("guarded inverse");
+        assert_eq!(undone.status, CommandStatus::Executed);
+        let restored = reader
+            .run(
+                &centraid_domain::apps::notes::BY_ID,
+                &centraid_domain::read::Args::new().text("id", &id),
+            )
+            .expect("starter state is restored");
+        assert_eq!(restored.rows[0].body, crate::starters::NOTES[0].1);
+        assert_eq!(super::first_item_ms(&vault), None);
     }
 }
 

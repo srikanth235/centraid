@@ -44,8 +44,6 @@ public enum CentraidAsset {
     public static let textInk = "CentraidTextInk"
     public static let textBody = "CentraidTextBody"
     public static let textMeta = "CentraidTextMeta"
-    public static let shell = "CentraidShell"
-    public static let shellText = "CentraidShellText"
     public static let appCalendar = "CentraidAppCalendar"
     public static let appCalendarText = "CentraidAppCalendarText"
     public static let appCalendarTint = "CentraidAppCalendarTint"

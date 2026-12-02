@@ -1,0 +1,8 @@
+room pushed_page key="chat"
+  header title="New chat"
+    back "Home" #back
+    key tool sym="Clock" "Chats" #key/threads
+    key tool sym="NewChat" "New chat" #key/new
+  ready
+    chat_thread
+      setup checking "Checking this phone" body="Looking at memory and free space for the model."

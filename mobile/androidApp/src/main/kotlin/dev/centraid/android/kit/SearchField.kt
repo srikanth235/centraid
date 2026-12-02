@@ -40,11 +40,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import dev.centraid.design.KitWords
 import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidType
 
 /**
- * THE SEARCH FIELD (K5; lifted from Agenda's, which lifted it from Photos').
+ * THE SHARED SEARCH FIELD (K5): one implementation serves room tabs and the app-wide search.
  *
  * Search is not a destination: it opens on the current surface, under the
  * header, and closing it clears the term (the kit `SearchLaw`). The one local
@@ -267,7 +268,7 @@ public fun BandSearchField(
                     )
                 }
                 if (typed.isNotEmpty()) {
-                    IconKey("XCircle", "Clear search", "$testTag-clear", bordered = false) {
+                    IconKey("XCircle", KitWords.CLEAR_SEARCH, "$testTag-clear", bordered = false) {
                         if (editor.edited("")) onTerm("")
                     }
                 }

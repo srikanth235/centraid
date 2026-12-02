@@ -17,7 +17,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 
@@ -129,6 +129,11 @@ pub fn steps(profile: Profile) -> Vec<Step> {
         //
         step("restore-drill", run_restore_drill),
         step("rules", run_rules),
+        // THE KIND REGISTRY, THE ACTION CATALOGUE AND THE READ REGISTRY (app-plane §2, §4, §8):
+        // the promises every kind keeps and the rules every action and read follows, held to the
+        // vault's own tables. It is the test that took the place of `promises.rs`, and it is named
+        // so that a missing promise reads as one and not as "the workspace is red".
+        step("registry", run_registry),
         // THE DOCS DOCTRINE'S STATUTE (Q-1005-1): "broken internal links are
         // bugs", decidable and fast (every markdown file, no network), so it is
         // a `local` step and therefore a step of every profile.
@@ -144,7 +149,7 @@ pub fn steps(profile: Profile) -> Vec<Step> {
         step("deny", run_deny),
         step("ci-policy", run_ci_policy),
         step("release-build", run_release_build),
-        step("ts-static", run_ts_static),
+        step("sites", run_sites),
         // THE GENERATED TREES NO `changes` FILTER CLAIMED (#1020, close pass,
         // D-1020-CL7). The shells' design tables (Tokens, Catalog, Theme, the kit's
         // words, the colour sets and Android resources), the two sites' token
@@ -158,6 +163,7 @@ pub fn steps(profile: Profile) -> Vec<Step> {
         // Rust, with no formatter after it: the generator writes the committed
         // form.
         step("design", run_design),
+        step("design-render", run_design_render),
         // NO DESKTOP OR EXTENSION STEPS: the only shell is mobile, and there is
         // no desktop shell and no browser extension (#1029 §6, R-1047-D3).
         step("lockfile", run_lockfile),
@@ -286,6 +292,14 @@ fn run_mobile_jvm(ctx: &Ctx) -> Result<Outcome> {
 /// overlap is on purpose, since a drift check that only exists in a nightly
 /// profile reports a day late.
 fn run_design(ctx: &Ctx) -> Result<Outcome> {
+    let unapproved = crate::design_approve::check(&ctx.root)?;
+    if !unapproved.is_empty() {
+        return Ok(Outcome::Failed(format!(
+            "{} board(s) differ from design/mockups/APPROVED.toml: {}",
+            unapproved.len(),
+            unapproved.join("; ")
+        )));
+    }
     let emitted = crate::design_emit::emit(&ctx.root)?;
     let drift = crate::design_emit::compare(&emitted, &ctx.root);
     if drift.is_empty() {
@@ -315,6 +329,26 @@ fn run_design(ctx: &Ctx) -> Result<Outcome> {
     Ok(Outcome::Failed(format!(
         "{} generated design file(s) are stale — run `cargo xtask design` · artifact: {}",
         drift.len(),
+        display_relative(&ctx.root, &dir)
+    )))
+}
+
+/// `design-render` — `cargo xtask design --check --render`: every light board loaded in headless
+/// Chrome at its own size, failing on overlapping header or band controls, a sheet or menu leaving
+/// the frame, clipped or overflowing text, and a band off the foot (#1214).
+fn run_design_render(ctx: &Ctx) -> Result<Outcome> {
+    let failing = crate::design_render::check(&ctx.root)?;
+    if failing.is_empty() {
+        return Ok(Outcome::Ok("every light board renders whole".to_owned()));
+    }
+    let block = format!("{}\n", crate::design_render::report(&failing));
+    let dir = ctx.artifacts.join("design-render");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("findings.txt"), &block)?;
+    print!("{}", indent(&block));
+    Ok(Outcome::Failed(format!(
+        "{} board(s) render broken · artifact: {}",
+        failing.len(),
         display_relative(&ctx.root, &dir)
     )))
 }
@@ -563,11 +597,23 @@ fn process(ctx: &Ctx, step: &str, program: &str, args: &[&str]) -> Result<Outcom
     fs::write(dir.join("stdout.log"), &output.stdout)?;
     fs::write(dir.join("stderr.log"), &output.stderr)?;
     let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
     let why = stderr
         .lines()
         .rev()
         .find(|candidate| !candidate.trim().is_empty())
-        .unwrap_or("(no stderr)");
+        .map(str::to_owned)
+        .or_else(|| {
+            let mut lines = stdout.lines().filter(|line| !line.trim().is_empty());
+            let first = lines.next()?;
+            let more = lines.count();
+            Some(if more == 0 {
+                first.to_owned()
+            } else {
+                format!("[{} lines in stdout.log] {first}", more + 1)
+            })
+        })
+        .unwrap_or_else(|| "(no output)".to_owned());
     let why: String = why.chars().take(160).collect();
     Ok(Outcome::Failed(format!(
         "`{label}` exited {} — {why} · artifact: {}",
@@ -888,6 +934,7 @@ fn run_prompt_injection(ctx: &Ctx) -> Result<Outcome> {
 }
 
 fn run_model_record(ctx: &Ctx) -> Result<Outcome> {
+    crate::model_pin::verify_recorded_adapters()?;
     // the release profile ships what it checks: a record whose special-token list was only
     // declared (not read from the file) cannot ship (#1188 C2)
     let release = if ctx.profile == crate::Profile::Release {
@@ -927,6 +974,34 @@ fn run_rules(ctx: &Ctx) -> Result<Outcome> {
         "{findings} structural finding(s) · artifact: {}",
         display_relative(&ctx.root, &dir)
     )))
+}
+
+/// `registry` — every kind declares every promise of app-plane §8; every action has an inverse or
+/// asks first and is reached from chat; every read passes its authorizer and its plan gate. The
+/// two test binaries of `crates/domain`, named across the workspace for the reason `restore-drill`
+/// names its own: the same feature resolution the `test` step warmed.
+fn run_registry(ctx: &Ctx) -> Result<Outcome> {
+    let outcome = process(
+        ctx,
+        "registry",
+        "cargo",
+        &[
+            "test",
+            "--workspace",
+            "--test",
+            "kind_action_registry",
+            "--test",
+            "read_registry",
+        ],
+    )?;
+    if !matches!(outcome, Outcome::Ok(_)) {
+        return Ok(outcome);
+    }
+    Ok(Outcome::Ok(
+        "every kind keeps its promises, every action has an inverse or asks first and chat \
+         reaches it, every read passes its plan"
+            .to_owned(),
+    ))
 }
 
 /// `doc-links` — every relative markdown link and in-repo anchor resolves.
@@ -1017,6 +1092,12 @@ fn run_buf(ctx: &Ctx) -> Result<Outcome> {
         return Ok(Outcome::Failed(detail));
     }
 
+    if let Err(detail) = verify_buf_compatibility_scope(ctx) {
+        return Ok(Outcome::Failed(format!(
+            "Buf compatibility-scope regression: {detail}"
+        )));
+    }
+
     let mut against: Vec<String> = vec![format!(".git#branch=main,{SUBDIR}")];
     let tags = window_tags(&ctx.root);
     for tag in &tags {
@@ -1070,6 +1151,147 @@ fn run_buf(ctx: &Ctx) -> Result<Outcome> {
         "buf lint + breaking against {} base(s): main, {window}{empty}",
         against.len()
     )))
+}
+
+/// Exercise the exact checked-in Buf configuration against small copied module
+/// trees. Process-lifetime fields may be removed without reservations, while
+/// the persisted notification cache must reserve both name and number. Other
+/// WIRE_JSON protections must still reject changing a retained field's meaning.
+fn verify_buf_compatibility_scope(ctx: &Ctx) -> Result<(), String> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("centraid-buf-scope-{}-{stamp}", std::process::id()));
+    fs::create_dir_all(&root).map_err(|error| format!("create fixture root: {error}"))?;
+    let result = (|| {
+        let base = root.join("base");
+        copy_buf_module(&ctx.root, &base)?;
+
+        let process_delete = root.join("process-delete");
+        copy_buf_module(&ctx.root, &process_delete)?;
+        replace_once(
+            &process_delete.join("crates/api-proto/proto/centraid/core/v1/room.proto"),
+            "  string subtitle = 2;",
+            "",
+        )?;
+        let output = buf_breaking(&process_delete, &base)?;
+        if !output.status.success() {
+            return Err(format!(
+                "unreserved process-only RoomHeader.subtitle removal was rejected: {}",
+                output_text(&output)
+            ));
+        }
+
+        let persisted_delete = root.join("persisted-delete");
+        copy_buf_module(&ctx.root, &persisted_delete)?;
+        replace_once(
+            &persisted_delete.join("crates/api-proto/proto/centraid/core/v1/notify_screens.proto"),
+            "  bool ask_permission = 3;",
+            "",
+        )?;
+        let output = buf_breaking(&persisted_delete, &base)?;
+        let text = output_text(&output);
+        if output.status.success()
+            || !text.contains("notify_screens.proto")
+            || !text.contains("without reserving the name \"ask_permission\"")
+            || !text.contains("without reserving the number \"3\"")
+        {
+            return Err(format!(
+                "persisted ScheduleNotifications.ask_permission deletion did not fail with both reservation findings: {text}"
+            ));
+        }
+
+        let process_reuse = root.join("process-reuse");
+        copy_buf_module(&ctx.root, &process_reuse)?;
+        replace_once(
+            &process_reuse.join("crates/api-proto/proto/centraid/core/v1/room.proto"),
+            "  string subtitle = 2;",
+            "  int32 replacement = 2;",
+        )?;
+        let output = buf_breaking(&process_reuse, &base)?;
+        let text = output_text(&output);
+        if output.status.success()
+            || !text.contains("changed name from \"subtitle\" to \"replacement\"")
+            || !text.contains("changed type from \"string\" to \"int32\"")
+            || !text.contains("changed option \"json_name\"")
+        {
+            return Err(format!(
+                "process-only deletion scope failed to retain field meaning checks: {text}"
+            ));
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&root);
+    result
+}
+
+fn copy_buf_module(repository: &Path, destination: &Path) -> Result<(), String> {
+    fs::create_dir_all(destination)
+        .map_err(|error| format!("create {}: {error}", destination.display()))?;
+    fs::copy(repository.join("buf.yaml"), destination.join("buf.yaml"))
+        .map_err(|error| format!("copy buf.yaml: {error}"))?;
+    copy_tree(
+        &repository.join("crates/api-proto/proto"),
+        &destination.join("crates/api-proto/proto"),
+    )
+}
+
+fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
+    fs::create_dir_all(destination)
+        .map_err(|error| format!("create {}: {error}", destination.display()))?;
+    let entries =
+        fs::read_dir(source).map_err(|error| format!("read {}: {error}", source.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let from = entry.path();
+        let to = destination.join(entry.file_name());
+        if from.is_dir() {
+            copy_tree(&from, &to)?;
+        } else {
+            fs::copy(&from, &to).map_err(|error| format!("copy {}: {error}", from.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn replace_once(path: &Path, before: &str, after: &str) -> Result<(), String> {
+    let source =
+        fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    if source.matches(before).count() != 1 {
+        return Err(format!(
+            "expected one fixture occurrence of {before:?} in {}",
+            path.display()
+        ));
+    }
+    fs::write(path, source.replacen(before, after, 1))
+        .map_err(|error| format!("write {}: {error}", path.display()))
+}
+
+fn buf_breaking(candidate: &Path, base: &Path) -> Result<std::process::Output, String> {
+    Command::new("buf")
+        .args([
+            "breaking",
+            "--against",
+            base.to_str()
+                .ok_or_else(|| "non-UTF8 fixture path".to_owned())?,
+            "--against-config",
+            base.join("buf.yaml")
+                .to_str()
+                .ok_or_else(|| "non-UTF8 config path".to_owned())?,
+        ])
+        .current_dir(candidate)
+        .output()
+        .map_err(|error| format!("run buf breaking: {error}"))
+}
+
+fn output_text(output: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
 }
 
 /// The last `N = 3` minor releases, newest first — the version window from
@@ -1251,10 +1473,144 @@ fn run_release_build(ctx: &Ctx) -> Result<Outcome> {
     )
 }
 
-/// The TypeScript workspace (`packages/test-kit`), the docs and home sites and
-/// the release scripts: format, lint, typecheck and tests, through `bun run check`.
-fn run_ts_static(ctx: &Ctx) -> Result<Outcome> {
-    process(ctx, "ts-static", "bun", &["run", "check"])
+fn is_site_path(path: &str) -> bool {
+    if path.starts_with("docs/")
+        || path.starts_with("contracts/schema/")
+        || path.starts_with(".github/actions/")
+        || path.starts_with(".githooks/")
+    {
+        return true;
+    }
+    if matches!(
+        path,
+        "package.json"
+            | "bun.lock"
+            | "bun.lockb"
+            | "bunfig.toml"
+            | "astro.config.mjs"
+            | "wrangler.json"
+            | "wrangler.jsonc"
+    ) {
+        return true;
+    }
+    if let Some(rest) = path.strip_prefix("scripts/") {
+        let first = rest.split('/').next().unwrap_or("");
+        if first.ends_with("-site") {
+            return true;
+        }
+    }
+    false
+}
+
+fn changed_paths_from_name_status_z(output: &[u8]) -> Vec<String> {
+    let mut records = output.split(|byte| *byte == 0);
+    let mut paths = Vec::new();
+    while let Some(status) = records.next() {
+        if status.is_empty() {
+            continue;
+        }
+        let status = String::from_utf8_lossy(status);
+        let count = if status.starts_with('R') || status.starts_with('C') {
+            2
+        } else {
+            1
+        };
+        for _ in 0..count {
+            if let Some(path) = records.next() {
+                paths.push(String::from_utf8_lossy(path).into_owned());
+            }
+        }
+    }
+    paths
+}
+
+fn changed_paths_from_status_z(output: &[u8]) -> Vec<String> {
+    let mut records = output.split(|byte| *byte == 0);
+    let mut paths = Vec::new();
+    while let Some(record) = records.next() {
+        let record = String::from_utf8_lossy(record);
+        if record.len() < 4 {
+            continue;
+        }
+        let status = &record[..2];
+        paths.push(record[3..].to_owned());
+        if (status.contains('R') || status.contains('C'))
+            && let Some(previous) = records.next()
+        {
+            paths.push(String::from_utf8_lossy(previous).into_owned());
+        }
+    }
+    paths
+}
+
+fn sites_changed(root: &Path) -> Option<bool> {
+    let base = ["origin/main", "main", "origin/master", "master"]
+        .iter()
+        .find_map(|candidate| {
+            let out = Command::new("git")
+                .args(["merge-base", "HEAD", candidate])
+                .current_dir(root)
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            let sha = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            (!sha.is_empty()).then_some(sha)
+        })?;
+    let diff = Command::new("git")
+        .args([
+            "diff",
+            "--name-status",
+            "-z",
+            "--find-renames",
+            &format!("{base}...HEAD"),
+        ])
+        .current_dir(root)
+        .output()
+        .ok()?;
+    if !diff.status.success() {
+        return None;
+    }
+    if changed_paths_from_name_status_z(&diff.stdout)
+        .iter()
+        .any(|path| is_site_path(path))
+    {
+        return Some(true);
+    }
+    let status = Command::new("git")
+        .args(["status", "--porcelain=v1", "-z"])
+        .current_dir(root)
+        .output()
+        .ok()?;
+    if status.status.success()
+        && changed_paths_from_status_z(&status.stdout)
+            .iter()
+            .any(|path| is_site_path(path))
+    {
+        return Some(true);
+    }
+    Some(false)
+}
+
+fn run_sites(ctx: &Ctx) -> Result<Outcome> {
+    if ctx.profile == Profile::Pr
+        && ctx.lane.as_deref() != Some("sites")
+        && sites_changed(&ctx.root) == Some(false)
+    {
+        return Ok(Outcome::Skipped(
+            "no site source, schema, package, lockfile or build-action changes; run `cargo xtask gate --profile pr --lane sites` to force".to_owned(),
+        ));
+    }
+    process(
+        ctx,
+        "sites",
+        "sh",
+        &[
+            "-c",
+            "bun install --frozen-lockfile && bun run docs:build && bun run docs:smoke",
+        ],
+    )
 }
 
 /// Both lockfiles (D-1020-G3). See `crate::ci::lockfile`.
@@ -1722,9 +2078,241 @@ fn indent(block: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn names(profile: Profile) -> Vec<&'static str> {
         steps(profile).into_iter().map(|entry| entry.name).collect()
+    }
+
+    #[test]
+    fn pre_commit_reports_a_scanner_failure_instead_of_treating_it_as_no_match() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let root = fixture.path().join("repo");
+        let bin = fixture.path().join("bin");
+        std::fs::create_dir_all(root.join(".githooks")).expect("hook dir");
+        std::fs::create_dir_all(&bin).expect("fake bin");
+        std::fs::write(root.join("content.txt"), "ordinary text\n").expect("staged file");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.githooks/pre-commit"),
+            root.join(".githooks/pre-commit"),
+        )
+        .expect("copy hook");
+        std::fs::write(
+            bin.join("git"),
+            "#!/bin/sh\ncase \"$1 $2\" in\n  'rev-parse --show-toplevel') printf '%s\\n' \"$HOOK_ROOT\" ;;\n  'diff --cached') printf 'content.txt\\n' ;;\n  *) exit 2 ;;\nesac\n",
+        )
+        .expect("fake git");
+        std::fs::write(bin.join("grep"), "#!/bin/sh\nexit 2\n").expect("failing grep");
+        for command in [bin.join("git"), bin.join("grep")] {
+            let mut permissions = std::fs::metadata(&command).expect("metadata").permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(command, permissions).expect("executable");
+        }
+
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let output = Command::new("sh")
+            .arg(root.join(".githooks/pre-commit"))
+            .env("HOOK_ROOT", &root)
+            .env("PATH", path)
+            .output()
+            .expect("run the hook with a failing scanner");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "scanner failure was swallowed");
+        assert!(stderr.contains("grep could not compile"), "{stderr}");
+        assert!(
+            stderr.contains("grep could not scan content.txt"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn site_gate_tracks_every_build_input_and_both_rename_paths() {
+        for path in [
+            "docs/start/index.mdx",
+            "contracts/schema/vault-ddl.sql",
+            "scripts/docs-site/build.mjs",
+            "package.json",
+            "bun.lock",
+            "bunfig.toml",
+            "astro.config.mjs",
+            "wrangler.jsonc",
+            ".github/actions/setup/action.yml",
+            ".githooks/pre-commit",
+        ] {
+            assert!(is_site_path(path), "missed site build input {path}");
+        }
+        for path in ["crates/domain/src/lib.rs", "scripts/install-gateway.sh"] {
+            assert!(!is_site_path(path), "unexpected site input {path}");
+        }
+
+        let paths = changed_paths_from_name_status_z(
+            b"R100\0old name.txt\0scripts/docs-site/na\xc3\xafve page.mjs\0M\0bun.lock\0",
+        );
+        assert_eq!(
+            paths,
+            [
+                "old name.txt",
+                "scripts/docs-site/naïve page.mjs",
+                "bun.lock"
+            ]
+        );
+        assert!(paths.iter().any(|path| is_site_path(path)));
+    }
+
+    #[test]
+    fn porcelain_rename_detection_keeps_both_paths_with_unicode_and_spaces() {
+        let paths = changed_paths_from_status_z(
+            b"R  scripts/docs-site/new page.mjs\0old source.mjs\0 M bun.lock\0",
+        );
+        assert_eq!(
+            paths,
+            [
+                "scripts/docs-site/new page.mjs",
+                "old source.mjs",
+                "bun.lock"
+            ]
+        );
+        assert!(paths.iter().any(|path| is_site_path(path)));
+    }
+
+    #[test]
+    fn remote_gateway_bootstrap_requires_a_commit_and_fetches_only_that_commit() {
+        let root = tempfile::tempdir().expect("fixture");
+        let script = root.path().join("install-gateway.sh");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/install-gateway.sh"),
+            &script,
+        )
+        .expect("copy installer");
+        let bin = root.path().join("bin");
+        fs::create_dir_all(&bin).expect("bin");
+        let curl = bin.join("curl");
+        fs::write(
+            &curl,
+            r##"#!/bin/sh
+out=
+url=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    *) url="$1"; shift ;;
+  esac
+done
+printf '%s\n' "$url" > "$CURL_URL_LOG"
+cat > "$out" <<'INSTALL'
+#!/bin/sh
+printf 'pinned-installer:%s\n' "$*"
+INSTALL
+"##,
+        )
+        .expect("write curl fixture");
+        fs::set_permissions(&curl, fs::Permissions::from_mode(0o755))
+            .expect("make curl executable");
+        let log = root.path().join("url.txt");
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+
+        for reference in ["", "main", "v1.2.3", "0123456789abcdef"] {
+            let mut command = Command::new("bash");
+            command
+                .arg(&script)
+                .env("PATH", &path)
+                .env("CURL_URL_LOG", &log);
+            if !reference.is_empty() {
+                command.env("CENTRAID_REF", reference);
+            }
+            let output = command.output().expect("run remote bootstrap");
+            assert!(
+                !output.status.success(),
+                "reference {reference:?} must be refused"
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("immutable 40-character commit SHA"),
+                "reference {reference:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        assert!(!log.exists(), "invalid refs must not invoke curl");
+
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let output = Command::new("bash")
+            .arg(&script)
+            .arg("--version")
+            .arg("v1.2.3")
+            .env("PATH", &path)
+            .env("CURL_URL_LOG", &log)
+            .env("CENTRAID_REF", sha)
+            .output()
+            .expect("run pinned bootstrap");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(&log).expect("curl URL"),
+            format!(
+                "https://raw.githubusercontent.com/srikanth235/centraid/{sha}/deploy/vps/install.sh\n"
+            )
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("pinned-installer:--version v1.2.3"),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+
+    #[test]
+    fn demo_vault_refuses_unmarked_data_and_symlink_targets_without_deleting_them() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let staging = fixture.path().join("stage");
+        let demo = staging.join("demo-vault");
+        fs::create_dir_all(&demo).expect("demo directory");
+        let sentinel = demo.join("member-data.txt");
+        fs::write(&sentinel, "keep me").expect("sentinel");
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mobile/scripts/demo-vault.sh");
+
+        let output = Command::new("bash")
+            .arg(&script)
+            .arg("both")
+            .env("CENTRAID_DEMO_DIR", &staging)
+            .output()
+            .expect("run against unmarked data");
+        assert!(!output.status.success(), "unmarked data must be refused");
+        assert_eq!(
+            fs::read_to_string(&sentinel).expect("data remains"),
+            "keep me"
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains("unmarked data"));
+
+        let outside = fixture.path().join("outside");
+        fs::create_dir_all(&outside).expect("outside");
+        let outside_file = outside.join("member-data.txt");
+        fs::write(&outside_file, "also keep me").expect("outside sentinel");
+        fs::remove_dir_all(&demo).expect("remove test dir");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &demo).expect("symlink demo target");
+        let output = Command::new("bash")
+            .arg(&script)
+            .arg("ios")
+            .env("CENTRAID_DEMO_DIR", &staging)
+            .output()
+            .expect("run against symlink data");
+        assert!(!output.status.success(), "symlink data must be refused");
+        assert_eq!(
+            fs::read_to_string(&outside_file).expect("outside data remains"),
+            "also keep me"
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains("symlink"));
     }
 
     /// Run `git` in a throwaway tree; the untracked-file rule is asserted over
@@ -1857,7 +2445,7 @@ mod tests {
     /// its two targets would. A drill placed before `test` would put a compile
     /// on the loop's critical path and read as a slow drill.
     #[test]
-    fn local_carries_the_seven_cheap_steps_with_the_drill_after_the_tests() {
+    fn local_carries_the_eight_cheap_steps_with_the_drill_after_the_tests() {
         assert_eq!(
             names(Profile::Local),
             [
@@ -1866,6 +2454,7 @@ mod tests {
                 "test",
                 "restore-drill",
                 "rules",
+                "registry",
                 "doc-links",
                 "ledgers"
             ]
@@ -2070,6 +2659,24 @@ mod tests {
             Outcome::Skipped(detail) => assert!(detail.contains("no buf.yaml"), "{detail}"),
             _ => panic!("without buf.yaml the step must skip loudly"),
         }
+    }
+
+    #[test]
+    fn buf_compatibility_scope_has_process_persisted_and_reuse_controls() {
+        if !binary_available("buf") {
+            // `run_buf` fails loudly in CI when the workflow's pinned binary is
+            // absent; local unit tests may run without that optional tool.
+            return;
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        verify_buf_compatibility_scope(&Ctx {
+            root,
+            lane: None,
+            ci: false,
+            artifacts: PathBuf::new(),
+            profile: Profile::Pr,
+        })
+        .expect("the checked-in Buf policy must distinguish process and persisted fields");
     }
 
     /// `mobile-jvm` IS A REAL PROFILE NOW, with one step (#1020 wave 3 lane E,

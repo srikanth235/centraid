@@ -14,7 +14,7 @@
 
 use rusqlite::Connection;
 
-use crate::clock::{Clock, format_iso_ms};
+use crate::clock::Clock;
 use crate::error::Result;
 
 /// How long a key is remembered, in days: far past any delivery a phone retries.
@@ -49,17 +49,24 @@ pub fn recall(connection: &Connection, key: &str) -> Result<Option<Recalled>> {
 /// Remember `mark` as of `clock`'s now, and forget the keys past [`KEEP_DAYS`]. One commit does
 /// both, so the table never outgrows the window by more than the commit in flight.
 pub fn remember(connection: &Connection, mark: &KeyMark<'_>, clock: &dyn Clock) -> Result<()> {
-    let now = clock.now_ms();
+    remember_at(connection, mark, clock.now_ms())
+}
+
+/// Remember one item key at the command transaction's already captured vault time.
+///
+/// Batch member imports use this so their per-item retry keys land atomically with each created
+/// row, rather than relying on a shell delivery key that covers the whole file.
+pub fn remember_at(connection: &Connection, mark: &KeyMark<'_>, now: i64) -> Result<()> {
     // A clock far from the vault's last commit forgets no key: it would read every key as expired.
     if crate::clock::is_credible(connection, now)? {
         connection.execute(
             "DELETE FROM action_key WHERE at < ?1",
-            [format_iso_ms(now - KEEP_DAYS * 86_400_000)],
+            [now - KEEP_DAYS * 86_400_000],
         )?;
     }
     connection.execute(
         "INSERT INTO action_key (key, asked, at) VALUES (?1, ?2, ?3)",
-        rusqlite::params![mark.key, mark.asked, format_iso_ms(now)],
+        rusqlite::params![mark.key, mark.asked, now],
     )?;
     Ok(())
 }

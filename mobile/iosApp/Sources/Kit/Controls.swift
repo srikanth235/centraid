@@ -28,6 +28,8 @@ struct KitIconKey: View {
     /// A floating key over content (Home's header): a round plate on the band's ground — Liquid
     /// Glass on iOS 26 — in place of the hairline frame.
     var glass: Bool = false
+    /// The glass plate drawn flat: the page's card colour and a hairline, no glass shadow (Home's header keys).
+    var flat: Bool = false
     var tint: String = "text"
     /// The glyph is filled in its ink (a toggle that is on).
     var solid: Bool = false
@@ -46,9 +48,16 @@ struct KitIconKey: View {
         Button(action: action) {
             ZStack {
                 if glass {
-                    Color.clear
-                        .frame(width: 40 * factor, height: 40 * factor)
-                        .bandGround(Circle(), solid: "bg", interactive: true)
+                    if flat {
+                        Circle()
+                            .fill(Surface.card)
+                            .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+                            .frame(width: 40 * factor, height: 40 * factor)
+                    } else {
+                        Color.clear
+                            .frame(width: 40 * factor, height: 40 * factor)
+                            .bandGround(Circle(), solid: "bg", interactive: true)
+                    }
                 } else if framed && round {
                     Circle()
                         .strokeBorder(Theme.color("lineStrong", scheme), lineWidth: CentraidGeometry.hairline)
@@ -84,7 +93,7 @@ struct KitIconKey: View {
 struct KitLink: View {
     let label: String
     var dense: Bool = false
-    /// A link that wears the surrounding page's colour (the words pages' teal) instead of the link blue.
+    /// A link that wears the surrounding page's colour (the words pages' ink) instead of the link blue.
     var tint: Color? = nil
     var identifier: String = ""
     /// The link's whole row is its hit area (a link alone on a row: a tap anywhere along it, which is
@@ -97,7 +106,7 @@ struct KitLink: View {
     @Environment(\.appAccent) private var accent
 
     var body: some View {
-        // A link is the app's own colour inside an app's place; the shell's links keep the link blue.
+        // A link takes the current app's accent (owner ruling 2026-12-01); the shell's keep the link blue.
         let ink = tint ?? (accent.appId.isEmpty ? Theme.color("link", scheme) : accent.text)
         Button(action: action) {
             Text(label)
@@ -123,6 +132,7 @@ struct KitChipFace: View {
     var count: String = ""
     let selected: Bool
     var chevron: Bool = false
+    var trailingIcon: String = ""
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
@@ -150,6 +160,9 @@ struct KitChipFace: View {
             }
             if chevron {
                 CentraidIconView(iconKey: "ChevronDown", tint: ink, size: 10)
+            }
+            if !trailingIcon.isEmpty {
+                CentraidIconView(iconKey: trailingIcon, tint: faint, size: 10)
             }
         }
         .padding(.horizontal, 12)
@@ -212,8 +225,9 @@ struct KitSegmented<Key: Hashable>: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    private var stacked: Bool { fills && dynamicTypeSize >= Theme.reflowSize }
+
     var body: some View {
-        let stacked = fills && dynamicTypeSize >= Theme.reflowSize
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
         layout {
             ForEach(Array(options.enumerated()), id: \.offset) { _, option in
@@ -238,6 +252,7 @@ struct KitSegmented<Key: Hashable>: View {
                 .fontWeight(active ? .semibold : .regular)
                 .foregroundStyle(active ? Surface.ink : Surface.meta)
                 .lineLimit(fills ? 2 : 1)
+                .modifier(HoldWhenSharing(holds: !fills))
                 .multilineTextAlignment(.center)
                 // ONE SIZE FOR EVERY SEGMENT (#1202): a track that fills gives each the same width
                 // and a slim pad, and a label never shrinks alone ("6 months" came out smaller).
@@ -246,7 +261,7 @@ struct KitSegmented<Key: Hashable>: View {
                 .frame(
                     maxWidth: fills ? .infinity : nil,
                     minHeight: CentraidGeometry.targetMinCoarse,
-                    maxHeight: fills ? .infinity : nil
+                    maxHeight: fills && !stacked ? .infinity : nil
                 )
                 .background(active ? Surface.card : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(Rectangle())
@@ -255,6 +270,17 @@ struct KitSegmented<Key: Hashable>: View {
         .accessibilityLabel(label)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier(identifier.isEmpty ? "" : "\(identifier)-\(segmentID(key, label))")
+    }
+}
+
+/// A track of words that share one row holds at `xxxLarge`, like the band's labels: a third of
+/// the width cannot carry "Months" at the largest text and ended "Mon...".
+private struct HoldWhenSharing: ViewModifier {
+    let holds: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if holds { content.kitHeld() } else { content }
     }
 }
 
@@ -465,11 +491,25 @@ struct KitSpinner: View {
 
     @Environment(\.colorScheme) private var scheme
 
+    @Environment(\.appAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var turning = false
+
     var body: some View {
         HStack(spacing: 8) {
-            ProgressView()
-                .controlSize(.small)
-                .tint(Theme.color("textSoft", scheme))
+            ZStack {
+                Circle().stroke(Surface.border, lineWidth: 2.5)
+                Circle()
+                    .trim(from: 0, to: 0.25)
+                    .stroke(accent.fill, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(turning ? 360 : 0))
+                    .animation(
+                        reduceMotion ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false),
+                        value: turning
+                    )
+            }
+            .frame(width: 20, height: 20)
+            .onAppear { turning = true }
             if !label.isEmpty {
                 Text(label)
                     .centraidType("small")
@@ -492,7 +532,7 @@ struct KitProgressBar: View {
     var onStage: Bool = false
     /// 2 is the rule of a progress line; a status card's bar (Backup's run) is 6.
     var height: CGFloat = 2
-    /// A fill that is no token (Backup's run wears the shell's teal), over the accent.
+    /// A fill that is no token (a bar in a state colour), over the accent.
     var fill: Color? = nil
 
     @Environment(\.colorScheme) private var scheme

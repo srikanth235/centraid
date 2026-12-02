@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reminders list menu, sections and completed</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-plain-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+  <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 56px 20px 0;">
+    <a href="Main.dc.html" aria-label="Back to Reminders" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg>
+    </a>
+    <button aria-label="Filter and sort" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 5h16l-6.5 7.5V19l-3 1.5v-8z" stroke-linejoin="round"></path></svg>
+    </button>
+    <button aria-label="More" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg>
+    </button>
+  </div>
+<h1 style="margin: 12px 20px 0; font-size: 34px; font-weight: 700; letter-spacing: -0.5px;">Errands</h1>
+  <div style="padding: 0 20px;">
+    <div style="font-size: 15px; font-weight: 600; color: var(--text-meta); padding: 6px 0 4px;">Produce</div>
+    <div style="display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--surface-line);">
+      <span style="width: 22px; height: 22px; border-radius: 11px; border: 1.6px solid var(--stroke-strong); flex-shrink: 0;"></span>
+      <div style="flex-grow: 1;">
+        <div style="font-size: 16px;">Bananas</div>
+      </div>
+    </div>
+    <div style="display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--surface-line);">
+      <span style="width: 22px; height: 22px; border-radius: 11px; border: 1.6px solid var(--stroke-strong); flex-shrink: 0;"></span>
+      <div style="flex-grow: 1;">
+        <div style="font-size: 16px;">Spinach</div>
+        <div style="font-size: 13px; color: var(--text-meta); margin-top: 3px;">Today, 18:00</div>
+      </div>
+    </div>
+    <div style="font-size: 15px; font-weight: 600; color: var(--text-meta); padding: 18px 0 4px;">Dairy</div>
+    <div style="display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--surface-line);">
+      <span style="width: 22px; height: 22px; border-radius: 11px; border: 1.6px solid var(--stroke-strong); flex-shrink: 0;"></span>
+      <div style="flex-grow: 1;">
+        <div style="font-size: 16px;">Oat milk</div>
+      </div>
+    </div>
+    <div style="display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--surface-line);">
+      <span style="width: 22px; height: 22px; border-radius: 11px; border: 1.6px solid var(--stroke-strong); flex-shrink: 0;"></span>
+      <div style="flex-grow: 1;">
+        <div style="font-size: 16px;">Greek yoghurt</div>
+      </div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 8px; padding: 14px 0; font-size: 15px; color: var(--text-meta);">
+      <span style="flex-grow: 1;">2 completed</span>
+      <span style="font-weight: 600; color: var(--text-ink);">Show</span>
+      <span>·</span>
+      <span style="font-weight: 600; color: var(--text-ink);">Clear</span>
+    </div>
+  </div>
+
+  <div style="position: absolute; inset: 0; background: var(--scrim-soft);"></div>
+  <div style="position: absolute; left: 0; right: 0; bottom: 0; background: var(--surface-page); border-radius: 28px 28px 0 0; padding: 10px 20px 34px; box-sizing: border-box; box-shadow: 0 -6px 20px var(--shadow-card);">
+    <div style="width: 36px; height: 5px; border-radius: 3px; background: var(--surface-border); margin: 0 auto 10px;"></div>
+    <div style="font-size: 17px; font-weight: 600; text-align: center; padding: 4px 0 8px;">Errands</div>
+    <div style="background: var(--surface-card); border-radius: 16px; padding: 0 14px;">
+      <div style="display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--surface-border);">
+        <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--app-reminders-fill); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7M18 15v6M15 18h6"></path></svg></span>
+        <div style="flex-grow: 1;"><div style="font-size: 16px; color: var(--text-ink);">New section</div><div style="font-size: 13px; color: var(--text-meta);">Group reminders under a heading</div></div>
+      </div>
+      <div style="display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--surface-border);">
+        <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--chip-slate); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></span>
+        <div style="flex-grow: 1;"><div style="font-size: 16px; color: var(--text-ink);">Show completed</div><div style="font-size: 13px; color: var(--text-meta);">2 completed</div></div>
+      </div>
+      <div style="display: flex; align-items: center; gap: 12px; padding: 11px 0;">
+        <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--chip-slate); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"></path></svg></span>
+        <div style="flex-grow: 1;"><div style="font-size: 16px; color: var(--text-ink);">Edit list</div><div style="font-size: 13px; color: var(--text-meta);">Name, colour and icon</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

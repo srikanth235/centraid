@@ -48,30 +48,32 @@ class DeviceSecretMutationsTest {
                         else -> mutations.change(
                             key = if (firstKind == "delete") "remove" else "first",
                             present = firstKind != "delete",
-                            writeValue = {
-                                if (firstKind == "delete") values.remove("remove") else values["first"] = "first public value"
-                                true
-                            },
                             readNames = readNames,
-                            writeNames = writeNames,
+                            commit = { next ->
+                                if (firstKind == "delete") values.remove("remove") else values["first"] = "first public value"
+                                writeNames(next)
+                            },
                         )
                     },
                 )
             }
             val second = Thread {
-                secondOK.set(mutations.change(
-                    key = "second", present = true,
-                    writeValue = { values["second"] = "second public value"; true },
-                    readNames = readNames, writeNames = writeNames,
-                ))
+                secondOK.set(
+                    mutations.change(
+                        key = "second",
+                        present = true,
+                        readNames = readNames,
+                        commit = { next ->
+                            values["second"] = "second public value"
+                            writeNames(next)
+                        },
+                    ),
+                )
             }
             first.start()
             try {
                 firstRead.await()
                 second.start()
-                // Observe actual contention or completion, never a sleep or elapsed-time budget.
-                // Without serialization the second write finishes against the old index;
-                // with it the worker blocks until the first complete mutation is released.
                 while (second.isAlive && second.state != Thread.State.BLOCKED) Thread.yield()
             } finally {
                 releaseFirst.countDown()
@@ -87,32 +89,27 @@ class DeviceSecretMutationsTest {
     }
 
     @Test
-    fun aFailedValueOrIndexCommitIsNeverAcknowledgedAsACompleteMutation() {
+    fun aFailedCommitIsNeverAcknowledgedAsACompleteMutation() {
         val mutations = DeviceSecretMutations()
-        var reads = 0
-        var writes = 0
-        assertFalse(mutations.change(
-            key = "public", present = true,
-            writeValue = { false },
-            readNames = { reads++; emptySet() },
-            writeNames = { writes++; true },
-        ))
-        assertEquals(0, reads)
-        assertEquals(0, writes)
+        var committed = emptySet<String>()
+        assertFalse(
+            mutations.change(
+                key = "public",
+                present = true,
+                readNames = { committed },
+                commit = { false },
+            ),
+        )
+        assertEquals(emptySet<String>(), committed)
 
-        assertFalse(mutations.change(
-            key = "public", present = true,
-            writeValue = { true },
-            readNames = { emptySet() },
-            writeNames = { false },
-        ))
-        var retryNames: Set<String> = emptySet()
-        assertTrue(mutations.change(
-            key = "public", present = true,
-            writeValue = { true },
-            readNames = { retryNames },
-            writeNames = { retryNames = it; true },
-        ))
-        assertEquals(setOf("public"), retryNames)
+        assertTrue(
+            mutations.change(
+                key = "public",
+                present = true,
+                readNames = { committed },
+                commit = { committed = it; true },
+            ),
+        )
+        assertEquals(setOf("public"), committed)
     }
 }

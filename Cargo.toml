@@ -1,24 +1,6 @@
 [workspace]
 resolver = "3"
-# One crate per app, so an edit in an app rebuilds one crate (#1020, Tooling
-# coverage). `crates/apps` is a DIRECTORY of crates, so it is excluded below
-# (cargo refuses a glob match with no manifest) and each app crate is NAMED
-# here: a glob would hide the count, and an explicitly listed member overrides
-# the exclusion of its parent.
-members = [
-  "crates/*",
-  "crates/apps/calendar",
-  "crates/apps/docs",
-  "crates/apps/health",
-  "crates/apps/kit",
-  "crates/apps/locker",
-  "crates/apps/money",
-  "crates/apps/notes",
-  "crates/apps/people",
-  "crates/apps/photos",
-  "crates/apps/reminders",
-]
-exclude = ["crates/apps"]
+members = ["crates/*"]
 
 [workspace.package]
 version = "1.0.0-alpha.0"
@@ -57,9 +39,10 @@ proptest = "1"
 # `SQLITE_ENABLE_DBPAGE_VTAB` (which `pagesource::walk` reads pages through);
 # `hooks` provides `update_hook` (the commit guard's change census),
 # `commit_hook` (backup device state) and `authorizer` (read-only connections).
+# `trace` provides SQLite's statement trace hook for bounded-cascade regressions.
 # `backup` is enabled only in `centraid-vault`'s `[dev-dependencies]` for
 # `tests/page_source.rs`'s comparison against SQLite's online-backup API.
-rusqlite = { version = "0.41", features = ["bundled", "hooks"] }
+rusqlite = { version = "0.41", features = ["bundled", "hooks", "functions", "trace"] }
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip` is NOT optional here (#1020, D-1020-D1-18). serde_json's
 # default float parser is fast and approximate: it can land one ULP away, and
@@ -82,10 +65,9 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # recommendation.
 hmac = "0.13"
 sha2 = "0.11"
-# SHA-1 SURVIVES IN ONE PLACE, AND FOR THE SAME REASON (#1047, Q-1047-16):
-# `crates/core::locker::phone` computes a Locker one-time code, and RFC 6238's
+# `crates/core::locker_totp` computes a Locker one-time code, and RFC 6238's
 # HMAC-SHA-1 is the algorithm every authenticator app and every site that
-# printed the QR code agree on — somebody else's protocol, not a hash this repo
+# printed the QR code agree on: somebody else's protocol, not a hash this repo
 # chose. It is `hmac` + RustCrypto `sha1` in that one module and nowhere else;
 # nothing the vault names, stores or deduplicates is SHA-1.
 sha1 = "0.11"
@@ -271,6 +253,13 @@ gethostname = "1"
 # P-256 reads it with a real X.509 parser, not a byte search. Already in the
 # graph through `rcgen`.
 x509-parser = "0.18"
+iroh = { version = "1.5", default-features = false, features = [
+  "fast-apple-datapath",
+  "portmapper",
+  "tls-ring",
+] }
+pkarr = "9"
+iroh-relay = "1.5"
 # THE EDIT-RUN LOOP IS THE NEW HERMES (#1020) — and DWARF is what it costs on
 # disk (D-1020-G7).
 #

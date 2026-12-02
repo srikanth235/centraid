@@ -27,7 +27,10 @@ use crate::rules::ids::{Name, VaultId};
 use crate::rules::limits::{LIST_LIMIT, ORPHAN_MIN_AGE_MS};
 use crate::rules::state::{Fault, State as _, StoreFault};
 use crate::server::state::PackObjectRow;
-use crate::server::store::{ObjectStore, PackId, PackLocation, StagedPack, StoredPack};
+use crate::server::store::{
+    ObjectStore, PACK_ENTRY_HEADER_BYTES, PACK_MAGIC, PackId, PackLocation, StagedPack, StoredPack,
+    encode_pack_entry_header,
+};
 use crate::server::{Handle, Shared};
 
 /// One hour.
@@ -105,12 +108,8 @@ impl Finished {
     ///
     /// If the data directory cannot be written.
     pub fn save(&self, data_dir: &Path) -> std::io::Result<()> {
-        let staged = data_dir.join(format!("{SWEEPS_FILE}.tmp"));
-        std::fs::write(
-            &staged,
-            serde_json::to_string(self).map_err(std::io::Error::other)?,
-        )?;
-        std::fs::rename(&staged, data_dir.join(SWEEPS_FILE))
+        let text = serde_json::to_string(self).map_err(std::io::Error::other)?;
+        crate::server::atomic_write_synced(&data_dir.join(SWEEPS_FILE), text.as_bytes(), None)
     }
 }
 
@@ -141,6 +140,9 @@ pub fn failed_at(every: Duration, now_ms: i64) -> i64 {
 ///
 /// A store fault.
 pub fn purge_once(shared: &Shared, last_purge_ms: i64) -> Result<u64, Fault> {
+    if shared.is_recovery_mode() {
+        return Ok(0);
+    }
     let now = shared.now();
     let unwatched = shared.rules(|gateway| gateway.account_for_gap(last_purge_ms, now))?;
     if unwatched > 0 {
@@ -195,6 +197,7 @@ pub fn purge_once(shared: &Shared, last_purge_ms: i64) -> Result<u64, Fault> {
         nonces = pruned.nonces,
         secrets = pruned.secrets,
         revoked_tokens = pruned.revoked_tokens,
+        read_tokens = pruned.read_tokens,
         compacted,
         orphans,
         "housekeeping"
@@ -221,6 +224,9 @@ struct PackCandidate {
 ///
 /// A store fault or I/O failure.
 pub fn compact_packs_once(shared: &Shared) -> Result<u64, Fault> {
+    if shared.is_recovery_mode() {
+        return Ok(0);
+    }
     if shared.commits_in_flight() {
         return Ok(0);
     }
@@ -256,7 +262,11 @@ pub fn compact_packs_once(shared: &Shared) -> Result<u64, Fault> {
             if row_count == 0 {
                 continue;
             }
-            let is_sparse = pack.len > 0 && live_bytes.saturating_mul(2) <= pack.len;
+            let body_len = pack.len.saturating_sub(PACK_MAGIC.len() as u64);
+            let live_entries = row_count
+                .saturating_mul(PACK_ENTRY_HEADER_BYTES)
+                .saturating_add(live_bytes);
+            let is_sparse = body_len > 0 && live_entries.saturating_mul(2) <= body_len;
             let is_small = pack.len < SMALL_PACK_BYTES;
             if is_sparse || is_small {
                 candidates.push(PackCandidate {
@@ -358,6 +368,8 @@ fn compact_bucket(
     let mut out_offset = 0_u64;
 
     let copy_outcome = (|| -> std::io::Result<()> {
+        writer.write_all(PACK_MAGIC)?;
+        out_offset = PACK_MAGIC.len() as u64;
         for (candidate, rows) in &usable {
             let src_file = std::fs::File::open(store.pack_path(vault, &candidate.pack_id))?;
             for row in rows {
@@ -365,9 +377,11 @@ fn compact_bucket(
                     pack_id: candidate.pack_id,
                     pack_offset: row.pack_offset,
                 };
+                let entry_header = encode_pack_entry_header(&row.name, &row.digest, row.size);
+                writer.write_all(&entry_header)?;
                 let new_loc = PackLocation {
                     pack_id: new_pack_id,
-                    pack_offset: out_offset,
+                    pack_offset: out_offset + PACK_ENTRY_HEADER_BYTES,
                 };
                 let mut pos = row.pack_offset;
                 let mut remaining = row.size;
@@ -379,7 +393,9 @@ fn compact_bucket(
                     pos = pos.saturating_add(want as u64);
                     remaining -= want as u64;
                 }
-                out_offset = out_offset.saturating_add(row.size);
+                out_offset = out_offset
+                    .saturating_add(PACK_ENTRY_HEADER_BYTES)
+                    .saturating_add(row.size);
                 remaps.push((row.name, old_loc, new_loc));
             }
         }
@@ -447,7 +463,7 @@ fn compact_bucket(
 ///
 /// A store fault, or a directory read error.
 pub fn orphans_once(shared: &Shared) -> Result<u64, Fault> {
-    if shared.commits_in_flight() {
+    if shared.is_recovery_mode() || shared.commits_in_flight() || shared.bundles_in_flight() {
         return Ok(0);
     }
     let now = shared.now();
@@ -598,14 +614,81 @@ pub fn scrub_once(shared: &Shared) -> Result<ScrubCounts, Fault> {
     }
 }
 
+/// Re-announce every stored opaque signed Pkarr discovery packet via `pkarr`
+/// without holding any signing or decryption key. Answers how many packets
+/// were republished.
+///
+/// # Errors
+///
+/// A store fault reading `discovery_packet` rows. Individual network publish
+/// failures are logged as counts and skipped so one transient failure does not
+/// block other vaults.
+pub async fn republish_discovery_once(
+    shared: &Shared,
+    pkarr: &pkarr::Client,
+) -> Result<u64, Fault> {
+    if shared.is_recovery_mode() {
+        return Ok(0);
+    }
+    let mut after: Option<VaultId> = None;
+    let mut republished = 0_u64;
+    let mut failed = 0_u64;
+    loop {
+        let page =
+            shared.rules(|gateway| Ok(gateway.state.discovery_packets(after.as_ref(), PAGE)?))?;
+        let done = page.len() < PAGE;
+        if let Some(last) = page.last() {
+            after = Some(last.vault);
+        }
+        for record in page {
+            match crate::client::pkarr::publish_raw_discovery_packet(&record.packet, pkarr).await {
+                Ok(()) => republished += 1,
+                Err(_) => failed += 1,
+            }
+        }
+        if done {
+            break;
+        }
+    }
+    if failed > 0 {
+        tracing::warn!(
+            republished,
+            failed,
+            "discovery republish sweep had failures"
+        );
+    }
+    Ok(republished)
+}
+
 /// Run both sweeps on their cadences, forever. Spawned beside the listener.
 pub async fn run(shared: Handle, schedule: Schedule) {
+    run_with_relay(shared, schedule, crate::server::serve::RelayConfig::Off).await;
+}
+
+/// Run both sweeps on their cadences, forever, also re-announcing stored
+/// discovery packets hourly whenever `relay` is not [`RelayConfig::Off`].
+pub async fn run_with_relay(
+    shared: Handle,
+    schedule: Schedule,
+    relay: crate::server::serve::RelayConfig,
+) {
     const TICK: Duration = Duration::from_secs(60);
     let mut finished = match Finished::load_or_start(shared.data_dir(), shared.now()) {
         Ok(finished) => finished,
         Err(error) => {
             tracing::warn!(%error, "the sweeps cannot record their times; not sweeping");
             return;
+        }
+    };
+    let pkarr_client = if matches!(relay, crate::server::serve::RelayConfig::Off) {
+        None
+    } else {
+        match crate::client::pkarr::default_pkarr_client() {
+            Ok(client) => Some(client),
+            Err(error) => {
+                tracing::warn!(%error, "cannot build Pkarr client for hourly discovery republish");
+                None
+            }
         }
     };
     loop {
@@ -628,6 +711,17 @@ pub async fn run(shared: Handle, schedule: Schedule) {
                         failed_at(schedule.purge_every, shared.now())
                     }
                 };
+            if let Some(ref pkarr) = pkarr_client {
+                match republish_discovery_once(&shared, pkarr).await {
+                    Ok(republished) if republished > 0 => {
+                        tracing::info!(republished, "discovery republish sweep");
+                    }
+                    Ok(_) => {}
+                    Err(fault) => {
+                        tracing::warn!(%fault, "discovery republish sweep failed");
+                    }
+                }
+            }
             record(&shared, &finished);
         }
         if due(schedule.scrub_every, finished.scrub_ms, shared.now()) {
@@ -727,5 +821,82 @@ mod tests {
             assert!(!due(every, last, now + HOUR_MS - 1), "{every:?}");
             assert!(due(every, last, now + HOUR_MS), "{every:?}");
         }
+    }
+
+    #[test]
+    fn purge_expires_abandoned_read_tokens_past_ttl_only() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicI64, Ordering};
+
+        use crate::rules::engine::Access;
+        use crate::rules::ids::Token;
+        use crate::rules::limits::READ_TOKEN_TTL_MS;
+        use crate::rules::state::{TokenRecord, VaultRecord};
+        use crate::rules::wire::PairKind;
+
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let start = 1_000 * DAY_MS;
+        let clock_ms = Arc::new(AtomicI64::new(start));
+        let reader = Arc::clone(&clock_ms);
+        let shared = Shared::open(dir.path(), Arc::new(move || reader.load(Ordering::SeqCst)))
+            .expect("opens");
+
+        let vault = VaultId::from_bytes([0x44; 32]);
+        let writer = Token::from_bytes([0x11; 32]);
+        let abandoned_read = Token::from_bytes([0x22; 32]);
+        let fresh_read = Token::from_bytes([0x33; 32]);
+
+        shared
+            .rules(|gateway| {
+                gateway
+                    .state
+                    .put_vault(&VaultRecord::founded(vault, start))?;
+                gateway.state.put_token(&TokenRecord {
+                    hash: writer.hash(),
+                    vault,
+                    epoch: 1,
+                    kind: PairKind::Secret,
+                    label: "writer".to_owned(),
+                    created_at_ms: start,
+                })?;
+                gateway.state.put_token(&TokenRecord {
+                    hash: abandoned_read.hash(),
+                    vault,
+                    epoch: 0,
+                    kind: PairKind::Read,
+                    label: "abandoned restore".to_owned(),
+                    created_at_ms: start,
+                })?;
+                gateway.state.put_token(&TokenRecord {
+                    hash: fresh_read.hash(),
+                    vault,
+                    epoch: 0,
+                    kind: PairKind::Read,
+                    label: "active restore".to_owned(),
+                    created_at_ms: start + READ_TOKEN_TTL_MS - 1_000,
+                })?;
+                Ok(())
+            })
+            .expect("seeds tokens");
+
+        let after_ttl = start + READ_TOKEN_TTL_MS;
+        clock_ms.store(after_ttl, Ordering::SeqCst);
+        purge_once(&shared, after_ttl).expect("purge runs");
+
+        shared
+            .rules(|gateway| {
+                assert_eq!(gateway.state.token(&abandoned_read.hash())?, None);
+                assert!(
+                    gateway
+                        .authorize(&vault, &abandoned_read, Access::Read)
+                        .is_err()
+                );
+                assert!(gateway.state.token(&fresh_read.hash())?.is_some());
+                assert!(gateway.authorize(&vault, &fresh_read, Access::Read).is_ok());
+                assert!(gateway.state.token(&writer.hash())?.is_some());
+                assert!(gateway.authorize(&vault, &writer, Access::Write).is_ok());
+                Ok(())
+            })
+            .expect("checks tokens");
     }
 }

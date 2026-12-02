@@ -22,6 +22,7 @@ catalog! {
     plain check_missing_many = ("{when} is missing {n} files.", "{when} is missing {n} files.");
     plain check_damaged = ("{when} has a damaged file.", "{when} has a damaged file.");
     plain check_older_opens = ("Its backup from {when} opens.", "Its backup from {when} opens.");
+    plain check_original_bytes = ("{bytes} read back. Additional files sampled: {sampled}.", "{bytes} read back. Additional files sampled: {sampled}.");
     plain check_held_one = ("1 file held, {opened} opened to check.", "1 file held, {opened} opened to check.");
     plain check_held_many = ("{held} files held, {opened} opened to check.", "{held} files held, {opened} opened to check.");
 
@@ -42,9 +43,9 @@ catalog! {
     plain check_foot_nothing = ("Nothing was checked.", "Nothing was checked.");
     plain check_foot_unpaired = ("No backup device is paired.", "No backup device is paired.");
     plain check_failed = ("The check didn't finish. Try again.", "The check didn't finish. Try again.");
-    plain check_retry = ("Retry", "Retry");
+    plain check_retry = ("Try again", "Try again");
     plain check_foot_problem = ("Found a problem {when}", "Found a problem {when}");
-    plain check_row_never = ("Never checked", "Never checked");
+    plain check_row_never = ("Opens a copy to prove it restores", "Opens a copy to prove it restores");
     plain check_start = ("Check my backup", "Check my backup");
     plain check_again = ("Check again", "Check again");
     plain check_stop = ("Stop", "Stop");

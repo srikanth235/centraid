@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Health Connect rationale, Android (dark)</title>
+<script src="./support.js"></script>
+<style>
+body{margin:0;font-family:'Roboto Flex',Roboto,system-ui,sans-serif;color:var(--text-ink);background:var(--surface-page)}
+</style>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+</helmet>
+<div data-theme="dark" style="width:412px;height:915px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);">
+  <header style="height:112px;box-sizing:border-box;padding:56px 20px 12px;display:flex;align-items:center;gap:14px;">
+    <span aria-hidden="true" style="width:44px;height:44px;border-radius:14px;background:var(--tint-blush);display:grid;place-items:center;color:var(--app-health);font-size:24px;">♥</span>
+    <h1 style="font-size:30px;line-height:36px;margin:0;font-weight:700;">Health Connect</h1>
+  </header>
+  <main style="padding:16px 20px;">
+    <section style="border:1px solid var(--surface-border);border-radius:20px;background:var(--surface-card);padding:20px;">
+      <p style="font-size:18px;line-height:27px;margin:0;">Steps, sleep and workouts, read from Health Connect.</p>
+      <p style="font-size:15px;line-height:23px;color:var(--text-body);margin:14px 0 0;">Follow your phone's health store from this phone.</p>
+    </section>
+  </main>
+  <footer style="position:absolute;left:0;right:0;bottom:0;padding:16px 20px 32px;background:var(--surface-page);">
+    <button style="width:100%;min-height:52px;border:0;border-radius:26px;background:var(--accent);color:var(--on-accent);font-size:17px;font-weight:600;">Continue</button>
+  </footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":412,"height":915}}'>class Component extends DCLogic { renderVals() { return {}; } }</script>
+</body>
+</html>
