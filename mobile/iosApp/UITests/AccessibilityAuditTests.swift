@@ -559,19 +559,19 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("wall/unlock").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Locker$", "Locker is locked", "Unlock Locker", "^Home$", "^Items, current place$", "^Starred$", "^More$"],
+            ["^Locker$", "Locker is locked", "^Unlock with ", "^Home$", "^Items, current place$", "^Starred$", "^More$"],
             flow: "Locker unlock wall"
         )
     }
 
-    /// The Backup room with no device: its title, the empty state, the pair key.
+    /// The Backup page with no device: its title, the status card's headline, the add key (#1209 rebuilt the page; its ids are `backup-*`).
     @MainActor func testFocusOrderBackupPair() throws {
         let app = launch(textSize: nil)
         try open(app, tile: nil, id: "tab/backup")
-        XCTAssertTrue(app.el("action/pair").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.el("backup-card-add-destination").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Backup$", "No backup device yet", "^Add backup device$"],
+            ["^Backup$", "^Not backed up\\. Pair a backup device\\.$", "^Add backup device$"],
             flow: "Backup room"
         )
     }
