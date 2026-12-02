@@ -425,7 +425,8 @@ impl crate::file::Vault {
                      ON f.item_id = i.id AND f.field_key = ?2 AND f.single = 1
                   WHERE i.id = ?1 AND e.deleted_at IS NULL",
             )?;
-            let mut rows = statement.query([item_id, field_key])?;
+            let item_bytes = crate::id::parse_id_bytes(item_id)?;
+            let mut rows = statement.query(rusqlite::params![item_bytes, field_key])?;
             Ok(match rows.next()? {
                 Some(row) => Some(cell_of(row.get(0)?, row.get(1)?)),
                 None => None,
