@@ -262,6 +262,45 @@ fn run_aggregate(
                 amounts.join(", ")
             })
         }
+        AggregateShape::PerRow { mean } => {
+            let rows = stmt
+                .query_map(params_from_iter(&args), |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, Value>(1)?))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+            for row in rows {
+                let (code, v) = row.map_err(|e| e.to_string())?;
+                let minor = match v {
+                    Value::Integer(i) => i,
+                    Value::Real(x) => x.round() as i64,
+                    _ => continue,
+                };
+                let entry = totals.entry(code).or_default();
+                entry.0 = entry.0.saturating_add(minor);
+                entry.1 += 1;
+            }
+            let amounts: Vec<String> = totals
+                .into_iter()
+                .map(|(code, (sum, rows))| {
+                    let minor = if mean {
+                        (sum as f64 / rows as f64).round() as i64
+                    } else {
+                        sum
+                    };
+                    let exponent = u32::from(centraid_domain::money::minor_units(&code));
+                    centraid_domain::money::format(
+                        &centraid_domain::money::Amount::new(minor, &code, exponent),
+                        "en",
+                    )
+                })
+                .collect();
+            Ok(if amounts.is_empty() {
+                "No matching amounts.".into()
+            } else {
+                amounts.join(", ")
+            })
+        }
         AggregateShape::Total { unit } => {
             let val: Option<f64> = stmt
                 .query_row(params_from_iter(&args), |r| r.get(0))

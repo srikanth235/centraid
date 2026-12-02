@@ -91,6 +91,9 @@ pub struct Compiled {
 pub enum AggregateShape {
     /// `(currency, total)` rows, one per currency.
     PerCurrency,
+    /// One `(currency, value)` row per matched row, summed per currency by the caller. `mean` says
+    /// whether to divide each total by its row count.
+    PerRow { mean: bool },
     /// One total, with its unit.
     Total { unit: Option<&'static str> },
 }
@@ -205,7 +208,7 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
         ("event","duration",_,_) => "(julianday(t.ends)-julianday(t.starts))*1440".into(),
         ("person",_, "touch",_) => "(SELECT max(x.starts) FROM edge ed JOIN touch x ON x.id=ed.from_id JOIN entity xe ON xe.id=x.id AND xe.deleted_at IS NULL WHERE ed.to_id=e.id AND ed.rel='with')".into(),
         ("transaction","category",_,_) => "(SELECT group_concat(c.title, ' ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id)".into(),
-        ("transaction","transfer",_,_) => "(SELECT en.title FROM transfer tr JOIN txn partner ON partner.id=CASE WHEN tr.inflow_id=t.id THEN tr.outflow_id ELSE tr.inflow_id END JOIN entity en ON en.id=partner.account_id WHERE t.id IN (tr.outflow_id,tr.inflow_id))".into(),
+        ("transaction","transfer",_,_) => "(SELECT en.title FROM transfer tr JOIN txn partner ON partner.id=CASE WHEN tr.inflow_id=t.id THEN tr.outflow_id ELSE tr.inflow_id END JOIN entity en ON en.id=partner.account_id WHERE tr.inflow_id=t.id OR tr.outflow_id=t.id)".into(),
         (_,_,_, "account_id"|"category_id"|"parent_id") => format!("(SELECT p.title FROM entity p WHERE p.id={}.{} AND p.deleted_at IS NULL)", if table=="entity" {"e"} else {"t"},col),
         (_,_, "entity",_) if source.entity => format!("e.{col}"),
         (_,_,t,_) if t == kind.table => format!("t.{col}"),
@@ -398,7 +401,16 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
     let source = Source::of(kind);
     let mut binds = Vec::new();
     let clause = predicate_sql(predicate, kind, &source, &mut binds, 0)?;
-    let from = format!("FROM {} WHERE {clause}", source.from);
+    let driven = if source.entity {
+        source.from.replacen(
+            "entity e JOIN",
+            "entity e INDEXED BY entity_by_updated CROSS JOIN",
+            1,
+        )
+    } else {
+        source.from.clone()
+    };
+    let from = format!("FROM {driven} WHERE {clause}");
     Ok(Matched {
         kind,
         source,
@@ -475,6 +487,30 @@ impl Matched {
             return Err(format!("{name} is not numeric.").into());
         }
         let binds = self.binds.clone();
+        if f.ty == "money" && self.kind.id == "account" {
+            return Ok(AggregateQuery {
+                compiled: Compiled {
+                    sql: format!("SELECT t.currency AS currency, {} {}", f.expr, self.from),
+                    binds,
+                },
+                shape: AggregateShape::PerRow {
+                    mean: matches!(op, Aggregate::Avg(_)),
+                },
+            });
+        }
+        if f.ty == "money" && self.kind.id == "budget" {
+            let currency = currency_of(self.kind)?;
+            return Ok(AggregateQuery {
+                compiled: Compiled {
+                    sql: format!(
+                        "SELECT {currency} AS currency, {agg}({}) {}",
+                        f.expr, self.from
+                    ),
+                    binds,
+                },
+                shape: AggregateShape::PerCurrency,
+            });
+        }
         if f.ty == "money" {
             let currency = currency_of(self.kind)?;
             return Ok(AggregateQuery {

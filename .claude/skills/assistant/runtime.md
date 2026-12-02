@@ -45,7 +45,7 @@ pub fn count(m: &Matched) -> Compiled;
 pub fn ids(m: &Matched, cap: usize) -> Compiled;                                      // key, newest first
 pub fn page(m: &Matched, after: Option<&Boundary>, sort: Sort, limit: usize) -> Compiled; // key, stamp, title, facts
 pub fn aggregate(m: &Matched, op: &Aggregate) -> Result<AggregateQuery, QueryError>;  // sql + how to read the row
-pub fn card(kind: &str) -> Result<Compiled, QueryError>;                              // one row by key
+pub fn card(kind: &str, key: Vec<u8>) -> Result<(&'static ChatKind, Compiled), QueryError>; // one row by key
 ```
 
-`QueryError` carries the member-facing sentence the compiler returns today. Every shape the catalogue can produce (each kind, with and without a date or money filter, `except`, `only`, `omitted`, each page direction, each aggregate) has a test that prepares it and checks its plan against the query-plan allowlist (no new allowlist entry).
+`QueryError` carries the member-facing sentence the compiler returns today. `card` is builder output, not a declared read, because its columns differ per kind; it goes through the same plan test as every other shape. Entity kinds drive from `entity e INDEXED BY entity_by_updated CROSS JOIN <kind table>`, because the planner otherwise starts from the kind table and sorts in a temp b-tree. Money totals for accounts are summed per currency by the caller from one row per account. Every shape the catalogue can produce (each kind, with and without a date or money filter, `except`, `only`, `omitted`, each page direction, each aggregate) has a test that prepares it and checks its plan against the query-plan allowlist (no new allowlist entry).
