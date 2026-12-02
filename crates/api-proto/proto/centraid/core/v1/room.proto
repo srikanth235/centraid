@@ -637,6 +637,10 @@ message RoomRow {
   bool picking = 64;
   // A closing run of the meta line drawn in the app's colour after " · " (People's "Birthday in 5 days").
   string meta_accent = 65;
+  // A trailing ✕ that takes the row off a list it was added to by hand (a link, a mention): its tap
+  // is `remove_selector_id`, and `remove_label` is what a screen reader says ("Remove link").
+  string remove_selector_id = 66;
+  string remove_label = 67;
 }
 
 message RoomSection {

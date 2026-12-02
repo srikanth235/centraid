@@ -46,7 +46,7 @@ An app has one home. Calendar (`Calendar · Calendars · More`) and Reminders (`
 
 One set of rules, the same in every app (owner, 2026-11-25). Values and words are in the mockups and the kit; these are the behaviours.
 
-- **Long-press** a row opens the platform menu of what can be done to it (the same verbs as its detail page). It is the only place a verb needs no screen of its own.
+- **Long-press** a row opens the platform menu of what can be done to it (the same verbs as its detail page). It is a shortcut, never a verb's only home: every verb in a row's menu is also on the item's page, or the row draws a trailing "…" key (`RoomRow.menu_key`). A screens test (`room_long_press_verbs`) names each offender.
 - **A trailing swipe moves a row to the trash** with no confirm; the status line's Undo and the trash cover it.
 - **Select** is one mode with one bar. Any verb the bar offers acts on one item or a hundred as **one commit with one Undo**. The band hides while selecting.
 - **Here.** `+` inside a notebook, folder, album, list, task list, account or day files the new item there; `+` from a person's page links that person. The place is pre-filled and can be changed.
@@ -54,6 +54,7 @@ One set of rules, the same in every app (owner, 2026-11-25). Values and words ar
 - **Keep my place.** Back restores the scroll position, the search term and the filter of the page below. An app root remembers its view (Day or Week, the photo zoom level) across launches; a cold start anchors time views to Today. The ✕ on search clears the term; Back does not.
 - **Star** is the one mark of importance (Docs, People, Locker, Photos, Reminders). Notes keeps Pin, which is about position. Archive hides without trashing.
 - **Prose autosaves; a form has Cancel and Save** and the one "Discard changes?" sheet when dismissed with changes.
+- **A hand-made link shows a trailing ✕** on the row of the page's Connected section (`RoomRow.remove_selector_id`), on both ends, and one Undo puts it back. **A mention shows apart, under Mentioned in, with the same ✕ worded "Remove mention"**: it turns that note's `[[X]]` back into the plain `X` (only the occurrences that name this item; `mention.unlink`, one commit, one Undo), because the words are the note's.
 - **Mentions, guests and places** join both sides on their own and show apart from hand-made links; **a photo or scan taken inside another app** is filed with that item.
 - **Phone-sourced values** show "Phone says" or "Statement says" on the detail screen only.
 

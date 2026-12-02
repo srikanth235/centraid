@@ -590,6 +590,18 @@ internal fun RoomRowBlock(
                     modifier = Modifier.padding(end = 12.dp),
                 )
             }
+            if (row.remove_selector_id.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .size(KitGeometry.ROW_MIN)
+                        .clickable(role = Role.Button) { onTap(row.remove_selector_id) }
+                        .semantics { contentDescription = row.remove_label }
+                        .testTag(row.remove_selector_id),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CentraidIcon("X", tint = Surface.meta, size = 14.dp)
+                }
+            }
         }
     }
     if (swipeActions.isNotEmpty()) {

@@ -1401,55 +1401,11 @@ impl RoomScreen for PhotoViewer {
             details_blocks.push(blocks::attachments(items, Some(add_menu)));
         }
 
-        if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &self.id)) {
-            let mut linked_rows = Vec::new();
-            for target_id in links.rows {
-                if let Ok(meta) = b.run(
-                    &entity_reads::META_BY_ID,
-                    &Args::new().text("id", &target_id),
-                ) && let Some(target) = meta.rows.into_iter().next()
-                {
-                    linked_rows.push(
-                        blocks::row(
-                            &mut b.sel,
-                            &format!("linked/{}", target.id),
-                            &target.title,
-                            Handler::Tag(format!("open:{}:{}", target.kind, target.id)),
-                        )
-                        .menu(super::link_picker::unlink_menu(&mut b.sel, &target.id))
-                        .build(),
-                    );
-                }
-            }
-            let add = blocks::action(
-                &mut b.sel,
-                "footer/linked/add",
-                &shared::link_add(EN),
-                "",
-                Handler::Tag("link:add".to_owned()),
-            );
-            details_blocks.push(blocks::linked(linked_rows, Some(add)));
-        }
-
-        if let Ok(backlinks) = b.run(
-            &entity_reads::MENTIONED_IN,
-            &Args::new().text("id", &self.id),
-        ) && !backlinks.rows.is_empty()
+        if let Ok(connected) =
+            super::link_picker::connected(b, &self.id, Handler::Tag("link:add".to_owned()))
         {
-            let items: Vec<_> = backlinks
-                .rows
-                .iter()
-                .map(|row| {
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("backlink/{}", row.id),
-                        &row.title,
-                        Handler::Open(format!("notes/note/{}", row.id)),
-                    )
-                    .build()
-                })
-                .collect();
-            details_blocks.push(blocks::mentioned_in(&words::footer_mentioned(EN), items));
+            details_blocks.push(connected.linked);
+            details_blocks.extend(connected.mentioned);
         }
 
         if let Ok(rev) = b.run(

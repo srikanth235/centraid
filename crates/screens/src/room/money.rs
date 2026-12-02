@@ -2153,8 +2153,6 @@ impl RoomScreen for TxnDetailRoom {
         let splits = required_rows!(&reads::TXN_SPLITS, Args::new().text("txn", &self.id));
         let sources = required_rows!(&reads::TXN_SOURCES, Args::new().text("txn", &self.id));
         let transfers = required_rows!(&reads::TXN_TRANSFER, Args::new().text("txn", &self.id));
-        let linked_ids = required_rows!(&reads::LINKED, Args::new().text("id", &self.id));
-        let mentioned = required_rows!(&reads::MENTIONED_IN, Args::new().text("id", &self.id));
         let attached = required_rows!(&entity_reads::ATTACHMENTS, Args::new().text("id", &self.id));
         let rev_count = match b.run(&reads::REVISIONS_COUNT, &Args::new().text("id", &self.id)) {
             Ok(answer) => answer.rows.into_iter().next().map_or(0, |count| count.0),
@@ -2454,43 +2452,11 @@ impl RoomScreen for TxnDetailRoom {
         let attach_menu = super::attachments::add_menu(&mut b.sel);
         blocks_out.push(blocks::attachments(att_rows, Some(attach_menu)));
 
-        let mut linked_rows = Vec::new();
-        for link in &linked_ids {
-            if let Ok(ans) = b.run(&reads::ENTITY_REF, &Args::new().text("id", &link.0))
-                && let Some(ent) = ans.rows.into_iter().next()
-            {
-                linked_rows.push(
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("linked/{}", ent.id),
-                        &ent.title,
-                        Handler::Tag(format!("open:{}:{}", ent.kind, ent.id)),
-                    )
-                    .meta(&ent.kind)
-                    .menu(super::link_picker::unlink_menu(&mut b.sel, &ent.id))
-                    .build(),
-                );
-            }
-        }
-        blocks_out.push(blocks::linked(
-            linked_rows,
-            Some(blocks::action(
-                &mut b.sel,
-                "linked/add",
-                &words::footer_add_link(EN),
-                "Link",
-                Handler::Tag("link:add".to_owned()),
-            )),
-        ));
-
-        if !mentioned.is_empty() {
-            let rows = mentioned
-                .iter()
-                .map(|m| {
-                    blocks::still_row(&mut b.sel, &format!("mention/{}", m.id), &m.title).build()
-                })
-                .collect();
-            blocks_out.push(blocks::mentioned_in(&words::footer_mentioned(EN), rows));
+        if let Ok(connected) =
+            super::link_picker::connected(b, &self.id, Handler::Tag("link:add".to_owned()))
+        {
+            blocks_out.push(connected.linked);
+            blocks_out.extend(connected.mentioned);
         }
 
         if rev_count > 0 {

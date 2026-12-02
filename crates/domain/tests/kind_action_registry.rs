@@ -421,7 +421,7 @@ fn the_action_verbs_and_the_system_verbs_are_the_vaults_verbs() {
     let vault: BTreeSet<&str> = world.registry.names().into_iter().map(verb_of).collect();
     let actions: BTreeSet<&str> = ACTION_VERBS.into_iter().collect();
     let system: BTreeSet<&str> = SYSTEM_VERBS.into_iter().collect();
-    assert_eq!(actions.len(), 81);
+    assert_eq!(actions.len(), 82);
     assert_eq!(system.len(), 22);
     assert!(
         actions.is_disjoint(&system),
@@ -445,7 +445,7 @@ fn every_command_with_an_action_verb_is_an_action_and_no_system_command_is() {
         .filter(|command| verbs.contains(verb_of(command)) && !SYSTEM_COMMANDS.contains(command))
         .collect();
     let wrapped: BTreeSet<&str> = ACTIONS.iter().map(|action| action.command).collect();
-    assert_eq!(wanted.len(), 130);
+    assert_eq!(wanted.len(), 131);
     assert_eq!(wrapped, wanted);
     for action in ACTIONS {
         assert_eq!(

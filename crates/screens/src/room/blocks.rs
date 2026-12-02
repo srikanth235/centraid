@@ -464,6 +464,14 @@ impl Row {
         self
     }
 
+    /// A trailing ✕ that takes the row off its list; `label` is what a screen reader says.
+    #[must_use]
+    pub fn remove_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
+        self.0.remove_selector_id = sel.on(id, handler);
+        self.0.remove_label = label.to_owned();
+        self
+    }
+
     /// The trailing swipe: move to trash with no confirm.
     #[must_use]
     pub fn swipe(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
