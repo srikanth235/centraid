@@ -117,11 +117,10 @@ impl World {
 
     fn date(&self, person: &str, n: u64, kind: &str, date: &str, label: Option<&str>) -> String {
         let d = id(n);
-        let single = i32::from(kind == "birthday");
         let label = label.map_or("NULL".to_owned(), |l| format!("'{l}'"));
         self.sql(&format!(
-            "INSERT INTO person_date (id, person_id, kind, single, label, date)
-               VALUES ('{d}', '{person}', '{kind}', {single}, {label}, '{date}');"
+            "INSERT INTO person_date (id, person_id, kind, label, date)
+               VALUES ('{d}', '{person}', '{kind}', {label}, '{date}');"
         ));
         d
     }
@@ -400,7 +399,7 @@ fn a_cancelled_day_and_a_one_day_override_are_honoured() {
     let r = w.remind(&e, 10);
     // A day moved LATER: today's occurrence is no longer at 10:00, it is at 20:00.
     w.sql(&format!(
-        "INSERT INTO occurrence (series_id, series_timing, original_start, starts)
+        "INSERT INTO occurrence (series_id, timing, original_start, starts)
            VALUES ('{e}', 'zoned', '2026-01-01T10:00:00.000Z', '2026-01-01T20:00:00.000Z')"
     ));
     is(w.key(&r), "fixed", "2026-01-01T19:50:00.000Z");
@@ -411,7 +410,7 @@ fn a_cancelled_day_and_a_one_day_override_are_honoured() {
     is(w.key(&r), "fixed", "2026-01-02T09:50:00.000Z");
     // Tomorrow moved EARLIER than today would be: the override wins over the rule.
     w.sql(&format!(
-        "INSERT INTO occurrence (series_id, series_timing, original_start, starts)
+        "INSERT INTO occurrence (series_id, timing, original_start, starts)
            VALUES ('{e}', 'zoned', '2026-01-02T10:00:00.000Z', '2026-01-02T06:00:00.000Z')"
     ));
     is(w.key(&r), "fixed", "2026-01-02T05:50:00.000Z");
@@ -424,7 +423,7 @@ fn a_cancelled_day_and_a_one_day_override_are_honoured() {
     let rd = w.remind(&d, 0);
     is(w.key(&rd), "floating", "2026-01-01T09:00");
     w.sql(&format!(
-        "INSERT INTO occurrence (series_id, series_timing, original_start, cancelled)
+        "INSERT INTO occurrence (series_id, timing, original_start, cancelled)
            VALUES ('{d}', 'all-day', '2026-01-01', 1)"
     ));
     is(w.key(&rd), "floating", "2026-01-02T09:00");
@@ -809,7 +808,7 @@ fn the_alerts_equal_a_rebuild_from_the_rows() {
     );
     w.remind(&e, 10);
     w.sql(&format!(
-        "INSERT INTO occurrence (series_id, series_timing, original_start, cancelled)
+        "INSERT INTO occurrence (series_id, timing, original_start, cancelled)
            VALUES ('{e}', 'zoned', '2026-01-01T10:00:00.000Z', 1)"
     ));
     let t = w.task(2, "2026-03-01T09:00", "floating", None, None);
