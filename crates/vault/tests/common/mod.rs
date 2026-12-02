@@ -46,6 +46,19 @@ pub fn bind_id(id: &str) -> rusqlite::types::Value {
     )
 }
 
+/// The hyphenated uuid spelling of an id's 16 bytes, as `uuid_sql` writes it: never a seeded slug.
+pub fn uuid_text(id: &str) -> String {
+    let hex = hex::encode(centraid_vault::id::parse_id_bytes(id).expect("an id"));
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
+}
+
 pub fn sql_id(id: &str) -> String {
     format!("x'{}'", hex_id(id))
 }
