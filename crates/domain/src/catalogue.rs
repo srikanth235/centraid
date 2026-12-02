@@ -824,6 +824,20 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     ),
     act(
+        "photo",
+        "mark_gone",
+        "photo.mark_gone",
+        &[req("ids", Ty::List)],
+    )
+    .hand(Handoff::Open),
+    act(
+        "photo",
+        "keep_here",
+        "photo.keep_here",
+        &[req("ids", Ty::List)],
+    )
+    .hand(Handoff::Open),
+    act(
         "concept",
         "merge",
         "concept.merge",

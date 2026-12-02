@@ -47,6 +47,8 @@ edge.remove/contains,edge,remove,contains,edge.remove,one,,pair:edge.add/contain
 edge.move,edge,move,,edge.move,one,,pair:edge.move,none,handoff:open
 link.add,link,add,,link.add,one,,pair:link.remove,none,direct:link
 link.remove,link,remove,,link.remove,one,,pair:link.add,none,direct:unlink
+photo.mark_gone,photo,mark_gone,,photo.mark_gone,one,,restore,none,handoff:open
+photo.keep_here,photo,keep_here,,photo.keep_here,one,,restore,none,handoff:open
 concept.merge,concept,merge,,concept.merge,one,,none,outlined,handoff:destructive
 history.keep_version,history,keep_version,,history.keep_version,one,,restore,none,handoff:open
 history.restore_version,history,restore_version,,history.restore_version,one,,restore,none,handoff:open

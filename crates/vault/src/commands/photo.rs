@@ -549,6 +549,47 @@ fn set_place(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
 }
 
+#[derive(serde::Deserialize)]
+struct RollIds {
+    ids: Vec<String>,
+}
+
+/// `photo.mark_gone`: say the phone no longer holds these photographs' camera-roll originals. The
+/// photograph and its backup are not touched; the camera-roll source is marked (`gone_at`), the
+/// same mark a complete read that no longer lists it writes.
+fn mark_gone(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    let input: RollIds = ctx.parse_input()?;
+    let mut marked = 0_usize;
+    for id in &input.ids {
+        let id_bytes = crate::id::parse_id_bytes(id)?;
+        marked += ctx.connection().execute(
+            "UPDATE source SET gone_at = ?2
+              WHERE entity_id = ?1 AND gone_at IS NULL
+                AND origin_id IN (SELECT id FROM origin WHERE system = 'camera_roll')",
+            rusqlite::params![id_bytes, ctx.now_ms],
+        )?;
+    }
+    Ok(serde_json::json!({ "marked": marked }))
+}
+
+/// `photo.keep_here`: the member keeps a photograph the phone deleted. Its camera-roll source is
+/// forgotten (the vault outlives the phone's roll), so it leaves the review and a later read does
+/// not mark it again.
+fn keep_here(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    let input: RollIds = ctx.parse_input()?;
+    let mut kept = 0_usize;
+    for id in &input.ids {
+        let id_bytes = crate::id::parse_id_bytes(id)?;
+        kept += ctx.connection().execute(
+            "DELETE FROM source
+              WHERE entity_id = ?1 AND gone_at IS NOT NULL
+                AND origin_id IN (SELECT id FROM origin WHERE system = 'camera_roll')",
+            rusqlite::params![id_bytes],
+        )?;
+    }
+    Ok(serde_json::json!({ "kept": kept }))
+}
+
 fn pre_cover(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let album = match lookup_live(ctx.connection(), ctx.required_str("id")?)? {
         Err(sentence) => return Ok(Some(sentence)),
@@ -697,6 +738,15 @@ pub const ROLL: SystemMap = SystemMap {
     named: nothing_to_settle,
 };
 
+const ROLL_IDS_SCHEMA: &str = r#"{
+  "type": "object",
+  "required": ["ids"],
+  "additionalProperties": false,
+  "properties": {
+    "ids": { "type": "array", "minItems": 1, "maxItems": 500, "items": { "type": "string", "minLength": 1 } }
+  }
+}"#;
+
 #[must_use]
 pub fn definitions() -> Vec<CommandDefinition> {
     const ADD: &[CommandCondition] = &[CommandCondition {
@@ -805,6 +855,22 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Idempotent,
             SET_PLACE,
             set_place,
+        ),
+        CommandDefinition::plain(
+            "photo.mark_gone",
+            "photo",
+            ROLL_IDS_SCHEMA,
+            Idempotency::Idempotent,
+            &[] as &[CommandCondition],
+            mark_gone,
+        ),
+        CommandDefinition::plain(
+            "photo.keep_here",
+            "photo",
+            ROLL_IDS_SCHEMA,
+            Idempotency::Idempotent,
+            &[] as &[CommandCondition],
+            keep_here,
         ),
         CommandDefinition::plain(
             "album.set_cover",

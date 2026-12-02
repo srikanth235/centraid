@@ -106,6 +106,8 @@ person.set_avatar
 photo.add
 photo.edit
 photo.export_zip
+photo.keep_here
+photo.mark_gone
 photo.set_place
 place.add
 place.edit

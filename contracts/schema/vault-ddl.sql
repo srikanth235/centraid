@@ -301,6 +301,9 @@ CREATE INDEX source_by_seen ON source(system, seen_at, id);
 -- index source_fingerprint_by_fp on source_fingerprint
 CREATE INDEX source_fingerprint_by_fp ON source_fingerprint(fingerprint, source_id);
 
+-- index source_gone on source
+CREATE INDEX source_gone ON source(gone_at, id) WHERE gone_at IS NOT NULL;
+
 -- index source_key on source
 CREATE UNIQUE INDEX source_key    ON source(origin_id, external_id, ifnull(device_id, ''));
 
