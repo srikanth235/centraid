@@ -786,7 +786,7 @@ fn a_late_answer_to_a_screen_that_was_left_changes_nothing() {
 }
 
 /// A pairing code the gateway's own parser reads (version 3), naming its device.
-const NAMED_CODE: &str = r#"{"v":3,"gw":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","addrs":["192.168.1.20:7443"],"secret":"0123456789abcdef0123456789abcdef","exp_ms":1,"label":"Srikanth’s Mac mini"}"#;
+const NAMED_CODE: &str = r#"{"v":3,"gw":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","addrs":["192.168.1.20:7443"],"secret":"0123456789abcdef0123456789abcdef","exp_ms":1,"label":"Studio Mac mini"}"#;
 
 /// **RestoreNone, RestoreNewer, RestoreUnfinished (BA-9, N-12).** A restore that stops with
 /// nothing to take is a screen of its own: what happened, the backup device by the name its code
@@ -826,7 +826,7 @@ fn a_restore_that_cannot_go_on_says_why_on_a_screen_of_its_own() {
         assert_eq!(state.body, body);
         assert_eq!(state.notice, "", "the body says it once");
         assert_eq!(state.offer_rows.len(), 1);
-        assert_eq!(state.offer_rows[0].title, "Srikanth’s Mac mini");
+        assert_eq!(state.offer_rows[0].title, "Studio Mac mini");
         assert_eq!(state.offer_rows[0].detail, detail);
         assert!(!state.offer_rows[0].opens);
         assert_eq!(state.another_label, another);
@@ -854,7 +854,7 @@ fn a_restore_that_cannot_go_on_says_why_on_a_screen_of_its_own() {
 /// the host it dials.
 #[test]
 fn a_stopped_restore_names_a_device_without_a_label_by_its_host() {
-    let unnamed = NAMED_CODE.replace(r#","label":"Srikanth’s Mac mini""#, "");
+    let unnamed = NAMED_CODE.replace(r#","label":"Studio Mac mini""#, "");
     let mut phone = filled(routes::restore(), Some(&unnamed));
     primary(&mut phone);
     deliver(

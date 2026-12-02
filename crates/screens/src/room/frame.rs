@@ -82,6 +82,30 @@ impl Frame {
         self
     }
 
+    /// The detail page's floating row of verbs: `(id, icon, label, destructive, on, handler)`.
+    #[must_use]
+    pub fn action_bar(
+        mut self,
+        sel: &mut Sel,
+        keys: Vec<(&str, &str, &str, bool, bool, Handler)>,
+    ) -> Self {
+        self.0.action_bar = Some(wire::RoomActionBar {
+            keys: keys
+                .into_iter()
+                .map(
+                    |(id, icon, label, destructive, on, handler)| wire::RoomBarKey {
+                        selector_id: sel.on(id, handler),
+                        icon: icon.to_owned(),
+                        label: label.to_owned(),
+                        destructive,
+                        on,
+                    },
+                )
+                .collect(),
+        });
+        self
+    }
+
     /// A leading chip in place of the title (Calendar's "‹ November").
     #[must_use]
     pub fn lead(mut self, lead: wire::RoomKey) -> Self {

@@ -418,6 +418,8 @@ struct RoomView: View {
             }
             if room.hasSelection, room.selection.on {
                 RoomSelectionBar(selection: room.selection, onTap: callbacks.tap)
+            } else if room.hasActionBar {
+                RoomActionBarView(bar: room.actionBar, onTap: callbacks.tap)
             } else if room.hasSearch, room.search.open {
                 RoomSearchBar(search: room.search, callbacks: callbacks)
                     .id(room.search.selectorID)
@@ -522,7 +524,19 @@ private struct RoomReadyContent: View {
                 .onChange(of: restore?.anchorSelectorID ?? "") { _, _ in
                     applyRestore(using: proxy)
                 }
+                .overlay(alignment: .trailing) {
+                    if !railSections.isEmpty {
+                        IndexRail(letters: railSections) { proxy.scrollTo($0, anchor: .top) }
+                    }
+                }
             }
+        }
+    }
+
+    private var railSections: [(letter: String, anchor: String)] {
+        blocks.compactMap { block in
+            guard case .section(let section)? = block.kind, section.rail else { return nil }
+            return (section.heading, section.selectorID)
         }
     }
 
@@ -1081,5 +1095,73 @@ private struct RoutedSheetDetents: ViewModifier {
         } else {
             content.presentationDetents([.medium, .large])
         }
+    }
+}
+
+/// A trailing rail of index letters: a tap or a drag along it scrolls to that letter's section.
+private struct IndexRail: View {
+    let letters: [(letter: String, anchor: String)]
+    let onPick: (String) -> Void
+
+    @State private var lastPicked = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(letters.enumerated()), id: \.offset) { _, entry in
+                Text(entry.letter)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Surface.meta)
+                    .frame(width: 22, height: 15)
+            }
+        }
+        .padding(.trailing, 2)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                .onChanged { value in
+                    guard !letters.isEmpty else { return }
+                    let index = min(max(Int(value.location.y / 15), 0), letters.count - 1)
+                    let anchor = letters[index].anchor
+                    guard anchor != lastPicked else { return }
+                    lastPicked = anchor
+                    onPick(anchor)
+                }
+                .onEnded { _ in lastPicked = "" }
+        )
+        .accessibilityHidden(true)
+    }
+}
+
+/// A detail page's floating row of verbs at the foot: a glass pill of glyph keys, the destructive
+/// one in red.
+private struct RoomActionBarView: View {
+    let bar: Centraid_Core_V1_RoomActionBar
+    let onTap: (String) -> Void
+
+    @Environment(\.appAccent) private var accent
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(bar.keys.enumerated()), id: \.offset) { _, key in
+                Button { onTap(key.selectorID) } label: {
+                    CentraidIconView(
+                        iconKey: key.icon,
+                        tint: key.destructive ? StateColor.red.text : (key.on ? accent.text : Surface.ink),
+                        size: 22
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(key.label)
+                .accessibilityIdentifier(key.selectorID)
+            }
+        }
+        .frame(height: 56)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+        .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
     }
 }

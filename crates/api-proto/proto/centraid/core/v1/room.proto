@@ -50,6 +50,22 @@ message Room {
   RoomPlace restore = 11;
   bool secure = 12;
   string hue_key = 13;
+  // A detail page's floating row of verbs at the foot (Docs' share, star, organize, trash).
+  RoomActionBar action_bar = 60;
+}
+
+message RoomActionBar {
+  repeated RoomBarKey keys = 1;
+}
+
+message RoomBarKey {
+  string selector_id = 1;
+  string icon = 2;
+  // Spoken; the key draws only the glyph.
+  string label = 3;
+  bool destructive = 4;
+  // Drawn filled (the star of a starred document).
+  bool on = 5;
 }
 
 message RoomLoading {}
@@ -210,6 +226,7 @@ message RoomBlock {
     RoomTags tags = 80;
     RoomPhotoCrop photo_crop = 81;
     RoomNotice notice = 82;
+    RoomDocCards doc_cards = 83;
   }
 }
 
@@ -598,6 +615,8 @@ message RoomRow {
   bool trailing_figure = 60;
   // A switch at the trailing edge in place of `trailing`; flipping it taps the row.
   RoomToggle toggle = 61;
+  // A star after the title (People's starred).
+  bool starred = 62;
 }
 
 message RoomSection {
@@ -610,6 +629,8 @@ message RoomSection {
   RoomSectionStyle style = 19;
   // An app's results on Search: the heading in the app's colour, in words, not small caps.
   string hue_key = 50;
+  // The heading is an index letter: the page draws a trailing rail of the letters and a tap or drag on it scrolls to that section (People's A to Z).
+  bool rail = 60;
 }
 
 // How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
@@ -1342,6 +1363,22 @@ enum RoomPhotoShelvesLayout {
   ROOM_PHOTO_SHELVES_LAYOUT_GRID = 1;
   reserved 2;
   reserved "ROOM_PHOTO_SHELVES_LAYOUT_MAP";
+}
+
+// Docs' Recents as cards, three to a row: the kind's glyph on a quiet tile with its badge ("PDF"), then the name and when it changed.
+message RoomDocCards {
+  repeated RoomDocCard cards = 1;
+}
+
+message RoomDocCard {
+  string selector_id = 1;
+  string title = 2;
+  string meta = 3;
+  string badge = 4;
+  RoomGlyph glyph = 5;
+  string a11y_label = 6;
+  bool selected = 7;
+  RoomMenu menu = 8;
 }
 
 message RoomPhotoShelf {

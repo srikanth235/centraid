@@ -2190,7 +2190,7 @@ fn a_backup_device_that_has_not_answered_says_when_it_last_did_and_what_to_check
         classes,
         ..gateway(
             "gw-1",
-            "Srikanth's Mac mini",
+            "Studio Mac mini",
             Some("192.168.1.20:7443"),
             NOW - 5 * DAY,
             NOW - 5 * DAY,
@@ -2202,7 +2202,7 @@ fn a_backup_device_that_has_not_answered_says_when_it_last_did_and_what_to_check
     assert_eq!(data.last_good, "Last good backup 5 days ago");
     assert_eq!(
         data.reason,
-        "Srikanth's Mac mini hasn't answered. Check it's awake and on the same network as this phone."
+        "Studio Mac mini hasn't answered. Check it's awake and on the same network as this phone."
     );
     // WHAT WAITS IS IN ITS ROW; there is no second list.
     assert_eq!(data.apps.len(), 3);

@@ -37,21 +37,22 @@ room app_place key="docs"
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     section #section/documents
-      row #doc/01900000-0000-7000-8000-000000002040 "W-2 Form.pdf" meta="Today · 1 KB" mark=glyph:FileText swipe="Move to trash" #doc/01900000-0000-7000-8000-000000002040/swipe
-        menu #doc/01900000-0000-7000-8000-000000002040/menu
-          section
-            item "Open" #doc/01900000-0000-7000-8000-000000002040/menu/open
-            item "Star" #doc/01900000-0000-7000-8000-000000002040/menu/star
-            item "Share" #doc/01900000-0000-7000-8000-000000002040/menu/share
-            item "Select" #doc/01900000-0000-7000-8000-000000002040/menu/select
-            item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002040/menu/trash
-      row #doc/01900000-0000-7000-8000-000000002030 "Lease Summary" meta="Today · 1 KB" mark=glyph:FileText swipe="Move to trash" #doc/01900000-0000-7000-8000-000000002030/swipe
-        menu #doc/01900000-0000-7000-8000-000000002030/menu
-          section
-            item "Open" #doc/01900000-0000-7000-8000-000000002030/menu/open
-            item "Star" #doc/01900000-0000-7000-8000-000000002030/menu/star
-            item "Share" #doc/01900000-0000-7000-8000-000000002030/menu/share
-            item "Select" #doc/01900000-0000-7000-8000-000000002030/menu/select
-            item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002030/menu/trash
+      doc_cards
+        card #doc/01900000-0000-7000-8000-000000002040 "W-2 Form.pdf" meta="Today · 1 KB" badge="PDF" sym="FileText"
+          menu #doc/01900000-0000-7000-8000-000000002040/menu
+            section
+              item "Open" #doc/01900000-0000-7000-8000-000000002040/menu/open
+              item "Star" #doc/01900000-0000-7000-8000-000000002040/menu/star
+              item "Share" #doc/01900000-0000-7000-8000-000000002040/menu/share
+              item "Select" #doc/01900000-0000-7000-8000-000000002040/menu/select
+              item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002040/menu/trash
+        card #doc/01900000-0000-7000-8000-000000002030 "Lease Summary" meta="Today · 1 KB" badge="TXT" sym="FileText"
+          menu #doc/01900000-0000-7000-8000-000000002030/menu
+            section
+              item "Open" #doc/01900000-0000-7000-8000-000000002030/menu/open
+              item "Star" #doc/01900000-0000-7000-8000-000000002030/menu/star
+              item "Share" #doc/01900000-0000-7000-8000-000000002030/menu/share
+              item "Select" #doc/01900000-0000-7000-8000-000000002030/menu/select
+              item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002030/menu/trash
   search placeholder="Search docs" #search
   selection

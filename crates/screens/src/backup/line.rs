@@ -359,7 +359,7 @@ fn name_the_one_behind(
     line
 }
 
-/// "Backed up to Srikanth's Mac mini 10 minutes ago": what the devices that are current hold, under
+/// "Backed up to Studio Mac mini 10 minutes ago": what the devices that are current hold, under
 /// the headline that names the one behind. Empty when none is behind or none is current.
 #[must_use]
 pub fn behind_last_good(locale: Locale, reading: &Reading, now_ms: i64) -> String {

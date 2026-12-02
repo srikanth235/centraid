@@ -34,6 +34,7 @@ fn arm(block: &wire::RoomBlock) -> &'static str {
         B::Tags(_) => "tags",
         B::PhotoCrop(_) => "photo_crop",
         B::Notice(_) => "notice",
+        B::DocCards(_) => "doc_cards",
         B::Trash(_) => "trash",
         B::Confirm(_) => "confirm",
         B::Menu(_) => "menu",
@@ -643,6 +644,14 @@ fn everything() -> (wire::Room, Sel) {
             health,
             tags,
             notice,
+            blocks::doc_cards(vec![wire::RoomDocCard {
+                selector_id: s.on("doc/1", open("doc1")),
+                title: "Passport scan".into(),
+                meta: "28 Oct · 2.1 MB".into(),
+                badge: "PDF".into(),
+                glyph: Some(glyph("FileText", "docs")),
+                ..Default::default()
+            }]),
             blocks::photo_crop(wire::RoomPhotoCrop {
                 selector_id: blocks::canvas(s, "crop", "crop"),
                 aspect_milli: 1500,
@@ -664,7 +673,7 @@ fn every_block_has_a_builder_and_each_selector_is_claimed_once() {
         panic!("ready");
     };
     walk(&ready.blocks, &mut seen);
-    assert_eq!(seen.len(), 36, "31 blocks and 5 canvases: {seen:?}");
+    assert_eq!(seen.len(), 37, "32 blocks and 5 canvases: {seen:?}");
     let map = sel.finish().expect("a finished map");
     assert!(map.knows("row/1") && map.get("row/1").is_some());
     assert!(

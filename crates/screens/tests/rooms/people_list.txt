@@ -30,8 +30,8 @@ room app_place key="people"
           item "Merge" #row/44f76807-49f2-7707-819d-f521f7803c2a/menu/merge
           item "Select" #row/44f76807-49f2-7707-819d-f521f7803c2a/menu/select
           item "Move to trash" destructive #row/44f76807-49f2-7707-819d-f521f7803c2a/menu/trash
-    section #section/letter/P "P"
-      row #row/01900000-0000-7000-8000-000000000010 "Priya Nair" meta="Architect · No touch logged yet" chips="Starred" mark=initials:PN/rose/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000010/trash
+    section #section/letter/P "P" rail
+      row #row/01900000-0000-7000-8000-000000000010 "Priya Nair" meta="Architect · No touch logged yet" mark=initials:PN/rose/round a11y="Priya Nair, Starred" starred swipe="Move to trash" #row/01900000-0000-7000-8000-000000000010/trash
         menu #row/01900000-0000-7000-8000-000000000010/menu
           section
             item "Open" #row/01900000-0000-7000-8000-000000000010/menu/open
@@ -41,7 +41,7 @@ room app_place key="people"
             item "Merge" #row/01900000-0000-7000-8000-000000000010/menu/merge
             item "Select" #row/01900000-0000-7000-8000-000000000010/menu/select
             item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000010/menu/trash
-    section #section/letter/R "R"
+    section #section/letter/R "R" rail
       row #row/01900000-0000-7000-8000-000000000020 "Rohan Patel" meta="Designer · No touch logged yet" mark=initials:RP/violet/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000020/trash
         menu #row/01900000-0000-7000-8000-000000000020/menu
           section

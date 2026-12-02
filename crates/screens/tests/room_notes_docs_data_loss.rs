@@ -211,11 +211,14 @@ fn document_rows_and_more(shown: &wire::RoomShown) -> (Vec<(String, String)>, St
     let rows = section
         .blocks
         .iter()
-        .filter_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::Row(row)) if row.selector_id.starts_with("doc/") => {
-                Some((row.selector_id.clone(), row.title.clone()))
-            }
-            _ => None,
+        .flat_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::DocCards(cards)) => cards
+                .cards
+                .iter()
+                .filter(|card| card.selector_id.starts_with("doc/"))
+                .map(|card| (card.selector_id.clone(), card.title.clone()))
+                .collect(),
+            _ => Vec::new(),
         })
         .collect();
     (rows, section.next_page_selector_id.clone())

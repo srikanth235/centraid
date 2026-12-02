@@ -21,3 +21,8 @@ room pushed_page key="docs/doc/01900000-0000-7000-8000-000000002030"
     linked
       add "Add link" #footer/linked/add
     earlier_versions "1 earlier version" count=1 #earlier
+  action_bar
+    key #bar/share "Share" sym="Share"
+    key #bar/star "Star" sym="Star"
+    key #bar/organize "Move or tag" sym="Tag"
+    key #bar/trash "Move to trash" sym="Trash" destructive

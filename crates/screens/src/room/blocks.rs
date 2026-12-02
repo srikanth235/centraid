@@ -256,6 +256,12 @@ impl Section {
     }
 
     #[must_use]
+    pub fn rail(mut self) -> Self {
+        self.0.rail = true;
+        self
+    }
+
+    #[must_use]
     pub fn count_label(mut self, label: &str) -> Self {
         self.0.count_label = label.to_owned();
         self
@@ -342,6 +348,13 @@ impl Row {
     #[must_use]
     pub fn toggle(mut self, on: bool) -> Self {
         self.0.toggle = Some(wire::RoomToggle { on });
+        self
+    }
+
+    /// A star after the title.
+    #[must_use]
+    pub fn starred(mut self) -> Self {
+        self.0.starred = true;
         self
     }
 
@@ -697,6 +710,12 @@ pub fn tags(
         add,
         a11y_label: a11y_label.to_owned(),
     }))
+}
+
+/// Documents as cards, three to a row (Docs' Recents).
+#[must_use]
+pub fn doc_cards(cards: Vec<wire::RoomDocCard>) -> wire::RoomBlock {
+    block(B::DocCards(wire::RoomDocCards { cards }))
 }
 
 /// A strip of photo shelf cards (Collections).

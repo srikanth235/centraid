@@ -1669,7 +1669,12 @@ impl RoomScreen for CalendarRoot {
             ));
         }
 
-        let mut frame = room(wire::RoomKind::AppPlace, CALENDAR).title(&words::app_title(EN));
+        let year_view = lens == "year";
+        let mut frame = room(wire::RoomKind::AppPlace, CALENDAR).title(&if year_view {
+            String::new()
+        } else {
+            words::app_title(EN)
+        });
         if holds && chrome::has_calendar_header(&lens) {
             let lead = chrome::month_chip(&mut b.sel, EN, &anchor);
             let layout = view_menu(&mut b.sel, "key/view/menu");
@@ -1683,7 +1688,7 @@ impl RoomScreen for CalendarRoot {
             if list_view {
                 frame = frame.subtitle(&period.range_label);
             }
-        } else if holds {
+        } else if holds && !year_view {
             frame = frame.subtitle(&period.scope);
         }
         let mut frame = frame
