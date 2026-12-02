@@ -103,11 +103,8 @@ struct KitLink: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.appAccent) private var accent
-
     var body: some View {
-        // A link takes the current app's accent (owner ruling 2026-12-01); the shell's keep the link blue.
-        let ink = tint ?? (accent.appId.isEmpty ? Theme.color("link", scheme) : accent.text)
+        let ink = tint ?? Surface.ink
         Button(action: action) {
             Text(label)
                 .centraidType(dense ? "annotLabelOn" : "smallStrong")
@@ -383,10 +380,8 @@ struct KitCheckBox: View {
 // MARK: - Switch
 
 private struct KitToggleStyle: ViewModifier {
-    @Environment(\.appAccent) private var accent
-
     func body(content: Content) -> some View {
-        content.tint(accent.fill)
+        content.tint(AppAccent.shell.fill)
     }
 }
 

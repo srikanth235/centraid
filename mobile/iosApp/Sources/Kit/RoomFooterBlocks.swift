@@ -108,8 +108,6 @@ struct RoomLinkedBlock: View {
     let linked: Centraid_Core_V1_RoomLinked
     let onTap: (String) -> Void
 
-    @Environment(\.appAccent) private var accent
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !linked.heading.isEmpty {
@@ -126,12 +124,12 @@ struct RoomLinkedBlock: View {
                     if linked.hasAdd, !linked.add.label.isEmpty {
                         Button { onTap(linked.add.selectorID) } label: {
                             HStack(spacing: 12) {
-                                CentraidIconView(iconKey: "Plus", tint: accent.text, size: 18)
+                                CentraidIconView(iconKey: "Plus", tint: Surface.ink, size: 18)
                                     .frame(width: 32, height: 32)
                                 Text(linked.add.label)
                                     .kitType(.row)
                                     .fontWeight(.semibold)
-                                    .foregroundStyle(accent.text)
+                                    .foregroundStyle(Surface.ink)
                                 Spacer(minLength: 0)
                             }
                             .padding(.horizontal, 14)

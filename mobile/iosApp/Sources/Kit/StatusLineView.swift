@@ -10,7 +10,6 @@ struct StatusLineView: View {
     var identifier: String = "status-action"
     var onAct: (() -> Void)? = nil
 
-    @Environment(\.appAccent) private var accent
     @Environment(\.statusActed) private var statusActed
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -33,7 +32,7 @@ struct StatusLineView: View {
                         Text(status.actionLabel)
                             .kitType(.row)
                             .fontWeight(.semibold)
-                            .foregroundStyle(accent.text)
+                            .foregroundStyle(Surface.ink)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
                             .contentShape(Rectangle())
                     }
@@ -135,7 +134,7 @@ struct ProgressStatusLine: View {
                             Text(actionLabel)
                                 .kitType(.row)
                                 .fontWeight(.semibold)
-                                .foregroundStyle(accent.text)
+                                .foregroundStyle(Surface.ink)
                                 .frame(minHeight: CentraidGeometry.targetMinCoarse)
                                 .contentShape(Rectangle())
                         }
@@ -172,7 +171,7 @@ struct ProgressStatusLine: View {
                         Text(actionLabel)
                             .kitType(.row)
                             .fontWeight(.semibold)
-                            .foregroundStyle(accent.text)
+                            .foregroundStyle(Surface.ink)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
                             .contentShape(Rectangle())
                     }

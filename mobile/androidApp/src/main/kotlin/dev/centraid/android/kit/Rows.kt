@@ -337,7 +337,7 @@ public fun SectionHeader(
             Text(
                 head.verb_label,
                 style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-                color = appAccent().text,
+                color = Surface.ink,
                 modifier = Modifier
                     .heightIn(min = 36.dp)
                     .clip(RoundedCornerShape(KitGeometry.RADIUS))

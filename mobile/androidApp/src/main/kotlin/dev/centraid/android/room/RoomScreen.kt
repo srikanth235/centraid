@@ -557,7 +557,7 @@ internal fun RoomFilterSlot(
     modifier: Modifier = Modifier,
 ) {
     var open by remember { mutableStateOf(false) }
-    val accent = appAccent()
+    val accent = appAccent("")
     Box(modifier) {
         Box(
             Modifier
@@ -579,7 +579,7 @@ internal fun RoomFilterSlot(
             Box(Modifier.size(38.dp).then(plate), contentAlignment = Alignment.Center) {
                 CentraidIcon(
                     iconKey = "Filter",
-                    tint = if (filter.filtering) Color.White else Surface.ink,
+                    tint = if (filter.filtering) accent.onFill else Surface.ink,
                     size = 18.dp,
                     solid = filter.filtering,
                 )
@@ -722,7 +722,7 @@ internal fun RoomStatusLineSlot(
             Text(
                 line.action_label,
                 style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                color = appAccent().text,
+                color = Surface.ink,
                 modifier = Modifier
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .clickable { onTap(line.action_selector_id) }

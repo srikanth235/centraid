@@ -111,11 +111,11 @@ room app_place key="everything"
     chart #chart summary="Up"
       series line "Weight" points=1
         point "p1" x="Nov" y="70 kg"
-    category_grid
+    category_grid card
       tile "Today" count="5" sym="Calendar" hue="blue" say="Today, 5" #smart/today
-      tile "Scheduled" count="14" sym="Clock" hue="raspberry" say="Scheduled, 14" #smart/scheduled
+      tile "Scheduled" count="14" sym="Clock" hue="violet" say="Scheduled, 14" #smart/scheduled
       tile "All" count="31" sym="Inbox" hue="graphite" say="All, 31" #smart/all
-      tile "Starred" count="3" sym="Star" hue="app.reminders" say="Starred, 3" #smart/starred
+      tile "Starred" count="3" sym="Star" hue="mustard" say="Starred, 3" #smart/starred
       tile "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
     locker_code "Verification code" code="482 913" left=17 copy="Copy" #code/copy refresh=#code/refresh
     chat_thread

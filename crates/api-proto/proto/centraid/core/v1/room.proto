@@ -1246,14 +1246,15 @@ message RoomOrigin {
   string selector_id = 2;
 }
 
-// A GRID OF CATEGORY TILES: coloured tiles two to a row, each with its icon, count and name, then an
-// optional full-width bar (Reminders' smart lists and Completed; Locker's categories). Rust states the
-// words, counts and hue keys; the shell draws the tiles.
+// A GRID OF CATEGORY TILES: white cards two to a row, each with its icon in a list colour, count and
+// name, then an optional full-width bar (Reminders' smart lists and Completed; Locker's categories).
+// The colour is never an app's or a state's. Rust states the words, counts and hue keys; the shell
+// draws the tiles.
 message RoomCategoryGrid {
   repeated RoomCategoryTile tiles = 1;
   RoomCategoryTile bar = 2;
-  // White card tiles with the glyph in a coloured circle (Locker's home) instead of solid colour
-  // tiles (Reminders).
+  // White card tiles with the glyph in a coloured circle (Locker's home, Reminders' smart lists)
+  // instead of solid colour tiles.
   bool card = 20;
 }
 

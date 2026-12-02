@@ -493,11 +493,10 @@ struct KitInkButton: View {
     let action: () -> Void
 
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.appAccent) private var accent
+    private let accent = AppAccent.shell
     @ScaledMetric(relativeTo: .body) private var glyph: CGFloat = 20
 
-    /// THE ONE FILLED ELEMENT (#1173): a full-width pill in the app's own accent, ink in the shell
-    /// (owner ruling 2026-12-01); a destructive one is the outlined state-red pill at the same
+    /// THE ONE FILLED ELEMENT (#1173): a full-width pill in ink in every app; a destructive one is the outlined state-red pill at the same
     /// width, or the filled red one beside Cancel. Disabled is a grey filled pill with meta words.
     private var outlined: Bool { destructive && !filled }
 

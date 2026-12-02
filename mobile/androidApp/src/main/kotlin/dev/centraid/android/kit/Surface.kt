@@ -233,7 +233,7 @@ public fun KitPillButton(
         modifier
             .heightIn(min = KitGeometry.ROW_MIN)
             .clip(RoundedCornerShape(percent = 50))
-            .background(if (enabled) appAccent().fill else Surface.fill)
+            .background(if (enabled) appAccent("").fill else Surface.fill)
             .clickable(enabled = enabled, onClick = onPress)
             .padding(horizontal = 20.dp)
             .testTag(testTag)
@@ -246,7 +246,7 @@ public fun KitPillButton(
         Text(
             label,
             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-            color = if (enabled) appAccent().onFill else Surface.meta,
+            color = if (enabled) appAccent("").onFill else Surface.meta,
             maxLines = 1,
         )
     }

@@ -499,8 +499,6 @@ public data class SheetOutline(
     val ink: String = "text",
     /** Drawn as a centred text key in the link ink, no outline (the style sheets' Cancel). */
     val link: Boolean = false,
-    /** With [link]: the word is the page's ink, not the app's (the confirm's Cancel). */
-    val pageInk: Boolean = false,
     val onPress: () -> Unit,
 )
 
@@ -607,7 +605,7 @@ public fun SheetRoom(
                                 Text(
                                     outline.label,
                                     style = centraidType("sheetKey"),
-                                    color = if (outline.pageInk) Surface.ink else appAccent().text,
+                                    color = Surface.ink,
                                 )
                             }
                         } else {
@@ -820,7 +818,7 @@ public fun StatusLine(
             Text(
                 line.action_label,
                 style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                color = appAccent().text,
+                color = Surface.ink,
                 modifier = Modifier
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .clickable(onClick = onAct ?: kitActed)
@@ -871,7 +869,7 @@ public fun ProgressStatusLine(
                 Text(
                     actionLabel,
                     style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                    color = appAccent().text,
+                    color = Surface.ink,
                     modifier = Modifier
                         .heightIn(min = KitGeometry.ROW_MIN)
                         .clickable(onClick = onAct)
@@ -960,14 +958,14 @@ public fun IconKey(
 }
 
 /**
- * THE HEADER'S VERB (#1173): the app's create verb ("Plus") is a filled key in the app's accent,
- * a white glyph on its fill, the one filled element in the header; any other verb (Photos'
+ * THE HEADER'S VERB (#1173): the app's create verb ("Plus") is a filled key in ink in every app,
+ * the page's words on its fill, the one filled element in the header; any other verb (Photos'
  * Select) is the plain tonal key.
  */
 @Composable
 internal fun HeaderVerb(action: RoomAction) {
     if (action.iconKey == "Plus") {
-        val fill = appAccent().fill
+        val ink = appAccent("")
         Box(
             Modifier
                 .size(KitGeometry.ROW_MIN)
@@ -980,8 +978,8 @@ internal fun HeaderVerb(action: RoomAction) {
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.size(38.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
-                CentraidIcon(iconKey = action.iconKey, tint = Color.White, size = 18.dp)
+            Box(Modifier.size(38.dp).clip(CircleShape).background(ink.fill), contentAlignment = Alignment.Center) {
+                CentraidIcon(iconKey = action.iconKey, tint = ink.onFill, size = 18.dp)
             }
         }
     } else {
