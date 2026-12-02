@@ -49,10 +49,10 @@ fn a_line_defaults(
 ) -> centraid_vault::Result<Vec<(&'static str, Sql)>> {
     Ok(vec![(
         "account_id",
-        Sql::Text(
+        super::bind_param(
             origin
                 .fills
-                .clone()
+                .as_deref()
                 .expect("a statement is imported into an account"),
         ),
     )])
@@ -491,7 +491,7 @@ impl Follow {
                 tx.insert_entity(&id, Kind::Account, "Everyday", &now)?;
                 tx.connection().execute(
                     "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
-                    [&id],
+                    [super::bind_param(&id)],
                 )?;
                 Ok(())
             })
