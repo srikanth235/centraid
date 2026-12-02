@@ -266,7 +266,8 @@ fn a_file_field_holds_ciphertext_by_hash_and_a_replaced_or_removed_file_stays_re
         "Passport",
         vec![plain("full_name", "A Holder")],
     );
-    let field = "scan-field-1";
+    let field_text = common::id_text("scan-field-1");
+    let field = field_text.as_str();
     let (hash, cell) = sealed_file_for(&w, field, "passport.pdf", b"%PDF the first scan");
     let live = key_id(&w);
     let input = |hash: &str, cell: &str, changed: Option<bool>| {
@@ -285,8 +286,8 @@ fn a_file_field_holds_ciphertext_by_hash_and_a_replaced_or_removed_file_stays_re
         .read(|c| {
             Ok(c.query_row(
                 "SELECT value_blob, value_sealed, value_text, value_set_at FROM locker_item_field WHERE id = ?1",
-                [field],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                [common::bind_id(&field)],
+                |r| Ok((common::column(r, 0)?, common::column(r, 1)?, common::column(r, 2)?, common::column(r, 3)?)),
             )?)
         })
         .unwrap();

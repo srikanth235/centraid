@@ -422,7 +422,7 @@ fn nothing_the_vault_serves_indexes_notifies_or_backs_up_carries_locker_plaintex
                 };
                 Ok(c.query_row(
                     &format!("SELECT {column}, key_id FROM {table} WHERE {pk} = ?1"),
-                    [row_id],
+                    [common::bind_id(row_id)],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )?)
             })

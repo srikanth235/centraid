@@ -37,6 +37,15 @@ pub fn id_text(id: &str) -> String {
         .expect("an id")
 }
 
+/// An id a test names however it likes (`'scan-field-1'`, a uuid): the BLOB the vault stores for it.
+pub fn bind_id(id: &str) -> rusqlite::types::Value {
+    rusqlite::types::Value::Blob(
+        centraid_vault::id::parse_id_bytes(id)
+            .expect("an id")
+            .to_vec(),
+    )
+}
+
 pub fn sql_id(id: &str) -> String {
     format!("x'{}'", hex_id(id))
 }
@@ -310,28 +319,31 @@ pub fn bind_param(text: &str) -> rusqlite::types::Value {
     Value::Text(text.to_owned())
 }
 
-pub fn first_column<T: rusqlite::types::FromSql>(row: &rusqlite::Row<'_>) -> rusqlite::Result<T> {
+pub fn column<T: rusqlite::types::FromSql>(
+    row: &rusqlite::Row<'_>,
+    at: usize,
+) -> rusqlite::Result<T> {
     use rusqlite::types::ValueRef;
-    match row.get(0) {
+    match row.get(at) {
         Err(error @ rusqlite::Error::InvalidColumnType(..)) => {
-            if let ValueRef::Blob(bytes) = row.get_ref(0)?
+            if let ValueRef::Blob(bytes) = row.get_ref(at)?
                 && bytes.len() == 16
             {
                 let id = centraid_vault::id::format_id_bytes(bytes)
                     .map_err(|_| rusqlite::Error::InvalidQuery)?;
                 return T::column_result(ValueRef::Text(id.as_bytes())).map_err(|_| error);
             }
-            if let ValueRef::Blob(bytes) = row.get_ref(0)?
+            if let ValueRef::Blob(bytes) = row.get_ref(at)?
                 && bytes.len() == 32
             {
                 let hex = hex::encode(bytes);
                 return T::column_result(ValueRef::Text(hex.as_bytes())).map_err(|_| error);
             }
             // An instant column holds epoch milliseconds; a test reads it as the ISO text it names.
-            if let ValueRef::Integer(ms) = row.get_ref(0)?
+            if let ValueRef::Integer(ms) = row.get_ref(at)?
                 && row
                     .as_ref()
-                    .column_name(0)
+                    .column_name(at)
                     .is_ok_and(|name| name.ends_with("_at"))
             {
                 let iso = centraid_vault::clock::format_iso_ms(ms);
@@ -341,6 +353,10 @@ pub fn first_column<T: rusqlite::types::FromSql>(row: &rusqlite::Row<'_>) -> rus
         }
         result => result,
     }
+}
+
+pub fn first_column<T: rusqlite::types::FromSql>(row: &rusqlite::Row<'_>) -> rusqlite::Result<T> {
+    column(row, 0)
 }
 
 /// A founded vault on a deterministic clock and id sequence, removed on drop.
