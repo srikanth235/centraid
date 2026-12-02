@@ -900,6 +900,20 @@ fn revision_head(handle: &Handle, id: &str) -> i64 {
         .seq
 }
 
+fn revision_count(handle: &Handle, id: &str) -> i64 {
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    Reader::open(path)
+        .expect("registered entity reader")
+        .run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))
+        .expect("revision head read")
+        .rows
+        .first()
+        .expect("revision head row")
+        .count
+}
+
 #[test]
 fn text_document_body_edit_autosaves_without_a_save_action() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -972,7 +986,7 @@ fn a_typing_session_keeps_one_earlier_version_not_one_per_save() {
     text_document(&handle, id, "Packing list", "Passport");
 
     let editor = open(&handle, format!("docs/doc/{id}/edit"));
-    let before = revision_head(&handle, id);
+    let before = revision_count(&handle, id);
     let bodies = [
         "Passport,",
         "Passport, char",
@@ -991,7 +1005,7 @@ fn a_typing_session_keeps_one_earlier_version_not_one_per_save() {
         doc_detail(&handle, id).body_text.as_deref(),
         Some("Passport, charger, socks")
     );
-    assert_eq!(revision_head(&handle, id), before + 1);
+    assert_eq!(revision_count(&handle, id), before + 1);
 }
 
 #[test]
