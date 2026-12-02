@@ -6,14 +6,14 @@
 #   mobile/scripts/demo-vault.sh both
 #
 # The vault is founded and filled through the vault's own commands by
-# `nativetools seed` from `mobile/scripts/demo-world.json`, a world drawn from the
+# `demo seed` (`crates/demo`) from `mobile/scripts/demo-world.json`, a world drawn from the
 # design boards (Ada Lindell, Lunch with Ana, the October rent), so it is a real
 # vault of the current schema. Its dates are `today` offsets, resolved when this
 # runs, so the vault is as current as the day it is seeded. It is never committed.
 # Re-run it after pulling.
 #
 # The Locker and backup keys come from the public 24 recovery words of BIP-39's all-zero
-# entropy (23 × abandon, then art; `DEMO_WORDS` in `crates/nativetools/src/seed.rs`), so typing
+# entropy (23 × abandon, then art; `DEMO_WORDS` in `crates/demo/src/seed.rs`), so typing
 # them into Restore brings a backed-up demo vault back. This prints their seed as hex on a line
 # `CENTRAID_DEMO_SEED=<hex>`; the iOS launch environment `CENTRAID_DEV_SEED` and Android's
 # `dev.centraid.DEV_SEED` extra hand it to a DEBUG build, which never reads either in a release
@@ -46,7 +46,7 @@ if [ -e "$demo" ] || [ -L "$demo" ]; then
 fi
 mkdir -p -- "$demo"
 printf '%s\n' "$marker" > "$demo/.centraid-demo-vault"
-demo_seed="$(cd "$root" && cargo run -q -p centraid-nativetools --bin nativetools -- demo-seed)"
+demo_seed="$(cd "$root" && cargo run -q -p centraid-demo --bin demo -- seed-hex)"
 echo "CENTRAID_DEMO_SEED=$demo_seed"
 
 echo "==> seeding $staging/$stem/vault.db"
@@ -88,7 +88,7 @@ world["health_days"] = world.get("health_days", []) + days
 world["workouts"] = world.get("workouts", []) + workouts
 json.dump(world, open(sys.argv[2], "w"))
 PY
-(cd "$root" && cargo run -q -p centraid-nativetools --bin nativetools -- seed "$seeded_world" "$staging/$stem/vault.db" --today "$(date +%F)" --locker-seed "$demo_seed" >/dev/null)
+(cd "$root" && cargo run -q -p centraid-demo --bin demo -- seed "$seeded_world" "$staging/$stem/vault.db" --today "$(date +%F)" --locker-seed "$demo_seed" >/dev/null)
 # The app's byte store is `vault.bytes` beside the file; the seeder keeps its
 # content store in `vault.db.blobs`, which the app's store adopts.
 if [ -d "$staging/$stem/vault.db.blobs" ]; then
