@@ -462,7 +462,6 @@ impl Vault {
         if !path.exists() {
             return Err(VaultError::Missing { path });
         }
-        remove_pre_migration_copies(&path);
         let connection = Connection::open(&path)?;
 
         // The tag first: `user_version` on a file that is not ours means
@@ -529,12 +528,14 @@ impl Vault {
             let vault = Self::wrap(connection, path, reached, clock, ids)?;
             vault.check_schema()?;
             vault.attach_index()?;
+            remove_pre_migration_copies(vault.path());
             return Ok(vault);
         }
 
         let vault = Self::wrap(connection, path, found, clock, ids)?;
         vault.check_schema()?;
         vault.attach_index()?;
+        remove_pre_migration_copies(vault.path());
         Ok(vault)
     }
 
