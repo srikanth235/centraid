@@ -694,8 +694,10 @@ fn place(w: &World, name: &str) -> String {
             None,
             common::world::AT,
         )?;
-        tx.connection()
-            .execute("INSERT INTO place (id) VALUES (?1)", [common::bind_param(&id)])?;
+        tx.connection().execute(
+            "INSERT INTO place (id) VALUES (?1)",
+            [common::bind_param(&id)],
+        )?;
         Ok(())
     });
     id
@@ -719,7 +721,11 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
                FROM touch t JOIN entity e ON e.id = t.id JOIN concept k ON k.id = t.type_id WHERE t.id = ?1",
             &[&id]
         ),
-        "touch|Met up|2026-02-01T10:00:00.000Z|2026-02-01T11:30:00.000Z|coffee|met-up",
+        format!(
+            "touch|Met up|{}|{}|coffee|met-up",
+            centraid_vault::time::recurrence::parse_instant_ms("2026-02-01T10:00:00.000Z").unwrap(),
+            centraid_vault::time::recurrence::parse_instant_ms("2026-02-01T11:30:00.000Z").unwrap()
+        ),
         "the seeded kind is found by its word"
     );
     assert_eq!(
@@ -767,7 +773,7 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
     );
     assert_eq!(
         w.one::<String>(
-            "SELECT e.title || '|' || (t.ends IS NULL) || '|' || t.place_id || '|' || (t.notes IS NULL) FROM touch t JOIN entity e ON e.id = t.id WHERE t.id = ?1",
+            &format!("SELECT e.title || '|' || (t.ends IS NULL) || '|' || {} || '|' || (t.notes IS NULL) FROM touch t JOIN entity e ON e.id = t.id WHERE t.id = ?1", common::uuid_sql("t.place_id")),
             &[&id]
         ),
         format!("Call|1|{cafe}|1")
@@ -919,7 +925,7 @@ fn last_contacted_is_computed_at_read_and_a_cadence_says_who_is_due() {
             Ok(rows.join("\n"))
         })
         .expect("a plan");
-    assert!(detail.contains("edge_to"), "{detail}");
+    assert!(detail.contains("edge_reverse"), "{detail}");
     assert!(
         !detail.contains("SCAN edge") && !detail.contains("TEMP B-TREE"),
         "{detail}"
