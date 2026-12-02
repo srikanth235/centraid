@@ -575,8 +575,9 @@ fn holders_first<'a>(
         .prepare_cached("SELECT parent_id FROM entity WHERE id = ?1")?;
     let mut holders = std::collections::BTreeSet::new();
     for item in items {
+        let id_bytes = crate::id::parse_id_bytes(&item.id)?;
         if let Some(parent) = home
-            .query_row([&item.id], |row| row.get::<_, Option<String>>(0))
+            .query_row([id_bytes.as_slice()], |row| crate::id::get_opt_id(row, 0))
             .optional()?
             .flatten()
         {
