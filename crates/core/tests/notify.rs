@@ -59,7 +59,7 @@ impl centraid_core::device::widget::Words for English {
 }
 
 impl Words for English {
-    fn alert(&self, notice: &Notice, _zone: &str) -> (String, String) {
+    fn alert(&self, notice: &Notice, _zone: &str, _fire_ms: i64) -> (String, String) {
         (notice.title.clone(), notice.at.clone().unwrap_or_default())
     }
 
@@ -238,6 +238,39 @@ impl World {
     fn set(&self, scheduler: &Scheduler, now: i64) -> wire::ScheduleNotifications {
         self.again(scheduler, now).expect("the set moved")
     }
+}
+
+#[test]
+fn an_event_notice_carries_its_place_and_a_task_or_a_bare_event_carries_none() {
+    let world = World::new();
+    let place = id(90);
+    world.run("place.add", json!({ "id": place, "title": "Home" }));
+    let home = id(1);
+    world.run(
+        "event.propose",
+        json!({ "id": home, "title": "Dinner", "starts": "2026-11-27T15:00:00.000Z",
+                "timing": "zoned", "zone": "UTC", "place_id": place }),
+    );
+    let bare = world.event(2, "2026-11-27T16:00:00.000Z");
+    let task = world.task(3, "2026-11-27T09:00");
+    let reminders = [
+        world.remind(&home, 30),
+        world.remind(&bare, 30),
+        world.remind(&task, 15),
+    ];
+    let ids: Vec<&str> = reminders.iter().map(String::as_str).collect();
+    let notices = world
+        .handle
+        .with_vault(|vault| {
+            vault
+                .read(|c| centraid_vault::alerts::notices_for(c, &ids))
+                .map_err(Into::into)
+        })
+        .unwrap();
+    let place_of = |reminder: &String| notices[reminder].notice.place.as_deref();
+    assert_eq!(place_of(&reminders[0]), Some("Home"));
+    assert_eq!(place_of(&reminders[1]), None);
+    assert_eq!(place_of(&reminders[2]), None);
 }
 
 #[test]
@@ -1488,6 +1521,32 @@ fn notify_launch_refreshes_widget_for_a_new_day_without_a_vault_commit() {
     assert!(matches!(next_day, wire::response::Kind::Notify(_)));
     assert_eq!(widget(&world)["day"], "2026-11-27");
     assert_eq!(widget(&world)["summary"], "Nothing today");
+}
+
+#[test]
+fn notify_launch_writes_both_widget_snapshots_with_no_commit() {
+    let world = World::new();
+    world.handle.attach_notify(Arc::new(English));
+    let store = world.handle.device().unwrap();
+    assert_eq!(store.get("widget.health").unwrap(), None);
+    assert_eq!(store.get("widget.today").unwrap(), None);
+
+    let launched = common::ask(
+        &world.handle,
+        wire::request::Kind::Notify(wire::NotifyRequest {
+            kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
+                pending_cap: 64,
+                zone: "UTC".to_owned(),
+                locale: "en".to_owned(),
+            })),
+        }),
+    );
+    assert!(matches!(launched, wire::response::Kind::Notify(_)));
+    let health: serde_json::Value =
+        serde_json::from_str(&store.get("widget.health").unwrap().expect("a Health snapshot"))
+            .unwrap();
+    assert_eq!(health["title"], "Health");
+    assert!(store.get("widget.today").unwrap().is_some());
 }
 
 #[test]

@@ -1060,6 +1060,8 @@ pub struct Notice {
     /// A person's date: its label if the member gave one, else its kind (`birthday`).
     /// A Locker date: the field's label. Else `None`.
     pub what: Option<String>,
+    /// An event's place, by its title; `None` for everything else, and for an event with no place.
+    pub place: Option<String>,
     pub offset_min: i64,
 }
 
@@ -1182,6 +1184,18 @@ pub fn notice(connection: &Connection, reminder_id: &str) -> Result<Option<Notic
             (at, timing, None)
         }
     };
+    let place: Option<String> = if kind == "event" {
+        connection
+            .prepare_cached(
+                "SELECT pe.title FROM event ev JOIN entity pe ON pe.id = ev.place_id
+                  WHERE ev.id = ?1 AND pe.deleted_at IS NULL",
+            )?
+            .query_row([entity_id_bytes], |row| row.get(0))
+            .optional()?
+            .filter(|title: &String| !title.trim().is_empty())
+    } else {
+        None
+    };
     Ok(Some(Notice {
         reminder_id: reminder_id.to_owned(),
         entity_id,
@@ -1190,6 +1204,7 @@ pub fn notice(connection: &Connection, reminder_id: &str) -> Result<Option<Notic
         at,
         timing,
         what,
+        place,
         offset_min,
     }))
 }
@@ -1220,6 +1235,7 @@ struct RawNoticeRow {
     has_task: bool,
     task_due: Option<String>,
     task_due_timing: Option<String>,
+    place: Option<String>,
 }
 
 fn placeholders(count: usize) -> String {
@@ -1275,7 +1291,9 @@ pub fn notices_for(
                     ev.timing,
                     CASE WHEN t.id IS NOT NULL THEN 1 ELSE 0 END,
                     t.due,
-                    t.due_timing
+                    t.due_timing,
+                    (SELECT pe.title FROM entity pe
+                      WHERE pe.id = ev.place_id AND pe.deleted_at IS NULL)
                FROM alert a
                JOIN reminder r ON r.id = a.reminder_id
                JOIN entity e ON e.id = r.entity_id
@@ -1315,6 +1333,7 @@ pub fn notices_for(
                 has_task: row.get::<_, i64>(13)? != 0,
                 task_due: row.get(14)?,
                 task_due_timing: row.get(15)?,
+                place: row.get::<_, Option<String>>(16)?.filter(|title| !title.trim().is_empty()),
             })
         })?;
         for row in rows {
@@ -1425,6 +1444,7 @@ pub fn notices_for(
             at,
             timing,
             what,
+            place: row.place,
             offset_min: row.offset_min,
         };
         out.insert(

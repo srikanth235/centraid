@@ -2177,22 +2177,6 @@
       "x": 3810,
       "y": 24000
     },
-    "HealthToday.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "1 · Health today and typical range",
-      "w": 390,
-      "x": 470,
-      "y": 8120
-    },
-    "HealthTodayDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "1 · Health today and typical range · dark",
-      "w": 390,
-      "x": 470,
-      "y": 8120
-    },
     "HealthTurnOn.dc.html": {
       "h": 844,
       "page": "light",
@@ -6607,7 +6591,6 @@
     "MoneyMatchHands.dc.html",
     "MoneyMatchCandidates.dc.html",
     "MoneyMatchConfirm.dc.html",
-    "HealthToday.dc.html",
     "MoneyCategoryMergeConflict.dc.html",
     "MoneyCategoryMergeConflictDark.dc.html",
     "AndroidHealthRationale.dc.html",

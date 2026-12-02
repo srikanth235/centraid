@@ -13,8 +13,8 @@ catalog! {
     plain notify_channel = ("Reminders and events", "Reminders and events");
     plain notify_backup_channel = ("Backup warnings", "Backup warnings");
     plain notify_locker_title = ("An item in Locker expires soon", "An item in Locker expires soon");
-    plain notify_event_body = ("Starts {when}", "Starts {when}");
-    plain notify_task_body = ("Due {when}", "Due {when}");
+    plain notify_day_at_time = ("{day} at {time}", "{day} at {time}");
+    plain notify_with_place = ("{when} · {place}", "{when} · {place}");
     plain notify_untitled = ("Untitled", "Untitled");
     plain notify_private_event = ("Event", "Event");
     plain notify_private_task = ("Reminder", "Reminder");
