@@ -76,6 +76,9 @@ import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomSearch
 import centraid.core.v1.RoomSelection
 import centraid.core.v1.RoomStatusLine
+import dev.centraid.android.kit.rememberStatusLineShown
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.AnimatedVisibility
 import dev.centraid.android.kit.AppBand
 import dev.centraid.android.kit.AppBandTab
 import dev.centraid.android.kit.BandPolicy
@@ -704,6 +707,8 @@ internal fun RoomStatusLineSlot(
     modifier: Modifier = Modifier,
 ) {
     if (line.sentence.isEmpty()) return
+    val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind)
+    AnimatedVisibility(visible = shown, exit = fadeOut()) {
     Row(
         modifier
             .fillMaxWidth()
@@ -731,6 +736,7 @@ internal fun RoomStatusLineSlot(
                     .semantics { role = Role.Button },
             )
         }
+    }
     }
 }
 

@@ -10,6 +10,7 @@ package centraid.core.v1;
 import "centraid/core/v1/assist.proto";
 import "centraid/core/v1/chat_screens.proto";
 import "centraid/core/v1/content.proto";
+import "centraid/core/v1/kit_screens.proto";
 import "centraid/core/v1/route.proto";
 
 enum RoomKind {
@@ -154,6 +155,7 @@ message RoomStatusLine {
   string action_label = 2;
   string action_selector_id = 3;
   bool refused = 4;
+  StatusKind kind = 5;
 }
 
 message RoomSearch {
