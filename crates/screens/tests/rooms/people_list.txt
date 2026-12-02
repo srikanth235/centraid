@@ -1,6 +1,7 @@
 room app_place key="people"
   header title="People"
     key add sym="Plus" "Add person" #key/add
+    key tool sym="Check" "Select" #key/select
     filter clear=#filter/clear
       menu #filter
         section "Show"

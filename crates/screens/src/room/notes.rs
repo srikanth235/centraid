@@ -896,6 +896,14 @@ impl RoomScreen for NotesList {
                 &words::add_note(EN),
                 Handler::Open(NEW_NOTE.to_owned()),
             )
+            .key(
+                &mut b.sel,
+                "header/select",
+                wire::RoomKeyRole::Tool,
+                "Check",
+                &words::menu_select(EN),
+                Handler::SelectMode(true),
+            )
             .band(band)
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)

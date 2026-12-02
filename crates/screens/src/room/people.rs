@@ -1206,6 +1206,14 @@ impl RoomScreen for PeopleList {
                 &words::add_person(EN),
                 Handler::Open(NEW_PERSON.to_owned()),
             )
+            .key(
+                &mut b.sel,
+                "key/select",
+                wire::RoomKeyRole::Tool,
+                "Check",
+                &words::menu_select(EN),
+                Handler::SelectMode(true),
+            )
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
 
         if !b.ui.selecting() {

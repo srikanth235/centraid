@@ -46,7 +46,7 @@ An app has one home. Calendar (`Calendar · Calendars · More`) and Reminders (`
 
 One set of rules, the same in every app (owner, 2026-11-25). Values and words are in the mockups and the kit; these are the behaviours.
 
-- **Long-press** a row opens the platform menu of what can be done to it (the same verbs as its detail page). It is a shortcut, never a verb's only home: every verb in a row's menu is also on the item's page, or the row draws a trailing "…" key (`RoomRow.menu_key`). A screens test (`room_long_press_verbs`) names each offender.
+- **Long-press** a row opens the platform menu of what can be done to it (the same verbs as its detail page). It is a shortcut, never a verb's only home: every verb in a row's menu is also on the item's page, on the list's own header (Select, a mode of the list, is a header key as Photos draws it), or the row draws a trailing "…" key (`RoomRow.menu_key`). A screens test (`room_long_press_verbs`) names each offender.
 - **A trailing swipe moves a row to the trash** with no confirm; the status line's Undo and the trash cover it.
 - **Select** is one mode with one bar. Any verb the bar offers acts on one item or a hundred as **one commit with one Undo**. The band hides while selecting.
 - **Here.** `+` inside a notebook, folder, album, list, task list, account or day files the new item there; `+` from a person's page links that person. The place is pre-filled and can be changed.

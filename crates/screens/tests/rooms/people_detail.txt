@@ -37,11 +37,10 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
         section
           item "Scan" sym="Camera" #attach/add/scan
     linked "Linked to"
-      row #linked/01900000-0000-7000-8000-000000000090 "Reference board" meta="Note"
-        menu #linked/01900000-0000-7000-8000-000000000090/menu
-          section
-            item "Remove link" #linked/01900000-0000-7000-8000-000000000090/unlink
-      add "Add link" sym="Link" #footer/linked/add
+      row #linked/01900000-0000-7000-8000-000000000090 "Reference board" meta="Note" remove="Remove link to Reference board" #linked/01900000-0000-7000-8000-000000000090/remove
+      add "Add link" #footer/linked/add
+    mentioned_in "Mentioned in"
+      row #backlink/01900000-0000-7000-8000-000000000060 "Kitchen plans" remove="Remove mention in Kitchen plans" #backlink/01900000-0000-7000-8000-000000000060/remove
     section #with/notes "Notes"
       row #with/notes/01900000-0000-7000-8000-000000000060 "Kitchen plans"
     earlier_versions "4 earlier versions" count=4 #earlier
