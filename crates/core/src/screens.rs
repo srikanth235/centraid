@@ -1071,6 +1071,54 @@ impl crate::rooms::RoomCtx for HandleState {
         })
     }
 
+    fn locker_shared_password_items(&self) -> Result<Vec<String>> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_shared_password_items(&*front);
+        }
+        if !self.locker_session_live(false) {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker is locked".to_owned(),
+            });
+        }
+        let ids = {
+            let vault = self
+                .vault
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            vault
+                .as_ref()
+                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "there is no vault to open Locker".to_owned(),
+                })?
+                .locker_password_fields()
+                .map_err(|error| crate::error::CoreError::InvalidRequest {
+                    detail: error.to_string(),
+                })?
+        };
+        let mut opened: Vec<(zeroize::Zeroizing<String>, String)> = Vec::new();
+        for (id, field_id) in ids {
+            if let Ok(password) = self.locker_open_live_field(&id, &field_id, false, |vault| {
+                vault.locker_sealed_field_cell(&id, &field_id)
+            }) {
+                opened.push((password, id));
+            }
+        }
+        opened.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        let mut shared = Vec::new();
+        let mut start = 0;
+        while start < opened.len() {
+            let mut end = start + 1;
+            while end < opened.len() && opened[end].0.as_str() == opened[start].0.as_str() {
+                end += 1;
+            }
+            if end - start > 1 {
+                shared.extend(opened[start..end].iter().map(|(_, id)| id.clone()));
+            }
+            start = end;
+        }
+        Ok(shared)
+    }
+
     fn locker_unlocked(&self) -> bool {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::locker_unlocked(&*front);

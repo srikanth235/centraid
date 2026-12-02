@@ -135,6 +135,11 @@ pub trait Door {
     fn locker_unlocked(&self) -> bool {
         false
     }
+    /// The ids of the items whose password equals another item's, compared in memory under the open
+    /// session; refused while Locker is locked.
+    fn locker_shared_password_items(&self) -> Result<Vec<String>, Refused> {
+        Err(Refused("Locker is unavailable.".to_owned()))
+    }
     fn locker_unlock(&self) -> Result<(u32, Option<String>), Refused> {
         Err(Refused("Locker is unavailable.".to_owned()))
     }

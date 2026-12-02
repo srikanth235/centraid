@@ -25,6 +25,11 @@ catalog! {
     plain settings_details_sample_event = ("Design review", "Design review");
     plain settings_details_sample_event_when = ("Today at 14:00 · Studio B", "Today at 14:00 · Studio B");
     plain settings_details_refused = ("Couldn't save that. Try again.", "Couldn't save that. Try again.");
+    plain settings_locker_lock = ("Lock Locker when I leave", "Lock Locker when I leave");
+    plain settings_locker_lock_now = ("Immediately", "Immediately");
+    plain settings_locker_lock_minute = ("After 1 minute", "After 1 minute");
+    plain settings_locker_lock_note = ("Revealed values hide at once. Locker also locks after 5 idle minutes.", "Revealed values hide at once. Locker also locks after 5 idle minutes.");
+    plain settings_locker_lock_refused = ("Couldn't save your Locker setting. Try again.", "Couldn't save your Locker setting. Try again.");
     plain settings_units_refused = ("Couldn't save your units. Try again.", "Couldn't save your units. Try again.");
     plain settings_rule_refused = ("Couldn't save your download settings. Try again.", "Couldn't save your download settings. Try again.");
     plain settings_appearance_refused = ("Couldn't save your appearance. Try again.", "Couldn't save your appearance. Try again.");

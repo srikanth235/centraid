@@ -11,7 +11,17 @@ catalog! {
 
     plain wall_title = ("Locker is locked", "Locker is locked");
     plain wall_body = ("Items stay hidden until you unlock with your face.", "Items stay hidden until you unlock with your face.");
-    plain wall_relock = ("Locker relocks when the app goes to the background.", "Locker relocks when the app goes to the background.");
+    plain wall_relock = ("Locker relocks when you leave the app.", "Locker relocks when you leave the app.");
+    plain shared_passwords = ("{n} logins share a password", "{n} logins share a password");
+    plain shared_passwords_title = ("Shared passwords", "Shared passwords");
+    plain gen_make = ("Generate a password", "Generate a password");
+    plain gen_again = ("Generate another", "Generate another");
+    plain gen_meta = ("Fills the password field", "Fills the password field");
+    plain gen_value = ("Generated password", "Generated password");
+    plain gen_length = ("Length", "Length");
+    plain gen_symbols = ("Symbols", "Symbols");
+    plain gen_symbols_on = ("On", "On");
+    plain gen_symbols_off = ("Off", "Off");
     plain wall_reason = ("Confirm it's you to view your saved items.", "Confirm it's you to view your saved items.");
     plain wall_unlock = ("Unlock with your face", "Unlock with your face");
     plain wall_body_fingerprint = ("Items stay hidden until you unlock with your fingerprint.", "Items stay hidden until you unlock with your fingerprint.");

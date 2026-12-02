@@ -7,5 +7,5 @@ room app_place key="locker" secure
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
         item "Expiry alerts" secondary="Before a card or document expires" sym="Bell" chevron #more/alerts
   ready
-    wall "Locker is locked" body="Items stay hidden until you unlock with your face." note="Locker relocks when the app goes to the background."
+    wall "Locker is locked" body="Items stay hidden until you unlock with your face." note="Locker relocks when you leave the app."
       unlock "Unlock with your face" sym="ScanFace" #wall/unlock
