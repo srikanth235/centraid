@@ -986,8 +986,8 @@ pub(super) fn bodies_for_chunk(
                     continue;
                 };
                 let value: String = row.get(1)?;
-                let field_key: String = row.get(2)?;
-                if field_key == "phone" {
+                let field_key: Option<String> = row.get(2)?;
+                if field_key.as_deref() == Some("phone") {
                     phone_vals.entry(idx).or_default().push(value.clone());
                 }
                 if !value.starts_with(crate::custody::locker_key::LOCKER_CIPHERTEXT_PREFIX) {

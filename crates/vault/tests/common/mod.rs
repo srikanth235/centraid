@@ -67,9 +67,10 @@ fn blob_ids_statement(statement: &str) -> String {
     let mut flush = |out: &mut String, from: usize, to: usize, field: usize| {
         let text = &rest[from..to];
         let value = text.trim();
-        let is_id = columns
-            .get(field)
-            .is_some_and(|column| column == "id" || column.ends_with("_id"));
+        let is_id = columns.get(field).is_some_and(|column| {
+            column == "id"
+                || (column.ends_with("_id") && column != "external_id" && column != "key_id")
+        });
         if is_id
             && value.len() >= 2
             && value.starts_with('\'')
@@ -146,6 +147,102 @@ fn blob_ids_statement(statement: &str) -> String {
 }
 
 fn blob_uuid_literals(sql: &str) -> String {
+    blob_uuid_literals_only(&id_columns_as_blobs(&at_columns_as_ms(sql)))
+}
+
+/// `WHERE id = 'source-1'` or `entity_id = 'calendar:default'`: an id column compared with a quoted
+/// id is compared with the BLOB the row holds.
+fn id_columns_as_blobs(sql: &str) -> String {
+    let bytes = sql.as_bytes();
+    let mut out = String::with_capacity(sql.len());
+    let mut at = 0;
+    while at < sql.len() {
+        let rest = &sql[at..];
+        let starts_ident =
+            at == 0 || !(bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_');
+        if starts_ident && rest.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(rest.len());
+            let ident = &rest[..end];
+            let after = rest[end..].trim_start();
+            if (ident == "id"
+                || (ident.ends_with("_id") && ident != "external_id" && ident != "key_id"))
+                && let Some(eq) = after.strip_prefix('=')
+                && let Some(lit) = eq.trim_start().strip_prefix('\'')
+                && let Some(close) = lit.find('\'')
+                && !lit[..close].is_empty()
+                && !lit[close..].starts_with("''")
+            {
+                out.push_str(ident);
+                out.push_str(" = ");
+                out.push_str(&sql_id(&lit[..close]));
+                at = sql.len() - lit[close + 1..].len();
+                continue;
+            }
+            if (ident == "id"
+                || (ident.ends_with("_id") && ident != "external_id" && ident != "key_id"))
+                && let Some(list) = after
+                    .strip_prefix("IN")
+                    .map(str::trim_start)
+                    .and_then(|l| l.strip_prefix('('))
+                && let Some(close) = list.find(')')
+                && list[..close].split(',').all(|v| {
+                    let v = v.trim();
+                    v.len() >= 2 && v.starts_with('\'') && v.ends_with('\'')
+                })
+            {
+                out.push_str(ident);
+                out.push_str(" IN (");
+                out.push_str(
+                    &list[..close]
+                        .split(',')
+                        .map(|v| sql_id(v.trim().trim_matches('\'')))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
+                out.push(')');
+                at = sql.len() - list[close + 1..].len();
+                continue;
+            }
+            out.push_str(ident);
+            at += end;
+            continue;
+        }
+        let ch = rest.chars().next().expect("a char");
+        out.push(ch);
+        at += ch.len_utf8();
+    }
+    out
+}
+
+/// `done_at = '2026-01-01T00:00:00.000Z'` in an UPDATE or a WHERE: the column holds epoch ms.
+fn at_columns_as_ms(sql: &str) -> String {
+    let mut out = String::with_capacity(sql.len());
+    let mut rest = sql;
+    while let Some(at) = rest.find("_at") {
+        let after = &rest[at + 3..];
+        let trimmed = after.trim_start();
+        let gap = after.len() - trimmed.len();
+        out.push_str(&rest[..at + 3 + gap]);
+        if let Some(eq) = trimmed.strip_prefix('=')
+            && let eq_trim = eq.trim_start()
+            && let Some(lit) = eq_trim.strip_prefix('\'')
+            && let Some(end) = lit.find('\'')
+            && let Some(ms) = centraid_vault::time::recurrence::parse_instant_ms(&lit[..end])
+        {
+            out.push_str(&trimmed[..1 + (eq.len() - eq_trim.len())]);
+            out.push_str(&ms.to_string());
+            rest = &lit[end + 1..];
+        } else {
+            rest = trimmed;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn blob_uuid_literals_only(sql: &str) -> String {
     let bytes = sql.as_bytes();
     let mut out = String::with_capacity(sql.len());
     let mut at = 0;
