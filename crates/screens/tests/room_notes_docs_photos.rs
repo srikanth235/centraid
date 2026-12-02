@@ -1074,8 +1074,12 @@ fn note_menu_carries_attachments_and_links_as_counted_sheets() {
         "the menu counts earlier versions:\n{text}"
     );
     assert!(
-        !text.contains("attachments \"Attachments") && !text.contains("earlier_versions"),
-        "the editor body is the note alone; the rest lives behind the menu:\n{text}"
+        !text.contains("attachments \"Attachments"),
+        "attachments and links live behind the menu, not in the editor body:\n{text}"
+    );
+    assert!(
+        text.contains(r#"earlier_versions "1 earlier version" count=1"#),
+        "the page carries the shared Earlier versions block, as every app's item page does:\n{text}"
     );
 
     let sheet = open(

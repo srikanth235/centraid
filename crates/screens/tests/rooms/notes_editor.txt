@@ -19,3 +19,4 @@ room editor key="notes/note/01900000-0000-7000-8000-000000001020"
           mention "Priya Nair" hue=people #link/01900000-0000-7000-8000-000000001050
           text "."
       autosave clean
+    earlier_versions "1 earlier version" count=1 #earlier

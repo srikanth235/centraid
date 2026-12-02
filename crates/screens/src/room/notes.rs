@@ -1819,6 +1819,15 @@ impl RoomScreen for NoteEditor {
                 .run(&entity_reads::LINKED, &Args::new().text("id", &id))
                 .map_or(0, |links| links.rows.len() as u64);
 
+            if counts.versions > 0 {
+                footer_blocks.push(blocks::earlier_versions(
+                    &mut b.sel,
+                    &words::versions_summary(EN, counts.versions),
+                    u32::try_from(counts.versions).unwrap_or(u32::MAX),
+                    Handler::Open(format!("notes/note/{id}/versions")),
+                ));
+            }
+
             if let Some(label) = arrived_label {
                 let line = fill(&shared::origin_line(EN), &[("label", &label)]);
                 footer_blocks.push(blocks::origin(&mut b.sel, &line, None));
