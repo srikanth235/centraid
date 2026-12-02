@@ -2,7 +2,7 @@ room sheet key="settings/details"
   header title="Notifications"
   ready
     form
-      toggle #field/details "Show details on the lock screen" on hint="On: reminders and events show their title, time and place. Off: they show only that a reminder or an event is due. Locker never appears in a notification."
+      toggle #field/details "Show details on the lock screen" on hint="Off shows only that something is due. Locker is never shown."
       autosave clean
     section #section/on "On" style=eyebrow
       notice #section/on/0 sym="Bell" source="Centraid · now" "Call the dentist" body="Tomorrow at 09:00 · Home"
