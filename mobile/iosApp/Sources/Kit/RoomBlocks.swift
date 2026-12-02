@@ -1373,41 +1373,61 @@ struct RoomWallBlock: View {
     let wall: Centraid_Core_V1_RoomWall
     let onTap: (String) -> Void
 
+    @Environment(\.appAccent) private var accent
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
-        VStack(spacing: 12) {
-            CentraidIconView(iconKey: "Lock", tint: Surface.ink, size: 32)
+        VStack(alignment: .leading, spacing: 0) {
+            CentraidIconView(iconKey: "Lock", tint: accent.text, size: 30)
+                .frame(width: 64, height: 64)
+                .background(accent.wash(dark: scheme == .dark), in: Circle())
                 .accessibilityHidden(true)
             Text(wall.title)
                 .kitType(.section)
                 .foregroundStyle(Surface.ink)
-                .multilineTextAlignment(.center)
+                .padding(.top, 18)
+                .padding(.bottom, 8)
+                .accessibilityAddTraits(.isHeader)
             if !wall.body.isEmpty {
                 Text(wall.body)
                     .kitType(.row)
                     .foregroundStyle(Surface.body)
-                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !wall.note.isEmpty {
+                Text(wall.note)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
             }
             if !wall.failure.isEmpty {
                 Text(wall.failure)
                     .kitType(.meta)
-                    .foregroundStyle(StateColor.red.text)
-                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Surface.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Surface.fill, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Surface.border, lineWidth: 1))
+                    .accessibilityAddTraits(.updatesFrequently)
+                    .padding(.top, 16)
             }
             if wall.hasUnlock, !wall.unlock.label.isEmpty {
                 KitInkButton(
                     label: wall.unlock.label,
                     identifier: wall.unlock.selectorID,
+                    iconKey: wall.unlock.icon,
                     action: { onTap(wall.unlock.selectorID) }
                 )
                 .disabled(!wall.unlock.enabled)
-                .padding(.top, 4)
+                .padding(.top, 20)
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(24)
-        .kitCard()
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.vertical, 12)
+        .padding(.top, 40)
     }
 }
 

@@ -462,11 +462,18 @@ fn home_calendar_widget_enrols_the_core_follow_and_health_subtitle_tracks_hold_s
         .expect("tap lands")
         .expect("the door answered")
         .room;
-    assert_eq!(shown.key, "home", "the tile does not open an import screen");
     assert_eq!(
-        *door.follow_enrols.lock().unwrap(),
-        ["calendar"],
-        "the tile asks Core to enroll Calendar; Core owns the OS permission effect"
+        shown.key, "calendar",
+        "the tile opens the app's first-open page"
+    );
+    assert!(
+        door.follow_enrols.lock().unwrap().is_empty(),
+        "the tile asks nothing; the page's own button does"
+    );
+    let first_open = snapshot::render(&shown);
+    assert!(
+        first_open.contains("#first/calendar/action"),
+        "{first_open}"
     );
     assert!(rooms.take_effects().is_empty());
 

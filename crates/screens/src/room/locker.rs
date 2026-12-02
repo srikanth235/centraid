@@ -484,18 +484,20 @@ impl RoomScreen for LockerItemsRoom {
                 &mut b.sel,
                 "wall/unlock",
                 &words::wall_unlock(EN),
-                "Lock",
+                "ScanFace",
                 Handler::Tag("locker:unlock".to_owned()),
             );
             let first_use = !first::holds(b, "locker_item");
             let wall = if first_use {
                 let confirm = wire::RoomAction {
                     label: home_words::locker_step_one_action(EN),
+                    icon: String::new(),
                     ..unlock
                 };
                 blocks::wall(
                     &home_words::locker_step_one_title(EN),
                     &home_words::locker_step_one_body(EN),
+                    "",
                     confirm,
                     &failure,
                 )
@@ -503,6 +505,7 @@ impl RoomScreen for LockerItemsRoom {
                 blocks::wall(
                     &words::wall_title(EN),
                     &words::wall_body(EN),
+                    &words::wall_relock(EN),
                     unlock,
                     &failure,
                 )
@@ -733,7 +736,7 @@ impl RoomScreen for LockerItemsRoom {
                 return Outcome::effect(
                     "locker:unlock",
                     wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
-                        reason: words::wall_body(EN),
+                        reason: words::wall_reason(EN),
                         ..wire::ShellOwnerCheck::default()
                     }),
                 );

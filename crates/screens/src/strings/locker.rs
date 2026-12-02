@@ -10,8 +10,10 @@ catalog! {
     plain menu_select = ("Select", "Select");
 
     plain wall_title = ("Locker is locked", "Locker is locked");
-    plain wall_body = ("Confirm it's you to view your saved items.", "Confirm it's you to view your saved items.");
-    plain wall_unlock = ("Unlock Locker", "Unlock Locker");
+    plain wall_body = ("Items stay hidden until you unlock with your face.", "Items stay hidden until you unlock with your face.");
+    plain wall_relock = ("Locker relocks when the app goes to the background.", "Locker relocks when the app goes to the background.");
+    plain wall_reason = ("Confirm it's you to view your saved items.", "Confirm it's you to view your saved items.");
+    plain wall_unlock = ("Unlock with your face", "Unlock with your face");
     plain unlocked_subtitle = ("Unlocked · locks after 5 minutes idle", "Unlocked · locks after 5 minutes idle");
     plain locked_subtitle = ("Locked", "Locked");
     plain lock_action = ("Lock", "Lock");
@@ -27,7 +29,7 @@ catalog! {
     plain wall_unlock_cleared = ("Cleared {count} failed unlocks.", "Cleared {count} failed unlocks.");
     plain wall_failed = ("{count} failed unlocks · Last: {at}", "{count} failed unlocks · Last: {at}");
     plain wall_no_passcode = ("Set a passcode on this phone to open Locker.", "Set a passcode on this phone to open Locker.");
-    plain wall_unlock_failed = ("The phone did not confirm it was you.", "The phone did not confirm it was you.");
+    plain wall_unlock_failed = ("That didn't work. Try again.", "That didn't work. Try again.");
 
     plain search_placeholder = ("Search titles and usernames", "Search titles and usernames");
     plain items_empty_title = ("Locker is empty", "Locker is empty");

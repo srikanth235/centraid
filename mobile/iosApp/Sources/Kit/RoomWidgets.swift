@@ -347,8 +347,8 @@ private struct RoomWidgetBody: View {
 
     private var invitationText: some View {
         Text(widget.invite)
-            .centraidType("annotLabelOn")
-            .foregroundStyle(widget.holds ? ink : accent)
+            .centraidType(widget.holds ? "annotLabel" : "annotLabelOn")
+            .foregroundStyle(widget.holds ? Surface.body : accent)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -380,33 +380,43 @@ private struct RoomWidgetMosaic: View {
     var body: some View {
         let gap = CentraidGeometry.widgetMosaicGap
         let count = mosaic.thumbs.count
-        HStack(spacing: gap) {
-            cell(0).frame(maxWidth: .infinity)
-            if count == 2 {
-                cell(1).frame(maxWidth: .infinity)
-            } else if count >= 3 {
-                VStack(spacing: gap) {
-                    cell(1)
-                    cell(2)
-                }
-                .frame(maxWidth: .infinity)
-                if count >= 4 {
-                    cell(3).frame(maxWidth: .infinity)
+        GeometryReader { proxy in
+            let weights: [CGFloat] = switch count {
+            case ...1: [1]
+            case 2: [1, 1]
+            case 3: [2, 1]
+            case 4: [2, 1, 1]
+            default: [2, 1, 1]
+            }
+            let unit = (proxy.size.width - gap * CGFloat(weights.count - 1)) / weights.reduce(0, +)
+            HStack(spacing: gap) {
+                cell(0).frame(width: unit * weights[0])
+                if count == 2 {
+                    cell(1).frame(width: unit)
+                } else if count >= 3 {
+                    VStack(spacing: gap) {
+                        cell(1)
+                        cell(2)
+                    }
+                    .frame(width: unit)
+                    if count == 4 {
+                        cell(3).frame(width: unit)
+                    } else if count >= 5 {
+                        VStack(spacing: gap) {
+                            cell(3)
+                            cell(4)
+                        }
+                        .frame(width: unit)
+                    }
                 }
             }
         }
         .frame(minHeight: 2 * CentraidGeometry.widgetRowFloor + CentraidGeometry.widgetGap)
         .overlay(alignment: .bottomLeading) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(widget.name)
-                    .centraidType("annotLabelOn")
-                    .foregroundStyle(Surface.ink)
-                if !mosaic.caption.isEmpty {
-                    Text(mosaic.caption)
-                        .centraidType("annotLabel")
-                        .foregroundStyle(Surface.meta)
-                }
-            }
+            Text(mosaic.caption.isEmpty ? widget.name : "\(widget.name) · \(mosaic.caption)")
+                .centraidType("annotLabelOn")
+                .foregroundStyle(Surface.ink)
+                .lineLimit(2)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(Surface.card, in: RoundedRectangle(cornerRadius: 4, style: .continuous))

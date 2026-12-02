@@ -979,6 +979,7 @@ message RoomWall {
   string body = 2;
   RoomAction unlock = 3;
   string failure = 4;
+  string note = 5;
 }
 
 message RoomTile {

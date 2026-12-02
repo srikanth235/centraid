@@ -33,10 +33,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -1027,39 +1029,49 @@ internal fun RoomWallBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val accent = appAccent()
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp, vertical = 36.dp)
+            .padding(start = KitGeometry.GUTTER, end = KitGeometry.GUTTER, top = 40.dp)
             .testTag("block-wall"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.Start,
     ) {
-        KitTile(iconKey = "Lock", size = 56.dp)
+        Box(
+            Modifier.size(64.dp).clip(CircleShape).background(accent.wash(centraidDark())).clearAndSetSemantics { },
+            contentAlignment = Alignment.Center,
+        ) {
+            CentraidIcon(iconKey = "Lock", tint = accent.text, size = 30.dp)
+        }
         if (wall.title.isNotEmpty()) {
             Text(
                 wall.title,
-                style = kitTextStyle(KitType.Hero),
+                style = kitTextStyle(KitType.Section),
                 color = Surface.ink,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.semantics { heading() },
+                modifier = Modifier.padding(top = 18.dp, bottom = 8.dp).semantics { heading() },
             )
         }
         if (wall.body.isNotEmpty()) {
-            Text(
-                wall.body,
-                style = kitTextStyle(KitType.Row),
-                color = Surface.meta,
-                textAlign = TextAlign.Center,
-            )
+            Text(wall.body, style = kitTextStyle(KitType.Row), color = Surface.body)
+        }
+        if (wall.note.isNotEmpty()) {
+            Text(wall.note, style = kitTextStyle(KitType.Meta), color = Surface.meta, modifier = Modifier.padding(top = 10.dp))
         }
         if (wall.failure.isNotEmpty()) {
+            val box = RoundedCornerShape(10.dp)
             Text(
                 wall.failure,
                 style = kitTextStyle(KitType.Meta),
-                color = StateColor.Red.text,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.testTag("wall-failure"),
+                color = Surface.ink,
+                modifier = Modifier
+                    .padding(top = 16.dp)
+                    .fillMaxWidth()
+                    .clip(box)
+                    .background(Surface.fill)
+                    .border(1.dp, Surface.border, box)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("wall-failure")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
         wall.unlock?.let { unlock ->
@@ -1068,7 +1080,7 @@ internal fun RoomWallBlock(
                 enabled = unlock.enabled,
                 iconKey = unlock.icon,
                 testTag = unlock.selector_id.ifEmpty { "wall-unlock" },
-                modifier = Modifier.padding(top = 8.dp),
+                modifier = Modifier.padding(top = 20.dp),
                 onPress = { onTap(unlock.selector_id) },
             )
         }

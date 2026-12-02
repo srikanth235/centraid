@@ -356,7 +356,7 @@ impl RoomScreen for LockerWall {
         room(wire::RoomKind::SystemPlace, "locker")
             .title("Locker")
             .secure()
-            .ready(vec![blocks::wall("Locker", "Open", unlock, "Locked")])
+            .ready(vec![blocks::wall("Locker", "Open", "", unlock, "Locked")])
             .build()
     }
 }

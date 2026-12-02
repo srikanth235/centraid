@@ -90,7 +90,7 @@ internal fun RoomLockupView(
                 }
                 val verb: @Composable () -> Unit = {
                     if (lockup.status_verb.isNotEmpty()) {
-                        Text(lockup.status_verb, style = centraidType("mono"), color = centraidColor("link"), fontWeight = FontWeight.Medium)
+                        Text(lockup.status_verb, style = centraidType("mono"), color = Surface.ink, fontWeight = FontWeight.Medium)
                     }
                 }
                 if (largest) {

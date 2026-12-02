@@ -52,6 +52,7 @@ catalog! {
     plain tile_notes_count_one = ("note", "note");
     plain tile_notes_count_many = ("notes", "notes");
     plain tile_people_count_one = ("person", "person");
+    plain tile_people_reconnect = ("reconnect", "reconnect");
     plain tile_people_count_many = ("people", "people");
     plain tile_empty_calendar = ("Import your calendar", "Import your calendar");
     plain tile_empty_docs = ("Add a document", "Add a document");
@@ -81,6 +82,7 @@ catalog! {
     plain tile_notes_edited_on = ("Edited {day}", "Edited {day}");
     plain tile_notes_edited_today = ("Edited today", "Edited today");
     plain tile_notes_edited_yesterday = ("Edited yesterday", "Edited yesterday");
+    plain tile_photos_this_day = ("On this day, {year}", "On this day, {year}");
     plain tile_photos_count_one = ("photo", "photo");
     plain tile_photos_count_many = ("photos", "photos");
 

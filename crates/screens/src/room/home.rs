@@ -37,8 +37,11 @@ const EN: Locale = Locale::En;
 const DAY_EVENTS: usize = 2;
 /// How many owed titles a reminders widget lists.
 const DUE_TITLES: usize = 3;
-/// The newest photographs a mosaic draws.
-const PHOTO_CELLS: usize = 4;
+/// The newest photographs a mosaic draws: the board's five.
+const PHOTO_CELLS: usize = 5;
+/// The stores whose tile opens the app's first-open page, where the access request is the page's
+/// own button (ruled 2026-11-30), instead of asking the OS from Home.
+const FIRST_OPEN_STORES: [&str; 3] = ["calendar", "people", "health"];
 const BACKUP_TABLES: [&str; 2] = ["backup", "blob"];
 
 #[must_use]
@@ -366,18 +369,31 @@ impl Home {
                 &home_words::tile_photos_refused(EN),
             );
         }
-        // THE NEWEST FOUR: a thumb's ref is the photo's id; the shell draws grey for a photograph whose
+        // THE NEWEST FIVE: a thumb's ref is the photo's id; the shell draws grey for a photograph whose
         // bytes are not on this phone yet.
         let Ok(newest) = b.run(&photo_reads::LIBRARY, &Args::new()) else {
             return self.unknown(widget);
         };
-        let thumbs = newest
-            .rows
+        let (ids, caption) = match self.on_this_day(b) {
+            Some((year, ids)) => (
+                ids,
+                fill(&home_words::tile_photos_this_day(EN), &[("year", &year)]),
+            ),
+            None => (
+                newest
+                    .rows
+                    .into_iter()
+                    .take(PHOTO_CELLS)
+                    .map(|photo| (photo.id, photo.title))
+                    .collect(),
+                String::new(),
+            ),
+        };
+        let thumbs = ids
             .into_iter()
-            .take(PHOTO_CELLS)
-            .map(|photo| wire::RoomThumb {
-                r#ref: photo.id,
-                alt: photo.title,
+            .map(|(id, title)| wire::RoomThumb {
+                r#ref: id,
+                alt: title,
                 hue_key: "photos".to_owned(),
             })
             .collect();
@@ -396,9 +412,38 @@ impl Home {
             &format!("{total} {noun}"),
             wire::room_widget::Face::Mosaic(wire::RoomWidgetMosaic {
                 thumbs,
+                caption,
                 ..wire::RoomWidgetMosaic::default()
             }),
         )
+    }
+
+    /// The newest year before this one with photographs taken on today's date, among the newest
+    /// page of the library: its year and up to [`PHOTO_CELLS`] of them.
+    fn on_this_day(&self, b: &mut Build<'_>) -> Option<(String, Vec<(String, String)>)> {
+        let today = b.door.today();
+        let (this_year, month_day) = (today.get(..4)?, today.get(5..10)?);
+        let page = b.run(&photo_reads::BY_TAKEN, &Args::new()).ok()?;
+        let mut year = None;
+        let mut found = Vec::new();
+        for photo in page.rows {
+            let Some(taken) = photo.taken_at.as_deref() else {
+                continue;
+            };
+            let local = b.door.wall_time(taken).unwrap_or_else(|| taken.to_owned());
+            let (Some(y), Some(md)) = (local.get(..4), local.get(5..10)) else {
+                continue;
+            };
+            if md != month_day || y >= this_year || year.as_deref().is_some_and(|held| held != y) {
+                continue;
+            }
+            year = Some(y.to_owned());
+            found.push((photo.id, photo.title));
+            if found.len() == PHOTO_CELLS {
+                break;
+            }
+        }
+        year.map(|year| (year, found))
     }
 
     fn money_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {
@@ -520,6 +565,19 @@ impl Home {
             );
         }
         let total = counts.get("person").copied().unwrap_or_default();
+        if let Some(due) = people::reconnect_count(b).filter(|due| *due > 0) {
+            let caption = home_words::tile_people_reconnect(EN);
+            let said = format!("{due} {caption}");
+            return Self::content(
+                widget,
+                total.to_string(),
+                &said,
+                wire::room_widget::Face::Glance(wire::RoomWidgetGlance {
+                    figure: due.to_string(),
+                    caption,
+                }),
+            );
+        }
         let caption = counted_noun(
             total,
             home_words::tile_people_count_one(EN),
@@ -576,15 +634,16 @@ impl Home {
             "Journal",
             Handler::Open(NOTES.to_owned()),
         );
-        if !has {
-            let teach = home_words::tile_empty_notes(EN);
-            return Self::empty(b, widget, "notes", false, &teach, &teach, &teach);
-        }
         let Ok(newest) = b.run(&note_reads::LIST, &Args::new()) else {
             return self.unknown(widget);
         };
-        let Some(first) = newest.rows.into_iter().next() else {
-            return self.unknown(widget);
+        let mut rows = newest.rows.into_iter();
+        // THE STARTER NOTES COUNT once the member has imported something (FirstImports draws
+        // "This note is yours"); on day zero the tile only invites.
+        let counts_starters = live_counts.is_some_and(|counts| !first::day_one(Some(counts)));
+        let Some(first) = rows.next().filter(|_| has || counts_starters) else {
+            let teach = home_words::tile_empty_notes(EN);
+            return Self::empty(b, widget, "notes", false, &teach, &teach, &teach);
         };
         let today = b.door.today();
         let day = b
@@ -683,6 +742,8 @@ impl Home {
             Handler::Open(app.to_owned())
         } else if first::refused(b.door, store) {
             first::settings(store)
+        } else if FIRST_OPEN_STORES.contains(&store) {
+            Handler::Open(app.to_owned())
         } else if self.importable(b, store) && !first::following(b.door, store) {
             first::import(store)
         } else {
