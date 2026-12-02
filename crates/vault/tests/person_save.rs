@@ -191,7 +191,7 @@ fn person_save_applies_valid_contact_swaps_and_single_date_replacement_atomicall
     world.commit(|tx| {
         tx.connection().execute(
             "UPDATE contact_point SET preferred = 1 WHERE id = ?1",
-            [&first],
+            [common::bind_param(&first)],
         )?;
         Ok(())
     });

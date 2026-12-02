@@ -349,7 +349,7 @@ fn contact_points_are_one_per_spelling_and_one_preferred_per_kind_and_found_by_t
             .commit(|tx| {
                 tx.connection().execute(
                     "UPDATE contact_point SET preferred = 1 WHERE id = ?1",
-                    [&second],
+                    [common::bind_param(&second)],
                 )?;
                 Ok(())
             })
@@ -488,7 +488,7 @@ fn a_person_has_one_birthday_and_any_number_of_other_dates_with_or_without_a_yea
             .commit(|tx| {
                 tx.connection().execute(
                     "INSERT INTO person_date (id, person_id, kind, single, date) VALUES ('x', ?1, 'birthday', 1, '1990-01-01')",
-                    [&ada],
+                    [common::bind_param(&ada)],
                 )?;
                 Ok(())
             })
@@ -695,7 +695,7 @@ fn place(w: &World, name: &str) -> String {
             common::world::AT,
         )?;
         tx.connection()
-            .execute("INSERT INTO place (id) VALUES (?1)", [&id])?;
+            .execute("INSERT INTO place (id) VALUES (?1)", [common::bind_param(&id)])?;
         Ok(())
     });
     id
