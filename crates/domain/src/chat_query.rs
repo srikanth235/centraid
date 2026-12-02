@@ -90,6 +90,17 @@ pub enum Aggregate {
     Avg(String),
 }
 
+/// When a total is asked: the member's current month and the instant thirty days ago, from the
+/// vault's clock in the member's zone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Window {
+    /// `YYYY-MM`.
+    pub month: String,
+    /// The month after, `YYYY-MM`.
+    pub next_month: String,
+    pub since_ms: i64,
+}
+
 /// A statement and its binds, in order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Compiled {
@@ -117,8 +128,8 @@ pub enum AggregateShape {
 pub struct AggregateQuery {
     pub compiled: Compiled,
     pub shape: AggregateShape,
-    /// The month a budget total was bounded to because the question named none.
-    pub month: Option<String>,
+    /// The window a total was bounded to because the question named none, as the summary says it.
+    pub window: Option<String>,
 }
 
 struct Source {
@@ -530,7 +541,7 @@ impl Matched {
     ///
     /// # Errors
     /// The sentence for a field that is unknown or not numeric.
-    pub fn aggregate(&self, op: &Aggregate, this_month: &str) -> Result<AggregateQuery> {
+    pub fn aggregate(&self, op: &Aggregate, now: &Window) -> Result<AggregateQuery> {
         if self.kind.id == "rule" {
             return Err("Rules have no amount to total or average.".into());
         }
@@ -544,11 +555,32 @@ impl Matched {
         }
         let mut binds = self.binds.clone();
         let mut from = self.from.clone();
-        let mut month = None;
-        if self.kind.id == "budget" && !self.filtered.iter().any(|name| name == "month") {
-            let slot = bind(&mut binds, Bind::Text(this_month.to_owned()));
-            from = format!("{from} AND t.month={slot}");
-            month = Some(this_month.to_owned());
+        let mut window = None;
+        let named = |name: &str| self.filtered.iter().any(|f| f == name);
+        match self.kind.id {
+            "budget" if !named("month") => {
+                let slot = bind(&mut binds, Bind::Text(now.month.clone()));
+                from = format!("{from} AND t.month={slot}");
+                window = Some(format!("for {}", now.month));
+            }
+            "transaction" if !named("posted") => {
+                let lo = bind(&mut binds, Bind::Text(format!("{}-01", now.month)));
+                let hi = bind(&mut binds, Bind::Text(format!("{}-01", now.next_month)));
+                from = format!("{from} AND t.posted_on>={lo} AND t.posted_on<{hi}");
+                window = Some("this month".to_owned());
+            }
+            "event" if !named("start") => {
+                let lo = bind(&mut binds, Bind::Text(format!("{}-01", now.month)));
+                let hi = bind(&mut binds, Bind::Text(format!("{}-01", now.next_month)));
+                from = format!("{from} AND t.starts>={lo} AND t.starts<{hi}");
+                window = Some("this month".to_owned());
+            }
+            "workout" if !named("start") => {
+                let lo = bind(&mut binds, Bind::Int(now.since_ms));
+                from = format!("{from} AND t.starts>={lo}");
+                window = Some("in the last 30 days".to_owned());
+            }
+            _ => {}
         }
         if f.ty == "money" && self.kind.id == "account" {
             return Ok(AggregateQuery {
@@ -559,7 +591,7 @@ impl Matched {
                 shape: AggregateShape::PerRow {
                     mean: matches!(op, Aggregate::Avg(_)),
                 },
-                month,
+                window,
             });
         }
         if f.ty == "money" && self.kind.id == "budget" {
@@ -570,7 +602,7 @@ impl Matched {
                     binds,
                 },
                 shape: AggregateShape::PerCurrency,
-                month,
+                window,
             });
         }
         if f.ty == "money" {
@@ -594,7 +626,7 @@ impl Matched {
                     },
                     mean: matches!(op, Aggregate::Avg(_)),
                 },
-                month,
+                window,
             });
         }
         Ok(AggregateQuery {
@@ -603,7 +635,7 @@ impl Matched {
                 binds,
             },
             shape: AggregateShape::Total { unit: f.unit },
-            month,
+            window,
         })
     }
 }

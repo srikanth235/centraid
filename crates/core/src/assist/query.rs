@@ -245,7 +245,7 @@ fn run_aggregate(
     op: &str,
     field_name: Option<String>,
     total: u64,
-    this_month: &str,
+    now: &compile::Window,
 ) -> Result<String, String> {
     if op == "count" {
         return Ok(if total > WORKING_SET_ID_CAP as u64 {
@@ -260,11 +260,14 @@ fn run_aggregate(
         "avg" => Aggregate::Avg(name),
         _ => return Err("Unsupported aggregate operation".into()),
     };
-    let query = matched.aggregate(&reduction, this_month).map_err(|e| e.0)?;
-    let named = query.month.clone();
+    let query = matched.aggregate(&reduction, now).map_err(|e| e.0)?;
+    let named = query.window.clone();
     let summary = read_totals(conn, query)?;
     Ok(match named {
-        Some(month) => format!("{summary} for {month}"),
+        Some(window) => match summary.strip_suffix('.') {
+            Some(sentence) => format!("{sentence} {window}."),
+            None => format!("{summary} {window}"),
+        },
         None => summary,
     })
 }
@@ -357,16 +360,23 @@ fn read_totals(conn: &Connection, query: compile::AggregateQuery) -> Result<Stri
     }
 }
 
-fn this_month(tz: &str, now_ms: i64) -> String {
+fn window(tz: &str, now_ms: i64) -> compile::Window {
     let zone = centraid_vault::time::zone::FireZone::named(if tz.is_empty() { "UTC" } else { tz })
         .or_else(|_| centraid_vault::time::zone::FireZone::named("UTC"));
-    zone.map_or_else(
-        |_| "1970-01".to_owned(),
-        |zone| {
-            let wall = zone.wall_clock(now_ms);
-            format!("{:04}-{:02}", wall.year, wall.month)
-        },
-    )
+    let (year, month) = zone.map_or((1970, 1), |zone| {
+        let wall = zone.wall_clock(now_ms);
+        (i64::from(wall.year), i64::from(wall.month))
+    });
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    compile::Window {
+        month: format!("{year:04}-{month:02}"),
+        next_month: format!("{next_year:04}-{next_month:02}"),
+        since_ms: now_ms - 30 * 24 * 60 * 60 * 1000,
+    }
 }
 
 fn query_rows(
@@ -397,14 +407,7 @@ fn query_rows(
     };
     if let Some(op) = &q.aggregate {
         let field_name = q.filters.get("field").map(literal).transpose()?;
-        let summary = run_aggregate(
-            conn,
-            &matched,
-            op,
-            field_name,
-            total,
-            &this_month(tz, now_ms),
-        )?;
+        let summary = run_aggregate(conn, &matched, op, field_name, total, &window(tz, now_ms))?;
         let mut current = base.cloned().unwrap_or(set);
         current.total_count = total;
         return Ok(QueryResult {

@@ -4,7 +4,7 @@
 use centraid_domain::chat::{ChatKind, KINDS};
 use centraid_domain::chat_query::{
     Aggregate, AggregateShape, Bind, Boundary, Compiled, Filter, Matched, Predicate, Sort, Stamp,
-    matched,
+    Window, matched,
 };
 use centraid_domain::read::plan::{Line, explain};
 use rusqlite::Connection;
@@ -97,6 +97,11 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
 }
 
 fn statements(kind: &ChatKind, m: &Matched) -> Vec<(String, Compiled)> {
+    let window = Window {
+        month: "2026-11".into(),
+        next_month: "2026-12".into(),
+        since_ms: 1,
+    };
     let at = match kind.id {
         "daily_figure" => Boundary {
             stamp: Stamp::Text("2026-11-04".into()),
@@ -136,7 +141,7 @@ fn statements(kind: &ChatKind, m: &Matched) -> Vec<(String, Compiled)> {
             Aggregate::Sum(field.name.into()),
             Aggregate::Avg(field.name.into()),
         ] {
-            if let Ok(query) = m.aggregate(&op, "2026-11") {
+            if let Ok(query) = m.aggregate(&op, &window) {
                 let mut compiled = query.compiled;
                 if let AggregateShape::PerAccount { accounts, .. } = query.shape {
                     out.push((format!("{op:?} accounts"), accounts));
