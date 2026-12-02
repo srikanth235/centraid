@@ -89,11 +89,6 @@ world["workouts"] = world.get("workouts", []) + workouts
 json.dump(world, open(sys.argv[2], "w"))
 PY
 (cd "$root" && cargo run -q -p centraid-demo --bin demo -- seed "$seeded_world" "$staging/$stem/vault.db" --today "$(date +%F)" --locker-seed "$demo_seed" >/dev/null)
-# The app's byte store is `vault.bytes` beside the file; the seeder keeps its
-# content store in `vault.db.blobs`, which the app's store adopts.
-if [ -d "$staging/$stem/vault.db.blobs" ]; then
-  mv "$staging/$stem/vault.db.blobs" "$staging/$stem/vault.bytes"
-fi
 rm -f "$staging/$stem/vault.db-wal" "$staging/$stem/vault.db-shm"
 
 place_ios() {

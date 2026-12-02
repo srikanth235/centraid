@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use centraid_vault::bytes::FsBlobStore;
+use centraid_blobs::{ByteStore, ContentBytes};
 use centraid_vault::commands::locker::schema::{
     SEALED_PLACEHOLDER, built_in, field_id_of, is_sealed_kind,
 };
@@ -84,9 +84,7 @@ fn rows<'a>(world: &'a Value, key: &str) -> &'a [Value] {
 }
 
 fn blobs_dir(vault: &Path) -> PathBuf {
-    let mut name = vault.file_name().unwrap_or_default().to_os_string();
-    name.push(".blobs");
-    vault.with_file_name(name)
+    vault.with_file_name("vault.bytes")
 }
 
 fn refs(seeder: &Seeder, value: &mut Value) -> Result<(), String> {
@@ -463,8 +461,8 @@ pub fn seed_with(world: &Value, path: &Path, options: &Options) -> Result<(), St
     ));
     let vault = Vault::create_with(path, Box::new(clock.clone()), Box::new(ids))
         .map_err(|error| error.to_string())?;
-    let store = FsBlobStore::open(blobs_dir(path)).map_err(|error| error.to_string())?;
-    let vault = vault.with_blobs(Box::new(store));
+    let store = ByteStore::open(blobs_dir(path)).map_err(|error| error.to_string())?;
+    let vault = vault.with_blobs(Box::new(ContentBytes::new(store)));
     let founded = vault
         .found_in("Demo", me, &currency)
         .map_err(|error| error.to_string())?;

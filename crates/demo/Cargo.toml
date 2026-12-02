@@ -17,6 +17,7 @@ name = "demo"
 path = "src/bin/demo.rs"
 
 [dependencies]
+centraid-blobs = { path = "../blobs" }
 centraid-identity = { path = "../identity" }
 centraid-vault = { path = "../vault" }
 hex.workspace = true

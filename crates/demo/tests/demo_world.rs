@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use centraid_blobs::{ByteStore, ContentBytes};
 use centraid_demo::{DEMO_VAULT_INDEX, DEMO_WORDS, Options, demo_seed, seed_with};
 use centraid_identity::derive::derive_locker_key;
 use centraid_identity::phrase::RecoveryPhrase;
@@ -155,4 +156,30 @@ fn the_demo_words_are_twenty_four() {
             .seed()
             .as_bytes()
     );
+}
+
+#[test]
+fn every_photograph_has_bytes_where_the_apps_own_store_looks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = seeded(dir.path(), "2026-11-04");
+    let store = ByteStore::open(dir.path().join("vault.bytes")).expect("the app's store opens");
+    let vault = Vault::open(&path)
+        .expect("opens")
+        .with_blobs(Box::new(ContentBytes::new(store)));
+    let photos: Vec<String> = vault
+        .read(|connection| {
+            let mut statement = connection.prepare("SELECT id FROM photo")?;
+            let rows = statement.query_map([], |row| get_id_by_name(row, "id"))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
+        .expect("reads");
+    assert!(photos.len() >= 30);
+    for id in photos {
+        let location = vault.content_location(&id).expect("locates");
+        let found = location
+            .path
+            .expect("the photograph's bytes are in the store");
+        assert!(found.exists(), "{}", found.display());
+        assert!(location.embeddable && location.media_type.starts_with("image/"));
+    }
 }
