@@ -81,11 +81,32 @@ pub(crate) struct Slot {
     last_ordinal: AtomicI64,
 }
 
-struct Running<'a>(&'a AtomicBool);
+/// The hold a turn keeps on its chat. It lets go before the turn's last event is delivered, so a
+/// tap on what that event drew (Confirm, Show more, a new question) never meets a chat still
+/// marked busy.
+struct Running<'a> {
+    flag: &'a AtomicBool,
+    held: std::cell::Cell<bool>,
+}
+
+impl<'a> Running<'a> {
+    fn hold(flag: &'a AtomicBool) -> Self {
+        Self {
+            flag,
+            held: std::cell::Cell::new(true),
+        }
+    }
+
+    fn release(&self) {
+        if self.held.replace(false) {
+            self.flag.store(false, Ordering::SeqCst);
+        }
+    }
+}
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        self.release();
     }
 }
 
@@ -688,7 +709,7 @@ fn send(
             detached,
         ));
     }
-    let _running = Running(&slot.running);
+    let running = Running::hold(&slot.running);
     let cancel = CancelFlag::new();
     *locked(&slot.cancel) = cancel.clone();
 
@@ -711,6 +732,7 @@ fn send(
     *locked(&slot.last_tz) = tz.clone();
 
     let Some(model) = hub.engine() else {
+        running.release();
         return Ok(refusal_response(
             handle,
             session_id,
@@ -726,6 +748,7 @@ fn send(
         attach::ResolvedAttachments::default()
     } else {
         if attach::carries_image(&asked.attachments) && !model.has_vision() {
+            running.release();
             return Ok(refusal_response(
                 handle,
                 session_id,
@@ -750,6 +773,7 @@ fn send(
                         wire::AssistRefusalReason::AttachmentTooLarge
                     }
                 };
+                running.release();
                 return Ok(refusal_response(
                     handle,
                     session_id,
@@ -902,6 +926,7 @@ fn send(
                 guide: guide.as_ref().map(guide_to_wire),
                 found_nothing,
             };
+            running.release();
             emit(
                 handle,
                 session_id,
@@ -926,6 +951,7 @@ fn send(
                 "query_failed" => wire::AssistRefusalReason::QueryFailed,
                 _ => wire::AssistRefusalReason::NoToolFits,
             };
+            running.release();
             Ok(refusal_response(
                 handle,
                 session_id,
@@ -948,6 +974,7 @@ fn send(
                 }
                 ModelError::Engine(msg) => (wire::AssistRefusalReason::ModelFailed, msg),
             };
+            running.release();
             Ok(refusal_response(
                 handle, session_id, turn_id, reason, detail, None, true,
             ))
@@ -974,7 +1001,7 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         ));
     }
 
-    let _running = Running(&slot.running);
+    let running = Running::hold(&slot.running);
     let chip = locked(&slot.last_chips)
         .iter()
         .find(|c| c.id == asked.chip_id)
@@ -1002,6 +1029,7 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         let TurnOutcome::Refused { detail, .. } = outcome else {
             unreachable!()
         };
+        running.release();
         return Ok(refusal_response(
             handle,
             session_id,
@@ -1085,6 +1113,7 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         guide: guide.as_ref().map(guide_to_wire),
         ..Default::default()
     };
+    running.release();
     emit(
         handle,
         session_id,
@@ -1110,7 +1139,7 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
     if slot.running.swap(true, Ordering::SeqCst) {
         return Err(invalid("a turn is still running in that chat"));
     }
-    let _running = Running(&slot.running);
+    let _running = Running::hold(&slot.running);
     let proposal = {
         let state = locked(&slot.state);
         match state.pending_proposal.as_ref() {
@@ -1198,7 +1227,7 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
     if slot.running.swap(true, Ordering::SeqCst) {
         return Err(invalid("a turn is still running in that chat"));
     }
-    let _running = Running(&slot.running);
+    let _running = Running::hold(&slot.running);
     let dismissed = {
         let mut state = locked(&slot.state);
         if state
