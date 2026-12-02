@@ -85,7 +85,7 @@ impl World {
                 Ok(c.query_row(
                     "SELECT entity_id FROM source WHERE external_id = ?1",
                     [external],
-                    |r| r.get::<_, String>(0),
+                    common::first_column::<String>,
                 )?)
             })
             .expect("a followed line")
