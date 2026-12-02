@@ -18,6 +18,7 @@ pub fn glyph(icon: &str, hue_key: &str) -> wire::RoomGlyph {
     wire::RoomGlyph {
         icon: icon.to_owned(),
         hue_key: hue_key.to_owned(),
+        tinted: false,
     }
 }
 
@@ -25,6 +26,17 @@ pub fn glyph(icon: &str, hue_key: &str) -> wire::RoomGlyph {
 pub fn glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
     wire::RoomMark {
         kind: Some(wire::room_mark::Kind::Glyph(glyph(icon, hue_key))),
+    }
+}
+
+/// A glyph as a tinted round mark: the hue's wash behind a glyph in the hue.
+#[must_use]
+pub fn tinted_glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
+    wire::RoomMark {
+        kind: Some(wire::room_mark::Kind::Glyph(wire::RoomGlyph {
+            tinted: true,
+            ..glyph(icon, hue_key)
+        })),
     }
 }
 
@@ -348,6 +360,13 @@ impl Row {
     #[must_use]
     pub fn toggle(mut self, on: bool) -> Self {
         self.0.toggle = Some(wire::RoomToggle { on });
+        self
+    }
+
+    /// The chips follow the meta words on their line.
+    #[must_use]
+    pub fn chips_inline(mut self) -> Self {
+        self.0.chips_inline = true;
         self
     }
 

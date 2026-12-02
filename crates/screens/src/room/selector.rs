@@ -103,6 +103,8 @@ pub enum Handler {
     Pick(String),
     /// Turn Select mode on or off.
     SelectMode(bool),
+    /// Select mode on, with this row already picked (a row menu's "Select").
+    SelectWith(String),
     /// Select every target the room lists.
     SelectAll,
     /// Open the search field.

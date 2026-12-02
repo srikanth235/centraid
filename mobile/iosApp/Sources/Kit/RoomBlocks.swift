@@ -171,7 +171,14 @@ struct RoomMarkView: View {
         switch mark.kind {
         case .glyph(let glyph)?:
             let fill: Color? = KitHue.color(glyph.hueKey, scheme: scheme)
-            KitTile(iconKey: glyph.icon, size: size, fill: fill)
+            if glyph.tinted, let fill {
+                CentraidIconView(iconKey: glyph.icon, tint: fill, size: (size * 0.5).rounded())
+                    .frame(width: size, height: size)
+                    .background(fill.opacity(0.16), in: Circle())
+                    .accessibilityHidden(true)
+            } else {
+                KitTile(iconKey: glyph.icon, size: size, fill: fill)
+            }
         case .thumb(let thumb)?:
             RoomThumbMark(thumb: thumb, size: size)
         case .dot(let dot)?:
@@ -592,18 +599,27 @@ struct RoomRowBlock: View {
                         .foregroundStyle(Surface.body)
                         .lineLimit(1)
                 }
-                if !row.meta.isEmpty || row.pending {
+                if !row.meta.isEmpty || row.pending || (row.chipsInline && !row.chips.isEmpty) {
                     let metaText = row.pending
                         ? (row.meta.isEmpty ? KitWords.PENDING : "\(row.meta) · \(KitWords.PENDING)")
                         : row.meta
-                    Text(metaText)
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                        .kitLineLimit(2, wide: 6)
+                    HStack(spacing: 6) {
+                        if !metaText.isEmpty {
+                            Text(metaText)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                                .kitLineLimit(2, wide: 6)
+                        }
+                        if row.chipsInline {
+                            ForEach(Array(row.chips.enumerated()), id: \.offset) { _, chip in
+                                RoomChipView(chip: chip, onTap: onTap)
+                            }
+                        }
+                    }
                 }
             }
             if !stacked { Spacer(minLength: 8) }
-            if !row.trailing.isEmpty || !row.chips.isEmpty {
+            if !row.trailing.isEmpty || (!row.chips.isEmpty && !row.chipsInline) {
                 VStack(alignment: stacked ? .leading : .trailing, spacing: 4) {
                     if !row.trailing.isEmpty {
                         Text(row.trailing)
@@ -621,7 +637,7 @@ struct RoomRowBlock: View {
                             )
                             .kitLineLimit(1, wide: 2)
                     }
-                    if !row.chips.isEmpty {
+                    if !row.chips.isEmpty && !row.chipsInline {
                         HStack(spacing: 6) {
                             ForEach(Array(row.chips.enumerated()), id: \.offset) { _, chip in
                                 RoomChipView(chip: chip, onTap: onTap)

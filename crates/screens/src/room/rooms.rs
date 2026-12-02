@@ -1453,6 +1453,17 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
             entry.ui.select_mode(on);
             Then::Rebuild
         }
+        Handler::SelectWith(id) => {
+            entry.ui.select_mode(true);
+            entry.status = entry.ui.pick(&id).then(|| Status {
+                sentence: super::super::strings::shared::selection_limit(
+                    super::super::strings::Locale::En,
+                ),
+                undo: false,
+                refused: true,
+            });
+            Then::Rebuild
+        }
         Handler::SelectAll => {
             entry.status = entry.ui.pick_all().then(|| Status {
                 sentence: super::super::strings::shared::selection_limit(

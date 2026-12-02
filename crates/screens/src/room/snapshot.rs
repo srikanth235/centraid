@@ -399,7 +399,11 @@ fn chips_of(chips: &[wire::RoomChip]) -> String {
 
 fn mark_of(mark: Option<&wire::RoomMark>) -> String {
     match mark.and_then(|mark| mark.kind.as_ref()) {
-        Some(wire::room_mark::Kind::Glyph(glyph)) => format!("glyph:{}", glyph.icon),
+        Some(wire::room_mark::Kind::Glyph(glyph)) => format!(
+            "glyph:{}{}",
+            glyph.icon,
+            if glyph.tinted { "/tinted" } else { "" }
+        ),
         Some(wire::room_mark::Kind::Thumb(thumb)) => format!("thumb:{}", thumb.r#ref),
         Some(wire::room_mark::Kind::Dot(dot)) => format!("dot:{}", dot.hue_key),
         Some(wire::room_mark::Kind::Initials(initials)) => format!(
@@ -554,6 +558,7 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ("dimmed", flag(row.dimmed)),
             ("chevron", flag(row.chevron)),
             ("starred", flag(row.starred)),
+            ("chips_inline", flag(row.chips_inline)),
             ("menu_key", flag(row.menu_key)),
             ("pending", flag(row.pending)),
             ("selected", flag(row.selected)),

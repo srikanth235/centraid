@@ -364,7 +364,7 @@ fn activity_row(
     let mark = if txn.transfer {
         blocks::glyph_mark("Transfer", "")
     } else if let Some(category) = txn.category_id.as_deref() {
-        blocks::glyph_mark(
+        blocks::tinted_glyph_mark(
             category_icon(category),
             centraid_design::identity_hue_key(category),
         )
@@ -384,6 +384,7 @@ fn activity_row(
             &shared::trash_move(EN),
             Handler::Act(Act::new("entity.trash", json!({ "ids": [txn.id] }))),
         );
+    row = row.chips_inline();
     if txn.transfer {
         row = row.dimmed();
     } else if txn.category_id.is_none() {
@@ -2605,7 +2606,7 @@ impl RoomScreen for TxnCategorySheet {
                         &c.title,
                         Handler::Tag(format!("pick:{}", c.id)),
                     )
-                    .mark(blocks::glyph_mark(
+                    .mark(blocks::tinted_glyph_mark(
                         category_icon(&c.id),
                         centraid_design::identity_hue_key(&c.id),
                     ))

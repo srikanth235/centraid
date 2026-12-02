@@ -541,6 +541,8 @@ message RoomFilterMenu {
 message RoomGlyph {
   string icon = 1;
   string hue_key = 2;
+  // A tinted round mark: the hue's wash behind a glyph in the hue (Money's categories).
+  bool tinted = 60;
 }
 
 message RoomThumb {
@@ -617,6 +619,8 @@ message RoomRow {
   RoomToggle toggle = 61;
   // A star after the title (People's starred).
   bool starred = 62;
+  // `chips` sit in the meta line after its words instead of under the trailing value (Money's "No category").
+  bool chips_inline = 63;
 }
 
 message RoomSection {
