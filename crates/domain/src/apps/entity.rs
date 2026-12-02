@@ -317,6 +317,37 @@ pub const MARKS: Read<EntityMarks> = read(
     EntityMarks::of,
 );
 
+/// A live row the assistant may name: its kind and title. Locker items and threads are never one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nameable {
+    pub kind: String,
+    pub title: String,
+}
+
+impl Nameable {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            kind: row.get("kind")?,
+            title: row.get("title")?,
+        })
+    }
+}
+
+pub const NAMEABLE: Read<Nameable> = read(
+    ReadDecl {
+        name: "entity.nameable",
+        shape: Shape::ByKey,
+        sql: "SELECT kind, title FROM entity \
+              WHERE id = :id AND deleted_at IS NULL AND kind NOT IN ('locker_item', 'thread')",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    Nameable::of,
+);
+
 pub const META_BY_ID: Read<EntityMeta> = read(
     ReadDecl {
         name: "entity.meta_by_id",
@@ -785,6 +816,7 @@ pub const READS: &[ReadDecl] = &[
     REVISION_HEAD.decl,
     REVISIONS.decl,
     MARKS.decl,
+    NAMEABLE.decl,
     SOURCE_ENTITY.decl,
     META_BY_ID.decl,
     ATTACHMENTS.decl,

@@ -1,0 +1,518 @@
+//! THE SQL BEHIND THE ASSISTANT'S `query` TURN: a typed predicate over a chat kind, compiled to
+//! statements and binds. It names no assistant type and runs nothing; the caller binds the values
+//! and reads the rows. Every statement it can build is checked against the query plan in
+//! `tests/chat_query_plans.rs`.
+use crate::chat::{ChatKind, KINDS};
+use centraid_vault::time::zone::{FireZone, add_wall_days, parse_wall_iso};
+
+/// One bound value.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Bind {
+    Text(String),
+    Int(i64),
+    Real(f64),
+    Blob(Vec<u8>),
+}
+
+/// The sentence a member may read when a question cannot be compiled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryError(pub String);
+
+impl std::fmt::Display for QueryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for QueryError {}
+
+impl From<&str> for QueryError {
+    fn from(sentence: &str) -> Self {
+        Self(sentence.to_owned())
+    }
+}
+
+impl From<String> for QueryError {
+    fn from(sentence: String) -> Self {
+        Self(sentence)
+    }
+}
+
+type Result<T> = std::result::Result<T, QueryError>;
+
+/// One field filter: the model's field name, its value, and the zone a day is read in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Filter {
+    pub name: String,
+    pub value: String,
+    pub zone: String,
+}
+
+/// A kind, its filters, the rows picked or left out by key, and the predicates subtracted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Predicate {
+    pub kind: String,
+    pub fields: Vec<Filter>,
+    pub only: Option<Vec<u8>>,
+    pub omitted: Vec<Vec<u8>>,
+    pub except: Vec<Self>,
+}
+
+/// A keyset position: the sort stamp and key of a row already shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Boundary {
+    pub stamp: i64,
+    pub key: Vec<u8>,
+}
+
+/// Which way a page reads from its boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    NewestFirst,
+    OldestFirst,
+}
+
+/// A numeric reduction of one field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Aggregate {
+    Sum(String),
+    Avg(String),
+}
+
+/// A statement and its binds, in order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Compiled {
+    pub sql: String,
+    pub binds: Vec<Bind>,
+}
+
+/// How an aggregate's row reads.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AggregateShape {
+    /// `(currency, total)` rows, one per currency.
+    PerCurrency,
+    /// One total, with its unit.
+    Total { unit: Option<&'static str> },
+}
+
+/// An aggregate statement and how to read it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AggregateQuery {
+    pub compiled: Compiled,
+    pub shape: AggregateShape,
+}
+
+struct Source {
+    from: String,
+    key: &'static str,
+    stamp: &'static str,
+    title: &'static str,
+    facts: &'static str,
+    entity: bool,
+}
+
+impl Source {
+    fn of(kind: &ChatKind) -> Self {
+        let facts = match kind.id {
+            "note" => "substr(t.body,1,512)",
+            "task" => {
+                "trim(t.status || ' ' || coalesce(t.due,'') || ' ' || coalesce(substr(t.description,1,160),''))"
+            }
+            "event" => {
+                "trim(t.starts || ' ' || t.status || CASE WHEN t.rule IS NULL THEN '' ELSE ' · recurring' END || ' ' || coalesce(substr(t.description,1,160),''))"
+            }
+            "transaction" => {
+                "t.amount_minor || ' minor units ' || (SELECT currency FROM account WHERE id = t.account_id) || ' · ' || t.posted_on"
+            }
+            "document" => {
+                "coalesce((SELECT substr(d.text,1,512) FROM derivative d WHERE d.blob=t.blob AND d.variant='text'),t.media_type)"
+            }
+            "photo" => "t.media_type || coalesce(' · ' || t.taken_at,'')",
+            "person" => "coalesce(t.role,'')",
+            "workout" => "t.starts || ' · ' || coalesce(t.moving_s,0) || ' seconds'",
+            "account" => "t.currency || ' · ' || t.type",
+            _ => "''",
+        };
+        match kind.id {
+            "daily_figure" => Self { from:"measurement t JOIN vault own ON own.self_id=t.person_id JOIN entity owner ON owner.id=t.person_id AND owner.deleted_at IS NULL".into(),key:"CAST(t.day || ':' || t.metric AS BLOB)",stamp:"unixepoch(t.day)",title:"t.metric",facts:"t.day || ' · ' || t.value",entity:false },
+            "budget" => Self { from:"budget t JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month AS BLOB)",stamp:"unixepoch(t.month || '-01')",title:"owner.title",facts:"t.month || ' · ' || t.amount_minor || ' minor units'",entity:false },
+            "rule" => Self { from:"rule t JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"t.id",stamp:"t.created_at",title:"t.match_text",facts:"owner.title",entity:false },
+            _ => Self { from:format!("entity e JOIN {} t ON t.id=e.id", kind.table),key:"e.id",stamp:"e.updated_at",title:"e.title",facts,entity:true },
+        }
+    }
+}
+
+/// The chat kind a model's word names. Locker is never one.
+///
+/// # Errors
+/// The member-facing sentence for Locker or an unknown word.
+pub fn kind(name: &str) -> Result<&'static ChatKind> {
+    if name.starts_with("locker") {
+        return Err("Locker is private. Open Locker to view those records.".into());
+    }
+    let alias = match name {
+        "reminders" => "task",
+        "calendar" => "event",
+        "doc" | "docs" => "document",
+        "money" | "txns" => "transaction",
+        "health" | "health_entry" => "workout",
+        "asset" | "assets" => "photo",
+        other => other,
+    };
+    KINDS
+        .iter()
+        .find(|k| k.app != "locker" && (k.id == alias || k.entity == alias || k.plural == alias))
+        .ok_or_else(|| QueryError(format!("Unsupported private or unknown query kind {name}")))
+}
+
+/// Whether a kind's row key is a 16-byte id (and so printed as one) rather than composed text.
+#[must_use]
+pub fn key_is_id(kind: &ChatKind) -> bool {
+    Source::of(kind).entity || kind.id == "rule"
+}
+
+fn bind(values: &mut Vec<Bind>, value: Bind) -> String {
+    values.push(value);
+    format!("?{}", values.len())
+}
+
+struct Field {
+    expr: String,
+    ty: &'static str,
+    unit: Option<&'static str>,
+}
+
+fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
+    if matches!(key, "title" | "text" | "query") {
+        return Ok(Field {
+            expr: source.title.to_owned(),
+            ty: "text",
+            unit: None,
+        });
+    }
+    let date = kind.date.filter(|(name, _)| name.replace(' ', "_") == key);
+    let (table, col, ty, unit) = if let Some((_, (t, c))) = date {
+        (t, c, "date", None)
+    } else {
+        let f = kind
+            .fields
+            .iter()
+            .find(|f| f.name == key)
+            .ok_or_else(|| format!("Unsupported filter {key} for {}", kind.id))?;
+        (f.source.0, f.source.1, f.kind, f.unit)
+    };
+    let expr = match (kind.id, key, table, col) {
+        ("event","duration",_,_) => "(julianday(t.ends)-julianday(t.starts))*1440".into(),
+        ("person",_, "touch",_) => "(SELECT max(x.starts) FROM edge ed JOIN touch x ON x.id=ed.from_id JOIN entity xe ON xe.id=x.id AND xe.deleted_at IS NULL WHERE ed.to_id=e.id AND ed.rel='with')".into(),
+        ("transaction","category",_,_) => "(SELECT group_concat(c.title, ' ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id)".into(),
+        ("transaction","transfer",_,_) => "(SELECT en.title FROM transfer tr JOIN txn partner ON partner.id=CASE WHEN tr.inflow_id=t.id THEN tr.outflow_id ELSE tr.inflow_id END JOIN entity en ON en.id=partner.account_id WHERE t.id IN (tr.outflow_id,tr.inflow_id))".into(),
+        (_,_,_, "account_id"|"category_id"|"parent_id") => format!("(SELECT p.title FROM entity p WHERE p.id={}.{} AND p.deleted_at IS NULL)", if table=="entity" {"e"} else {"t"},col),
+        (_,_, "entity",_) if source.entity => format!("e.{col}"),
+        (_,_,t,_) if t == kind.table => format!("t.{col}"),
+        _ => return Err(format!("Unsupported field {key}").into()),
+    };
+    let expr = if ty == "bool" && col.ends_with("_at") {
+        format!("({expr} IS NOT NULL)")
+    } else {
+        expr
+    };
+    let ty = if ty == "date"
+        && (matches!(col, "created_at" | "taken_at" | "done_at")
+            || matches!(table, "touch" | "workout"))
+    {
+        "epoch"
+    } else if ty == "date"
+        && matches!(col, "due" | "starts" | "ends")
+        && matches!(table, "task" | "event")
+    {
+        "temporal"
+    } else {
+        ty
+    };
+    Ok(Field { expr, ty, unit })
+}
+
+fn day_bounds(day: &str, tz: &str) -> Result<(i64, i64)> {
+    let day = parse_wall_iso(day).ok_or("Invalid calendar day.")?;
+    let timezone =
+        FireZone::named(if tz.is_empty() { "UTC" } else { tz }).map_err(|_| "Unknown time zone")?;
+    let millis = |d| {
+        centraid_vault::clock::parse_iso_ms(&timezone.resolve_wall_time_forward(d).instant)
+            .ok_or_else(|| QueryError::from("Date is out of range."))
+    };
+    Ok((millis(day)?, millis(add_wall_days(day, 1))?))
+}
+
+/// The amount in a currency's minor units.
+///
+/// # Errors
+/// The sentence for a malformed, too-precise or out-of-range amount.
+pub fn minor_value(number: &str, exponent: u8) -> Result<i64> {
+    let neg = number.starts_with('-');
+    let (whole, fraction) = number
+        .trim_start_matches(['-', '+'])
+        .split_once('.')
+        .unwrap_or((number.trim_start_matches(['-', '+']), ""));
+    if !fraction.bytes().all(|c| c.is_ascii_digit()) || !whole.bytes().all(|c| c.is_ascii_digit()) {
+        return Err("Invalid amount".into());
+    }
+    let scale = usize::from(exponent);
+    if fraction
+        .get(scale..)
+        .is_some_and(|suffix| suffix.bytes().any(|c| c != b'0'))
+    {
+        return Err("The amount is too precise for the given currency.".into());
+    }
+    let frac = &fraction[..fraction.len().min(scale)];
+    let combined = format!(
+        "{}{}{}{:0<width$}",
+        if neg { "-" } else { "" },
+        whole,
+        frac,
+        "",
+        width = scale - frac.len()
+    );
+    combined
+        .parse()
+        .map_err(|_| "Amount is out of range".into())
+}
+
+fn currency_of(kind: &ChatKind) -> Result<&'static str> {
+    match kind.id {
+        "transaction" => Ok("(SELECT currency FROM account WHERE id=t.account_id)"),
+        "account" => Ok("t.currency"),
+        "budget" => Ok("(SELECT currency FROM vault WHERE id=1)"),
+        _ => Err("This field has no account currency for aggregation.".into()),
+    }
+}
+
+fn predicate_sql(
+    pred: &Predicate,
+    kind: &ChatKind,
+    source: &Source,
+    values: &mut Vec<Bind>,
+    depth: usize,
+) -> Result<String> {
+    if depth > 4 || pred.kind != kind.id || pred.fields.len() > 64 || pred.except.len() > 8 {
+        return Err("This search is too complex. Start a new search.".into());
+    }
+    let mut clauses = Vec::new();
+    if source.entity {
+        let k = bind(values, Bind::Text(kind.entity.into()));
+        clauses.push(format!("e.kind={k} AND e.deleted_at IS NULL"));
+    }
+    for Filter {
+        name,
+        value: val,
+        zone,
+    } in &pred.fields
+    {
+        let f = field(kind, name, source)?;
+        let expr = f.expr;
+        let mapped = kind
+            .fields
+            .iter()
+            .find(|f| f.name == name)
+            .and_then(|f| f.values.iter().find(|(m, _)| *m == val))
+            .map_or(val.as_str(), |(_, v)| *v);
+        if mapped.len() == 10 && matches!(f.ty, "epoch" | "temporal") {
+            let (start, end) = day_bounds(mapped, zone)?;
+            let lo = bind(values, Bind::Int(start));
+            let hi = bind(values, Bind::Int(end));
+            if f.ty == "epoch" {
+                clauses.push(format!("({expr}>={lo} AND {expr}<{hi})"));
+            } else {
+                let timing = if kind.id == "task" {
+                    "t.due_timing"
+                } else {
+                    "t.timing"
+                };
+                let day = bind(values, Bind::Text(mapped.into()));
+                clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo} AND unixepoch({expr},'subsec')*1000<{hi}) OR ({timing}!='zoned' AND substr({expr},1,10)={day}))"));
+            }
+            continue;
+        }
+        let arg = match f.ty {
+            "number" => Bind::Real(
+                mapped
+                    .parse()
+                    .map_err(|_| format!("Invalid number for {name}"))?,
+            ),
+            "bool" => Bind::Int(match mapped {
+                "true" | "1" => 1,
+                "false" | "0" => 0,
+                _ => return Err(format!("Invalid boolean for {name}").into()),
+            }),
+            "money" => {
+                let (number, code) = mapped
+                    .split_once(' ')
+                    .ok_or_else(|| format!("Supply a currency for {name}"))?;
+                let currency = currency_of(kind)?;
+                let code_bind = bind(values, Bind::Text(code.to_owned()));
+                clauses.push(format!("{currency}={code_bind}"));
+                Bind::Int(minor_value(number, crate::money::minor_units(code))?)
+            }
+            _ => Bind::Text(mapped.into()),
+        };
+        let p = bind(values, arg);
+        let cond = match f.ty {
+            "text" => format!("instr(lower({expr}),lower({p}))>0"),
+            "date" if mapped.len() == 10 => format!("substr({expr},1,10)={p}"),
+            _ => format!("({expr})={p}"),
+        };
+        clauses.push(cond);
+    }
+    if let Some(id) = &pred.only {
+        let p = bind(values, Bind::Blob(id.clone()));
+        clauses.push(format!("{}={p}", source.key));
+    }
+    for raw in &pred.omitted {
+        let p = bind(values, Bind::Blob(raw.clone()));
+        clauses.push(format!("{}!={p}", source.key));
+    }
+    for except in &pred.except {
+        let condition = predicate_sql(except, kind, source, values, depth + 1)?;
+        clauses.push(format!("NOT coalesce(({condition}),0)"));
+    }
+    Ok(if clauses.is_empty() {
+        "1".into()
+    } else {
+        clauses.join(" AND ")
+    })
+}
+
+/// The rows a predicate matches: its `FROM … WHERE …` clause and that clause's binds.
+pub struct Matched {
+    kind: &'static ChatKind,
+    source: Source,
+    from: String,
+    binds: Vec<Bind>,
+}
+
+/// Compile a predicate to the rows it matches.
+///
+/// # Errors
+/// The sentence for an unknown kind or filter, a malformed value, or a search too complex.
+pub fn matched(predicate: &Predicate) -> Result<Matched> {
+    let kind = kind(&predicate.kind)?;
+    let source = Source::of(kind);
+    let mut binds = Vec::new();
+    let clause = predicate_sql(predicate, kind, &source, &mut binds, 0)?;
+    let from = format!("FROM {} WHERE {clause}", source.from);
+    Ok(Matched {
+        kind,
+        source,
+        from,
+        binds,
+    })
+}
+
+impl Matched {
+    #[must_use]
+    pub fn kind(&self) -> &'static ChatKind {
+        self.kind
+    }
+
+    /// How many rows match.
+    #[must_use]
+    pub fn count(&self) -> Compiled {
+        Compiled {
+            sql: format!("SELECT count(*) {}", self.from),
+            binds: self.binds.clone(),
+        }
+    }
+
+    /// The newest `cap` keys, for a working set. Empty for a kind whose rows are not entities.
+    #[must_use]
+    pub fn ids(&self, cap: usize) -> Option<Compiled> {
+        self.source.entity.then(|| Compiled {
+            sql: format!(
+                "SELECT {} {} ORDER BY {} DESC,{} DESC LIMIT {cap}",
+                self.source.key, self.from, self.source.stamp, self.source.key
+            ),
+            binds: self.binds.clone(),
+        })
+    }
+
+    /// A page of `(key, stamp, title, facts)` rows after a boundary, `limit` rows long.
+    #[must_use]
+    pub fn page(&self, after: Option<&Boundary>, sort: Sort, limit: usize) -> Compiled {
+        let mut binds = self.binds.clone();
+        let src = &self.source;
+        let back = sort == Sort::OldestFirst;
+        let mut tail = String::new();
+        if let Some(at) = after {
+            let stamp = bind(&mut binds, Bind::Int(at.stamp));
+            let key = bind(&mut binds, Bind::Blob(at.key.clone()));
+            tail = format!(
+                " AND ({},{}) {} ({stamp},{key})",
+                src.stamp,
+                src.key,
+                if back { ">" } else { "<" }
+            );
+        }
+        let order = if back { "ASC" } else { "DESC" };
+        Compiled {
+            sql: format!(
+                "SELECT {},{},{},{} {}{tail} ORDER BY {} {order},{} {order} LIMIT {limit}",
+                src.key, src.stamp, src.title, src.facts, self.from, src.stamp, src.key
+            ),
+            binds,
+        }
+    }
+
+    /// A sum or mean of one numeric field over the matched rows.
+    ///
+    /// # Errors
+    /// The sentence for a field that is unknown or not numeric.
+    pub fn aggregate(&self, op: &Aggregate) -> Result<AggregateQuery> {
+        let (agg, name) = match op {
+            Aggregate::Sum(name) => ("SUM", name),
+            Aggregate::Avg(name) => ("AVG", name),
+        };
+        let f = field(self.kind, name, &self.source)?;
+        if !matches!(f.ty, "money" | "number") {
+            return Err(format!("{name} is not numeric.").into());
+        }
+        let binds = self.binds.clone();
+        if f.ty == "money" {
+            let currency = currency_of(self.kind)?;
+            return Ok(AggregateQuery {
+                compiled: Compiled {
+                    sql: format!(
+                        "SELECT {currency} AS currency, {agg}({}) {} GROUP BY currency ORDER BY currency",
+                        f.expr, self.from
+                    ),
+                    binds,
+                },
+                shape: AggregateShape::PerCurrency,
+            });
+        }
+        Ok(AggregateQuery {
+            compiled: Compiled {
+                sql: format!("SELECT {agg}({}) {}", f.expr, self.from),
+                binds,
+            },
+            shape: AggregateShape::Total { unit: f.unit },
+        })
+    }
+}
+
+/// The `(title, facts)` of one row by key; `?1` is the key and, for entity kinds, `?2` the kind.
+///
+/// # Errors
+/// The sentence for an unknown kind.
+pub fn card(name: &str, key: Vec<u8>) -> Result<(&'static ChatKind, Compiled)> {
+    let kind = kind(name)?;
+    let src = Source::of(kind);
+    let mut binds = vec![Bind::Blob(key)];
+    let mut sql = format!(
+        "SELECT {},{} FROM {} WHERE {}=?1",
+        src.title, src.facts, src.from, src.key
+    );
+    if src.entity {
+        binds.push(Bind::Text(kind.entity.into()));
+        sql.push_str(" AND e.kind=?2 AND e.deleted_at IS NULL");
+    }
+    Ok((kind, Compiled { sql, binds }))
+}
