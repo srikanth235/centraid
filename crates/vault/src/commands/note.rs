@@ -181,7 +181,7 @@ fn pre_restore_version(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok((held == 0).then(|| "That version is not in this note's history.".to_owned()))
 }
 
-fn pre_unlink_mention(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+fn pre_remove_mention(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Err(sentence) = live_note(ctx, "source")? {
         return Ok(Some(sentence));
     }
@@ -392,17 +392,17 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 }
 
 #[derive(serde::Deserialize)]
-struct UnlinkMentionInput {
+struct RemoveMentionInput {
     source: String,
     target: String,
 }
 
-/// `mention.unlink`: turn the `[[title]]` of one note that names `target` back into the plain
+/// `link.remove_mention`: turn the `[[title]]` of one note that names `target` back into the plain
 /// title. Only the occurrences whose mention row points at the target are rewritten; the words
 /// are the source, so the mention rows follow. A title two live items carry is one occurrence in
 /// the words, so it stops naming both.
-fn unlink_mention(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
-    let input: UnlinkMentionInput = ctx.parse_input()?;
+fn remove_mention(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    let input: RemoveMentionInput = ctx.parse_input()?;
     let source = crate::id::parse_id_bytes(&input.source)?;
     let target = crate::id::parse_id_bytes(&input.target)?;
     let connection = ctx.connection();
@@ -1278,9 +1278,9 @@ pub fn definitions() -> Vec<CommandDefinition> {
             check: pre_edit,
         },
     ];
-    const UNLINK_MENTION: &[CommandCondition] = &[CommandCondition {
+    const REMOVE_MENTION: &[CommandCondition] = &[CommandCondition {
         predicate: "note_is_live_and_target_is_an_item",
-        check: pre_unlink_mention,
+        check: pre_remove_mention,
     }];
     const RESTORE: &[CommandCondition] = &[CommandCondition {
         predicate: "note_is_live_and_version_is_its_own",
@@ -1377,8 +1377,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             edit,
         ),
         CommandDefinition::plain(
-            "mention.unlink",
-            "mention",
+            "link.remove_mention",
+            "link",
             r#"{
               "type": "object",
               "required": ["source", "target"],
@@ -1389,8 +1389,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
               }
             }"#,
             Idempotency::Idempotent,
-            UNLINK_MENTION,
-            unlink_mention,
+            REMOVE_MENTION,
+            remove_mention,
         ),
         CommandDefinition::plain(
             "note.restore_version",

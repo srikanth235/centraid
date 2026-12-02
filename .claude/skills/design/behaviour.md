@@ -54,7 +54,7 @@ One set of rules, the same in every app (owner, 2026-11-25). Values and words ar
 - **Keep my place.** Back restores the scroll position, the search term and the filter of the page below. An app root remembers its view (Day or Week, the photo zoom level) across launches; a cold start anchors time views to Today. The ✕ on search clears the term; Back does not.
 - **Star** is the one mark of importance (Docs, People, Locker, Photos, Reminders). Notes keeps Pin, which is about position. Archive hides without trashing.
 - **Prose autosaves; a form has Cancel and Save** and the one "Discard changes?" sheet when dismissed with changes.
-- **A hand-made link shows a trailing ✕** on the row of the page's Connected section (`RoomRow.remove_selector_id`), on both ends, and one Undo puts it back. **A mention shows apart, under Mentioned in, with the same ✕ worded "Remove mention"**: it turns that note's `[[X]]` back into the plain `X` (only the occurrences that name this item; `mention.unlink`, one commit, one Undo), because the words are the note's.
+- **A hand-made link shows a trailing ✕** on the row of the page's Connected section (`RoomRow.remove_selector_id`), on both ends, and one Undo puts it back. **A mention shows apart, under Mentioned in, with the same ✕ worded "Remove mention"**: it turns that note's `[[X]]` back into the plain `X` (only the occurrences that name this item; `link.remove_mention`, one commit, one Undo), because the words are the note's.
 - **Mentions, guests and places** join both sides on their own and show apart from hand-made links; **a photo or scan taken inside another app** is filed with that item.
 - **Phone-sourced values** show "Phone says" or "Statement says" on the detail screen only.
 

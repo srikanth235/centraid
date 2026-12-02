@@ -50,6 +50,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "edge.move",
         "link.add",
         "link.remove",
+        "link.remove_mention",
         "container.create",
         "container.style",
         "container.move",

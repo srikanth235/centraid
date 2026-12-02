@@ -59,7 +59,7 @@ const GROUPS: [&str; 21] = [
 
 /// The closed list of verbs. A new verb is a decision of its own: it is added here, in the change
 /// that adds the command.
-const VERBS: [&str; 103] = [
+const VERBS: [&str; 104] = [
     "add",
     "add_date",
     "add_guest",
@@ -126,6 +126,7 @@ const VERBS: [&str; 103] = [
     "remove_contact_point",
     "remove_date",
     "remove_field",
+    "remove_mention",
     "remove_passkey",
     "rename",
     "reopen",

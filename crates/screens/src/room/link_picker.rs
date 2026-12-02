@@ -124,7 +124,10 @@ pub fn handle_unlink(e: &mut Event<'_>, tag: &str, source: &str) -> Option<Outco
         Act::new("link.remove", json!({"a": source, "b": target}))
     } else {
         let note = tag.strip_prefix("mention:remove:")?;
-        Act::new("mention.unlink", json!({"source": note, "target": source}))
+        Act::new(
+            "link.remove_mention",
+            json!({"source": note, "target": source}),
+        )
     };
     Some(match e.door.act(&act) {
         Ok(done) => Outcome::done(&done.sentence, done.undo),

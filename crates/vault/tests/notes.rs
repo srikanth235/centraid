@@ -625,7 +625,7 @@ fn latest_seq(w: &World, id: &str) -> i64 {
 
 #[test]
 fn unlinking_a_mention_writes_the_plain_title_back_and_undo_restores_the_words() {
-    let w = world("mention_unlink");
+    let w = world("link_remove_mention");
     let alex = note(&w, "Alex", "");
     let bo = note(&w, "Bo", "");
     let id = note(
@@ -635,7 +635,10 @@ fn unlinking_a_mention_writes_the_plain_title_back_and_undo_restores_the_words()
     );
     assert_eq!(mentions(&w, &id).len(), 4);
     let before = versions(&w, &id);
-    let done = w.ok("mention.unlink", json!({ "source": id, "target": alex }));
+    let done = w.ok(
+        "link.remove_mention",
+        json!({ "source": id, "target": alex }),
+    );
     assert_eq!(done["unlinked"], true);
     assert_eq!(
         w.one::<String>("SELECT body FROM note WHERE id = ?1", &[&id]),
@@ -645,7 +648,10 @@ fn unlinking_a_mention_writes_the_plain_title_back_and_undo_restores_the_words()
     assert_eq!(mentions(&w, &id), [("Bo".to_owned(), Some(bo.clone()))]);
     assert_eq!(versions(&w, &id), before + 1, "one commit, one version");
 
-    let again = w.ok("mention.unlink", json!({ "source": id, "target": alex }));
+    let again = w.ok(
+        "link.remove_mention",
+        json!({ "source": id, "target": alex }),
+    );
     assert_eq!(
         again["unlinked"], false,
         "nothing left to unlink writes nothing"
@@ -666,12 +672,15 @@ fn unlinking_a_mention_writes_the_plain_title_back_and_undo_restores_the_words()
 
 #[test]
 fn unlinking_a_title_two_items_carry_turns_the_one_occurrence_plain_for_both() {
-    let w = world("mention_unlink_twins");
+    let w = world("link_remove_mention_twins");
     let one = note(&w, "Twin", "");
     let _two = note(&w, "Twin", "");
     let id = note(&w, "Says", "see [[Twin]]");
     assert_eq!(mentions(&w, &id).len(), 2);
-    w.ok("mention.unlink", json!({ "source": id, "target": one }));
+    w.ok(
+        "link.remove_mention",
+        json!({ "source": id, "target": one }),
+    );
     assert_eq!(
         w.one::<String>("SELECT body FROM note WHERE id = ?1", &[&id]),
         "see Twin"
@@ -684,24 +693,30 @@ fn unlinking_a_title_two_items_carry_turns_the_one_occurrence_plain_for_both() {
 
 #[test]
 fn a_trashed_target_can_still_be_unlinked_and_a_missing_one_or_a_trashed_note_is_refused() {
-    let w = world("mention_unlink_trashed");
+    let w = world("link_remove_mention_trashed");
     let alex = note(&w, "Alex", "");
     let id = note(&w, "Says", "see [[Alex]]");
     w.ok("entity.trash", json!({ "id": alex }));
-    w.ok("mention.unlink", json!({ "source": id, "target": alex }));
+    w.ok(
+        "link.remove_mention",
+        json!({ "source": id, "target": alex }),
+    );
     assert_eq!(
         w.one::<String>("SELECT body FROM note WHERE id = ?1", &[&id]),
         "see Alex"
     );
     let refused = w.refused(
-        "mention.unlink",
+        "link.remove_mention",
         json!({ "source": id, "target": "01900000-0000-7000-8000-00000000ffff" }),
     );
     assert_eq!(refused, "That item is not in the vault.");
     w.ok("entity.trash", json!({ "id": id }));
     assert!(
-        !w.refused("mention.unlink", json!({ "source": id, "target": alex }))
-            .is_empty(),
+        !w.refused(
+            "link.remove_mention",
+            json!({ "source": id, "target": alex })
+        )
+        .is_empty(),
         "a trashed note's words are not rewritten"
     );
 }

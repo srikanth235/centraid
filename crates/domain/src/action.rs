@@ -61,6 +61,7 @@ pub const ACTION_VERBS: [&str; 82] = [
     "remove_contact_point",
     "remove_date",
     "remove_field",
+    "remove_mention",
     "remove_passkey",
     "rename",
     "reopen",
@@ -90,7 +91,6 @@ pub const ACTION_VERBS: [&str; 82] = [
     "take_stated",
     "totp_code",
     "trash",
-    "unlink",
     "unlink_transfer",
 ];
 
