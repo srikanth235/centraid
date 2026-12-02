@@ -824,6 +824,13 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     ),
     act(
+        "mention",
+        "unlink",
+        "mention.unlink",
+        &[req("source", Ty::Text), req("target", Ty::Text)],
+    )
+    .hand(Handoff::Open),
+    act(
         "concept",
         "merge",
         "concept.merge",

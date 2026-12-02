@@ -616,6 +616,96 @@ fn a_rename_of_the_target_does_not_rewrite_the_note_and_a_purge_makes_its_mentio
     assert_eq!(mentions(&w, &id)[0].1, None);
 }
 
+fn latest_seq(w: &World, id: &str) -> i64 {
+    w.one::<i64>(
+        "SELECT seq FROM revision WHERE entity_id = ?1 ORDER BY seq DESC LIMIT 1",
+        &[id],
+    )
+}
+
+#[test]
+fn unlinking_a_mention_writes_the_plain_title_back_and_undo_restores_the_words() {
+    let w = world("mention_unlink");
+    let alex = note(&w, "Alex", "");
+    let bo = note(&w, "Bo", "");
+    let id = note(
+        &w,
+        "Says",
+        "met [[Alex]] and [[ alex ]], not [[Bo]].\nthen [[Alex]]\r\nand [[Nobody",
+    );
+    assert_eq!(mentions(&w, &id).len(), 4);
+    let before = versions(&w, &id);
+    let done = w.ok("mention.unlink", json!({ "source": id, "target": alex }));
+    assert_eq!(done["unlinked"], true);
+    assert_eq!(
+        w.one::<String>("SELECT body FROM note WHERE id = ?1", &[&id]),
+        "met Alex and alex, not [[Bo]].\nthen Alex\r\nand [[Nobody",
+        "only what pointed at the target is rewritten, line endings kept"
+    );
+    assert_eq!(mentions(&w, &id), [("Bo".to_owned(), Some(bo.clone()))]);
+    assert_eq!(versions(&w, &id), before + 1, "one commit, one version");
+
+    let again = w.ok("mention.unlink", json!({ "source": id, "target": alex }));
+    assert_eq!(
+        again["unlinked"], false,
+        "nothing left to unlink writes nothing"
+    );
+    assert_eq!(versions(&w, &id), before + 1);
+
+    w.ok(
+        "history.restore_version",
+        json!({ "id": id, "seq": latest_seq(&w, &id) }),
+    );
+    assert_eq!(
+        w.one::<String>("SELECT body FROM note WHERE id = ?1", &[&id]),
+        "met [[Alex]] and [[ alex ]], not [[Bo]].\nthen [[Alex]]\r\nand [[Nobody",
+        "Undo puts the member's words back"
+    );
+    assert_eq!(mentions(&w, &id).len(), 4);
+}
+
+#[test]
+fn unlinking_a_title_two_items_carry_turns_the_one_occurrence_plain_for_both() {
+    let w = world("mention_unlink_twins");
+    let one = note(&w, "Twin", "");
+    let _two = note(&w, "Twin", "");
+    let id = note(&w, "Says", "see [[Twin]]");
+    assert_eq!(mentions(&w, &id).len(), 2);
+    w.ok("mention.unlink", json!({ "source": id, "target": one }));
+    assert_eq!(
+        w.one::<String>("SELECT body FROM note WHERE id = ?1", &[&id]),
+        "see Twin"
+    );
+    assert!(
+        mentions(&w, &id).is_empty(),
+        "the words are one occurrence, so both stop"
+    );
+}
+
+#[test]
+fn a_trashed_target_can_still_be_unlinked_and_a_missing_one_or_a_trashed_note_is_refused() {
+    let w = world("mention_unlink_trashed");
+    let alex = note(&w, "Alex", "");
+    let id = note(&w, "Says", "see [[Alex]]");
+    w.ok("entity.trash", json!({ "id": alex }));
+    w.ok("mention.unlink", json!({ "source": id, "target": alex }));
+    assert_eq!(
+        w.one::<String>("SELECT body FROM note WHERE id = ?1", &[&id]),
+        "see Alex"
+    );
+    let refused = w.refused(
+        "mention.unlink",
+        json!({ "source": id, "target": "01900000-0000-7000-8000-00000000ffff" }),
+    );
+    assert_eq!(refused, "That item is not in the vault.");
+    w.ok("entity.trash", json!({ "id": id }));
+    assert!(
+        !w.refused("mention.unlink", json!({ "source": id, "target": alex }))
+            .is_empty(),
+        "a trashed note's words are not rewritten"
+    );
+}
+
 #[test]
 fn mentioned_in_for_any_item_reads_the_mention_rows() {
     let w = world("mentions_backlinks");
