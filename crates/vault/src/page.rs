@@ -33,7 +33,6 @@ fn is_instant_column(table: &str, column: &str) -> bool {
                 | "deleted_at"
                 | "purge_at"
                 | "starred_at"
-                | "pinned_at"
                 | "archived_at"
         ) | ("edge" | "derivative" | "rule" | "locker_key", "created_at")
             | ("origin", "created_at" | "retired_at")

@@ -32,10 +32,8 @@ entity.retitle,entity,retitle,,entity.retitle,one,,restore,none,direct:edit:titl
 entity.purge,entity,purge,,entity.purge,one,,none,outlined,handoff:destructive
 entity.empty_trash,entity,empty_trash,,entity.empty_trash,one,,none,outlined,handoff:destructive
 flag.set/starred,flag,set,starred,flag.set,set,,pair:flag.clear/starred,none,direct:star
-flag.set/pinned,flag,set,pinned,flag.set,set,,pair:flag.clear/pinned,none,direct:edit:pinned
 flag.set/archived,flag,set,archived,flag.set,set,,pair:flag.clear/archived,none,direct:archive
 flag.clear/starred,flag,clear,starred,flag.clear,set,,pair:flag.set/starred,none,direct:unstar
-flag.clear/pinned,flag,clear,pinned,flag.clear,set,,pair:flag.set/pinned,none,direct:edit:unpinned
 flag.clear/archived,flag,clear,archived,flag.clear,set,,pair:flag.set/archived,none,direct:unarchive
 tag.add,tag,add,,tag.add,set,,pair:tag.remove,none,direct:tag
 tag.remove,tag,remove,,tag.remove,set,,pair:tag.add,none,direct:untag

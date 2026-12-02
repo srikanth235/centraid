@@ -21,7 +21,7 @@ catalog! {
     plain add_entry = ("New entry", "New entry");
 
     plain filter_section_show = ("Show", "Show");
-    plain filter_pinned = ("Pinned", "Pinned");
+    plain filter_starred = ("Starred", "Starred");
     plain filter_about_people = ("About people", "About people");
     plain filter_about_events = ("About events", "About events");
     plain about_line = ("About · {title}", "About · {title}");
@@ -29,7 +29,7 @@ catalog! {
     plain sort_updated = ("Recently updated", "Recently updated");
     plain sort_title = ("Title", "Title");
 
-    plain section_pinned = ("Pinned", "Pinned");
+    plain section_starred = ("Starred", "Starred");
     plain section_notes = ("Notes", "Notes");
     plain section_notebooks = ("Notebooks", "Notebooks");
     plain section_entries = ("Journal", "Journal");
@@ -56,7 +56,6 @@ catalog! {
     plain notebook_not_found = ("This notebook isn't here.", "This notebook isn't here.");
     plain tag_not_found = ("This tag isn't here.", "This tag isn't here.");
 
-    plain pinned_chip = ("Pinned", "Pinned");
     plain row_edited = ("Edited {day}", "Edited {day}");
     plain row_tally = ("{done} of {total} done", "{done} of {total} done");
     counted notes_count = ("1 note", "{n} notes");
@@ -68,8 +67,8 @@ catalog! {
 
     plain menu_more = ("More", "More");
     plain menu_open = ("Open", "Open");
-    plain menu_pin = ("Pin", "Pin");
-    plain menu_unpin = ("Unpin", "Unpin");
+    plain menu_star = ("Star", "Star");
+    plain menu_unstar = ("Unstar", "Unstar");
     plain menu_rename = ("Rename", "Rename");
     plain menu_merge = ("Merge", "Merge");
     plain menu_share = ("Share", "Share");

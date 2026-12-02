@@ -70,7 +70,7 @@ fn an_item_is_linked_mentioned_tagged_attached_and_listed_on_a_persons_page_like
     );
     // Tagged, starred, archived and re-titled by the shared verbs.
     w.ok("tag.add", json!({ "id": item, "label": "banking" }));
-    w.ok("flag.set", json!({ "id": item, "flag": "pinned" }));
+    w.ok("flag.set", json!({ "id": item, "flag": "starred" }));
     w.ok(
         "entity.retitle",
         json!({ "id": item, "title": "Acme Savings" }),

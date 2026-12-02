@@ -22,9 +22,9 @@ pub(super) fn snapshot(conn: &Connection, id: &str) -> centraid_vault::Result<Va
     }
     let bytes = centraid_vault::id::parse_id_bytes(id)?;
     let flags: Option<EntityFlags> = conn.prepare_cached(
-        "SELECT kind,edit_version,deleted_at,starred_at,pinned_at,archived_at FROM entity WHERE id=?1"
-    )?.query_row([bytes],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional()?;
-    let Some((kind, version, deleted, starred, pinned, archived)) = flags else {
+        "SELECT kind,edit_version,deleted_at,starred_at,archived_at FROM entity WHERE id=?1"
+    )?.query_row([bytes],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
+    let Some((kind, version, deleted, starred, archived)) = flags else {
         return Ok(Value::Null);
     };
     if kind == "locker_item" || kind == "locker" {
@@ -49,7 +49,6 @@ pub(super) fn snapshot(conn: &Connection, id: &str) -> centraid_vault::Result<Va
     state["version"] = version.into();
     state["trashed"] = deleted.is_some().into();
     state["starred"] = starred.is_some().into();
-    state["pinned"] = pinned.is_some().into();
     state["archived"] = archived.is_some().into();
     Ok(state)
 }
@@ -334,11 +333,10 @@ pub(super) fn describe(before: &Value, after: &Value) -> String {
     walk(&mut lines, "item", before, after);
     lines.join("\n")
 }
-/// An entity's kind, edit version and its deleted, starred, pinned and archived stamps.
+/// An entity's kind, edit version and its deleted, starred and archived stamps.
 type EntityFlags = (
     String,
     i64,
-    Option<i64>,
     Option<i64>,
     Option<i64>,
     Option<i64>,

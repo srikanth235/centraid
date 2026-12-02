@@ -1117,7 +1117,7 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
         "special row sits past the ordinary first window"
     );
     assert_eq!(
-        walk_ids(&reader, &notes::PINNED, Args::new(), 1, |row| row
+        walk_ids(&reader, &notes::STARRED, Args::new(), 1, |row| row
             .id
             .clone()),
         vec![ids.special_note.clone()]

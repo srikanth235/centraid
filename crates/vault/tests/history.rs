@@ -1737,7 +1737,7 @@ fn starring_pinning_archiving_and_a_locker_use_write_no_revision_and_leave_updat
     // Settle: nothing owed from creation.
     let (stamp, item_stamp, count) = (w.stamp(&note), w.stamp(&item), w.revision_count());
     let item_versions = w.revisions(&item).len();
-    for flag in ["starred", "pinned", "archived"] {
+    for flag in ["starred", "archived"] {
         w.ok("flag.set", json!({"id": note, "flag": flag}));
     }
     w.ok("flag.clear", json!({"id": note, "flag": "starred"}));

@@ -977,10 +977,6 @@ fn a_flag_is_an_instant_on_the_row_and_setting_it_is_not_an_edit() {
         w.one::<String>("SELECT starred_at FROM entity WHERE id = ?1", &[&project])
     };
     assert_eq!(first_star, w.vault().clock().now_text());
-    assert_eq!(
-        w.one::<Option<String>>("SELECT pinned_at FROM entity WHERE id = ?1", &[&project]),
-        None
-    );
     // Neither the "last edited" nor a revision moved; the search owes nothing.
     assert_eq!(w.stamp(&project), stamp, "a flag stamps no updated_at");
     assert_eq!(revisions(&project), before, "a flag writes no revision");
@@ -993,7 +989,7 @@ fn a_flag_is_an_instant_on_the_row_and_setting_it_is_not_an_edit() {
         first_star
     );
     // The same for every kind but a missing or trashed row.
-    for flag in ["starred", "pinned", "archived"] {
+    for flag in ["starred", "archived"] {
         w.ok("flag.set", json!({"id": &note, "flag": flag}));
         w.ok("flag.set", json!({"id": "category:food", "flag": flag}));
     }
@@ -1012,15 +1008,15 @@ fn a_flag_is_an_instant_on_the_row_and_setting_it_is_not_an_edit() {
         "a flag does not owe any search-index work"
     );
     assert!(
-        w.refused("flag.set", json!({"id": "nothing", "flag": "pinned"}))
+        w.refused("flag.set", json!({"id": "nothing", "flag": "starred"}))
             .contains("nothing with the id")
     );
     w.ok("entity.trash", json!({"id": &note}));
     assert!(
-        w.refused("flag.set", json!({"id": &note, "flag": "pinned"}))
+        w.refused("flag.set", json!({"id": &note, "flag": "starred"}))
             .contains("in the trash")
     );
-    // The shelves read the column: three flags, three partial indexes.
+    // The shelves read the column: two flags, two partial indexes.
     assert_eq!(
         w.one::<i64>(
             "SELECT COUNT(*) FROM entity WHERE starred_at IS NOT NULL",
@@ -1730,7 +1726,7 @@ fn every_shared_verb_acts_on_a_hundred_rows_in_one_commit_and_a_bad_one_stops_th
     assert!(notes.iter().all(|id| w.trashed(id)));
     w.ok("entity.restore", json!({"ids": &notes}));
     assert!(notes.iter().all(|id| !w.trashed(id)));
-    let one_command = w.run("flag.set", json!({"ids": &notes, "flag": "pinned"}));
+    let one_command = w.run("flag.set", json!({"ids": &notes, "flag": "archived"}));
     assert_eq!(one_command.status, CommandStatus::Executed);
     assert_eq!(
         one_command.output["count"],
