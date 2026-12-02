@@ -229,7 +229,6 @@ pub const REGISTER: &[Entry] = &[
         ),
     ),
     ("AssistSent.thread_title", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistAnswer.cards", rust_only(ASSIST_RUST_ONLY)),
     (
         "AssistAnswer.notices",
         rust_only_named(
@@ -252,10 +251,8 @@ pub const REGISTER: &[Entry] = &[
             Missing::Ios,
         ),
     ),
-    ("AssistEvent.cards", rust_only(ASSIST_RUST_ONLY)),
     ("AssistEvent.reading", rust_only(ASSIST_RUST_ONLY)),
     ("AssistActivity.tool", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistCards.cards", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPending.pending_id", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPending.verbs", rust_only(ASSIST_RUST_ONLY)),
     (
@@ -364,7 +361,13 @@ pub const REGISTER: &[Entry] = &[
     ("ScreenEvent.data_changed", runtime(RUNTIME_EVENT)),
     ("ScreenEvent.environment_changed", runtime(RUNTIME_EVENT)),
     ("ScreenEvent.off_thread_done", runtime(RUNTIME_EVENT)),
-    ("ScreenEvent.left", runtime(RUNTIME_EVENT)),
+    (
+        "ScreenEvent.left",
+        runtime_named(
+            "the runtime builds this event itself (screens/src/runtime.rs); Compose's `left` is `Rect.left` in the photo crop canvas, another symbol",
+            Missing::Ios,
+        ),
+    ),
     ("ScreenEvent.tab_hidden", runtime(RUNTIME_EVENT)),
     (
         "ScreenEvent.screen_opened",

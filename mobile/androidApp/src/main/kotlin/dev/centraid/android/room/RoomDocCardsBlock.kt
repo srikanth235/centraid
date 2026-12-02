@@ -1,0 +1,133 @@
+package dev.centraid.android.room
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.Text
+import androidx.compose.ui.unit.dp
+import centraid.core.v1.RoomDocCard
+import centraid.core.v1.RoomDocCards
+import dev.centraid.android.kit.CentraidIcon
+import dev.centraid.android.kit.KitGeometry
+import dev.centraid.android.kit.KitType
+import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.appAccent
+import dev.centraid.android.kit.kitTextStyle
+import dev.centraid.android.kit.rememberLargestText
+import dev.centraid.design.CentraidScale
+
+private const val DOC_COLUMNS = 3
+
+/**
+ * Docs' Recents (`Docs.dc.html`): cards three to a row, each the kind's glyph on a quiet tile with
+ * its badge, then the name and when it changed. One to a row at the largest text sizes.
+ */
+@Composable
+internal fun RoomDocCardsBlock(cards: RoomDocCards, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
+    val columns = if (rememberLargestText()) 1 else DOC_COLUMNS
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+            .testTag("block-doc-cards"),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        cards.cards.chunked(columns).forEach { line ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                line.forEach { card -> DocCard(card, onTap, Modifier.weight(1f)) }
+                repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifier) {
+    val shape = RoundedCornerShape(CentraidScale.cardRadius.dp)
+    var menuOpen by remember { mutableStateOf(false) }
+    val menu = card.menu
+    Column(
+        modifier
+            .combinedClickable(
+                onClick = { onTap(card.selector_id) },
+                onLongClick = if (menu != null) ({ menuOpen = true }) else null,
+            )
+            .semantics { contentDescription = card.a11y_label }
+            .testTag(card.selector_id),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.8f)
+                .clip(shape)
+                .background(Surface.card)
+                .border(KitGeometry.HAIRLINE, Surface.line, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            val glyph = card.glyph
+            CentraidIcon(
+                iconKey = glyph?.icon.orEmpty(),
+                tint = appAccent(glyph?.hue_key.orEmpty()).text,
+                size = 28.dp,
+            )
+            if (card.badge.isNotEmpty()) {
+                Text(
+                    card.badge,
+                    style = kitTextStyle(KitType.Badge).copy(fontWeight = FontWeight.Bold),
+                    color = Surface.page,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Surface.ink)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            if (card.selected) {
+                Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                    CentraidIcon("Check", tint = Surface.ink, size = 16.dp)
+                }
+            }
+        }
+        Text(
+            card.title,
+            style = kitTextStyle(KitType.Row),
+            color = Surface.ink,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            card.meta,
+            style = kitTextStyle(KitType.Meta),
+            color = Surface.meta,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (menu != null) RoomDropdownMenu(menu, expanded = menuOpen, onDismiss = { menuOpen = false }, onTap = onTap)
+    }
+}
