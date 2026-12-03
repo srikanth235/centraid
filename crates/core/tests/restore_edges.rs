@@ -318,6 +318,59 @@ impl Damage {
     }
 }
 
+#[test]
+fn a_replacement_retries_the_media_catalog_after_opening_records() {
+    use centraid_vault::backup::tree::Node;
+    use centraid_vault::bytes::BlobStore;
+
+    let gateway = gateway();
+    let old_dir = tempfile::tempdir().unwrap();
+    let old = phone(old_dir.path());
+    let id = pair(&old, &gateway).destination.unwrap().gateway_id;
+    note(&old, "Before", "open even while media is unavailable");
+    let bytes = b"recover after the catalog returns";
+    let photo = followed_library_photo(&old, "later", "image/jpeg", bytes);
+    drain(&old, at_home());
+    stage(&old, library("image/jpeg", "later", bytes, false), bytes);
+    drain(&old, at_home());
+    let path = old_dir.path().join("vault.db");
+    let expected = rows(&path);
+    let head = head_of(&path, &id);
+    let Node::Root(root) = Node::decode(&state(&path).get_node(&head).unwrap().unwrap()).unwrap()
+    else {
+        panic!("root")
+    };
+    let name = centraid_gateway::rules::ids::Name::from_bytes(*root.blobs.name.as_bytes());
+    let (pack, offset, size) = gateway.spawned.object_slice(&vault_id(), &name).unwrap();
+    old.close();
+    drop(old);
+    old_dir.close().unwrap();
+    let sound = std::fs::read(&pack).unwrap();
+    Damage::Flip.apply(&pack, offset, size);
+    let fresh = tempfile::tempdir().unwrap();
+    let restored = restore(fresh.path(), &gateway);
+    let file = std::path::Path::new(&restored.vaults[0].path);
+    assert_eq!(rows(file), expected);
+    assert!(state(file).get_node(&root.blobs.name).unwrap().is_none());
+    // The claim may append to this pack. Restore only the byte the test changed.
+    use std::io::{Seek, Write};
+    let pos = offset + size / 2;
+    let mut out = std::fs::OpenOptions::new().write(true).open(&pack).unwrap();
+    out.seek(std::io::SeekFrom::Start(pos)).unwrap();
+    out.write_all(&[sound[pos as usize]]).unwrap();
+    drop(out);
+    let replacement = reopen(file);
+    note(&replacement, "After", "keep today's edit");
+    drain(&replacement, at_home());
+    let restored = replacement
+        .bytes()
+        .unwrap()
+        .path_of(&photo.content_hash)
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read(restored).unwrap(), bytes);
+}
+
 /// **DAMAGE ON THE GATEWAY IS REFUSED BEFORE ANY CLAIM** (#1080, R2). A
 /// flipped bit, a truncation or a missing file in a range or in the head's
 /// manifest: the restore refuses, writes nothing that reads as a vault, and
@@ -336,11 +389,8 @@ fn damage_on_the_gateway_is_refused_before_any_claim() {
     note(&old, "Before", "a note the damage must not cost");
     drain(&old, at_home());
     let head = head_of(&old_path, &id);
-    let records: Vec<_> = records_at(&old_path, &head)
-        .into_iter()
-        .filter(|name| *name != head)
-        .collect();
-    let range = records[records.len() / 2];
+    let ranges = database_ranges_at(&old_path, &head);
+    let range = ranges[ranges.len() / 2];
     let slice_of = |name: centraid_media::sealed::Name| {
         gateway
             .spawned

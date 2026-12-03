@@ -816,7 +816,7 @@ struct Restored {
     /// The root (`manifest` in the words of the plane before the tree).
     manifest: Root,
     manifest_name: Name,
-    nodes: Vec<(Name, Vec<u8>)>,
+    nodes: std::collections::BTreeMap<Name, Vec<u8>>,
 }
 
 /// What a rebuild that would not finish is to the shell: a gateway that
@@ -1728,9 +1728,15 @@ impl Scan<'_> {
         row.discovery_slot = Some(staged.slot.unwrap_or(0));
         row.discovery_dirty = true;
         ledger.add_gateway(&row).map_err(plane_error)?;
-        for (node, plaintext) in &staged.restored.nodes {
-            ledger.put_node(node, plaintext).map_err(plane_error)?;
-        }
+        ledger
+            .put_nodes(
+                staged
+                    .restored
+                    .nodes
+                    .iter()
+                    .map(|(n, bytes)| (n, bytes.as_slice())),
+            )
+            .map_err(plane_error)?;
         ledger
             .confirm_records(
                 &gateway_id,
@@ -1787,27 +1793,13 @@ fn lay_down(
             // R3, PHASE 1: the pages are written, `db_hash` is verified when the root has one, the
             // schema and the census are checked. After this the vault opens.
             restore.records(file)?;
-            let _ = restore.entries();
-            let names = tree::nodes_of(&restore, &restore.root_ref).unwrap_or_else(|_| {
-                let mut base = std::collections::BTreeSet::new();
-                base.insert(restore.root_ref.name);
-                for leaf in &restore.root.range_leaves {
-                    base.insert(leaf.name);
-                }
-                base
-            });
-            let mut nodes = Vec::with_capacity(names.len());
-            for node in names {
-                if let Some(plaintext) =
-                    tree::NodeSource::plaintext(&restore, &node).map_err(RestoreError::from)?
-                {
-                    nodes.push((node, plaintext));
-                }
+            if let Err(error) = restore.ensure_blobs_loaded() {
+                tracing::warn!(%error, "records restored, the next pass will retry the media catalog");
             }
             Ok(Restored {
                 manifest: restore.root.clone(),
                 manifest_name: restore.root_ref.name,
-                nodes,
+                nodes: restore.into_cached_nodes()?,
             })
         })
         .map_err(|error| restore_error(error, index))

@@ -423,7 +423,10 @@ impl<'a> Restore<'a> {
 
     /// Lazily fetch and validate the `root.blobs` radix tree on demand (never during records
     /// recovery).
-    fn ensure_blobs_loaded(&self) -> Result<()> {
+    ///
+    /// # Errors
+    /// An unavailable or invalid catalog node.
+    pub fn ensure_blobs_loaded(&self) -> Result<()> {
         if self.blobs_loaded.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -765,6 +768,16 @@ impl<'a> Restore<'a> {
     }
 
     // ── R3, phases 2 and 3: media ──
+
+    /// Transfer the verified metadata to the replacement phone without copying the tree.
+    ///
+    /// # Errors
+    /// A poisoned cache lock.
+    pub fn into_cached_nodes(self) -> Result<BTreeMap<Name, Vec<u8>>> {
+        self.nodes
+            .into_inner()
+            .map_err(|_| invariant("restore node cache lock poisoned"))
+    }
 
     /// All blob entries from `root.blobs`, loaded lazily on first call, newest first.
     ///

@@ -151,6 +151,8 @@ Both shells continue when a 128 MiB library page fills, even inside the final di
 
 Device schema 4 tracks changed hashes, queued local preparation, a rotating library cursor and per-file receipts. A receipt belongs to a gateway, hash and class. Advancing the confirmed root invalidates changed or removed entries and preserves unchanged evidence. Withdrawal clears receipts. Whole-class pointers remain available. Routine snapshots reuse the previous media tree when membership is unchanged and patch affected paths for new chunk references. Membership changes, verification, restore and retention can still require full traversals. The phone can collect against an existing published head under space pressure.
 
+When records restore succeeds but the media catalog cannot be read, the phone keeps the records. A subsequent eligible drain retries the verified catalog before building another snapshot, so an intervening note edit can retain the original chunk references.
+
 `checkpoint_notes` opens retained records in scratch space and pages through notes, including trashed notes, without moving the writer. A member-facing history browser and selective restoration of attachments remain (target).
 
 Trash eligibility follows committed references. Crossing `purge_at` alone removes no media from a snapshot. Committed purge and reference collection remove the file from subsequent manifests, while retained checkpoints continue protecting their own references. Staging chunks may be evicted after one reachable gateway holds them, with peer repair feeding additional gateways. OS-original release continues requiring every fed gateway and checkpoint-bound verification.

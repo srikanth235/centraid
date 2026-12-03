@@ -291,8 +291,17 @@ fn removal_reopens_the_reviewed_original_even_after_a_successful_check() {
         .spawned
         .corrupt(&vault_id(), &chunk_of(bytes, 0, Class::Originals))
         .expect("damage after checking");
-    assert!(!review(shown.items).verified);
+    assert!(!review(shown.items.clone()).verified);
     assert!(!originals_backed_up(&phone));
+    let repair = drain(&phone, at_home());
+    assert_eq!(repair.need_bytes.len(), 1);
+    stage(&phone, library("image/jpeg", "photo", bytes, false), bytes);
+    drain(&phone, at_home());
+    assert_eq!(
+        only(&check(&phone, at_home_check())).verdict,
+        Verdict::Opens as i32
+    );
+    assert!(review(shown.items).verified);
 }
 
 #[test]

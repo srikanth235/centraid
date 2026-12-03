@@ -570,8 +570,16 @@ pub(crate) fn verify_release(
             match open_file(&store, &keys.backup, &file, &Progress::default()) {
                 Ok(n) if n == item.size => {}
                 Err(OpenFailed::Silent) => return Ok(false),
-                _ => {
+                failed => {
                     cancellation.check()?;
+                    if let Err(OpenFailed::Bad(Some(name))) = failed
+                        && matches!(
+                            store.check_name(&name),
+                            Ok(centraid_vault::backup::store::NameCheck::Damaged)
+                        )
+                    {
+                        let _ = store.delete(&[name], Some(&head.name));
+                    }
                     ledger
                         .withdraw(&destination.gateway_id)
                         .map_err(plane_error)?;

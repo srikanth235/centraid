@@ -420,6 +420,37 @@ pub(crate) fn run_cancellable(
         .iter()
         .map(|reached| &reached.store as &dyn centraid_vault::backup::store::Store)
         .collect();
+    if plane.originals_marker().exists()
+        && let Some((name, _)) = state.device().map_err(plane_error)?.newest
+        && let Some(reference) = status::node_ref(&state, &keyring.backup, &name)
+    {
+        let root = tree::root_of(&state, &reference).map_err(plane_error)?;
+        if state
+            .get_node(&root.blobs.name)
+            .map_err(plane_error)?
+            .is_none()
+        {
+            if peer_stores.is_empty() || !conditions.admits(Class::Records, false) {
+                return Err(CoreError::Unavailable {
+                    reason: "the restored media catalog needs a connection to the backup device"
+                        .to_owned(),
+                });
+            }
+            // A new snapshot needs the original chunk references even when records
+            // recovery succeeded while the media catalog was unavailable.
+            let recovered = centraid_vault::backup::restore::Restore::open(
+                &keyring.backup,
+                &peer_stores,
+                &name,
+            )
+            .map_err(plane_error)?;
+            recovered.ensure_blobs_loaded().map_err(plane_error)?;
+            let nodes = recovered.into_cached_nodes().map_err(plane_error)?;
+            state
+                .put_nodes(nodes.iter().map(|(n, bytes)| (n, bytes.as_slice())))
+                .map_err(plane_error)?;
+        }
+    }
     let env = Env::from_sources(
         &records_path,
         blobs_ref,
