@@ -144,8 +144,8 @@ fn seed_scoped_page_boundaries(
             centraid_vault::clock::parse_iso_ms(&format!("2026-04-01T00:00:{index:02}.000Z"))
                 .expect("iso");
         tx.execute(
-            "INSERT INTO entity (id, kind, title, parent_id, parent_kind, created_at, updated_at, starred_at, pinned_at) \
-             VALUES (?1, 'document', ?2, ?3, 'folder', ?4, ?4, ?4, NULL)",
+            "INSERT INTO entity (id, kind, title, parent_id, parent_kind, created_at, updated_at, starred_at) \
+             VALUES (?1, 'document', ?2, ?3, 'folder', ?4, ?4, ?4)",
             rusqlite::params![id_b.as_slice(), title, folder_b.as_slice(), timestamp],
         )
         .expect("valid scoped document entity");
@@ -561,7 +561,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         }),
     );
     world.ok("tag.add", json!({ "id": body_note, "label": "audit" }));
-    world.ok("flag.set", json!({ "id": body_note, "flag": "pinned" }));
+    world.ok("flag.set", json!({ "id": body_note, "flag": "starred" }));
     world.ok(
         "edge.add",
         json!({ "from": body_note, "rel": "about", "to": person }),
@@ -907,7 +907,7 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
         "the special note is beyond the first ordinary page"
     );
     assert_eq!(
-        walk_ids(&reader, &notes::PINNED, Args::new(), 1, |row| row
+        walk_ids(&reader, &notes::STARRED, Args::new(), 1, |row| row
             .id
             .clone())
         .0,

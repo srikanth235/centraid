@@ -141,7 +141,6 @@ CREATE TABLE entity (
   -- of the holder brings back exactly the rows naming it, and no timestamp is compared.
   trashed_by BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (trashed_by IS NULL OR length(trashed_by) = 16),
   starred_at  INTEGER CHECK (starred_at IS NULL OR starred_at >= 0),
-  pinned_at   INTEGER CHECK (pinned_at IS NULL OR pinned_at >= 0),
   archived_at INTEGER CHECK (archived_at IS NULL OR archived_at >= 0),
   arrived_via   TEXT,
   arrived_label TEXT CHECK (arrived_label IS NULL OR length(trim(arrived_label)) > 0),
@@ -165,7 +164,6 @@ CREATE INDEX entity_trashed    ON entity(deleted_at, n) WHERE deleted_at IS NOT 
 CREATE INDEX entity_by_home    ON entity(parent_id, kind, updated_at, id) WHERE parent_id IS NOT NULL;
 CREATE INDEX entity_by_trashed_by ON entity(trashed_by) WHERE trashed_by IS NOT NULL;
 CREATE INDEX entity_starred    ON entity(kind, starred_at, id)  WHERE starred_at IS NOT NULL;
-CREATE INDEX entity_pinned     ON entity(kind, pinned_at, id)   WHERE pinned_at IS NOT NULL;
 CREATE INDEX entity_archived   ON entity(kind, archived_at, id) WHERE archived_at IS NOT NULL;
 CREATE INDEX entity_live_kind  ON entity(kind, parent_id) WHERE deleted_at IS NULL;
 CREATE INDEX entity_by_arrival ON entity(arrived_via, kind) WHERE arrived_via IS NOT NULL;

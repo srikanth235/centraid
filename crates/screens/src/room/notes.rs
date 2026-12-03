@@ -26,7 +26,7 @@ pub const TRASH: &str = "notes/trash";
 
 const EN: Locale = Locale::En;
 const MAX_NAME_CHARS: usize = 200;
-const FILTER_PINNED: &str = "filter/pinned";
+const FILTER_STARRED: &str = "filter/starred";
 const FILTER_ABOUT_PEOPLE: &str = "filter/about-people";
 const FILTER_ABOUT_EVENTS: &str = "filter/about-events";
 const SORT_UPDATED: &str = "sort/updated";
@@ -298,13 +298,16 @@ fn handle_more_or_nav(tag: &str) -> Option<Outcome> {
 
 fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::RoomMenu {
     let id = &note.id;
-    let pin_act = if note.pinned {
+    let star_act = if note.starred {
         Act::new(
-            "flag.clear/pinned",
-            json!({ "flag": "pinned", "ids": [id] }),
+            "flag.clear/starred",
+            json!({ "flag": "starred", "ids": [id] }),
         )
     } else {
-        Act::new("flag.set/pinned", json!({ "flag": "pinned", "ids": [id] }))
+        Act::new(
+            "flag.set/starred",
+            json!({ "flag": "starred", "ids": [id] }),
+        )
     };
     let mut trash = blocks::menu_item(
         sel,
@@ -313,10 +316,10 @@ fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::Ro
         Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
     );
     trash.destructive = true;
-    let pin_label = if note.pinned {
-        words::menu_unpin(EN)
+    let star_label = if note.starred {
+        words::menu_unstar(EN)
     } else {
-        words::menu_pin(EN)
+        words::menu_star(EN)
     };
     let items = vec![
         blocks::menu_item(
@@ -327,9 +330,9 @@ fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::Ro
         ),
         blocks::menu_item(
             sel,
-            &format!("{prefix}/{id}/menu/pin"),
-            &pin_label,
-            Handler::Act(pin_act),
+            &format!("{prefix}/{id}/menu/star"),
+            &star_label,
+            Handler::Act(star_act),
         ),
         blocks::menu_item(
             sel,
@@ -572,11 +575,11 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
         ),
         blocks::menu_item(
             sel,
-            "selection/pin",
-            &words::menu_pin(EN),
+            "selection/star",
+            &words::menu_star(EN),
             Handler::Act(Act::new(
-                "flag.set/pinned",
-                json!({ "flag": "pinned", "ids": ids }),
+                "flag.set/starred",
+                json!({ "flag": "starred", "ids": ids }),
             )),
         ),
         trash,
@@ -647,7 +650,7 @@ impl RoomScreen for NotesList {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let notebooks = notebook_titles(b);
-        let only_pinned = b.ui.is_filtered(FILTER_PINNED);
+        let only_starred = b.ui.is_filtered(FILTER_STARRED);
         let about_kind = if b.ui.is_filtered(FILTER_ABOUT_PEOPLE) {
             Some("person")
         } else if b.ui.is_filtered(FILTER_ABOUT_EVENTS) {
@@ -664,11 +667,11 @@ impl RoomScreen for NotesList {
                 &Args::new().text("kind", kind),
                 self.loaded,
             )
-        } else if only_pinned {
+        } else if only_starred {
             if self.sort == SORT_TITLE {
-                load_pages(b, &reads::PINNED_BY_TITLE, &Args::new(), self.loaded)
+                load_pages(b, &reads::STARRED_BY_TITLE, &Args::new(), self.loaded)
             } else {
-                load_pages(b, &reads::PINNED, &Args::new(), self.loaded)
+                load_pages(b, &reads::STARRED, &Args::new(), self.loaded)
             }
         } else if self.sort == SORT_TITLE {
             load_pages(b, &reads::LIST_BY_TITLE, &Args::new(), self.loaded)
@@ -715,13 +718,13 @@ impl RoomScreen for NotesList {
             } as u64,
         );
 
-        let mut filter_pinned = blocks::menu_item(
+        let mut filter_starred = blocks::menu_item(
             &mut b.sel,
-            FILTER_PINNED,
-            &words::filter_pinned(EN),
-            Handler::Filter(FILTER_PINNED.to_owned()),
+            FILTER_STARRED,
+            &words::filter_starred(EN),
+            Handler::Filter(FILTER_STARRED.to_owned()),
         );
-        filter_pinned.checked = only_pinned;
+        filter_starred.checked = only_starred;
         let mut about_people = blocks::menu_item(
             &mut b.sel,
             FILTER_ABOUT_PEOPLE,
@@ -757,7 +760,7 @@ impl RoomScreen for NotesList {
             vec![
                 blocks::menu_section(
                     &words::filter_section_show(EN),
-                    vec![filter_pinned, about_people, about_events],
+                    vec![filter_starred, about_people, about_events],
                 ),
                 blocks::menu_section(
                     &words::filter_section_sort(EN),
@@ -791,7 +794,7 @@ impl RoomScreen for NotesList {
                     None,
                 ));
             }
-        } else if !only_pinned && about_kind.is_none() && !first::holds(b, "note") {
+        } else if !only_starred && about_kind.is_none() && !first::holds(b, "note") {
             content.push(first_open_card(b));
             let starters: Vec<_> = rows
                 .iter()
@@ -818,22 +821,22 @@ impl RoomScreen for NotesList {
                     .into_block(),
             );
         } else {
-            let (pinned_rows, regular_rows): (Vec<_>, Vec<_>) =
-                if !only_pinned && about_kind.is_none() && term.is_empty() {
-                    rows.iter().partition(|r| r.pinned)
+            let (starred_rows, regular_rows): (Vec<_>, Vec<_>) =
+                if !only_starred && about_kind.is_none() && term.is_empty() {
+                    rows.iter().partition(|r| r.starred)
                 } else {
                     (Vec::new(), rows.iter().collect())
                 };
 
-            if !pinned_rows.is_empty() {
-                let blocks_pinned: Vec<_> = pinned_rows
+            if !starred_rows.is_empty() {
+                let blocks_starred: Vec<_> = starred_rows
                     .iter()
                     .map(|row| {
                         let sel_on = b.ui.is_picked(&row.id);
                         build_note_row(
                             b.door,
                             &mut b.sel,
-                            "pinned",
+                            "starred",
                             row,
                             &RowLabels {
                                 notebooks: &notebooks,
@@ -845,8 +848,8 @@ impl RoomScreen for NotesList {
                     })
                     .collect();
                 content.push(
-                    blocks::section(&mut b.sel, "section/pinned", &words::section_pinned(EN))
-                        .blocks(blocks_pinned)
+                    blocks::section(&mut b.sel, "section/starred", &words::section_starred(EN))
+                        .blocks(blocks_starred)
                         .into_block(),
                 );
             }
@@ -1734,7 +1737,7 @@ impl RoomScreen for NoteEditor {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let mut pinned = false;
+        let mut starred = false;
         let mut counts = MenuCounts::default();
         let mut subtitle: Option<String> = None;
         let mut assets_blocks = Vec::new();
@@ -1772,7 +1775,7 @@ impl RoomScreen for NoteEditor {
                 self.notebook_id = note.parent_id.clone();
                 self.loaded = true;
             }
-            pinned = note.pinned;
+            starred = note.starred;
             subtitle = Some(editor_line(b, &note));
             let arrived_label = note.arrived_label;
 
@@ -1893,13 +1896,16 @@ impl RoomScreen for NoteEditor {
         }
 
         if let Some(id) = &self.id {
-            let pin_act = if pinned {
+            let star_act = if starred {
                 Act::new(
-                    "flag.clear/pinned",
-                    json!({ "flag": "pinned", "ids": [id] }),
+                    "flag.clear/starred",
+                    json!({ "flag": "starred", "ids": [id] }),
                 )
             } else {
-                Act::new("flag.set/pinned", json!({ "flag": "pinned", "ids": [id] }))
+                Act::new(
+                    "flag.set/starred",
+                    json!({ "flag": "starred", "ids": [id] }),
+                )
             };
             let mut trash = blocks::menu_item(
                 &mut b.sel,
@@ -1908,10 +1914,10 @@ impl RoomScreen for NoteEditor {
                 Handler::Tag("trash".to_owned()),
             );
             trash.destructive = true;
-            let pin_label = if pinned {
-                words::menu_unpin(EN)
+            let star_label = if starred {
+                words::menu_unstar(EN)
             } else {
-                words::menu_pin(EN)
+                words::menu_star(EN)
             };
             trash.icon = "Trash".to_owned();
             let icon = |mut item: wire::RoomMenuItem, icon: &str| {
@@ -1935,11 +1941,11 @@ impl RoomScreen for NoteEditor {
                             icon(
                                 blocks::menu_item(
                                     &mut b.sel,
-                                    "header/menu/pin",
-                                    &pin_label,
-                                    Handler::Act(pin_act),
+                                    "header/menu/star",
+                                    &star_label,
+                                    Handler::Act(star_act),
                                 ),
-                                "Pin",
+                                "Star",
                             ),
                             counted(
                                 blocks::menu_item(

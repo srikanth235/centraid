@@ -146,7 +146,7 @@ An action lists the scopes it accepts; a scope it does not accept is ignored, ne
 
 | Inverse | Applies to | How |
 | --- | --- | --- |
-| `Pair(action)` | `trash`↔`restore`; `set`/`clear` of star, pin, archive (`flag.*`); `tag.add`↔`remove`; `edge`/`link` `add`↔`remove`; `complete`↔`reopen`; `add`, `create`, `log`, `import*` (inverse: `trash` over the ids the commit made) | The paired action over the same `ids[]` |
+| `Pair(action)` | `trash`↔`restore`; `set`/`clear` of star, archive (`flag.*`); `tag.add`↔`remove`; `edge`/`link` `add`↔`remove`; `complete`↔`reopen`; `add`, `create`, `log`, `import*` (inverse: `trash` over the ids the commit made) | The paired action over the same `ids[]` |
 | `Restore` | `edit`, `retitle`, `move`, `categorize`, `set_*`, `respond`, `cancel` of an event, `snooze` | `history.restore_many` over the `(entity_id, seq)` pairs the commit wrote, returned in the action's output. Where a verb writes no revision (trash, restore, star, pin, archive, tag) the inverse is a `Pair`, never `Restore` |
 | `None` | `purge`, `empty_trash`, `merge`, every `export*`, `totp_code` | Not undoable; `purge`, `empty_trash` and `merge` are `outlined` |
 
@@ -281,7 +281,7 @@ A canvas is a `RoomBlock` arm that owns the room's scrolling area. At most one p
 | Gesture | Meaning | Mechanics |
 | --- | --- | --- |
 | Tap | Open (or toggle, in Select mode) | `RoomTap` on the row |
-| Long-press | The row's `menu` | Platform menu; items per kind: **Open**, **Star** (or Unstar), **Pin** (Notes), **Move to…**, **Tag…**, **Share** (visible, unsealed kinds), **Select**, **Move to trash**; plus the kind's own verbs (**Done**, **Snooze**, **Merge**, **Archive**). Rust supplies the rows; a verb the kind lacks is absent, never disabled |
+| Long-press | The row's `menu` | Platform menu; items per kind: **Open**, **Star** (or Unstar), **Move to…**, **Tag…**, **Share** (visible, unsealed kinds), **Select**, **Move to trash**; plus the kind's own verbs (**Done**, **Snooze**, **Merge**, **Archive**). Rust supplies the rows; a verb the kind lacks is absent, never disabled |
 | Trailing swipe | Move to trash, **no confirm** | `row.swipe`; the status line says "{title} moved to trash" with Undo |
 | Select | Many at once | A key (or a menu row) sets `selection.on`; a tap toggles; **one** `selection` bar holds the valid verbs for the whole set; one commit and one Undo for the set |
 
@@ -397,7 +397,7 @@ Import runs `txn.add` with qualifier `csv` over the lines in one commit (`arrive
 
 ## 12. Vault facts this plane relies on
 
-- **Stars, pins and archives are columns** of `entity` (`starred_at`, `pinned_at`, `archived_at`), never edges. Setting one stamps neither `updated_at` nor a revision. Star is the one mark of importance (Notes keeps Pin, which is about position).
+- **Stars and archives are columns** of `entity` (`starred_at`, `archived_at`), never edges. Setting one stamps neither `updated_at` nor a revision. Star is the one mark of importance, in Notes too.
 - **One home column:** `entity.parent_id`, with `home_shape` saying which kind may sit in which. Albums and lists are edges (`contains`), because an item can be in several.
 - **A capture is homed in its item.** A photo or document captured inside a payment, event, workout, note, task or person takes it as its `parent_id`; never inside a Locker item (its capture is a sealed field) or a reading. It goes to the trash with the item and comes back with it.
 - **Library reads filter `parent_id IS NULL`:** every Photos read (library, videos, scans, places, search scopes) and Docs' top level. Attaching an existing library photo stays an `attached` edge. Moving a capture to the top level or into a folder promotes it.
@@ -434,7 +434,7 @@ Where the plan left a choice, the safest was taken. Reverse by editing this page
 | Backup | Not a room: the band's Backup tab, Home's status line and Settings' Backup row open the native `backup.home` screen (`shell::open_backup`, `backup::routes::home()`), main's Backup page; "Add backup device" there opens `pair.laptop` |
 | Share-in `.ics` and Money `.csv` | `.ics` drains into `event.propose` (`inbox.rs`); Money `.csv` stays in the inbox because Money's column mapping needs its account and column layout |
 | Chat kinds | Two tables: `KINDS` says what a vault entity kind owes a member (section 8), and `chat::KINDS` says what the model may call things and which fields a question can name (18 kinds, the nine apps'). A `Say` names chat kinds, so `budget`, `rule` and `daily figure`, which are tables and not entities, are sayable |
-| Qualifiers | `flag.set` and `flag.clear` are three actions each (`starred`, `pinned`, `archived`); `account.edit/currency`, `txn.add/csv`, `event.propose/ics`, `edge.add/contains`, `edge.remove/contains`, `task.edit/reschedule` and `person.edit/cadence` tell a second intent of one command apart |
+| Qualifiers | `flag.set` and `flag.clear` are two actions each (`starred`, `archived`); `account.edit/currency`, `txn.add/csv`, `event.propose/ics`, `edge.add/contains`, `edge.remove/contains`, `task.edit/reschedule` and `person.edit/cadence` tell a second intent of one command apart |
 | `Restore` | `history.restore_many` is a system command, not an action. The core uses it to restore the `(entity_id, seq)` pairs returned by an action's `Restore` inverse; `history.restore_version` is the member action for restoring one earlier version |
 | `follow.stop`, `thread.clear` | `outlined`: no Undo exists (a stopped follow is the follow service's to resume) |
 
