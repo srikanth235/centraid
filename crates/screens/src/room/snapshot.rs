@@ -568,6 +568,14 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ("picking", flag(row.picking)),
             ("meta_accent", q(&row.meta_accent)),
             ("menu_key", flag(row.menu_key)),
+            (
+                "remove",
+                if row.remove_selector_id.is_empty() {
+                    String::new()
+                } else {
+                    format!("{} {}", q(&row.remove_label), sel(&row.remove_selector_id))
+                },
+            ),
             ("pending", flag(row.pending)),
             ("selected", flag(row.selected)),
             (

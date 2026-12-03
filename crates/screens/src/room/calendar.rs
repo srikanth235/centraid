@@ -2541,17 +2541,6 @@ impl RoomScreen for EventDetailRoom {
             Ok(answer) => answer.rows,
             Err(error) => return event_detail_failed(b, &self.key(), &error.0),
         };
-        let linked_ids = match b.run(&entity_reads::LINKED, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows,
-            Err(error) => return event_detail_failed(b, &self.key(), &error.0),
-        };
-        let mentioned = match b.run(
-            &entity_reads::MENTIONED_IN,
-            &Args::new().text("id", &self.id),
-        ) {
-            Ok(answer) => answer.rows,
-            Err(error) => return event_detail_failed(b, &self.key(), &error.0),
-        };
         let rev_head = match b.run(
             &entity_reads::REVISION_HEAD,
             &Args::new().text("id", &self.id),
@@ -2918,45 +2907,12 @@ impl RoomScreen for EventDetailRoom {
             content.push(blocks::attachments(rows, None));
         }
 
-        {
-            let mut rows = Vec::new();
-            for lid in &linked_ids {
-                let ans = match b.run(&entity_reads::META_BY_ID, &Args::new().text("id", lid)) {
-                    Ok(answer) => answer,
-                    Err(error) => return event_detail_failed(b, &self.key(), &error.0),
-                };
-                if let Some(meta) = ans.rows.into_iter().next() {
-                    rows.push(
-                        blocks::row(
-                            &mut b.sel,
-                            &format!("link/{}", meta.id),
-                            &meta.title,
-                            Handler::Tag(format!("open:{}:{}", meta.kind, meta.id)),
-                        )
-                        .meta(&meta.kind)
-                        .menu(super::link_picker::unlink_menu(&mut b.sel, &meta.id))
-                        .build(),
-                    );
-                }
+        match super::link_picker::connected(b, &self.id, Handler::Tag("link:add".to_owned())) {
+            Ok(connected) => {
+                content.push(connected.linked);
+                content.extend(connected.mentioned);
             }
-            let add = blocks::action(
-                &mut b.sel,
-                "footer/linked/add",
-                &shared::link_add(EN),
-                "",
-                Handler::Tag("link:add".to_owned()),
-            );
-            content.push(blocks::linked(rows, Some(add)));
-        }
-
-        if !mentioned.is_empty() {
-            let rows: Vec<wire::RoomRow> = mentioned
-                .iter()
-                .map(|m| {
-                    blocks::still_row(&mut b.sel, &format!("mention/{}", m.id), &m.title).build()
-                })
-                .collect();
-            content.push(blocks::mentioned_in(&words::section_mentioned(EN), rows));
+            Err(sentence) => return event_detail_failed(b, &self.key(), &sentence),
         }
 
         if let Some(head) = rev_head

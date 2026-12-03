@@ -3,6 +3,8 @@ room app_place key="notes"
     key add sym="Plus" "New note" #header/add
     filter clear=#filter/clear
       menu #notes-filter-menu
+        section
+          item "Select" #filter/select
         section "Show"
           item "Starred" #filter/starred
           item "About people" #filter/about-people

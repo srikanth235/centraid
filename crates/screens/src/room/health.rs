@@ -2433,50 +2433,11 @@ impl RoomScreen for WorkoutDetailRoom {
         let attach_menu = super::attachments::add_menu(&mut b.sel);
         blocks_out.push(blocks::attachments(attachment_rows, Some(attach_menu)));
 
-        if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &self.id)) {
-            let rows = links
-                .rows
-                .iter()
-                .filter_map(|other_id| {
-                    let target = b
-                        .run(&entity_reads::META_BY_ID, &Args::new().text("id", other_id))
-                        .ok()
-                        .and_then(|a| a.rows.into_iter().next())?;
-                    Some(
-                        blocks::row(
-                            &mut b.sel,
-                            &format!("link/{}", target.id),
-                            &target.title,
-                            Handler::Tag(format!("open:{}:{}", target.kind, target.id)),
-                        )
-                        .menu(super::link_picker::unlink_menu(&mut b.sel, &target.id))
-                        .build(),
-                    )
-                })
-                .collect();
-            let add = blocks::action(
-                &mut b.sel,
-                "footer/linked/add",
-                &shared::link_add(EN),
-                "",
-                Handler::Tag("link:add".to_owned()),
-            );
-            blocks_out.push(blocks::linked(rows, Some(add)));
-        }
-
-        if let Ok(mentions) = b.run(
-            &entity_reads::MENTIONED_IN,
-            &Args::new().text("id", &self.id),
-        ) && !mentions.rows.is_empty()
+        if let Ok(connected) =
+            super::link_picker::connected(b, &self.id, Handler::Tag("link:add".to_owned()))
         {
-            let rows = mentions
-                .rows
-                .iter()
-                .map(|m| {
-                    blocks::still_row(&mut b.sel, &format!("mention/{}", m.id), &m.title).build()
-                })
-                .collect();
-            blocks_out.push(blocks::mentioned_in(&words::mentioned_heading(EN), rows));
+            blocks_out.push(connected.linked);
+            blocks_out.extend(connected.mentioned);
         }
 
         if let Ok(rev) = b.run(

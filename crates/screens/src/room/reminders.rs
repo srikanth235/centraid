@@ -2249,17 +2249,6 @@ impl RoomScreen for TaskDetailRoom {
             )
             .map(|a| a.rows)
             .unwrap_or_default();
-        let linked_ids = b
-            .run(&entity_reads::LINKED, &Args::new().text("id", &self.id))
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let mentioned = b
-            .run(
-                &entity_reads::MENTIONED_IN,
-                &Args::new().text("id", &self.id),
-            )
-            .map(|a| a.rows)
-            .unwrap_or_default();
         let rev_head = b
             .run(
                 &entity_reads::REVISION_HEAD,
@@ -2587,43 +2576,11 @@ impl RoomScreen for TaskDetailRoom {
             content.push(blocks::attachments(rows, None));
         }
 
+        if let Ok(connected) =
+            super::link_picker::connected(b, &self.id, Handler::Tag("link:add".to_owned()))
         {
-            let mut rows = Vec::new();
-            for lid in &linked_ids {
-                if let Ok(ans) = b.run(&entity_reads::META_BY_ID, &Args::new().text("id", lid))
-                    && let Some(meta) = ans.rows.into_iter().next()
-                {
-                    rows.push(
-                        blocks::row(
-                            &mut b.sel,
-                            &format!("link/{}", meta.id),
-                            &meta.title,
-                            Handler::Tag(format!("open:{}:{}", meta.kind, meta.id)),
-                        )
-                        .meta(&meta.kind)
-                        .menu(super::link_picker::unlink_menu(&mut b.sel, &meta.id))
-                        .build(),
-                    );
-                }
-            }
-            let add = blocks::action(
-                &mut b.sel,
-                "footer/linked/add",
-                &shared::link_add(EN),
-                "",
-                Handler::Tag("link:add".to_owned()),
-            );
-            content.push(blocks::linked(rows, Some(add)));
-        }
-
-        if !mentioned.is_empty() {
-            let rows: Vec<wire::RoomRow> = mentioned
-                .iter()
-                .map(|m| {
-                    blocks::still_row(&mut b.sel, &format!("mention/{}", m.id), &m.title).build()
-                })
-                .collect();
-            content.push(blocks::mentioned_in(&words::section_mentioned(EN), rows));
+            content.push(connected.linked);
+            content.extend(connected.mentioned);
         }
 
         if let Some(head) = rev_head

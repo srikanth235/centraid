@@ -1197,7 +1197,7 @@ impl RoomScreen for PeopleList {
             &mut b.sel,
         );
         frame = frame
-            .filter(&mut b.sel, funnel, b.ui)
+            .filter_select(&mut b.sel, funnel, b.ui)
             .key(
                 &mut b.sel,
                 "key/add",
@@ -1924,45 +1924,12 @@ impl RoomScreen for PersonDetail {
         let attach_menu = super::attachments::add_menu(&mut b.sel);
         blocks_out.push(blocks::attachments(attach_items, Some(attach_menu)));
 
-        let linked_rows = b
-            .run(&reads::LINKED, &person_arg)
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let mut linked_items = Vec::new();
-        for other in &linked_rows {
-            let (title, kind) = b
-                .run(&reads::ENTITY_TITLE, &Args::new().text("id", &other.0))
-                .ok()
-                .and_then(|a| a.rows.into_iter().next())
-                .map_or_else(
-                    || (shared::trash_untitled(EN), String::new()),
-                    |r| (r.title, r.kind),
-                );
-            let mut row = if kind.is_empty() {
-                blocks::still_row(&mut b.sel, &format!("linked/{}", other.0), &title)
-            } else {
-                blocks::row(
-                    &mut b.sel,
-                    &format!("linked/{}", other.0),
-                    &title,
-                    Handler::Tag(format!("open:{kind}:{}", other.0)),
-                )
-                .meta(&super::home::kind_label(&kind))
-                .menu(super::link_picker::unlink_menu(&mut b.sel, &other.0))
-            };
-            if !kind.is_empty() {
-                row = row.meta(&super::home::kind_label(&kind));
-            }
-            linked_items.push(row.build());
+        if let Ok(connected) =
+            super::link_picker::connected(b, &self.id, Handler::Tag("footer:add_link".to_owned()))
+        {
+            blocks_out.push(connected.linked);
+            blocks_out.extend(connected.mentioned);
         }
-        let add_link = blocks::action(
-            &mut b.sel,
-            "footer/linked/add",
-            &words::footer_add_link(EN),
-            "Link",
-            Handler::Tag("footer:add_link".to_owned()),
-        );
-        blocks_out.push(blocks::linked(linked_items, Some(add_link)));
 
         blocks_out.push(notes_block);
 

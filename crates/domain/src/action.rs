@@ -9,7 +9,7 @@
 
 /// The verbs a member or the assistant intends. The vault's other 22 are called by core
 /// services and followers, never by a screen or chat.
-pub const ACTION_VERBS: [&str; 81] = [
+pub const ACTION_VERBS: [&str; 82] = [
     "add",
     "add_date",
     "add_guest",
@@ -61,6 +61,7 @@ pub const ACTION_VERBS: [&str; 81] = [
     "remove_contact_point",
     "remove_date",
     "remove_field",
+    "remove_mention",
     "remove_passkey",
     "rename",
     "reopen",

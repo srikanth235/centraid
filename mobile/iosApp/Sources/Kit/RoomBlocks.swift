@@ -635,11 +635,27 @@ struct RoomRowBlock: View {
                 rowBody
             }
         }
+        .padding(.trailing, row.removeSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse)
         .accessibilityElement(children: .combine)
         .modifier(RoomOptionalA11y(label: row.a11YLabel))
         .modifier(OptionalIdentifier(identifier: row.selectorID))
         .modifier(RoomContextMenuModifier(menu: row.hasMenu ? row.menu : nil, onTap: onTap))
         .modifier(RoomSwipeModifier(swipe: row.hasSwipe ? row.swipe : nil, onTap: onTap))
+        .overlay(alignment: .trailing) {
+            // A TRAILING ✕ THAT TAKES THE ROW OFF ITS LIST (a hand-made link, a mention): visible, so no
+            // verb lives only on a long-press, and its own element, so it is read as "Remove link to X".
+            if !row.removeSelectorID.isEmpty {
+                Button { onTap(row.removeSelectorID) } label: {
+                    CentraidIconView(iconKey: "X", tint: Surface.meta, size: 14)
+                        .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(row.removeLabel)
+                .accessibilityIdentifier(row.removeSelectorID)
+                .padding(.trailing, inCard == .no ? CentraidGeometry.pageMargin - 12 : 2)
+            }
+        }
         .overlay(alignment: .trailing) {
             // THE ROW'S MENU BEHIND A "…" KEY (W-16): a long-press is never the only way in.
             if row.menuKey, row.hasMenu {

@@ -181,6 +181,19 @@ fn pre_restore_version(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok((held == 0).then(|| "That version is not in this note's history.".to_owned()))
 }
 
+fn pre_remove_mention(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if let Err(sentence) = live_note(ctx, "source")? {
+        return Ok(Some(sentence));
+    }
+    let target = crate::id::parse_id_bytes(ctx.required_str("target")?)?;
+    let there: i64 = ctx.connection().query_row(
+        "SELECT COUNT(*) FROM entity WHERE id = ?1",
+        [target],
+        |row| row.get(0),
+    )?;
+    Ok((there == 0).then(|| "That item is not in the vault.".to_owned()))
+}
+
 // ---------------------------------------------------------------------------
 // Create, edit, restore a version
 // ---------------------------------------------------------------------------
@@ -376,6 +389,76 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         clear_teaching_starter(ctx, &input.id)?;
     }
     with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
+}
+
+#[derive(serde::Deserialize)]
+struct RemoveMentionInput {
+    source: String,
+    target: String,
+}
+
+/// `link.remove_mention`: turn the `[[title]]` of one note that names `target` back into the plain
+/// title. Only the occurrences whose mention row points at the target are rewritten; the words
+/// are the source, so the mention rows follow. A title two live items carry is one occurrence in
+/// the words, so it stops naming both.
+fn remove_mention(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    let input: RemoveMentionInput = ctx.parse_input()?;
+    let source = crate::id::parse_id_bytes(&input.source)?;
+    let target = crate::id::parse_id_bytes(&input.target)?;
+    let connection = ctx.connection();
+    let titles: HashSet<String> = connection
+        .prepare_cached("SELECT DISTINCT wikilink FROM mention WHERE note_id = ?1 AND to_id = ?2")?
+        .query_map(rusqlite::params![source, target], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let body: String =
+        connection.query_row("SELECT body FROM note WHERE id = ?1", [source], |row| {
+            row.get(0)
+        })?;
+    let rewritten = unwikilink(&body, &titles);
+    let changed = rewritten != body && set_body(ctx, &input.source, &rewritten)?;
+    if changed {
+        clear_teaching_starter(ctx, &input.source)?;
+    }
+    with_rev(
+        ctx,
+        &input.source,
+        serde_json::json!({ "id": input.source, "unlinked": changed }),
+    )
+}
+
+/// `body` with every `[[title]]` whose trimmed title is in `titles` written as the plain title.
+/// The scan is [`wikilinks`]'s, so what it unlinks is exactly what a mention row was made from.
+fn unwikilink(body: &str, titles: &HashSet<String>) -> String {
+    let mut out = String::with_capacity(body.len());
+    for line in body.split_inclusive('\n') {
+        let mut rest = line;
+        loop {
+            let Some(open) = rest.find("[[") else {
+                out.push_str(rest);
+                break;
+            };
+            let after = &rest[open + 2..];
+            let Some(close) = after.find("]]") else {
+                out.push_str(rest);
+                break;
+            };
+            let inner = &after[..close];
+            if let Some(reopened) = inner.rfind("[[") {
+                out.push_str(&rest[..open + 2 + reopened]);
+                rest = &rest[open + 2 + reopened..];
+                continue;
+            }
+            let title = inner.trim();
+            if !title.is_empty() && titles.contains(title) {
+                out.push_str(&rest[..open]);
+                out.push_str(title);
+            } else {
+                out.push_str(&rest[..open + 2 + close + 2]);
+            }
+            rest = &after[close + 2..];
+        }
+    }
+    out
 }
 
 #[derive(serde::Deserialize)]
@@ -1195,6 +1278,10 @@ pub fn definitions() -> Vec<CommandDefinition> {
             check: pre_edit,
         },
     ];
+    const REMOVE_MENTION: &[CommandCondition] = &[CommandCondition {
+        predicate: "note_is_live_and_target_is_an_item",
+        check: pre_remove_mention,
+    }];
     const RESTORE: &[CommandCondition] = &[CommandCondition {
         predicate: "note_is_live_and_version_is_its_own",
         check: pre_restore_version,
@@ -1288,6 +1375,22 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Idempotent,
             EDIT,
             edit,
+        ),
+        CommandDefinition::plain(
+            "link.remove_mention",
+            "link",
+            r#"{
+              "type": "object",
+              "required": ["source", "target"],
+              "additionalProperties": false,
+              "properties": {
+                "source": { "type": "string", "minLength": 1 },
+                "target": { "type": "string", "minLength": 1 }
+              }
+            }"#,
+            Idempotency::Idempotent,
+            REMOVE_MENTION,
+            remove_mention,
         ),
         CommandDefinition::plain(
             "note.restore_version",

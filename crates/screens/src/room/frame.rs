@@ -183,6 +183,21 @@ impl Frame {
         self
     }
 
+    /// The funnel with "Select" as its first item: an app root has two header keys (the funnel and the
+    /// `+`), so a list that is not Photos finds its selection mode here, not on a third key.
+    #[must_use]
+    pub fn filter_select(self, sel: &mut Sel, mut menu: wire::RoomMenu, ui: &Ui) -> Self {
+        let select = super::blocks::menu_item(
+            sel,
+            "filter/select",
+            &crate::strings::shared::menu_select(crate::strings::Locale::En),
+            Handler::SelectMode(true),
+        );
+        menu.sections
+            .insert(0, super::blocks::menu_section("", vec![select]));
+        self.filter(sel, menu, ui)
+    }
+
     #[must_use]
     pub fn band(mut self, band: wire::RoomBand) -> Self {
         self.0.band = Some(band);

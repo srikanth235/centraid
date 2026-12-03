@@ -1,6 +1,10 @@
 room app_place key="notes/journal"
   header title="Notes" subtitle="1 entry"
     key add sym="Plus" "New entry" #header/add
+    filter clear=#filter/clear
+      menu #journal-filter-menu
+        section
+          item "Select" #filter/select
   band home=#band/home search=#band/search more=#band/more
     tab "Notes" sym="FileText" #tab/notes
     tab "Notebooks" sym="Book" #tab/notebooks

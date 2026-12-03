@@ -237,7 +237,7 @@ fn link_picker_adds_a_search_result_and_undoes_the_link() {
     let removed = send(
         &handle,
         added_again.instance,
-        tap(&format!("linked/{NOTE}/unlink")),
+        tap(&format!("linked/{NOTE}/remove")),
     );
     let rendered = snapshot::render(removed.room.as_ref().expect("person detail returns"));
     assert!(
@@ -251,6 +251,67 @@ fn link_picker_adds_a_search_result_and_undoes_the_link() {
         rendered.contains("Kitchen plans"),
         "Undo restores the link: {rendered}"
     );
+}
+
+#[test]
+fn a_mention_comes_off_a_page_with_its_remove_key_and_undo_puts_the_brackets_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    for (command, input, key) in [
+        (
+            "person.add",
+            json!({"id": PERSON, "title": "Priya Nair"}),
+            "person",
+        ),
+        (
+            "note.create",
+            json!({"id": NOTE, "title": "Kitchen plans", "body": "Ask [[Priya Nair]] about the oven."}),
+            "note",
+        ),
+    ] {
+        let done = handle.command(command, &input, key).expect("seed command");
+        assert_eq!(done.status, centraid_vault::CommandStatus::Executed);
+    }
+    let body = |handle: &Handle| -> String {
+        let vault_path = handle
+            .with_vault(|vault| Ok(vault.path().to_owned()))
+            .expect("vault path");
+        let reader = Reader::open(vault_path).expect("the note reads");
+        let answer = reader
+            .run(&note_reads::BY_ID, &Args::new().text("id", NOTE))
+            .expect("the note reads");
+        answer.rows.into_iter().next().expect("a note").body
+    };
+
+    let detail = open(&handle, &format!("person/{PERSON}"));
+    let shown = snapshot::render(detail.room.as_ref().expect("person detail"));
+    assert!(
+        shown.contains(&format!("#backlink/{NOTE}/remove")),
+        "a Mentioned in row carries its remove key: {shown}"
+    );
+    let removed = send(
+        &handle,
+        detail.instance,
+        tap(&format!("backlink/{NOTE}/remove")),
+    );
+    let rendered = snapshot::render(removed.room.as_ref().expect("person detail returns"));
+    assert!(
+        !rendered.contains(&format!("#backlink/{NOTE}")),
+        "the mention is gone from the page: {rendered}"
+    );
+    assert!(
+        rendered.contains("Undo"),
+        "removing offers Undo: {rendered}"
+    );
+    assert_eq!(body(&handle), "Ask Priya Nair about the oven.");
+
+    let restored = send(&handle, removed.instance, tap("status/undo"));
+    let rendered = snapshot::render(restored.room.as_ref().expect("person detail returns"));
+    assert!(
+        rendered.contains(&format!("#backlink/{NOTE}")),
+        "Undo puts the mention back: {rendered}"
+    );
+    assert_eq!(body(&handle), "Ask [[Priya Nair]] about the oven.");
 }
 
 #[test]

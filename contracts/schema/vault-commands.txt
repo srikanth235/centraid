@@ -60,6 +60,7 @@ history.restore_version
 history.undo
 link.add
 link.remove
+link.remove_mention
 locker.add_item
 locker.counts
 locker.duplicate_item

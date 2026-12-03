@@ -4,6 +4,8 @@ room app_place key="docs"
     filter clear=#filter/clear
       menu #docs-filter-menu
         section
+          item "Select" #filter/select
+        section
           item "Type · Any type" #filter/type
             item "Any type" checked #type/any
             item "PDFs" #type/pdf

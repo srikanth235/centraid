@@ -863,6 +863,7 @@ dependencies = [
  "base64 0.22.1",
  "centraid-api-proto",
  "centraid-core",
+ "centraid-demo",
  "centraid-design",
  "centraid-domain",
  "centraid-gateway",
