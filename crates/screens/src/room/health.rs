@@ -79,13 +79,6 @@ pub fn registry() -> Registry {
                 return Some(Box::new(DayFiguresForm::new(day.to_owned())));
             }
             if let Some(rest) = key.strip_prefix("health/workout/") {
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("health/workout/{id}"),
-                        words::workouts_title(EN),
-                    )));
-                }
                 if let Some(page) =
                     super::versions::resolve("health/workout", rest, &words::workouts_title(EN))
                 {
@@ -2433,10 +2426,8 @@ impl RoomScreen for WorkoutDetailRoom {
         let attach_menu = super::attachments::add_menu(&mut b.sel);
         blocks_out.push(blocks::attachments(attachment_rows, Some(attach_menu)));
 
-        if let Ok(connected) =
-            super::link_picker::connected(b, &self.id, Handler::Tag("link:add".to_owned()))
-        {
-            blocks_out.push(connected.linked);
+        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+            blocks_out.extend(connected.linked);
             blocks_out.extend(connected.mentioned);
         }
 
@@ -2534,7 +2525,6 @@ impl RoomScreen for WorkoutDetailRoom {
             return super::attachments::ask(kind, &self.id);
         }
         match tag {
-            "link:add" => Outcome::push(&format!("health/workout/{}/link", self.id)),
             "share" => self.share(e),
             _ => Outcome::default(),
         }

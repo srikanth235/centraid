@@ -89,13 +89,6 @@ pub fn registry() -> Registry {
                         reply_failed: String::new(),
                     }));
                 }
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("calendar/event/{id}"),
-                        words::app_title(EN),
-                    )));
-                }
                 if let Some(page) =
                     super::versions::resolve("calendar/event", rest, &words::app_title(EN))
                 {
@@ -2907,9 +2900,9 @@ impl RoomScreen for EventDetailRoom {
             content.push(blocks::attachments(rows, None));
         }
 
-        match super::link_picker::connected(b, &self.id, Handler::Tag("link:add".to_owned())) {
+        match super::link_picker::connected(b, &self.id) {
             Ok(connected) => {
-                content.push(connected.linked);
+                content.extend(connected.linked);
                 content.extend(connected.mentioned);
             }
             Err(sentence) => return event_detail_failed(b, &self.key(), &sentence),
@@ -3065,9 +3058,6 @@ impl RoomScreen for EventDetailRoom {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
-        }
-        if tag == "link:add" {
-            return Outcome::push(&format!("calendar/event/{}/link", self.id));
         }
         if tag == "event:reply"
             && let Some(url) = self.reply_to.clone()

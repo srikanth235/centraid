@@ -428,6 +428,16 @@ fn remove_mention(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: RemoveMentionInput = ctx.parse_input()?;
     let source = crate::id::parse_id_bytes(&input.source)?;
     let target = crate::id::parse_id_bytes(&input.target)?;
+    let changed = unlink(ctx, &input.source, &source, &target)?;
+    with_rev(
+        ctx,
+        &input.source,
+        serde_json::json!({ "id": input.source, "unlinked": changed }),
+    )
+}
+
+/// Write the plain title back for every `[[title]]` of `source` that names `target`.
+fn unlink(ctx: &CommandCtx<'_, '_>, source_id: &str, source: &[u8], target: &[u8]) -> Result<bool> {
     let connection = ctx.connection();
     let named: Vec<(String, String)> = connection
         .prepare_cached("SELECT slot, wikilink FROM mention WHERE source_id = ?1 AND to_id = ?2")?
@@ -439,27 +449,38 @@ fn remove_mention(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     for (slot, title) in named {
         by_slot.entry(slot).or_default().insert(title);
     }
-    let (now, _) = words(connection, &source)?;
+    let (now, _) = words(connection, source)?;
     let mut changed = false;
     for (slot, titles) in &by_slot {
         let Some(text) = now.get(slot) else {
             continue;
         };
-        let rewritten = unwikilink(text, &titles.iter().cloned().collect());
+        let rewritten = unwikilink(text, titles);
         if rewritten == *text {
             continue;
         }
-        changed |= set_words(ctx, &input.source, &source, slot, &rewritten)?;
+        changed |= set_words(ctx, source_id, source, slot, &rewritten)?;
     }
     if changed {
-        ctx.touch(&input.source)?;
-        crate::commands::note::clear_teaching_starter(ctx, &input.source)?;
+        ctx.touch(source_id)?;
+        crate::commands::note::clear_teaching_starter(ctx, source_id)?;
     }
-    with_rev(
-        ctx,
-        &input.source,
-        serde_json::json!({ "id": input.source, "unlinked": changed }),
-    )
+    Ok(changed)
+}
+
+/// A purged item is no longer anything a mention can name: every text that pinned or resolved to
+/// it reads as the plain title, in the same commit.
+pub(crate) fn unlink_purged(ctx: &CommandCtx<'_, '_>, target: &[u8]) -> Result<()> {
+    let sources: Vec<Vec<u8>> = ctx
+        .connection()
+        .prepare_cached("SELECT DISTINCT source_id FROM mention WHERE to_id = ?1")?
+        .query_map([target], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for source in sources {
+        let id = crate::id::format_id_bytes(&source)?;
+        unlink(ctx, &id, &source, target)?;
+    }
+    Ok(())
 }
 
 fn set_words(

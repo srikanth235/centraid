@@ -217,8 +217,6 @@ catalog! {
     plain footer_photo = ("Photo", "Photo");
     plain footer_kind_size = ("{kind} · {size}", "{kind} · {size}");
     plain attachment_unavailable = ("The attachment could not be added.", "The attachment could not be added.");
-    plain link_picker_title = ("Add a link", "Add a link");
-    plain link_add = ("Add link", "Add link");
     plain link_remove_named = ("Remove link to {title}", "Remove link to {title}");
     plain mention_remove_named = ("Remove mention in {title}", "Remove mention in {title}");
     plain link_kind_document = ("Document", "Document");
@@ -232,9 +230,6 @@ catalog! {
     plain link_kind_locker_item = ("Locker item", "Locker item");
     plain link_kind_item = ("Item", "Item");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
-    plain link_search_label = ("Find an item", "Find an item");
-    plain link_results = ("Matching items", "Matching items");
-    plain link_no_results = ("No matching items", "No matching items");
     plain link_unavailable = ("This link could not be added.", "This link could not be added.");
     plain export_headline = ("Choose what to export", "Choose what to export");
     plain share_entry = ("Share", "Share");

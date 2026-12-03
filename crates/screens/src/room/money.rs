@@ -190,13 +190,6 @@ pub fn registry() -> Registry {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
             if let Some(rest) = key.strip_prefix("money/txn/") {
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("money/txn/{id}"),
-                        words::title(EN),
-                    )));
-                }
                 if let Some(page) = super::versions::resolve("money/txn", rest, &words::title(EN)) {
                     return Some(page);
                 }
@@ -2446,10 +2439,8 @@ impl RoomScreen for TxnDetailRoom {
         let attach_menu = super::attachments::add_menu(&mut b.sel);
         blocks_out.push(blocks::attachments(att_rows, Some(attach_menu)));
 
-        if let Ok(connected) =
-            super::link_picker::connected(b, &self.id, Handler::Tag("link:add".to_owned()))
-        {
-            blocks_out.push(connected.linked);
+        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+            blocks_out.extend(connected.linked);
             blocks_out.extend(connected.mentioned);
         }
 
@@ -2501,9 +2492,6 @@ impl RoomScreen for TxnDetailRoom {
         }
         if let Some(kind) = tag.strip_prefix("attach:") {
             return super::attachments::ask(kind, &self.id);
-        }
-        if tag == "link:add" {
-            return Outcome::push(&format!("money/txn/{}/link", self.id));
         }
         if tag == "share" {
             let reader = match e.door.reader() {

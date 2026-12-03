@@ -65,13 +65,6 @@ pub fn registry() -> Registry {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
             if let Some(rest) = key.strip_prefix("locker/item/") {
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("locker/item/{id}"),
-                        words::title(EN),
-                    )));
-                }
                 if let Some(id) = rest.strip_suffix("/field/new") {
                     return Some(Box::new(AddFieldForm::new(id.to_owned())));
                 }
@@ -1153,10 +1146,8 @@ impl RoomScreen for LockerDetailRoom {
             blocks_out.push(blocks::attachments(rows, None));
         }
 
-        if let Ok(connected) =
-            super::link_picker::connected(b, &self.id, Handler::Tag("link:add".to_owned()))
-        {
-            blocks_out.push(connected.linked);
+        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+            blocks_out.extend(connected.linked);
             blocks_out.extend(connected.mentioned);
         }
 
@@ -1287,9 +1278,6 @@ impl RoomScreen for LockerDetailRoom {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
-        }
-        if tag == "link:add" {
-            return Outcome::push(&format!("locker/item/{}/link", self.id));
         }
         if let Some((kind, id)) = tag
             .strip_prefix("open:")

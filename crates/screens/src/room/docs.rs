@@ -1303,13 +1303,6 @@ pub fn registry() -> Registry {
                 }));
             }
             if let Some(rest) = key.strip_prefix("docs/doc/") {
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("docs/doc/{id}"),
-                        words::title(EN),
-                    )));
-                }
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(TextDocForm::edit_doc(id.to_owned())));
                 }
@@ -2025,6 +2018,7 @@ impl RoomScreen for DocDetail {
                         kind: wire::RoomRichSpanKind::Link,
                         hue_key: String::new(),
                         selector_id: String::new(),
+                        label: None,
                     },
                     text_doc.then_some(&mut check as rich_text::CheckSelector<'_>),
                 );
@@ -2111,10 +2105,8 @@ impl RoomScreen for DocDetail {
             content.push(blocks::attachments(items, None));
         }
 
-        if let Ok(connected) =
-            super::link_picker::connected(b, &self.id, Handler::Tag("link:add".to_owned()))
-        {
-            content.push(connected.linked);
+        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+            content.extend(connected.linked);
             content.extend(connected.mentioned);
         }
 
@@ -2252,9 +2244,6 @@ impl RoomScreen for DocDetail {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
-        }
-        if tag == "link:add" {
-            return Outcome::push(&format!("docs/doc/{}/link", self.id));
         }
         if let Some(out) = super::export::handle(e, tag, input) {
             return out;

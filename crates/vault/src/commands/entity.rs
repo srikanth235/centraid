@@ -1048,6 +1048,7 @@ pub(crate) fn purge_one(
             "DELETE FROM edge WHERE label_id = ?1 AND label_id <> x''",
             [id_bytes],
         )?;
+        crate::commands::mention::unlink_purged(ctx, &id_bytes)?;
         connection.execute("DELETE FROM entity WHERE id = ?1", [id_bytes])?;
         purged.push(id.to_owned());
     }

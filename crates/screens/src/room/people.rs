@@ -126,13 +126,6 @@ pub fn registry() -> Registry {
                 }));
             }
             if let Some(rest) = key.strip_prefix("person/") {
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("person/{id}"),
-                        words::title(EN),
-                    )));
-                }
                 if let Some(page) = super::versions::resolve("person", rest, &words::title(EN)) {
                     return Some(page);
                 }
@@ -1924,10 +1917,8 @@ impl RoomScreen for PersonDetail {
         let attach_menu = super::attachments::add_menu(&mut b.sel);
         blocks_out.push(blocks::attachments(attach_items, Some(attach_menu)));
 
-        if let Ok(connected) =
-            super::link_picker::connected(b, &self.id, Handler::Tag("footer:add_link".to_owned()))
-        {
-            blocks_out.push(connected.linked);
+        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+            blocks_out.extend(connected.linked);
             blocks_out.extend(connected.mentioned);
         }
 
@@ -2093,9 +2084,6 @@ impl RoomScreen for PersonDetail {
         }
         if let Some(kind) = tag.strip_prefix("attach:") {
             return super::attachments::ask(kind, &self.id);
-        }
-        if tag == "footer:add_link" {
-            return Outcome::push(&format!("person/{}/link", self.id));
         }
         if tag == "catch_up" {
             let act = Act::new(

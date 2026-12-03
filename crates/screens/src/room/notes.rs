@@ -100,13 +100,6 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/linked") {
                     return Some(Box::new(NoteLinkedSheet { id: id.to_owned() }));
                 }
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("notes/note/{id}"),
-                        words::title(EN),
-                    )));
-                }
                 if let Some(page) = super::versions::resolve_restoring(
                     "notes/note",
                     rest,
@@ -423,12 +416,16 @@ fn build_note_row(
 /// is a mention chip, another item a link in its app's colour, a title nothing carries a missing
 /// link. A title the rows do not hold yet (words not saved) is a plain link.
 fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::RoomRichLine> {
-    let mut targets: BTreeMap<String, Option<(String, String)>> = BTreeMap::new();
+    let mut targets: BTreeMap<String, Option<(String, String, String)>> = BTreeMap::new();
     if let Some(id) = id
         && let Ok(rows) = b.run(&reads::MENTIONS, &Args::new().text("id", id))
     {
         for row in rows.rows {
-            let target = row.to_id.zip(row.target_kind);
+            let target = row
+                .to_id
+                .zip(row.target_kind)
+                .zip(row.target_title)
+                .map(|((id, kind), title)| (id, kind, title));
             let slot = targets
                 .entry(row.wikilink.to_ascii_lowercase())
                 .or_insert(None);
@@ -448,7 +445,8 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
         &mut b.sel,
         body,
         |sel, title| match targets.get(&title.to_ascii_lowercase()) {
-            Some(Some((to_id, kind))) => rich_text::LinkTarget {
+            Some(Some((to_id, kind, label))) => rich_text::LinkTarget {
+                label: Some(label.clone()),
                 kind: if kind == "person" {
                     wire::RoomRichSpanKind::Mention
                 } else {
@@ -463,6 +461,7 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
             Some(None) => {
                 missing += 1;
                 rich_text::LinkTarget {
+                    label: None,
                     kind: wire::RoomRichSpanKind::Missing,
                     hue_key: String::new(),
                     selector_id: sel.on(
@@ -472,6 +471,7 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
                 }
             }
             None => rich_text::LinkTarget {
+                label: None,
                 kind: wire::RoomRichSpanKind::Link,
                 hue_key: String::new(),
                 selector_id: String::new(),
@@ -2225,7 +2225,7 @@ impl RoomScreen for NoteAttachmentsSheet {
     }
 }
 
-/// The note menu's Linked to: what the note links to, the notes that mention it, and Add link.
+/// The note menu's Linked to: what the note links to and the notes that mention it.
 struct NoteLinkedSheet {
     id: String,
 }
@@ -2238,12 +2238,8 @@ impl RoomScreen for NoteLinkedSheet {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let title = stored_title(b, &self.id);
         let mut content = Vec::new();
-        if let Ok(connected) = super::link_picker::connected(
-            b,
-            &self.id,
-            Handler::Open(format!("notes/note/{}/link", self.id)),
-        ) {
-            content.push(connected.linked);
+        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+            content.extend(connected.linked);
             content.extend(connected.mentioned);
         }
         room(wire::RoomKind::Sheet, &self.key())

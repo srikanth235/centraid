@@ -182,13 +182,6 @@ pub fn registry() -> Registry {
                 return Some(Box::new(TaskListDetail::new(rest.to_owned())));
             }
             if let Some(rest) = key.strip_prefix("reminders/task/") {
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("reminders/task/{id}"),
-                        words::app_title(EN),
-                    )));
-                }
                 if let Some(page) =
                     super::versions::resolve("reminders/task", rest, &words::app_title(EN))
                 {
@@ -2576,10 +2569,8 @@ impl RoomScreen for TaskDetailRoom {
             content.push(blocks::attachments(rows, None));
         }
 
-        if let Ok(connected) =
-            super::link_picker::connected(b, &self.id, Handler::Tag("link:add".to_owned()))
-        {
-            content.push(connected.linked);
+        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+            content.extend(connected.linked);
             content.extend(connected.mentioned);
         }
 
@@ -2725,9 +2716,6 @@ impl RoomScreen for TaskDetailRoom {
         }
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
-        }
-        if tag == "link:add" {
-            return Outcome::push(&format!("reminders/task/{}/link", self.id));
         }
         if tag == "task:trash" {
             let act = Act::new("entity.trash", json!({ "ids": [self.id] }));

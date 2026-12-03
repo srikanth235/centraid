@@ -192,13 +192,6 @@ pub fn registry() -> Registry {
                 return Some(Box::new(SlideshowStage { id: id.to_owned() }));
             }
             if let Some(rest) = key.strip_prefix("photos/photo/") {
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("photos/photo/{id}"),
-                        words::title(EN),
-                    )));
-                }
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(editor::PhotoEditor::new(id.to_owned())));
                 }
@@ -1493,10 +1486,8 @@ impl RoomScreen for PhotoViewer {
             details_blocks.push(blocks::attachments(items, Some(add_menu)));
         }
 
-        if let Ok(connected) =
-            super::link_picker::connected(b, &self.id, Handler::Tag("link:add".to_owned()))
-        {
-            details_blocks.push(connected.linked);
+        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+            details_blocks.extend(connected.linked);
             details_blocks.extend(connected.mentioned);
         }
 
@@ -1747,9 +1738,6 @@ impl RoomScreen for PhotoViewer {
         }
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
-        }
-        if tag == "link:add" {
-            return Outcome::push(&format!("photos/photo/{}/link", self.id));
         }
         if tag == "edited-copy" {
             return Outcome::push(&format!("photos/photo/{}/edited-copy", self.id));
