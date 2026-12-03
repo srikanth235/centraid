@@ -48,7 +48,7 @@ fn stream(p: &Handle, id: &str, len: u64, ty: &str) -> String {
     expected
 }
 
-fn first_backup(count: usize, size: u64, ty: &str) {
+fn first_backup(count: usize, size: u64, ty: &str, already_discovered: bool) {
     let home = gateway();
     let dir = tempfile::tempdir().unwrap();
     let p = phone_with(dir.path(), |c| c.with_staging_ceiling(8 * MIB));
@@ -60,9 +60,11 @@ fn first_backup(count: usize, size: u64, ty: &str) {
         &json!({"title":"Before first backup","body":"Read me first","format":"plain"}),
         "saved",
     );
-    pair(&p, &home);
-    drain(&p, at_home());
-    assert!(home.writer(&vault_id()).1.is_some());
+    if !already_discovered {
+        pair(&p, &home);
+        drain(&p, at_home());
+        assert!(home.writer(&vault_id()).1.is_some());
+    }
     for i in 0..count {
         let id = format!("resource-{i}");
         let hash = stream(&p, &id, size, ty);
@@ -78,7 +80,7 @@ fn first_backup(count: usize, size: u64, ty: &str) {
             &format!("follow-{id}"),
         );
         inventory.insert(id, hash);
-        if (i + 1) % 64 == 0 || i + 1 == count {
+        if !already_discovered && ((i + 1) % 64 == 0 || i + 1 == count) {
             let pass = drain(&p, at_home());
             assert!(
                 pass.need_bytes.is_empty(),
@@ -86,6 +88,26 @@ fn first_backup(count: usize, size: u64, ty: &str) {
             );
             assert_eq!(status(&p).content_confirmed, (i + 1) as u64);
         }
+    }
+    if already_discovered {
+        pair(&p, &home);
+        let mut unread = inventory.clone();
+        loop {
+            let pass = drain(&p, at_home());
+            assert!(home.writer(&vault_id()).1.is_some());
+            if pass.need_bytes.is_empty() {
+                break;
+            }
+            for item in pass.need_bytes {
+                let expected = unread
+                    .remove(&item.os_ref)
+                    .expect("only one extra source read");
+                assert_eq!(stream(&p, &item.os_ref, size, ty), expected);
+            }
+            assert!(status(&p).spool_bytes <= 8 * MIB);
+        }
+        assert!(unread.is_empty());
+        assert_eq!(status(&p).content_confirmed, count as u64);
     }
     let records = rows(&dir.path().join("vault.db"));
     p.close();
@@ -110,17 +132,29 @@ fn first_backup(count: usize, size: u64, ty: &str) {
 
 #[test]
 fn connected_discovery_streams_a_video_larger_than_staging() {
-    first_backup(1, 13 * MIB, "video/mp4");
+    first_backup(1, 13 * MIB, "video/mp4", false);
 }
 
 #[test]
 #[ignore = "writes and restores a GiB through a local gateway"]
 fn one_gib_original() {
-    first_backup(1, 1024 * MIB, "video/mp4");
+    first_backup(1, 1024 * MIB, "video/mp4", false);
 }
 
 #[test]
 #[ignore = "writes and restores a GiB through a local gateway"]
 fn one_gib_photo_library() {
-    first_backup(1024, MIB, "image/jpeg");
+    first_backup(1024, MIB, "image/jpeg", false);
+}
+
+#[test]
+#[ignore = "discovers a GiB before pairing and restores through a local gateway"]
+fn already_discovered_one_gib_photo_library() {
+    first_backup(1024, MIB, "image/jpeg", true);
+}
+
+#[test]
+#[ignore = "discovers a GiB before pairing and restores through a local gateway"]
+fn already_discovered_one_gib_original() {
+    first_backup(1, 1024 * MIB, "video/mp4", true);
 }
