@@ -1857,6 +1857,22 @@
       "x": 5170,
       "y": 3480
     },
+    "EventMention.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "12 · Event description, the @ sheet",
+      "w": 390,
+      "x": 5640,
+      "y": 3480
+    },
+    "EventMentionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "12 · Event description, the @ sheet · dark",
+      "w": 390,
+      "x": 5640,
+      "y": 3480
+    },
     "EventOccurrenceEdit.dc.html": {
       "h": 844,
       "page": "light",
@@ -3280,6 +3296,22 @@
       "w": 390,
       "x": 4160,
       "y": 29520
+    },
+    "NoteMention.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A note, the @ sheet",
+      "w": 390,
+      "x": 940,
+      "y": 11600
+    },
+    "NoteMentionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A note, the @ sheet · dark",
+      "w": 390,
+      "x": 940,
+      "y": 11600
     },
     "NoteMenu.dc.html": {
       "h": 844,
@@ -6160,6 +6192,7 @@
     "CalendarStyleEdit.dc.html",
     "CustomRepeat.dc.html",
     "EventEditorRows.dc.html",
+    "EventMention.dc.html",
     "EventOccurrenceEdit.dc.html",
     "EventCancelConfirm.dc.html",
     "ImportReminders.dc.html",
@@ -6191,6 +6224,7 @@
     "MoneySearch.dc.html",
     "NotesHome.dc.html",
     "NoteEditor.dc.html",
+    "NoteMention.dc.html",
     "PhotosLibrary.dc.html",
     "PhotoViewer.dc.html",
     "PhotoViewerInfo.dc.html",
@@ -6277,6 +6311,7 @@
     "CalendarStyleEditDark.dc.html",
     "CustomRepeatDark.dc.html",
     "EventEditorRowsDark.dc.html",
+    "EventMentionDark.dc.html",
     "ImportRemindersDark.dc.html",
     "LockerDark.dc.html",
     "LockerItemDark.dc.html",
@@ -6299,6 +6334,7 @@
     "MoneySearchDark.dc.html",
     "NotesHomeDark.dc.html",
     "NoteEditorDark.dc.html",
+    "NoteMentionDark.dc.html",
     "PhotosLibraryDark.dc.html",
     "PhotoViewerDark.dc.html",
     "PhotoViewerInfoDark.dc.html",
