@@ -88,7 +88,12 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     (
         "kernel",
         "mention",
-        "The `[[title]]` links of a note, rebuilt every time it is saved: the words, and the item they resolve to once something carries that title.",
+        "The `[[title]]` links of an item's own words (a note, an event, a task, a touch, a workout, a transaction), rebuilt when the words change: the words, the item they resolve to once something carries that title, and the item the member picked when they chose one from the `@` sheet.",
+    ),
+    (
+        "kernel",
+        "mention_pin",
+        "The item the member picked for a `[[title]]` in a text, kept after the words go so an Undo or a restored version compiles back to the same item.",
     ),
     (
         "kernel",

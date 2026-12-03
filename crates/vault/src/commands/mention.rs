@@ -25,9 +25,10 @@
 //! A pick from the `@` sheet comes with the command as `mentions: [{title, id}]`
 //! ([`stage_pins`]); the row it compiles to carries `pin_id` and means that item alone, whatever
 //! else carries the title, and survives the target's rename. The stored words stay `[[Title]]`.
-//! A pin lives as long as its `[[Title]]` is in the words: the next compile reads the pins the rows
-//! hold, so editing around it keeps it, and deleting the words drops it. A typed `[[X]]` has no
-//! pin and means every live item titled X.
+//! The pick is kept in `mention_pin`, per source, text and title, after the words go: an Undo, a
+//! restored version or the words typed again mean the same item, and the pick goes with its item or
+//! its source. A `[[X]]` in a text where nothing was picked has no pin and means every live item
+//! titled X.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -291,12 +292,9 @@ fn rebuild(
     staged: &HashMap<String, Vec<u8>>,
 ) -> Result<()> {
     let mut pins: HashMap<String, Vec<u8>> = connection
-        .prepare_cached(
-            "SELECT wikilink, pin_id FROM mention
-              WHERE source_id = ?1 AND slot = ?2 AND pin_id IS NOT NULL",
-        )?
+        .prepare_cached("SELECT title, pin_id FROM mention_pin WHERE source_id = ?1 AND slot = ?2")?
         .query_map(rusqlite::params![source, slot], |row| {
-            Ok((row.get::<_, String>(0)?.to_lowercase(), row.get(1)?))
+            Ok((row.get::<_, String>(0)?, row.get(1)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
     pins.extend(staged.iter().map(|(title, id)| (title.clone(), id.clone())));
@@ -311,6 +309,10 @@ fn rebuild(
         "INSERT INTO mention (source_id, slot, ordinal, wikilink, to_id, pin_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
+    let mut remember = connection.prepare_cached(
+        "INSERT INTO mention_pin (source_id, slot, title, pin_id) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (source_id, slot, title) DO UPDATE SET pin_id = excluded.pin_id",
+    )?;
     let mut ordinal: i64 = 0;
     'words: for title in wikilinks(text) {
         let pinned = match pins.get(&title.to_lowercase()) {
@@ -320,6 +322,12 @@ fn rebuild(
             _ => None,
         };
         let rows: Vec<Row> = if let Some(target) = pinned {
+            remember.execute(rusqlite::params![
+                source,
+                slot,
+                title.to_lowercase(),
+                target
+            ])?;
             vec![(Some(target.clone()), Some(target))]
         } else {
             let targets = named

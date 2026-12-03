@@ -323,6 +323,18 @@ CREATE TABLE mention (
 CREATE INDEX mention_by_target ON mention(to_id, source_id) WHERE to_id IS NOT NULL;
 CREATE INDEX mention_by_words  ON mention(wikilink COLLATE NOCASE) WHERE to_id IS NULL;
 CREATE INDEX mention_by_pin    ON mention(pin_id) WHERE pin_id IS NOT NULL;
+-- What the member picked for a `[[title]]`, kept after the words go: an Undo or a restored version that
+-- brings the words back compiles them to the same item, not to whatever carries the title now. Key
+-- `(source_id, slot, title)` with the title folded; the pick goes when its item or its source does.
+CREATE TABLE mention_pin (
+  source_id BLOB NOT NULL CHECK (length(source_id) = 16),
+  slot      TEXT NOT NULL DEFAULT '',
+  title     TEXT NOT NULL CHECK (length(trim(title)) > 0),
+  pin_id    BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(pin_id) = 16),
+  PRIMARY KEY (source_id, slot, title),
+  FOREIGN KEY (source_id) REFERENCES entity(id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX mention_pin_by_item ON mention_pin(pin_id);
 CREATE TRIGGER mention_target_is_linkable BEFORE INSERT ON mention
   WHEN new.to_id IS NOT NULL AND EXISTS (
     SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind WHERE e.id = new.to_id AND k.linkable = 0)
