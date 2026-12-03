@@ -1102,7 +1102,7 @@ fn note_menu_carries_attachments_and_links_as_counted_sheets() {
     let linked_room = linked.room.expect("linked sheet");
     assert_eq!(linked_room.kind(), wire::RoomKind::Sheet);
     let linked_text = snapshot::render(&linked_room);
-    assert!(linked_text.contains("Add link"), "{linked_text}");
+    assert!(!linked_text.contains("Add link"), "{linked_text}");
 }
 
 #[test]

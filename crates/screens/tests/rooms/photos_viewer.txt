@@ -46,5 +46,3 @@ room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
               item "Add file" sym="Paperclip" #attach/add/file
             section
               item "Scan" sym="Camera" #attach/add/scan
-        linked
-          add "Add link" #footer/linked/add

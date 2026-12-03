@@ -474,17 +474,6 @@ fn emit_review_room_artifacts_when_opted_in() {
         &mut fixtures,
     );
 
-    let link_picker = open(&people, &format!("person/{PERSON}/link"), "home", false);
-    stage_fixture(
-        &root,
-        "people_link_picker.pb",
-        &link_picker,
-        &format!("person/{PERSON}/link"),
-        "Link picker with another registered person available; no link has been committed",
-        "room_link_picker::link_picker_adds_a_search_result_and_undoes_the_link",
-        &mut fixtures,
-    );
-
     // Earlier detail sheets were opened on this tab after the root snapshot;
     // reopen the actual list before tapping its selector.
     let people_root = open(&people, "people", "home", true);

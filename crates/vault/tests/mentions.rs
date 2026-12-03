@@ -287,3 +287,27 @@ fn removing_a_mention_writes_the_title_back_in_whichever_field_holds_it() {
     );
     assert!(sentence.contains("no words"), "{sentence}");
 }
+
+#[test]
+fn a_purged_target_leaves_plain_text_and_a_rename_leaves_the_pin() {
+    let w = World::new("mention_purge");
+    let ana = person(&w, "Ana");
+    let list = w.made(Kind::TaskList, "Home");
+    let task = id_of(
+        &w.ok(
+            "task.add",
+            json!({ "title": "Call", "parent_id": list, "description": "Ring [[Ana]] today",
+                    "mentions": [{ "title": "Ana", "id": &ana }] }),
+        ),
+        "id",
+    );
+    w.ok("entity.retitle", json!({ "id": &ana, "title": "Anabel" }));
+    assert_eq!(rows(&w, &task)[0].2.as_deref(), Some(ana.as_str()));
+    w.ok("entity.trash", json!({ "ids": [&ana] }));
+    w.ok("entity.purge", json!({ "id": &ana }));
+    assert_eq!(
+        w.one::<String>("SELECT description FROM task WHERE id = ?1", &[&task]),
+        "Ring Ana today"
+    );
+    assert!(rows(&w, &task).is_empty());
+}

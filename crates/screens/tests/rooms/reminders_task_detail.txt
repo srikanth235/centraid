@@ -29,5 +29,3 @@ room pushed_page key="reminders/task/01900000-0000-7000-8000-000000000202"
             item "Star" #sub/01900000-0000-7000-8000-000000000204/menu/star
             item "Select" #sub/01900000-0000-7000-8000-000000000204/menu/select
             item "Move to trash" destructive #sub/01900000-0000-7000-8000-000000000204/menu/trash
-    linked
-      add "Add link" #footer/linked/add
