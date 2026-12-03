@@ -41,6 +41,9 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
       add "Add link" #footer/linked/add
     mentioned_in "Mentioned in"
       row #backlink/01900000-0000-7000-8000-000000000060 "Kitchen plans" remove="Remove mention in Kitchen plans" #backlink/01900000-0000-7000-8000-000000000060/remove
+    mentioned_in "Around this"
+      row #around/01900000-0000-7000-8000-000000000080 "Call" meta="Item"
+      row #around/01900000-0000-7000-8000-000000000060 "Kitchen plans" meta="Note"
     section #with/notes "Notes"
       row #with/notes/01900000-0000-7000-8000-000000000060 "Kitchen plans"
     earlier_versions "4 earlier versions" count=4 #earlier

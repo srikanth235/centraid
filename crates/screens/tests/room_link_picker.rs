@@ -221,7 +221,12 @@ fn link_picker_adds_a_search_result_and_undoes_the_link() {
 
     let undone = send(&handle, added.instance, tap("status/undo"));
     let rendered = snapshot::render(undone.room.as_ref().expect("person detail returns"));
-    assert!(!rendered.contains("Kitchen plans"), "{rendered}");
+    // The note is dated the same day, so Around this may still list it; the link itself is gone.
+    let connected = rendered
+        .split("mentioned_in \"Around this\"")
+        .next()
+        .unwrap_or("");
+    assert!(!connected.contains("Kitchen plans"), "{rendered}");
 
     let relinked = send(&handle, undone.instance, tap("footer/linked/add"));
     let searched = send(
@@ -240,8 +245,12 @@ fn link_picker_adds_a_search_result_and_undoes_the_link() {
         tap(&format!("linked/{NOTE}/remove")),
     );
     let rendered = snapshot::render(removed.room.as_ref().expect("person detail returns"));
+    let connected = rendered
+        .split("mentioned_in \"Around this\"")
+        .next()
+        .unwrap_or("");
     assert!(
-        !rendered.contains("Kitchen plans"),
+        !connected.contains("Kitchen plans"),
         "unlink removes the target: {rendered}"
     );
     assert!(rendered.contains("Undo"), "unlink offers Undo: {rendered}");

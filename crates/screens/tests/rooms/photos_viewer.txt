@@ -49,13 +49,11 @@ room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
         linked
           add "Add link" #footer/linked/add
         mentioned_in "Around this"
-          row #around/01900000-0000-7000-8000-000000003070 "Sunset Picnic" meta="Event · Same place" menu_key
-            menu #around/01900000-0000-7000-8000-000000003070/menu
-              section
-                item "Link" #around/01900000-0000-7000-8000-000000003070/link
-                item "Hide" #around/01900000-0000-7000-8000-000000003070/hide
-          row #around/01900000-0000-7000-8000-000000003030 "Homed Whiteboard Snap" meta="Photo · Around the same time" menu_key
-            menu #around/01900000-0000-7000-8000-000000003030/menu
-              section
-                item "Link" #around/01900000-0000-7000-8000-000000003030/link
-                item "Hide" #around/01900000-0000-7000-8000-000000003030/hide
+          row #around/01900000-0000-7000-8000-000000003070 "Sunset Picnic" meta="Event"
+          row #around/01900000-0000-7000-8000-000000003030 "Homed Whiteboard Snap" meta="Photo"
+          row #around/01900000-0000-7000-8000-000000001020 "Trip Plan" meta="Note"
+          row #around/01900000-0000-7000-8000-000000001030 "Reading List" meta="Note"
+          row #around/01900000-0000-7000-8000-000000001040 "Morning Walk" meta="Note"
+          row #around/01900000-0000-7000-8000-000000002030 "Lease Summary" meta="Document"
+          row #around/01900000-0000-7000-8000-000000002040 "W-2 Form.pdf" meta="Document"
+          row #around/01900000-0000-7000-8000-000000002050 "Homed Receipt Capture.pdf" meta="Document"

@@ -25,8 +25,4 @@ room pushed_page key="calendar/event/01900000-0000-7000-8000-000000000102"
     linked
       add "Add link" #footer/linked/add
     mentioned_in "Around this"
-      row #around/01900000-0000-7000-8000-000000000103 "Design review" meta="Event · Around the same time" menu_key
-        menu #around/01900000-0000-7000-8000-000000000103/menu
-          section
-            item "Link" #around/01900000-0000-7000-8000-000000000103/link
-            item "Hide" #around/01900000-0000-7000-8000-000000000103/hide
+      row #around/01900000-0000-7000-8000-000000000103 "Design review" meta="Event"
