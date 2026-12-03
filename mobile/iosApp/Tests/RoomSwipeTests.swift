@@ -2,24 +2,32 @@ import XCTest
 @testable import CentraidApp
 
 final class RoomSwipeTests: XCTestCase {
+    private let key = RoomSwipeMath.minKeyWidth
+
     func testAShortSwipeCloses() {
-        XCTAssertFalse(RoomSwipeMath.restsOpen(translation: -30, wasOpen: false))
+        XCTAssertFalse(RoomSwipeMath.restsOpen(translation: -30, wasOpen: false, key: key))
     }
 
     func testASwipePastHalfTheKeyRestsOpenOnTheKey() {
-        XCTAssertTrue(RoomSwipeMath.restsOpen(translation: -50, wasOpen: false))
+        XCTAssertTrue(RoomSwipeMath.restsOpen(translation: -50, wasOpen: false, key: key))
     }
 
     func testAFullSwipeOnlyRevealsTheKey() {
-        XCTAssertEqual(RoomSwipeMath.reach(translation: -400, wasOpen: false), RoomSwipeMath.keyWidth)
-        XCTAssertTrue(RoomSwipeMath.restsOpen(translation: -400, wasOpen: false))
+        XCTAssertEqual(RoomSwipeMath.reach(translation: -400, wasOpen: false, key: key), key)
+        XCTAssertTrue(RoomSwipeMath.restsOpen(translation: -400, wasOpen: false, key: key))
     }
 
     func testAnOpenRowSwipedBackCloses() {
-        XCTAssertFalse(RoomSwipeMath.restsOpen(translation: 60, wasOpen: true))
+        XCTAssertFalse(RoomSwipeMath.restsOpen(translation: 60, wasOpen: true, key: key))
     }
 
     func testTheRowNeverSlidesTowardItsTrailingEdge() {
-        XCTAssertEqual(RoomSwipeMath.reach(translation: 50, wasOpen: false), 0)
+        XCTAssertEqual(RoomSwipeMath.reach(translation: 50, wasOpen: false, key: key), 0)
+    }
+
+    func testTheKeyWidensToItsLabelButNeverNarrowsBelowAThumb() {
+        XCTAssertEqual(RoomSwipeMath.keyWidth(label: 40), RoomSwipeMath.minKeyWidth)
+        XCTAssertEqual(RoomSwipeMath.keyWidth(label: 112.3), 113)
+        XCTAssertEqual(RoomSwipeMath.reach(translation: -400, wasOpen: false, key: 113), 113)
     }
 }

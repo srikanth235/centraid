@@ -620,6 +620,7 @@ struct RoomRowBlock: View {
     @Environment(\.appAccent) private var accent
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.rowInCard) private var inCard
+    @State private var swiping = false
 
     private var inset: CGFloat { inCard == .no ? CentraidGeometry.pageMargin : 14 }
 
@@ -629,7 +630,9 @@ struct RoomRowBlock: View {
     var body: some View {
         let content = Group {
             if !row.selectorID.isEmpty {
-                Button { onTap(row.selectorID) } label: { rowBody }
+                Button {
+                    if !swiping { onTap(row.selectorID) }
+                } label: { rowBody }
                     .buttonStyle(KitRowPress())
             } else {
                 rowBody
@@ -640,7 +643,7 @@ struct RoomRowBlock: View {
         .modifier(RoomOptionalA11y(label: row.a11YLabel))
         .modifier(OptionalIdentifier(identifier: row.selectorID))
         .modifier(RoomContextMenuModifier(menu: row.hasMenu ? row.menu : nil, onTap: onTap))
-        .modifier(RoomSwipeModifier(swipe: row.hasSwipe ? row.swipe : nil, onTap: onTap))
+        .modifier(RoomSwipeModifier(swipe: row.hasSwipe ? row.swipe : nil, swiping: $swiping, onTap: onTap))
         .overlay(alignment: .trailing) {
             // A TRAILING ✕ THAT TAKES THE ROW OFF ITS LIST (a hand-made link, a mention): visible, so no
             // verb lives only on a long-press, and its own element, so it is read as "Remove link to X".
@@ -869,16 +872,20 @@ private struct RoomContextMenuModifier: ViewModifier {
 /// A TRAILING SWIPE REVEALS ITS KEY AND NEVER PERFORMS IT: no full swipe, so a slip never trashes a
 /// row, the same rule as Android's `KitSwipeRow`. The key's tap commits.
 enum RoomSwipeMath {
-    static let keyWidth: CGFloat = 76
+    static let minKeyWidth: CGFloat = 76
+
+    static func keyWidth(label: CGFloat) -> CGFloat {
+        max(minKeyWidth, label.rounded(.up))
+    }
 
     /// How far the row has slid toward its leading edge, between shut and the key's width.
-    static func reach(translation: CGFloat, wasOpen: Bool) -> CGFloat {
-        min(keyWidth, max(0, (wasOpen ? keyWidth : 0) - translation))
+    static func reach(translation: CGFloat, wasOpen: Bool, key: CGFloat) -> CGFloat {
+        min(key, max(0, (wasOpen ? key : 0) - translation))
     }
 
     /// Whether the row rests open on its key when the finger lifts: past half the key.
-    static func restsOpen(translation: CGFloat, wasOpen: Bool) -> Bool {
-        reach(translation: translation, wasOpen: wasOpen) > keyWidth / 2
+    static func restsOpen(translation: CGFloat, wasOpen: Bool, key: CGFloat) -> Bool {
+        reach(translation: translation, wasOpen: wasOpen, key: key) > key / 2
     }
 }
 
@@ -886,11 +893,12 @@ enum RoomSwipeMath {
 /// rows in a lazy stack, so there the system swipe was silently dropped.
 private struct RoomSwipeModifier: ViewModifier {
     let swipe: Centraid_Core_V1_RoomSwipe?
+    @Binding var swiping: Bool
     let onTap: (String) -> Void
 
     func body(content: Content) -> some View {
         if let swipe, !swipe.selectorID.isEmpty {
-            content.modifier(RoomTrailingSwipe(swipe: swipe, onTap: onTap))
+            content.modifier(RoomTrailingSwipe(swipe: swipe, swiping: $swiping, onTap: onTap))
         } else {
             content
         }
@@ -899,12 +907,16 @@ private struct RoomSwipeModifier: ViewModifier {
 
 private struct RoomTrailingSwipe: ViewModifier {
     let swipe: Centraid_Core_V1_RoomSwipe
+    /// Raised while a horizontal drag runs: a drag inside the row ends as a press on its button too,
+    /// which would open the row under the finger that meant to swipe it.
+    @Binding var swiping: Bool
     let onTap: (String) -> Void
 
     @Environment(\.layoutDirection) private var direction
     @Environment(\.rowInCard) private var inCard
     @State private var reach: CGFloat = 0
     @State private var isOpen = false
+    @State private var key = RoomSwipeMath.minKeyWidth
 
     private var label: String { swipe.label.isEmpty ? KitWords.DELETE : swipe.label }
     /// A trailing swipe runs toward the leading edge, which is the right in right-to-left.
@@ -937,15 +949,28 @@ private struct RoomTrailingSwipe: ViewModifier {
                     .accessibilityIdentifier(swipe.selectorID)
                 }
             }
+            .background {
+                Text(label)
+                    .kitType(.meta)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 12)
+                    .hidden()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                        key = RoomSwipeMath.keyWidth(label: $0)
+                    }
+            }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 16)
                     .onChanged { value in
                         guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                        reach = RoomSwipeMath.reach(translation: value.translation.width * toward, wasOpen: isOpen)
+                        swiping = true
+                        reach = RoomSwipeMath.reach(translation: value.translation.width * toward, wasOpen: isOpen, key: key)
                     }
                     .onEnded { value in
+                        DispatchQueue.main.async { swiping = false }
                         guard reach > 0 || isOpen else { return }
-                        setOpen(RoomSwipeMath.restsOpen(translation: value.translation.width * toward, wasOpen: isOpen))
+                        setOpen(RoomSwipeMath.restsOpen(translation: value.translation.width * toward, wasOpen: isOpen, key: key))
                     }
             )
             .accessibilityAction(named: Text(label)) { onTap(swipe.selectorID) }
@@ -953,7 +978,7 @@ private struct RoomTrailingSwipe: ViewModifier {
 
     private func setOpen(_ open: Bool) {
         withAnimation(.snappy) {
-            reach = open ? RoomSwipeMath.keyWidth : 0
+            reach = open ? key : 0
             isOpen = open
         }
     }
