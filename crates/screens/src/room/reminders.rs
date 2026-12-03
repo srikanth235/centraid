@@ -1026,7 +1026,10 @@ impl RoomScreen for SmartListPage {
             .subtitle(&subtitle)
             .back(&mut b.sel, &words::app_title(EN));
         if let Some(funnel) = funnel {
-            page = page.filter(&mut b.sel, funnel, b.ui);
+            page = page.filter_select(&mut b.sel, funnel, b.ui);
+        } else if !filtered.is_empty() {
+            let only = view::select_only(&mut b.sel);
+            page = page.filter_select(&mut b.sel, only, b.ui);
         }
         page.key(
             &mut b.sel,
@@ -1128,9 +1131,13 @@ impl RoomScreen for InboxList {
         }
         let selection = task_selection_actions(&mut b.sel, &picked, unstar);
         let selected_count = shared::selected_count(EN, picked.len() as u64);
-        let page = room(wire::RoomKind::PushedPage, &self.key())
+        let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::inbox_title(EN))
             .back(&mut b.sel, &words::app_title(EN));
+        if !answer.rows.is_empty() {
+            let only = view::select_only(&mut b.sel);
+            page = page.filter_select(&mut b.sel, only, b.ui);
+        }
         let page = if quick_add_typing(b) {
             page.key(
                 &mut b.sel,
@@ -1522,7 +1529,7 @@ impl RoomScreen for TaskListDetail {
         let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&list.title)
             .back(&mut b.sel, &words::app_title(EN))
-            .filter(&mut b.sel, funnel, b.ui);
+            .filter_select(&mut b.sel, funnel, b.ui);
         page = if quick_add_typing(b) {
             page.key(
                 &mut b.sel,
@@ -2312,7 +2319,7 @@ impl RoomScreen for TaskDetailRoom {
             &mut b.sel,
         );
 
-        let mut hero = blocks::hero(&task.title);
+        let mut hero = blocks::hero(&task.title).leading();
         if let Some(desc) = task.description.as_deref().filter(|s| !s.is_empty()) {
             hero = hero.line(desc);
         }

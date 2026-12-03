@@ -371,19 +371,13 @@ fn view_enum(lens: &str) -> wire::RoomCalendarView {
     }
 }
 
-fn visible_days(lens: &str, anchor: &str) -> Vec<String> {
-    let Some((y, m, _)) = parse_ymd(anchor) else {
+fn visible_days(lens: &str, anchor: &str, first_weekday: u32) -> Vec<String> {
+    let Some((y, _, _)) = parse_ymd(anchor) else {
         return vec![anchor.to_owned()];
     };
     match lens {
-        "week" => {
-            let weekday =
-                (ymd_to_days(y, m, parse_ymd(anchor).map_or(1, |(_, _, d)| d)) + 3).rem_euclid(7);
-            (0..7)
-                .map(|offset| shift_day(anchor, offset - weekday))
-                .collect()
-        }
-        "month" => chrome::month_grid_days(anchor),
+        "week" => chrome::week_days(anchor, first_weekday),
+        "month" => chrome::month_grid_days(anchor, first_weekday),
         "year" => {
             let days = if days_in_month(y, 2) == 29 { 366 } else { 365 };
             (0..days)
@@ -992,11 +986,11 @@ impl RoomScreen for CalendarRoot {
         }
 
         let days = match lens.as_str() {
-            "day" => chrome::week_days(&anchor),
+            "day" => chrome::week_days(&anchor, b.door.first_weekday()),
             "list" => (0..LIST_DAYS + self.list_more_days)
                 .map(|offset| shift_day(&anchor, offset))
                 .collect(),
-            _ => visible_days(&lens, &anchor),
+            _ => visible_days(&lens, &anchor, b.door.first_weekday()),
         };
         let first_day = days.first().cloned().unwrap_or_else(|| anchor.clone());
         let last_day = days.last().cloned().unwrap_or_else(|| anchor.clone());
@@ -1426,7 +1420,10 @@ impl RoomScreen for CalendarRoot {
         let at_today = match lens.as_str() {
             "month" => anchor.get(..7) == today.get(..7),
             "year" => anchor.get(..4) == today.get(..4),
-            "week" => chrome::monday_of(&anchor) == chrome::monday_of(&today),
+            "week" => {
+                let first = b.door.first_weekday();
+                chrome::week_start_of(&anchor, first) == chrome::week_start_of(&today, first)
+            }
             _ => anchor == today,
         };
         let today_selector_id = if at_today {
@@ -1477,7 +1474,8 @@ impl RoomScreen for CalendarRoot {
             next_selector_id,
             today_selector_id,
             create_selector_id,
-            weekday_header: chrome::weekday_header(EN),
+            weekday_header: chrome::weekday_header(EN, b.door.first_weekday()),
+            first_weekday: b.door.first_weekday(),
             strip,
             view_label: if grid_menu.is_some() {
                 period.view_label.clone()
@@ -1766,6 +1764,10 @@ impl RoomScreen for CalendarRoot {
                         } else {
                             self.anchor_day = Some(fmt_ymd(year, month, day));
                             self.preferred_day = Some(day);
+                            if lens == "month" {
+                                e.ui.set_lens("day");
+                                save_lens(e.door, "day");
+                            }
                         }
                     }
                     Outcome::default()
@@ -2681,6 +2683,7 @@ impl RoomScreen for EventDetailRoom {
             format_when,
         );
         let mut hero = blocks::hero(&event.title)
+            .leading()
             .noun(&words::event_noun(EN))
             .line(&when_text);
         let rule = event.rule.as_deref().filter(|s| !s.is_empty());

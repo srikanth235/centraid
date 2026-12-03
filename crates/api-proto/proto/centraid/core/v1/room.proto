@@ -1345,7 +1345,7 @@ message RoomCalendarGrid {
   string create_selector_id = 8;
   // Finished weekday initials in column order: the Month grid's header row.
   repeated string weekday_header = 9;
-  // The anchor's week, Monday first: Day's week strip. Week's own `days` carry their initials.
+  // The anchor's week, from the region's first weekday: Day's week strip. Week's own `days` carry their initials.
   repeated RoomCalendarDay strip = 10;
   // Month, Year and List: the view pill ("Month") and its menu, beside previous and next.
   string view_label = 11;
@@ -1360,6 +1360,8 @@ message RoomCalendarGrid {
   // Day on today: the reminders already due, oldest first ("3 days ago"), under their heading ("Overdue 3").
   string overdue_label = 19;
   repeated RoomCalendarItem overdue = 20;
+  // The ISO weekday (1 Monday … 7 Sunday) every week in this grid starts on: Year's blank leading cells.
+  uint32 first_weekday = 21;
 }
 
 enum RoomPhotoZoom {
@@ -1718,6 +1720,8 @@ message RoomOpen {
   // What the phone unlocks with, as its shell reads it: `face`, `fingerprint`, `optic` or `passcode`.
   // Locker's wall words follow it. Empty keeps the last one told.
   string biometry = 9;
+  // The region's first day of the week as an ISO weekday (1 Monday … 7 Sunday). 0 keeps the last one told.
+  uint32 first_weekday = 10;
 }
 
 message RoomSend {

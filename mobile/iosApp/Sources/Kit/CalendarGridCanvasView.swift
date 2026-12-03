@@ -16,6 +16,11 @@ struct CalendarDayLayout: Sendable, Identifiable {
     let timedPlacements: [CalendarTimedPlacement]
 }
 
+struct CalendarHourMark: Equatable, Sendable {
+    let hour: String
+    let ampm: String
+}
+
 struct CalendarMonthGroup: Sendable, Identifiable {
     let id: String
     let title: String
@@ -48,6 +53,40 @@ enum CalendarGridMath {
             components.hour = hour
             guard let date = calendar.date(from: components) else { return "" }
             return formatter.string(from: date)
+        }
+    }
+
+    static var hourMarks: [CalendarHourMark] {
+        hourMarks(locale: .current, timeZone: .current)
+    }
+
+    /// The gutter's hours as Apple's Calendar draws them: "5 AM" and the region's noon word ("Noon",
+    /// "Midday") on a 12-hour clock, "05:00" on a 24-hour one.
+    static func hourMarks(locale: Locale, timeZone: TimeZone) -> [CalendarHourMark] {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        let twelveHour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale)?.contains("a") ?? false
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return (0..<24).map { hour in
+            guard twelveHour else {
+                formatter.dateFormat = DateFormatter.dateFormat(fromTemplate: "HHmm", options: 0, locale: locale)
+                let date = calendar.date(from: DateComponents(year: 2001, month: 1, day: 1, hour: hour)) ?? Date()
+                return CalendarHourMark(hour: formatter.string(from: date), ampm: "")
+            }
+            if hour == 12 {
+                formatter.dateFormat = "B"
+                let date = calendar.date(from: DateComponents(year: 2001, month: 1, day: 1, hour: 12)) ?? Date()
+                let noon = formatter.string(from: date)
+                return CalendarHourMark(hour: noon.prefix(1).uppercased() + noon.dropFirst(), ampm: "")
+            }
+            let clock = hour % 12 == 0 ? 12 : hour % 12
+            return CalendarHourMark(
+                hour: "\(clock)",
+                ampm: hour < 12 ? formatter.amSymbol : formatter.pmSymbol
+            )
         }
     }
 
@@ -148,7 +187,7 @@ enum CalendarGridMath {
         }
     }
 
-    static func groupDaysByMonth(_ days: [Centraid_Core_V1_RoomCalendarDay]) -> [CalendarMonthGroup] {
+    static func groupDaysByMonth(_ days: [Centraid_Core_V1_RoomCalendarDay], firstWeekday: UInt32) -> [CalendarMonthGroup] {
         var order: [String] = []
         var grouped: [String: [Centraid_Core_V1_RoomCalendarDay]] = [:]
         for day in days {
@@ -168,18 +207,17 @@ enum CalendarGridMath {
             return CalendarMonthGroup(
                 id: key,
                 title: title,
-                leadingBlankCount: leadingBlankCount(for: monthDays.first?.day ?? ""),
+                leadingBlankCount: leadingBlankCount(for: monthDays.first?.day ?? "", firstWeekday: firstWeekday),
                 days: monthDays
             )
         }
     }
 
-    private static func leadingBlankCount(for day: String) -> Int {
+    static func leadingBlankCount(for day: String, firstWeekday: UInt32) -> Int {
         let parts = day.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return 0 }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
-        calendar.firstWeekday = 2
         var components = DateComponents()
         components.calendar = calendar
         components.timeZone = calendar.timeZone
@@ -187,8 +225,9 @@ enum CalendarGridMath {
         components.month = parts[1]
         components.day = parts[2]
         guard let date = calendar.date(from: components) else { return 0 }
-        let weekday = calendar.component(.weekday, from: date)
-        return (weekday - calendar.firstWeekday + 7) % 7
+        let isoWeekday = (calendar.component(.weekday, from: date) + 5) % 7 + 1
+        let first = (1...7).contains(firstWeekday) ? Int(firstWeekday) : 1
+        return (isoWeekday - first + 7) % 7
     }
 
     static func yearCellLabel(_ day: Centraid_Core_V1_RoomCalendarDay) -> String {
@@ -233,7 +272,7 @@ struct CalendarGridCanvasView: View {
         self.onCanvas = onCanvas
         let layouts = CalendarGridMath.buildDayLayouts(from: grid.days)
         self.dayLayouts = layouts
-        self.monthGroups = grid.view == .year ? CalendarGridMath.groupDaysByMonth(grid.days) : []
+        self.monthGroups = grid.view == .year ? CalendarGridMath.groupDaysByMonth(grid.days, firstWeekday: grid.firstWeekday) : []
         self.focusedDayLayout = layouts.first(where: { $0.day.selected })
             ?? layouts.first(where: { $0.day.today })
             ?? layouts.first
@@ -674,11 +713,7 @@ struct CalendarGridCanvasView: View {
     private var hourGutter: some View {
         VStack(spacing: 0) {
             ForEach(0..<24, id: \.self) { hour in
-                Text(CalendarGridMath.hourLabels[hour])
-                    .kitType(.badge)
-                    .monospacedDigit()
-                    .kitHeld()
-                    .foregroundStyle(Surface.meta)
+                CalendarHourMarkView(mark: CalendarGridMath.hourMarks[hour])
                     .frame(width: CalendarGridMath.hourGutterWidth - 6, height: CalendarGridMath.hourHeight, alignment: .topTrailing)
                     .padding(.trailing, 6)
                     .id("hour-\(hour)")
@@ -1109,5 +1144,25 @@ private struct StepSwipe: ViewModifier {
                 if edge == .trailing, !next.isEmpty { onTap(next) }
                 if edge == .leading, !prev.isEmpty { onTap(prev) }
             }
+    }
+}
+
+private struct CalendarHourMarkView: View {
+    let mark: CalendarHourMark
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 1) {
+            Text(mark.hour)
+                .kitType(.hour)
+                .monospacedDigit()
+            if !mark.ampm.isEmpty {
+                Text(mark.ampm)
+                    .kitType(.ampm)
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .kitHeld()
+        .foregroundStyle(Surface.meta)
     }
 }

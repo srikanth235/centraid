@@ -159,6 +159,12 @@ pub(super) fn funnel(sel: &mut Sel, view: View, starred: Option<bool>) -> wire::
     menu
 }
 
+pub(super) fn select_only(sel: &mut Sel) -> wire::RoomMenu {
+    let mut menu = blocks::menu("reminders-filter-menu", Vec::new(), sel);
+    menu.title = words::filter_label(EN);
+    menu
+}
+
 fn due_key(task: &reads::TaskSummary) -> Option<String> {
     let due = task.due.as_deref()?;
     let day = super::reminders::task_due_day(

@@ -45,6 +45,23 @@ final class CanvasTests: XCTestCase {
         XCTAssertTrue(twentyFourHour[13].contains("13"))
     }
 
+    func testCalendarHourMarksReadLikeApplesCalendar() {
+        let zone = TimeZone(secondsFromGMT: 0)!
+        let us = CalendarGridMath.hourMarks(locale: Locale(identifier: "en_US"), timeZone: zone)
+        XCTAssertEqual(us[0], CalendarHourMark(hour: "12", ampm: "AM"))
+        XCTAssertEqual(us[5], CalendarHourMark(hour: "5", ampm: "AM"))
+        XCTAssertEqual(us[12], CalendarHourMark(hour: "Noon", ampm: ""))
+        XCTAssertEqual(us[17], CalendarHourMark(hour: "5", ampm: "PM"))
+        let au = CalendarGridMath.hourMarks(locale: Locale(identifier: "en_AU"), timeZone: zone)
+        XCTAssertEqual(au[12].hour, "Midday")
+        let gb = CalendarGridMath.hourMarks(locale: Locale(identifier: "en_GB"), timeZone: zone)
+        XCTAssertEqual(gb[5], CalendarHourMark(hour: "05:00", ampm: ""))
+        XCTAssertEqual(gb[12], CalendarHourMark(hour: "12:00", ampm: ""))
+        XCTAssertFalse(KitType.hour.caps)
+        XCTAssertFalse(KitType.ampm.caps)
+        XCTAssertLessThan(KitType.ampm.size, KitType.hour.size)
+    }
+
     func testChartLayoutStackedAndGroupedBars() {
         var p1 = Centraid_Core_V1_RoomChartPoint()
         p1.id = "s1-d1"
@@ -242,7 +259,7 @@ final class CanvasTests: XCTestCase {
             })
         }
 
-        let groups = CalendarGridMath.groupDaysByMonth(days)
+        let groups = CalendarGridMath.groupDaysByMonth(days, firstWeekday: 1)
         XCTAssertEqual(groups.count, 12)
         XCTAssertEqual(groups.map(\.days.count).reduce(0, +), 365)
         XCTAssertEqual(groups.first?.title, "Jan")
@@ -251,6 +268,13 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(CalendarGridMath.yearCellLabel(groups[0].days[0]), "1")
         XCTAssertEqual(CalendarGridMath.monthTargetDay(groups[0]), "2026-01-01")
         XCTAssertEqual(CalendarGridMath.monthAccessibilityLabel(groups[0]), "Jan 2026")
+    }
+
+    func testYearMonthsStartOnTheGridsFirstWeekday() {
+        XCTAssertEqual(CalendarGridMath.leadingBlankCount(for: "2026-01-01", firstWeekday: 1), 3)
+        XCTAssertEqual(CalendarGridMath.leadingBlankCount(for: "2026-01-01", firstWeekday: 7), 4)
+        XCTAssertEqual(CalendarGridMath.leadingBlankCount(for: "2026-11-01", firstWeekday: 7), 0)
+        XCTAssertEqual(CalendarGridMath.leadingBlankCount(for: "2026-11-01", firstWeekday: 6), 1)
     }
 
     // MARK: - NoteEditorCanvasView

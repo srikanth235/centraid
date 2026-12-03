@@ -81,7 +81,7 @@ enum StateColor: CaseIterable {
 /// no file of its own draws at the nearest face that has one (700 draws at the semibold file).
 /// Each rung scales with Dynamic Type through the same path as every other role.
 enum KitType: String, CaseIterable {
-    case title, hero, section, row, meta, group, badge
+    case title, hero, section, row, meta, group, badge, hour, ampm
 
     /// The role name `Theme.style` resolves.
     var role: String { "kit\(rawValue.prefix(1).uppercased())\(rawValue.dropFirst())" }
@@ -95,6 +95,8 @@ enum KitType: String, CaseIterable {
         case .meta: CentraidScale.metaSize
         case .group: CentraidScale.groupSize
         case .badge: CentraidScale.badgeSize
+        case .hour: CentraidScale.hourSize
+        case .ampm: CentraidScale.ampmSize
         }
     }
 
@@ -107,6 +109,8 @@ enum KitType: String, CaseIterable {
         case .meta: CentraidScale.metaWeight
         case .group: CentraidScale.groupWeight
         case .badge: CentraidScale.badgeWeight
+        case .hour: CentraidScale.hourWeight
+        case .ampm: CentraidScale.ampmWeight
         }
     }
 
@@ -119,6 +123,8 @@ enum KitType: String, CaseIterable {
         case .meta: CentraidScale.metaCaps
         case .group: CentraidScale.groupCaps
         case .badge: CentraidScale.badgeCaps
+        case .hour: CentraidScale.hourCaps
+        case .ampm: CentraidScale.ampmCaps
         }
     }
 

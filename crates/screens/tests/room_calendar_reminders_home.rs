@@ -1212,3 +1212,193 @@ fn calendar_list_reaches_past_its_first_two_weeks() {
         "the standup's third week is now listed"
     );
 }
+
+fn ready_blocks(shown: &wire::RoomShown) -> &[wire::RoomBlock] {
+    match room_of(shown).state.as_ref() {
+        Some(wire::room::State::Ready(ready)) => &ready.blocks,
+        other => panic!("not ready: {other:?}"),
+    }
+}
+
+fn calendar_grid(shown: &wire::RoomShown) -> &wire::RoomCalendarGrid {
+    ready_blocks(shown)
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::CalendarGrid(grid)) => Some(grid),
+            _ => None,
+        })
+        .expect("a calendar grid")
+}
+
+fn first_hero(shown: &wire::RoomShown) -> &wire::RoomHero {
+    ready_blocks(shown)
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Hero(hero)) => Some(hero),
+            _ => None,
+        })
+        .expect("a hero")
+}
+
+fn pick_day(handle: &Handle, shown: &wire::RoomShown, day: &str) -> wire::RoomShown {
+    let selector_id = calendar_grid(shown).create_selector_id.clone();
+    send(
+        handle,
+        shown.instance,
+        wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+            selector_id,
+            kind: Some(wire::room_canvas_event::Kind::CalendarDay(
+                wire::RoomCalendarPickDay {
+                    day: day.to_owned(),
+                },
+            )),
+        }),
+    )
+    .remove(0)
+}
+
+fn choose_lens(handle: &Handle, shown: &wire::RoomShown, lens: &str) -> wire::RoomShown {
+    let room = room_of(shown);
+    let selector_id = room
+        .header
+        .iter()
+        .flat_map(|header| header.keys.iter())
+        .filter_map(|key| key.menu.as_ref())
+        .chain(calendar_grid(shown).view_menu.as_ref())
+        .flat_map(|menu| menu.sections.iter())
+        .flat_map(|section| section.items.iter())
+        .find(|item| item.selector_id.ends_with(&format!("/{lens}")))
+        .expect("the view menu offers the lens")
+        .selector_id
+        .clone();
+    send(handle, shown.instance, tap(&selector_id)).remove(0)
+}
+
+#[test]
+fn tapping_a_day_in_month_opens_that_day() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    let root = open(&handle, "calendar", "calendar", true);
+    let month = choose_lens(&handle, &root, "month");
+    assert_eq!(
+        calendar_grid(&month).view,
+        wire::RoomCalendarView::Month as i32
+    );
+
+    let day = pick_day(&handle, &month, "2026-06-22");
+    let grid = calendar_grid(&day);
+    assert_eq!(grid.view, wire::RoomCalendarView::Day as i32);
+    assert_eq!(grid.anchor_day, "2026-06-22");
+
+    let reopened = open(&handle, "calendar", "calendar", true);
+    assert_eq!(
+        calendar_grid(&reopened).view,
+        wire::RoomCalendarView::Day as i32,
+        "the Day the tap opened is the lens the root remembers"
+    );
+}
+
+#[test]
+fn weeks_start_on_the_first_weekday_the_phone_tells() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    let monday_first = open(&handle, "calendar", "calendar", true);
+    assert_eq!(
+        calendar_grid(&monday_first)
+            .strip
+            .first()
+            .map(|day| day.day.as_str()),
+        Some("2026-06-15"),
+        "a shell that says nothing keeps Monday"
+    );
+
+    let sunday_first = room_call(
+        &handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "calendar".to_owned(),
+            tab: "calendar".to_owned(),
+            root: true,
+            first_weekday: 7,
+            ..Default::default()
+        }),
+    )
+    .remove(0);
+    let strip = &calendar_grid(&sunday_first).strip;
+    assert_eq!(
+        strip.first().map(|day| day.day.as_str()),
+        Some("2026-06-14")
+    );
+    assert_eq!(strip.last().map(|day| day.day.as_str()), Some("2026-06-20"));
+    assert_eq!(calendar_grid(&sunday_first).first_weekday, 7);
+
+    let month = choose_lens(&handle, &sunday_first, "month");
+    let grid = calendar_grid(&month);
+    assert_eq!(grid.weekday_header, ["S", "M", "T", "W", "T", "F", "S"]);
+    assert_eq!(
+        grid.days.first().map(|day| day.day.as_str()),
+        Some("2026-05-31")
+    );
+    let week = choose_lens(&handle, &month, "week");
+    assert_eq!(
+        calendar_grid(&week)
+            .days
+            .first()
+            .map(|day| day.day.as_str()),
+        Some("2026-06-14")
+    );
+}
+
+#[test]
+fn event_and_task_pages_draw_their_title_at_the_leading_edge() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    let event = open(
+        &handle,
+        &format!("calendar/event/{EV_STANDUP}"),
+        "calendar",
+        false,
+    );
+    assert!(first_hero(&event).leading, "{:?}", first_hero(&event));
+    let task = open(
+        &handle,
+        &format!("reminders/task/{TASK_TODAY}"),
+        "reminders",
+        false,
+    );
+    assert!(first_hero(&task).leading, "{:?}", first_hero(&task));
+}
+
+#[test]
+fn every_page_of_tasks_offers_select_first_in_its_funnel() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    for key in [
+        "reminders/smart/today".to_owned(),
+        "reminders/smart/all".to_owned(),
+        "reminders/inbox".to_owned(),
+        format!("reminders/list/{LIST_WORK}"),
+    ] {
+        let page = open(&handle, &key, "reminders", false);
+        let filter = room_of(&page)
+            .header
+            .as_ref()
+            .and_then(|header| header.filter.as_ref())
+            .and_then(|filter| filter.menu.as_ref())
+            .unwrap_or_else(|| panic!("{key} has a funnel"));
+        let first = filter
+            .sections
+            .first()
+            .and_then(|section| section.items.first())
+            .unwrap_or_else(|| panic!("{key}'s funnel has items"));
+        assert_eq!(first.label, "Select", "{key}");
+        let selecting = send(&handle, page.instance, tap(&first.selector_id)).remove(0);
+        assert!(
+            room_of(&selecting).selection.is_some(),
+            "{key}: Select enters selection mode"
+        );
+    }
+}

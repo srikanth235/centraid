@@ -347,6 +347,7 @@ final class RoomStore: ObservableObject {
         open.timeZone = TimeZone.current.identifier
         open.photoDeleteSupported = Self.photoDeleteSupported
         open.biometry = Self.biometry
+        open.firstWeekday = Self.firstWeekday
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)
@@ -364,9 +365,14 @@ final class RoomStore: ObservableObject {
         open.timeZone = TimeZone.current.identifier
         open.photoDeleteSupported = Self.photoDeleteSupported
         open.biometry = Self.biometry
+        open.firstWeekday = Self.firstWeekday
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)
+    }
+
+    private static var firstWeekday: UInt32 {
+        UInt32((Calendar.current.firstWeekday + 5) % 7 + 1)
     }
 
     private static var biometry: String {

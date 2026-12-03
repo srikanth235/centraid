@@ -127,6 +127,8 @@ public enum class KitType(
     Meta(CentraidScale.metaSize, CentraidScale.metaWeight, CentraidScale.metaCaps),
     Group(CentraidScale.groupSize, CentraidScale.groupWeight, CentraidScale.groupCaps),
     Badge(CentraidScale.badgeSize, CentraidScale.badgeWeight, CentraidScale.badgeCaps),
+    Hour(CentraidScale.hourSize, CentraidScale.hourWeight, CentraidScale.hourCaps),
+    Ampm(CentraidScale.ampmSize, CentraidScale.ampmWeight, CentraidScale.ampmCaps),
 }
 
 /** The text style of a rung of the scale, on the shell's face. */

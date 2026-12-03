@@ -6,6 +6,9 @@
 package dev.centraid.design
 
 public object CentraidScale {
+    public const val ampmSize: Float = 8f
+    public const val ampmWeight: Int = 500
+    public const val ampmCaps: Boolean = false
     public const val badgeSize: Float = 11f
     public const val badgeWeight: Int = 700
     public const val badgeCaps: Boolean = true
@@ -15,6 +18,9 @@ public object CentraidScale {
     public const val heroSize: Float = 24f
     public const val heroWeight: Int = 700
     public const val heroCaps: Boolean = false
+    public const val hourSize: Float = 11f
+    public const val hourWeight: Int = 500
+    public const val hourCaps: Boolean = false
     public const val metaSize: Float = 13f
     public const val metaWeight: Int = 400
     public const val metaCaps: Boolean = false

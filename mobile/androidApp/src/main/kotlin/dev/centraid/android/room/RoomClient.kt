@@ -135,6 +135,7 @@ internal class RoomClient internal constructor(
                                 time_zone = ZoneId.systemDefault().id,
                                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                                 biometry = biometry,
+                                first_weekday = firstWeekday(),
                             ),
                         ),
                     ),
@@ -341,6 +342,7 @@ internal class RoomClient internal constructor(
                 time_zone = ZoneId.systemDefault().id,
                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                 biometry = biometry,
+                first_weekday = firstWeekday(),
                 owner_vault_id = ownerVaultId,
             ),
         )
@@ -671,3 +673,6 @@ internal fun appearanceValue(found: Boolean, json: String): String {
         it == RoomClient.APPEARANCE_SYSTEM || it == RoomClient.APPEARANCE_LIGHT || it == RoomClient.APPEARANCE_DARK
     } ?: RoomClient.APPEARANCE_SYSTEM
 }
+
+/** The region's first day of the week as the ISO weekday the core counts in (1 Monday … 7 Sunday). */
+internal fun firstWeekday(): Int = (java.util.Calendar.getInstance().firstDayOfWeek + 5) % 7 + 1

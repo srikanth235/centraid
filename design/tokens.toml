@@ -258,6 +258,15 @@ size = 11
 weight = 700
 caps = true
 
+# A calendar hour beside the grid ("5 AM", "Midday"): the hour, then its AM or PM a rung smaller.
+[type.hour]
+size = 11
+weight = 500
+
+[type.ampm]
+size = 8
+weight = 500
+
 # Radii, in points. Only floating glass casts a shadow.
 [radius]
 card = 16
