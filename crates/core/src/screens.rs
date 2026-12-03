@@ -154,6 +154,7 @@ pub enum VaultRequest {
     HeldWhole(wire::HeldWholeRequest),
     Released(wire::ReleasedRequest),
     LibraryRefs(wire::LibraryRefsRequest),
+    RollRefs(wire::RollRefsRequest),
     LibraryAssets(wire::LibraryAssetsRequest),
     Export(wire::VaultExportRequest),
 }
@@ -179,6 +180,7 @@ impl VaultRequest {
             Self::HeldWhole(r) => K::HeldWhole(r),
             Self::Released(r) => K::Released(r),
             Self::LibraryRefs(r) => K::LibraryRefs(r),
+            Self::RollRefs(r) => K::RollRefs(r),
             Self::LibraryAssets(r) => K::LibraryAssets(r),
             Self::Export(r) => K::VaultExport(r),
         };
