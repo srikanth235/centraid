@@ -151,8 +151,15 @@ final class AccessibilityAuditTests: XCTestCase {
                 }
                 audit(app, mode: mode, screen: "\(root.name) More")
                 dismissSheet(app)
+                // The Calendar's Day, Week and List drop the app title for the month chip (`header/month`;
+                // behaviour.md, Calendar header), so its root is known by that chip; every other root
+                // keeps its title.
                 XCTAssertTrue(
-                    waitUntil(timeout: 10) { app.el("kit-header-title").exists && app.el("kit-header-title").label == root.name },
+                    waitUntil(timeout: 10) {
+                        root.name == "Calendar"
+                            ? app.el("header/month").exists
+                            : app.el("kit-header-title").exists && app.el("kit-header-title").label == root.name
+                    },
                     "dismissing \(root.name) More returns to the \(root.name) root"
                 )
             }
@@ -208,11 +215,16 @@ final class AccessibilityAuditTests: XCTestCase {
         guard keyboard.exists else { return }
         if screen == "Notes Add" {
             let title = app.el("editor-title")
-            let body = app.el("editor-body")
+            // The body is the text view (`editor-body`) while it is edited and the rendered note
+            // (`editor-rendered`) while the title holds the keyboard and the body shows its rich lines.
+            func body() -> XCUIElement {
+                let editing = app.el("editor-body")
+                return editing.exists ? editing : app.el("editor-rendered")
+            }
             XCTAssertTrue(title.exists, "Notes Add: the autosave editor is open")
-            XCTAssertTrue(body.exists, "Notes Add: the editor body is open")
+            XCTAssertTrue(body().exists, "Notes Add: the editor body is open")
             let originalTitle = title.value as? String
-            let originalBody = body.value as? String
+            let originalBody = body().value as? String
             let scroll = formScrollView(
                 app,
                 containing: "editor-title",
@@ -223,9 +235,9 @@ final class AccessibilityAuditTests: XCTestCase {
             guard let scroll else { return }
             dragScrollAboveKeyboard(app, scroll: scroll, field: title, keyboard: keyboard, screen: "Notes Add")
             XCTAssertTrue(waitUntil(timeout: 5) { !keyboard.exists }, "Notes Add: scrolling dismisses the keyboard")
-            XCTAssertTrue(title.exists && body.exists, "Notes Add: the same autosave editor remains open")
+            XCTAssertTrue(title.exists && body().exists, "Notes Add: the same autosave editor remains open")
             XCTAssertEqual(title.value as? String, originalTitle, "Notes Add: keyboard dismissal preserves the title")
-            XCTAssertEqual(body.value as? String, originalBody, "Notes Add: keyboard dismissal preserves the body")
+            XCTAssertEqual(body().value as? String, originalBody, "Notes Add: keyboard dismissal preserves the body")
             return
         }
         let primaryField = app.el(screen == "People Add" ? "field/name" : "field/title")
