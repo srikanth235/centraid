@@ -531,16 +531,7 @@ fn everything() -> (wire::Room, Sel) {
             s,
         )),
     );
-    let linked = blocks::linked(
-        vec![item_row(s, "lnk/1")],
-        Some(blocks::action(
-            s,
-            "lnk/add",
-            "Link",
-            "",
-            Handler::Tag("link".into()),
-        )),
-    );
+    let linked = blocks::linked(vec![item_row(s, "lnk/1")]);
     let mentioned = blocks::mentioned_in("Mentioned in", vec![item_row(s, "men/1")]);
     let says_field = blocks::says_field(
         s,

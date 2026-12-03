@@ -181,6 +181,9 @@ CREATE INDEX mention_by_target ON mention(to_id, source_id) WHERE to_id IS NOT N
 -- index mention_by_words on mention
 CREATE INDEX mention_by_words  ON mention(wikilink COLLATE NOCASE) WHERE to_id IS NULL;
 
+-- index mention_pin_by_item on mention_pin
+CREATE INDEX mention_pin_by_item ON mention_pin(pin_id);
+
 -- index message_attachment_by_entity on message_attachment
 CREATE INDEX message_attachment_by_entity ON message_attachment(entity_id) WHERE entity_id IS NOT NULL;
 
@@ -750,6 +753,16 @@ CREATE TABLE mention (
   to_id     BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (to_id IS NULL OR length(to_id) = 16),
   pin_id    BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (pin_id IS NULL OR length(pin_id) = 16),
   PRIMARY KEY (source_id, slot, ordinal),
+  FOREIGN KEY (source_id) REFERENCES entity(id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+-- table mention_pin on mention_pin
+CREATE TABLE mention_pin (
+  source_id BLOB NOT NULL CHECK (length(source_id) = 16),
+  slot      TEXT NOT NULL DEFAULT '',
+  title     TEXT NOT NULL CHECK (length(trim(title)) > 0),
+  pin_id    BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(pin_id) = 16),
+  PRIMARY KEY (source_id, slot, title),
   FOREIGN KEY (source_id) REFERENCES entity(id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 

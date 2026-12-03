@@ -188,7 +188,6 @@ fn a_pick_is_pinned_and_a_typed_title_is_not() {
     assert_eq!(held[0].2.as_deref(), Some(second.as_str()));
     let _ = first;
 
-    // Deleting the words drops the pin; typing them again is a typed title.
     w.ok(
         "task.edit",
         json!({ "id": &task, "description": "nothing" }),
@@ -199,7 +198,11 @@ fn a_pick_is_pinned_and_a_typed_title_is_not() {
     );
     let held = rows(&w, &task);
     assert_eq!(held.len(), 1);
-    assert_eq!(held[0].3, None);
+    assert_eq!(
+        held[0].3.as_deref(),
+        Some(second.as_str()),
+        "the pick belongs to the title in this text, so the words coming back mean the same item"
+    );
 }
 
 #[test]
@@ -353,4 +356,58 @@ fn an_unlinked_name_is_linked_on_a_tap_pinned_and_exact() {
         json!({ "source": &task, "target": &second }),
     );
     assert!(sentence.contains("not written out"), "{sentence}");
+}
+
+#[test]
+fn a_pin_survives_an_undo_a_restored_version_and_a_trash_restore() {
+    let w = World::new("mention_pin_history");
+    let _first = person(&w, "Alex");
+    let second = person(&w, "Alex");
+    let note = id_of(
+        &w.ok(
+            "note.create",
+            json!({ "title": "Call", "body": "Ring [[Alex]]",
+                    "mentions": [{ "title": "Alex", "id": &second }] }),
+        ),
+        "id",
+    );
+    let pinned =
+        |w: &World| -> Vec<Option<String>> { rows(w, &note).into_iter().map(|r| r.3).collect() };
+    assert_eq!(pinned(&w), [Some(second.clone())]);
+    let head = |w: &World| {
+        w.one::<i64>(
+            "SELECT MAX(seq) FROM revision WHERE entity_id = ?1",
+            &[&note],
+        )
+    };
+
+    // An Undo of the edit that took the words away puts the words back on the same item.
+    w.ok("note.edit", json!({ "id": &note, "body": "nothing" }));
+    assert!(rows(&w, &note).is_empty());
+    let at = head(&w);
+    w.ok(
+        "history.restore_many",
+        json!({ "items": [{ "id": &note, "seq": at, "expected_rev": at }] }),
+    );
+    assert_eq!(pinned(&w), [Some(second.clone())], "Undo keeps the pin");
+
+    // So does restoring an earlier version.
+    w.ok("note.edit", json!({ "id": &note, "body": "other words" }));
+    let seq = w.one::<i64>(
+        "SELECT MIN(seq) FROM revision WHERE entity_id = ?1 AND body = 'Ring [[Alex]]'",
+        &[&note],
+    );
+    w.ok("note.restore_version", json!({ "id": &note, "seq": seq }));
+    assert_eq!(
+        pinned(&w),
+        [Some(second.clone())],
+        "a restored version keeps the pin"
+    );
+
+    // And a trash and restore of the note, or of the item it names.
+    w.ok("entity.trash", json!({ "ids": [&note] }));
+    w.ok("entity.restore", json!({ "ids": [&note] }));
+    w.ok("entity.trash", json!({ "ids": [&second] }));
+    w.ok("entity.restore", json!({ "ids": [&second] }));
+    assert_eq!(pinned(&w), [Some(second)], "Trash and restore keep the pin");
 }

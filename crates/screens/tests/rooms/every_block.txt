@@ -93,7 +93,6 @@ room app_place key="everything"
           item "Scan" #att/add/scan
     linked "Linked to"
       row #lnk/1 "Item"
-      add "Link" #lnk/add
     mentioned_in "Mentioned in"
       row #men/1 "Item"
     says phone "Phone says" take="Take"

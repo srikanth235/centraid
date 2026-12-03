@@ -146,6 +146,12 @@ pub const TABLES: &[(&str, Role)] = &[
         Role::Outside("rebuilt from the note's words on every save"),
     ),
     (
+        "mention_pin",
+        Role::Outside(
+            "the member's picks for a `[[title]]`, kept so an Undo or a restore compiles back to them",
+        ),
+    ),
+    (
         "transfer",
         Role::Outside("B1: a transfer pairs two lines and belongs to neither"),
     ),
