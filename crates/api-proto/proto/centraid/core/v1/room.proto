@@ -1095,10 +1095,11 @@ message RoomWidget {
   // When not CONTENT: what to do ("Import your calendar") or, when `holds`, the quiet line
   // ("Nothing due today"); or why it could not be read.
   string invite = 7;
-  // The finished count, "5" or "812+"; empty when the widget withholds it.
+  // The count a header carries or a screen reader speaks: "12 today" on Reminders, a total elsewhere;
+  // empty when the widget withholds it.
   string count_label = 8;
-  // The app's mark (`icon`) in the app's colour (`hue_key`, an app id). Shells draw it on a small
-  // glance only; a medium or large widget's header is the name alone.
+  // The app's mark (`icon`) in the app's colour (`hue_key`, an app id). Every face draws it with the
+  // app's name as its header.
   RoomGlyph glyph = 9;
   // The finished sentence a screen reader speaks for the whole widget.
   string a11y_label = 10;
@@ -1116,16 +1117,16 @@ message RoomWidget {
   }
 }
 
-// Today: the weekday and date, up to two of the events still to come, and what else there is.
-// An empty calendar keeps its date and carries `RoomWidget.invite`.
+// Today: up to two of the events still to come, the day as the grey line, and what else there is.
+// An empty calendar keeps its grey line and carries `RoomWidget.invite`.
 message RoomWidgetDay {
-  // "Wednesday"; the shell upper-cases it.
-  string weekday = 1;
-  // The day of the month, "4".
-  string day_of_month = 2;
+  reserved 1, 2;
+  reserved "weekday", "day_of_month";
   repeated RoomWidgetEvent events = 3;
-  // "Calendar · 2 more", "No events today", "No more events today".
+  // The grey line: the day, "Wed 2 Dec", and when more events follow, "Wed 2 Dec · 2 more".
   string foot = 4;
+  // Said in place of the events when none are left: "No events today", "No more events today".
+  string nothing = 5;
 }
 
 message RoomWidgetEvent {
@@ -1136,13 +1137,14 @@ message RoomWidgetEvent {
   string hue_key = 3;
 }
 
-// What is owed today: up to three titles behind a ring, and the caption under them ("Today").
+// What is owed today: up to three titles behind a ring. The count is the widget's header ("12 today").
 message RoomWidgetChecklist {
+  reserved 2;
+  reserved "caption";
   repeated string titles = 1;
-  string caption = 2;
 }
 
-// The newest photographs, at most four; a thumb whose bytes are not on this phone draws grey.
+// The newest photographs, at most five; a thumb whose bytes are not on this phone draws grey.
 message RoomWidgetMosaic {
   repeated RoomThumb thumbs = 1;
   // A second line on the caption plate after the app's name; empty draws the name alone.
@@ -1151,7 +1153,7 @@ message RoomWidgetMosaic {
   string absent_line = 3;
 }
 
-// A figure and its word ("₹21.6k", "spent in November"); Locker's figure is its state.
+// A figure and its one short word ("₹21.6k", "spent"); Locker's figure is its state and it has no word.
 message RoomWidgetGlance {
   string figure = 1;
   string caption = 2;

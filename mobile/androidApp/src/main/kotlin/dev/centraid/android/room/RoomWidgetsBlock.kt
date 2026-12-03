@@ -14,11 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,7 +43,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomWidget
 import centraid.core.v1.RoomWidgetSize
 import centraid.core.v1.RoomWidgetState
@@ -67,8 +64,7 @@ private val INSET = CentraidGeometry.WIDGET_ANDROID_INSET.dp
 private val ROW = CentraidGeometry.WIDGET_ANDROID_ROW_FLOOR.dp
 private val PAD = CentraidGeometry.WIDGET_PAD.dp
 private val PAD_WIDE = 16.dp
-private val PAD_GLANCE = 4.dp
-private val TRACKING = 0.5.sp
+private val PAD_GLANCE = 10.dp
 private val MOSAIC_GAP = CentraidGeometry.WIDGET_ANDROID_MOSAIC_GAP.dp
 
 private fun floorOf(rows: Int): Dp = ROW * rows + GAP * (rows - 1).coerceAtLeast(0)
@@ -164,17 +160,23 @@ internal fun RoomWidgetsBlock(
         verticalArrangement = Arrangement.spacedBy(GAP),
     ) {
         val rows = widgets.rows.map { row -> row.widget_keys.mapNotNull { byKey[it] } }.filter { it.isNotEmpty() }
-        for (cards in if (largest) rows.flatten().map { listOf(it) } else rows) {
+        val stacked = rows.flatten().fold(mutableListOf<MutableList<RoomWidget>>()) { out, widget ->
+            val last = out.lastOrNull()
+            if (isGlance(widget) && last != null && last.size < 2 && isGlance(last[0])) last.add(widget) else out.add(mutableListOf(widget))
+            out
+        }
+        for (cards in if (largest) stacked else rows) {
             WidgetRow(
-                spans = cards.map { if (largest) COLUMNS else spanOf(it) },
+                spans = cards.map { if (largest) (if (isGlance(it)) 2 else COLUMNS) else spanOf(it) },
                 minimumWidths = cards.map { widget ->
                     if (!isGlance(widget)) 0 else {
                         val (figure, caption) = glanceText(widget)
                         val figureWidth = measurer.measure(figure, minimumFigure, softWrap = false, maxLines = 1).size.width
+                        val nameWidth = measurer.measure(widget.name, captionStyle, softWrap = false, maxLines = 1).size.width + with(density) { 22.dp.roundToPx() }
                         val wordWidth = caption.split(Regex("\\s+")).maxOfOrNull {
                             measurer.measure(it, captionStyle, softWrap = false, maxLines = 1).size.width
                         } ?: 0
-                        maxOf(figureWidth, wordWidth) + with(density) { (PAD_GLANCE * 2).roundToPx() }
+                        maxOf(figureWidth, wordWidth, nameWidth) + with(density) { (PAD_GLANCE * 2).roundToPx() }
                     }
                 },
                 floor = floorOf(cards.maxOf { rowsOf(it) }),
@@ -202,7 +204,7 @@ private fun WidgetCard(widget: RoomWidget, onTap: (String) -> Unit) {
         if (content && mosaic != null) {
             MosaicFace(widget, mosaic)
         } else {
-            WidgetBody(widget, if (isGlance(widget)) Modifier.padding(horizontal = PAD_GLANCE, vertical = 2.dp) else Modifier.padding(horizontal = PAD_WIDE, vertical = PAD))
+            WidgetBody(widget, if (isGlance(widget)) Modifier.padding(horizontal = PAD_GLANCE, vertical = PAD_GLANCE) else Modifier.padding(horizontal = PAD_WIDE, vertical = PAD))
         }
     }
 }
@@ -253,17 +255,31 @@ private fun WidgetBody(widget: RoomWidget, modifier: Modifier) {
 }
 
 @Composable
+private fun WidgetHeader(widget: RoomWidget, trailing: String = "") {
+    val accent = appAccent(widget.app_key)
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        widget.glyph?.icon?.takeIf { it.isNotEmpty() }?.let {
+            CentraidIcon(iconKey = it, tint = accent.text, size = 16.dp)
+        }
+        WText(widget.name, accent.text, strong = true, modifier = Modifier.weight(1f, fill = false))
+        if (trailing.isNotEmpty()) {
+            Spacer(Modifier.weight(1f))
+            WText(trailing, Surface.meta, strong = true)
+        }
+    }
+}
+
+@Composable
 private fun DayFace(widget: RoomWidget, day: centraid.core.v1.RoomWidgetDay, modifier: Modifier) {
     val accent = appAccent(widget.app_key)
     val lines = if (rememberLargestText()) 4 else 1
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        WText(day.weekday.uppercase(), accent.text, strong = true, type = "eyebrow", tracking = TRACKING)
-        Text(
-            day.day_of_month,
-            color = Surface.ink,
-            fontSize = tokenSp(R.dimen.centraid_text_section),
-            fontWeight = FontWeight.SemiBold,
-        )
+        WidgetHeader(widget)
+        if (day.nothing.isNotEmpty()) WText(day.nothing, Surface.body, maxLines = 2)
         day.events.forEach { event ->
             val chip = resolveCanvasHueColor(event.hue_key, accent.fill)
             Column(
@@ -278,101 +294,43 @@ private fun DayFace(widget: RoomWidget, day: centraid.core.v1.RoomWidgetDay, mod
             }
         }
         Spacer(Modifier.weight(1f))
-        WText(day.foot, Surface.meta)
+        WText(day.foot, Surface.meta, maxLines = 2)
     }
 }
 
 @Composable
 private fun ChecklistFace(widget: RoomWidget, list: centraid.core.v1.RoomWidgetChecklist, modifier: Modifier) {
-    val accent = appAccent(widget.app_key)
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            WText(widget.name, accent.text, strong = true, modifier = Modifier.weight(1f))
-            if (widget.count_label.isNotEmpty()) {
-                Box(
-                    Modifier
-                        .widthIn(min = 28.dp)
-                        .heightIn(min = 28.dp)
-                        .clip(CircleShape)
-                        .background(accent.fill)
-                        .padding(horizontal = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        widget.count_label,
-                        color = Color.White,
-                        style = centraidType("annotLabel"),
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
+        WidgetHeader(widget, widget.count_label)
         list.titles.forEach { title ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.size(14.dp).border(2.dp, Surface.border, CircleShape))
                 WText(title, Surface.ink, maxLines = if (rememberLargestText()) 4 else 1)
             }
         }
-        Spacer(Modifier.weight(1f))
-        WText(list.caption, Surface.meta)
     }
 }
 
 @Composable
 private fun GlanceFace(widget: RoomWidget, figure: String, caption: String, modifier: Modifier, invites: Boolean = false) {
-    val lead = rememberLargestText()
-    val textAlign = if (lead) TextAlign.Start else TextAlign.Center
     val accent = appAccent(widget.app_key)
-    val invitation = figure.isEmpty()
-    Column(
-        modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(2.dp, if (lead) Alignment.Top else Alignment.CenterVertically),
-        horizontalAlignment = if (lead) Alignment.Start else Alignment.CenterHorizontally,
-    ) {
-        widget.glyph?.icon?.takeIf { it.isNotEmpty() }?.let {
-            CentraidIcon(iconKey = it, tint = accent.text, size = 22.dp)
-        }
+    Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        WidgetHeader(widget)
         if (figure.isNotEmpty()) {
             BasicText(
                 figure,
-                style = centraidType("annotLabel").copy(color = Surface.ink, fontWeight = FontWeight.SemiBold, textAlign = textAlign),
+                style = centraidType("title").copy(color = Surface.ink, fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
                 softWrap = false,
-                autoSize = TextAutoSize.StepBased(
-                    minFontSize = tokenSp(R.dimen.centraid_text_badge),
-                    maxFontSize = tokenSp(R.dimen.centraid_text_meta),
-                ),
             )
-        }
-        if (invitation && caption.isNotEmpty()) {
-            val style = centraidType("eyebrow")
-            BasicText(
-                caption,
-                style = style.copy(
-                    color = if (invites) accent.text else Surface.meta,
-                    fontWeight = if (invites) FontWeight.SemiBold else FontWeight.Normal,
-                    textAlign = textAlign,
-                    lineHeight = style.fontSize * 1.15f,
-                ),
-                maxLines = if (lead) 4 else 2,
-                overflow = TextOverflow.Ellipsis,
-                autoSize = TextAutoSize.StepBased(
-                    minFontSize = style.fontSize * 0.9f,
-                    maxFontSize = style.fontSize * 1.1f,
-                ),
-            )
-        } else {
+            if (caption.isNotEmpty()) WText(caption, Surface.meta, maxLines = 2)
+        } else if (caption.isNotEmpty()) {
             WText(
                 caption,
-                Surface.meta,
-                type = "eyebrow",
-                minLines = 2,
-                maxLines = 2,
-                align = textAlign,
+                if (invites) accent.text else Surface.body,
+                strong = invites,
+                maxLines = 4,
             )
-        }
-        if (widget.name.isNotEmpty() && !caption.equals(widget.name, ignoreCase = true)) {
-            WText(widget.name, Surface.meta, type = "eyebrow", maxLines = 1, align = textAlign)
         }
     }
 }
@@ -382,7 +340,7 @@ private fun LineFace(widget: RoomWidget, title: String, line: String, modifier: 
     val largest = rememberLargestText()
     val titleLines = if (largest) 2 else 1
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        WText(widget.name, appAccent(widget.app_key).text, strong = true)
+        WidgetHeader(widget)
         WText(title, Surface.ink, maxLines = titleLines)
         if (line.isNotEmpty() && !largest) WText(line, Surface.meta)
     }
@@ -392,33 +350,13 @@ private fun LineFace(widget: RoomWidget, title: String, line: String, modifier: 
 private fun InvitationFace(widget: RoomWidget, modifier: Modifier) {
     val accent = appAccent(widget.app_key).text
     val quiet = widget.holds || widget.state == RoomWidgetState.ROOM_WIDGET_STATE_UNKNOWN
-    val inviteColor = if (quiet) Surface.body else accent
     val day = widget.day
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        when {
-            day != null -> {
-                WText(day.weekday.uppercase(), accent, strong = true, type = "eyebrow", tracking = TRACKING)
-                Text(
-                    day.day_of_month,
-                    color = Surface.ink,
-                    fontSize = tokenSp(R.dimen.centraid_text_section),
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.weight(1f))
-                WText(widget.invite, inviteColor, strong = !quiet, maxLines = 3)
-                WText(widget.name, Surface.meta)
-            }
-            widget.mosaic != null || widget.widget_key == "photos" -> {
-                WText(widget.name, accent, strong = true)
-                Spacer(Modifier.weight(1f))
-                WText(widget.invite, inviteColor, Modifier.fillMaxWidth(), strong = !quiet, maxLines = 3, align = TextAlign.Center)
-                Spacer(Modifier.weight(1f))
-            }
-            else -> {
-                WText(widget.name, accent, strong = true)
-                Spacer(Modifier.weight(1f))
-                WText(widget.invite, inviteColor, strong = !quiet, maxLines = 3)
-            }
+        WidgetHeader(widget)
+        WText(widget.invite, if (quiet) Surface.body else accent, strong = !quiet, maxLines = 3)
+        if (day != null) {
+            Spacer(Modifier.weight(1f))
+            WText(day.foot, Surface.meta)
         }
     }
 }
@@ -442,33 +380,9 @@ private fun MosaicFace(widget: RoomWidget, mosaic: centraid.core.v1.RoomWidgetMo
             if (!path.isNullOrEmpty()) ContentImage(path = path)
         }
     }
-    Box(Modifier.fillMaxSize().heightIn(min = floorOf(2))) {
+    Box(Modifier.fillMaxSize().heightIn(min = floorOf(1))) {
         Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
-            cell(0, Modifier.weight(if (thumbs.size >= 3) 2f else 1f).fillMaxHeight())
-            when (thumbs.size) {
-                2 -> cell(1, Modifier.weight(1f).fillMaxHeight())
-                3 -> Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
-                    cell(1, Modifier.weight(1f).fillMaxWidth())
-                    cell(2, Modifier.weight(1f).fillMaxWidth())
-                }
-                4 -> {
-                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
-                        cell(1, Modifier.weight(1f).fillMaxWidth())
-                        cell(2, Modifier.weight(1f).fillMaxWidth())
-                    }
-                    cell(3, Modifier.weight(1f).fillMaxHeight())
-                }
-                in 5..Int.MAX_VALUE -> {
-                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
-                        cell(1, Modifier.weight(1f).fillMaxWidth())
-                        cell(2, Modifier.weight(1f).fillMaxWidth())
-                    }
-                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
-                        cell(3, Modifier.weight(1f).fillMaxWidth())
-                        cell(4, Modifier.weight(1f).fillMaxWidth())
-                    }
-                }
-            }
+            for (index in 0 until thumbs.size.coerceAtLeast(1)) cell(index, Modifier.weight(1f).fillMaxHeight())
         }
         Column(
             Modifier.align(Alignment.BottomStart)

@@ -1,9 +1,8 @@
 room home key="home"
   header title="My vault"
     lockup "M" tone=neutral
-    key tool sym="Search" "Search everything" #home/search
     key tool sym="Settings" "Settings" #tile/settings
-  band
+  band search=#band/search
     tab "Home" sym="Home" selected #tab/home
     tab "Chat" sym="Star4" #tab/chat
     tab "Backup" sym="Backup" #tab/backup
@@ -15,9 +14,9 @@ room home key="home"
       row "money health people locker"
       row "notes docs"
       widget calendar "Calendar" size=medium tall state=empty app="calendar" sym="Calendar" hue="calendar" invite="Connect your calendar" say="Open Calendar, Connect your calendar" #tile/calendar
-        day "Monday" date="15"
+        day foot="Mon 15 Jun"
       widget reminders "Reminders" size=medium tall state=empty app="reminders" sym="Check" hue="reminders" invite="Write your first reminder" say="Open Reminders, Write your first reminder" #tile/reminders
-      widget photos "Photos" size=large tall state=empty app="photos" sym="Image" hue="photos" invite="Connect your photos" say="Open Photos, Connect your photos" #tile/photos
+      widget photos "Photos" size=large state=empty app="photos" sym="Image" hue="photos" invite="Connect your photos" say="Open Photos, Connect your photos" #tile/photos
       widget money "Money" size=small state=empty app="money" sym="Coin" hue="money" invite="Import a statement" say="Open Money, Import a statement" #tile/money
       widget health "Health" size=small state=empty app="health" sym="Heart" hue="health" invite="Connect health data" say="Open Health, Connect health data" #tile/health
       widget people "People" size=small state=empty app="people" sym="User" hue="people" invite="Connect your contacts" say="Open People, Connect your contacts" #tile/people

@@ -74,11 +74,12 @@ catalog! {
     plain tile_empty_photos = ("Connect your photos", "Connect your photos");
     plain open_app = ("Open {name}", "Open {name}");
     plain tile_agenda_finished_today = ("No more events today", "No more events today");
-    plain tile_agenda_foot_more = ("Calendar · {n} more", "Calendar · {n} more");
+    plain tile_agenda_foot_more = ("{day} · {n} more", "{day} · {n} more");
     plain tile_agenda_none_today = ("No events today", "No events today");
     plain tile_reminders_due = ("due", "due");
     plain tile_reminders_none = ("Nothing due today", "Nothing due today");
-    plain tile_money_caption = ("spent in {month}", "spent in {month}");
+    plain tile_money_caption = ("spent", "spent");
+    plain tile_reminders_count = ("{n} today", "{n} today");
     plain tile_notes_edited_on = ("Edited {day}", "Edited {day}");
     plain tile_notes_edited_today = ("Edited today", "Edited today");
     plain tile_notes_edited_yesterday = ("Edited yesterday", "Edited yesterday");

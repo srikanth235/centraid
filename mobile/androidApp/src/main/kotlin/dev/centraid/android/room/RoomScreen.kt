@@ -644,7 +644,7 @@ internal fun RoomBandSlot(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (band.home_selector_id.isEmpty() && band.more == null && band.more_selector_id.isEmpty() && band.search_selector_id.isEmpty()) {
+    if (band.home_selector_id.isEmpty() && band.more == null && band.more_selector_id.isEmpty()) {
         dev.centraid.android.kit.HomeBand(
             tabs = band.tabs.map { tab ->
                 centraid.core.v1.ShellBandTab(
@@ -657,6 +657,9 @@ internal fun RoomBandSlot(
             },
             onSelect = { selectorId -> onTap(selectorId) },
             modifier = modifier,
+            searchKey = band.search_selector_id.takeIf { it.isNotEmpty() }?.let { id ->
+                BandSearchKey(KitWords.SEARCH) { onTap(id) }
+            },
         )
         return
     }

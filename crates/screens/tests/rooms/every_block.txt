@@ -76,7 +76,7 @@ room app_place key="everything"
     widgets
       row "calendar"
       widget calendar "Calendar" size=medium tall state=content app="calendar" sym="Calendar" hue="calendar" #tile/calendar
-        day "Wednesday" date="4" foot="Calendar"
+        day foot="Wed 2 Dec"
           event "Lunch" span="11:15 – 12:30" hue="blue"
     trash "Trash · 1"
       row #trash/1 "Old note" meta="Deleted today · Erased in 30 days" mark=glyph:FileText restore=#trash/1/restore purge=#trash/1/purge
