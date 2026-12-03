@@ -1,0 +1,296 @@
+{
+  "B=8": {
+    "batch_size_B": 8,
+    "online_uplink_40L_bytes": 7876240,
+    "online_uplink_40L_mib": 7.511,
+    "online_downlink_40L_bytes": 26214400,
+    "online_downlink_40L_mib": 25.0,
+    "session_init_once_bytes": 67108880,
+    "session_init_once_mib": 64.0,
+    "client_cold_hint_bytes": 0,
+    "server_secret_or_raw_mask_buffers": 0,
+    "buffers": [
+      {
+        "step": 0,
+        "name": "s_in (Inner Sparse-Ternary Secret)",
+        "owner": "Client-Only (NEVER transmitted)",
+        "dtype": "int64 (h=128 in {-1,0,1})",
+        "shape": [
+          2048
+        ],
+        "bytes_per_layer": 0,
+        "bytes_session_once": 16384,
+        "server_visible": false
+      },
+      {
+        "step": 0,
+        "name": "z_poly (Outer RLWE Secret Polynomial)",
+        "owner": "Client-Only (NEVER transmitted)",
+        "dtype": "int64 ({-1,0,1}^4096)",
+        "shape": [
+          4096
+        ],
+        "bytes_per_layer": 0,
+        "bytes_session_once": 32768,
+        "server_visible": false
+      },
+      {
+        "step": 1,
+        "name": "OP_SESSION_INIT: (seed_c1, c0_p1, c0_p2) = RLWE_z(Delta_R * s_in)",
+        "owner": "Wire Client->Server (ONCE at session start)",
+        "dtype": "bytes[16] + 2 x uint32[2048, 4096]",
+        "shape": [
+          2,
+          2048,
+          4096
+        ],
+        "bytes_per_layer": 0,
+        "bytes_session_once": 67108880,
+        "server_visible": true,
+        "cryptographic_protection": "Outer RLWE (N=4096, log2(Q)=53.97, sigma=3.2; 250.2c / 227.1q Core-SVP bits)"
+      },
+      {
+        "step": 2,
+        "name": "Client Local Rot(a_gu)*s_in & x_scales_gu",
+        "owner": "Client-Only (ephemeral GPU register/L2)",
+        "dtype": "int32[B, 2048] + float32[B]",
+        "shape": [
+          8,
+          2048
+        ],
+        "bytes_per_layer": 0,
+        "server_visible": false
+      },
+      {
+        "step": 3,
+        "name": "Gate+Up Request: (op_hdr[5B], nonce_gu[16B], top8_ids, b_ct_gu)",
+        "owner": "Online Wire Client->Server",
+        "dtype": "hdr[21B] + uint16[B, 8] + int32[2048, B]",
+        "shape": [
+          2048,
+          8
+        ],
+        "bytes_per_layer": 65685,
+        "bytes_40L_pass": 2627400,
+        "server_visible": true,
+        "cryptographic_protection": "top8_ids: explicit L_route; b_ct_gu: Inner Sparse-Ternary MLWE (193.6c / 172.0q bits)"
+      },
+      {
+        "step": 4,
+        "name": "Server Internal: Y_b_u16 + Public Hint H_gu_i16 + Homomorphic NTT Product",
+        "owner": "Server-Internal (BlindOuterRLWEServer)",
+        "dtype": "uint16[2B, 4096] + int16[2B, 4096, 2048] -> CRT uint32",
+        "shape": [
+          16,
+          4096
+        ],
+        "bytes_per_layer": 0,
+        "server_visible": true,
+        "contains_secret_or_raw_mask": false
+      },
+      {
+        "step": 5,
+        "name": "Gate+Up Response: (Out0_gu, Out1_gu) = ModSwitch_{Q->2^32}(RLWE_z(Y_b - H*s_in))",
+        "owner": "Online Wire Server->Client",
+        "dtype": "2 x uint32[2B, 4096]",
+        "shape": [
+          2,
+          16,
+          4096
+        ],
+        "bytes_per_layer": 524288,
+        "bytes_40L_pass": 20971520,
+        "server_visible": true,
+        "cryptographic_protection": "Modulus-switched Outer RLWE + 14-bit Gaussian smudging (sigma_flood=512)"
+      },
+      {
+        "step": 6,
+        "name": "Client Local: RLWE Decrypt + Exact SiLU(Gate)*Up * (alpha_e * s_dn_e / w_max)",
+        "owner": "Client-Only (hidden router weights alpha_e stay strictly local)",
+        "dtype": "int16[B, 8, 1024] -> float32[B, 4096]",
+        "shape": [
+          8,
+          4096
+        ],
+        "bytes_per_layer": 0,
+        "server_visible": false
+      },
+      {
+        "step": 7,
+        "name": "Fused Down Request: (op_hdr[5B], nonce_dn[16B], top8_ids, b_ct_dn)",
+        "owner": "Online Wire Client->Server",
+        "dtype": "hdr[21B] + uint16[B, 8] + int32[4096, B]",
+        "shape": [
+          4096,
+          8
+        ],
+        "bytes_per_layer": 131221,
+        "bytes_40L_pass": 5248840,
+        "server_visible": true,
+        "cryptographic_protection": "top8_ids: same L_route; b_ct_dn: 2 independent fresh-CRS MLWE blocks (193.6c / 172.0q bits)"
+      },
+      {
+        "step": 8,
+        "name": "Fused Down Response: (Out0_dn, Out1_dn) = ModSwitch_{Q->2^32}(RLWE_z(Y_b_dn - H_dn*s_in))",
+        "owner": "Online Wire Server->Client",
+        "dtype": "2 x uint32[ceil(B/2), 4096]",
+        "shape": [
+          2,
+          4,
+          4096
+        ],
+        "bytes_per_layer": 131072,
+        "bytes_40L_pass": 5242880,
+        "server_visible": true,
+        "cryptographic_protection": "Modulus-switched Outer RLWE + 14-bit Gaussian smudging (sigma_flood=512)"
+      }
+    ]
+  },
+  "B=12": {
+    "batch_size_B": 12,
+    "online_uplink_40L_bytes": 11813520,
+    "online_uplink_40L_mib": 11.266,
+    "online_downlink_40L_bytes": 39321600,
+    "online_downlink_40L_mib": 37.5,
+    "session_init_once_bytes": 67108880,
+    "session_init_once_mib": 64.0,
+    "client_cold_hint_bytes": 0,
+    "server_secret_or_raw_mask_buffers": 0,
+    "buffers": [
+      {
+        "step": 0,
+        "name": "s_in (Inner Sparse-Ternary Secret)",
+        "owner": "Client-Only (NEVER transmitted)",
+        "dtype": "int64 (h=128 in {-1,0,1})",
+        "shape": [
+          2048
+        ],
+        "bytes_per_layer": 0,
+        "bytes_session_once": 16384,
+        "server_visible": false
+      },
+      {
+        "step": 0,
+        "name": "z_poly (Outer RLWE Secret Polynomial)",
+        "owner": "Client-Only (NEVER transmitted)",
+        "dtype": "int64 ({-1,0,1}^4096)",
+        "shape": [
+          4096
+        ],
+        "bytes_per_layer": 0,
+        "bytes_session_once": 32768,
+        "server_visible": false
+      },
+      {
+        "step": 1,
+        "name": "OP_SESSION_INIT: (seed_c1, c0_p1, c0_p2) = RLWE_z(Delta_R * s_in)",
+        "owner": "Wire Client->Server (ONCE at session start)",
+        "dtype": "bytes[16] + 2 x uint32[2048, 4096]",
+        "shape": [
+          2,
+          2048,
+          4096
+        ],
+        "bytes_per_layer": 0,
+        "bytes_session_once": 67108880,
+        "server_visible": true,
+        "cryptographic_protection": "Outer RLWE (N=4096, log2(Q)=53.97, sigma=3.2; 250.2c / 227.1q Core-SVP bits)"
+      },
+      {
+        "step": 2,
+        "name": "Client Local Rot(a_gu)*s_in & x_scales_gu",
+        "owner": "Client-Only (ephemeral GPU register/L2)",
+        "dtype": "int32[B, 2048] + float32[B]",
+        "shape": [
+          12,
+          2048
+        ],
+        "bytes_per_layer": 0,
+        "server_visible": false
+      },
+      {
+        "step": 3,
+        "name": "Gate+Up Request: (op_hdr[5B], nonce_gu[16B], top8_ids, b_ct_gu)",
+        "owner": "Online Wire Client->Server",
+        "dtype": "hdr[21B] + uint16[B, 8] + int32[2048, B]",
+        "shape": [
+          2048,
+          12
+        ],
+        "bytes_per_layer": 98517,
+        "bytes_40L_pass": 3940680,
+        "server_visible": true,
+        "cryptographic_protection": "top8_ids: explicit L_route; b_ct_gu: Inner Sparse-Ternary MLWE (193.6c / 172.0q bits)"
+      },
+      {
+        "step": 4,
+        "name": "Server Internal: Y_b_u16 + Public Hint H_gu_i16 + Homomorphic NTT Product",
+        "owner": "Server-Internal (BlindOuterRLWEServer)",
+        "dtype": "uint16[2B, 4096] + int16[2B, 4096, 2048] -> CRT uint32",
+        "shape": [
+          24,
+          4096
+        ],
+        "bytes_per_layer": 0,
+        "server_visible": true,
+        "contains_secret_or_raw_mask": false
+      },
+      {
+        "step": 5,
+        "name": "Gate+Up Response: (Out0_gu, Out1_gu) = ModSwitch_{Q->2^32}(RLWE_z(Y_b - H*s_in))",
+        "owner": "Online Wire Server->Client",
+        "dtype": "2 x uint32[2B, 4096]",
+        "shape": [
+          2,
+          24,
+          4096
+        ],
+        "bytes_per_layer": 786432,
+        "bytes_40L_pass": 31457280,
+        "server_visible": true,
+        "cryptographic_protection": "Modulus-switched Outer RLWE + 14-bit Gaussian smudging (sigma_flood=512)"
+      },
+      {
+        "step": 6,
+        "name": "Client Local: RLWE Decrypt + Exact SiLU(Gate)*Up * (alpha_e * s_dn_e / w_max)",
+        "owner": "Client-Only (hidden router weights alpha_e stay strictly local)",
+        "dtype": "int16[B, 8, 1024] -> float32[B, 4096]",
+        "shape": [
+          12,
+          4096
+        ],
+        "bytes_per_layer": 0,
+        "server_visible": false
+      },
+      {
+        "step": 7,
+        "name": "Fused Down Request: (op_hdr[5B], nonce_dn[16B], top8_ids, b_ct_dn)",
+        "owner": "Online Wire Client->Server",
+        "dtype": "hdr[21B] + uint16[B, 8] + int32[4096, B]",
+        "shape": [
+          4096,
+          12
+        ],
+        "bytes_per_layer": 196821,
+        "bytes_40L_pass": 7872840,
+        "server_visible": true,
+        "cryptographic_protection": "top8_ids: same L_route; b_ct_dn: 2 independent fresh-CRS MLWE blocks (193.6c / 172.0q bits)"
+      },
+      {
+        "step": 8,
+        "name": "Fused Down Response: (Out0_dn, Out1_dn) = ModSwitch_{Q->2^32}(RLWE_z(Y_b_dn - H_dn*s_in))",
+        "owner": "Online Wire Server->Client",
+        "dtype": "2 x uint32[ceil(B/2), 4096]",
+        "shape": [
+          2,
+          6,
+          4096
+        ],
+        "bytes_per_layer": 196608,
+        "bytes_40L_pass": 7864320,
+        "server_visible": true,
+        "cryptographic_protection": "Modulus-switched Outer RLWE + 14-bit Gaussian smudging (sigma_flood=512)"
+      }
+    ]
+  }
+}

@@ -1,0 +1,228 @@
+✓ Initialized. View run at 
+https://modal.com/apps/srikanth-30226/main/ap-aL3mBfD6yzQik8z6YWJyYa
+✓ Created objects.
+├── ✓ Uploaded 
+│   /home/antigravity/fhe-qwen35-bench/path_b/protected/modal_parity10_only.py
+├── ✓ Uploaded /home/antigravity/fhe-qwen35-bench/path_b
+├── ✓ Created Function run_stock_fp8_10.
+└── ✓ Created Function run_split_parity10.
+
+[1AFetching 28 files:   0%|          | 0/28 [00:00<?, ?it/s]Fetching 28 files: 100%|██████████| 28/28 [00:00<00:00, 1616.57it/s]
+
+[1AFetching 13 files:   0%|          | 0/13 [00:00<?, ?it/s]Fetching 13 files: 100%|██████████| 13/13 [00:00<00:00, 1403.03it/s]
+
+[1ALoading weights:   0%|          | 0/1023 [00:00<?, ?it/s]
+[1ALoading weights:   2%|▏         | 16/1023 [00:00<00:18, 54.68it/s]
+[1ALoading weights:   2%|▏         | 22/1023 [00:00<00:31, 32.25it/s]
+[1ALoading weights:   4%|▍         | 42/1023 [00:00<00:21, 45.98it/s]
+[1ALoading weights:   5%|▍         | 47/1023 [00:01<00:31, 31.26it/s]
+[1ALoading weights:   7%|▋         | 68/1023 [00:01<00:23, 41.20it/s]
+[1ALoading weights:   7%|▋         | 73/1023 [00:01<00:28, 33.73it/s]
+[1ALoading weights:   8%|▊         | 82/1023 [00:02<00:28, 33.13it/s]
+[1ALoading weights:   8%|▊         | 86/1023 [00:02<00:38, 24.22it/s]
+[1ALoading weights:  12%|█▏        | 118/1023 [00:02<00:18, 49.40it/s]
+[1ALoading weights:  12%|█▏        | 124/1023 [00:03<00:23, 39.02it/s]
+[1ALoading weights:  14%|█▍        | 144/1023 [00:03<00:17, 49.84it/s]
+[1ALoading weights:  15%|█▍        | 150/1023 [00:03<00:22, 38.02it/s]
+[1ALoading weights:  17%|█▋        | 170/1023 [00:04<00:18, 45.06it/s]
+[1ALoading weights:  17%|█▋        | 175/1023 [00:04<00:21, 39.46it/s]
+[1ALoading weights:  18%|█▊        | 184/1023 [00:04<00:21, 39.28it/s]
+[1ALoading weights:  18%|█▊        | 189/1023 [00:05<00:28, 29.76it/s]
+[1ALoading weights:  22%|██▏       | 220/1023 [00:05<00:14, 55.61it/s]
+[1ALoading weights:  22%|██▏       | 227/1023 [00:05<00:18, 42.47it/s]
+[1ALoading weights:  24%|██▍       | 246/1023 [00:05<00:14, 53.36it/s]
+[1ALoading weights:  25%|██▍       | 253/1023 [00:06<00:17, 43.00it/s]
+[1ALoading weights:  27%|██▋       | 272/1023 [00:06<00:15, 47.08it/s]
+[1ALoading weights:  27%|██▋       | 278/1023 [00:06<00:17, 42.82it/s]
+[1ALoading weights:  28%|██▊       | 286/1023 [00:06<00:18, 40.55it/s]
+[1ALoading weights:  28%|██▊       | 291/1023 [00:07<00:22, 32.45it/s]
+[1ALoading weights:  31%|███▏      | 322/1023 [00:07<00:12, 57.35it/s]
+[ParitySplitServer] Ready in 33.2s
+[1ALoading weights:  32%|███▏      | 328/1023 [00:07<00:15, 44.88it/s]
+[1ALoading weights:  34%|███▍      | 348/1023 [00:08<00:12, 56.12it/s]
+[1ALoading weights:  35%|███▍      | 355/1023 [00:08<00:14, 45.44it/s]
+[1ALoading weights:  37%|███▋      | 374/1023 [00:08<00:13, 49.43it/s]
+[1ALoading weights:  37%|███▋      | 380/1023 [00:08<00:14, 43.44it/s]
+[1ALoading weights:  38%|███▊      | 388/1023 [00:09<00:15, 41.37it/s]
+[1ALoading weights:  38%|███▊      | 393/1023 [00:09<00:19, 32.64it/s]
+[1ALoading weights:  41%|████▏     | 424/1023 [00:09<00:10, 59.38it/s]
+[1ALoading weights:  42%|████▏     | 431/1023 [00:10<00:12, 47.63it/s]
+[1ALoading weights:  44%|████▍     | 450/1023 [00:10<00:10, 56.64it/s]
+[1ALoading weights:  45%|████▍     | 457/1023 [00:10<00:12, 46.04it/s]
+[1ALoading weights:  47%|████▋     | 476/1023 [00:10<00:10, 52.47it/s]
+[1ALoading weights:  47%|████▋     | 482/1023 [00:11<00:12, 44.90it/s]
+[1ALoading weights:  48%|████▊     | 490/1023 [00:11<00:12, 41.67it/s]
+[1ALoading weights:  48%|████▊     | 495/1023 [00:11<00:15, 34.77it/s]
+[1ALoading weights:  51%|█████▏    | 526/1023 [00:11<00:08, 57.51it/s]
+[1ALoading weights:  52%|█████▏    | 532/1023 [00:12<00:11, 44.59it/s]
+[1ALoading weights:  54%|█████▍    | 552/1023 [00:12<00:08, 54.88it/s]
+[1ALoading weights:  55%|█████▍    | 558/1023 [00:12<00:10, 42.81it/s]
+[1ALoading weights:  57%|█████▋    | 578/1023 [00:13<00:08, 50.08it/s]
+[1ALoading weights:  57%|█████▋    | 584/1023 [00:13<00:10, 42.51it/s]
+[1ALoading weights:  58%|█████▊    | 592/1023 [00:13<00:10, 40.57it/s]
+[1ALoading weights:  58%|█████▊    | 597/1023 [00:13<00:13, 32.77it/s]
+[1ALoading weights:  61%|██████▏   | 628/1023 [00:14<00:06, 58.13it/s]
+[1ALoading weights:  62%|██████▏   | 635/1023 [00:14<00:08, 47.41it/s]
+[1ALoading weights:  64%|██████▍   | 654/1023 [00:14<00:06, 54.05it/s]
+[1ALoading weights:  65%|██████▍   | 660/1023 [00:14<00:08, 42.48it/s]
+[1ALoading weights:  66%|██████▋   | 680/1023 [00:15<00:07, 48.92it/s]
+[1ALoading weights:  67%|██████▋   | 685/1023 [00:15<00:08, 39.35it/s]
+[1ALoading weights:  68%|██████▊   | 694/1023 [00:15<00:08, 38.33it/s]
+[1ALoading weights:  68%|██████▊   | 698/1023 [00:16<00:10, 30.50it/s]
+[1ALoading weights:  71%|███████▏  | 730/1023 [00:16<00:05, 55.25it/s]
+[1ALoading weights:  72%|███████▏  | 736/1023 [00:16<00:06, 43.24it/s]
+[1ALoading weights:  74%|███████▍  | 756/1023 [00:17<00:05, 52.13it/s]
+[1ALoading weights:  74%|███████▍  | 762/1023 [00:17<00:06, 40.53it/s]
+[1ALoading weights:  76%|███████▋  | 782/1023 [00:17<00:04, 49.91it/s]
+[1ALoading weights:  77%|███████▋  | 788/1023 [00:17<00:05, 40.28it/s]
+[1ALoading weights:  78%|███████▊  | 796/1023 [00:18<00:05, 39.35it/s]
+[1ALoading weights:  78%|███████▊  | 801/1023 [00:18<00:07, 30.63it/s]
+[1ALoading weights:  81%|████████▏ | 832/1023 [00:18<00:03, 56.84it/s]
+[1ALoading weights:  82%|████████▏ | 839/1023 [00:19<00:04, 45.50it/s]
+[1ALoading weights:  84%|████████▍ | 858/1023 [00:19<00:03, 53.15it/s]
+[1ALoading weights:  84%|████████▍ | 864/1023 [00:19<00:03, 40.86it/s]
+[1ALoading weights:  86%|████████▋ | 884/1023 [00:19<00:02, 46.99it/s]
+[1ALoading weights:  87%|████████▋ | 889/1023 [00:20<00:03, 42.49it/s]
+[1ALoading weights:  88%|████████▊ | 898/1023 [00:20<00:02, 43.55it/s]
+[1ALoading weights:  88%|████████▊ | 903/1023 [00:20<00:03, 34.90it/s]
+[1ALoading weights:  91%|█████████▏| 934/1023 [00:20<00:01, 63.89it/s]
+[1ALoading weights:  92%|█████████▏| 941/1023 [00:21<00:01, 49.48it/s]
+[1ALoading weights:  94%|█████████▍| 960/1023 [00:21<00:01, 60.07it/s]
+[1ALoading weights:  95%|█████████▍| 967/1023 [00:21<00:01, 47.81it/s]
+[1ALoading weights:  96%|█████████▋| 986/1023 [00:21<00:00, 56.97it/s]
+[1ALoading weights:  97%|█████████▋| 993/1023 [00:22<00:00, 45.67it/s]
+[1ALoading weights:  98%|█████████▊| 1000/1023 [00:22<00:00, 42.41it/s]Loading weights: 100%|██████████| 1023/1023 [00:22<00:00, 45.60it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]
+[1AFetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 943.60it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  34%|███▍      | 114/335 [00:00<00:00, 1122.91it/s]
+[1AFetching 335 files:  73%|███████▎  | 245/335 [00:00<00:00, 1220.06it/s]Fetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1248.07it/s]
+
+[1AFetching 28 files:   0%|          | 0/28 [00:00<?, ?it/s]Fetching 28 files: 100%|██████████| 28/28 [00:00<00:00, 1573.26it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]Fetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 906.48it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  34%|███▎      | 113/335 [00:00<00:00, 1107.10it/s]
+[1AFetching 335 files:  72%|███████▏  | 242/335 [00:00<00:00, 1213.18it/s]Fetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1222.04it/s]
+WARNING:kernels._internals._versions:You are using version 5 of 'kernels-community/mamba-ssm', but version 6 is available.
+
+[1AFetching 42 files:   0%|          | 0/42 [00:00<?, ?it/s]Fetching 42 files: 100%|██████████| 42/42 [00:00<00:00, 1190.76it/s]
+WARNING:kernels._internals._versions:You are using version 5 of 'kernels-community/mamba-ssm', but version 6 is available.
+
+[1AFetching 42 files:   0%|          | 0/42 [00:00<?, ?it/s]Fetching 42 files: 100%|██████████| 42/42 [00:00<00:00, 1301.29it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]Fetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1147.74it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  39%|███▊      | 129/335 [00:00<00:00, 1287.89it/s]
+[1AFetching 335 files:  84%|████████▍ | 282/335 [00:00<00:00, 1414.47it/s]
+[1AFetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1419.88it/s]
+WARNING:kernels._internals._versions:You are using version 1 of 'kernels-community/activation', but version 2 is available.
+
+[1AFetching 7 files:   0%|          | 0/7 [00:00<?, ?it/s]Fetching 7 files: 100%|██████████| 7/7 [00:00<00:00, 839.27it/s]
+
+[1AFetching 13 files:   0%|          | 0/13 [00:00<?, ?it/s]Fetching 13 files: 100%|██████████| 13/13 [00:00<00:00, 823.73it/s]
+
+[1ALoading weights:   0%|          | 0/320 [00:00<?, ?it/s]
+[1ALoading weights:   0%|          | 1/320 [00:00<00:40,  7.94it/s]
+[1ALoading weights:  17%|█▋        | 55/320 [00:00<00:00, 290.63it/s]
+[1ALoading weights:  43%|████▎     | 139/320 [00:00<00:00, 506.93it/s]
+[1ALoading weights:  70%|███████   | 225/320 [00:00<00:00, 624.56it/s]Loading weights: 100%|██████████| 320/320 [00:00<00:00, 608.30it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]Fetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1523.32it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  55%|█████▌    | 185/335 [00:00<00:00, 1847.62it/s]Fetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1996.85it/s]
+/usr/local/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]Fetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1613.10it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  58%|█████▊    | 193/335 [00:00<00:00, 1902.58it/s]Fetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 2046.34it/s]
+WARNING:kernels._internals._versions:You are using version 5 of 'kernels-community/mamba-ssm', but version 6 is available.
+
+[1AFetching 42 files:   0%|          | 0/42 [00:00<?, ?it/s]Fetching 42 files: 100%|██████████| 42/42 [00:00<00:00, 1795.29it/s]
+WARNING:kernels._internals._versions:You are using version 5 of 'kernels-community/mamba-ssm', but version 6 is available.
+
+[1AFetching 42 files:   0%|          | 0/42 [00:00<?, ?it/s]Fetching 42 files: 100%|██████████| 42/42 [00:00<00:00, 1837.98it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]Fetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1607.57it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  58%|█████▊    | 194/335 [00:00<00:00, 1925.50it/s]Fetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 2018.42it/s]
+WARNING:kernels._internals._versions:You are using version 1 of 'kernels-community/activation', but version 2 is available.
+
+[1AFetching 7 files:   0%|          | 0/7 [00:00<?, ?it/s]Fetching 7 files: 100%|██████████| 7/7 [00:00<00:00, 1411.75it/s]
+/usr/local/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+/usr/local/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+  [Plain-10 | general_qa        ] (30.60 t/s, tok= 7) 'The capital of France is Paris.'
+  [Plain-10 | clinical_apixaban ] (14.32 t/s, tok=32) 'The recommended dose is 2.5 mg twice daily because the patie'
+  [Plain-10 | clinical_metformin] (30.07 t/s, tok=32) 'Metformin should be avoided in a patient with an eGFR of 22 '
+  [Plain-10 | finance_covenant  ] (29.88 t/s, tok=32) 'To compute Net Debt / EBITDA for a corporate credit covenant'
+  [Plain-10 | finance_wacc      ] (21.86 t/s, tok=11) 'WACC stands for Weighted Average Cost of Capital.'
+  [Plain-10 | python_factorial  ] (35.47 t/s, tok=48) '```python\ndef factorial(n: int) -> int:\n    if n < 0:\n      '
+  [Plain-10 | python_palindrome ] (26.02 t/s, tok=18) '```python\nis_palindrome = lambda s: s == s[::-1]\n```'
+  [Plain-10 | math_change       ] (33.91 t/s, tok=84) 'To find the change Maya receives, we first calculate the tot'
+  [Plain-10 | math_train        ] (33.39 t/s, tok=13) "The train's average speed is 60 miles per hour."
+  [Plain-10 | systems_decode    ] (19.93 t/s, tok=32) 'Autoregressive LLM decoding is memory-bandwidth bound becaus'
+  [Prot-10  | general_qa        ] ( 3.03 t/s, tok= 7) 'The capital of France is Paris.'
+  [Prot-10  | clinical_apixaban ] ( 0.98 t/s, tok=32) 'The recommended dose is 2.5 mg twice daily because the patie'
+  [Prot-10  | clinical_metformin] ( 1.71 t/s, tok=32) 'Metformin should be avoided for initiation in a patient with'
+  [StockFP8-10 | general_qa        ] (tok= 7) 'The capital of France is Paris.'
+  [Prot-10  | finance_covenant  ] ( 2.27 t/s, tok=32) 'To compute Net Debt / EBITDA for a corporate credit covenant'
+  [Prot-10  | finance_wacc      ] ( 1.62 t/s, tok=11) 'WACC stands for Weighted Average Cost of Capital.'
+  [Prot-10  | python_factorial  ] ( 2.58 t/s, tok=48) '```python\ndef factorial(n: int) -> int:\n    if n < 0:\n      '
+  [Prot-10  | python_palindrome ] ( 1.97 t/s, tok=18) '```python\nis_palindrome = lambda s: s == s[::-1]\n```'
+  [StockFP8-10 | clinical_apixaban ] (tok=32) 'The recommended dose is 2.5 mg twice daily because the patie'
+  [StockFP8-10 | clinical_metformin] (tok=32) 'Metformin should be avoided for initiation in this patient b'
+  [StockFP8-10 | finance_covenant  ] (tok=32) 'To compute Net Debt / EBITDA for a corporate credit covenant'
+  [StockFP8-10 | finance_wacc      ] (tok=11) 'WACC stands for Weighted Average Cost of Capital.'
+  [Prot-10  | math_change       ] ( 2.44 t/s, tok=84) 'To find the change Maya receives, we first need to calculate'
+  [StockFP8-10 | python_factorial  ] (tok=48) '```python\ndef factorial(n: int) -> int:\n    if n < 0:\n      '
+  [StockFP8-10 | python_palindrome ] (tok=18) '```python\nis_palindrome = lambda s: s == s[::-1]\n```'
+  [Prot-10  | math_train        ] ( 2.85 t/s, tok=13) "The train's average speed is 60 miles per hour."
+  [StockFP8-10 | math_change       ] (tok=84) 'To find the change Maya receives, we first need to calculate'
+  [StockFP8-10 | math_train        ] (tok=13) "The train's average speed is 60 miles per hour."
+  [StockFP8-10 | systems_decode    ] (tok=32) 'Autoregressive LLM decoding is memory-bandwidth bound becaus'
+  [Prot-10  | systems_decode    ] ( 1.36 t/s, tok=32) 'Autoregressive LLM decoding is memory-bandwidth bound becaus'
+
+=== SAVED /home/antigravity/fhe-qwen35-bench/path_b/protected/flagship_protected_e2e_results.json AND /home/antigravity/fhe-qwen35-bench/path_b/protected/protected_parity10_final.json ===
+PARITY SUMMARY: {
+  "protected_vs_stock_fp8": {
+    "exact_char_matches": "5/10",
+    "matching_tokens": "265/309",
+    "token_match_pct": 85.76,
+    "prefix24_exact_matches": "7/10",
+    "prefix24_matching_tokens": "181/193",
+    "prefix24_token_match_pct": 93.78,
+    "task_checks_passed": "9/10"
+  },
+  "protected_vs_matched_plaintext_int8": {
+    "exact_char_matches": "8/10",
+    "matching_tokens": "219/309",
+    "token_match_pct": 70.87,
+    "prefix24_exact_matches": "8/10",
+    "prefix24_matching_tokens": "160/193",
+    "prefix24_token_match_pct": 82.9,
+    "task_checks_passed": "9/10"
+  },
+  "matched_plaintext_int8_vs_stock_fp8": {
+    "exact_char_matches": "5/10",
+    "matching_tokens": "182/309",
+    "token_match_pct": 58.9,
+    "prefix24_exact_matches": "6/10",
+    "prefix24_matching_tokens": "150/193",
+    "prefix24_token_match_pct": 77.72,
+    "task_checks_passed": "9/10"
+  }
+}
+Stopping app - local entrypoint completed.
+Runner terminated.
+✓ App completed. View run at 
+https://modal.com/apps/srikanth-30226/main/ap-aL3mBfD6yzQik8z6YWJyYa

@@ -1,0 +1,23 @@
+✓ Initialized. View run at 
+https://modal.com/apps/srikanth-30226/main/ap-lOBTHhIn1rtXjQ64z3x8O8
+✓ Created objects.
+├── ✓ Uploaded 
+│   /home/antigravity/fhe-qwen35-bench/path_b/protected/modal_h100_protected_sta
+│   ge1.py
+├── ✓ Uploaded /home/antigravity/fhe-qwen35-bench/path_b
+└── ✓ Created Function run_protected_stage1.
+[ProtectedStage1] GPU: NVIDIA H100 80GB HBM3
+/usr/local/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+[ProtectedStage1] Bit-exact int64 check PASSED: {'B=1': {'gate_up_max_diff_u16': 0, 'down_max_diff_u16': 0}, 'B=8': {'gate_up_max_diff_u16': 0, 'down_max_diff_u16': 0}, 'B=12': {'gate_up_max_diff_u16': 0, 'down_max_diff_u16': 0}}
+[ProtectedStage1] TritonNTT4096 bit-exact check PASSED: P1_diff=0, P2_diff=0
+[ProtectedStage1] Crypto Audit PASSED: x=0 max=3.50e-06 | adv_max_i16=29604/32767 (cos=0.999988) | rand_cos=0.999985 | session_init=132.91 ms
+[ProtectedStage1] Allocating 40-layer 30.0 GB INT8 expert bank...
+[ProtectedStage1] B=1: {'matched_plaintext_triton_40L_ms': 7.07, 'protected_server_total_40L_ms': 1019.84, 'protected_server_yb_triton_40L_ms': 593.57, 'protected_server_w_rot_a_fft_40L_ms': 256.98, 'protected_server_rlwe_ntt_unmask_40L_ms': 169.29, 'protected_client_online_enc_40L_ms': 50.0, 'protected_client_rlwe_dec_40L_ms': 25.25, 'protected_e2e_crypto_plus_moe_40L_ms': 1095.1}
+[ProtectedStage1] B=8: {'matched_plaintext_triton_40L_ms': 6.89, 'protected_server_total_40L_ms': 2184.27, 'protected_server_yb_triton_40L_ms': 7.92, 'protected_server_w_rot_a_fft_40L_ms': 1753.1, 'protected_server_rlwe_ntt_unmask_40L_ms': 423.25, 'protected_client_online_enc_40L_ms': 50.38, 'protected_client_rlwe_dec_40L_ms': 25.43, 'protected_e2e_crypto_plus_moe_40L_ms': 2260.08}
+[ProtectedStage1] B=12: {'matched_plaintext_triton_40L_ms': 8.05, 'protected_server_total_40L_ms': 3197.97, 'protected_server_yb_triton_40L_ms': 9.57, 'protected_server_w_rot_a_fft_40L_ms': 2614.43, 'protected_server_rlwe_ntt_unmask_40L_ms': 573.98, 'protected_client_online_enc_40L_ms': 52.4, 'protected_client_rlwe_dec_40L_ms': 25.92, 'protected_e2e_crypto_plus_moe_40L_ms': 3276.29}
+
+=== SAVED /home/antigravity/fhe-qwen35-bench/path_b/protected/protected_stage1_results.json AND /home/antigravity/fhe-qwen35-bench/path_b/protected/single_pass_buffer_trace.json ===
+Stopping app - local entrypoint completed.
+✓ App completed. View run at 
+https://modal.com/apps/srikanth-30226/main/ap-lOBTHhIn1rtXjQ64z3x8O8

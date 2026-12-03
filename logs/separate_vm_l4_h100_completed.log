@@ -1,0 +1,192 @@
+✓ Initialized. View run at 
+https://modal.com/apps/srikanth-30226/main/ap-kLNObjOCKq9rX1wfmOvqBZ
+✓ Created objects.
+├── ✓ Uploaded 
+│   /home/antigravity/fhe-qwen35-bench/path_b/protected/modal_flagship_protected
+│   _e2e.py
+├── ✓ Uploaded /home/antigravity/fhe-qwen35-bench/path_b
+├── ✓ Created Function blind_h100_server.
+└── ✓ Created Function trusted_l4_client.
+
+[1AFetching 28 files:   0%|          | 0/28 [00:00<?, ?it/s]Fetching 28 files: 100%|██████████| 28/28 [00:00<00:00, 1204.20it/s]
+
+[1AFetching 13 files:   0%|          | 0/13 [00:00<?, ?it/s]Fetching 13 files: 100%|██████████| 13/13 [00:00<00:00, 359.39it/s]
+[BlindH100Server] Starting on {'hostname': 'modal', 'pid': 2, 'kernel_boot_id': '215f6394-272a-4634-a51e-fa2f4998804e', 'gpu_name': 'NVIDIA H100 80GB HBM3', 'gpu_uuid': 'b031189a-6734-d3ad-0823-90bb3badad23', 'gpu_vram_gib': 79.19}
+
+[1AFetching 28 files:   0%|          | 0/28 [00:00<?, ?it/s]
+[1AFetching 28 files: 100%|██████████| 28/28 [00:00<00:00, 973.08it/s]
+
+[1AFetching 13 files:   0%|          | 0/13 [00:00<?, ?it/s]
+[1AFetching 13 files: 100%|██████████| 13/13 [00:00<00:00, 769.00it/s]
+/usr/local/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+[BlindH100Server] Loaded 40L INT8 experts in 30.8s | VRAM=31.03 GiB | Plaintext backbone=0
+[BlindH100Server] Exposed TCP tunnel r497.modal.host:40167 -> waiting for remote L4 Client VM...
+[TrustedL4Client] Verified DISTINCT VM boundary:
+  Client VM: {'hostname': 'modal', 'pid': 2, 'kernel_boot_id': '29a7ab67-b80c-4434-8233-9c69071d2be1', 'gpu_name': 'NVIDIA L4', 'gpu_uuid': '74e26581-1242-956f-68a3-0d8eed0429fd', 'gpu_vram_gib': 22.08}
+  Server VM: {'hostname': 'modal', 'pid': 2, 'kernel_boot_id': '215f6394-272a-4634-a51e-fa2f4998804e', 'gpu_name': 'NVIDIA H100 80GB HBM3', 'gpu_uuid': 'b031189a-6734-d3ad-0823-90bb3badad23', 'gpu_vram_gib': 79.19}
+[SeparateVM-L4-to-H100] Connecting to BlindServer r497.modal.host:40167 from NVIDIA L4 (host=modal)...
+[BlindH100Server] Accepted remote Client VM connection from ('172.20.0.1', 34770)!
+[SeparateVM-L4-to-H100] Live TCP RTT: median=13.933 ms, mean=14.966 ms
+[SeparateVM-L4-to-H100] Uploaded Outer-RLWE session key (64.00 MiB) in 6129.24 ms
+
+[1AFetching 28 files:   0%|          | 0/28 [00:00<?, ?it/s]Fetching 28 files: 100%|██████████| 28/28 [00:00<00:00, 1018.94it/s]
+
+[1ALoading weights:   0%|          | 0/320 [00:00<?, ?it/s]
+[1ALoading weights:   0%|          | 1/320 [00:00<00:57,  5.58it/s]
+[1ALoading weights:  12%|█▎        | 40/320 [00:00<00:01, 172.39it/s]
+[1ALoading weights:  28%|██▊       | 89/320 [00:00<00:00, 292.95it/s]
+[1ALoading weights:  46%|████▋     | 148/320 [00:00<00:00, 396.58it/s]
+[1ALoading weights:  66%|██████▌   | 210/320 [00:00<00:00, 462.05it/s]
+[1ALoading weights:  91%|█████████▏| 292/320 [00:00<00:00, 559.95it/s]Loading weights: 100%|██████████| 320/320 [00:00<00:00, 443.06it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]Fetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 927.73it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  33%|███▎      | 110/335 [00:00<00:00, 1096.13it/s]
+[1AFetching 335 files:  73%|███████▎  | 246/335 [00:00<00:00, 1241.61it/s]Fetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1248.63it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]Fetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 948.70it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:   0%|          | 1/335 [00:00<02:22,  2.35it/s]
+[1AFetching 335 files:  43%|████▎     | 144/335 [00:00<00:00, 359.07it/s]
+[1AFetching 335 files:  81%|████████▏ | 273/335 [00:00<00:00, 601.99it/s]Fetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 497.42it/s]
+WARNING:kernels._internals._versions:You are using version 5 of 'kernels-community/mamba-ssm', but version 6 is available.
+
+[1AFetching 42 files:   0%|          | 0/42 [00:00<?, ?it/s]Fetching 42 files: 100%|██████████| 42/42 [00:00<00:00, 1132.78it/s]
+WARNING:kernels._internals._versions:You are using version 5 of 'kernels-community/mamba-ssm', but version 6 is available.
+
+[1AFetching 42 files:   0%|          | 0/42 [00:00<?, ?it/s]Fetching 42 files: 100%|██████████| 42/42 [00:00<00:00, 1099.31it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]Fetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1074.91it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  37%|███▋      | 125/335 [00:00<00:00, 1212.55it/s]
+[1AFetching 335 files:  79%|███████▊  | 263/335 [00:00<00:00, 1309.75it/s]
+[1AFetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1313.84it/s]
+WARNING:kernels._internals._versions:You are using version 1 of 'kernels-community/activation', but version 2 is available.
+
+[1AFetching 7 files:   0%|          | 0/7 [00:00<?, ?it/s]Fetching 7 files: 100%|██████████| 7/7 [00:00<00:00, 897.12it/s]
+/usr/local/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+[SeparateVM-L4-to-H100] Client runners & CUDA Graphs ready! Client VRAM = 9.18 GiB
+  [SeparateVM-L4-to-H100 | matched_plaintext_split_K7     | clinical_apixaban] dec=  1.87 t/s | n=48 p=17 tau=2.76 | d=1658 v=23401 (cry=   0 rpc=22412) | 'The recommended dose is 2.5 mg t'
+  [SeparateVM-L4-to-H100 | matched_plaintext_split_K7     | python_factorial ] dec=  3.88 t/s | n=48 p= 8 tau=5.88 | d=1000 v=11103 (cry=   0 rpc=10632) | '```python\ndef factorial(n: int) '
+  [SeparateVM-L4-to-H100 | matched_plaintext_split_K7     | math_change      ] dec=  2.87 t/s | n=48 p=11 tau=4.27 | d=1209 v=15157 (cry=   0 rpc=14545) | 'To find the change Maya receives'
+  ==> [SeparateVM-L4-to-H100 | matched_plaintext_split_K7] MEAN=2.87 tok/s | PEAK=3.88 tok/s | srv={'calls': 3120, 'server_compute_ms': 1176.2, 'rx_mib': 206.87, 'tx_mib': 343.75, 'server_vram_gib': 31.03, 'plaintext_backbone_layers': 0, 'secret_keys_on_server': 0}
+  [SeparateVM-L4-to-H100 | protected_outer_rlwe_split_K7  | clinical_apixaban] dec=  0.63 t/s | n=48 p=18 tau=2.61 | d=1661 v=72888 (cry=3608 rpc=68645) | 'The recommended dose is 2.5 mg t'
+  [SeparateVM-L4-to-H100 | protected_outer_rlwe_split_K7  | python_factorial ] dec=  1.37 t/s | n=48 p= 8 tau=5.88 | d= 996 v=33271 (cry=1540 rpc=31462) | '```python\ndef factorial(n: int) '
+  [SeparateVM-L4-to-H100 | protected_outer_rlwe_split_K7  | math_change      ] dec=  1.07 t/s | n=48 p=11 tau=4.27 | d=1230 v=42583 (cry=2107 rpc=40107) | 'To find the change Maya receives'
+  ==> [SeparateVM-L4-to-H100 | protected_outer_rlwe_split_K7] MEAN=1.02 tok/s | PEAK=1.37 tok/s | srv={'calls': 3200, 'server_compute_ms': 195681.7, 'rx_mib': 420.61, 'tx_mib': 1400.0, 'server_vram_gib': 31.03, 'plaintext_backbone_layers': 0, 'secret_keys_on_server': 0}
+[BlindH100Server] Starting Phase B: Colocated 2-PID Same-H100 Client process (+ Sustained-128 + Parity-10)...
+[Colocated-2PID-H100] Connecting to BlindServer 127.0.0.1:19900 from NVIDIA H100 80GB HBM3 (host=modal)...
+[Colocated-2PID-H100] Live TCP RTT: median=0.12 ms, mean=0.129 ms
+[Colocated-2PID-H100] Uploaded Outer-RLWE session key (64.00 MiB) in 627.68 ms
+
+[1AFetching 28 files:   0%|          | 0/28 [00:00<?, ?it/s]Fetching 28 files: 100%|██████████| 28/28 [00:00<00:00, 1161.95it/s]
+Traceback (most recent call last):
+  File "/tmp/client_driver.py", line 516, in <module>
+    res = run_client_suite(host, port, label, do_p10, do_wan)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/client_driver.py", line 140, in run_client_suite
+    client_hf = client_hf.to_empty(device=dev)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1238, in to_empty
+    return self._apply(
+           ^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/torch/nn/modules/module.py", line 933, in _apply
+    module._apply(fn)
+  File "/usr/local/lib/python3.12/site-packages/torch/nn/modules/module.py", line 966, in _apply
+    param_applied = fn(param)
+                    ^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1239, in <lambda>
+    lambda t: torch.empty_like(t, device=device), recurse=recurse
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/torch/_prims_common/wrappers.py", line 313, in _fn
+    result = fn(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/torch/_refs/__init__.py", line 5528, in empty_like
+    return torch.empty_permuted(
+           ^^^^^^^^^^^^^^^^^^^^^
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 970.00 MiB. GPU 0 has a total capacity of 79.19 GiB of which 835.62 MiB is free. Process 1 has 78.36 GiB memory in use. Process 1 has 78.36 GiB memory in use. Of the allocated memory 3.68 GiB is allocated by PyTorch, and 5.08 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)
+Traceback (most recent call last):
+  File "/pkg/modal/_runtime/container_io_manager.py", line 1000, in handle_input_exception
+    yield
+  File "/pkg/modal/_container_entrypoint.py", line 189, in run_input_sync
+    values = io_context.call_function_sync()
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/pkg/modal/_runtime/container_io_manager.py", line 275, in call_function_sync
+    expected_value_or_values = self.finalized_function.callable(*args, **kwargs)
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/modal_flagship_protected_e2e.py", line 934, in blind_h100_server
+    serve_one_connection(conn_local, "Colocated-2PID")
+  File "/root/modal_flagship_protected_e2e.py", line 799, in serve_one_connection
+    req = recv_frame(conn)
+          ^^^^^^^^^^^^^^^^
+  File "/root/modal_flagship_protected_e2e.py", line 169, in recv_frame
+    hdr = recv_exact(sock, 4)
+          ^^^^^^^^^^^^^^^^^^^
+  File "/root/modal_flagship_protected_e2e.py", line 159, in recv_exact
+    raise EOFError("Socket closed")
+EOFError: Socket closed
+Stopping app - uncaught exception raised locally: EOFError('Socket closed').
+╭───────────────────── Traceback (most recent call last) ──────────────────────╮
+│ /home/antigravity/fhe-qwen35-bench/path_b/protected/modal_flagship_protected │
+│ _e2e.py:1030 in main                                                         │
+│                                                                              │
+│   1029 │   │   l4_res = trusted_l4_client.remote(q_ep)                       │
+│ ❱ 1030 │   │   srv_res = srv_handle.get()                                    │
+│   1031                                                                       │
+│                                                                              │
+│ /home/antigravity/fhe-qwen35-bench/e2e/.venv/lib/python3.12/site-packages/mo │
+│ dal/_object.py:49 in wrapped                                                 │
+│                                                                              │
+│    48 │   │   await self.hydrate()                                           │
+│ ❱  49 │   │   return await method(self, *args, **kwargs)                     │
+│    50                                                                        │
+│                                                                              │
+│ /home/antigravity/fhe-qwen35-bench/e2e/.venv/lib/python3.12/site-packages/mo │
+│ dal/_functions.py:2450 in get                                                │
+│                                                                              │
+│   2449 │   │   """                                                           │
+│ ❱ 2450 │   │   return await self._invocation().poll_function(timeout=timeout │
+│   2451                                                                       │
+│                                                                              │
+│ /home/antigravity/fhe-qwen35-bench/e2e/.venv/lib/python3.12/site-packages/mo │
+│ dal/_functions.py:286 in poll_function                                       │
+│                                                                              │
+│    285 │   │                                                                 │
+│ ❱  286 │   │   return await _process_result(                                 │
+│    287 │   │   │   response.outputs[0].result, response.outputs[0].data_form │
+│                                                                              │
+│ /home/antigravity/fhe-qwen35-bench/e2e/.venv/lib/python3.12/site-packages/mo │
+│ dal/_utils/function_utils.py:588 in _process_result                          │
+│                                                                              │
+│   587 │   │   │                                                              │
+│ ❱ 588 │   │   │   raise exc_with_hints(exc)                                  │
+│   589                                                                        │
+│                                                                              │
+│     ...Remote call to Modal Function (ta-01M8W7T6MH9VC68W4NX7XNF3KR)...      │
+│                                                                              │
+│ /root/modal_flagship_protected_e2e.py:934 in blind_h100_server               │
+│                                                                              │
+│ ❱ 934 serve_one_connection(conn_local, "Colocated-2PID")                     │
+│                                                                              │
+│                                                                              │
+│ /root/modal_flagship_protected_e2e.py:799 in serve_one_connection            │
+│                                                                              │
+│ ❱ 799 req = recv_frame(conn)                                                 │
+│                                                                              │
+│                                                                              │
+│ /root/modal_flagship_protected_e2e.py:169 in recv_frame                      │
+│                                                                              │
+│ ❱ 169 hdr = recv_exact(sock, 4)                                              │
+│                                                                              │
+│                                                                              │
+│ /root/modal_flagship_protected_e2e.py:159 in recv_exact                      │
+│                                                                              │
+│ ❱ 159 raise EOFError("Socket closed")                                        │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+EOFError: Socket closed

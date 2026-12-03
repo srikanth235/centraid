@@ -1,0 +1,279 @@
+\documentclass[11pt,twocolumn]{article}
+
+\usepackage[margin=0.68in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{hyperref}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[expansion=false]{microtype}
+\usepackage{enumitem}
+
+\newtheorem{proposition}{Proposition}
+
+\title{\textbf{Private Speculative Split Inference for a 35B Mixture-of-Experts Model\\via Hintless Outer-RLWE Unmasking}}
+
+\author{
+  Anonymous Authors
+}
+
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Can a trusted client retain the compact non-expert backbone of a frontier Mixture-of-Experts (MoE) language model and offload its 33.3B routed experts privately to an untrusted cloud GPU at interactive speed? We design, implement, and evaluate a zero-training split inference protocol for \texttt{Qwen/Qwen3.5-35B-A3B-FP8} (40 layers: 30 Gated DeltaNet + 10 GQA, 256 routed experts with top-8 routing). The trusted client executes all 2.45B non-MoE parameters (embeddings, recurrent/attention caches, routers, shared experts, and \texttt{lm\_head}) and a \texttt{Qwen3.5-0.8B} speculative drafter, while the blind cloud server holds \emph{only} the 33.3B INT8 routed experts (\textbf{31.03\,GiB VRAM}, \textbf{0 plaintext backbone layers}, \textbf{0 secret keys}).
+
+To eliminate both the 5.625\,GiB model-dependent client hints of SimplePIR-style LWE and any exposure of secret-dependent masks in server registers, we adapt HintlessPIR-style outer Ring-LWE unmasking~\cite{li2024hintlesspir} to multi-layer speculative decoding: with zero model-dependent client hints and a one-time 64.00\,MiB evaluation-key upload ($N_R{=}4{,}096, \log_2 Q{=}53.97$; \textbf{250.2c / 227.1q Core-SVP bits}) encrypting its sparse-ternary inner secret ($N{=}2{,}048, h{=}128, q{=}2^{32}$; \textbf{193.6c / 172.0q bits}), the client expands fresh per-token/layer CRS polynomials online from 16-byte nonces and transmits only $(\text{nonce}, \text{top8\_ids}, b_{\text{ct}})$. On the blind H100 server, fused Triton INT8 Tensor-Core modular GEMMs (\textbf{7.92\,ms} across 40 layers at $B{=}8$), unique-expert-deduplicated \texttt{complex64} hint FFTs, and a custom Triton INT8 Tensor-Core 4-step NTT + RLWE MAC kernel (\textbf{423.25\,ms} across 40 layers, $13.6\times$ faster than PyTorch \texttt{int64} NTT) evaluate unmasking homomorphically under outer RLWE. We prove a rigorous zero-wraparound bound accounting for quantization rounding, positive zero-input floor, $6\sigma$-truncated LWE/smudging noise, signed \texttt{int16} boundaries, and $Q{\to}2^{32}$ modulus switching.
+
+Running between \textbf{physically separate cloud VMs} over TCP (an \texttt{NVIDIA L4} client VM and an \texttt{NVIDIA H100} blind server VM at 13.93\,ms median RTT, $K{=}7, B{=}8$), our protected protocol achieves \textbf{1.02\,tok/s mean} (\textbf{1.37\,tok/s peak}) versus \textbf{2.87\,tok/s mean} (\textbf{3.88\,tok/s peak}) for a matched optimized plaintext split baseline on the identical runner, drafter, and socket---an end-to-end throughput cost of \textbf{2.81$\times$}. In a colocated two-process H100 configuration (0.054\,ms loopback RTT), protected decoding achieves \textbf{1.88\,tok/s mean} (\textbf{2.56\,tok/s peak}; \textbf{1.39\,tok/s} sustained over 128 tokens with 3,200 online nonces) versus \textbf{26.84\,tok/s mean} (\textbf{34.77\,tok/s peak}) for matched plaintext ($14.3\times$ pure compute cost, while remaining $>45\times$ faster than GPU-CKKS on 8B dense models). On a 10-prompt parity audit using the exact speed configuration, protected outputs match stock FP8 on \textbf{7/10} 24-token prefixes (\textbf{181/193} matching tokens, 93.8\%) and match the INT8 plaintext split on \textbf{8/10} full responses.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+Single-server cryptographically private LLM inference without trusted hardware enclaves or non-colluding multi-party servers~\cite{lu2025bumblebee,pang2024bolt,shen2026secmoe} relies on lattice homomorphic encryption~\cite{regev2009lwe,cheon2017ckks}. Recent GPU-CKKS systems such as \texttt{Sylph}~\cite{park2026sylph} and \texttt{NEXUS}~\cite{zhang2025nexus} require 24\,s/token (\texttt{0.04\,tok/s}) on an NVIDIA B200 for an 8B dense model or hundreds of seconds on multi-GPU A100 nodes.
+
+Scaling private inference to \textbf{\texttt{Qwen/Qwen3.5-35B-A3B-FP8}} (40 layers: 30 Gated DeltaNet + 10 GQA, $d_{\text{model}}{=}2{,}048$, 256 routed experts of inner width 512 with top-8 routing plus 1 shared expert)~\cite{qwen35collection} exposes four systems and cryptographic challenges:
+\begin{enumerate}[leftmargin=*,nosep]
+  \item \textbf{The CKKS Rotation Wall:} On \texttt{HEonGPU 2.1.1}~\cite{heongpu2024} over H100 silicon, Baby-Step Giant-Step (BSGS) matrix multiplication over $N{=}65{,}536$ slots spends 65--70\% of execution time in key-switching automorphisms and expands 256 experts across 40 layers beyond 500\,GB of HBM3 (0.065--0.79\,tok/s single-layer projected).
+  \item \textbf{The Zero-Hint Unmasking Dilemma:} Standard SimplePIR-style LWE~\cite{henzinger2023simplepir} requires 5.625\,GiB of client-side $WA$ hints across 40 layers. Conversely, sending the inner secret $s$ or raw mask $\mathrm{Rot}(a)s$ into ordinary server registers exposes the mask to an honest-but-curious server before smudging noise is added, invalidating privacy. Outsourcing unmasking soundly requires homomorphic evaluation under an outer Ring-LWE encryption~\cite{li2024hintlesspir} without blowing up per-token key-upload bandwidth.
+  \item \textbf{Host vs.\ Process Trust Boundaries:} Running two OS processes on one GPU isolates application address spaces, but protecting against an untrusted cloud \emph{operator} requires running the client and server on separately controlled endpoints over a network boundary and formalizing full speculative routing leakage across all layers and rejected draft candidates.
+  \item \textbf{Fair Privacy-Cost Attribution:} Comparing an engineered CUDA-graphed speculative pipeline against eager HuggingFace FP8 conflates runtime engineering with cryptographic cost. Measuring what privacy actually costs requires running the \emph{exact same} two-endpoint speculative engine in plaintext alongside the protected protocol, with continuous online mask generation.
+\end{enumerate}
+
+\paragraph{Architectural Split \& Contributions.}
+In sparse MoE LLMs, 93\% of parameters reside in routed experts (33.3B of 35.7B in \texttt{Qwen3.5-35B-A3B}), while the entire non-MoE backbone is only 2.45B parameters (9.18\,GiB client VRAM in BF16 including a \texttt{Qwen3.5-0.8B} drafter and CUDA graphs). Splitting at this boundary keeps all prompts, embeddings, recurrent/KV caches, continuous router weights $\alpha_e$, \texttt{SiLU} activations, and logits on the client while offloading only routed expert projections:
+\begin{itemize}[leftmargin=*,nosep]
+  \item \textbf{Genuine Hintless Outer-RLWE Unmasking \& Buffer Trace (\S\ref{sec:crypto}):} We implement and time full outer-RLWE homomorphic unmasking ($N_R{=}4{,}096, \log_2 Q{=}53.97$; 250.2c / 227.1q bits) over fresh nonce-expanded inner sparse-ternary Module-LWE ciphertexts ($N{=}2{,}048, h{=}128, q{=}2^{32}$; 193.6c / 172.0q bits). Table~\ref{tab:buffer_trace} provides a complete byte-level buffer trace from client outgoing memory through the timed H100 server kernels to client decryption (\textbf{zero model-dependent client hints} with a one-time 64.00\,MiB evaluation-key upload, \textbf{0 secret/mask operands on server}).
+  \item \textbf{Separate-Endpoint \& Colocated Threat Models + Speculative Leakage (\S\ref{sec:threat}):} We separate Model~A (distinct client and server VMs controlled across a network boundary) from Model~B (same-host two-process split) and formally define 40-layer speculative routing leakage $\mathcal{L}_{\text{route}}^{\text{spec}}$, auditing total candidate vs.\ rejected expert tuples.
+  \item \textbf{Rigorous Zero-Wraparound Proposition (\S\ref{sec:engine}):} Proposition~\ref{prop:cs} establishes a deterministic non-overflow bound incorporating quantization rounding ($\frac{1}{2}\|W_{i,\cdot}\|_1$), a positive zero-vector floor $\varepsilon{=}10^{-6}$, $6\sigma$-clamped LWE and smudging noise, hint rounding remainders, and the exact $+32{,}767$ signed \texttt{int16} ceiling, paired with a subgaussian tail bound for outer-RLWE decryption and $Q{\to}2^{32}$ modulus switching.
+  \item \textbf{Triton INT8 Tensor-Core NTT \& Matched Plaintext Evaluation (\S\ref{sec:engine}, \S\ref{sec:eval}):} Our custom Triton INT8 Tensor-Core 4-step NTT + RLWE MAC kernel cuts 40-layer homomorphic unmasking by $13.6\times$ (7,829\,ms $\to$ \textbf{423.25\,ms} at $B{=}8$, bit-exact \texttt{max\_diff=0}). Evaluated across a separate \texttt{NVIDIA L4} client VM and \texttt{NVIDIA H100} server VM, protected inference reaches \textbf{1.02\,tok/s mean / 1.37\,tok/s peak} vs.\ \textbf{2.87 / 3.88\,tok/s} matched plaintext (\textbf{2.81$\times$} overhead), and \textbf{1.88 / 2.56\,tok/s} colocated (\textbf{1.39\,tok/s} over 128 sustained tokens).
+\end{itemize}
+
+\section{Threat Models and Explicit Leakage}
+\label{sec:threat}
+
+\subsection{Host Control and Deployment Models}
+We distinguish two adversary models that correspond directly to our two experimental configurations:
+\begin{itemize}[leftmargin=*,nosep]
+  \item \textbf{Model A: Cloud-Operator Adversary (Separate Endpoints).} The client controls a dedicated endpoint holding the 2.45B backbone, \texttt{0.8B} drafter, and secret keys $(s_{\text{in}}, z)$, while an honest-but-curious cloud operator controls the remote host, OS, driver, and \texttt{NVIDIA H100} GPU running \texttt{BlindOuterRLWEServer} over TCP (observing all H100 host memory, PCIe transfers, and GPU registers). Our separate-VM benchmark runs the client on a distinct \texttt{NVIDIA L4} VM (kernel boot ID \texttt{29a7ab67...}) and the server on a separate \texttt{NVIDIA H100} VM (\texttt{215f6394...}) over TCP to measure real network-split latency and serialization; in production deployment, privacy against the H100 operator requires placing the client endpoint in a separate administrative domain (e.g., an on-premises workstation, user-owned edge host, or distinct cloud account/provider) to which the H100 operator has no administrative access.
+  \item \textbf{Model B: Application-Process Adversary (Colocated Emulation).} Both \texttt{MobileSplitClient} and \texttt{BlindOuterRLWEServer} run as separate OS processes over \texttt{127.0.0.1} TCP (0.054\,ms RTT) on one H100. Separate PIDs enforce virtual-memory isolation against an untrusted server \emph{application} and isolate pure compute overhead without WAN latency, but do \emph{not} protect against a privileged host OS or driver operator unless paired with confidential-GPU hardware (e.g., H100 Confidential Computing).
+\end{itemize}
+
+\subsection{Speculative Routing Leakage Across 40 Layers}
+Unlike two-party MPC frameworks for private-weight MoEs such as \texttt{SecMoE}~\cite{shen2026secmoe}---which use oblivious \emph{Select-Then-Compute} protocols over secret shares so the server neither evaluates all experts nor learns which expert was chosen---our single-server public-weight split explicitly discloses the selected expert indices to avoid oblivious-selection rounds and bandwidth over 30\,GiB of expert weights.
+
+Formally, for a prompt of $T_{\text{prompt}}$ tokens followed by $R_{\text{pass}}$ speculative verification passes of batch size $B_r = K + 1$ ($B_r{=}8$ for $K{=}7$), the server's exact routing view is:
+\begin{equation}
+  \begin{aligned}
+    \mathcal{L}_{\text{route}}^{\text{spec}} = \Big(
+      &T_{\text{prompt}},\; R_{\text{pass}}, \\
+      &\big\{\big(B_r,\; \{\mathrm{top8}_{r,l,b}\}_{l=1..40,\, b=1..B_r}\big)\big\}_{r=1}^{R_{\text{pass}}}\Big),
+  \end{aligned}
+  \label{eq:leakage}
+\end{equation}
+where each $\mathrm{top8}_{r,l,b} \in \binom{[256]}{8}$ is a 16-byte tuple of routed expert IDs. Crucially, $\mathcal{L}_{\text{route}}^{\text{spec}}$ includes expert selections across \textbf{all 40 layers and all $B_r$ speculative candidates in every pass, including rejected draft candidates} that are subsequently rolled back on the client, as well as total pass count $R_{\text{pass}}$ (which reveals mean acceptance rate $\tau$). On \texttt{python\_factorial} ($R_{\text{pass}}{=}8, B{=}8$), for example, the server observes $8 \times 8 \times 40 = 2{,}560$ decode 8-ID tuples (covering 40 accepted draft slots, 8 bonus target slots, and 16 rejected draft slots). Continuous gating weights $\alpha_e \in \mathbb{R}^8$, input/output token IDs, which candidate index $j \le K$ was rejected within pass $r$, hidden states, and logits remain cryptographically hidden. Our security guarantee is \textbf{IND-CPA security of all client activations conditional on $\mathcal{L}_{\text{route}}^{\text{spec}}$}.
+
+\section{Hintless Outer-RLWE Protocol and Buffer Trace}
+\label{sec:crypto}
+
+\subsection{Why Dual Session-RLWE + Fresh-Nonce MLWE}
+In HintlessPIR~\cite{li2024hintlesspir}, a public CRS matrix $A$ is fixed so $H = WA$ can be pre-transformed offline, while the client uploads a fresh outer-RLWE encryption of its LWE secret $s$ (32--64\,MiB) on each query. In 40-layer MoE inference with exact client-side \texttt{SiLU}, each verification pass makes 80 linear queries; uploading a fresh 64\,MiB encrypted key 80 times would cost 5.0\,GiB/pass.
+
+We invert this role split while keeping the exact same outer-RLWE homomorphic unmasking algebra:
+\begin{enumerate}[leftmargin=*,nosep]
+  \item \textbf{Client Secrets (Never Transmitted):} At session start, the client samples a sparse-ternary inner secret $s_{\text{in}} \in \{-1,0,1\}^{2048}$ of Hamming weight $h{=}128$ (64 ones, 64 minus-ones) and an outer RLWE secret polynomial $z(X) \in \{-1,0,1\}^{4096}$ over $R_Q = \mathbb{Z}_Q[X]/(X^{4096}+1)$, where $Q = p_1 p_2 \approx 2^{53.97}$ uses two 28/27-bit NTT-friendly primes $p_1 = 167{,}772{,}161$ and $p_2 = 104{,}857{,}601$ ($\equiv 1 \pmod{8192}$, and notably $Q \equiv 1 \pmod{2^{16}}$).
+  \item \textbf{One-Time Session Key Upload (\texttt{OP\_SESSION\_INIT}):} For each coordinate $j \in \{0,\dots,2047\}$, the client encrypts the constant polynomial $\Delta_R s_{\text{in},j} X^0$ ($\Delta_R = \lfloor Q / 2^{16} \rfloor$) under $z(X)$ with $6\sigma$-clamped Gaussian error $e_R \leftarrow \mathcal{D}_{\sigma_R}$ ($\sigma_R{=}3.2, |e_R| \le 19$). Using a 16-byte seed \texttt{seed\_c1} for the $c_1^{(j)}$ polynomials, the client transmits \texttt{(seed\_c1, c0\_p1, c0\_p2)} (\textbf{64.00\,MiB once per session}). The server expands $c_1^{(j)}$ and precomputes $\mathrm{NTT}_{p_k}(c_0^{(j)}), \mathrm{NTT}_{p_k}(c_1^{(j)})$.
+  \item \textbf{Online Fresh-CRS Encryption (Client):} On pass $r$, layer $l$, and sub-projection $\text{op} \in \{\text{gu}, \text{dn}\}$, the client increments a monotonic counter to form a 16-byte nonce $\eta_{r,l,\text{op}}$, expands independent uniform polynomials $a^{(b)} \in \mathbb{Z}_{2^{32}}^{2048}$ via vectorized BLAKE2s + SplitMix32 ($B$ polynomials for \texttt{gate\_up}, $2B$ for 4096-wide fused \texttt{down\_proj}), computes $\mathrm{Rot}(a^{(b)}) s_{\text{in}} \bmod 2^{32}$ \emph{locally on the client} via twisted FFT, adds $6\sigma$-truncated LWE error $e_{\text{in}} \leftarrow \mathcal{D}_{6.4}$ ($|e_{\text{in}}| \le 39$) and quantized activation $x_q$, and sends \emph{only} $(\eta_{r,l,\text{op}}, \mathrm{top8}, b_{\text{ct}})$.
+  \item \textbf{Server Homomorphic Evaluation \& Unmasking:} From $(\eta_{r,l,\text{op}}, \mathrm{top8}, b_{\text{ct}})$ alone, \texttt{BlindOuterRLWEServer}:
+  \begin{enumerate}[leftmargin=*,nosep]
+    \item Evaluates $Y_b = W_{\mathrm{top8}} b_{\text{ct}} \bmod 2^{32}$, adds $6\sigma$-clamped smudging noise $e_{\text{flood}} \leftarrow \mathcal{D}_{512}$ ($|e_{\text{flood}}| \le 3{,}072$), and shifts $Y_b^{\text{u16}} = \lfloor(Y_b + e_{\text{flood}} + 2^{13})/2^{14}\rfloor \bmod 2^{16}$.
+    \item Expands $a^{(b)}$ from $\eta_{r,l,\text{op}}$ and computes the \emph{public} query-specific hint $H = \lfloor((W_{\mathrm{top8}} \mathrm{Rot}(a) \bmod 2^{32}) + 2^{13}) / 2^{14}\rfloor \bmod 2^{16}$, packing rows into degree-4096 signed \texttt{int16} polynomials $h_{p,j}(X)$ ($P_{\text{gu}}{=}2B$ polynomials for $8{\times}1024$ Gate+Up; $P_{\text{dn}}{=}\lceil B/2\rceil$ polynomials packing 2 tokens per RLWE ciphertext for 2048-wide fused Down).
+    \item Evaluates $(M_0^{(p)}, M_1^{(p)}) = \sum_{j=0}^{2047} h_{p,j}(X) \cdot (c_0^{(j)}(X), c_1^{(j)}(X))$ in $R_{p_1} \times R_{p_2}$ via NTT, subtracts from $\Delta_R Y_b^{\text{u16}}$, reconstructs in $\mathbb{Z}_Q$ via CRT, and modulus-switches $Q \to 2^{32}$:
+    \[
+      \mathrm{Out}_\beta^{(p)} = \left\lfloor \frac{2^{32}}{Q} V_\beta^{(p)} \right\rceil \bmod 2^{32}, \quad \beta \in \{0, 1\}.
+    \]
+  \end{enumerate}
+  \item \textbf{Client RLWE Decryption:} Using only $z(X)$, the client evaluates $u^{(p)} = (\mathrm{Out}_0^{(p)} + \mathrm{Out}_1^{(p)} \cdot z(X)) \bmod 2^{32}$ via twisted FFT and recovers signed \texttt{int16} outputs $\lfloor(u^{(p)} + 2^{15}) / 2^{16}\rfloor \bmod 2^{16}$. Because $Q \equiv 1 \pmod{2^{16}}$, integer wraps of $\sum_j H_{i,j} s_{\text{in},j} = 2^{16} q_i + r_i$ ($|q_i| \le 128$) satisfy $2^{16}\Delta_R = Q - 1 \equiv -1 \pmod{Q}$, contributing at most $|q_i|/\Delta_R < 5{\times}10^{-10}$ LSBs of drift!
+\end{enumerate}
+
+\begin{table*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}clllll@{}}
+\toprule
+\textbf{Step} & \textbf{Buffer Name \& Operation} & \textbf{Owner / Location} & \textbf{Concrete Type \& Shape ($B{=}8$)} & \textbf{Bytes (1L / 40L Pass)} & \textbf{Cryptographic / Privacy Status} \\
+\midrule
+0 & $s_{\text{in}}, z(X)$ (Inner \& Outer Secret Keys) & Client-Only (Private RAM/VRAM) & \texttt{int64[2048]} ($h{=}128$), \texttt{int64[4096]} & 0\,B / 0\,B on wire & \textbf{Never leaves client} \\
+1 & \texttt{OP\_SESSION\_INIT}: $(\text{seed}_{c1}, c_{0,p_1}, c_{0,p_2})$ & Wire $\text{C}\to\text{S}$ (Once / Session) & \texttt{bytes[16]} + $2\times$\texttt{uint32[2048, 4096]} & 64.00\,MiB once (0\,B/pass) & Outer RLWE (\textbf{250.2c / 227.1q bits}) \\
+\midrule
+2 & Ephemeral $\mathrm{Rot}(a_{\text{gu}})s_{\text{in}}$, $x_{\text{scale,gu}}$ & Client-Only (L2/Registers) & \texttt{int32[8, 2048]}, \texttt{float32[8]} & 0\,B / 0\,B on wire & \textbf{Never leaves client} \\
+3 & \texttt{OP\_PROT\_GU} Req: $(\text{hdr}, \eta_{\text{gu}}, \mathrm{top8}, b_{\text{ct,gu}})$ & Online Wire $\text{C}\to\text{S}$ & \texttt{21B} + \texttt{uint16[8,8]} + \texttt{int32[2048,8]} & 64.15\,KiB / \textbf{2.51\,MiB} & $\mathcal{L}_{\text{route}}^{\text{spec}}$ + Inner MLWE (\textbf{193.6c / 172.0q bits}) \\
+4 & Server $Y_b^{\text{u16}}$, Public $H_{\text{gu}}$, NTT MAC & Server-Internal (\texttt{H100}) & \texttt{uint16[16,4096]}, \texttt{int16[16,4096,2048]} & 0\,B wire (\textbf{0 secret bufs}) & Public weights/nonce + Outer RLWE \\
+5 & \texttt{OP\_PROT\_GU} Resp: $(\mathrm{Out}_{0,\text{gu}}, \mathrm{Out}_{1,\text{gu}})$ & Online Wire $\text{S}\to\text{C}$ & $2 \times$ \texttt{uint32[16, 4096]} & 512.0\,KiB / \textbf{20.00\,MiB} & ModSwitched RLWE + $\sigma_{\text{flood}}{=}512$ \\
+6 & RLWE Decrypt + $\mathrm{SiLU}\odot\text{Up}\cdot(\alpha_e s_{\text{dn},e}/w_{\max})$ & Client-Only (\texttt{L4}/\texttt{H100}) & \texttt{int16[8,8,1024]} $\to$ \texttt{float32[8,4096]} & 0\,B / 0\,B on wire & Router weights $\alpha_e$ strictly local \\
+7 & \texttt{OP\_PROT\_DN} Req: $(\text{hdr}, \eta_{\text{dn}}, \mathrm{top8}, b_{\text{ct,dn}})$ & Online Wire $\text{C}\to\text{S}$ & \texttt{21B} + \texttt{uint16[8,8]} + \texttt{int32[4096,8]} & 128.15\,KiB / \textbf{5.01\,MiB} & 2 indep.\ fresh-CRS MLWE blocks \\
+8 & \texttt{OP\_PROT\_DN} Resp: $(\mathrm{Out}_{0,\text{dn}}, \mathrm{Out}_{1,\text{dn}})$ & Online Wire $\text{S}\to\text{C}$ & $2 \times$ \texttt{uint32[4, 4096]} (2 tok/poly) & 128.0\,KiB / \textbf{5.00\,MiB} & ModSwitched RLWE + $\sigma_{\text{flood}}{=}512$ \\
+\bottomrule
+\end{tabular}}
+\caption{\textbf{Single-Pass End-to-End Buffer Trace at $B{=}8$ ($K{=}7$)} (\texttt{single\_pass\_buffer\_trace.json}). Total online wire per 40-layer pass at $B{=}8$ is \textbf{7.51\,MiB uplink} and \textbf{25.00\,MiB downlink}, with \textbf{zero model-dependent client hints} and a one-time 64.00\,MiB evaluation-key upload. Runtime assertions on \texttt{BlindOuterRLWEServer.\_\_dict\_\_} confirm zero secret or raw-mask attributes exist on the server.}
+\label{tab:buffer_trace}
+\end{table*}
+
+\begin{table}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Lattice Layer} & \textbf{Concrete Parameters} & \textbf{BKZ $\boldsymbol{\beta}$} & \textbf{Primal (C / Q)} & \textbf{Hybrid (C / Q)} \\
+\midrule
+Inner Sparse MLWE & $N{=}2048, h{=}128, q{=}2^{32}, \sigma{=}6.4$ & 663 & \textbf{193.6 / 175.7\,b} & \textbf{210.9 / 172.0\,b} \\
+Outer Hintless RLWE & $N_R{=}4096$, ternary, $Q{\approx}2^{54}, \sigma{=}3.2$ & 857 & \textbf{250.2 / 227.1\,b} & --- \\
+\bottomrule
+\end{tabular}}
+\caption{\textbf{Concrete Post-Quantum Security} (\texttt{security\_estimator\_pathb.py}) optimizing attacker sample count up to $m_{\max}{=}32{,}768$ ($m_{\text{opt}}{=}1{,}616$ for inner MLWE) under Bai-Galbraith primal uSVP~\cite{bai2014lattice} and Albrecht hybrid attacks~\cite{albrecht2015estimator} ($0.292\beta$ classical, $0.265\beta$ quantum).}
+\label{tab:lwe_security}
+\end{table}
+
+\section{Exact Arithmetic and GPU Kernel Architecture}
+\label{sec:engine}
+
+\subsection{Rigorous Zero-Wraparound and Decryption Bound}
+Let $W \in [-127, 127]^{m \times d}$ ($d \in \{2048, 4096\}$) be an active \texttt{int8} weight matrix with precomputed maximum row $\ell_2$-norm $R_W = \max_i \|W_{i,\cdot}\|_2$ (for 8-expert fused \texttt{down\_proj}, $R_W = \max_i \sqrt{\sum_{k=1}^8 \|W^{\text{dn}}_{e_k,i,\cdot}\|_2^2}$). Note $\|W_{i,\cdot}\|_1 \le 127 d \le 520{,}192$.
+
+\begin{proposition}[Deterministic Packing \& Decryption Error Bound]
+\label{prop:cs}
+Fix positive floor $\varepsilon = 10^{-6}$, $\Delta = 2^{16}$, signal budget $M_{\text{sig}} = 5.0{\times}10^8$, and for any $x \in \mathbb{R}^d$ set:
+\begin{equation}
+  \begin{aligned}
+    x_{\text{scale}} &= \max\!\left(\|x\|_\infty,\; \varepsilon,\; \frac{\|x\|_2 \cdot R_W \cdot \Delta}{M_{\text{sig}}}\right), \\
+    x_q &= \mathrm{round}\!\left(\frac{x \cdot \Delta}{x_{\text{scale}}}\right).
+  \end{aligned}
+\end{equation}
+\textbf{(a) Deterministic Pre-Shift Bound:} Under $6\sigma$-clamped inner LWE noise ($|e_{\text{in},j}| \le 39$) and smudging noise ($|e_{\text{flood},i}| \le 3{,}072$), for every $x \in \mathbb{R}^d$ (including $x{=}0$, where $x_{\text{scale}}{=}\varepsilon > 0$ avoids division by zero), the unmasked pre-shift integer $\tilde{y}_i = (W x_q)_i + (W e_{\text{in}})_i + e_{\text{flood},i} + 2^{13} - r_{\text{hint},i}$ (where $|r_{\text{hint},i}| \le \frac{d}{2048} h \cdot 2^{13} \le 2{,}097{,}152$ bounds the remainder from rounding $H$ to \texttt{int16} across up to two $h{=}128$ blocks) satisfies $|\tilde{y}_i| \le 522{,}656{,}000 \le 32{,}767 \times 2^{14} = 536{,}854{,}528$, fitting strictly inside signed \texttt{int16} ($[-32{,}768, +32{,}767]$) with zero \texttt{int32} or $+32{,}768$ boundary wraparound.\\
+\textbf{(b) Outer-RLWE \& Modulus-Switching Tail Bound:} During $Q \to 2^{32}$ modulus switching, rounding error $(\delta_0 + \delta_1 z)$ is deterministically bounded by $\frac{1}{2} + \frac{N_R}{2} = 2{,}048.5$ (in $\mathbb{Z}_{2^{32}}$ units, vs.\ half-step $2^{15}{=}32{,}768$), while scaled outer-RLWE error has subgaussian parameter $\sigma_{\text{RLWE},2^{32}} = 42.8$. The probability that outer-RLWE noise shifts any unpacked \texttt{int16} coordinate by $\ge 1$ LSB is $< 2^{-1000}$ (and if $e_{\text{in}}, e_{\text{flood}}$ were sampled from unclamped Gaussians, overflow beyond $32{,}767 \cdot 2^{14}$ has subgaussian probability $< 2^{-50}$).
+\end{proposition}
+\begin{proof}
+Write $u = x \Delta / x_{\text{scale}}$, so $x_q = u + \eta_q$ with $\|\eta_q\|_\infty \le \frac{1}{2}$. By Cauchy-Schwarz and Hölder's inequality:
+\[
+  \begin{aligned}
+    |(W x_q)_i| &\le |(W u)_i| + |(W \eta_q)_i| \\
+    &\le \|W_{i,\cdot}\|_2 \|u\|_2 + \tfrac{1}{2}\|W_{i,\cdot}\|_1 \\
+    &\le M_{\text{sig}} + 260{,}096.
+  \end{aligned}
+\]
+Adding $|(W e_{\text{in}})_i| \le 39\|W_{i,\cdot}\|_1 \le 20{,}287{,}488$, $|e_{\text{flood},i}| + 2^{13} \le 11{,}264$, and $|r_{\text{hint},i}| \le 2{,}097{,}152$ yields $|\tilde{y}_i| \le 522{,}656{,}000 < 32{,}767 \cdot 2^{14}$, so $\lfloor \tilde{y}_i / 2^{14} \rfloor \in [-31{,}901, +31{,}900] \subset [-32{,}768, +32{,}767]$. In $\mathbb{Z}_{2^{32}}$, the remaining decryption margin before crossing $2^{15}{=}32{,}768$ is $32{,}768 - 2{,}048.5 = 30{,}719.5 > 717\,\sigma_{\text{RLWE},2^{32}}$, giving the stated tail via Hoeffding/subgaussian concentration.
+\end{proof}
+
+\subsection{Server \& Client GPU Kernels}
+\begin{itemize}[leftmargin=*,nosep]
+  \item \textbf{Protected Triton $Y_b$ \& Matched Plaintext Kernels (\texttt{triton\_protected\_moe.py}):} \texttt{triton\_yb\_gate\_up} and \texttt{triton\_yb\_down} split $b_{\text{ct}}$ into 4 balanced \texttt{int8} limbs ($b_{\text{ct}} = \sum_{k=0}^3 2^{8k} L_k \bmod 2^{32}$), gather active experts in-place on Hopper INT8 Tensor Cores (\texttt{tl.dot}), add $6\sigma$-clamped Philox noise, and output $Y_b^{\text{u16}}$ (\textbf{7.92\,ms} across 40 layers at $B{=}8$) with \emph{zero} mask or secret operands. At $\sigma_{\text{flood}}{=}0$, outputs agree bit-for-bit (\texttt{max\_diff == 0}) with a CPU \texttt{int64} modular reference reproducing $\lfloor(((W b_{\text{ct}}) \bmod 2^{32}) + 8192)/2^{14}\rfloor \bmod 2^{16}$. For our matched plaintext baseline, \texttt{triton\_plain\_gate\_up}/\texttt{down} execute the identical in-place Triton expert gather in 1-limb INT8 (\textbf{6.89\,ms} across 40 layers at $B{=}8$).
+  \item \textbf{Unique-Expert 4-Limb \texttt{complex64} Hint FFT:} Because multiple tokens in a speculative batch share routed experts ($U \approx 42$ unique of $64$ slots at $B{=}8$), \texttt{BlindOuterRLWEServer} transforms active unique expert weights once via FP32 \texttt{cuFFT} and evaluates 4 balanced 8-bit CRS limbs in a single batched inverse FFT (\texttt{max\_diff == 0} vs.\ \texttt{int64}).
+  \item \textbf{Fused Triton INT8 Tensor-Core 4-Step NTT (\texttt{triton\_ntt\_rlwe.py}):} Unfused PyTorch \texttt{int64} 4-step NTTs incur 104 HBM passes per layer (7,829\,ms across 40 layers). Our \texttt{@triton.jit} \texttt{TritonNTT4096} kernel loads each $[64, 64]$ \texttt{int16} polynomial once into registers, decomposes mod-$p_k$ residues ($<2^{28}$) into four unsigned 7-bit \texttt{int8} limbs in $[0, 127]$, executes symmetric $64{\times}64$ DFTs on H100 INT8 Tensor Cores, and feeds a unit-stride coalesced \texttt{BLOCK\_W=128} RLWE MAC kernel with lazy 16-step modular reduction ($16 p_1^2 = 4.5{\times}10^{17} < 2^{63}{-}1$), cutting 40-layer RLWE unmasking to \textbf{423.25\,ms} at $B{=}8$ (\texttt{max\_diff == 0} vs.\ exact 64-bit modular NTT).
+  \item \textbf{CUDA-Graphed Client Engine (\texttt{FastQwen35Runner}):} Eliminates HF Python dispatch via a 0.83\,ms Triton \texttt{causal\_conv1d} kernel, native \texttt{fla} \texttt{fused\_recurrent\_gated\_delta\_rule}, static KV/recurrent caches, client-absorbed $(\alpha_e s_{\text{dn},e}/w_{\max})$ scaling, and shared-pool CUDA graphs for the \texttt{0.8B} drafter, 40 client mixer layers, and 0.3\,ms single-graph token replay.
+\end{itemize}
+
+\section{Evaluation}
+\label{sec:eval}
+
+All benchmarks use unmodified \texttt{Qwen/Qwen3.5-35B-A3B-FP8} and \texttt{Qwen/Qwen3.5-0.8B} checkpoints on PyTorch + Triton 3.9 + \texttt{flash-linear-attention}. All raw artifacts (\texttt{protected\_stage1\_results.json}, \texttt{single\_pass\_buffer\_trace.json}, \texttt{flagship\_protected\_e2e\_results.json}, \texttt{protected\_parity10\_final.json}) were produced by the exact codebase described above.
+
+\subsection{40-Layer H100 Server Microbenchmarks}
+Table~\ref{tab:stage1} breaks down 40-layer H100 latency over a 30.0\,GiB INT8 expert bank (\texttt{protected\_stage1\_results.json}). Adversarial Cauchy-Schwarz verification ($x = W_{0,0}$) yields \texttt{max |int16| = 29,604 $\le$ 32,767} with cosine \textbf{0.999988} (random batch cosine \textbf{0.999985}, $x{=}0$ output $3.5{\times}10^{-6}$). We also list our earlier 4.16\,ms simulated-unmask kernel strictly as an \emph{arithmetic reference without end-to-end privacy}, isolating the exact server cost of genuine outer-RLWE hint generation and NTT unmasking.
+
+\begin{table}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{40-Layer MoE Engine on H100 (30.0\,GiB)} & \textbf{40L Latency} & \textbf{ms / Cand.} & \textbf{Server Sees Secret/Mask?} \\
+\midrule
+GPU-CKKS Strict 1-RTT ($N{=}65536$, projected) & 5,882\,ms & 5,882.0 & No (CKKS RLWE) \\
+Matched Plaintext 1-Limb Triton ($B{=}8$) & 6.89\,ms & 0.86 & Plaintext $x$ \\
+Simulated-Unmask 4-Limb Triton ($B{=}8$)$^\dagger$ & 4.16\,ms & 0.52 & \textbf{Yes} (raw mask in reg.) \\
+\midrule
+\textbf{Protected Outer-RLWE ($B{=}1$, Genuine)} & \textbf{1,019.8\,ms} & 1,019.8 & \textbf{No (0 secret/mask bufs)} \\
+\textbf{Protected Outer-RLWE ($B{=}8$, Genuine)} & \textbf{2,184.3\,ms} & \textbf{273.0} & \textbf{No (0 secret/mask bufs)} \\
+\quad $\hookrightarrow$ Sub-step 1: Triton 4-Limb $Y_b^{\text{u16}}$ + Flood & 7.92\,ms & 0.99 & No \\
+\quad $\hookrightarrow$ Sub-step 2: Unique-Expert \texttt{c64} $W\mathrm{Rot}(a)$ & 1,753.1\,ms & 219.1 & No (public $\eta$ only) \\
+\quad $\hookrightarrow$ Sub-step 3: \texttt{TritonNTT4096} RLWE Unmask & 423.3\,ms & 52.9 & No ($\mathrm{RLWE}_z(s_{\text{in}})$ only) \\
+\quad $\hookrightarrow$ Client Online Encrypt + RLWE Decrypt & +75.8\,ms & +9.48 & Client-local \\
+\textbf{Protected Outer-RLWE ($B{=}12$, Genuine)} & \textbf{3,198.0\,ms} & 266.5 & \textbf{No (0 secret/mask bufs)} \\
+\bottomrule
+\end{tabular}}
+\caption{\textbf{40-Layer H100 Server Kernel Breakdown} (\texttt{protected\_stage1\_results.json}). $^\dagger$The 4.16\,ms kernel packs $\mathrm{Rot}(a)s$ in server registers and is shown strictly as a non-private arithmetic bound; all privacy claims rest on the Protected Outer-RLWE rows ($B{=}8$ optimal for speculative amortized latency).}
+\label{tab:stage1}
+\end{table}
+
+\subsection{Separate-Endpoint vs.\ Matched Plaintext Throughput}
+Table~\ref{tab:e2e_main} answers our central experimental question (\texttt{flagship\_protected\_e2e\_results.json}): \emph{what does cryptographic activation protection actually cost when both systems share the exact same speculative runner, \texttt{0.8B} drafter, $K{=}7$ ($B{=}8$), TCP framing, prompts, and token caps?}
+
+\begin{table*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+\textbf{Deployment \& Trust Boundary} & \textbf{Protocol Configuration ($K{=}7, B{=}8$)} & \textbf{Mean Decode} & \textbf{Peak Decode} & \textbf{Mean $\boldsymbol{\tau}$} & \textbf{Server Compute (3 runs)} & \textbf{Privacy Cost vs.\ Matched Plain} \\
+\midrule
+\multirow{2}{*}{\textbf{Model A: Separate VMs} (\texttt{L4} $\leftrightarrow$ \texttt{H100}, 13.93\,ms TCP)}
+  & Matched Optimized Plaintext INT8 Split & \textbf{2.87\,tok/s} & 3.88\,tok/s & 4.30 & 1.18\,s (3,120 calls) & $1.00\times$ (Baseline) \\
+  & \textbf{Protected Zero-Hint Outer-RLWE Split} & \textbf{1.02\,tok/s} & \textbf{1.37\,tok/s} & 4.25 & 195.7\,s (3,200 calls) & \textbf{2.81$\times$ slower} (0 server secrets) \\
+\midrule
+\multirow{4}{*}{\textbf{Model B: Colocated 2-PID} (Same \texttt{H100}, 0.054\,ms TCP)}
+  & Matched Optimized Plaintext INT8 Split (48\,tok) & \textbf{26.84\,tok/s} & 34.77\,tok/s & 4.45 & 0.92\,s (3,040 calls) & $1.00\times$ (Baseline) \\
+  & \textbf{Protected Zero-Hint Outer-RLWE Split (48\,tok)} & \textbf{1.88\,tok/s} & \textbf{2.56\,tok/s} & 4.30 & 107.8\,s (3,120 calls) & \textbf{14.28$\times$ slower} (pure compute cost) \\
+  & Matched Plaintext Sustained Run (128\,tok) & \textbf{21.82\,tok/s} & --- & 3.53 & --- & $1.00\times$ \\
+  & \textbf{Protected Outer-RLWE Sustained (128\,tok, 3,200 nonces)} & \textbf{1.39\,tok/s} & --- & 3.17 & --- & \textbf{15.70$\times$ slower} (0 static pool) \\
+\midrule
+\textbf{Reference Baselines} (Same \texttt{H100}, Non-Private / CKKS)
+  & Vanilla Eager HuggingFace FP8 (1-GPU plaintext) & 5.46\,tok/s & 5.96\,tok/s & 1.00 & --- & Non-private monolith \\
+  & Simulated-Unmask CUDA-IPC ($K{=}11$, Arithmetic Bound)$^\dagger$ & 42.76\,tok/s & 56.37\,tok/s & 4.90 & 27.3\,ms/pass & \textbf{Non-private} (mask in srv.\ reg.) \\
+\bottomrule
+\end{tabular}}
+\caption{\textbf{End-to-End Throughput Across Separate Cloud VMs and Colocated Processes} (\texttt{flagship\_protected\_e2e\_results.json}; 3-workload mean and \texttt{python\_factorial} peak over clinical dosing, coding, and GSM8K math, 48-token cap; plus 128-token sustained generation). One-time session-key upload is 64.00\,MiB (6.13\,s over 13.93\,ms TCP; 5.17\,s over loopback). $^\dagger$Withdrawn from privacy claims; retained strictly as arithmetic ceiling.}
+\label{tab:e2e_main}
+\end{table*}
+
+\paragraph{Key Empirical Findings.}
+\begin{enumerate}[leftmargin=*,nosep]
+  \item \textbf{True Cost of Cryptographic Protection:} On colocated loopback TCP (0.054\,ms RTT), replacing 1-limb plaintext INT8 MoE with genuine fresh-nonce inner MLWE + outer-RLWE homomorphic unmasking reduces mean throughput from \textbf{26.84\,tok/s} to \textbf{1.88\,tok/s} (peak 34.77 $\to$ \textbf{2.56\,tok/s}, and \textbf{3.03\,tok/s} on short QA), quantifying a \textbf{14.3$\times$} pure compute cost---primarily from online $W\mathrm{Rot}(a)$ hint FFTs (80\% of server time). Over separate cloud VMs at 13.93\,ms median TCP RTT (\texttt{L4} $\leftrightarrow$ \texttt{H100}), where 80 sequential round trips already cost $\sim$1.15\,s/pass in plaintext (\textbf{2.87\,tok/s mean}), adding full outer-RLWE protection reduces throughput to \textbf{1.02\,tok/s mean / 1.37\,tok/s peak}---only a \textbf{2.81$\times$} end-to-end slowdown!
+  \item \textbf{Sustained Online Mask Generation:} Rather than drawing from a finite precomputed mask pool, every protected run expands fresh CRS polynomials $a^{(b)}$ and $\mathrm{Rot}(a^{(b)})s_{\text{in}}$ online inside the timed pass (50.4\,ms/pass on H100; $\sim$190\,ms/pass on L4). Our 128-token sustained run expands \textbf{3,200 fresh nonces} continuously at \textbf{1.39\,tok/s} with zero pool-exhaustion cliff.
+  \item \textbf{Client Endpoint Scope:} All client timings above execute on named GPUs (\texttt{NVIDIA L4} 24\,GB at 9.18\,GiB VRAM, and \texttt{NVIDIA H100}). While the 2.45B backbone ($\approx$1.5\,GB in INT4) fits mobile DRAM, timing the full backbone, drafter, state updates, and RLWE FFTs together on a named handheld SoC remains unmeasured future work.
+\end{enumerate}
+
+\subsection{10-Prompt Parity Audit and Scoring Rule}
+Table~\ref{tab:parity} summarizes our 3-way 10-prompt parity audit (\texttt{protected\_parity10\_final.json}) run on the \textbf{exact final protected configuration} ($K{=}7, B{=}8$, online fresh CRS masks, \texttt{BlindOuterRLWEServer}) against both unmodified stock \texttt{Qwen/Qwen3.5-35B-A3B-FP8} and the matched plaintext INT8 split across clinical pharmacology, finance, coding, GSM8K math, systems, and factual QA.
+
+\begin{table}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Comparison Pair (10 Prompts)} & \textbf{24-Tok Exact} & \textbf{24-Tok Tokens} & \textbf{Full-Cap Exact / Tokens} \\
+\midrule
+\textbf{Protected RLWE vs.\ Stock FP8} & \textbf{7 / 10} & \textbf{181 / 193 (93.8\%)} & 5 / 10 \; (265 / 309, 85.8\%) \\
+\textbf{Protected RLWE vs.\ Matched INT8} & \textbf{8 / 10} & \textbf{160 / 193 (82.9\%)} & \textbf{8 / 10} \; (219 / 309, 70.9\%) \\
+Matched INT8 vs.\ Stock FP8 & 6 / 10 & 150 / 193 (77.7\%) & 5 / 10 \; (182 / 309, 58.9\%) \\
+\bottomrule
+\end{tabular}}
+\caption{\textbf{10-Prompt Greedy Decoding Agreement} (\texttt{protected\_parity10\_final.json}, identical $K{=}7/B{=}8$ speed runner). Columns report both the standardized 24-token prefix (193 reference tokens) and the extended per-prompt cap (32 tokens for single-sentence QA, 48 for \texttt{python\_factorial}, 84 for \texttt{math\_change}; 309 reference tokens).}
+\label{tab:parity}
+\end{table}
+
+\paragraph{Explicit Task-Check Rule and Results.}
+On the standardized 24-token prefix, protected inference produces \textbf{7 of 10 exact character-for-character outputs} and \textbf{181 of 193 matching tokens (93.8\%)} against stock FP8, and matches the matched plaintext INT8 split \textbf{character-for-character on 8 of 10 full responses}. We evaluate deterministic case-insensitive substring checks on each prompt's target answer (\texttt{"paris"}, \texttt{"2.5 mg"}, \texttt{"avoid"}, \texttt{"debt"...+"ebitda"}, \texttt{"weighted average cost of capital"}, \texttt{def factorial}+\texttt{return}, \texttt{is\_palindrome}+\texttt{[::-1]}, final \texttt{\$3} change, \texttt{"60"}, and \texttt{"memory"}/\texttt{"bandwidth"}). All \textbf{8 self-contained responses} passed their stated task checks in both stock FP8 and protected RLWE. On the two multi-line derivations truncated by the generation cap (\texttt{python\_factorial} at 48 tokens, cutting off one line before \texttt{return result} in both stock FP8 and protected RLWE; and \texttt{math\_change} at 84 tokens, partway through step~2), protected RLWE matched matched-INT8 \textbf{48/48 tokens} on \texttt{python\_factorial} and matched stock FP8 on \textbf{83/84 tokens (98.8\%)} on \texttt{math\_change}.
+
+\section{Limitations and Conclusion}
+\label{sec:discussion}
+Three limitations guide future work: (1) closing speculative routing leakage $\mathcal{L}_{\text{route}}^{\text{spec}}$ via decoy expert padding or oblivious expert selection~\cite{shen2026secmoe}; (2) accelerating server-side $W\mathrm{Rot}(a)$ (1.75\,s of the 2.18\,s pass at $B{=}8$) via multi-key session RLWE or pre-transformed fixed-CRS multi-secret batching; and (3) reducing communication rounds vs.\ protected nonlinearity cost. At 13.93\,ms RTT, collapsing 80 exchanges to 40 by evaluating $\mathrm{SiLU}(g)\odot u$ homomorphically on the server saves $40 \times 13.93 = 557\,\text{ms}$ per verification pass---meaning any server-side private nonlinearity must add $<557\,\text{ms}$/pass without degrading $\tau$ or exposing continuous gating weights $\alpha_e$, whereas multiplicative FHE over unmodified 35B weights currently exceeds this budget. Measuring on-device handheld SoC execution also remains future work.
+
+In summary, by pairing a 2.45B local client backbone with genuine Hintless outer-RLWE unmasking, Triton INT8 Tensor-Core NTTs, and speculative verification across separately controlled endpoints, we demonstrate end-to-end cryptographically protected 35B MoE inference at \textbf{1.02--1.88\,tok/s mean} (\textbf{1.37--2.56\,tok/s peak}) with zero model-dependent client hints (a one-time 64.00\,MiB evaluation-key upload), zero server secret exposure, and $93.8\%$ 24-token prefix parity against stock FP8.
+
+{\footnotesize
+\bibliographystyle{plain}
+\bibliography{references}
+}
+
+\end{document}
