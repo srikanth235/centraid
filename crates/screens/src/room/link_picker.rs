@@ -159,7 +159,9 @@ fn around(b: &mut Build<'_>, id: &str) -> Result<Option<wire::RoomBlock>, String
         wall.get(..10).map(str::to_owned)
     };
     let day = match anchor {
-        Some(entity_reads::AroundAnchor { text: Some(text), .. }) => text.get(..10).map(str::to_owned),
+        Some(entity_reads::AroundAnchor {
+            text: Some(text), ..
+        }) => text.get(..10).map(str::to_owned),
         Some(entity_reads::AroundAnchor { ms: Some(ms), .. }) => {
             local(b, &centraid_vault::clock::format_iso_ms(ms))
         }
