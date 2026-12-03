@@ -1,0 +1,157 @@
+package dev.centraid.android.room
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import centraid.core.v1.RoomChip
+import centraid.core.v1.RoomNotice
+import centraid.core.v1.RoomTags
+import dev.centraid.android.kit.CentraidIcon
+import dev.centraid.android.kit.KitGeometry
+import dev.centraid.android.kit.KitText
+import dev.centraid.android.kit.KitTile
+import dev.centraid.android.kit.KitType
+import dev.centraid.android.kit.KitWords
+import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.appAccent
+import dev.centraid.android.kit.kitCard
+import dev.centraid.android.kit.kitTextStyle
+import dev.centraid.design.CentraidGeometry
+
+/** An item's tags as chips, then a dashed "Add a tag" chip, wrapping onto as many lines as they need. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RoomTagsBlock(tags: RoomTags, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
+    FlowRow(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
+            .semantics { contentDescription = tags.a11y_label }
+            .testTag(tags.selector_id.ifEmpty { "block-tags" }),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        tags.chips.forEach { chip -> TagChip(chip, onTap) }
+        val add = tags.add
+        if (add != null && add.label.isNotEmpty()) {
+            val shape = RoundedCornerShape(percent = 50)
+            val edge = Surface.border
+            Row(
+                Modifier
+                    .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
+                    .clip(shape)
+                    .clickable(enabled = add.enabled, role = Role.Button) { onTap(add.selector_id) }
+                    .drawBehind {
+                        val stroke = 1.dp.toPx()
+                        drawRoundRect(
+                            color = edge,
+                            topLeft = Offset(stroke / 2, stroke / 2),
+                            size = Size(size.width - stroke, size.height - stroke),
+                            cornerRadius = CornerRadius(size.height / 2),
+                            style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
+                        )
+                    }
+                    .padding(horizontal = 12.dp)
+                    .testTag(add.selector_id),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                CentraidIcon("Plus", tint = Surface.meta, size = 12.dp)
+                KitText(add.label, KitType.Meta, Surface.meta)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TagChip(chip: RoomChip, onTap: (String) -> Unit) {
+    val shape = RoundedCornerShape(percent = 50)
+    val removable = chip.remove_selector_id.isNotEmpty()
+    Row(
+        Modifier
+            .heightIn(min = 32.dp)
+            .clip(shape)
+            .background(Surface.card)
+            .border(KitGeometry.HAIRLINE, Surface.border, shape)
+            .padding(start = 12.dp, end = if (removable) 4.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            chip.label,
+            style = kitTextStyle(KitType.Meta),
+            color = Surface.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (removable) {
+            Box(
+                Modifier
+                    .size(CentraidGeometry.TARGET_MIN_COARSE.dp)
+                    .clickable(role = Role.Button) { onTap(chip.remove_selector_id) }
+                    .semantics { contentDescription = KitWords.removeChip(chip.label) }
+                    .testTag(chip.remove_selector_id),
+                contentAlignment = Alignment.Center,
+            ) {
+                CentraidIcon("X", tint = Surface.meta, size = 10.dp)
+            }
+        }
+    }
+}
+
+/** A notification as the phone shows it: the app's tile, the source line, the bold title and the body. */
+@Composable
+internal fun RoomNoticeBlock(notice: RoomNotice, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)
+            .kitCard()
+            .padding(14.dp)
+            .semantics(mergeDescendants = true) {}
+            .testTag(notice.selector_id.ifEmpty { "block-notice" }),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        KitTile(notice.icon, size = 36.dp, fill = appAccent(notice.app_id).fill)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (notice.source.isNotEmpty()) KitText(notice.source, KitType.Meta, Surface.meta)
+            Text(
+                notice.title,
+                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                color = Surface.ink,
+            )
+            if (notice.body.isNotEmpty()) KitText(notice.body, KitType.Row, Surface.body)
+        }
+    }
+}
