@@ -1,0 +1,260 @@
+{
+  "separate_vm_a10g_to_h100_turbo_v31": {
+    "client_identity": {
+      "hostname": "modal",
+      "pid": 2,
+      "kernel_boot_id": "cdb0ac7e-916e-43d1-af21-4ed68b5f1779",
+      "gpu_name": "NVIDIA A10",
+      "gpu_uuid": "aaa6ef7d-8887-8c1f-34d1-ff4e2bc0937b",
+      "gpu_vram_gib": 22.08
+    },
+    "server_identity": {
+      "hostname": "modal",
+      "pid": 2,
+      "kernel_boot_id": "155f2df5-aa5e-45de-8f2d-e524660992f6",
+      "gpu_name": "NVIDIA H100 80GB HBM3",
+      "gpu_uuid": "d3ef4111-9cc1-5cf9-afe3-b9ce6a6ffeb4",
+      "gpu_vram_gib": 79.19
+    },
+    "client_vram_gib": 6.55,
+    "server_vram_gib": 71.35,
+    "live_tcp_ping_median_ms": 13.98,
+    "live_tcp_ping_mean_ms": 14.909,
+    "session_init_ms": 3097.89,
+    "session_init_mib": 2.34,
+    "suites": {
+      "matched_plaintext_int4_B8": {
+        "mean_decode_tok_s": 1.61,
+        "peak_decode_tok_s": 2.13,
+        "server_stats": {
+          "calls": 3040,
+          "expand_calls": 0,
+          "expand_s": 0.0,
+          "moe_compute_s": 68.65618772100106,
+          "rx_bytes": 354474725,
+          "tx_bytes": 353906677
+        },
+        "traces": [
+          {
+            "prompt_tokens": 68,
+            "n_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 12585.2,
+            "decode_tok_s": 1.01,
+            "verify_passes": 17,
+            "tau": 2.76,
+            "draft_ms": 1071.7,
+            "verify_ms": 45413.2,
+            "cli_crypto_ms": 0.0,
+            "rpc_ms": 44453.4,
+            "expand_rpc_ms": 0.0,
+            "replay_ms": 10.5,
+            "decode_tx_mib": 106.42,
+            "decode_rx_mib": 106.25,
+            "output": "The patient meets two of the three criteria for dose reduction (age \u226580 years, weight \u226460 kg, and serum creatinine \u22651.5 mg/dL), so the exact recommended dose is 2.5 mg twice",
+            "id": "clinical_apixaban"
+          },
+          {
+            "prompt_tokens": 28,
+            "n_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 5976.7,
+            "decode_tok_s": 2.13,
+            "verify_passes": 8,
+            "tau": 5.88,
+            "draft_ms": 637.5,
+            "verify_ms": 21383.2,
+            "cli_crypto_ms": 0.0,
+            "rpc_ms": 21004.4,
+            "expand_rpc_ms": 0.0,
+            "replay_ms": 2.3,
+            "decode_tx_mib": 50.08,
+            "decode_rx_mib": 50.0,
+            "output": "```python\ndef factorial(n: int) -> int:\n    if n < 0:\n        raise ValueError(\"n must be a non-negative integer\")\n    result = 1\n    for i in range(2,",
+            "id": "python_factorial"
+          },
+          {
+            "prompt_tokens": 56,
+            "n_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 10626.7,
+            "decode_tok_s": 1.7,
+            "verify_passes": 10,
+            "tau": 4.7,
+            "draft_ms": 753.2,
+            "verify_ms": 26932.7,
+            "cli_crypto_ms": 0.0,
+            "rpc_ms": 26382.5,
+            "expand_rpc_ms": 0.0,
+            "replay_ms": 4.2,
+            "decode_tx_mib": 62.6,
+            "decode_rx_mib": 62.5,
+            "output": "To find the amount of change Maya receives, we first need to calculate the total cost of her purchase.\n\n1.  **Calculate the cost of the notebooks:**\n    Maya buys 3 notebooks at $4 each.\n    $",
+            "id": "math_change"
+          }
+        ]
+      },
+      "turbo_v31_protected_B8": {
+        "mean_decode_tok_s": 1.93,
+        "peak_decode_tok_s": 2.48,
+        "server_stats": {
+          "calls": 2880,
+          "expand_calls": 36,
+          "expand_s": 4.944631723999919,
+          "moe_compute_s": 13.35167137100035,
+          "rx_bytes": 537299073,
+          "tx_bytes": 1363160606
+        },
+        "traces": [
+          {
+            "prompt_tokens": 68,
+            "n_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 19573.6,
+            "decode_tok_s": 1.34,
+            "verify_passes": 15,
+            "tau": 3.13,
+            "draft_ms": 1005.5,
+            "verify_ms": 34069.3,
+            "cli_crypto_ms": 7621.3,
+            "rpc_ms": 25999.9,
+            "expand_rpc_ms": 2612.6,
+            "replay_ms": 8.7,
+            "decode_tx_mib": 147.81,
+            "decode_rx_mib": 375.0,
+            "output": "The exact recommended dose is 2.5 mg twice daily, as the patient meets the criteria for dose reduction due to age (\u226580 years) and renal impairment (serum creatinine \u22651.5 mg/dL).",
+            "id": "clinical_apixaban"
+          },
+          {
+            "prompt_tokens": 28,
+            "n_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 4400.7,
+            "decode_tok_s": 2.48,
+            "verify_passes": 8,
+            "tau": 5.88,
+            "draft_ms": 681.5,
+            "verify_ms": 18217.8,
+            "cli_crypto_ms": 4065.0,
+            "rpc_ms": 13910.8,
+            "expand_rpc_ms": 1490.8,
+            "replay_ms": 3.7,
+            "decode_tx_mib": 78.83,
+            "decode_rx_mib": 200.0,
+            "output": "```python\ndef factorial(n: int) -> int:\n    if n < 0:\n        raise ValueError(\"n must be non-negative\")\n    result = 1\n    for i in range(2, n +",
+            "id": "python_factorial"
+          },
+          {
+            "prompt_tokens": 56,
+            "n_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 6327.6,
+            "decode_tok_s": 1.97,
+            "verify_passes": 10,
+            "tau": 4.7,
+            "draft_ms": 723.4,
+            "verify_ms": 23052.8,
+            "cli_crypto_ms": 5161.8,
+            "rpc_ms": 17556.8,
+            "expand_rpc_ms": 1977.6,
+            "replay_ms": 3.5,
+            "decode_tx_mib": 98.54,
+            "decode_rx_mib": 250.0,
+            "output": "To find the change Maya receives, we first calculate the total cost of her items:\n\n1.  **Notebooks**: 3 notebooks $\\times$ $\\$4$ each = $\\$12$\n2.  **P",
+            "id": "math_change"
+          }
+        ]
+      },
+      "turbo_v31_protected_B16": {
+        "mean_decode_tok_s": 2.05,
+        "peak_decode_tok_s": 2.63,
+        "server_stats": {
+          "calls": 2560,
+          "expand_calls": 32,
+          "expand_s": 5.9024423399998796,
+          "moe_compute_s": 10.67130678100176,
+          "rx_bytes": 795600101,
+          "tx_bytes": 2018519306
+        },
+        "traces": [
+          {
+            "prompt_tokens": 68,
+            "n_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 7859.4,
+            "decode_tok_s": 0.91,
+            "verify_passes": 17,
+            "tau": 2.76,
+            "draft_ms": 2043.1,
+            "verify_ms": 49388.5,
+            "cli_crypto_ms": 15118.8,
+            "rpc_ms": 33650.5,
+            "expand_rpc_ms": 4512.5,
+            "replay_ms": 12.5,
+            "decode_tx_mib": 335.03,
+            "decode_rx_mib": 850.0,
+            "output": "The recommended dose is 2.5 mg twice daily because the patient meets the criteria for dose reduction (age \u226580 years, weight \u226460 kg, and serum creatinine \u22651.5 mg/dL) despite having atr",
+            "id": "clinical_apixaban"
+          },
+          {
+            "prompt_tokens": 28,
+            "n_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 3760.4,
+            "decode_tok_s": 2.63,
+            "verify_passes": 6,
+            "tau": 7.83,
+            "draft_ms": 1039.6,
+            "verify_ms": 16821.0,
+            "cli_crypto_ms": 5356.4,
+            "rpc_ms": 11271.5,
+            "expand_rpc_ms": 1631.3,
+            "replay_ms": 4.1,
+            "decode_tx_mib": 118.24,
+            "decode_rx_mib": 300.0,
+            "output": "```python\ndef factorial(n: int) -> int:\n    \"\"\"Return the factorial of a non-negative integer n.\"\"\"\n    if n < 0:\n        raise ValueError(\"n must be non-negative\")\n    result =",
+            "id": "python_factorial"
+          },
+          {
+            "prompt_tokens": 56,
+            "n_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 6029.5,
+            "decode_tok_s": 2.62,
+            "verify_passes": 6,
+            "tau": 7.83,
+            "draft_ms": 948.9,
+            "verify_ms": 16989.0,
+            "cli_crypto_ms": 5316.2,
+            "rpc_ms": 11478.2,
+            "expand_rpc_ms": 1917.7,
+            "replay_ms": 3.7,
+            "decode_tx_mib": 118.24,
+            "decode_rx_mib": 300.0,
+            "output": "To find the change Maya receives, we first need to calculate the total cost of her items and then subtract that from the amount she paid.\n\n**Step 1: Calculate the cost of the notebooks**\nMaya buys 3 notebooks",
+            "id": "math_change"
+          }
+        ]
+      }
+    }
+  },
+  "server_summary": {
+    "server_identity": {
+      "hostname": "modal",
+      "pid": 2,
+      "kernel_boot_id": "155f2df5-aa5e-45de-8f2d-e524660992f6",
+      "gpu_name": "NVIDIA H100 80GB HBM3",
+      "gpu_uuid": "d3ef4111-9cc1-5cf9-afe3-b9ce6a6ffeb4",
+      "gpu_vram_gib": 79.19
+    },
+    "server_vram_gib": 71.35,
+    "final_stats": {
+      "calls": 0,
+      "expand_calls": 0,
+      "expand_s": 0.0,
+      "moe_compute_s": 0.0,
+      "rx_bytes": 5,
+      "tx_bytes": 260
+    }
+  }
+}

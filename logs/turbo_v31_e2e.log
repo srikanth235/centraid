@@ -1,0 +1,86 @@
+✓ Initialized. View run at 
+https://modal.com/apps/srikanth-30226/main/ap-8LizoJWmOjVTcAGrtsZaCV
+✓ Created objects.
+├── ✓ Uploaded 
+│   /home/antigravity/fhe-qwen35-bench/path_b/turbo_v3/modal_turbo_v31_e2e.py
+├── ✓ Uploaded /home/antigravity/fhe-qwen35-bench/path_b
+├── ✓ Created Function blind_turbo_v31_server.
+└── ✓ Created Function separate_vm_turbo_v31_client.
+[BlindTurboV31Server] Starting on {'hostname': 'modal', 'pid': 2, 'kernel_boot_id': '155f2df5-aa5e-45de-8f2d-e524660992f6', 'gpu_name': 'NVIDIA H100 80GB HBM3', 'gpu_uuid': 'd3ef4111-9cc1-5cf9-afe3-b9ce6a6ffeb4', 'gpu_vram_gib': 79.19}
+/usr/local/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+[Self-Test] 6-level Galois Expand (220.8 ms) + eval_gate_up cos=0.9958
+
+[1AFetching 28 files:   0%|          | 0/28 [00:00<?, ?it/s]Fetching 28 files: 100%|██████████| 28/28 [00:00<00:00, 1013.88it/s]
+[BlindTurboV31Server] Built INT4 + P_e hints for 10/40 layers (26.7s)
+[BlindTurboV31Server] Built INT4 + P_e hints for 20/40 layers (36.4s)
+[BlindTurboV31Server] Built INT4 + P_e hints for 30/40 layers (45.9s)
+[BlindTurboV31Server] Built INT4 + P_e hints for 40/40 layers (55.4s)
+[BlindTurboV31Server] Ready in 56.4s | VRAM=71.35 GiB | Meta=30.08 MiB
+[BlindTurboV31Server] Listening on tunnel r504.modal.host:46253
+[SeparateVMClient] Starting on {'hostname': 'modal', 'pid': 2, 'kernel_boot_id': 'cdb0ac7e-916e-43d1-af21-4ed68b5f1779', 'gpu_name': 'NVIDIA A10', 'gpu_uuid': 'aaa6ef7d-8887-8c1f-34d1-ff4e2bc0937b', 'gpu_vram_gib': 22.08}, waiting for H100 server tunnel...
+[BlindTurboV31Server] Accepted client ('172.20.0.1', 40068)
+[SeparateVMClient] Connecting to r504.modal.host:46253...
+[SeparateVMClient] Live TCP RTT: median=13.98 ms, mean=14.909 ms
+/usr/local/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+[SeparateVMClient] Uploaded 6 Galois keys (2.34 MiB) in 3097.89 ms
+
+[1AFetching 28 files:   0%|          | 0/28 [00:00<?, ?it/s]
+[1AFetching 28 files: 100%|██████████| 28/28 [00:00<00:00, 1397.88it/s]
+
+[1ALoading weights:   0%|          | 0/320 [00:00<?, ?it/s]
+[1ALoading weights:   0%|          | 1/320 [00:00<00:39,  8.01it/s]
+[1ALoading weights:  21%|██        | 66/320 [00:00<00:00, 339.34it/s]
+[1ALoading weights:  46%|████▌     | 147/320 [00:00<00:00, 525.11it/s]
+[1ALoading weights:  74%|███████▍  | 238/320 [00:00<00:00, 665.17it/s]
+[1ALoading weights: 100%|██████████| 320/320 [00:00<00:00, 631.21it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]
+[1AFetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1421.89it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  50%|█████     | 168/335 [00:00<00:00, 1674.42it/s]
+[1AFetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1736.46it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]Fetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1370.96it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  50%|█████     | 168/335 [00:00<00:00, 1644.40it/s]Fetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1695.49it/s]
+WARNING:kernels._internals._versions:You are using version 5 of 'kernels-community/mamba-ssm', but version 6 is available.
+
+[1AFetching 42 files:   0%|          | 0/42 [00:00<?, ?it/s]Fetching 42 files: 100%|██████████| 42/42 [00:00<00:00, 1573.33it/s]
+WARNING:kernels._internals._versions:You are using version 5 of 'kernels-community/mamba-ssm', but version 6 is available.
+
+[1AFetching 42 files:   0%|          | 0/42 [00:00<?, ?it/s]
+[1AFetching 42 files: 100%|██████████| 42/42 [00:00<00:00, 1669.34it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]
+[1AFetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1552.32it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  55%|█████▍    | 183/335 [00:00<00:00, 1819.40it/s]
+[1AFetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1871.14it/s]
+WARNING:kernels._internals._versions:You are using version 1 of 'kernels-community/activation', but version 2 is available.
+
+[1AFetching 7 files:   0%|          | 0/7 [00:00<?, ?it/s]
+[1AFetching 7 files: 100%|██████████| 7/7 [00:00<00:00, 1389.04it/s]
+[SeparateVMClient] Loaded FastQwen35Runner (2.45B + 0.8B CUDA-graphed) | VRAM=6.55 GiB
+  [matched_plaintext_int4_B8  | clinical_apixaban ]  1.01 tok/s | TTFT=12585.2ms | tau=2.76 | passes=17 | expand=  0.0ms | 'The patient meets two of the three criteria f'
+  [matched_plaintext_int4_B8  | python_factorial  ]  2.13 tok/s | TTFT= 5976.7ms | tau=5.88 | passes= 8 | expand=  0.0ms | '```python\ndef factorial(n: int) -> int:\n    i'
+  [matched_plaintext_int4_B8  | math_change       ]  1.70 tok/s | TTFT=10626.7ms | tau=4.70 | passes=10 | expand=  0.0ms | 'To find the amount of change Maya receives, w'
+==> matched_plaintext_int4_B8: mean=1.61 tok/s, peak=2.13 tok/s | srv_moe=68.66s, srv_expand=0.00s
+  [turbo_v31_protected_B8     | clinical_apixaban ]  1.34 tok/s | TTFT=19573.6ms | tau=3.13 | passes=15 | expand=2612.6ms | 'The exact recommended dose is 2.5 mg twice da'
+  [turbo_v31_protected_B8     | python_factorial  ]  2.48 tok/s | TTFT= 4400.7ms | tau=5.88 | passes= 8 | expand=1490.8ms | '```python\ndef factorial(n: int) -> int:\n    i'
+  [turbo_v31_protected_B8     | math_change       ]  1.97 tok/s | TTFT= 6327.6ms | tau=4.70 | passes=10 | expand=1977.6ms | 'To find the change Maya receives, we first ca'
+==> turbo_v31_protected_B8: mean=1.93 tok/s, peak=2.48 tok/s | srv_moe=13.35s, srv_expand=4.94s
+  [turbo_v31_protected_B16    | clinical_apixaban ]  0.91 tok/s | TTFT= 7859.4ms | tau=2.76 | passes=17 | expand=4512.5ms | 'The recommended dose is 2.5 mg twice daily be'
+  [turbo_v31_protected_B16    | python_factorial  ]  2.63 tok/s | TTFT= 3760.4ms | tau=7.83 | passes= 6 | expand=1631.3ms | '```python\ndef factorial(n: int) -> int:\n    "'
+  [turbo_v31_protected_B16    | math_change       ]  2.62 tok/s | TTFT= 6029.5ms | tau=7.83 | passes= 6 | expand=1917.7ms | 'To find the change Maya receives, we first ne'
+==> turbo_v31_protected_B16: mean=2.05 tok/s, peak=2.63 tok/s | srv_moe=10.67s, srv_expand=5.90s
+
+Saved live E2E Turbo-v3.1 results to /home/antigravity/fhe-qwen35-bench/path_b/turbo_v3/turbo_v31_e2e_results.json
+Stopping app - local entrypoint completed.
+Runner terminated.
+✓ App completed. View run at 
+https://modal.com/apps/srikanth-30226/main/ap-8LizoJWmOjVTcAGrtsZaCV
