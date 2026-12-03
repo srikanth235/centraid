@@ -1,0 +1,115 @@
+✓ Initialized. View run at 
+https://modal.com/apps/srikanth-30226/main/ap-OawMswq965NCZL1zqJPVVQ
+✓ Created objects.
+├── ✓ Uploaded 
+│   /home/antigravity/fhe-qwen35-bench/path_b/turbo_v3/modal_lever1_tree_tau_l4.
+│   py
+└── ✓ Created Function run_l4_tree_tau.
+GPU: NVIDIA L4
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+
+[1ALoading weights:   0%|          | 0/320 [00:00<?, ?it/s]
+[1ALoading weights:   0%|          | 1/320 [00:01<08:43,  1.64s/it]
+[1ALoading weights:  12%|█▏        | 37/320 [00:01<00:09, 29.13it/s]
+[1ALoading weights:  25%|██▍       | 79/320 [00:01<00:03, 68.24it/s]
+[1ALoading weights:  40%|████      | 128/320 [00:01<00:01, 121.31it/s]
+[1ALoading weights:  53%|█████▎    | 171/320 [00:02<00:00, 165.46it/s]
+[1ALoading weights:  70%|███████   | 225/320 [00:02<00:00, 226.23it/s]
+[1ALoading weights:  88%|████████▊ | 283/320 [00:02<00:00, 295.39it/s]Loading weights: 100%|██████████| 320/320 [00:02<00:00, 136.63it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]
+[1AFetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 948.85it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  32%|███▏      | 108/335 [00:00<00:00, 1079.95it/s]
+[1AFetching 335 files:  68%|██████▊   | 227/335 [00:00<00:00, 1116.41it/s]
+[1AFetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1155.10it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]
+[1AFetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1008.65it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  33%|███▎      | 112/335 [00:00<00:00, 1105.96it/s]
+[1AFetching 335 files:  71%|███████   | 238/335 [00:00<00:00, 1174.78it/s]Fetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1219.54it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]Fetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 910.32it/s]
+
+[1AFetching 43 files:   0%|          | 0/43 [00:00<?, ?it/s]Fetching 43 files: 100%|██████████| 43/43 [00:00<00:00, 1135.23it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]Fetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1008.95it/s]
+
+[1AFetching 43 files:   0%|          | 0/43 [00:00<?, ?it/s]Fetching 43 files: 100%|██████████| 43/43 [00:00<00:00, 1148.79it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]Fetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1029.48it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  33%|███▎      | 112/335 [00:00<00:00, 1106.63it/s]
+[1AFetching 335 files:  72%|███████▏  | 240/335 [00:00<00:00, 1186.38it/s]
+[1AFetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1209.82it/s]
+
+[1AFetching 8 files:   0%|          | 0/8 [00:00<?, ?it/s]Fetching 8 files: 100%|██████████| 8/8 [00:00<00:00, 905.80it/s]
+Loaded Qwen/Qwen3.5-0.8B in 32.0s
+
+=== Suite: Flagship 3-Prompt (48 tok) (3 prompts, 144 target tokens) ===
+/usr/local/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+  chain_B8     | B= 8 (avg= 8.0) | tau=3.79 | draft=2309.5ms | srv= 150.5ms | H100 LAN= 1.52 Metro=1.31 WAN=1.02 | B200 LAN= 1.57 | B300 LAN= 1.58
+  chain_B16    | B=16 (avg=15.7) | tau=4.50 | draft=836.6ms | srv= 249.1ms | H100 LAN= 3.99 Metro=2.85 WAN=1.87 | B200 LAN= 4.54 | B300 LAN= 4.61
+  beam2_B16    | B=16 (avg=13.4) | tau=4.36 | draft=510.5ms | srv= 249.1ms | H100 LAN= 5.44 Metro=3.49 WAN=2.10 | B200 LAN= 6.57 | B300 LAN= 6.70
+  beam3_B16    | B=16 (avg=13.5) | tau=4.00 | draft=397.1ms | srv= 249.1ms | H100 LAN= 5.81 Metro=3.51 WAN=2.03 | B200 LAN= 7.26 | B300 LAN= 7.44
+  beam4_B32    | B=32 (avg=22.6) | tau=5.14 | draft=564.2ms | srv= 498.0ms | H100 LAN= 4.55 Metro=3.07 WAN=2.05 | B200 LAN= 6.03 | B300 LAN= 6.22
+  beam6_B64    | B=64 (avg=42.0) | tau=5.76 | draft=743.0ms | srv= 999.4ms | H100 LAN= 3.10 Metro=2.22 WAN=1.68 | B200 LAN= 4.42 | B300 LAN= 4.60
+
+=== Suite: Parity 10-Prompt (Stock FP8) (10 prompts, 308 target tokens) ===
+  chain_B8     | B= 8 (avg= 8.0) | tau=3.90 | draft=403.2ms | srv= 150.5ms | H100 LAN= 6.67 Metro=3.95 WAN=2.15 | B200 LAN= 7.79 | B300 LAN= 7.91
+Task's current input(s) ["in-01M8XCKAVXDZH8ZMTZBRRJGNWB:1796282624894-0"] cancelled because: Task's current input in-01M8XCKAVXDZH8ZMTZBRRJGNWB:1796282624894-0 hit its timeout of 300s
+Stopping app - uncaught exception raised locally: FunctionTimeoutError("Task's current input in-01M8XCKAVXDZH8ZMTZBRRJGNWB:1796282624894-0 hit its timeout of 300s").
+[modal-client] 2026-12-03T07:28:48+0000 Received a cancellation signal while processing input ('in-01M8XCKAVXDZH8ZMTZBRRJGNWB:1796282624894-0',)
+WARNING:modal-client:Received a cancellation signal while processing input ('in-01M8XCKAVXDZH8ZMTZBRRJGNWB:1796282624894-0',)
+  chain_B16    | B=16 (avg=15.3) | tau=4.81 | draft=793.2ms | srv= 249.1ms | H100 LAN= 4.44 Metro=3.14 WAN=2.04 | B200 LAN= 5.08 | B300 LAN= 5.15
+Runner terminated.
+╭───────────────────── Traceback (most recent call last) ──────────────────────╮
+│ /home/antigravity/fhe-qwen35-bench/path_b/turbo_v3/modal_lever1_tree_tau_l4. │
+│ py:301 in main                                                               │
+│                                                                              │
+│   300 │                                                                      │
+│ ❱ 301 │   res = run_l4_tree_tau.remote(flagship_traces, parity10_traces)     │
+│   302 │   out_path = SCRIPT_DIR / "lever1_tree_results.json"                 │
+│                                                                              │
+│ /home/antigravity/fhe-qwen35-bench/e2e/.venv/lib/python3.12/site-packages/mo │
+│ dal/_object.py:49 in wrapped                                                 │
+│                                                                              │
+│    48 │   │   await self.hydrate()                                           │
+│ ❱  49 │   │   return await method(self, *args, **kwargs)                     │
+│    50                                                                        │
+│                                                                              │
+│ /home/antigravity/fhe-qwen35-bench/e2e/.venv/lib/python3.12/site-packages/mo │
+│ dal/_functions.py:2106 in remote                                             │
+│                                                                              │
+│   2105 │   │                                                                 │
+│ ❱ 2106 │   │   return await self._call_function(args, kwargs)                │
+│   2107                                                                       │
+│                                                                              │
+│ /home/antigravity/fhe-qwen35-bench/e2e/.venv/lib/python3.12/site-packages/mo │
+│ dal/_functions.py:2041 in _call_function                                     │
+│                                                                              │
+│   2040 │   │                                                                 │
+│ ❱ 2041 │   │   return await invocation.run_function()                        │
+│   2042                                                                       │
+│                                                                              │
+│ /home/antigravity/fhe-qwen35-bench/e2e/.venv/lib/python3.12/site-packages/mo │
+│ dal/_functions.py:456 in run_function                                        │
+│                                                                              │
+│    455 │   │   │   # No more retries left.                                   │
+│ ❱  456 │   │   │   return await _process_result(                             │
+│    457 │   │   │   │   await_response.output.result, await_response.output.d │
+│                                                                              │
+│ /home/antigravity/fhe-qwen35-bench/e2e/.venv/lib/python3.12/site-packages/mo │
+│ dal/_utils/function_utils.py:550 in _process_result                          │
+│                                                                              │
+│   549 │   if result.status == api_pb2.GenericResult.GENERIC_STATUS_TIMEOUT:  │
+│ ❱ 550 │   │   raise FunctionTimeoutError(result.exception)                   │
+│   551 │   elif result.status == api_pb2.GenericResult.GENERIC_STATUS_INTERNA │
+╰──────────────────────────────────────────────────────────────────────────────╯
+FunctionTimeoutError: Task's current input 
+in-01M8XCKAVXDZH8ZMTZBRRJGNWB:1796282624894-0 hit its timeout of 300s
