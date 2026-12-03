@@ -83,7 +83,7 @@ pub struct StagedPin {
 
 /// Stage the pins `ctx.input.mentions` carries for the words of `source` in `slot` (`""` for the
 /// item's own words, an occurrence's `original_start` for its description). A pin whose item is
-/// not there, is not linkable, is the source itself or is a Locker item is dropped: the words keep
+/// not there, is not linkable or is the source itself is dropped: the words keep
 /// their `[[title]]` and mean what the title means.
 ///
 /// # Errors
@@ -117,12 +117,13 @@ pub fn stage_pins(ctx: &CommandCtx<'_, '_>, source: &str, slot: &str) -> Result<
     Ok(())
 }
 
-/// Whether a pick may be pinned: a linkable item, never a Locker item.
+/// Whether a pick may be pinned: a linkable item. A Locker item is one; a mention holds its title,
+/// never its sealed values.
 fn pinnable(connection: &Connection, target: &[u8]) -> Result<bool> {
     Ok(connection
         .prepare_cached(
             "SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind
-              WHERE e.id = ?1 AND k.linkable = 1 AND e.kind <> 'locker_item'",
+              WHERE e.id = ?1 AND k.linkable = 1",
         )?
         .exists([target])?)
 }
@@ -1037,7 +1038,7 @@ mod year_three {
             "DELETE FROM mention WHERE source_id = ?1 AND slot = ?2",
             "SELECT slot, wikilink FROM mention WHERE source_id = ?1 AND to_id = ?2",
             "SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind
-              WHERE e.id = ?1 AND k.linkable = 1 AND e.kind <> 'locker_item'",
+              WHERE e.id = ?1 AND k.linkable = 1",
         ];
         year.vault
             .read(|connection| {

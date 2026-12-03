@@ -559,10 +559,20 @@ pub const MENTION_SUGGEST: Read<SuggestCandidate> = read(
     SuggestCandidate::of,
 );
 
-/// The kinds the `@` sheet offers: every item a mention may name, never a Locker item.
+/// The kinds the `@` sheet offers: every item a mention may name, Locker items included.
 pub const MENTION_KINDS: &[&str] = &[
-    "person", "place", "event", "task", "workout", "touch", "note", "document", "photo", "account",
+    "person",
+    "place",
+    "event",
+    "task",
+    "workout",
+    "touch",
+    "note",
+    "document",
+    "photo",
+    "account",
     "txn",
+    "locker_item",
 ];
 
 pub const TRASH: Read<Trashed> = trash!("notes.trash", "'note', 'notebook', 'list'");

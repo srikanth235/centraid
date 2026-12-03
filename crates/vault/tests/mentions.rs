@@ -1,7 +1,7 @@
 //! `@` mentions in every text field (#1219 D1): the words of a note, an event, an occurrence, a
 //! task, a touch, a workout and a transaction compile to `mention` rows at the commit door; a pick
 //! from the sheet is pinned to the item; a pin survives a rename, an unrelated edit and an Undo of
-//! nothing it names; a Locker item is never pinned; and `link.remove_mention` writes the plain
+//! nothing it names; a Locker item is pinned like any item; and `link.remove_mention` writes the plain
 //! title back in whichever field holds the words.
 
 mod common;
@@ -203,7 +203,7 @@ fn a_pick_is_pinned_and_a_typed_title_is_not() {
 }
 
 #[test]
-fn a_locker_item_and_the_source_itself_are_never_pinned() {
+fn a_locker_item_is_pinned_and_an_unknown_pick_is_not() {
     let w = World::new("mention_locker_pin");
     let vault_item = w.made(Kind::LockerItem, "Bank login");
     let list = w.made(Kind::TaskList, "Home");
@@ -216,9 +216,13 @@ fn a_locker_item_and_the_source_itself_are_never_pinned() {
         ),
         "id",
     );
-    for row in rows(&w, &task) {
-        assert_eq!(row.3, None, "nothing is pinned: {row:?}");
-    }
+    let held = rows(&w, &task);
+    let pinned: Vec<_> = held.iter().filter_map(|row| row.3.clone()).collect();
+    assert_eq!(
+        pinned,
+        vec![vault_item],
+        "only the Locker item is pinned: {held:?}"
+    );
 }
 
 #[test]
