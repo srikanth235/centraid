@@ -219,7 +219,6 @@ pub const REGISTER: &[Entry] = &[
         ),
     ),
     ("AssistSent.thread_title", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistAnswer.cards", rust_only(ASSIST_RUST_ONLY)),
     (
         "AssistAnswer.notices",
         rust_only_named(
@@ -242,10 +241,8 @@ pub const REGISTER: &[Entry] = &[
             Missing::Ios,
         ),
     ),
-    ("AssistEvent.cards", rust_only(ASSIST_RUST_ONLY)),
     ("AssistEvent.reading", rust_only(ASSIST_RUST_ONLY)),
     ("AssistActivity.tool", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistCards.cards", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPending.pending_id", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPending.verbs", rust_only(ASSIST_RUST_ONLY)),
     (

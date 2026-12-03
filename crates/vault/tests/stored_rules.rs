@@ -38,7 +38,7 @@ fn store(w: &World, table: &str, id: &str, rule: &str) {
         tx.set_producer("test.sql");
         let changed = tx.connection().execute(
             &format!("UPDATE {table} SET rule = ?2 WHERE id = ?1"),
-            rusqlite::params![id, rule],
+            rusqlite::params![common::bind_param(id), rule],
         )?;
         assert_eq!(changed, 1);
         Ok(())

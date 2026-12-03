@@ -276,6 +276,76 @@ pub const REVISIONS: Read<RevisionRow> = read(
     RevisionRow::of,
 );
 
+/// What a preview of an item needs to know of its row: its kind, its edit counter and its marks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntityMarks {
+    pub kind: String,
+    pub version: i64,
+    pub trashed: bool,
+    pub starred: bool,
+    pub archived: bool,
+}
+
+impl EntityMarks {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            kind: row.get("kind")?,
+            version: row.get("version")?,
+            trashed: row.get("trashed")?,
+            starred: row.get("starred")?,
+            archived: row.get("archived")?,
+        })
+    }
+}
+
+pub const MARKS: Read<EntityMarks> = read(
+    ReadDecl {
+        name: "entity.marks",
+        shape: Shape::ByKey,
+        sql: "SELECT kind, edit_version AS version, deleted_at IS NOT NULL AS trashed, \
+                     starred_at IS NOT NULL AS starred, \
+                     archived_at IS NOT NULL AS archived \
+              FROM entity WHERE id = :id",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    EntityMarks::of,
+);
+
+/// A live row the assistant may name: its kind and title. Locker items and threads are never one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nameable {
+    pub kind: String,
+    pub title: String,
+}
+
+impl Nameable {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            kind: row.get("kind")?,
+            title: row.get("title")?,
+        })
+    }
+}
+
+pub const NAMEABLE: Read<Nameable> = read(
+    ReadDecl {
+        name: "entity.nameable",
+        shape: Shape::ByKey,
+        sql: "SELECT kind, title FROM entity \
+              WHERE id = :id AND deleted_at IS NULL AND kind NOT IN ('locker_item', 'thread')",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    Nameable::of,
+);
+
 pub const META_BY_ID: Read<EntityMeta> = read(
     ReadDecl {
         name: "entity.meta_by_id",
@@ -340,18 +410,137 @@ pub const LINKED: Read<String> = read(
     |row| id(row, "id"),
 );
 
+/// When an item is dated, for "Around this" (D3, #1219): its own day or instant. Only the kinds
+/// that have a date of their own answer; any other item is dated by when it was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AroundAnchor {
+    /// An event's start or a payment's day, as written.
+    pub text: Option<String>,
+    /// A photograph's, workout's or catch-up's instant, in milliseconds.
+    pub ms: Option<i64>,
+}
+
+pub const AROUND_ANCHOR: Read<AroundAnchor> = read(
+    ReadDecl {
+        name: "entity.around_anchor",
+        shape: Shape::BoundedChild,
+        sql: "SELECT t_text, t_ms FROM (SELECT v.starts AS t_text, NULL AS t_ms FROM event v WHERE v.id = :id \
+              UNION ALL SELECT t.posted_on, NULL FROM txn t WHERE t.id = :id \
+              UNION ALL SELECT NULL, p.effective_at FROM photo p WHERE p.id = :id \
+              UNION ALL SELECT NULL, w.starts FROM workout w WHERE w.id = :id \
+              UNION ALL SELECT NULL, u.starts FROM touch u WHERE u.id = :id) LIMIT 2",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["event", "txn", "photo", "workout", "touch"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(AroundAnchor {
+            text: row.get("t_text")?,
+            ms: row.get("t_ms")?,
+        })
+    },
+);
+
+/// One item dated on the day: what it is, so the page can open it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SameDay {
+    pub id: String,
+}
+
+/// What else is dated on one civil day (the same day only, owner 2026-12-03): events (one that
+/// runs past midnight counts on each day it touches), payments, photographs, workouts, catch-ups,
+/// notes, documents and tasks scheduled for it. Read-only and never stored: live items other than
+/// the page's own, not a Locker item and not already linked to it. `:from_ms`/`:to_ms` are the
+/// day's start and end in the vault's zone; `:prev`, `:day`, `:next` are three civil days.
+pub const AROUND_DAY: Read<SameDay> = read(
+    ReadDecl {
+        name: "entity.around_day",
+        shape: Shape::BoundedChild,
+        sql: "SELECT c.id AS id FROM ( \
+                SELECT * FROM (SELECT o.id AS id FROM task o INDEXED BY task_by_scheduled \
+                                WHERE o.scheduled_on = :day LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM event o INDEXED BY event_by_start \
+                                WHERE o.starts >= :day AND o.starts < :next LIMIT 12) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM event o INDEXED BY event_by_start \
+                                WHERE o.starts >= :prev AND o.starts < :day AND o.ends >= :day LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM event o INDEXED BY event_long \
+                                WHERE o.long = 1 AND o.starts < :prev AND o.ends >= :day LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM txn o INDEXED BY txn_by_day \
+                                WHERE o.posted_on >= :day AND o.posted_on < :next LIMIT 12) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM photo o INDEXED BY photo_by_effective \
+                                WHERE o.effective_at >= :from_ms AND o.effective_at < :to_ms LIMIT 12) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM workout o INDEXED BY workout_by_start \
+                                WHERE o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM touch o INDEXED BY touch_by_start \
+                                WHERE o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM entity o INDEXED BY entity_by_created \
+                                WHERE o.kind = 'note' AND o.created_at >= :from_ms AND o.created_at < :to_ms LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM entity o INDEXED BY entity_by_created \
+                                WHERE o.kind = 'document' AND o.created_at >= :from_ms AND o.created_at < :to_ms LIMIT 6) \
+              ) c JOIN entity ce ON ce.id = c.id \
+              WHERE ce.deleted_at IS NULL AND ce.kind <> 'locker_item' AND c.id <> :id \
+                AND NOT EXISTS (SELECT 1 FROM edge l WHERE l.from_id = :id AND l.rel = 'linked' AND l.to_id = c.id) \
+              LIMIT 61",
+        params: &[
+            param("id", ParamTy::Id),
+            param("prev", ParamTy::Day),
+            param("day", ParamTy::Day),
+            param("next", ParamTy::Day),
+            param("from_ms", ParamTy::Int),
+            param("to_ms", ParamTy::Int),
+        ],
+        reads: &["task", "event", "txn", "photo", "workout", "touch", "edge"],
+        across: &["entity"],
+        bound: 60,
+        cursor: &[],
+    },
+    |row| Ok(SameDay { id: id(row, "id")? }),
+);
+
 pub const MENTIONED_IN: Read<Titled> = read(
     ReadDecl {
         name: "entity.mentioned_in",
         shape: Shape::BoundedChild,
-        sql: "SELECT m.note_id AS id, e.title AS title \
-              FROM mention m JOIN entity e ON e.id = m.note_id \
+        sql: "SELECT m.source_id AS id, e.title AS title \
+              FROM mention m JOIN entity e ON e.id = m.source_id \
               WHERE m.to_id = :id AND e.deleted_at IS NULL \
-              ORDER BY m.note_id DESC LIMIT 21",
+              ORDER BY m.source_id DESC LIMIT 21",
         params: &[param("id", ParamTy::Id)],
         reads: &["mention"],
         across: &["entity"],
         bound: 20,
+        cursor: &[],
+    },
+    Titled::of,
+);
+
+/// The one live item `id` when its own words write `title` out plain, in a text that takes
+/// mentions, and no mention of `target` is there yet: what an unlinked mention is.
+pub const NAMES_PLAINLY: Read<Titled> = read(
+    ReadDecl {
+        name: "entity.names_plainly",
+        shape: Shape::BoundedChild,
+        sql: "SELECT e.id AS id, e.title AS title FROM entity e \
+              WHERE e.id = :id AND e.deleted_at IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM mention m WHERE m.source_id = e.id AND m.to_id = :target) \
+                AND (EXISTS (SELECT 1 FROM note x WHERE x.id = e.id AND instr(x.body, :title) > 0) \
+                  OR EXISTS (SELECT 1 FROM event x WHERE x.id = e.id AND instr(x.description, :title) > 0) \
+                  OR EXISTS (SELECT 1 FROM task x WHERE x.id = e.id AND instr(x.description, :title) > 0) \
+                  OR EXISTS (SELECT 1 FROM touch x WHERE x.id = e.id AND instr(x.notes, :title) > 0) \
+                  OR EXISTS (SELECT 1 FROM workout x WHERE x.id = e.id AND instr(x.notes, :title) > 0) \
+                  OR EXISTS (SELECT 1 FROM txn x WHERE x.id = e.id AND instr(x.memo, :title) > 0)) LIMIT 2",
+        params: &[
+            param("id", ParamTy::Id),
+            param("title", ParamTy::Text),
+            param("target", ParamTy::Id),
+        ],
+        reads: &["entity"],
+        across: &[
+            "mention", "note", "event", "task", "touch", "workout", "txn",
+        ],
+        bound: 1,
         cursor: &[],
     },
     Titled::of,
@@ -575,6 +764,40 @@ pub struct OriginCursorRow {
     pub retired_at: Option<String>,
 }
 
+/// The item a followed record became.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceEntity {
+    pub entity_id: String,
+}
+
+impl SourceEntity {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            entity_id: id(row, "entity_id")?,
+        })
+    }
+}
+
+/// The items one origin's record named `external_id` became (one per device that stated it).
+pub const SOURCE_ENTITY: Read<SourceEntity> = read(
+    ReadDecl {
+        name: "entity.source_entity",
+        shape: Shape::BoundedChild,
+        sql: "SELECT entity_id FROM source \
+              WHERE origin_id = :origin AND external_id = :external_id AND entity_id IS NOT NULL \
+              LIMIT 3",
+        params: &[
+            param("origin", ParamTy::Id),
+            param("external_id", ParamTy::Text),
+        ],
+        reads: &["source"],
+        across: &[],
+        bound: 2,
+        cursor: &[],
+    },
+    SourceEntity::of,
+);
+
 /// One stable external key known to a followed Files origin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FollowedExternalId {
@@ -709,10 +932,16 @@ pub const READS: &[ReadDecl] = &[
     VAULT_INFO.decl,
     REVISION_HEAD.decl,
     REVISIONS.decl,
+    MARKS.decl,
+    NAMEABLE.decl,
+    SOURCE_ENTITY.decl,
     META_BY_ID.decl,
     ATTACHMENTS.decl,
     LINKED.decl,
     MENTIONED_IN.decl,
+    NAMES_PLAINLY.decl,
+    AROUND_ANCHOR.decl,
+    AROUND_DAY.decl,
     BY_KIND_RECENT.decl,
     CONTAINERS_BY_KIND.decl,
     CONTAINERS_BY_KIND_PAGE.decl,

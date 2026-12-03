@@ -213,16 +213,19 @@ impl Seeder {
         Ok(input)
     }
 
-    fn followed(&self, external_id: &str) -> Result<String, String> {
+    fn followed(&self, origin: &str, external_id: &str) -> Result<String, String> {
         self.vault
             .read(|connection| {
-                Ok(connection
-                    .query_row(
-                        "SELECT entity_id FROM source WHERE external_id = ?1",
-                        [external_id],
-                        |row| centraid_vault::id::get_id(row, 0),
-                    )
-                    .ok())
+                Ok(centraid_domain::read::door::run_on(
+                    connection,
+                    &centraid_domain::apps::entity::SOURCE_ENTITY,
+                    &centraid_domain::read::Args::new()
+                        .text("origin", origin)
+                        .text("external_id", external_id),
+                )
+                .ok()
+                .and_then(|answer| answer.rows.into_iter().next())
+                .map(|row| row.entity_id))
             })
             .map_err(|error| error.to_string())?
             .ok_or_else(|| format!("no line was followed as {external_id}"))
@@ -330,8 +333,13 @@ impl Seeder {
             input[id_field] = json!(id);
         }
         let output = self.run(command, input)?;
+        let origin = output
+            .get("origin")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         for (external, category) in categories {
-            let id = self.followed(&external)?;
+            let id = self.followed(&origin, &external)?;
             self.run(
                 "txn.categorize",
                 json!({"ids": [id], "category_id": category}),

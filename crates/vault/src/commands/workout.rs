@@ -313,6 +313,7 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
         None => ctx.insert_entity(Kind::Workout, title)?,
     };
+    crate::commands::mention::stage_pins(ctx, &id, "")?;
     let invalid = |name: &str, detail: String| VaultError::InvalidInput {
         name: name.to_owned(),
         detail,
@@ -449,6 +450,7 @@ struct EditWorkoutInput {
 
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditWorkoutInput = ctx.parse_input()?;
+    crate::commands::mention::stage_pins(ctx, &input.id, "")?;
     let connection = ctx.connection();
     if let Some(title) = input.title.as_deref().map(str::trim) {
         entity::rename(ctx, &input.id, title)?;
@@ -774,7 +776,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "workout.log",
             "workout",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["starts"],
               "additionalProperties": false,
@@ -786,6 +789,9 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "ends": { "type": "string", "minLength": 1 },
                 "place_id": { "type": "string", "minLength": 1 },
                 "notes": { "type": "string" },
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#",
                 "with": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 50 },
                 "recorded_by": { "type": "string", "minLength": 1 },
                 "moving_s": { "type": "integer", "minimum": 1 },
@@ -794,7 +800,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "heart_bpm": { "type": "integer", "minimum": 1 },
                 "climb_m": { "type": "number", "minimum": 0 }
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Once,
             LOG,
             log,
@@ -802,7 +809,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "workout.edit",
             "workout",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["id"],
               "additionalProperties": false,
@@ -814,6 +822,9 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "ends": { "type": ["string", "null"], "minLength": 1 },
                 "place_id": { "type": ["string", "null"], "minLength": 1 },
                 "notes": { "type": ["string", "null"] },
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#",
                 "with": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 50 },
                 "recorded_by": { "type": ["string", "null"] },
                 "moving_s": { "type": ["integer", "null"], "minimum": 1 },
@@ -823,7 +834,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "climb_m": { "type": ["number", "null"], "minimum": 0 },
                 "expected_rev": { "type": "integer", "minimum": 0 }
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Idempotent,
             EDIT,
             edit,

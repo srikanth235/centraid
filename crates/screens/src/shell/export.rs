@@ -91,9 +91,11 @@ impl ArchiveLease {
 impl Export {
     fn say(&mut self, sentence: String, refused: bool) {
         self.status = Some(wire::StatusLine {
+            seq: crate::room::rooms::next_status_seq(),
             sentence,
             action_label: String::new(),
             refused,
+            ..Default::default()
         });
     }
 

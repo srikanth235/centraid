@@ -254,6 +254,9 @@ pub struct Rooms {
     transitions: Vec<Shown>,
     cold_home_draft_checked: bool,
     active_tab: Option<String>,
+    /// When Centraid went to the background with Locker's lock delay running (the core clock's
+    /// milliseconds); the lock is decided when the member returns.
+    locker_left_ms: Option<i64>,
 }
 
 /// What the rest of an event leaves to do after a handler ran.
@@ -274,6 +277,7 @@ impl Rooms {
             transitions: Vec::new(),
             cold_home_draft_checked: false,
             active_tab: None,
+            locker_left_ms: None,
         }
     }
 
@@ -1104,6 +1108,7 @@ impl Rooms {
                 sentence: sentence.clone(),
                 undo: false,
                 refused: true,
+                seq: 0,
             });
             if let Some(room) = entry.last.as_mut() {
                 room.status_line = Some(wire::RoomStatusLine {
@@ -1143,6 +1148,39 @@ impl Rooms {
             shown = self.report_locker_lock_failure();
         }
         shown
+    }
+
+    /// Centraid went to the background: lock now, or, when the member chose "After 1 minute",
+    /// drop what is revealed and note the time, leaving the key until the member returns.
+    pub fn background<E>(
+        &mut self,
+        door: &dyn Door,
+        lock: impl FnOnce() -> Result<(), E>,
+    ) -> Vec<Shown> {
+        let delay = super::shell::locker_lock_delay_ms(door);
+        if delay == 0 || !door.locker_unlocked() {
+            self.locker_left_ms = None;
+            return self.background_lock_locker(door, lock);
+        }
+        self.locker_left_ms = Some(door.now_ms());
+        self.clear_chat_ephemeral(door);
+        self.clear_locker_ephemeral(door);
+        Vec::new()
+    }
+
+    /// The member returned: relock first when the delay ran out while away, then rebuild.
+    pub fn returned<E>(
+        &mut self,
+        door: &dyn Door,
+        lock: impl FnOnce() -> Result<(), E>,
+    ) -> Vec<Shown> {
+        let expired = self.locker_left_ms.take().is_some_and(|left| {
+            door.now_ms().saturating_sub(left) >= super::shell::locker_lock_delay_ms(door)
+        });
+        if expired {
+            let _ = self.background_lock_locker(door, lock);
+        }
+        self.foreground(door)
     }
 
     /// Rebuild each tab's authoritative top room after a shell returns to the foreground.
@@ -1384,6 +1422,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     });
                     entry.status_undo_generation = None;
                 } else if !undo_allowed {
@@ -1391,6 +1430,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                         sentence: done.sentence,
                         undo: false,
                         refused: false,
+                        seq: 0,
                     });
                     entry.status_undo_generation = None;
                 }
@@ -1407,6 +1447,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                     sentence: refused.0,
                     undo: false,
                     refused: true,
+                    seq: 0,
                 });
                 Then::Rebuild
             }
@@ -1426,11 +1467,13 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                         sentence: done.sentence,
                         undo: false,
                         refused: false,
+                        seq: 0,
                     },
                     Err(refused) => Status {
                         sentence: refused.0,
                         undo: undo_allowed,
                         refused: true,
+                        seq: 0,
                     },
                 },
             );
@@ -1446,6 +1489,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                 ),
                 undo: false,
                 refused: true,
+                seq: 0,
             });
             Then::Rebuild
         }
@@ -1461,6 +1505,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                 ),
                 undo: false,
                 refused: true,
+                seq: 0,
             });
             Then::Rebuild
         }
@@ -1471,6 +1516,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                 ),
                 undo: false,
                 refused: true,
+                seq: 0,
             });
             Then::Rebuild
         }
@@ -1581,18 +1627,28 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             ),
         }));
     }
+    if let Some(status) = entry.status.as_mut()
+        && status.seq == 0
+    {
+        status.seq = next_status_seq();
+    }
     if let Some(status) = &entry.status {
         room.status_line = Some(wire::RoomStatusLine {
             sentence: status.sentence.clone(),
+            seq: status.seq,
             action_label: String::new(),
             action_selector_id: String::new(),
             refused: status.refused,
+            kind: wire::StatusKind::Unspecified.into(),
         });
         if status.undo {
             let id = sel.on("status/undo", Handler::Undo);
             if let Some(line) = room.status_line.as_mut() {
                 line.action_label = crate::strings::shared::undo_label(crate::strings::Locale::En);
                 line.action_selector_id = id;
+                if !status.refused {
+                    line.kind = wire::StatusKind::Done.into();
+                }
             }
         }
     }
@@ -1673,6 +1729,7 @@ mod hue_tests {
                         sentence: "effect completed".to_owned(),
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -1921,4 +1978,12 @@ mod hue_tests {
         assert_eq!(hue_key_for_room("organize/picker", "people"), "people");
         assert_eq!(hue_key_for_room("home", ""), "");
     }
+}
+
+static STATUS_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The next status-line sequence number: it only rises, so a view can tell two lines with the same
+/// words apart.
+pub(crate) fn next_status_seq() -> u64 {
+    STATUS_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }

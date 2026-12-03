@@ -83,7 +83,7 @@ fn member_note_with_a_teaching_title_counts_but_no_op_starter_save_does_not() {
             )?;
             tx.connection().execute(
                 "INSERT INTO note (id, body) VALUES (?1, 'Teaching')",
-                [&member],
+                [common::bind_param(&member)],
             )?;
             Ok(())
         })
@@ -124,7 +124,7 @@ fn member_note_with_a_teaching_title_counts_but_no_op_starter_save_does_not() {
             .commit(|tx| {
                 tx.connection().execute(
                     "UPDATE note SET teaching_starter = 2 WHERE id = ?1",
-                    [&starter],
+                    [common::bind_param(&starter)],
                 )?;
                 Ok(())
             })
@@ -136,7 +136,7 @@ fn member_note_with_a_teaching_title_counts_but_no_op_starter_save_does_not() {
         .read(|connection| {
             Ok(connection.query_row(
                 "SELECT teaching_starter FROM note WHERE id = ?1",
-                [&starter],
+                [common::bind_param(&starter)],
                 |row| row.get(0),
             )?)
         })
@@ -193,7 +193,7 @@ fn changed_tag_and_flag_end_teaching_provenance_and_undo_restores_it() {
         .read(|connection| {
             Ok(connection.query_row(
                 "SELECT teaching_starter FROM note WHERE id = ?1",
-                [&tag_starter],
+                [common::bind_param(&tag_starter)],
                 |row| row.get(0),
             )?)
         })
@@ -214,7 +214,7 @@ fn changed_tag_and_flag_end_teaching_provenance_and_undo_restores_it() {
         .read(|connection| {
             Ok(connection.query_row(
                 "SELECT teaching_starter FROM note WHERE id = ?1",
-                [&tag_starter],
+                [common::bind_param(&tag_starter)],
                 |row| row.get(0),
             )?)
         })
@@ -239,7 +239,7 @@ fn changed_tag_and_flag_end_teaching_provenance_and_undo_restores_it() {
         .read(|connection| {
             Ok(connection.query_row(
                 "SELECT teaching_starter FROM note WHERE id = ?1",
-                [&flag_starter],
+                [common::bind_param(&flag_starter)],
                 |row| row.get(0),
             )?)
         })
@@ -314,7 +314,13 @@ fn a_workout_alone_is_a_first_item() {
         .vault
         .commit(|tx| {
             tx.set_producer("test.activity");
-            tx.insert_entity(&id, Kind::Workout, "Morning run", &at)
+            tx.insert_entity(&id, Kind::Workout, "Morning run", &at)?;
+            tx.connection().execute(
+                "INSERT INTO workout (id, type_id, starts)
+                 SELECT ?1, id, 1 FROM concept WHERE kind = 'workout_kind' ORDER BY id LIMIT 1",
+                [common::bind_param(&id)],
+            )?;
+            Ok(())
         })
         .expect("a workout");
     assert_eq!(first_item_at(&scratch.vault), Some(at));

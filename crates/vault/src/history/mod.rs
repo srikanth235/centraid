@@ -533,6 +533,20 @@ pub(crate) fn is_pending_blob(
 ///
 /// Returns actual changed entities and their settled revision heads. Born rows have head zero;
 /// no-op writes and entities deleted by this commit are omitted.
+/// Whether a commit left `id`'s versioned state as it found it: a use or a flag changes columns the
+/// history leaves out, so it is not an edit and moves no `edit_version`.
+pub(crate) fn state_unchanged(
+    writer: &Connection,
+    snapshot: &Connection,
+    id: &str,
+) -> Result<bool> {
+    let (Some(after), Some(before)) = (current_state(writer, id)?, current_state(snapshot, id)?)
+    else {
+        return Ok(false);
+    };
+    Ok(canonical_json(&before)? == canonical_json(&after)?)
+}
+
 pub(crate) fn settle(
     writer: &Connection,
     snapshot: &Connection,

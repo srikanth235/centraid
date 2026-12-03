@@ -202,7 +202,7 @@ struct KitPillButton: View {
     var iconKey: String = ""
     let action: () -> Void
 
-    @Environment(\.appAccent) private var accent
+    private let accent = AppAccent.shell
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
@@ -265,6 +265,7 @@ extension View {
     /// every figure a member reads in a row do not hold: they stay whole by wrapping or shrinking.
     func kitHeld() -> some View {
         dynamicTypeSize(...Theme.reflowSize)
+            .accessibilityIdentifier("kit-held")
     }
 }
 

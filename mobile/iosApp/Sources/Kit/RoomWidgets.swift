@@ -50,7 +50,16 @@ struct RoomWidgetsBlock: View {
     private var rows: [[Centraid_Core_V1_RoomWidget]] {
         let byKey = Dictionary(widgets.widgets.map { ($0.widgetKey, $0) }, uniquingKeysWith: { first, _ in first })
         let packed = widgets.rows.map { $0.widgetKeys.compactMap { byKey[$0] } }.filter { !$0.isEmpty }
-        return largestText ? packed.flatMap { $0 }.map { [$0] } : packed
+        guard largestText else { return packed }
+        var stacked: [[Centraid_Core_V1_RoomWidget]] = []
+        for widget in packed.flatMap({ $0 }) {
+            if widget.size == .small, let last = stacked.last, last.count < 2, last[0].size == .small {
+                stacked[stacked.count - 1].append(widget)
+            } else {
+                stacked.append([widget])
+            }
+        }
+        return stacked
     }
 
     private func span(_ widget: Centraid_Core_V1_RoomWidget) -> Int {
@@ -71,7 +80,7 @@ struct RoomWidgetsBlock: View {
         VStack(spacing: CentraidGeometry.widgetGap) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, drawn in
                 WidgetRowLayout(
-                    spans: drawn.map { largestText ? Int(CentraidGeometry.widgetColumns) : span($0) },
+                    spans: drawn.map { largestText ? ($0.size == .small ? 2 : Int(CentraidGeometry.widgetColumns)) : span($0) },
                     floor: floor(drawn)
                 ) {
                     ForEach(drawn, id: \.widgetKey) { widget in
@@ -95,12 +104,6 @@ private struct RoomWidgetCard: View {
         widget.tall || widget.size == .large ? CentraidGeometry.widgetRadiusLarge : CentraidGeometry.widgetRadiusSmall
     }
 
-    @Environment(\.isLargestText) private var largestText
-
-    private var compact: Bool {
-        widget.size == .small && widget.state != .unknown && !largestText
-    }
-
     var body: some View {
         Button {
             if !widget.selectorID.isEmpty { callbacks.tap(widget.selectorID) }
@@ -110,8 +113,8 @@ private struct RoomWidgetCard: View {
                     RoomWidgetMosaic(widget: widget, mosaic: mosaic, callbacks: callbacks)
                 } else {
                     RoomWidgetBody(widget: widget)
-                        .padding(.horizontal, compact ? 4 : CentraidGeometry.widgetPad)
-                        .padding(.vertical, compact ? 0 : CentraidGeometry.widgetPad)
+                        .padding(.horizontal, CentraidGeometry.widgetPad)
+                        .padding(.vertical, CentraidGeometry.widgetPad)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -164,15 +167,37 @@ private struct RoomWidgetBody: View {
         return CanvasHue.color(for: hueKey, scheme: .light, accent: AppAccent(KitHue.appId(widget.appKey) ?? ""))
     }
 
+    /// THE ONE HEADER every face wears: the app's mark and name top left in the app's colour, and
+    /// when the face carries one, a count at the trailing edge.
+    private func header(trailing: String = "") -> some View {
+        HStack(spacing: 6) {
+            if widget.hasGlyph, !widget.glyph.icon.isEmpty {
+                CentraidIconView(iconKey: widget.glyph.icon, tint: accent, size: 16)
+                    .accessibilityHidden(true)
+            }
+            Text(widget.name)
+                .centraidType("annotLabelOn")
+                .foregroundStyle(accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            if !trailing.isEmpty {
+                Spacer(minLength: 0)
+                Text(trailing)
+                    .centraidType("annotLabelOn")
+                    .foregroundStyle(meta)
+                    .lineLimit(1)
+            }
+        }
+    }
+
     private func agenda(_ day: Centraid_Core_V1_RoomWidgetDay) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(day.weekday.uppercased())
-                .centraidType("eyebrow")
-                .foregroundStyle(accent)
-            Text(day.dayOfMonth)
-                .centraidType("display")
-                .foregroundStyle(ink)
-                .padding(.top, -4)
+            header()
+            if !day.nothing.isEmpty {
+                Text(day.nothing)
+                    .centraidType("annotLabel")
+                    .foregroundStyle(Surface.body)
+            }
             ForEach(Array(day.events.enumerated()), id: \.offset) { _, event in
                 HStack(spacing: 6) {
                     Capsule().fill(eventBar(event.hueKey)).frame(width: 3)
@@ -202,17 +227,7 @@ private struct RoomWidgetBody: View {
 
     private func checklist(_ list: Centraid_Core_V1_RoomWidgetChecklist) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(widget.name)
-                    .centraidType("annotLabelOn")
-                    .foregroundStyle(accent)
-                Spacer(minLength: 0)
-                if !widget.countLabel.isEmpty {
-                    Text(widget.countLabel)
-                        .centraidType("title")
-                        .foregroundStyle(accent)
-                }
-            }
+            header(trailing: widget.countLabel)
             ForEach(Array(list.titles.enumerated()), id: \.offset) { _, title in
                 HStack(spacing: 6) {
                     Circle()
@@ -225,62 +240,40 @@ private struct RoomWidgetBody: View {
                 }
             }
             Spacer(minLength: 0)
-            Text(list.caption)
-                .centraidType("annotLabel")
-                .foregroundStyle(meta)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    private func mark(size: CGFloat) -> some View {
-        Group {
-            if widget.hasGlyph, !widget.glyph.icon.isEmpty {
-                CentraidIconView(iconKey: widget.glyph.icon, tint: accent, size: size)
-                    .accessibilityHidden(true)
-            }
-        }
-    }
-
     private func glance(figure: String, caption: String, invites: Bool = false, quiet: Bool = false) -> some View {
-        let lead = largestText
-        let namesApp = !widget.name.isEmpty
-            && widget.widgetKey != "locker"
-            && caption.caseInsensitiveCompare(widget.name) != .orderedSame
-        let sentence = invites || quiet
-        return VStack(alignment: lead ? .leading : .center, spacing: 2) {
-            mark(size: 22)
+        VStack(alignment: .leading, spacing: 2) {
+            header()
             if !figure.isEmpty {
                 Text(figure)
-                    .centraidType("control")
+                    .centraidType("title")
                     .foregroundStyle(ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
+                if !caption.isEmpty {
+                    Text(caption)
+                        .centraidType("annotLabel")
+                        .foregroundStyle(meta)
+                        .lineLimit(2)
+                }
+            } else if !caption.isEmpty {
+                Text(caption)
+                    .centraidType(invites ? "annotLabelOn" : "annotLabel")
+                    .foregroundStyle(invites ? accent : Surface.body)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(caption)
-                .centraidType(sentence ? "control" : "band")
-                .foregroundStyle(invites ? accent : (quiet ? ink : meta))
-                .lineLimit(lead ? nil : (sentence ? 2 : 1))
-                .minimumScaleFactor(lead ? 1 : 0.7)
-                .fixedSize(horizontal: false, vertical: true)
-                .multilineTextAlignment(lead ? .leading : .center)
-            if namesApp {
-                Text(widget.name)
-                    .centraidType("band")
-                    .foregroundStyle(meta)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .accessibilityHidden(true)
-            }
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: lead ? .topLeading : .center)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func lineFace(title: String, meta line2: String) -> some View {
         let titleLines = largestText ? 2 : 1
         return VStack(alignment: .leading, spacing: 2) {
-            Text(widget.name)
-                .centraidType("annotLabelOn")
-                .foregroundStyle(accent)
+            header()
             Text(title)
                 .centraidType("annotLabel")
                 .foregroundStyle(ink)
@@ -298,9 +291,7 @@ private struct RoomWidgetBody: View {
 
     private var quietNote: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(widget.name)
-                .centraidType("annotLabelOn")
-                .foregroundStyle(accent)
+            header()
             Spacer(minLength: 0)
             Text(widget.invite)
                 .centraidType("annotLabel")
@@ -312,34 +303,13 @@ private struct RoomWidgetBody: View {
 
     private var invitation: some View {
         VStack(alignment: .leading, spacing: 4) {
+            header()
+            invitationText
             if case .day(let day)? = widget.face {
-                Text(day.weekday.uppercased())
-                    .centraidType("eyebrow")
-                    .foregroundStyle(accent)
-                Text(day.dayOfMonth)
-                    .centraidType("display")
-                    .foregroundStyle(ink)
-                    .padding(.top, -4)
                 Spacer(minLength: 0)
-                invitationText
-                Text(widget.name)
+                Text(day.foot)
                     .centraidType("annotLabel")
                     .foregroundStyle(meta)
-            } else if widget.widgetKey == "photos" {
-                Text(widget.name)
-                    .centraidType("annotLabelOn")
-                    .foregroundStyle(accent)
-                Spacer(minLength: 0)
-                invitationText
-                    .multilineTextAlignment(largestText ? .leading : .center)
-                    .frame(maxWidth: .infinity, alignment: largestText ? .leading : .center)
-                Spacer(minLength: 0)
-            } else {
-                Text(widget.name)
-                    .centraidType("annotLabelOn")
-                    .foregroundStyle(accent)
-                Spacer(minLength: 0)
-                invitationText
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -379,39 +349,13 @@ private struct RoomWidgetMosaic: View {
 
     var body: some View {
         let gap = CentraidGeometry.widgetMosaicGap
-        let count = mosaic.thumbs.count
-        GeometryReader { proxy in
-            let weights: [CGFloat] = switch count {
-            case ...1: [1]
-            case 2: [1, 1]
-            case 3: [2, 1]
-            case 4: [2, 1, 1]
-            default: [2, 1, 1]
-            }
-            let unit = (proxy.size.width - gap * CGFloat(weights.count - 1)) / weights.reduce(0, +)
-            HStack(spacing: gap) {
-                cell(0).frame(width: unit * weights[0])
-                if count == 2 {
-                    cell(1).frame(width: unit)
-                } else if count >= 3 {
-                    VStack(spacing: gap) {
-                        cell(1)
-                        cell(2)
-                    }
-                    .frame(width: unit)
-                    if count == 4 {
-                        cell(3).frame(width: unit)
-                    } else if count >= 5 {
-                        VStack(spacing: gap) {
-                            cell(3)
-                            cell(4)
-                        }
-                        .frame(width: unit)
-                    }
-                }
+        let count = max(mosaic.thumbs.count, 1)
+        HStack(spacing: gap) {
+            ForEach(0..<count, id: \.self) { index in
+                cell(index).frame(maxWidth: .infinity)
             }
         }
-        .frame(minHeight: 2 * CentraidGeometry.widgetRowFloor + CentraidGeometry.widgetGap)
+        .frame(minHeight: CentraidGeometry.widgetRowFloor)
         .overlay(alignment: .bottomLeading) {
             Text(mosaic.caption.isEmpty ? widget.name : "\(widget.name) · \(mosaic.caption)")
                 .centraidType("annotLabelOn")

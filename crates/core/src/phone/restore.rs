@@ -1874,7 +1874,9 @@ mod cancellation_tests {
                 .expect("words")
                 .seed();
             let old = Core::open(
-                CoreConfig::new(old_dir.path().join(format!("{index}.db"))).with_seed(seed, index),
+                CoreConfig::new(old_dir.path().join(format!("{index}.db")))
+                    .with_seed(seed, index)
+                    .with_pkarr_relays(Vec::new()),
             )
             .expect("the old phone opens");
             old.with_vault(|vault| Ok(vault.found("Test", "Owner")?))
@@ -1899,7 +1901,8 @@ mod cancellation_tests {
         }
         for after_claim in [false, true] {
             let restored_dir = tempfile::tempdir().expect("a directory");
-            let mut config = CoreConfig::new(restored_dir.path().join("custody.db"));
+            let mut config = CoreConfig::new(restored_dir.path().join("custody.db"))
+                .with_pkarr_relays(Vec::new());
             config.create = false;
             let front = Core::open(config).expect("the restore door opens");
             let cancellation = front.registered_cancellation(42);
@@ -1940,7 +1943,7 @@ mod cancellation_tests {
                 &mut after,
                 Some(cancellation),
                 None,
-                None,
+                Some(&[]),
             );
             let pairings = gateway
                 .shared()

@@ -33,8 +33,8 @@ fn text(w: &World, sql: &str, params: &[&str]) -> Option<String> {
         .read(|c| {
             Ok(rusqlite::OptionalExtension::optional(c.query_row(
                 sql,
-                rusqlite::params_from_iter(params),
-                |r| r.get::<_, Option<String>>(0),
+                rusqlite::params_from_iter(params.iter().map(|p| common::bind_param(p))),
+                common::first_column::<Option<String>>,
             ))?
             .flatten())
         })
@@ -47,7 +47,12 @@ fn email(w: &World, person: &str, address: &str) {
         tx.connection().execute(
             "INSERT INTO contact_point (id, person_id, kind, value, normalized, position)
              VALUES (?1, ?2, 'email', ?3, ?4, 0)",
-            rusqlite::params![id, person, address, address.to_lowercase()],
+            rusqlite::params![
+                common::bind_param(&id),
+                common::bind_param(person),
+                common::bind_param(address),
+                common::bind_param(&address.to_lowercase())
+            ],
         )?;
         Ok(())
     });
@@ -60,7 +65,9 @@ fn days(w: &World, series: &str) -> Vec<(String, i64, Option<String>)> {
                 "SELECT original_start, cancelled, starts FROM occurrence
                   WHERE series_id = ?1 ORDER BY 1",
             )?
-            .query_map([series], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .query_map([common::bind_param(series)], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
             .collect::<rusqlite::Result<_>>()?)
         })
         .expect("rows")
@@ -247,11 +254,6 @@ fn where_it_is_is_words_and_never_makes_a_place() {
     assert!(text(&w, "SELECT place_id FROM event WHERE id = ?1", &[&id]).is_none());
     // A place is only one the member has.
     let place = w.made(Kind::Place, "Home");
-    w.commit(|tx| {
-        tx.connection()
-            .execute("INSERT INTO place (id) VALUES (?1)", [&place])?;
-        Ok(())
-    });
     w.ok(
         "event.edit",
         json!({ "id": &id, "place_id": &place, "location": null }),
@@ -495,8 +497,11 @@ fn a_person_with_no_email_is_a_guest_and_their_purge_leaves_no_orphan_row() {
     );
     let rows = |w: &World| {
         w.strings(
-            "SELECT ifnull(address, '-') || '|' || ifnull(person_id, '-') FROM event_guest
-              WHERE event_id = ?1 ORDER BY id",
+            &format!(
+                "SELECT ifnull(address, '-') || '|' || ifnull({}, '-') FROM event_guest
+                  WHERE event_id = ?1 ORDER BY id",
+                common::uuid_sql("person_id")
+            ),
             &[&id],
         )
     };
@@ -562,6 +567,14 @@ fn an_earlier_version_with_three_guests_restores_three_and_keeps_no_copy_of_the_
         ),
         0
     );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM pragma_table_info('event_guest') WHERE name = 'starts'",
+            &[]
+        ),
+        0,
+        "a guest row has no column to copy the event's start into"
+    );
     w.ok(
         "history.restore_version",
         json!({ "id": &id, "seq": three }),
@@ -571,54 +584,6 @@ fn an_earlier_version_with_three_guests_restores_three_and_keeps_no_copy_of_the_
         3,
         "an earlier version with three guests restores three"
     );
-    assert_eq!(
-        w.one::<i64>(
-            "SELECT COUNT(*) FROM event_guest WHERE event_id = ?1 AND starts = '2026-03-05T12:00'",
-            &[&id]
-        ),
-        3,
-        "the restored rows copy the event's start again"
-    );
-}
-
-#[test]
-fn moving_an_event_re_sorts_it_on_a_persons_timeline_by_one_index() {
-    let w = World::new("event_guest_timeline");
-    let maya = w.person("Maya");
-    let first = event(
-        &w,
-        json!({ "title": "First", "starts": "2026-03-05T12:00", "timing": "floating" }),
-    );
-    let second = event(
-        &w,
-        json!({ "title": "Second", "starts": "2026-03-06T12:00", "timing": "floating" }),
-    );
-    for id in [&first, &second] {
-        w.ok("event.add_guest", json!({ "id": id, "person_id": &maya }));
-    }
-    let timeline =
-        "SELECT event_id FROM event_guest WHERE person_id = ?1 ORDER BY starts, event_id";
-    let order = |w: &World| w.strings(timeline, &[&maya]);
-    assert_eq!(order(&w), [first.clone(), second.clone()]);
-    w.ok(
-        "event.edit",
-        json!({ "id": &first, "starts": "2026-03-09T12:00" }),
-    );
-    assert_eq!(
-        order(&w),
-        [second, first],
-        "the guest row followed the event's new start"
-    );
-    let plan = w
-        .vault()
-        .explain_query_plan(
-            timeline,
-            &[centraid_vault::value::Value::Text(maya.clone())],
-        )
-        .expect("a plan")
-        .join("\n");
-    assert!(plan.contains("event_guest_by_person_start"), "{plan}");
-    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -783,11 +748,25 @@ fn this_and_following_splits_the_series_and_a_change_of_timing_to_the_future_is_
     // The new one starts on the split day, at the new time, in the same calendar, with what was carried.
     assert_eq!(
         w.strings(
-            "SELECT v.starts || '|' || v.ends || '|' || v.zone || '|' || e.title || '|' || e.parent_id
-               FROM event v JOIN entity e ON e.id = v.id WHERE v.id = ?1",
+            &format!(
+                "SELECT v.starts || '|' || v.ends || '|' || v.zone || '|' || e.title || '|' || {}
+                   FROM event v JOIN entity e ON e.id = v.id WHERE v.id = ?1",
+                common::uuid_sql("e.parent_id")
+            ),
             &[&new_id]
         ),
-        vec!["2026-03-16T09:00:00.000Z|2026-03-16T09:45:00.000Z|Europe/Paris|Late standup|calendar:default"]
+        vec![format!(
+            "2026-03-16T09:00:00.000Z|2026-03-16T09:45:00.000Z|Europe/Paris|Late standup|{}",
+            text(
+                &w,
+                &format!(
+                    "SELECT {} FROM entity WHERE id = ?1",
+                    common::uuid_sql("parent_id")
+                ),
+                &[&id]
+            )
+            .expect("the old half's calendar")
+        )]
     );
     let new_rule = text(&w, "SELECT rule FROM event WHERE id = ?1", &[&new_id]).expect("a rule");
     assert!(

@@ -367,6 +367,9 @@ pub struct LinkTarget {
     pub kind: wire::RoomRichSpanKind,
     pub hue_key: String,
     pub selector_id: String,
+    /// What the span reads when the target's own title is not the words typed: a mention
+    /// follows its target's rename.
+    pub label: Option<String>,
 }
 
 /// Names the selector a checklist tap sends, given the line index.
@@ -424,6 +427,9 @@ pub fn wire_lines(
                         let mut out = wire_span(target.kind, span);
                         out.hue_key = target.hue_key;
                         out.selector_id = target.selector_id;
+                        if let Some(label) = target.label {
+                            out.text = label;
+                        }
                         out
                     }
                 })

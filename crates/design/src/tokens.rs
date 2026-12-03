@@ -926,9 +926,9 @@ mod tests {
         assert_eq!(tokens.brand["violet"], "#783CFF");
         assert_eq!(tokens.brand["gold"], "#FFB800");
         assert_eq!(tokens.brand["rose"], "#FF2D6C");
-        assert_eq!(tokens.native.colors.light.len(), 55);
-        assert_eq!(tokens.native.colors.dark.len(), 55);
-        assert_eq!(tokens.icons.len(), 153);
+        assert_eq!(tokens.native.colors.light.len(), 56);
+        assert_eq!(tokens.native.colors.dark.len(), 56);
+        assert_eq!(tokens.icons.len(), 168);
         assert_eq!(tokens.native.app.len(), 9);
     }
 

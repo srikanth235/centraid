@@ -39,7 +39,11 @@ fn release_waits_for_outer_commit_and_final_reference_check() {
                 tx.connection().execute(
                     "INSERT INTO note_asset (id, note_id, blob, name, media_type, position)
                      VALUES (?1, ?2, ?3, 'file.bin', 'application/octet-stream', 1)",
-                    rusqlite::params![world.vault().ids().next(), note, hash],
+                    rusqlite::params![
+                        common::bind_param(&world.vault().ids().next()),
+                        common::bind_param(&note),
+                        common::bind_param(&hash)
+                    ],
                 )?;
                 Ok(())
             })?;

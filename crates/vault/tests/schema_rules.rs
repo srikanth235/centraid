@@ -409,27 +409,27 @@ fn a_mention_names_a_linkable_item_or_none_and_waits_again_when_its_target_goes(
     for bad in [&tag, &reading] {
         w.refuses_with(
             &format!(
-                "INSERT INTO mention (note_id, ordinal, wikilink, to_id) VALUES ({note}, 0, 'x', {bad})"
+                "INSERT INTO mention (source_id, ordinal, wikilink, to_id) VALUES ({note}, 0, 'x', {bad})"
             ),
             "cannot mention",
         );
     }
     w.takes(&format!(
-        "INSERT INTO mention (note_id, ordinal, wikilink) VALUES ({note}, 0, 'waits')"
+        "INSERT INTO mention (source_id, ordinal, wikilink) VALUES ({note}, 0, 'waits')"
     ));
     w.refuses_with(
-        &format!("UPDATE mention SET to_id = {tag} WHERE note_id = {note}"),
+        &format!("UPDATE mention SET to_id = {tag} WHERE source_id = {note}"),
         "cannot mention",
     );
     w.takes(&format!(
-        "UPDATE mention SET to_id = {item} WHERE note_id = {note}"
+        "UPDATE mention SET to_id = {item} WHERE source_id = {note}"
     ));
     // The note owns its mentions: only a note has any, and an empty title is no mention.
     w.refuses(&format!(
-        "INSERT INTO mention (note_id, ordinal, wikilink) VALUES ({item}, 1, 'x')"
+        "INSERT INTO mention (source_id, ordinal, wikilink) VALUES ({item}, 1, 'x')"
     ));
     w.refuses(&format!(
-        "INSERT INTO mention (note_id, ordinal, wikilink) VALUES ({note}, 2, '  ')"
+        "INSERT INTO mention (source_id, ordinal, wikilink) VALUES ({note}, 2, '  ')"
     ));
     w.takes(&format!("DELETE FROM entity WHERE id = {item}"));
     let unresolved: bool = w
@@ -1576,7 +1576,7 @@ fn a_mention_is_one_row_of_its_note_by_ordinal_and_goes_with_it() {
     w.takes(&format!("INSERT INTO note (id) VALUES ({note})"));
     let mention = |ordinal: i64, words: &str| {
         format!(
-            "INSERT INTO mention (note_id, ordinal, wikilink) VALUES ({note}, {ordinal}, '{words}')"
+            "INSERT INTO mention (source_id, ordinal, wikilink) VALUES ({note}, {ordinal}, '{words}')"
         )
     };
     // The same words twice are two rows; one ordinal is one row.
@@ -2337,7 +2337,7 @@ fn a_reading_may_be_negative_has_a_context_when_it_says_so_and_is_a_person_s() {
     let rid = id(162);
     w.refuses_with(
         &format!(
-            "INSERT INTO mention (note_id, ordinal, wikilink, to_id) VALUES ({note}, 0, 'x', {rid})"
+            "INSERT INTO mention (source_id, ordinal, wikilink, to_id) VALUES ({note}, 0, 'x', {rid})"
         ),
         "cannot mention",
     );

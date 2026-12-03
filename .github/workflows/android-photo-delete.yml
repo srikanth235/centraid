@@ -1,0 +1,79 @@
+name: android-photo-delete
+
+# THE PHOTO-DELETE CHECK ON AN EMULATOR (#1219, C2b). A separate workflow, never a gate step: it boots
+# a KVM emulator, which is slow. It runs on a change to the files that decide what the Android shell
+# calls a deleted photo, and on demand.
+#
+# What it exercises: `RollDeletionsEmulatorTest` (mobile/androidApp/src/androidTest) against the
+# emulator's real MediaStore: a photo the app inserts is present; once it is deleted the library
+# positively lacks it, so `RollDeletions.absent` reports exactly that ref and not the kept one. What
+# it does not: the system's delete-confirmation dialog (a headless run cannot answer it) and the
+# core's `roll_refs` page, which the Rust and JVM tests cover.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "mobile/androidApp/src/main/kotlin/dev/centraid/android/session/RollDeletions.kt"
+      - "mobile/androidApp/src/main/kotlin/dev/centraid/android/session/CameraRollFollowReader.kt"
+      - "mobile/androidApp/src/androidTest/**"
+      - ".github/workflows/android-photo-delete.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            mobile/gradle/libs.versions.toml
+            mobile/**/*.gradle.kts
+            mobile/gradle/wrapper/gradle-wrapper.properties
+      - uses: ./.github/actions/setup
+        with:
+          rust: "true"
+          rust-targets: x86_64-linux-android
+          cargo-cache: android-photo-delete
+      - name: Accept the Android SDK licences and install the NDK the core build needs
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" > /dev/null
+      - name: Build the x86_64 core the emulator loads
+        run: mobile/scripts/android-core.sh x86_64
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Create and boot an API 34 emulator
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME}/cmdline-tools/latest/bin"
+          (yes || true) | "$sdk/sdkmanager" "system-images;android-34;google_apis;x86_64" "emulator" "platform-tools" > /dev/null
+          echo no | "$sdk/avdmanager" create avd -n photo -k "system-images;android-34;google_apis;x86_64" --force
+          nohup "${ANDROID_HOME}/emulator/emulator" -avd photo -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > emulator.log 2>&1 &
+          "${ANDROID_HOME}/platform-tools/adb" wait-for-device
+          for _ in $(seq 1 120); do
+            [ "$("${ANDROID_HOME}/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && exit 0
+            sleep 5
+          done
+          echo "::error::the emulator did not finish booting"; exit 1
+      - name: Run the instrumented photo-delete test
+        working-directory: mobile
+        run: ./gradlew -Pcentraid.android=true :androidApp:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.centraid.android.session.RollDeletionsEmulatorTest --no-daemon --stacktrace
+      - name: Keep the emulator log
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-photo-delete-emulator-log
+          path: emulator.log
+          if-no-files-found: ignore
+          retention-days: 14

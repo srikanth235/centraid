@@ -22,8 +22,10 @@ const AT: &str = "2026-03-01T09:00:00.000Z";
 fn edit_note(ctx: &CommandCtx<'_, '_>) -> centraid_vault::Result<Value> {
     let id = ctx.required_str("id")?.to_owned();
     if let Some(body) = ctx.input.get("body").and_then(Value::as_str) {
-        ctx.connection()
-            .execute("UPDATE note SET body = ?2 WHERE id = ?1", [&id, body])?;
+        ctx.connection().execute(
+            "UPDATE note SET body = ?2 WHERE id = ?1",
+            [common::bind_param(&id), common::bind_param(body)],
+        )?;
     }
     ctx.touch(&id)?;
     Ok(json!({ "id": id }))
@@ -80,8 +82,10 @@ impl World {
         self.vault()
             .commit(|tx| {
                 tx.insert_entity_in(&id, Kind::Note, title, None, AT)?;
-                tx.connection()
-                    .execute("INSERT INTO note (id, body) VALUES (?1, ?2)", [&id, body])?;
+                tx.connection().execute(
+                    "INSERT INTO note (id, body) VALUES (?1, ?2)",
+                    [common::bind_param(&id), common::bind_param(body)],
+                )?;
                 Ok(())
             })
             .expect("a note");
@@ -103,7 +107,7 @@ impl World {
                        JOIN search_past_doc d ON d.rowid = t.rowid
                        JOIN entity e ON e.n = d.entity_n
                       WHERE search_past MATCH ?1",
-                    [format!("\"{word}\"")],
+                    [common::bind_param(&format!("\"{word}\""))],
                     |row| row.get(0),
                 )?)
             })
@@ -181,11 +185,13 @@ fn a_restored_version_is_found_by_what_it_replaced() {
         .commit(|tx| {
             tx.insert_entity_in(&doc, Kind::Document, "Ledger", Some(&folder), AT)?;
             let hash = centraid_vault::blob::content_digest(b"x");
-            tx.connection()
-                .execute("INSERT INTO blob (hash, size) VALUES (?1, 1)", [&hash])?;
+            tx.connection().execute(
+                "INSERT INTO blob (hash, size) VALUES (?1, 1)",
+                [common::bind_param(&hash)],
+            )?;
             tx.connection().execute(
                 "INSERT INTO document (id, blob, media_type) VALUES (?1, ?2, 'text/plain')",
-                [&doc, &hash],
+                [common::bind_param(&doc), common::bind_param(&hash)],
             )?;
             Ok(())
         })

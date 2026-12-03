@@ -281,7 +281,7 @@ fn pre_pass<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             ));
         }
         let explicit_file_gone = map.command == "follow.files" && map.gone == super::Gone::Trash;
-        if map.gone != super::Gone::Forget && !explicit_file_gone {
+        if !matches!(map.gone, super::Gone::Forget | super::Gone::Mark) && !explicit_file_gone {
             return Ok(Some(format!(
                 "`{}` forgets no deleted record: its rows follow a complete read",
                 map.system
@@ -330,11 +330,14 @@ fn pre_pass<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             .claims
             .and_then(|field| record.get("fields")?.get(field)?.as_str());
         if let Some(hash) = hash {
-            let held: i64 = connection.query_row(
-                "SELECT COUNT(*) FROM blob WHERE hash = ?1",
-                [hash],
-                |row| row.get(0),
-            )?;
+            let held: i64 = match crate::blob::decode_hash(hash) {
+                Some(bytes) => connection.query_row(
+                    "SELECT COUNT(*) FROM blob WHERE hash = ?1",
+                    [bytes.as_slice()],
+                    |row| row.get(0),
+                )?,
+                None => 0,
+            };
             let sized = record.get("size").is_some_and(|size| !size.is_null());
             if held == 0 && !sized {
                 return Ok(Some(

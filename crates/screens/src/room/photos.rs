@@ -29,7 +29,9 @@ const UNPLACED: &str = "photos/places/unplaced";
 pub const NEW_ALBUM: &str = "photos/albums/new";
 pub const NEW_PLACE: &str = "photos/places/new";
 pub const TRASH: &str = "photos/trash";
+const DELETE_CHOICE: &str = "photos/delete/";
 const FREE_SPACE: &str = "photos/free-space";
+const ROLL_GONE: &str = "photos/roll-gone";
 const FREE_SPACE_BATCH: u64 = 100;
 const EMPTY_TRASH_COUNTED: usize = 2_000;
 
@@ -175,7 +177,14 @@ pub fn registry() -> Registry {
         .exact(TRASH, || Box::new(PhotosTrash::default()))
         .exact("photos/trash/empty", || Box::new(EmptyTrashConfirm))
         .exact(FREE_SPACE, || Box::new(FreeSpaceReview::default()))
+        .exact(ROLL_GONE, || Box::new(RollGoneReview))
         .with(Box::new(|key| {
+            if let Some(ids) = key.strip_prefix(DELETE_CHOICE) {
+                return Some(Box::new(DeleteChoice {
+                    ids: ids.split(',').map(str::to_owned).collect(),
+                    pending: None,
+                }));
+            }
             if let Some(id) = key.strip_prefix("photos/trash/purge/") {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
@@ -183,13 +192,6 @@ pub fn registry() -> Registry {
                 return Some(Box::new(SlideshowStage { id: id.to_owned() }));
             }
             if let Some(rest) = key.strip_prefix("photos/photo/") {
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("photos/photo/{id}"),
-                        words::title(EN),
-                    )));
-                }
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(editor::PhotoEditor::new(id.to_owned())));
                 }
@@ -405,6 +407,76 @@ fn acknowledge_released(door: &dyn Door, items: &[wire::Releasable]) -> Result<u
         Some(wire::response::Kind::Released(answer)) => Ok(answer.recorded),
         _ => Err(words::free_up_space_failed(EN)),
     }
+}
+
+/// The library items that hold these photographs' originals on this phone: what "Delete from
+/// Centraid and this phone" would ask the phone to delete. Empty when the phone holds none, or when
+/// the door cannot say.
+fn library_items_of(door: &dyn Door, blobs: &[String]) -> Vec<wire::Releasable> {
+    let hashes: Vec<Vec<u8>> = blobs
+        .iter()
+        .filter_map(|blob| centraid_vault::blob::decode_hash(blob))
+        .map(|hash| hash.to_vec())
+        .collect();
+    if hashes.is_empty() {
+        return Vec::new();
+    }
+    match door
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::LibraryRefs(wire::LibraryRefsRequest {
+                content_hashes: hashes,
+            })),
+        })
+        .map(|response| response.kind)
+    {
+        Ok(Some(wire::response::Kind::LibraryRefs(answer))) => answer.items,
+        _ => Vec::new(),
+    }
+}
+
+/// The blobs of these photographs, in order, or the sentence of the read that failed.
+fn blobs_of(door: &dyn Door, ids: &[String]) -> Result<Vec<String>, String> {
+    let reader = door.reader().map_err(|_| shared::read_failed(EN))?;
+    let mut blobs = Vec::new();
+    for id in ids {
+        let photo = reader
+            .run(&reads::BY_ID, &Args::new().text("id", id))
+            .map_err(|_| shared::read_failed(EN))?
+            .rows
+            .into_iter()
+            .next();
+        if let Some(photo) = photo {
+            blobs.push(photo.blob);
+        }
+    }
+    Ok(blobs)
+}
+
+/// What Delete does to these photographs: the plain trash when the phone's camera roll holds none of
+/// them (or cannot delete), else the one question, asked once.
+fn delete_entry(e: &mut Event<'_>, ids: &[String], replace: bool) -> Outcome {
+    if e.door.photo_delete_supported()
+        && let Ok(blobs) = blobs_of(e.door, ids)
+        && !library_items_of(e.door, &blobs).is_empty()
+    {
+        let key = format!("{DELETE_CHOICE}{}", ids.join(","));
+        return if replace {
+            Outcome::replace(&key)
+        } else {
+            Outcome::push(&key)
+        };
+    }
+    match e.door.act(&Act::new("entity.trash", json!({ "ids": ids }))) {
+        Ok(done) => Outcome::done(&done.sentence, done.undo),
+        Err(refused) => Outcome::refuse(&refused.0),
+    }
+}
+
+/// The live photographs the phone's camera roll no longer holds: id, title, blob.
+fn roll_gone_rows(b: &mut Build<'_>) -> Vec<centraid_domain::apps::photos::RollGone> {
+    reload_pages(b, &reads::ROLL_GONE, Args::new(), 100)
+        .map(|answer| answer.rows)
+        .unwrap_or_default()
 }
 
 fn confirmed_deleted_items<'a>(
@@ -771,6 +843,8 @@ fn photos_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             active_tab == COLLECTIONS,
         ),
     ];
+    let roll_gone = roll_gone_rows(b).len();
+    let sel = &mut b.sel;
     let mut more_items = vec![
         super::more::row(
             sel,
@@ -782,6 +856,19 @@ fn photos_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         ),
         super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
+    if roll_gone > 0 {
+        more_items.insert(
+            1,
+            super::more::row(
+                sel,
+                "more/roll-gone",
+                &words::roll_gone_entry(EN),
+                &roll_gone.to_string(),
+                "Smartphone",
+                Handler::Open(ROLL_GONE.to_owned()),
+            ),
+        );
+    }
     if b.door.photo_delete_supported() {
         more_items.insert(
             1,
@@ -1063,13 +1150,11 @@ impl RoomScreen for LibraryPage {
             if ids.is_empty() {
                 return Outcome::default();
             }
-            return match e.door.act(&Act::new("entity.trash", json!({ "ids": ids }))) {
-                Ok(done) => {
-                    e.ui.select_mode(false);
-                    Outcome::done(&done.sentence, done.undo)
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
+            let outcome = delete_entry(e, &ids, false);
+            if outcome.status.as_ref().is_none_or(|status| !status.refused) {
+                e.ui.select_mode(false);
+            }
+            return outcome;
         }
         if tag == "selection/star" {
             let ids: Vec<String> = e.ui.picked().map(str::to_owned).collect();
@@ -1400,55 +1485,11 @@ impl RoomScreen for PhotoViewer {
             details_blocks.push(blocks::attachments(items, Some(add_menu)));
         }
 
-        if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &self.id)) {
-            let mut linked_rows = Vec::new();
-            for target_id in links.rows {
-                if let Ok(meta) = b.run(
-                    &entity_reads::META_BY_ID,
-                    &Args::new().text("id", &target_id),
-                ) && let Some(target) = meta.rows.into_iter().next()
-                {
-                    linked_rows.push(
-                        blocks::row(
-                            &mut b.sel,
-                            &format!("linked/{}", target.id),
-                            &target.title,
-                            Handler::Tag(format!("open:{}:{}", target.kind, target.id)),
-                        )
-                        .menu(super::link_picker::unlink_menu(&mut b.sel, &target.id))
-                        .build(),
-                    );
-                }
-            }
-            let add = blocks::action(
-                &mut b.sel,
-                "footer/linked/add",
-                &shared::link_add(EN),
-                "",
-                Handler::Tag("link:add".to_owned()),
-            );
-            details_blocks.push(blocks::linked(linked_rows, Some(add)));
-        }
-
-        if let Ok(backlinks) = b.run(
-            &entity_reads::MENTIONED_IN,
-            &Args::new().text("id", &self.id),
-        ) && !backlinks.rows.is_empty()
-        {
-            let items: Vec<_> = backlinks
-                .rows
-                .iter()
-                .map(|row| {
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("backlink/{}", row.id),
-                        &row.title,
-                        Handler::Open(format!("notes/note/{}", row.id)),
-                    )
-                    .build()
-                })
-                .collect();
-            details_blocks.push(blocks::mentioned_in(&words::footer_mentioned(EN), items));
+        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+            details_blocks.extend(connected.linked);
+            details_blocks.extend(connected.mentioned);
+            details_blocks.extend(connected.unlinked);
+            details_blocks.extend(connected.around);
         }
 
         if let Ok(rev) = b.run(
@@ -1699,9 +1740,6 @@ impl RoomScreen for PhotoViewer {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
-        if tag == "link:add" {
-            return Outcome::push(&format!("photos/photo/{}/link", self.id));
-        }
         if tag == "edited-copy" {
             return Outcome::push(&format!("photos/photo/{}/edited-copy", self.id));
         }
@@ -1773,15 +1811,13 @@ impl RoomScreen for PhotoViewer {
                 super::export::download_original(e, &photo.blob)
             }
             "trash" => {
-                let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
-                match e.door.act(&act) {
-                    Ok(done) => {
-                        let mut out = Outcome::done(&done.sentence, done.undo);
-                        out.nav = super::screen::Nav::Pop;
-                        out
-                    }
-                    Err(refused) => Outcome::refuse(&refused.0),
+                let mut out = delete_entry(e, std::slice::from_ref(&self.id), true);
+                if matches!(out.nav, super::screen::Nav::Stay)
+                    && out.status.as_ref().is_some_and(|status| !status.refused)
+                {
+                    out.nav = super::screen::Nav::Pop;
                 }
+                out
             }
             _ => Outcome::default(),
         }
@@ -3818,6 +3854,288 @@ impl RoomScreen for FreeSpaceReview {
             "photos:delete-originals",
             wire::shell_effect::Kind::PhotoDelete(wire::ShellPhotoDelete { items: requests }),
         )
+    }
+}
+
+/// DELETE, ASKED ONCE (#1219): a photograph the camera roll holds is deleted from Centraid and the
+/// phone, behind the phone's own confirmation, or removed from Centraid only. The vault is the
+/// photograph's backup, so removing here never deletes the phone's copy unless the member says so.
+struct DeleteChoice {
+    ids: Vec<String>,
+    pending: Option<Vec<wire::Releasable>>,
+}
+
+impl RoomScreen for DeleteChoice {
+    fn key(&self) -> String {
+        format!("{DELETE_CHOICE}{}", self.ids.join(","))
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let count = self.ids.len() as u64;
+        let title = words::delete_phone_title(EN, count);
+        let warning = match blobs_of(b.door, &self.ids) {
+            Ok(blobs) => match unheld_count(b.door, &blobs) {
+                0 => String::new(),
+                1 if blobs.len() == 1 => words::unbacked_up_warning_one(EN),
+                n => words::unbacked_up_warning_many(EN, n as u64),
+            },
+            Err(_) => String::new(),
+        };
+        let mut content = vec![
+            blocks::hero(&title)
+                .line(&words::delete_phone_body(EN))
+                .block(),
+        ];
+        if !warning.is_empty() {
+            content.push(blocks::prose(&warning));
+        }
+        content.push(blocks::action_stack(vec![
+            blocks::destructive(
+                &mut b.sel,
+                "delete/both",
+                &words::delete_phone_both(EN),
+                "Trash",
+                Handler::Tag("both".to_owned()),
+            ),
+            blocks::action(
+                &mut b.sel,
+                "delete/only",
+                &words::delete_phone_only(EN),
+                "",
+                Handler::Tag("only".to_owned()),
+            ),
+            blocks::action(
+                &mut b.sel,
+                "delete/cancel",
+                &shared::kit_cancel(EN),
+                "",
+                Handler::Back,
+            ),
+        ]));
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&title)
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        let trash = |e: &mut Event<'_>, ids: &[String]| match e
+            .door
+            .act(&Act::new("entity.trash", json!({ "ids": ids })))
+        {
+            Ok(done) => {
+                let mut out = Outcome::done(&done.sentence, done.undo);
+                out.nav = super::screen::Nav::Pop;
+                out
+            }
+            Err(refused) => Outcome::refuse(&refused.0),
+        };
+        match tag {
+            "only" => trash(e, &self.ids),
+            "both" => {
+                if !e.door.photo_delete_supported() {
+                    return Outcome::refuse(&words::delete_phone_failed(EN));
+                }
+                let Ok(blobs) = blobs_of(e.door, &self.ids) else {
+                    return Outcome::refuse(&words::delete_phone_failed(EN));
+                };
+                let items = library_items_of(e.door, &blobs);
+                if items.is_empty() {
+                    return trash(e, &self.ids);
+                }
+                let requests = items
+                    .iter()
+                    .map(|item| wire::ShellPhotoDeleteItem {
+                        os_ref: item.os_ref.clone(),
+                        content_hash: item.content_hash.clone(),
+                        byte_size: item.size,
+                    })
+                    .collect();
+                self.pending = Some(items);
+                Outcome::effect(
+                    "photos:delete-from-phone",
+                    wire::shell_effect::Kind::PhotoDelete(wire::ShellPhotoDelete {
+                        items: requests,
+                    }),
+                )
+            }
+            "photos:delete-from-phone" => {
+                let Input::Effect(result) = input else {
+                    return Outcome::default();
+                };
+                let Some(items) = self.pending.take() else {
+                    return Outcome::default();
+                };
+                match &result.outcome {
+                    Some(wire::shell_effect_result::Outcome::Failed(failed))
+                        if failed.cancelled =>
+                    {
+                        Outcome::default()
+                    }
+                    Some(wire::shell_effect_result::Outcome::PhotoDeleted(deleted)) => {
+                        let Some(confirmed) = confirmed_deleted_items(&items, &deleted.os_refs)
+                        else {
+                            return Outcome::refuse(&words::delete_phone_failed(EN));
+                        };
+                        if confirmed.len() != items.len() {
+                            return Outcome::refuse(&words::delete_phone_failed(EN));
+                        }
+                        if e.door
+                            .act(&Act::new("photo.mark_gone", json!({ "ids": self.ids })))
+                            .is_err()
+                        {
+                            return Outcome::refuse(&words::delete_phone_failed(EN));
+                        }
+                        match e
+                            .door
+                            .act(&Act::new("entity.trash", json!({ "ids": self.ids })))
+                        {
+                            Ok(done) => {
+                                let mut out =
+                                    Outcome::done(&words::delete_phone_done(EN), done.undo);
+                                out.nav = super::screen::Nav::Pop;
+                                out
+                            }
+                            Err(refused) => Outcome::refuse(&refused.0),
+                        }
+                    }
+                    _ => Outcome::refuse(&words::delete_phone_failed(EN)),
+                }
+            }
+            _ => Outcome::default(),
+        }
+    }
+}
+
+/// "DELETED ON YOUR PHONE" (#1219): photographs whose camera-roll original the phone no longer
+/// holds. Centraid still has them; the member decides, per photo or for all, to delete them here
+/// too (the ordinary trash, with Undo) or keep them. A photo never backed up says only a preview
+/// is left.
+struct RollGoneReview;
+
+impl RoomScreen for RollGoneReview {
+    fn key(&self) -> String {
+        ROLL_GONE.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let rows = roll_gone_rows(b);
+        let blobs: Vec<String> = rows.iter().map(|row| row.blob.clone()).collect();
+        let unheld: std::collections::BTreeSet<String> = blobs
+            .iter()
+            .filter(|blob| unheld_count(b.door, std::slice::from_ref(*blob)) > 0)
+            .cloned()
+            .collect();
+        let mut content = Vec::new();
+        if rows.is_empty() {
+            content.push(blocks::prose(&words::roll_gone_empty(EN)));
+        } else {
+            content.push(blocks::prose(&words::roll_gone_body(EN)));
+            let items: Vec<wire::RoomBlock> = rows
+                .iter()
+                .map(|photo| {
+                    let menu = blocks::menu(
+                        &format!("roll/{}/menu", photo.id),
+                        vec![blocks::menu_section(
+                            "",
+                            vec![
+                                blocks::menu_item(
+                                    &mut b.sel,
+                                    &format!("roll/{}/delete", photo.id),
+                                    &words::roll_gone_delete(EN),
+                                    Handler::Tag(format!("roll:delete:{}", photo.id)),
+                                ),
+                                blocks::menu_item(
+                                    &mut b.sel,
+                                    &format!("roll/{}/keep", photo.id),
+                                    &words::roll_gone_keep(EN),
+                                    Handler::Tag(format!("roll:keep:{}", photo.id)),
+                                ),
+                            ],
+                        )],
+                        &mut b.sel,
+                    );
+                    let mut row = blocks::row(
+                        &mut b.sel,
+                        &format!("roll/{}", photo.id),
+                        &photo.title,
+                        Handler::Open(format!("photos/photo/{}", photo.id)),
+                    )
+                    .mark(blocks::thumb_mark(&photo.id, &photo.title, "photos"))
+                    .menu_key(menu);
+                    if unheld.contains(&photo.blob) {
+                        row = row.meta(&words::roll_gone_preview(EN));
+                    }
+                    row.into_block()
+                })
+                .collect();
+            content.push(
+                blocks::section(&mut b.sel, "section/roll-gone", "")
+                    .blocks(items)
+                    .into_block(),
+            );
+            content.push(blocks::action_stack(vec![
+                blocks::destructive(
+                    &mut b.sel,
+                    "roll/delete-all",
+                    &words::roll_gone_delete(EN),
+                    "Trash",
+                    Handler::Tag("roll:delete:*".to_owned()),
+                ),
+                blocks::action(
+                    &mut b.sel,
+                    "roll/keep-all",
+                    &words::roll_gone_keep(EN),
+                    "",
+                    Handler::Tag("roll:keep:*".to_owned()),
+                ),
+            ]));
+        }
+        room(wire::RoomKind::PushedPage, ROLL_GONE)
+            .title(&words::roll_gone_entry(EN))
+            .back(&mut b.sel, &words::title(EN))
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        let (delete, rest) = if let Some(rest) = tag.strip_prefix("roll:delete:") {
+            (true, rest)
+        } else if let Some(rest) = tag.strip_prefix("roll:keep:") {
+            (false, rest)
+        } else {
+            return Outcome::default();
+        };
+        let ids: Vec<String> = if rest == "*" {
+            let Ok(answer) = e
+                .door
+                .reader()
+                .map_err(|_| ())
+                .and_then(|reader| reader.run(&reads::ROLL_GONE, &Args::new()).map_err(|_| ()))
+            else {
+                return Outcome::refuse(&shared::read_failed(EN));
+            };
+            answer.rows.into_iter().map(|row| row.id).collect()
+        } else {
+            vec![rest.to_owned()]
+        };
+        if ids.is_empty() {
+            return Outcome::default();
+        }
+        if delete {
+            match e.door.act(&Act::new("entity.trash", json!({ "ids": ids }))) {
+                Ok(done) => Outcome::done(&words::roll_gone_deleted(EN), done.undo),
+                Err(refused) => Outcome::refuse(&refused.0),
+            }
+        } else {
+            match e
+                .door
+                .act(&Act::new("photo.keep_here", json!({ "ids": ids })))
+            {
+                Ok(done) => Outcome::done(&words::roll_gone_kept(EN), done.undo),
+                Err(refused) => Outcome::refuse(&refused.0),
+            }
+        }
     }
 }
 

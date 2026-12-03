@@ -686,8 +686,16 @@ impl VaultDoor for CoreDoor {
         tz: &str,
     ) -> Result<QueryResult, String> {
         self.with(|v| {
-            v.read(|conn| Ok(super::query::run(conn, query, state, tz)))
-                .map_err(|e| e.to_string())?
+            v.read(|conn| {
+                Ok(super::query::run(
+                    conn,
+                    query,
+                    state,
+                    tz,
+                    v.clock().now_ms(),
+                ))
+            })
+            .map_err(|e| e.to_string())?
         })
     }
 
@@ -827,23 +835,29 @@ fn resolve_slots(
                 Ty::Int if field.name.ends_with("_minor") && text.contains(' ') => {
                     let (amount, code) =
                         text.split_once(' ').ok_or("Use one currency per amount.")?;
-                    let account = out
-                        .get("account_id")
-                        .and_then(Value::as_str)
-                        .map(centraid_vault::id::parse_id_bytes)
-                        .transpose()
-                        .map_err(|e| e.to_string())?;
-                    let id = out
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .map(centraid_vault::id::parse_id_bytes)
-                        .transpose()
-                        .map_err(|e| e.to_string())?;
+                    let named = |key: &str| {
+                        out.get(key)
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned()
+                    };
                     let actual = if let Some(currency) = out.get("currency").and_then(Value::as_str)
                     {
                         currency.to_owned()
                     } else {
-                        conn.query_row("SELECT coalesce((SELECT currency FROM account WHERE id=coalesce(?1,(SELECT account_id FROM txn WHERE id=?2),?2)),(SELECT currency FROM vault WHERE id=1))",centraid_vault::rusqlite::params![account,id],|row|row.get::<_,String>(0)).map_err(|e|e.to_string())?
+                        centraid_domain::read::door::run_on(
+                            conn,
+                            &centraid_domain::apps::money::CURRENCY_OF,
+                            &centraid_domain::read::Args::new()
+                                .text("account", named("account_id"))
+                                .text("id", named("id")),
+                        )
+                        .map_err(|e| e.to_string())?
+                        .rows
+                        .into_iter()
+                        .next()
+                        .map(|row| row.currency)
+                        .unwrap_or_default()
                     };
                     if actual != code {
                         return Err(format!(

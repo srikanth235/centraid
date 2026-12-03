@@ -6,12 +6,12 @@ room app_place key="calendar"
     tab "Calendars" sym="List" #tab/calendars
     menu title="Calendar" sheet #band/more/menu
       section
-        item "Calendars is off" secondary="Calendar access is off. Turn it on in Settings." sym="Refresh" chevron #more/follow-calendar
+        item "Calendar is off" secondary="Calendar access is off. Turn it on in Settings." sym="Refresh" chevron #more/follow-calendar
         item "Open Settings" sym="Settings" chevron #more/follow-calendar-settings
         item "Import .ics" secondary="Events from a calendar file" sym="CalendarPlus" chevron #more/import-ics
         item "Export" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
-    empty glyph="Calendar" "Calendar access is off." body="Turn it on in Settings to import your calendar."
+    empty glyph="Calendar" "Calendar access is off." body="Turn it on in Settings to connect your calendar."
       action "Open Settings" #first/calendar/settings
   search placeholder="Search Calendar" #search

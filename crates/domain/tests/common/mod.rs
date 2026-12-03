@@ -3,6 +3,8 @@
 //! them does not use is dead in that binary and live in another.
 #![allow(dead_code)]
 
+pub mod chat_shapes;
+
 use std::sync::Arc;
 
 use centraid_domain::read::Reader;
@@ -227,14 +229,13 @@ impl World {
                            kind: &str,
                            title: &str,
                            parent: Option<(&str, &str)>,
-                           starred: bool,
-                           pinned: bool| {
+                           starred: bool| {
             let id = year3_id(n);
             let id_b = id_bytes(&id);
             let parent_b = parent.map(|value| id_bytes(value.0));
             tx.execute(
-                "INSERT INTO entity(id, kind, title, parent_id, parent_kind, created_at, updated_at, starred_at, pinned_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
+                "INSERT INTO entity(id, kind, title, parent_id, parent_kind, created_at, updated_at, starred_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
                 params![
                     id_b.as_slice(),
                     kind,
@@ -243,7 +244,6 @@ impl World {
                     parent.map(|value| value.1),
                     at_ms,
                     starred.then_some(at_ms),
-                    pinned.then_some(at_ms),
                 ],
             )
             .unwrap_or_else(|error| panic!("insert {kind} fixture entity: {error}"));
@@ -260,7 +260,6 @@ impl World {
                 &format!("Person {offset:04}"),
                 None,
                 offset == 0,
-                false,
             );
             tx.execute(
                 "INSERT INTO person(id) VALUES (?1)",
@@ -287,7 +286,6 @@ impl World {
                 &format!("Photo {offset:05}"),
                 None,
                 false,
-                false,
             );
             tx.execute(
                 "INSERT INTO photo(id, blob, media_type, form, taken_at, effective_at, width, height) VALUES (?1, ?2, 'image/jpeg', ?3, ?4, ?4, 1200, 800)",
@@ -300,7 +298,6 @@ impl World {
                 "thread",
                 &format!("Conversation {offset:03}"),
                 None,
-                false,
                 false,
             );
             let id_b = id_bytes(&id);
@@ -317,7 +314,7 @@ impl World {
                 ).expect("message row");
             }
         }
-        let special_note = make_entity(50_000, "note", "Year three pinned note", None, false, true);
+        let special_note = make_entity(50_000, "note", "Year three starred note", None, true);
         for offset in 0..shape.notes {
             let id = if offset == 0 {
                 special_note.clone()
@@ -327,7 +324,6 @@ impl World {
                     "note",
                     &format!("Note {offset:04}"),
                     None,
-                    false,
                     false,
                 )
             };
@@ -345,7 +341,6 @@ impl World {
                 &format!("Document {offset:04}"),
                 None,
                 false,
-                false,
             );
             tx.execute(
                 "INSERT INTO document(id, blob, media_type) VALUES (?1, ?2, 'application/pdf')",
@@ -361,7 +356,6 @@ impl World {
                 &format!("Event {offset:04}"),
                 Some((calendar, "calendar")),
                 false,
-                false,
             );
             tx.execute(
                 "INSERT INTO event(id, starts, timing) VALUES (?1, '2025-06-01', 'all-day')",
@@ -375,7 +369,6 @@ impl World {
                 "task",
                 &format!("Task {offset:04}"),
                 None,
-                false,
                 false,
             );
             tx.execute(
@@ -392,7 +385,6 @@ impl World {
                 &format!("Account {offset:02}"),
                 None,
                 false,
-                false,
             );
             tx.execute(
                 "INSERT INTO account(id, type, currency) VALUES (?1, ?2, 'USD')",
@@ -408,7 +400,6 @@ impl World {
                 &format!("Transaction {offset:04}"),
                 None,
                 false,
-                false,
             );
             tx.execute(
                 "INSERT INTO txn(id, account_id, posted_on, amount_minor, entered) VALUES (?1, ?2, '2026-03-01', -1000, 'statement')",
@@ -421,7 +412,6 @@ impl World {
                 "workout",
                 &format!("Workout {offset:04}"),
                 None,
-                false,
                 false,
             );
             tx.execute(
@@ -439,7 +429,7 @@ impl World {
         }
         let reading_person = people[0].clone();
         for offset in 0..shape.readings {
-            let id = make_entity(120_000 + offset, "reading", "", None, false, false);
+            let id = make_entity(120_000 + offset, "reading", "", None, false);
             tx.execute(
                 "INSERT INTO reading(id, person_id, metric, at, value) VALUES (?1, ?2, ?3, ?4, 70.0)",
                 params![id_bytes(&id).as_slice(), first_person_b.as_slice(), metric, at_ms],
@@ -451,7 +441,6 @@ impl World {
                 "locker_item",
                 &format!("Vault item {offset:02}"),
                 None,
-                false,
                 false,
             );
             tx.execute(

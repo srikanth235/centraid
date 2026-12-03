@@ -473,11 +473,7 @@ fn widgets_of(out: &mut Out, depth: usize, board: &wire::RoomWidgets) {
                 out.line(
                     depth + 2,
                     "day",
-                    &[
-                        ("", q(&day.weekday)),
-                        ("date", q(&day.day_of_month)),
-                        ("foot", q(&day.foot)),
-                    ],
+                    &[("foot", q(&day.foot)), ("nothing", q(&day.nothing))],
                 );
                 for event in &day.events {
                     out.line(
@@ -492,7 +488,7 @@ fn widgets_of(out: &mut Out, depth: usize, board: &wire::RoomWidgets) {
                 }
             }
             Some(wire::room_widget::Face::Checklist(list)) => {
-                out.line(depth + 2, "checklist", &[("caption", q(&list.caption))]);
+                out.line(depth + 2, "checklist", &[]);
                 for title in &list.titles {
                     out.line(depth + 3, "item", &[("", q(title))]);
                 }
@@ -572,6 +568,14 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ("picking", flag(row.picking)),
             ("meta_accent", q(&row.meta_accent)),
             ("menu_key", flag(row.menu_key)),
+            (
+                "remove",
+                if row.remove_selector_id.is_empty() {
+                    String::new()
+                } else {
+                    format!("{} {}", q(&row.remove_label), sel(&row.remove_selector_id))
+                },
+            ),
             ("pending", flag(row.pending)),
             ("selected", flag(row.selected)),
             (
@@ -1079,9 +1083,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             for row in &linked.items {
                 row_of(out, depth + 1, row, "row");
             }
-            if let Some(add) = &linked.add {
-                action_of(out, depth + 1, "add", add);
-            }
         }
         B::MentionedIn(mentioned) => {
             out.line(
@@ -1322,7 +1323,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::CategoryGrid(smart) => {
-            out.line(depth, "category_grid", &[("card", flag(smart.card))]);
+            out.line(depth, "category_grid", &[]);
             for list in smart.tiles.iter().chain(smart.bar.as_ref()) {
                 let glyph = list.glyph.clone().unwrap_or_default();
                 out.line(

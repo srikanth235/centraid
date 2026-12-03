@@ -8,7 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import com.github.takahirom.roborazzi.captureRoboImage
 import centraid.core.v1.Room
@@ -122,7 +123,7 @@ class RustRoomReviewCaptureTest {
         assertTrue("Missing Core-generated scroll fixture: ${fixture.path}", fixture.isFile && fixture.length() > 0)
         assertTrue("Missing Core-generated scroll fixture metadata: ${sidecar.path}", sidecar.isFile)
         val room = Room.ADAPTER.decode(fixture.readBytes())
-        val rows = room.ready?.blocks.orEmpty().flatMap(::rowSelectors)
+        val rows = room.ready?.blocks.orEmpty().flatMap(::rowSelectors).filter { it.startsWith("row/") }
         assertEquals("The Core fixture should contain forty registered transaction rows", 40, rows.size)
         assertEquals("money", room.hue_key)
         assertTrue("Secure rooms must never be used as a haze source", !room.secure)
@@ -148,7 +149,7 @@ class RustRoomReviewCaptureTest {
             val footerBounds = rule.onNodeWithTag("room-glass-footer").fetchSemanticsNode().boundsInRoot
             assertTrue("The scrolling source must extend behind the footer", contentBounds.top < footerBounds.top && contentBounds.bottom >= footerBounds.bottom)
 
-            rule.onNodeWithTag(rows[20]).performScrollTo()
+            rule.onNodeWithTag("room-scroll-content").performScrollToNode(hasTestTag(rows[20]))
             rule.waitForIdle()
             val variant = if (isDark) "dark" else "light"
             val image = File(reportDir, "$variant/money_glass_scroll.png")
@@ -184,7 +185,7 @@ class RustRoomReviewCaptureTest {
         assertEquals("calendar", room.key)
         val grid = room.ready?.blocks.orEmpty().mapNotNull(RoomBlock::calendar_grid).firstOrNull()
         assertTrue("Fixture uses real complete-year date rows", grid != null && grid.days.size == 365)
-        assertEquals("Rust owns the month heading", "November 2026", grid!!.days.first { it.day == "2026-11-01" }.month_label)
+        assertEquals("Rust owns the month heading", "November", grid!!.days.first { it.day == "2026-11-01" }.month_label)
 
         val stage = A11yStage()
         rule.setContent { stage.Host() }

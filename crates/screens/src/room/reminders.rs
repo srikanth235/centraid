@@ -127,6 +127,7 @@ fn snooze_task(e: &mut Event<'_>, id: &str) -> Outcome {
                 sentence: done.sentence,
                 undo: done.undo,
                 refused: false,
+                seq: 0,
             }),
             ..Outcome::default()
         },
@@ -181,13 +182,6 @@ pub fn registry() -> Registry {
                 return Some(Box::new(TaskListDetail::new(rest.to_owned())));
             }
             if let Some(rest) = key.strip_prefix("reminders/task/") {
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("reminders/task/{id}"),
-                        words::app_title(EN),
-                    )));
-                }
                 if let Some(page) =
                     super::versions::resolve("reminders/task", rest, &words::app_title(EN))
                 {
@@ -1565,6 +1559,7 @@ impl RoomScreen for TaskListDetail {
                             sentence: done.sentence,
                             undo: done.undo,
                             refused: false,
+                            seq: 0,
                         }),
                         ..Outcome::default()
                     },
@@ -2092,6 +2087,7 @@ impl RoomScreen for ListStyleForm {
                         },
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 }
@@ -2157,6 +2153,7 @@ impl RoomScreen for TrashListConfirm {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -2241,17 +2238,6 @@ impl RoomScreen for TaskDetailRoom {
         let attachments = b
             .run(
                 &entity_reads::ATTACHMENTS,
-                &Args::new().text("id", &self.id),
-            )
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let linked_ids = b
-            .run(&entity_reads::LINKED, &Args::new().text("id", &self.id))
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let mentioned = b
-            .run(
-                &entity_reads::MENTIONED_IN,
                 &Args::new().text("id", &self.id),
             )
             .map(|a| a.rows)
@@ -2583,43 +2569,11 @@ impl RoomScreen for TaskDetailRoom {
             content.push(blocks::attachments(rows, None));
         }
 
-        {
-            let mut rows = Vec::new();
-            for lid in &linked_ids {
-                if let Ok(ans) = b.run(&entity_reads::META_BY_ID, &Args::new().text("id", lid))
-                    && let Some(meta) = ans.rows.into_iter().next()
-                {
-                    rows.push(
-                        blocks::row(
-                            &mut b.sel,
-                            &format!("link/{}", meta.id),
-                            &meta.title,
-                            Handler::Tag(format!("open:{}:{}", meta.kind, meta.id)),
-                        )
-                        .meta(&meta.kind)
-                        .menu(super::link_picker::unlink_menu(&mut b.sel, &meta.id))
-                        .build(),
-                    );
-                }
-            }
-            let add = blocks::action(
-                &mut b.sel,
-                "footer/linked/add",
-                &shared::link_add(EN),
-                "",
-                Handler::Tag("link:add".to_owned()),
-            );
-            content.push(blocks::linked(rows, Some(add)));
-        }
-
-        if !mentioned.is_empty() {
-            let rows: Vec<wire::RoomRow> = mentioned
-                .iter()
-                .map(|m| {
-                    blocks::still_row(&mut b.sel, &format!("mention/{}", m.id), &m.title).build()
-                })
-                .collect();
-            content.push(blocks::mentioned_in(&words::section_mentioned(EN), rows));
+        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+            content.extend(connected.linked);
+            content.extend(connected.mentioned);
+            content.extend(connected.unlinked);
+            content.extend(connected.around);
         }
 
         if let Some(head) = rev_head
@@ -2765,9 +2719,6 @@ impl RoomScreen for TaskDetailRoom {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
-        if tag == "link:add" {
-            return Outcome::push(&format!("reminders/task/{}/link", self.id));
-        }
         if tag == "task:trash" {
             let act = Act::new("entity.trash", json!({ "ids": [self.id] }));
             return match e.door.act(&act) {
@@ -2777,6 +2728,7 @@ impl RoomScreen for TaskDetailRoom {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -3537,6 +3489,7 @@ impl TaskForm {
         }
         let prio: i64 = self.priority.parse().unwrap_or(0);
         payload.insert("priority".to_owned(), json!(prio));
+        payload.insert("mentions".to_owned(), e.ui.fields.pins("notes"));
         for (field, key) in [("url", "url"), ("notes", "description")] {
             let value = e.ui.fields.value(field).unwrap_or("").trim();
             if !value.is_empty() {
@@ -3679,6 +3632,8 @@ impl RoomScreen for TaskForm {
                 );
             }
         }
+        b.ui.fields.takes_mentions("notes");
+        let notes_sheet = super::mention::field_sheet(b, "notes");
         fields.push(
             form::text(
                 &mut b.sel,
@@ -3689,6 +3644,7 @@ impl RoomScreen for TaskForm {
                 "",
                 MAX_NOTES,
             )
+            .mentions(notes_sheet)
             .build(),
         );
         if !self.is_subtask {
@@ -3791,6 +3747,12 @@ impl RoomScreen for TaskForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(picked) = super::mention::pick(&mut e.ui.fields, "notes", tag) {
+            if picked {
+                self.save_draft(e);
+            }
+            return Outcome::default();
+        }
         match tag {
             "parent-lists:next" => {
                 if let Some(next) = self.parent_lists_next.take() {
@@ -3988,6 +3950,7 @@ impl RoomScreen for TaskForm {
                         sentence: success_sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 }
@@ -4128,6 +4091,7 @@ impl RoomScreen for EmptyTrashConfirm {
                         sentence: done.sentence,
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -4177,6 +4141,7 @@ impl RoomScreen for PurgeConfirm {
                         sentence: done.sentence,
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },

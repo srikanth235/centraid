@@ -385,6 +385,22 @@
       "x": 1410,
       "y": 30680
     },
+    "AroundThis.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Item · Around this",
+      "w": 390,
+      "x": 8460,
+      "y": 11400
+    },
+    "AroundThisDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Item · Around this · dark",
+      "w": 390,
+      "x": 8460,
+      "y": 11400
+    },
     "Backup.dc.html": {
       "h": 844,
       "page": "archive",
@@ -1857,6 +1873,38 @@
       "x": 5170,
       "y": 3480
     },
+    "EventInvite.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "14 · Event invite, Reply in Calendar",
+      "w": 390,
+      "x": 7990,
+      "y": 3480
+    },
+    "EventInviteDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "14 · Event invite, Reply in Calendar · dark",
+      "w": 390,
+      "x": 7990,
+      "y": 3480
+    },
+    "EventMention.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "12 · Event description, the @ sheet",
+      "w": 390,
+      "x": 5640,
+      "y": 3480
+    },
+    "EventMentionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "12 · Event description, the @ sheet · dark",
+      "w": 390,
+      "x": 5640,
+      "y": 3480
+    },
     "EventOccurrenceEdit.dc.html": {
       "h": 844,
       "page": "light",
@@ -2961,6 +3009,22 @@
       "x": 2740,
       "y": 10440
     },
+    "MoneyNewTransaction.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Money · New transaction",
+      "w": 390,
+      "x": 8460,
+      "y": 10440
+    },
+    "MoneyNewTransactionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Money · New transaction · dark",
+      "w": 390,
+      "x": 8460,
+      "y": 10440
+    },
     "MoneyRecurring.dc.html": {
       "h": 844,
       "page": "light",
@@ -3280,6 +3344,22 @@
       "w": 390,
       "x": 4160,
       "y": 29520
+    },
+    "NoteMention.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A note, the @ sheet",
+      "w": 390,
+      "x": 940,
+      "y": 11600
+    },
+    "NoteMentionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A note, the @ sheet · dark",
+      "w": 390,
+      "x": 940,
+      "y": 11600
     },
     "NoteMenu.dc.html": {
       "h": 844,
@@ -4417,6 +4497,22 @@
       "x": 5710,
       "y": 24000
     },
+    "PhotoDeleteChoice.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos, delete a camera roll photo (#1219)",
+      "w": 390,
+      "x": 9480,
+      "y": 1000
+    },
+    "PhotoDeleteChoiceDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos, delete a camera roll photo (#1219) · dark",
+      "w": 390,
+      "x": 9480,
+      "y": 1000
+    },
     "PhotoEditedCopy.dc.html": {
       "h": 844,
       "page": "light",
@@ -4624,6 +4720,22 @@
       "w": 390,
       "x": 1410,
       "y": 75360
+    },
+    "PhotosRollGone.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos, deleted on your phone (#1219)",
+      "w": 390,
+      "x": 10480,
+      "y": 1000
+    },
+    "PhotosRollGoneDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos, deleted on your phone (#1219) · dark",
+      "w": 390,
+      "x": 10480,
+      "y": 1000
     },
     "PhotosSearch.dc.html": {
       "h": 844,
@@ -5449,6 +5561,22 @@
       "x": 3290,
       "y": 28360
     },
+    "UnlinkedMentions.dc.html": {
+      "h": 800,
+      "page": "light",
+      "title": "Part · Unlinked mentions",
+      "w": 390,
+      "x": 470,
+      "y": 3900
+    },
+    "UnlinkedMentionsDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Unlinked mentions · dark",
+      "w": 390,
+      "x": 470,
+      "y": 3900
+    },
     "VersionPreview.dc.html": {
       "h": 844,
       "page": "light",
@@ -6160,8 +6288,10 @@
     "CalendarStyleEdit.dc.html",
     "CustomRepeat.dc.html",
     "EventEditorRows.dc.html",
+    "EventMention.dc.html",
     "EventOccurrenceEdit.dc.html",
     "EventCancelConfirm.dc.html",
+    "EventInvite.dc.html",
     "ImportReminders.dc.html",
     "Locker.dc.html",
     "LockerItem.dc.html",
@@ -6191,6 +6321,8 @@
     "MoneySearch.dc.html",
     "NotesHome.dc.html",
     "NoteEditor.dc.html",
+    "NoteMention.dc.html",
+    "UnlinkedMentions.dc.html",
     "PhotosLibrary.dc.html",
     "PhotoViewer.dc.html",
     "PhotoViewerInfo.dc.html",
@@ -6277,6 +6409,7 @@
     "CalendarStyleEditDark.dc.html",
     "CustomRepeatDark.dc.html",
     "EventEditorRowsDark.dc.html",
+    "EventMentionDark.dc.html",
     "ImportRemindersDark.dc.html",
     "LockerDark.dc.html",
     "LockerItemDark.dc.html",
@@ -6299,6 +6432,8 @@
     "MoneySearchDark.dc.html",
     "NotesHomeDark.dc.html",
     "NoteEditorDark.dc.html",
+    "NoteMentionDark.dc.html",
+    "UnlinkedMentionsDark.dc.html",
     "PhotosLibraryDark.dc.html",
     "PhotoViewerDark.dc.html",
     "PhotoViewerInfoDark.dc.html",
@@ -6555,6 +6690,10 @@
     "ReadableColumnDark.dc.html",
     "TrashPhotosConfirm.dc.html",
     "TrashPhotosConfirmDark.dc.html",
+    "PhotoDeleteChoice.dc.html",
+    "PhotoDeleteChoiceDark.dc.html",
+    "PhotosRollGone.dc.html",
+    "PhotosRollGoneDark.dc.html",
     "TrashPhotosConfirmMany.dc.html",
     "TrashPhotosConfirmManyDark.dc.html",
     "TrashPhotosEmpty.dc.html",

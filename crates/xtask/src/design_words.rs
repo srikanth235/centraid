@@ -879,7 +879,7 @@ mod tests {
         )));
         assert!(words.constants.contains(&(
             "FOLLOW_HEALTH_NOTE".to_owned(),
-            "Follow your phone's health store from this phone.".to_owned()
+            "Connect your phone's health data to read it here.".to_owned()
         )));
     }
 }

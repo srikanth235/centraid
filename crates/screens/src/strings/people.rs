@@ -6,6 +6,13 @@ catalog! {
     plain more_lists = ("Lists", "Lists");
     plain filter_overdue = ("Overdue", "Overdue");
     plain overdue_chip = ("Overdue", "Overdue");
+    plain last_contact_today = ("last contact today", "last contact today");
+    plain last_contact_yesterday = ("last contact yesterday", "last contact yesterday");
+    counted last_contact_days = ("last contact 1 day ago", "last contact {n} days ago");
+    plain contact_via_event = ("an event", "an event");
+    plain contact_via_payment = ("a payment", "a payment");
+    plain contact_via_photo = ("a photo", "a photo");
+    plain contact_via_note = ("a note", "a note");
     plain last_touch_never = ("No touch logged yet", "No touch logged yet");
     plain last_touch_today = ("last touch today", "last touch today");
     plain last_touch_yesterday = ("last touch yesterday", "last touch yesterday");
@@ -44,7 +51,6 @@ catalog! {
     plain sort_name = ("Name", "Name");
     plain sort_recent = ("Recently updated", "Recently updated");
 
-    plain more_following = ("Phone contacts", "Phone contacts");
     plain more_import = ("Import", "Import");
     plain more_export = ("Export", "Export");
 
@@ -177,7 +183,6 @@ catalog! {
 
     plain add_member_title = ("Add to {list}", "Add to {list}");
     plain add_member_empty = ("Everyone is already in this list.", "Everyone is already in this list.");
-    plain follow_contacts_note = ("Phone contacts following is managed in device settings.", "Phone contacts following is managed in device settings.");
     plain import_note = ("Choose a vCard or CSV file on this phone to import.", "Choose a vCard or CSV file on this phone to import.");
     plain import_failed = ("This contacts file could not be imported.", "This contacts file could not be imported.");
     plain import_review_title = ("Import people", "Import people");

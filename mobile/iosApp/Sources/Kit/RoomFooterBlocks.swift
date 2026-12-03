@@ -108,8 +108,6 @@ struct RoomLinkedBlock: View {
     let linked: Centraid_Core_V1_RoomLinked
     let onTap: (String) -> Void
 
-    @Environment(\.appAccent) private var accent
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !linked.heading.isEmpty {
@@ -121,29 +119,9 @@ struct RoomLinkedBlock: View {
                     .padding(.top, 16)
                     .padding(.bottom, 6)
             }
-            if !linked.items.isEmpty || (linked.hasAdd && !linked.add.label.isEmpty) {
-                FooterCard(rows: linked.items, onTap: onTap, hasTrailing: linked.hasAdd && !linked.add.label.isEmpty) {
-                    if linked.hasAdd, !linked.add.label.isEmpty {
-                        Button { onTap(linked.add.selectorID) } label: {
-                            HStack(spacing: 12) {
-                                CentraidIconView(iconKey: "Plus", tint: accent.text, size: 18)
-                                    .frame(width: 32, height: 32)
-                                Text(linked.add.label)
-                                    .kitType(.row)
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(accent.text)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(KitRowPress())
-                        .disabled(!linked.add.enabled)
-                        .accessibilityIdentifier(linked.add.selectorID)
-                    }
-                }
-                .padding(.top, linked.heading.isEmpty ? 16 : 0)
+            if !linked.items.isEmpty {
+                FooterCard(rows: linked.items, onTap: onTap)
+                    .padding(.top, linked.heading.isEmpty ? 16 : 0)
             }
             if !linked.nextPageSelectorID.isEmpty {
                 ShowMoreFooter(visible: true) { onTap(linked.nextPageSelectorID) }

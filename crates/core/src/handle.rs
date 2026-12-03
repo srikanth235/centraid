@@ -341,6 +341,12 @@ pub struct HandleState {
     pub(crate) keys: Option<crate::phone::Keyring>,
     pub(crate) locker_session: Arc<Mutex<Option<LockerSession>>>,
     pub(crate) locker_epoch: AtomicU64,
+    /// THE LAST REUSE COMPARISON, held in memory only: the sealed password cells it was made from
+    /// (ciphertext, so a changed, added, trashed or purged password changes them) and the item ids
+    /// that share a password. Dropped when Locker relocks.
+    pub(crate) locker_shared_cache: Mutex<Option<crate::screens::SharedPasswordCache>>,
+    /// How many password fields the reuse comparison has opened, for a test that counts them.
+    pub(crate) locker_password_opens: AtomicU64,
     pub(crate) locker_command_nonce: u64,
     /// THE BACKUP PLANE'S FILES BESIDE THE VAULT (#1080), with the spool
     /// opened once for the life of the core (see [`crate::phone::Plane`]).
@@ -504,6 +510,8 @@ impl Core {
             keys,
             locker_session: Arc::new(Mutex::new(None)),
             locker_epoch: AtomicU64::new(next_locker_epoch()),
+            locker_shared_cache: Mutex::new(None),
+            locker_password_opens: AtomicU64::new(0),
             locker_command_nonce: rand::random(),
             vault: Arc::new(Mutex::new(vault)),
             registry,
@@ -1979,6 +1987,12 @@ impl HandleState {
                     })?,
                 )))
             }
+            K::LibraryRefs(request) => Ok(response(wire::response::Kind::LibraryRefs(
+                self.with_vault(|vault| crate::phone::library_refs(&self.plane, vault, request))?,
+            ))),
+            K::RollRefs(request) => Ok(response(wire::response::Kind::RollRefs(
+                crate::phone::roll_refs(&self.plane, request)?,
+            ))),
             K::LibraryAssets(request) => Ok(response(wire::response::Kind::LibraryAssets(
                 self.with_vault(|vault| crate::phone::library_assets(&self.plane, vault, request))?,
             ))),
@@ -3247,6 +3261,8 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             // at most three seconds, and writes one row (Q-1080-D3).
             | K::RefreshDestination(_)
             | K::Releasable(_)
+            | K::LibraryRefs(_)
+            | K::RollRefs(_)
             | K::Released(_)
             // `library_assets` IS ONE READ OF THE LEDGER and one of the vault,
             // for at most a hundred refs (#1127).
@@ -3655,15 +3671,10 @@ mod tests {
                 },
             );
 
-        let state = Arc::downgrade(&handle.state);
         drop(handle);
-        while state.strong_count() > 0 {
+        while path.exists() {
             std::thread::yield_now();
         }
-        assert!(
-            !path.exists(),
-            "the receipt owns plaintext until commit or drop"
-        );
     }
 
     #[test]
@@ -4941,6 +4952,123 @@ mod tests {
             ..wire::StageBegin::default()
         }))
         .expect_err("contradictory hash-only metadata is refused");
+        assert_eq!(refused.code(), wire::ErrorCode::InvalidRequest);
+    }
+
+    #[test]
+    fn roll_refs_pages_the_known_library_refs_in_order_and_ends() {
+        let scratch = unlocked();
+        for (n, os_ref) in ["lib-b", "lib-a", "lib-c"].iter().enumerate() {
+            let bytes = format!("original {n}");
+            let stage = |request: wire::stage_request::Kind| {
+                ask(
+                    &scratch,
+                    wire::request::Kind::Stage(wire::StageRequest {
+                        kind: Some(request),
+                        ..Default::default()
+                    }),
+                )
+            };
+            let Ok(wire::response::Kind::Stage(wire::StageResponse {
+                kind: Some(wire::stage_response::Kind::Begun(begun)),
+            })) = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
+                media_type: "image/jpeg".to_owned(),
+                source: wire::StageSource::OsLibrary as i32,
+                os_ref: (*os_ref).to_owned(),
+                ..wire::StageBegin::default()
+            }))
+            else {
+                panic!("a library stage begins");
+            };
+            stage(wire::stage_request::Kind::Chunk(wire::StageChunk {
+                staging_id: begun.staging_id.clone(),
+                seq: 0,
+                payload: bytes.into_bytes(),
+            }))
+            .expect("chunk");
+            stage(wire::stage_request::Kind::End(wire::StageEnd {
+                staging_id: begun.staging_id,
+            }))
+            .expect("end");
+        }
+        let page = |after: &str, limit: u32| {
+            let wire::response::Kind::RollRefs(page) = ask(
+                &scratch,
+                wire::request::Kind::RollRefs(wire::RollRefsRequest {
+                    after: after.to_owned(),
+                    limit,
+                }),
+            )
+            .expect("roll refs") else {
+                panic!("roll refs response");
+            };
+            page
+        };
+        let first = page("", 2);
+        assert_eq!(first.os_refs, ["lib-a", "lib-b"]);
+        assert_eq!(first.next, "lib-b");
+        let second = page(&first.next, 2);
+        assert_eq!(second.os_refs, ["lib-c"]);
+        assert!(second.next.is_empty(), "the last page ends");
+    }
+
+    #[test]
+    fn library_refs_names_the_library_item_that_holds_an_original_and_nothing_else() {
+        let scratch = unlocked();
+        let bytes = b"a camera roll original";
+        let stage = |request: wire::stage_request::Kind| {
+            ask(
+                &scratch,
+                wire::request::Kind::Stage(wire::StageRequest {
+                    kind: Some(request),
+                    ..Default::default()
+                }),
+            )
+        };
+        let Ok(wire::response::Kind::Stage(wire::StageResponse {
+            kind: Some(wire::stage_response::Kind::Begun(begun)),
+        })) = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
+            media_type: "image/jpeg".to_owned(),
+            byte_size: 0,
+            source: wire::StageSource::OsLibrary as i32,
+            os_ref: "library-item-1".to_owned(),
+            ..wire::StageBegin::default()
+        }))
+        else {
+            panic!("a library stage begins");
+        };
+        stage(wire::stage_request::Kind::Chunk(wire::StageChunk {
+            staging_id: begun.staging_id.clone(),
+            seq: 0,
+            payload: bytes.to_vec(),
+        }))
+        .expect("chunk");
+        stage(wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: begun.staging_id,
+        }))
+        .expect("end");
+        let held = centraid_blobs::ContentHash::of(bytes);
+        let other = centraid_blobs::ContentHash::of(b"somewhere else");
+        let wire::response::Kind::LibraryRefs(refs) = ask(
+            &scratch,
+            wire::request::Kind::LibraryRefs(wire::LibraryRefsRequest {
+                content_hashes: vec![held.as_bytes().to_vec(), other.as_bytes().to_vec()],
+            }),
+        )
+        .expect("library refs") else {
+            panic!("library refs response");
+        };
+        assert_eq!(refs.items.len(), 1, "{refs:?}");
+        assert_eq!(refs.items[0].os_ref, "library-item-1");
+        assert_eq!(refs.items[0].content_hash, held.as_bytes().to_vec());
+
+        let refused = ask(
+            &scratch,
+            wire::request::Kind::LibraryRefs(wire::LibraryRefsRequest {
+                content_hashes: vec![vec![0; 32]; crate::phone::MAX_LIBRARY_REFS + 1],
+            }),
+        )
+        .expect_err("more than the bound is refused");
         assert_eq!(refused.code(), wire::ErrorCode::InvalidRequest);
     }
 

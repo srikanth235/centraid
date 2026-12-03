@@ -28,7 +28,7 @@ fn due(w: &World, id: &str) -> (Option<String>, Option<String>, Option<String>) 
         .read(|c| {
             Ok(c.query_row(
                 "SELECT due, due_timing, zone FROM task WHERE id = ?1",
-                [id],
+                [common::bind_param(id)],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?)
         })
@@ -45,7 +45,7 @@ fn leads(w: &World, id: &str) -> Vec<i64> {
             Ok(c.prepare(
                 "SELECT offset_min FROM reminder WHERE entity_id = ?1 ORDER BY offset_min",
             )?
-            .query_map([id], |row| row.get(0))?
+            .query_map([common::bind_param(id)], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<i64>>>()?)
         })
         .expect("leads")
@@ -60,7 +60,9 @@ fn fires(w: &World, id: &str) -> Vec<(i64, String, String)> {
                    JOIN reminder r ON r.id = a.reminder_id
                   WHERE r.entity_id = ?1 ORDER BY r.offset_min",
             )?
-            .query_map([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .query_map([common::bind_param(id)], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .expect("alerts")
@@ -756,7 +758,9 @@ fn a_snooze_moves_the_alert_and_not_the_due_and_an_edit_of_the_due_ends_it() {
         &w,
         json!({ "title": "Call", "due": "2026-03-02T10:00:00Z", "reminders": [0, 60] }),
     );
-    let snooze_count = || w.one::<i64>("SELECT count(*) FROM snooze WHERE entity_id = ?1", &[&id]);
+    let snooze_count = || {
+        w.one::<i64>("SELECT count(DISTINCT entity_id) FROM reminder WHERE entity_id = ?1 AND snoozed_until IS NOT NULL", &[&id])
+    };
     w.ok(
         "alert.snooze",
         json!({ "entity_id": id, "until": "2099-03-02T11:30:00Z" }),
@@ -1165,7 +1169,7 @@ fn the_counts_are_true_at_any_size_and_count_what_the_board_draws() {
             Ok(c.query_row(
                 "SELECT t.id FROM task t JOIN entity e ON e.id = t.id WHERE e.title = 'day today'",
                 [],
-                |r| r.get::<_, String>(0),
+                common::first_column::<String>,
             )?)
         })
         .unwrap();

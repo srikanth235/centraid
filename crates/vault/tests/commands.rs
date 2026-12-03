@@ -50,6 +50,8 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "edge.move",
         "link.add",
         "link.remove",
+        "link.add_mention",
+        "link.remove_mention",
         "container.create",
         "container.style",
         "container.move",
@@ -185,6 +187,13 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
 fn a_command_executes_and_reports_the_tables_it_changed() {
     let scratch = common::Scratch::founded("executes").expect("a vault");
     let registry = registry();
+    // The first member item also stamps `vault.first_member_item_at`; measure an ordinary commit.
+    run(
+        &scratch.vault,
+        &registry,
+        "container.create",
+        serde_json::json!({"kind": "notebook", "title": "First"}),
+    );
     let outcome = run(
         &scratch.vault,
         &registry,
@@ -333,8 +342,8 @@ fn touch_stamps_the_entity_and_an_unknown_entity_is_an_error() {
             .read(|connection| {
                 Ok(connection.query_row(
                     "SELECT updated_at FROM entity WHERE id = ?1",
-                    [&note],
-                    |row| row.get(0),
+                    [common::bind_param(&note)],
+                    common::first_column,
                 )?)
             })
             .expect("reads")

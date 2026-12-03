@@ -28,11 +28,15 @@ fn titles(items: &[Appearance]) -> Vec<String> {
 
 fn date(w: &World, person: &str, kind: &str, date: &str) -> String {
     let id = w.mint();
-    let single = i32::from(kind == "birthday");
     w.commit(|tx| {
         tx.connection().execute(
-            "INSERT INTO person_date (id, person_id, kind, single, date) VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![id, person, kind, single, date],
+            "INSERT INTO person_date (id, person_id, kind, date) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                common::bind_param(&id),
+                common::bind_param(person),
+                kind,
+                date
+            ],
         )?;
         Ok(())
     });
@@ -162,8 +166,10 @@ fn a_series_shows_its_days_with_the_changes_to_them() {
     );
     // A series with a rule the expander cannot read stands for its first day.
     w.commit(|tx| {
-        tx.connection()
-            .execute("UPDATE event SET rule_supported = 0 WHERE id = ?1", [&id])?;
+        tx.connection().execute(
+            "UPDATE event SET rule_supported = 0 WHERE id = ?1",
+            [common::bind_param(&id)],
+        )?;
         Ok(())
     });
     let odd = read(&w, |c| reads::month(c, 2026, 3, Some("Europe/Paris")));

@@ -206,9 +206,9 @@ fn blocked_state(grant: wire::FollowGrant) -> Option<State> {
 pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
     b.watch(&[WATCH]);
     let status = status(b.door, system).unwrap_or_default();
-    let name = store(system);
+    let name = store(b.door, system);
     let slug = system.replace('_', "-");
-    let with_store = |template: String| fill(&template, &[("store", &name)]);
+    let with_store = |template: String| sentence(fill(&template, &[("store", &name)]));
     let tag = |verb: &str| Handler::Tag(format!("follow:{verb}:{system}"));
     let mut rows = Vec::new();
     let blocked = wire::FollowGrant::try_from(status.blocked).unwrap_or_default();
@@ -267,7 +267,7 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
             rows.push(stop);
         }
     } else {
-        rows.push(blocks::menu_item(
+        let mut row = blocks::menu_item(
             &mut b.sel,
             &format!("more/follow-{slug}"),
             &if system == "files" {
@@ -276,7 +276,13 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
                 with_store(words::follow_row(EN))
             },
             tag("enrol"),
-        ));
+        );
+        row.secondary = if system == "health" && !b.door.reminders_source() {
+            words::follow_meta_health_connect(EN)
+        } else {
+            words::follow_meta(EN)
+        };
+        rows.push(row);
     }
     rows
 }
@@ -349,6 +355,31 @@ struct StopConfirm {
     origin: Option<String>,
 }
 
+impl StopConfirm {
+    fn name(&self, door: &dyn Door) -> String {
+        let Some(origin) = &self.origin else {
+            return store(door, &self.system);
+        };
+        folder_label(door, origin).unwrap_or_else(|| words::stop_folder_fallback(EN))
+    }
+}
+
+fn folder_label(door: &dyn Door, external_ref: &str) -> Option<String> {
+    let reader = door.reader().ok()?;
+    let answer = reader
+        .run(
+            &centraid_domain::apps::docs::FOLLOWED_FOLDERS,
+            &centraid_domain::read::Args::new(),
+        )
+        .ok()?;
+    answer
+        .rows
+        .into_iter()
+        .find(|origin| origin.external_ref == external_ref && origin.retired_at.is_none())
+        .map(|origin| origin.label)
+        .filter(|label| !label.is_empty())
+}
+
 impl RoomScreen for StopConfirm {
     fn key(&self) -> String {
         match &self.origin {
@@ -358,14 +389,8 @@ impl RoomScreen for StopConfirm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let holes = [
-            ("store", store(&self.system)),
-            ("source", source(&self.system)),
-        ];
-        let holes = [
-            (holes[0].0, holes[0].1.as_str()),
-            (holes[1].0, holes[1].1.as_str()),
-        ];
+        let name = self.name(b.door);
+        let holes = [("store", name.as_str())];
         let title = fill(&words::stop_title(EN), &holes);
         let body = fill(&words::stop_body(EN), &holes);
         let confirm = blocks::confirm(
@@ -407,12 +432,13 @@ impl RoomScreen for StopConfirm {
             Ok(_) => Outcome {
                 nav: Nav::Pop,
                 status: Some(Status {
-                    sentence: fill(
+                    sentence: sentence(fill(
                         &words::stopped_status(EN),
-                        &[("store", &store(&self.system))],
-                    ),
+                        &[("store", &self.name(e.door))],
+                    )),
                     undo: false,
                     refused: false,
+                    seq: 0,
                 }),
                 ..Outcome::default()
             },
@@ -422,6 +448,13 @@ impl RoomScreen for StopConfirm {
 }
 
 pub const WATCH: &str = "follow";
+
+fn sentence(text: String) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
 
 fn resource(system: &str) -> Resource {
     match system {
@@ -434,12 +467,13 @@ fn resource(system: &str) -> Resource {
     }
 }
 
-fn store(system: &str) -> String {
+fn store(door: &dyn Door, system: &str) -> String {
     match system {
         "contacts" => words::store_contacts(EN),
         "calendar" => words::store_calendar(EN),
         "reminders" => words::store_reminders(EN),
-        "health" => words::store_health(EN),
+        "health" if door.reminders_source() => words::store_health(EN),
+        "health" => words::store_health_connect(EN),
         "files" => words::store_files(EN),
         _ => words::store_camera_roll(EN),
     }

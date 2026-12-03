@@ -1729,7 +1729,7 @@ fn the_words_of_a_refused_stale_save_are_kept_beside_the_record_as_it_is() {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn starring_pinning_archiving_and_a_locker_use_write_no_revision_and_leave_updated_at_alone() {
+fn starring_archiving_and_a_locker_use_write_no_revision_and_leave_updated_at_alone() {
     let w = World::new("flags");
     let note = w.note("Plan", "words", None);
     let (item, _) = locker_item(&w, &w.blob("scan"));
@@ -1737,7 +1737,7 @@ fn starring_pinning_archiving_and_a_locker_use_write_no_revision_and_leave_updat
     // Settle: nothing owed from creation.
     let (stamp, item_stamp, count) = (w.stamp(&note), w.stamp(&item), w.revision_count());
     let item_versions = w.revisions(&item).len();
-    for flag in ["starred", "pinned", "archived"] {
+    for flag in ["starred", "archived"] {
         w.ok("flag.set", json!({"id": note, "flag": flag}));
     }
     w.ok("flag.clear", json!({"id": note, "flag": "starred"}));
@@ -1756,6 +1756,24 @@ fn starring_pinning_archiving_and_a_locker_use_write_no_revision_and_leave_updat
         "UPDATE locker_item SET compromised = 1 WHERE id = X'{item_hx}'"
     ));
     assert_eq!(w.revisions(&item).len(), item_versions + 1);
+}
+
+#[test]
+fn a_locker_use_moves_no_edit_version_and_a_real_edit_still_does() {
+    let w = World::new("use-version");
+    let (item, _) = locker_item(&w, &w.blob("scan"));
+    let item_hx = id_hex(&item);
+    let version = || {
+        w.one::<i64>(&format!(
+            "SELECT edit_version FROM entity WHERE id = X'{item_hx}'"
+        ))
+    };
+    let before = version();
+    w.ok("locker.mark_used", json!({ "item_id": item }));
+    w.ok("flag.set", json!({"id": item, "flag": "starred"}));
+    assert_eq!(version(), before, "a use and a star are not edits");
+    w.ok("entity.retitle", json!({"id": item, "title": "Renamed"}));
+    assert_eq!(version(), before + 1, "a real edit bumps it once");
 }
 
 // ---------------------------------------------------------------------------------------------

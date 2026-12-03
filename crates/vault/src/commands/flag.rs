@@ -1,8 +1,8 @@
-//! `flag.set` and `flag.clear`: starred, pinned, archived.
+//! `flag.set` and `flag.clear`: starred, archived.
 //!
-//! A flag is an instant on the row itself (`entity.starred_at`, `pinned_at`, `archived_at`, A14),
+//! A flag is an instant on the row itself (`entity.starred_at`, `archived_at`, A14),
 //! set to the injected clock's now and cleared to NULL, on every kind (a project is archived, so is
-//! a category; a note is pinned). Setting one does not stamp `updated_at`. It normally adds no
+//! a category; a note is starred). Setting one does not stamp `updated_at`. It normally adds no
 //! revision; when it is the first saved change to a teaching note, the same commit clears that
 //! private marker and the note's history records the transition. Setting a flag that is set keeps
 //! its first instant.
@@ -11,22 +11,20 @@ use crate::commands::entity::lookup_live;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
 
-/// The three flags, each a column of `entity`.
+/// The two flags, each a column of `entity`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flag {
     Starred,
-    Pinned,
     Archived,
 }
 
 impl Flag {
-    pub const ALL: [Self; 3] = [Self::Starred, Self::Pinned, Self::Archived];
+    pub const ALL: [Self; 2] = [Self::Starred, Self::Archived];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Starred => "starred",
-            Self::Pinned => "pinned",
             Self::Archived => "archived",
         }
     }
@@ -41,7 +39,6 @@ impl Flag {
     pub const fn column(self) -> &'static str {
         match self {
             Self::Starred => "starred_at",
-            Self::Pinned => "pinned_at",
             Self::Archived => "archived_at",
         }
     }
@@ -53,10 +50,6 @@ impl Flag {
             Self::Starred => (
                 "UPDATE entity SET starred_at = ?2 WHERE id = ?1 AND starred_at IS NULL",
                 "UPDATE entity SET starred_at = NULL WHERE id = ?1 AND starred_at IS NOT NULL",
-            ),
-            Self::Pinned => (
-                "UPDATE entity SET pinned_at = ?2 WHERE id = ?1 AND pinned_at IS NULL",
-                "UPDATE entity SET pinned_at = NULL WHERE id = ?1 AND pinned_at IS NOT NULL",
             ),
             Self::Archived => (
                 "UPDATE entity SET archived_at = ?2 WHERE id = ?1 AND archived_at IS NULL",
@@ -74,7 +67,7 @@ struct FlagInput {
 fn flag_of(word: &str) -> Result<Flag> {
     Flag::parse(word).ok_or_else(|| VaultError::InvalidInput {
         name: "flag".to_owned(),
-        detail: format!("`{word}` is not starred, pinned or archived"),
+        detail: format!("`{word}` is not starred or archived"),
     })
 }
 
@@ -127,7 +120,7 @@ const SCHEMA: &str = r#"{
     "id": { "type": "string", "minLength": 1 },
     "ids": { "type": "array", "minItems": 1, "maxItems": 500,
              "items": { "type": "string", "minLength": 1 } },
-    "flag": { "type": "string", "enum": ["starred", "pinned", "archived"] }
+    "flag": { "type": "string", "enum": ["starred", "archived"] }
   }
 }"#;
 

@@ -222,19 +222,16 @@ impl Home {
             "Calendar",
             handler,
         );
-        let date = wire::RoomWidgetDay {
-            weekday: weekday_long(&day),
-            day_of_month: crate::kit::civil::day_of_month_of(&day)
-                .map(|number| number.to_string())
-                .unwrap_or_default(),
-            ..wire::RoomWidgetDay::default()
-        };
+        let date = crate::kit::civil::short_day(EN, &day);
         let Ok(today) = calendar::widget_events(b, &day) else {
             return self.unknown(widget);
         };
         if today.is_empty() && !has {
             // AN EMPTY CALENDAR KEEPS ITS DATE (FirstHome): the weekday and the day, then its invitation.
-            widget.face = Some(wire::room_widget::Face::Day(date));
+            widget.face = Some(wire::room_widget::Face::Day(wire::RoomWidgetDay {
+                foot: date,
+                ..wire::RoomWidgetDay::default()
+            }));
             return Self::empty(
                 b,
                 widget,
@@ -253,19 +250,20 @@ impl Home {
             .collect();
         coming.sort_by_key(|event| !event.all_day);
         let rest = coming.len().saturating_sub(DAY_EVENTS);
-        let foot = if coming.is_empty() {
-            if today.is_empty() {
-                home_words::tile_agenda_none_today(EN)
-            } else {
-                home_words::tile_agenda_finished_today(EN)
-            }
-        } else if rest > 0 {
+        let nothing = if !coming.is_empty() {
+            String::new()
+        } else if today.is_empty() {
+            home_words::tile_agenda_none_today(EN)
+        } else {
+            home_words::tile_agenda_finished_today(EN)
+        };
+        let foot = if rest > 0 {
             fill(
                 &home_words::tile_agenda_foot_more(EN),
-                &[("n", &rest.to_string())],
+                &[("day", &date), ("n", &rest.to_string())],
             )
         } else {
-            home_words::app_calendar(EN)
+            date.clone()
         };
         let events: Vec<wire::RoomWidgetEvent> = coming
             .iter()
@@ -284,8 +282,12 @@ impl Home {
             .collect();
         let lead = events
             .first()
-            .map_or(foot.as_str(), |event| event.title.as_str());
-        let said = format!("{} {}, {lead}", date.weekday, date.day_of_month);
+            .map_or(nothing.as_str(), |event| event.title.as_str());
+        let said = format!(
+            "{} {}, {lead}",
+            weekday_long(&day),
+            crate::kit::civil::day_of_month_of(&day).unwrap_or_default()
+        );
         Self::content(
             widget,
             String::new(),
@@ -293,7 +295,7 @@ impl Home {
             wire::room_widget::Face::Day(wire::RoomWidgetDay {
                 events,
                 foot,
-                ..date
+                nothing,
             }),
         )
     }
@@ -333,16 +335,16 @@ impl Home {
                 &home_words::tile_reminders_refused(EN),
             );
         }
-        let count = owed.to_string();
-        let said = format!("{count} {}", home_words::tile_reminders_due(EN));
+        let count = fill(
+            &home_words::tile_reminders_count(EN),
+            &[("n", &owed.to_string())],
+        );
+        let said = format!("{owed} {}", home_words::tile_reminders_due(EN));
         Self::content(
             widget,
             count,
             &said,
-            wire::room_widget::Face::Checklist(wire::RoomWidgetChecklist {
-                titles,
-                caption: shared::today(EN),
-            }),
+            wire::room_widget::Face::Checklist(wire::RoomWidgetChecklist { titles }),
         )
     }
 
@@ -478,8 +480,8 @@ impl Home {
             );
         }
         match money::month_spend(b, b.door.now_ms()) {
-            Ok(Some((figure, month))) => {
-                let caption = fill(&home_words::tile_money_caption(EN), &[("month", &month)]);
+            Ok(Some(figure)) => {
+                let caption = home_words::tile_money_caption(EN);
                 let said = format!("{figure} {caption}");
                 Self::content(
                     widget,
@@ -622,12 +624,14 @@ impl Home {
         // HOW MANY AND WHETHER IT IS OPEN, never an item: a launcher says nothing a locked Locker holds.
         let figure = home_words::tile_locker_locked(EN);
         let said = figure.clone();
-        let caption = widget.name.clone();
         Self::content(
             widget,
             String::new(),
             &said,
-            wire::room_widget::Face::Glance(wire::RoomWidgetGlance { figure, caption }),
+            wire::room_widget::Face::Glance(wire::RoomWidgetGlance {
+                figure,
+                caption: String::new(),
+            }),
         )
     }
 
@@ -904,7 +908,7 @@ impl RoomScreen for Home {
                 false,
             ),
         ];
-        let band = frame::band(tabs, None, None, &mut b.sel);
+        let band = frame::band(tabs, None, Some(Handler::SearchOpen), &mut b.sel);
 
         let mut search_slot = wire::RoomSearch {
             open: b.ui.search_open(),
@@ -1067,14 +1071,6 @@ impl RoomScreen for Home {
             room(wire::RoomKind::Home, HOME)
                 .title(&vault_title)
                 .lockup(lockup)
-                .key(
-                    &mut b.sel,
-                    "home/search",
-                    wire::RoomKeyRole::Tool,
-                    "Search",
-                    &home_words::home_search_placeholder(EN),
-                    Handler::SearchOpen,
-                )
                 .key(
                     &mut b.sel,
                     "tile/settings",

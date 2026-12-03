@@ -22,5 +22,5 @@ room pushed_page key="calendar/event/01900000-0000-7000-8000-000000000102"
     section #section/alerts "Alerts"
       trailing "Snooze" sym="Bell" #alert/snooze
       row #alert/3803fd15-bc5e-7905-887e-71d1ea18d326 "15 min before"
-    linked
-      add "Add link" #footer/linked/add
+    mentioned_in "Around this"
+      row #around/01900000-0000-7000-8000-000000000103 "Design review" meta="Event"

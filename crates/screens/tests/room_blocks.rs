@@ -443,14 +443,13 @@ fn everything() -> (wire::Room, Sel) {
             glyph: Some(glyph("Calendar", "calendar")),
             selector_id: s.on("tile/calendar", open("calendar")),
             face: Some(wire::room_widget::Face::Day(wire::RoomWidgetDay {
-                weekday: "Wednesday".into(),
-                day_of_month: "4".into(),
                 events: vec![wire::RoomWidgetEvent {
                     title: "Lunch".into(),
                     span: "11:15 – 12:30".into(),
                     hue_key: "blue".into(),
                 }],
-                foot: "Calendar".into(),
+                foot: "Wed 2 Dec".into(),
+                nothing: String::new(),
             })),
             ..wire::RoomWidget::default()
         },
@@ -532,16 +531,7 @@ fn everything() -> (wire::Room, Sel) {
             s,
         )),
     );
-    let linked = blocks::linked(
-        vec![item_row(s, "lnk/1")],
-        Some(blocks::action(
-            s,
-            "lnk/add",
-            "Link",
-            "",
-            Handler::Tag("link".into()),
-        )),
-    );
+    let linked = blocks::linked(vec![item_row(s, "lnk/1")]);
     let mentioned = blocks::mentioned_in("Mentioned in", vec![item_row(s, "men/1")]);
     let says_field = blocks::says_field(
         s,

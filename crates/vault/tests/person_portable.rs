@@ -20,7 +20,7 @@ impl World {
     }
 
     fn count(&self, sql: &str) -> i64 {
-        self.0.one::<i64>(sql, &[])
+        self.0.one::<i64>(&common::blob_ids(sql), &[])
     }
 
     fn text(&self, name: &str, input: serde_json::Value) -> String {

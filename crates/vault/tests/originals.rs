@@ -46,9 +46,13 @@ fn census_counts_shared_stills_once_and_includes_kept_live_photo_motion() {
         ] {
             tx.insert_entity(id, Kind::Photo, title, common::world::AT)?;
             tx.connection().execute(
-                "INSERT INTO photo (id, blob, media_type, form, motion_blob)
-                 VALUES (?1, ?2, 'image/jpeg', 'scan', ?3)",
-                rusqlite::params![id, still, motion_blob],
+                "INSERT INTO photo (id, blob, media_type, form, motion_blob, effective_at)
+                 VALUES (?1, ?2, 'image/jpeg', 'scan', ?3, 0)",
+                rusqlite::params![
+                    common::bind_param(id),
+                    common::bind_param(&still),
+                    motion_blob.map(common::bind_param)
+                ],
             )?;
         }
         Ok(())

@@ -3,6 +3,8 @@ room app_place key="people"
     key add sym="Plus" "Add person" #key/add
     filter clear=#filter/clear
       menu #filter
+        section
+          item "Select" #filter/select
         section "Show"
           item "Starred" #filter/starred
           item "Overdue" #filter/overdue
@@ -21,7 +23,7 @@ room app_place key="people"
         item "Export" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
-    empty glyph="Users" "Contacts access is off." body="Turn it on in Settings to import your contacts."
+    empty glyph="Users" "Contacts access is off." body="Turn it on in Settings to connect your contacts."
       action "Open Settings" #first/people/settings
     row #row/cbbd12a1-7305-7785-8c87-e0b266764281 "Ada" meta="My card" mark=initials:A/slate/round swipe="Move to trash" #row/cbbd12a1-7305-7785-8c87-e0b266764281/trash
       menu #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu

@@ -304,7 +304,12 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
     let gateway = gateway();
     let old_dir = tempfile::tempdir().expect("a directory");
     let old_path = old_dir.path().join("vault.db");
-    let old = Core::open(CoreConfig::new(&old_path).with_seed(seed(), 0)).expect("opens");
+    let old = Core::open(
+        CoreConfig::new(&old_path)
+            .with_seed(seed(), 0)
+            .with_pkarr_relays(Vec::new()),
+    )
+    .expect("opens");
     old.with_vault(|vault| Ok(vault.found("Household", "Ada")?))
         .expect("founds");
     old.with_vault(|vault| {
@@ -516,8 +521,12 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
 
     // ---- 3. THE PHONE IS LOST; A NEW ONE RESTORES FROM THE WORDS ----------
     let new_dir = tempfile::tempdir().expect("a directory");
-    let shelf = Core::open(CoreConfig::new(new_dir.path().join("custody.db")).opening_existing())
-        .expect("a core with no vault opens");
+    let shelf = Core::open(
+        CoreConfig::new(new_dir.path().join("custody.db"))
+            .opening_existing()
+            .with_pkarr_relays(Vec::new()),
+    )
+    .expect("a core with no vault opens");
     let wire::response::Kind::Restore(restored) = ask(
         &shelf,
         wire::request::Kind::Restore(wire::RestoreRequest {
@@ -572,7 +581,12 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
         !bytes.is_complete(film_hash).expect("answers"),
         "the vault opens before the originals: they arrive after (R3)"
     );
-    let phone = Core::open(CoreConfig::new(&path).with_seed(seed(), 0)).expect("opens");
+    let phone = Core::open(
+        CoreConfig::new(&path)
+            .with_seed(seed(), 0)
+            .with_pkarr_relays(Vec::new()),
+    )
+    .expect("opens");
     phone
         .open_own_bytes(path.with_extension("bytes"))
         .expect("the store opens");

@@ -174,7 +174,7 @@ fn tap(selector_id: &str) -> wire::room_event::Kind {
 }
 
 #[test]
-fn link_picker_adds_a_search_result_and_undoes_the_link() {
+fn a_mention_comes_off_a_page_with_its_remove_key_and_undo_puts_the_brackets_back() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     for (command, input, key) in [
@@ -184,74 +184,54 @@ fn link_picker_adds_a_search_result_and_undoes_the_link() {
             "person",
         ),
         (
-            "container.create",
-            json!({"id": BOOK, "kind": "notebook", "title": "General"}),
-            "notebook",
-        ),
-        (
             "note.create",
-            json!({"id": NOTE, "title": "Kitchen plans", "body": "Ideas", "notebook_id": BOOK}),
+            json!({"id": NOTE, "title": "Kitchen plans", "body": "Ask [[Priya Nair]] about the oven."}),
             "note",
         ),
     ] {
         let done = handle.command(command, &input, key).expect("seed command");
         assert_eq!(done.status, centraid_vault::CommandStatus::Executed);
     }
+    let body = |handle: &Handle| -> String {
+        let vault_path = handle
+            .with_vault(|vault| Ok(vault.path().to_owned()))
+            .expect("vault path");
+        let reader = Reader::open(vault_path).expect("the note reads");
+        let answer = reader
+            .run(&note_reads::BY_ID, &Args::new().text("id", NOTE))
+            .expect("the note reads");
+        answer.rows.into_iter().next().expect("a note").body
+    };
 
     let detail = open(&handle, &format!("person/{PERSON}"));
-    let picker = send(&handle, detail.instance, tap("footer/linked/add"));
-    let searched = send(
-        &handle,
-        picker.instance,
-        wire::room_event::Kind::Change(wire::RoomChange {
-            selector_id: "field/query".to_owned(),
-            seq: 1,
-            value: Some(wire::room_change::Value::Text("Kitchen".to_owned())),
-        }),
-    );
-    let room = searched.room.as_ref().expect("link picker is shown");
-    assert!(snapshot::render(room).contains(&format!("target/{NOTE}")));
-
-    let added = send(&handle, searched.instance, tap(&format!("target/{NOTE}")));
-    let rendered = snapshot::render(added.room.as_ref().expect("person detail returns"));
-    assert!(rendered.contains("Kitchen plans"), "{rendered}");
+    let shown = snapshot::render(detail.room.as_ref().expect("person detail"));
     assert!(
-        rendered.contains("Undo"),
-        "the link action offers Undo: {rendered}"
+        shown.contains(&format!("#backlink/{NOTE}/remove")),
+        "a Mentioned in row carries its remove key: {shown}"
     );
-
-    let undone = send(&handle, added.instance, tap("status/undo"));
-    let rendered = snapshot::render(undone.room.as_ref().expect("person detail returns"));
-    assert!(!rendered.contains("Kitchen plans"), "{rendered}");
-
-    let relinked = send(&handle, undone.instance, tap("footer/linked/add"));
-    let searched = send(
-        &handle,
-        relinked.instance,
-        wire::room_event::Kind::Change(wire::RoomChange {
-            selector_id: "field/query".to_owned(),
-            seq: 1,
-            value: Some(wire::room_change::Value::Text("Kitchen".to_owned())),
-        }),
-    );
-    let added_again = send(&handle, searched.instance, tap(&format!("target/{NOTE}")));
     let removed = send(
         &handle,
-        added_again.instance,
-        tap(&format!("linked/{NOTE}/unlink")),
+        detail.instance,
+        tap(&format!("backlink/{NOTE}/remove")),
     );
     let rendered = snapshot::render(removed.room.as_ref().expect("person detail returns"));
     assert!(
-        !rendered.contains("Kitchen plans"),
-        "unlink removes the target: {rendered}"
+        !rendered.contains(&format!("#backlink/{NOTE}")),
+        "the mention is gone from the page: {rendered}"
     );
-    assert!(rendered.contains("Undo"), "unlink offers Undo: {rendered}");
+    assert!(
+        rendered.contains("Undo"),
+        "removing offers Undo: {rendered}"
+    );
+    assert_eq!(body(&handle), "Ask Priya Nair about the oven.");
+
     let restored = send(&handle, removed.instance, tap("status/undo"));
     let rendered = snapshot::render(restored.room.as_ref().expect("person detail returns"));
     assert!(
-        rendered.contains("Kitchen plans"),
-        "Undo restores the link: {rendered}"
+        rendered.contains(&format!("#backlink/{NOTE}")),
+        "Undo puts the mention back: {rendered}"
     );
+    assert_eq!(body(&handle), "Ask [[Priya Nair]] about the oven.");
 }
 
 #[test]

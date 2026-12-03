@@ -33,10 +33,10 @@ fn current(w: &World, id: &str) -> Value {
         .read(|connection| {
             Ok(connection
                 .query_row(
-                    "SELECT series_timing, cancelled, starts, ends, timing, zone, title,
+                    "SELECT (SELECT timing FROM event WHERE id = series_id) AS series_timing, cancelled, starts, ends, timing, zone, title,
                             description, url, location, place_id
                        FROM occurrence WHERE series_id = ?1 AND original_start = ?2",
-                    rusqlite::params![id, KEY],
+                    rusqlite::params![common::bind_param(id), common::bind_param(KEY)],
                     |row| {
                         Ok(json!({
                             "exists": true,
@@ -50,7 +50,7 @@ fn current(w: &World, id: &str) -> Value {
                             "description": row.get::<_, Option<String>>(7)?,
                             "url": row.get::<_, Option<String>>(8)?,
                             "location": row.get::<_, Option<String>>(9)?,
-                            "place_id": row.get::<_, Option<String>>(10)?
+                            "place_id": common::column::<Option<String>>(row, 10)?
                         }))
                     },
                 )
@@ -113,11 +113,6 @@ fn occurrence_edits_guard_forward_save_and_round_trip_exact_undo_and_redo() {
         .expect("the series has an ID")
         .to_owned();
     let place = w.made(Kind::Place, "Meeting room");
-    w.commit(|tx| {
-        tx.connection()
-            .execute("INSERT INTO place (id) VALUES (?1)", [&place])?;
-        Ok(())
-    });
     let absent_before = absent();
 
     // Empty strings are own values; the absent/inherited timing, end, and relationship fields
@@ -342,16 +337,18 @@ fn undo_of_a_cancelled_occurrence_restores_its_own_metadata() {
     );
     let place = w.made(Kind::Place, "Meeting room");
     w.commit(|tx| {
-        tx.connection()
-            .execute("INSERT INTO place (id) VALUES (?1)", [&place])?;
         tx.connection().execute(
-            "INSERT INTO occurrence (series_id, series_timing, original_start, cancelled,
+            "INSERT INTO occurrence (series_id, original_start, cancelled,
                                      starts, ends, timing, zone, title, description, url,
                                      location, place_id)
-             VALUES (?1, 'zoned', ?2, 1, '2026-03-09T10:00:00.000Z',
+             VALUES (?1, ?2, 1, '2026-03-09T10:00:00.000Z',
                      '2026-03-09T10:30:00.000Z', 'zoned', 'Europe/Paris',
                      'Day title', '', 'https://example.test/day', '  Room 4  ', ?3)",
-            rusqlite::params![id, KEY, place],
+            rusqlite::params![
+                common::bind_param(id),
+                common::bind_param(KEY),
+                common::bind_param(&place)
+            ],
         )?;
         Ok(())
     });
@@ -432,7 +429,7 @@ fn undo_of_a_cancelled_occurrence_restores_its_own_metadata() {
         tx.connection().execute(
             "UPDATE occurrence SET location = '  Side room  '
              WHERE series_id = ?1 AND original_start = ?2",
-            rusqlite::params![id, KEY],
+            rusqlite::params![common::bind_param(id), common::bind_param(KEY)],
         )?;
         Ok(())
     });

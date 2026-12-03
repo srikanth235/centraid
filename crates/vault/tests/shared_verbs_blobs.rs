@@ -69,8 +69,11 @@ impl World {
     fn one<T: rusqlite::types::FromSql>(&self, sql: &str, params: &[&str]) -> T {
         self.vault()
             .read(|connection| {
-                Ok(connection
-                    .query_row(sql, rusqlite::params_from_iter(params), |row| row.get(0))?)
+                Ok(connection.query_row(
+                    sql,
+                    rusqlite::params_from_iter(params.iter().map(|p| common::bind_param(p))),
+                    common::first_column,
+                )?)
             })
             .unwrap_or_else(|error| panic!("{sql}: {error}"))
     }
@@ -86,7 +89,7 @@ impl World {
             tx.insert_entity(id, Kind::Document, title, AT)?;
             tx.connection().execute(
                 "INSERT INTO document (id, blob, media_type) VALUES (?1, ?2, 'text/plain')",
-                rusqlite::params![id, hash],
+                rusqlite::params![common::bind_id(id), common::bind_param(&hash)],
             )?;
             Ok(())
         });

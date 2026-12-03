@@ -51,7 +51,7 @@ fn phone(dir: &std::path::Path) -> Handle {
             "taken_at": "2026-11-04T02:18:00.000Z", "offset_min": 330, "place_id": PLACE,
             "lat": 12.976_42, "lon": 77.592_88,
             "exif": { "make": "Apple", "model": "iPhone 16 Pro" },
-            "arrived_via": "picker", "arrived_label": "Camera roll"
+            "arrived_via": "picker", "arrived_label": "Photos"
         }),
         "photo-a",
     );

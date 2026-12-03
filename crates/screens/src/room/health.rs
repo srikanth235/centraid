@@ -79,13 +79,6 @@ pub fn registry() -> Registry {
                 return Some(Box::new(DayFiguresForm::new(day.to_owned())));
             }
             if let Some(rest) = key.strip_prefix("health/workout/") {
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("health/workout/{id}"),
-                        words::workouts_title(EN),
-                    )));
-                }
                 if let Some(page) =
                     super::versions::resolve("health/workout", rest, &words::workouts_title(EN))
                 {
@@ -2433,50 +2426,11 @@ impl RoomScreen for WorkoutDetailRoom {
         let attach_menu = super::attachments::add_menu(&mut b.sel);
         blocks_out.push(blocks::attachments(attachment_rows, Some(attach_menu)));
 
-        if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &self.id)) {
-            let rows = links
-                .rows
-                .iter()
-                .filter_map(|other_id| {
-                    let target = b
-                        .run(&entity_reads::META_BY_ID, &Args::new().text("id", other_id))
-                        .ok()
-                        .and_then(|a| a.rows.into_iter().next())?;
-                    Some(
-                        blocks::row(
-                            &mut b.sel,
-                            &format!("link/{}", target.id),
-                            &target.title,
-                            Handler::Tag(format!("open:{}:{}", target.kind, target.id)),
-                        )
-                        .menu(super::link_picker::unlink_menu(&mut b.sel, &target.id))
-                        .build(),
-                    )
-                })
-                .collect();
-            let add = blocks::action(
-                &mut b.sel,
-                "footer/linked/add",
-                &shared::link_add(EN),
-                "",
-                Handler::Tag("link:add".to_owned()),
-            );
-            blocks_out.push(blocks::linked(rows, Some(add)));
-        }
-
-        if let Ok(mentions) = b.run(
-            &entity_reads::MENTIONED_IN,
-            &Args::new().text("id", &self.id),
-        ) && !mentions.rows.is_empty()
-        {
-            let rows = mentions
-                .rows
-                .iter()
-                .map(|m| {
-                    blocks::still_row(&mut b.sel, &format!("mention/{}", m.id), &m.title).build()
-                })
-                .collect();
-            blocks_out.push(blocks::mentioned_in(&words::mentioned_heading(EN), rows));
+        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+            blocks_out.extend(connected.linked);
+            blocks_out.extend(connected.mentioned);
+            blocks_out.extend(connected.unlinked);
+            blocks_out.extend(connected.around);
         }
 
         if let Ok(rev) = b.run(
@@ -2573,7 +2527,6 @@ impl RoomScreen for WorkoutDetailRoom {
             return super::attachments::ask(kind, &self.id);
         }
         match tag {
-            "link:add" => Outcome::push(&format!("health/workout/{}/link", self.id)),
             "share" => self.share(e),
             _ => Outcome::default(),
         }
@@ -2835,6 +2788,8 @@ impl RoomScreen for WorkoutForm {
         };
         let dist_label = format!("{} ({distance_unit})", words::workout_distance_label(EN));
 
+        b.ui.fields.takes_mentions("notes");
+        let notes_sheet = super::mention::field_sheet(b, "notes");
         let form_fields = vec![
             form::text(
                 &mut b.sel,
@@ -2913,6 +2868,7 @@ impl RoomScreen for WorkoutForm {
                 "",
                 MAX_NOTES,
             )
+            .mentions(notes_sheet)
             .build(),
         ];
 
@@ -2942,6 +2898,13 @@ impl RoomScreen for WorkoutForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(picked) = super::mention::pick(&mut e.ui.fields, "notes", tag) {
+            if picked {
+                self.dirty = true;
+                self.save_draft(e);
+            }
+            return Outcome::default();
+        }
         if tag == "workout:type" {
             if let Input::Option(key) = input {
                 self.selected_type = key.clone();
@@ -3096,6 +3059,7 @@ impl RoomScreen for WorkoutForm {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
+        obj.insert("mentions".to_owned(), e.ui.fields.pins("notes"));
         if changed("notes", &notes) {
             if notes.is_empty() && self.id.is_some() {
                 obj.insert("notes".to_owned(), Value::Null);
@@ -3123,6 +3087,7 @@ impl RoomScreen for WorkoutForm {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 }

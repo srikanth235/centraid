@@ -5,6 +5,7 @@
 pub mod civil;
 pub mod money;
 pub mod owner;
+pub mod password;
 pub mod permission;
 pub mod quantity;
 pub mod read;

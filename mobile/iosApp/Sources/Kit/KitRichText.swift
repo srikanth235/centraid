@@ -7,8 +7,6 @@ struct KitRichText: View {
     let lines: [Centraid_Core_V1_RoomRichLine]
     let onTap: (String) -> Void
 
-    @Environment(\.appAccent) private var accent
-
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
@@ -67,8 +65,8 @@ struct KitRichText: View {
             } label: {
                 ZStack {
                     if line.done {
-                        Circle().fill(accent.fill)
-                        CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)
+                        Circle().fill(AppAccent.shell.fill)
+                        CentraidIconView(iconKey: "Check", tint: AppAccent.shell.onFill, size: 12)
                     } else {
                         Circle().strokeBorder(Surface.meta, lineWidth: 1.6)
                     }
@@ -98,8 +96,8 @@ struct KitRichText: View {
     private func words(_ line: Centraid_Core_V1_RoomRichLine, strong: Bool = false) -> some View {
         let tint = line.spans
             .first { !$0.selectorID.isEmpty }
-            .map { AppAccent($0.hueKey).text } ?? accent.text
-        return Text(Self.attributed(line.spans, accent: accent, strong: strong))
+            .map { AppAccent($0.hueKey).text } ?? Surface.ink
+        return Text(Self.attributed(line.spans, strong: strong))
             .tint(tint)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -109,7 +107,6 @@ struct KitRichText: View {
 
     static func attributed(
         _ spans: [Centraid_Core_V1_RoomRichSpan],
-        accent: AppAccent,
         strong: Bool = false
     ) -> AttributedString {
         let semibold = Font.custom(
@@ -137,7 +134,7 @@ struct KitRichText: View {
                     run.foregroundColor = StateColor.red.text
                     run.backgroundColor = StateColor.red.tint
                 } else if span.hueKey.isEmpty {
-                    run.foregroundColor = accent.text
+                    run.foregroundColor = Surface.ink
                     run.backgroundColor = Surface.fill
                 } else {
                     run.foregroundColor = chipAccent.text

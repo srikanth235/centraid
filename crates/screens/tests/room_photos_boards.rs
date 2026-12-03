@@ -50,7 +50,7 @@ fn phone(dir: &std::path::Path) -> Handle {
             "media_type": "image/jpeg", "form": "photo", "width": 4032, "height": 3024,
             "taken_at": "2026-11-04T02:18:00.000Z", "offset_min": 330, "place_id": PLACE,
             "exif": { "make": "Apple", "model": "iPhone 16 Pro" },
-            "arrived_via": "picker", "arrived_label": "Camera roll"
+            "arrived_via": "picker", "arrived_label": "Photos"
         }),
         "photo-a",
     );
@@ -341,7 +341,7 @@ fn details_carry_capture_time_and_zone_camera_place_actions_albums_and_origin() 
         "Change",
         "Remove",
         "Walks",
-        "From Camera roll",
+        "From Photos",
     ] {
         assert!(details.contains(expected), "{expected} in {details}");
     }

@@ -143,16 +143,23 @@ final class AccessibilityAuditTests: XCTestCase {
                     try goHome(app)
                     continue
                 }
-                XCTAssertEqual(moreTitle.label, "More", "\(root.name) More sheet has its own title")
-                guard moreTitle.label == "More" else {
+                XCTAssertEqual(moreTitle.label, root.name, "\(root.name) More sheet is titled with the app's name")
+                guard moreTitle.label == root.name else {
                     dismissSheet(app)
                     try goHome(app)
                     continue
                 }
                 audit(app, mode: mode, screen: "\(root.name) More")
                 dismissSheet(app)
+                // The Calendar's Day, Week and List drop the app title for the month chip (`header/month`;
+                // behaviour.md, Calendar header), so its root is known by that chip; every other root
+                // keeps its title.
                 XCTAssertTrue(
-                    waitUntil(timeout: 10) { app.el("kit-header-title").exists && app.el("kit-header-title").label == root.name },
+                    waitUntil(timeout: 10) {
+                        root.name == "Calendar"
+                            ? app.el("header/month").exists
+                            : app.el("kit-header-title").exists && app.el("kit-header-title").label == root.name
+                    },
                     "dismissing \(root.name) More returns to the \(root.name) root"
                 )
             }
@@ -208,11 +215,16 @@ final class AccessibilityAuditTests: XCTestCase {
         guard keyboard.exists else { return }
         if screen == "Notes Add" {
             let title = app.el("editor-title")
-            let body = app.el("editor-body")
+            // The body is the text view (`editor-body`) while it is edited and the rendered note
+            // (`editor-rendered`) while the title holds the keyboard and the body shows its rich lines.
+            func body() -> XCUIElement {
+                let editing = app.el("editor-body")
+                return editing.exists ? editing : app.el("editor-rendered")
+            }
             XCTAssertTrue(title.exists, "Notes Add: the autosave editor is open")
-            XCTAssertTrue(body.exists, "Notes Add: the editor body is open")
+            XCTAssertTrue(body().exists, "Notes Add: the editor body is open")
             let originalTitle = title.value as? String
-            let originalBody = body.value as? String
+            let originalBody = body().value as? String
             let scroll = formScrollView(
                 app,
                 containing: "editor-title",
@@ -223,9 +235,9 @@ final class AccessibilityAuditTests: XCTestCase {
             guard let scroll else { return }
             dragScrollAboveKeyboard(app, scroll: scroll, field: title, keyboard: keyboard, screen: "Notes Add")
             XCTAssertTrue(waitUntil(timeout: 5) { !keyboard.exists }, "Notes Add: scrolling dismisses the keyboard")
-            XCTAssertTrue(title.exists && body.exists, "Notes Add: the same autosave editor remains open")
+            XCTAssertTrue(title.exists && body().exists, "Notes Add: the same autosave editor remains open")
             XCTAssertEqual(title.value as? String, originalTitle, "Notes Add: keyboard dismissal preserves the title")
-            XCTAssertEqual(body.value as? String, originalBody, "Notes Add: keyboard dismissal preserves the body")
+            XCTAssertEqual(body().value as? String, originalBody, "Notes Add: keyboard dismissal preserves the body")
             return
         }
         let primaryField = app.el(screen == "People Add" ? "field/name" : "field/title")
@@ -521,6 +533,7 @@ final class AccessibilityAuditTests: XCTestCase {
             .matching(NSPredicate(format: "(identifier BEGINSWITH 'pinned/' OR identifier BEGINSWITH 'note/') AND NOT identifier CONTAINS '/menu' AND NOT identifier CONTAINS '/swipe'"))
             .firstMatch
         guard row.waitForExistence(timeout: 10) else {
+            print("NOTES-DIAG|\(outline(app))")
             XCTFail("the seeded Notes room has an openable note")
             return
         }
@@ -559,19 +572,19 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("wall/unlock").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Locker$", "Locker is locked", "Unlock Locker", "^Home$", "^Items, current place$", "^Starred$", "^More$"],
+            ["^Locker$", "Locker is locked", "^Unlock with ", "^Home$", "^Items, current place$", "^Starred$", "^More$"],
             flow: "Locker unlock wall"
         )
     }
 
-    /// The Backup room with no device: its title, the empty state, the pair key.
+    /// The Backup page with no device: its title, the status card's headline, the add key (#1209 rebuilt the page; its ids are `backup-*`).
     @MainActor func testFocusOrderBackupPair() throws {
         let app = launch(textSize: nil)
         try open(app, tile: nil, id: "tab/backup")
-        XCTAssertTrue(app.el("action/pair").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.el("backup-card-add-destination").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Backup$", "No backup device yet", "^Add backup device$"],
+            ["^Backup$", "^Not backed up\\. Pair a backup device\\.$", "^Add backup device$"],
             flow: "Backup room"
         )
     }
@@ -863,6 +876,11 @@ final class AccessibilityAuditTests: XCTestCase {
 
     private static let exemptions: [Exemption] = [
         Exemption(screen: nil, type: .dynamicType, id: "", label: bandLabels),
+        // TEXT THE RULE HOLDS (owner decision 40; behaviour.md, Accessibility: "the words inside a badge and
+        // along a chart's axis hold"): `kitHeld()` marks exactly that text with this identifier, so the exemption
+        // is by element, never by count and never by screen.
+        Exemption(screen: nil, type: .dynamicType, id: "kit-held", label: nil),
+        Exemption(screen: nil, type: .textClipped, id: "kit-held", label: nil),
         // CALENDAR: the seven-day strip's initials and numbers, the hour marks and the now pill's clock
         // are the grid's held words (behaviour.md, Accessibility: "like the calendar's seven-day grids"), in the
         // 24-hour ("16:09") and 12-hour ("4:04 PM") clocks alike.
@@ -911,6 +929,8 @@ final class AccessibilityAuditTests: XCTestCase {
     private static let docsNotesHealthExemptions: [Exemption] = [
         // The page title is the navigation bar's own toolbar item (`RootBarTitle`): UIKit hosts it on
         // one line and holds its size, so the audit reads it as only partly scaling.
+        Exemption(screen: "Home", type: .dynamicType, id: "kit-header-title", label: nil, exactScreen: true),
+        Exemption(screen: "Backup", type: .dynamicType, id: "kit-header-title", label: nil, exactScreen: true),
         Exemption(screen: "Docs", type: .dynamicType, id: "kit-header-title", label: nil),
         Exemption(screen: "Notes", type: .dynamicType, id: "kit-header-title", label: nil),
         Exemption(screen: "Health", type: .dynamicType, id: "kit-header-title", label: nil),

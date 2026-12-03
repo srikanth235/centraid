@@ -775,6 +775,8 @@ private struct RoomStatusLineView: View {
         kitStatus.sentence = status.sentence
         kitStatus.actionLabel = status.actionLabel
         kitStatus.refused = status.refused
+        kitStatus.kind = status.kind
+        kitStatus.seq = status.seq
         return StatusLineView(
             status: kitStatus,
             identifier: status.actionSelectorID.isEmpty ? "status-action" : status.actionSelectorID,
@@ -1134,14 +1136,16 @@ private struct IndexRail: View {
     let onPick: (String) -> Void
 
     @State private var lastPicked = ""
+    @ScaledMetric(relativeTo: .caption2) private var rowHeight: CGFloat = 15
+    @ScaledMetric(relativeTo: .caption2) private var railWidth: CGFloat = 22
 
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(letters.enumerated()), id: \.offset) { _, entry in
                 Text(entry.letter)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.caption2.weight(.bold))
                     .foregroundStyle(Surface.meta)
-                    .frame(width: 22, height: 15)
+                    .frame(width: railWidth, height: rowHeight)
             }
         }
         .padding(.trailing, 2)
@@ -1150,7 +1154,7 @@ private struct IndexRail: View {
             DragGesture(minimumDistance: 0, coordinateSpace: .local)
                 .onChanged { value in
                     guard !letters.isEmpty else { return }
-                    let index = min(max(Int(value.location.y / 15), 0), letters.count - 1)
+                    let index = min(max(Int(value.location.y / rowHeight), 0), letters.count - 1)
                     let anchor = letters[index].anchor
                     guard anchor != lastPicked else { return }
                     lastPicked = anchor

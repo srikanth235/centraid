@@ -326,7 +326,7 @@ targets:
         # or `centraid-gateway pair` prints (#1080). One key, so the sentence
         # names both; Upload runs out of process and needs none.
         NSCameraUsageDescription: Centraid uses the camera to scan paper documents into Docs, and to read the square your laptop shows when you pair it.
-        # WHY PEOPLE ASKS FOR CONTACTS: asked when the member taps "Import contacts" on
+        # WHY PEOPLE ASKS FOR CONTACTS: asked when the member taps "Connect your contacts" on
         # People's day-one empty state, never at launch, and read once into
         # their own vault on this phone.
         NSContactsUsageDescription: Centraid copies the contacts you choose into People, in your own vault on this phone.

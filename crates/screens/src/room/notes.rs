@@ -26,7 +26,7 @@ pub const TRASH: &str = "notes/trash";
 
 const EN: Locale = Locale::En;
 const MAX_NAME_CHARS: usize = 200;
-const FILTER_PINNED: &str = "filter/pinned";
+const FILTER_STARRED: &str = "filter/starred";
 const FILTER_ABOUT_PEOPLE: &str = "filter/about-people";
 const FILTER_ABOUT_EVENTS: &str = "filter/about-events";
 const SORT_UPDATED: &str = "sort/updated";
@@ -99,13 +99,6 @@ pub fn registry() -> Registry {
                 }
                 if let Some(id) = rest.strip_suffix("/linked") {
                     return Some(Box::new(NoteLinkedSheet { id: id.to_owned() }));
-                }
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("notes/note/{id}"),
-                        words::title(EN),
-                    )));
                 }
                 if let Some(page) = super::versions::resolve_restoring(
                     "notes/note",
@@ -194,12 +187,6 @@ fn today_iso(now_ms: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = y + i64::from(m <= 2);
     format!("{year:04}-{m:02}-{d:02}")
-}
-
-fn prefix_upper(prefix: &str) -> String {
-    let mut upper = prefix.to_owned();
-    upper.push('\u{10FFFF}');
-    upper
 }
 
 fn draft_key(door: &dyn Door, kind: &str) -> Option<String> {
@@ -298,13 +285,16 @@ fn handle_more_or_nav(tag: &str) -> Option<Outcome> {
 
 fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::RoomMenu {
     let id = &note.id;
-    let pin_act = if note.pinned {
+    let star_act = if note.starred {
         Act::new(
-            "flag.clear/pinned",
-            json!({ "flag": "pinned", "ids": [id] }),
+            "flag.clear/starred",
+            json!({ "flag": "starred", "ids": [id] }),
         )
     } else {
-        Act::new("flag.set/pinned", json!({ "flag": "pinned", "ids": [id] }))
+        Act::new(
+            "flag.set/starred",
+            json!({ "flag": "starred", "ids": [id] }),
+        )
     };
     let mut trash = blocks::menu_item(
         sel,
@@ -313,10 +303,10 @@ fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::Ro
         Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
     );
     trash.destructive = true;
-    let pin_label = if note.pinned {
-        words::menu_unpin(EN)
+    let star_label = if note.starred {
+        words::menu_unstar(EN)
     } else {
-        words::menu_pin(EN)
+        words::menu_star(EN)
     };
     let items = vec![
         blocks::menu_item(
@@ -327,9 +317,9 @@ fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::Ro
         ),
         blocks::menu_item(
             sel,
-            &format!("{prefix}/{id}/menu/pin"),
-            &pin_label,
-            Handler::Act(pin_act),
+            &format!("{prefix}/{id}/menu/star"),
+            &star_label,
+            Handler::Act(star_act),
         ),
         blocks::menu_item(
             sel,
@@ -426,12 +416,16 @@ fn build_note_row(
 /// is a mention chip, another item a link in its app's colour, a title nothing carries a missing
 /// link. A title the rows do not hold yet (words not saved) is a plain link.
 fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::RoomRichLine> {
-    let mut targets: BTreeMap<String, Option<(String, String)>> = BTreeMap::new();
+    let mut targets: BTreeMap<String, Option<(String, String, String)>> = BTreeMap::new();
     if let Some(id) = id
         && let Ok(rows) = b.run(&reads::MENTIONS, &Args::new().text("id", id))
     {
         for row in rows.rows {
-            let target = row.to_id.zip(row.target_kind);
+            let target = row
+                .to_id
+                .zip(row.target_kind)
+                .zip(row.target_title)
+                .map(|((id, kind), title)| (id, kind, title));
             let slot = targets
                 .entry(row.wikilink.to_ascii_lowercase())
                 .or_insert(None);
@@ -451,7 +445,8 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
         &mut b.sel,
         body,
         |sel, title| match targets.get(&title.to_ascii_lowercase()) {
-            Some(Some((to_id, kind))) => rich_text::LinkTarget {
+            Some(Some((to_id, kind, label))) => rich_text::LinkTarget {
+                label: Some(label.clone()),
                 kind: if kind == "person" {
                     wire::RoomRichSpanKind::Mention
                 } else {
@@ -466,6 +461,7 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
             Some(None) => {
                 missing += 1;
                 rich_text::LinkTarget {
+                    label: None,
                     kind: wire::RoomRichSpanKind::Missing,
                     hue_key: String::new(),
                     selector_id: sel.on(
@@ -475,6 +471,7 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
                 }
             }
             None => rich_text::LinkTarget {
+                label: None,
                 kind: wire::RoomRichSpanKind::Link,
                 hue_key: String::new(),
                 selector_id: String::new(),
@@ -572,11 +569,11 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
         ),
         blocks::menu_item(
             sel,
-            "selection/pin",
-            &words::menu_pin(EN),
+            "selection/star",
+            &words::menu_star(EN),
             Handler::Act(Act::new(
-                "flag.set/pinned",
-                json!({ "flag": "pinned", "ids": ids }),
+                "flag.set/starred",
+                json!({ "flag": "starred", "ids": ids }),
             )),
         ),
         trash,
@@ -587,7 +584,7 @@ fn short_day(door: &dyn super::door::Door, iso: &str) -> String {
     super::said::day(EN, door, iso)
 }
 
-fn kind_noun(kind: &str) -> String {
+pub(super) fn kind_noun(kind: &str) -> String {
     match kind {
         "note" => words::noun_note(EN),
         "person" => words::noun_person(EN),
@@ -647,7 +644,7 @@ impl RoomScreen for NotesList {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let notebooks = notebook_titles(b);
-        let only_pinned = b.ui.is_filtered(FILTER_PINNED);
+        let only_starred = b.ui.is_filtered(FILTER_STARRED);
         let about_kind = if b.ui.is_filtered(FILTER_ABOUT_PEOPLE) {
             Some("person")
         } else if b.ui.is_filtered(FILTER_ABOUT_EVENTS) {
@@ -664,11 +661,11 @@ impl RoomScreen for NotesList {
                 &Args::new().text("kind", kind),
                 self.loaded,
             )
-        } else if only_pinned {
+        } else if only_starred {
             if self.sort == SORT_TITLE {
-                load_pages(b, &reads::PINNED_BY_TITLE, &Args::new(), self.loaded)
+                load_pages(b, &reads::STARRED_BY_TITLE, &Args::new(), self.loaded)
             } else {
-                load_pages(b, &reads::PINNED, &Args::new(), self.loaded)
+                load_pages(b, &reads::STARRED, &Args::new(), self.loaded)
             }
         } else if self.sort == SORT_TITLE {
             load_pages(b, &reads::LIST_BY_TITLE, &Args::new(), self.loaded)
@@ -715,13 +712,13 @@ impl RoomScreen for NotesList {
             } as u64,
         );
 
-        let mut filter_pinned = blocks::menu_item(
+        let mut filter_starred = blocks::menu_item(
             &mut b.sel,
-            FILTER_PINNED,
-            &words::filter_pinned(EN),
-            Handler::Filter(FILTER_PINNED.to_owned()),
+            FILTER_STARRED,
+            &words::filter_starred(EN),
+            Handler::Filter(FILTER_STARRED.to_owned()),
         );
-        filter_pinned.checked = only_pinned;
+        filter_starred.checked = only_starred;
         let mut about_people = blocks::menu_item(
             &mut b.sel,
             FILTER_ABOUT_PEOPLE,
@@ -757,7 +754,7 @@ impl RoomScreen for NotesList {
             vec![
                 blocks::menu_section(
                     &words::filter_section_show(EN),
-                    vec![filter_pinned, about_people, about_events],
+                    vec![filter_starred, about_people, about_events],
                 ),
                 blocks::menu_section(
                     &words::filter_section_sort(EN),
@@ -791,7 +788,7 @@ impl RoomScreen for NotesList {
                     None,
                 ));
             }
-        } else if !only_pinned && about_kind.is_none() && !first::holds(b, "note") {
+        } else if !only_starred && about_kind.is_none() && !first::holds(b, "note") {
             content.push(first_open_card(b));
             let starters: Vec<_> = rows
                 .iter()
@@ -818,22 +815,22 @@ impl RoomScreen for NotesList {
                     .into_block(),
             );
         } else {
-            let (pinned_rows, regular_rows): (Vec<_>, Vec<_>) =
-                if !only_pinned && about_kind.is_none() && term.is_empty() {
-                    rows.iter().partition(|r| r.pinned)
+            let (starred_rows, regular_rows): (Vec<_>, Vec<_>) =
+                if !only_starred && about_kind.is_none() && term.is_empty() {
+                    rows.iter().partition(|r| r.starred)
                 } else {
                     (Vec::new(), rows.iter().collect())
                 };
 
-            if !pinned_rows.is_empty() {
-                let blocks_pinned: Vec<_> = pinned_rows
+            if !starred_rows.is_empty() {
+                let blocks_starred: Vec<_> = starred_rows
                     .iter()
                     .map(|row| {
                         let sel_on = b.ui.is_picked(&row.id);
                         build_note_row(
                             b.door,
                             &mut b.sel,
-                            "pinned",
+                            "starred",
                             row,
                             &RowLabels {
                                 notebooks: &notebooks,
@@ -845,8 +842,8 @@ impl RoomScreen for NotesList {
                     })
                     .collect();
                 content.push(
-                    blocks::section(&mut b.sel, "section/pinned", &words::section_pinned(EN))
-                        .blocks(blocks_pinned)
+                    blocks::section(&mut b.sel, "section/starred", &words::section_starred(EN))
+                        .blocks(blocks_starred)
                         .into_block(),
                 );
             }
@@ -887,7 +884,7 @@ impl RoomScreen for NotesList {
         let mut built = room(wire::RoomKind::AppPlace, NOTES)
             .title(&words::title(EN))
             .subtitle(&count_str)
-            .filter(&mut b.sel, filter_menu, b.ui)
+            .filter_select(&mut b.sel, filter_menu, b.ui)
             .key(
                 &mut b.sel,
                 "header/add",
@@ -1495,9 +1492,11 @@ impl RoomScreen for JournalList {
         }
 
         let band = notes_band(&mut b.sel, JOURNAL);
+        let journal_menu = blocks::menu("journal-filter-menu", Vec::new(), &mut b.sel);
         room(wire::RoomKind::AppPlace, JOURNAL)
             .title(&words::title(EN))
             .subtitle(&count_str)
+            .filter_select(&mut b.sel, journal_menu, b.ui)
             .key(
                 &mut b.sel,
                 "header/add",
@@ -1688,6 +1687,7 @@ struct NoteEditor {
     autosave_phase: wire::RoomAutosavePhase,
     autosave_label: String,
     trigger: Option<(String, String)>,
+    pins: Vec<(String, String)>,
 }
 
 impl NoteEditor {
@@ -1705,6 +1705,7 @@ impl NoteEditor {
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
             trigger: None,
+            pins: Vec::new(),
         }
     }
 
@@ -1721,6 +1722,7 @@ impl NoteEditor {
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
             trigger: None,
+            pins: Vec::new(),
         }
     }
 }
@@ -1734,7 +1736,7 @@ impl RoomScreen for NoteEditor {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let mut pinned = false;
+        let mut starred = false;
         let mut counts = MenuCounts::default();
         let mut subtitle: Option<String> = None;
         let mut assets_blocks = Vec::new();
@@ -1772,7 +1774,7 @@ impl RoomScreen for NoteEditor {
                 self.notebook_id = note.parent_id.clone();
                 self.loaded = true;
             }
-            pinned = note.pinned;
+            starred = note.starred;
             subtitle = Some(editor_line(b, &note));
             let arrived_label = note.arrived_label;
 
@@ -1819,43 +1821,25 @@ impl RoomScreen for NoteEditor {
                 .run(&entity_reads::LINKED, &Args::new().text("id", &id))
                 .map_or(0, |links| links.rows.len() as u64);
 
+            if counts.versions > 0 {
+                footer_blocks.push(blocks::earlier_versions(
+                    &mut b.sel,
+                    &words::versions_summary(EN, counts.versions),
+                    u32::try_from(counts.versions).unwrap_or(u32::MAX),
+                    Handler::Open(format!("notes/note/{id}/versions")),
+                ));
+            }
+
             if let Some(label) = arrived_label {
                 let line = fill(&shared::origin_line(EN), &[("label", &label)]);
                 footer_blocks.push(blocks::origin(&mut b.sel, &line, None));
             }
         }
 
-        let suggest = self.trigger.as_ref().map(|(trig, query)| {
-            let kind = if trig == "@" { "person" } else { "note" };
-            let upper = prefix_upper(query);
-            let candidates = b
-                .run(
-                    &reads::MENTION_SUGGEST,
-                    &Args::new()
-                        .text("kind", kind)
-                        .text("prefix", query)
-                        .text("upper", &upper),
-                )
-                .map(|a| {
-                    a.rows
-                        .into_iter()
-                        .map(|c| wire::RoomNoteMentionCandidate {
-                            selector_id: b.sel.on(
-                                format!("suggest/{}", c.id),
-                                Handler::Tag(format!("suggest:{}", c.title)),
-                            ),
-                            title: c.title,
-                            noun: kind_noun(&c.kind),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            wire::RoomNoteMentionSuggest {
-                trigger: trig.clone(),
-                query: query.clone(),
-                candidates,
-            }
-        });
+        let suggest = self
+            .trigger
+            .clone()
+            .map(|(trig, query)| super::mention::sheet(b, "suggest", trig, query));
 
         let rich = rich_lines(b, self.id.as_deref(), &self.body);
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
@@ -1893,13 +1877,16 @@ impl RoomScreen for NoteEditor {
         }
 
         if let Some(id) = &self.id {
-            let pin_act = if pinned {
+            let star_act = if starred {
                 Act::new(
-                    "flag.clear/pinned",
-                    json!({ "flag": "pinned", "ids": [id] }),
+                    "flag.clear/starred",
+                    json!({ "flag": "starred", "ids": [id] }),
                 )
             } else {
-                Act::new("flag.set/pinned", json!({ "flag": "pinned", "ids": [id] }))
+                Act::new(
+                    "flag.set/starred",
+                    json!({ "flag": "starred", "ids": [id] }),
+                )
             };
             let mut trash = blocks::menu_item(
                 &mut b.sel,
@@ -1908,10 +1895,10 @@ impl RoomScreen for NoteEditor {
                 Handler::Tag("trash".to_owned()),
             );
             trash.destructive = true;
-            let pin_label = if pinned {
-                words::menu_unpin(EN)
+            let star_label = if starred {
+                words::menu_unstar(EN)
             } else {
-                words::menu_pin(EN)
+                words::menu_star(EN)
             };
             trash.icon = "Trash".to_owned();
             let icon = |mut item: wire::RoomMenuItem, icon: &str| {
@@ -1935,11 +1922,11 @@ impl RoomScreen for NoteEditor {
                             icon(
                                 blocks::menu_item(
                                     &mut b.sel,
-                                    "header/menu/pin",
-                                    &pin_label,
-                                    Handler::Act(pin_act),
+                                    "header/menu/star",
+                                    &star_label,
+                                    Handler::Act(star_act),
                                 ),
-                                "Pin",
+                                "Star",
                             ),
                             counted(
                                 blocks::menu_item(
@@ -2038,7 +2025,11 @@ impl RoomScreen for NoteEditor {
             self.rev += 1;
             return self.autosave(e);
         }
-        if let Some(title) = tag.strip_prefix("suggest:") {
+        if let Some(picked) = tag.strip_prefix("suggest:") {
+            let Some((id, title)) = picked.split_once(':') else {
+                return Outcome::refuse(&shared::read_failed(EN));
+            };
+            self.pins.push((title.to_owned(), id.to_owned()));
             if let Some((trigger, query)) = self.trigger.take() {
                 let needle = format!("{trigger}{query}");
                 if let Some(start) = self.body.rfind(&needle) {
@@ -2074,6 +2065,13 @@ impl RoomScreen for NoteEditor {
 }
 
 impl NoteEditor {
+    fn pin_input(&self) -> serde_json::Value {
+        self.pins
+            .iter()
+            .map(|(title, id)| json!({ "title": title, "id": id }))
+            .collect()
+    }
+
     fn autosave(&mut self, e: &mut Event<'_>) -> Outcome {
         // Empty titles are intentional: the visible title is derived from the current body at
         // render time, so editing its first line never freezes stale derived text in storage.
@@ -2089,6 +2087,7 @@ impl NoteEditor {
                 "title": title,
                 "body": self.body,
                 "expected_rev": expected_rev,
+                "mentions": self.pin_input(),
             });
             if let Some(day) = &self.journal_on {
                 input["journal_on"] = json!(day);
@@ -2115,6 +2114,7 @@ impl NoteEditor {
                 "id": id,
                 "title": title,
                 "body": self.body,
+                "mentions": self.pin_input(),
             });
             if let Some(book) = &self.notebook_id {
                 input["notebook_id"] = json!(book);
@@ -2225,7 +2225,7 @@ impl RoomScreen for NoteAttachmentsSheet {
     }
 }
 
-/// The note menu's Linked to: what the note links to, the notes that mention it, and Add link.
+/// The note menu's Linked to: what the note links to and the notes that mention it.
 struct NoteLinkedSheet {
     id: String,
 }
@@ -2237,55 +2237,12 @@ impl RoomScreen for NoteLinkedSheet {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let title = stored_title(b, &self.id);
-        let mut linked_rows = Vec::new();
-        if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &self.id)) {
-            for target_id in links.rows {
-                if let Ok(meta) = b.run(
-                    &entity_reads::META_BY_ID,
-                    &Args::new().text("id", &target_id),
-                ) && let Some(target) = meta.rows.into_iter().next()
-                {
-                    linked_rows.push(
-                        blocks::row(
-                            &mut b.sel,
-                            &format!("linked/{}", target.id),
-                            &target.title,
-                            Handler::Open(super::home::route_for_entity(&target.kind, &target.id)),
-                        )
-                        .meta(&kind_noun(&target.kind))
-                        .menu(super::link_picker::unlink_menu(&mut b.sel, &target.id))
-                        .build(),
-                    );
-                }
-            }
-        }
-        let add_link = blocks::action(
-            &mut b.sel,
-            "footer/linked/add",
-            &words::footer_add_link(EN),
-            "",
-            Handler::Open(format!("notes/note/{}/link", self.id)),
-        );
-        let mut content = vec![blocks::linked(linked_rows, Some(add_link))];
-        if let Ok(backlinks) = b.run(
-            &entity_reads::MENTIONED_IN,
-            &Args::new().text("id", &self.id),
-        ) && !backlinks.rows.is_empty()
-        {
-            let items: Vec<_> = backlinks
-                .rows
-                .iter()
-                .map(|row| {
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("backlink/{}", row.id),
-                        &row.title,
-                        Handler::Open(format!("notes/note/{}", row.id)),
-                    )
-                    .build()
-                })
-                .collect();
-            content.push(blocks::mentioned_in(&words::footer_mentioned(EN), items));
+        let mut content = Vec::new();
+        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+            content.extend(connected.linked);
+            content.extend(connected.mentioned);
+            content.extend(connected.unlinked);
+            content.extend(connected.around);
         }
         room(wire::RoomKind::Sheet, &self.key())
             .title(&title)

@@ -475,17 +475,6 @@ fn emit_review_room_artifacts_when_opted_in() {
         &mut fixtures,
     );
 
-    let link_picker = open(&people, &format!("person/{PERSON}/link"), "home", false);
-    stage_fixture(
-        &root,
-        "people_link_picker.pb",
-        &link_picker,
-        &format!("person/{PERSON}/link"),
-        "Link picker with another registered person available; no link has been committed",
-        "room_link_picker::link_picker_adds_a_search_result_and_undoes_the_link",
-        &mut fixtures,
-    );
-
     // Earlier detail sheets were opened on this tab after the root snapshot;
     // reopen the actual list before tapping its selector.
     let people_root = open(&people, "people", "home", true);
@@ -1327,8 +1316,27 @@ fn emit_locker_wall_fixture_when_opted_in() {
 fn fresh_calendar_year_room_bytes() -> Vec<u8> {
     let calendar_dir = tempfile::tempdir().expect("Calendar fixture vault directory");
     let calendar = phone(calendar_dir.path());
+    command(
+        &calendar,
+        "container.create",
+        json!({ "id": "01900000-0000-7000-8000-0000000c0001", "kind": "calendar", "title": "Family", "color": "petrol" }),
+        "year-fixture-calendar",
+    );
+    command(
+        &calendar,
+        "event.propose",
+        json!({
+            "id": "01900000-0000-7000-8000-0000000c0002",
+            "title": "Morning standup",
+            "starts": "2026-11-02T09:00",
+            "ends": "2026-11-02T09:30",
+            "timing": "floating",
+            "calendar_id": "01900000-0000-7000-8000-0000000c0001"
+        }),
+        "year-fixture-event",
+    );
     let month = open(&calendar, "calendar", "calendar", true);
-    let year = tap(&calendar, &month, "view/year");
+    let year = tap(&calendar, &month, "key/view/menu/year");
     let room = year.room.expect("Calendar Year Room");
     assert_eq!(room.key, "calendar");
     let Some(wire::room::State::Ready(ready)) = room.state.as_ref() else {
@@ -1354,7 +1362,7 @@ fn fresh_calendar_year_room_bytes() -> Vec<u8> {
         .iter()
         .find(|day| day.day == "2026-11-01")
         .expect("first date of November");
-    assert_eq!(november_first.month_label, "November 2026");
+    assert_eq!(november_first.month_label, "November");
     room.encode_to_vec()
 }
 

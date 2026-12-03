@@ -140,17 +140,17 @@ fn the_trash_the_missing_the_undated_and_the_duplicates() {
     // The photo was validly claimed when its bytes were present; a later local file loss is
     // counted, not written, by the archive.
     let missing = w.photo(b"far away", "image/jpeg", json!({}));
-    let hash =
-        w.scratch
-            .vault
-            .read(|connection| {
-                Ok(connection.query_row(
-                    "SELECT blob FROM photo WHERE id = ?1",
-                    [&missing],
-                    |row| row.get::<_, String>(0),
-                )?)
-            })
-            .expect("a blob reference");
+    let hash = w
+        .scratch
+        .vault
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT blob FROM photo WHERE id = ?1",
+                [common::bind_id(&missing)],
+                common::first_column::<String>,
+            )?)
+        })
+        .expect("a blob reference");
     assert!(
         w.scratch
             .vault
@@ -176,8 +176,8 @@ fn the_trash_the_missing_the_undated_and_the_duplicates() {
         .vault
         .read(|c| {
             Ok(c.query_row(
-                "SELECT strftime('%Y-%m-%d %H%M%S', created_at) FROM entity WHERE id = ?1",
-                [&undated],
+                "SELECT strftime('%Y-%m-%d %H%M%S', created_at / 1000, 'unixepoch') FROM entity WHERE id = ?1",
+                [common::bind_id(&undated)],
                 |r| r.get::<_, String>(0),
             )?)
         })

@@ -23,7 +23,5 @@ room pushed_page key="locker/item/019a1111-1111-7111-8111-111111111111" secure
     section #section/files "Private files"
       facts
         fact "Protected file" kind=secret sealed
-    linked
-      add "Add link" #footer/linked/add
     earlier_versions "Earlier versions" count=1 #earlier
     prose "Created 26 Nov 2026 · Password changed 26 Nov 2026"

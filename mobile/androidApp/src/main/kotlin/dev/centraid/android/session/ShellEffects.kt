@@ -4,10 +4,12 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.CalendarContract
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import centraid.core.v1.BackgroundStatus
@@ -92,6 +94,9 @@ internal class ShellEffects(
     @Volatile var ui: UiHost? = null
     private val watches = ConcurrentHashMap<String, List<android.database.ContentObserver>>()
     private val pendingWatchTriggers = ConcurrentHashMap.newKeySet<String>()
+
+    /** The photo library changed since the last pass that checked it for deletions. */
+    private val rollChanged = java.util.concurrent.atomic.AtomicBoolean(true)
     private val roomShellEffectPerformer = RoomShellEffectPerformer(::performShellVariant)
 
     private val browsing = GatewayBrowsing(this.context, scope)
@@ -194,7 +199,14 @@ internal class ShellEffects(
                 }
                 read.system == "files" -> withContext(Dispatchers.IO) { FollowReaders.files(context, core, read, folderRefs) }
                 read.system == "camera_roll" -> withContext(Dispatchers.IO) {
-                    CameraRollFollowReader.read(context, core, read.cursor)
+                    // The deletion check runs only after the library changed, and a check that
+                    // could not finish leaves the flag up for the next pass.
+                    val gone = if (rollChanged.getAndSet(false)) {
+                        RollDeletions.absent(context, core)
+                    } else {
+                        emptyList()
+                    }
+                    CameraRollFollowReader.read(context, core, read.cursor, gone)
                 }
                 read.system == "health" -> withContext(Dispatchers.IO) {
                     HealthFollowReader.read(context, read, requireNotNull(healthGranted)).also { answerGrant = it.grant }.inputJson
@@ -233,6 +245,14 @@ internal class ShellEffects(
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
                 }
                 asShell(start(intent))
+            }
+            effect.open_url != null -> {
+                val address = effect.open_url!!.url
+                if (phoneOpenable(address)) {
+                    openAddress(Uri.parse(address))
+                } else {
+                    ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNSUPPORTED))
+                }
             }
             effect.clipboard_copy != null -> copyToClipboard(effect.clipboard_copy!!)
             effect.permission_status != null -> permissionStatus(effect.permission_status!!.kind)
@@ -279,6 +299,20 @@ internal class ShellEffects(
     private fun asShell(result: EffectResult) = when {
         result.done != null -> ShellEffectResult(done = ShellDone())
         else -> ShellEffectResult(failed = ShellFailed(reason = result.failed?.reason ?: EffectReason.FAILED))
+    }
+
+    private suspend fun openAddress(address: Uri): ShellEffectResult {
+        val uid = address.getQueryParameter("uid")
+        val target = if (address.authority == CALENDAR_AUTHORITY && uid != null) {
+            val row = withContext(Dispatchers.IO) {
+                calendarRowOf({ u, p, sel, args, sort -> context.contentResolver.query(u, p, sel, args, sort) }, uid)
+            }
+                ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+            ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, row)
+        } else {
+            address
+        }
+        return asShell(start(Intent(Intent.ACTION_VIEW, target)))
     }
 
     private suspend fun copyToClipboard(copy: centraid.core.v1.ShellClipboardCopy): ShellEffectResult {
@@ -387,6 +421,7 @@ internal class ShellEffects(
             val observers = uris.map { uri ->
                 object : android.database.ContentObserver(null) {
                     override fun onChange(selfChange: Boolean) {
+                        if (system == "camera_roll") rollChanged.set(true)
                         if (!pendingWatchTriggers.add(system)) return
                         scope.launch {
                             try {
@@ -606,6 +641,31 @@ internal class ShellEffects(
     private fun clipboard(): ClipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
     private fun failed(reason: String) = EffectResult(failed = EffectFailed(reason = reason))
+}
+
+private const val CALENDAR_AUTHORITY = "com.android.calendar"
+
+/** The row of the phone Calendar event with this iCalendar UID, or null when it is gone or unreadable. */
+internal fun calendarRowOf(query: PhoneStoreQuery, uid: String): Long? = try {
+    query(
+        CalendarContract.Events.CONTENT_URI,
+        arrayOf(CalendarContract.Events._ID),
+        "${CalendarContract.Events.UID_2445} = ? AND ${CalendarContract.Events.DELETED} = 0",
+        arrayOf(uid),
+        null,
+    )?.use { if (it.moveToFirst()) it.getLong(0) else null }
+} catch (_: SecurityException) {
+    null
+}
+
+/** The addresses a room may open in the phone's own apps: the web, Mail, and Calendar's events. */
+internal fun phoneOpenable(address: String): Boolean {
+    val uri = runCatching { java.net.URI(address) }.getOrNull() ?: return false
+    return when (uri.scheme?.lowercase()) {
+        "https", "http", "mailto" -> true
+        "content" -> uri.authority == CALENDAR_AUTHORITY
+        else -> false
+    }
 }
 
 internal fun performKeychain(

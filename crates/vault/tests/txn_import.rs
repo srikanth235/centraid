@@ -95,7 +95,7 @@ fn shared_csv_reader_and_atomic_import_keep_identity_and_one_undo() {
         1
     );
     assert_eq!(
-        w.one::<String>(&format!("SELECT title FROM entity WHERE id = '{id}'"), &[]),
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&id]),
         "My Cafe",
         "the member's title remains their edit"
     );

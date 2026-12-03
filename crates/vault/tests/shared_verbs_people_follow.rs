@@ -29,7 +29,7 @@ fn followed(w: &World, external_id: &str) -> Option<String> {
             Ok(c.query_row(
                 "SELECT entity_id FROM source WHERE external_id = ?1",
                 [external_id],
-                |row| row.get::<_, Option<String>>(0),
+                common::first_column::<Option<String>>,
             )
             .ok()
             .flatten())
@@ -43,7 +43,7 @@ fn field(w: &World, id: &str, column: &str) -> Option<String> {
 
 fn raw(w: &World, sql: &str) {
     w.commit(|tx| {
-        tx.connection().execute_batch(sql)?;
+        tx.connection().execute_batch(&common::blob_ids(sql))?;
         Ok(())
     });
 }
@@ -165,7 +165,7 @@ fn an_assistant_edit_is_kept_as_the_members_value_on_the_next_follow_pass() {
         tx.set_actor(Actor::Assistant);
         tx.connection().execute(
             "UPDATE person SET role = 'Mathematician' WHERE id = ?1",
-            [&id],
+            [common::bind_id(&id)],
         )?;
         Ok(())
     });
@@ -339,7 +339,7 @@ fn a_record_with_no_name_is_counted_and_left_out_and_the_owner_is_nobodys_record
     let refused = w.vault().commit(|tx| {
         tx.connection().execute(
             "UPDATE source SET entity_id = ?1, entity_kind = 'person' WHERE external_id = 'me'",
-            [&owner],
+            [common::bind_id(&owner)],
         )?;
         Ok(())
     });
@@ -350,7 +350,8 @@ fn a_record_with_no_name_is_counted_and_left_out_and_the_owner_is_nobodys_record
 }
 
 #[test]
-fn a_record_is_matched_to_a_person_the_member_already_has_before_one_is_added() {
+fn a_record_is_never_merged_into_a_typed_person_by_name_and_a_replacement_phone_relinks_by_name_and_point()
+ {
     let w = World::new("contacts_match");
     let mine = id_of_add(&w, "Grace Hopper");
     w.ok("person.edit", json!({ "id": mine, "role": "Admiral" }));
@@ -364,31 +365,41 @@ fn a_record_is_matched_to_a_person_the_member_already_has_before_one_is_added() 
     );
     assert_eq!(
         (out["added"].as_u64(), out["matched"].as_u64()),
-        (Some(0), Some(1))
+        (Some(1), Some(0)),
+        "a bare name never merges into a person the member typed"
     );
-    assert_eq!(followed(&w, "c9").as_deref(), Some(mine.as_str()));
+    assert_ne!(followed(&w, "c9").as_deref(), Some(mine.as_str()));
     assert_eq!(
         field(&w, &mine, "role").as_deref(),
         Some("Admiral"),
-        "the member's own value stands over a match"
+        "the member's own person is untouched"
     );
-    assert_eq!(
-        field(&w, &mine, "nickname").as_deref(),
-        Some("Amazing Grace"),
-        "a blank takes the phone's word"
-    );
+    assert_eq!(field(&w, &mine, "nickname"), None);
     assert_eq!(
         w.one::<i64>("SELECT COUNT(*) FROM person", &[]),
-        2,
-        "the owner and hers"
+        3,
+        "the owner, hers and the phone's"
     );
-    // A person another source already follows is not a candidate.
-    let out = w.ok(
+    // A replacement phone of the same origin relinks a person it follows by name and a shared point.
+    let first = w.ok(
         "follow.contacts",
         json!({ "origin": { "ref": "google", "label": "Google", "device_id": "phone-1" },
-                "records": [{ "external_id": "g1", "device_id": "phone-1", "fields": { "title": "Grace Hopper" } }] }),
+                "records": [{ "external_id": "g1", "device_id": "phone-1", "fields": {
+                    "title": "Ada Lovelace", "points": [{ "kind": "email", "value": "ada@example.org" }] } }] }),
     );
-    assert_eq!(out["added"], 1);
+    assert_eq!(first["added"], 1);
+    let ada = followed(&w, "g1").expect("linked");
+    let second = w.ok(
+        "follow.contacts",
+        json!({ "origin": { "ref": "google", "label": "Google", "device_id": "phone-2" },
+                "records": [{ "external_id": "g2", "device_id": "phone-2", "fields": {
+                    "title": "ada lovelace", "points": [{ "kind": "email", "value": "ada@example.org" }] } }] }),
+    );
+    assert_eq!(
+        (second["added"].as_u64(), second["matched"].as_u64()),
+        (Some(0), Some(1))
+    );
+    assert_eq!(followed(&w, "g2").as_deref(), Some(ada.as_str()));
 }
 
 fn id_of_add(w: &World, title: &str) -> String {

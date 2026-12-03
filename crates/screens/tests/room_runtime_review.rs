@@ -91,31 +91,6 @@ fn tap(handle: &Handle, instance: u64, selector_id: &str) -> wire::RoomShown {
     .expect("tap rebuilds a room")
 }
 
-fn change_text(
-    handle: &Handle,
-    instance: u64,
-    selector_id: &str,
-    seq: u64,
-    value: &str,
-) -> wire::RoomShown {
-    room_call(
-        handle,
-        wire::room_request::Kind::Send(wire::RoomSend {
-            instance,
-            event: Some(wire::RoomEvent {
-                kind: Some(wire::room_event::Kind::Change(wire::RoomChange {
-                    selector_id: selector_id.to_owned(),
-                    seq,
-                    value: Some(wire::room_change::Value::Text(value.to_owned())),
-                })),
-            }),
-        }),
-    )
-    .into_iter()
-    .next()
-    .expect("text change rebuilds room")
-}
-
 fn active_notes(handle: &Handle) -> usize {
     let reader = Reader::open(handle.path()).expect("the reader opens");
     let mut after = None;
@@ -255,70 +230,6 @@ fn organizer_show_more_keeps_the_first_page_visible() {
     let both_pages = format!("{:?}", second.room);
     assert!(both_pages.contains(&format!("organize/move/{first}")));
     assert!(both_pages.contains(&format!("organize/move/{last}")));
-}
-
-#[test]
-fn link_picker_show_more_keeps_the_first_page_visible() {
-    let dir = tempfile::tempdir().expect("temporary vault");
-    let handle = phone(dir.path());
-    let source = handle
-        .command(
-            "note.create",
-            &json!({ "title": "Source note", "body": "" }),
-            "source-note",
-        )
-        .expect("source created")
-        .output["id"]
-        .as_str()
-        .expect("source id")
-        .to_owned();
-    let mut targets = Vec::new();
-    for index in 0..35 {
-        let output = handle
-            .command(
-                "note.create",
-                &json!({ "title": format!("Target {index:02}"), "body": "" }),
-                &format!("link-target-{index}"),
-            )
-            .expect("target created")
-            .output;
-        targets.push(output["id"].as_str().expect("target id").to_owned());
-    }
-    let picker = open(&handle, &format!("notes/note/{source}/link"), "notes");
-    let query_selector = ready(picker.room.as_ref().expect("picker room"))
-        .blocks
-        .iter()
-        .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::Form(form)) => form.fields.first(),
-            _ => None,
-        })
-        .expect("search field")
-        .selector_id
-        .clone();
-    let first_page = change_text(&handle, picker.instance, &query_selector, 1, "Target");
-    let first_page_text = format!("{:?}", first_page.room);
-    let final_target = targets.iter().max().expect("target exists");
-    assert!(!first_page_text.contains(&format!("target/{final_target}")));
-    let first_target_selector = ready(first_page.room.as_ref().expect("first results"))
-        .blocks
-        .iter()
-        .filter_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::Section(section)) => Some(section),
-            _ => None,
-        })
-        .flat_map(|section| &section.blocks)
-        .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::Row(row)) if row.selector_id.starts_with("target/") => {
-                Some(row.selector_id.clone())
-            }
-            _ => None,
-        })
-        .expect("first target row")
-        .replace("target/", "");
-    let second_page = tap(&handle, first_page.instance, "results/next");
-    let both_pages_text = format!("{:?}", second_page.room);
-    assert!(both_pages_text.contains(&format!("target/{final_target}")));
-    assert!(both_pages_text.contains(&format!("target/{first_target_selector}")));
 }
 
 #[test]

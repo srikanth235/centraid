@@ -21,6 +21,13 @@ fn open(path: &Path) -> Handle {
     ))
     .expect("the core opens");
     handle
+        .with_vault(|vault| {
+            // Reopening a founded vault refuses a second founding; the vault stays as it was.
+            let _ = vault.found("Household", "Ada");
+            Ok(())
+        })
+        .expect("the test vault is founded once");
+    handle
         .open_own_bytes(path.with_extension("bytes"))
         .expect("the test core has its normal content store");
     handle
@@ -178,20 +185,11 @@ fn stage_pdf(handle: &Handle) -> String {
 }
 
 fn put_device(handle: &Handle, key: &str, value: &str) {
-    let response = handle
-        .call(&wire::Request {
-            kind: Some(wire::request::Kind::Device(wire::DeviceRequest {
-                kind: Some(wire::device_request::Kind::Put(wire::DevicePut {
-                    key: key.to_owned(),
-                    value: value.to_owned(),
-                })),
-            })),
-        })
-        .expect("the device setting is written");
-    assert!(matches!(
-        response.kind,
-        Some(wire::response::Kind::Device(_))
-    ));
+    handle
+        .device()
+        .expect("the device store opens")
+        .put(key, value)
+        .expect("the core owns this device key");
 }
 
 #[test]
@@ -250,7 +248,6 @@ fn file_records(count: usize, blob: &str) -> Vec<Value> {
             let external_id = format!("file/{index:04}.pdf");
             json!({
                 "external_id": external_id,
-                "device_id": "this-phone",
                 "size": 20,
                 "fields": {
                     "title": format!("File {index:04}"),

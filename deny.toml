@@ -25,10 +25,17 @@ all-features = true
 # The advisory database is authoritative; unmaintained and unsound crates are
 # findings, not notes, and so is a yanked crate.
 yanked = "deny"
-# NO IGNORES. `RUSTSEC-2024-0436` (`paste`, unmaintained) stood here as the one
-# exception, transitive via iroh; iroh left the graph with #1080 and `paste`
-# with it, so there is no advisory left to excuse.
-ignore = []
+# One ignore, kept greppable. `RUSTSEC-2026-0543` (`chrono`, unmaintained) is in
+# Cargo.lock only through `wmi`, which `netwatch` (iroh, via centraid-gateway)
+# depends on under `cfg(target_os = "windows")`. Centraid builds and ships no
+# Windows binary, and `cargo tree -i chrono` is empty for every target it does
+# ship (Linux and macOS gateways, the iOS and Android cores); no first-party
+# crate names it. Remove this entry when iroh drops `wmi` or the lock drops
+# `chrono`. (`RUSTSEC-2024-0436`, `paste`, was the earlier exception, removed
+# with #1080.)
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; it is reached only through wmi on Windows targets (iroh's netwatch), which Centraid does not build or ship" },
+]
 
 [licenses]
 # The product ships these binaries. Copyleft obligations are a shipping

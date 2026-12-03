@@ -190,13 +190,6 @@ pub fn registry() -> Registry {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
             if let Some(rest) = key.strip_prefix("money/txn/") {
-                if let Some(id) = rest.strip_suffix("/link") {
-                    return Some(Box::new(super::link_picker::LinkPicker::new(
-                        id.to_owned(),
-                        format!("money/txn/{id}"),
-                        words::title(EN),
-                    )));
-                }
                 if let Some(page) = super::versions::resolve("money/txn", rest, &words::title(EN)) {
                     return Some(page);
                 }
@@ -645,10 +638,7 @@ fn month_bounds(year: i32, month: u32) -> (String, String) {
 
 /// This month's spending in the vault's currency as Home's Money widget words it: the finished
 /// amount and the month's name, or `None` when nothing was spent. Nothing is added across currencies.
-pub(super) fn month_spend(
-    b: &mut Build<'_>,
-    now_ms: i64,
-) -> Result<Option<(String, String)>, String> {
+pub(super) fn month_spend(b: &mut Build<'_>, now_ms: i64) -> Result<Option<String>, String> {
     let (y, m) = current_ym(now_ms);
     let (from_day, to_day) = month_bounds(y, m);
     let currency = try_vault_currency(b).map_err(|_| shared::read_failed(EN))?;
@@ -666,16 +656,13 @@ pub(super) fn month_spend(
     if outflow <= 0 {
         return Ok(None);
     }
-    Ok(Some((
-        crate::kit::money::compact(
-            &crate::kit::money::Amount::new(
-                outflow,
-                &currency,
-                u32::from(fmt_money::minor_units(&currency)),
-            ),
-            LOCALE_TAG,
+    Ok(Some(crate::kit::money::compact(
+        &crate::kit::money::Amount::new(
+            outflow,
+            &currency,
+            u32::from(fmt_money::minor_units(&currency)),
         ),
-        crate::kit::civil::month_name(EN, m),
+        LOCALE_TAG,
     )))
 }
 
@@ -1125,8 +1112,8 @@ impl RoomScreen for ActivityRoom {
                 "key/add",
                 wire::RoomKeyRole::Add,
                 "Plus",
-                &words::empty_action(EN),
-                Handler::Open(IMPORT_CSV.to_owned()),
+                &words::add_txn(EN),
+                Handler::Open(NEW_TXN.to_owned()),
             )
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
 
@@ -2153,8 +2140,6 @@ impl RoomScreen for TxnDetailRoom {
         let splits = required_rows!(&reads::TXN_SPLITS, Args::new().text("txn", &self.id));
         let sources = required_rows!(&reads::TXN_SOURCES, Args::new().text("txn", &self.id));
         let transfers = required_rows!(&reads::TXN_TRANSFER, Args::new().text("txn", &self.id));
-        let linked_ids = required_rows!(&reads::LINKED, Args::new().text("id", &self.id));
-        let mentioned = required_rows!(&reads::MENTIONED_IN, Args::new().text("id", &self.id));
         let attached = required_rows!(&entity_reads::ATTACHMENTS, Args::new().text("id", &self.id));
         let rev_count = match b.run(&reads::REVISIONS_COUNT, &Args::new().text("id", &self.id)) {
             Ok(answer) => answer.rows.into_iter().next().map_or(0, |count| count.0),
@@ -2454,43 +2439,11 @@ impl RoomScreen for TxnDetailRoom {
         let attach_menu = super::attachments::add_menu(&mut b.sel);
         blocks_out.push(blocks::attachments(att_rows, Some(attach_menu)));
 
-        let mut linked_rows = Vec::new();
-        for link in &linked_ids {
-            if let Ok(ans) = b.run(&reads::ENTITY_REF, &Args::new().text("id", &link.0))
-                && let Some(ent) = ans.rows.into_iter().next()
-            {
-                linked_rows.push(
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("linked/{}", ent.id),
-                        &ent.title,
-                        Handler::Tag(format!("open:{}:{}", ent.kind, ent.id)),
-                    )
-                    .meta(&ent.kind)
-                    .menu(super::link_picker::unlink_menu(&mut b.sel, &ent.id))
-                    .build(),
-                );
-            }
-        }
-        blocks_out.push(blocks::linked(
-            linked_rows,
-            Some(blocks::action(
-                &mut b.sel,
-                "linked/add",
-                &words::footer_add_link(EN),
-                "Link",
-                Handler::Tag("link:add".to_owned()),
-            )),
-        ));
-
-        if !mentioned.is_empty() {
-            let rows = mentioned
-                .iter()
-                .map(|m| {
-                    blocks::still_row(&mut b.sel, &format!("mention/{}", m.id), &m.title).build()
-                })
-                .collect();
-            blocks_out.push(blocks::mentioned_in(&words::footer_mentioned(EN), rows));
+        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+            blocks_out.extend(connected.linked);
+            blocks_out.extend(connected.mentioned);
+            blocks_out.extend(connected.unlinked);
+            blocks_out.extend(connected.around);
         }
 
         if rev_count > 0 {
@@ -2541,9 +2494,6 @@ impl RoomScreen for TxnDetailRoom {
         }
         if let Some(kind) = tag.strip_prefix("attach:") {
             return super::attachments::ask(kind, &self.id);
-        }
-        if tag == "link:add" {
-            return Outcome::push(&format!("money/txn/{}/link", self.id));
         }
         if tag == "share" {
             let reader = match e.door.reader() {
@@ -3280,6 +3230,8 @@ impl RoomScreen for TxnForm {
         if let Some(err) = &self.date_error {
             date_field = date_field.error(err);
         }
+        self.fields.takes_mentions("memo");
+        let memo_sheet = super::mention::field_sheet_in(b, &self.fields, "memo");
         let memo_field = form::text(
             &mut b.sel,
             &mut self.fields,
@@ -3288,7 +3240,8 @@ impl RoomScreen for TxnForm {
             wire::RoomTextKind::Line,
             "",
             MAX_TEXT,
-        );
+        )
+        .mentions(memo_sheet);
         let status_field = form::choice(
             &mut b.sel,
             "status",
@@ -3384,13 +3337,34 @@ impl RoomScreen for TxnForm {
             save,
         );
 
+        let mut content = Vec::new();
+        if self.editing_id.is_none() {
+            content.push(
+                blocks::row(
+                    &mut b.sel,
+                    "new/import",
+                    &words::more_import_csv(EN),
+                    Handler::Open(IMPORT_CSV.to_owned()),
+                )
+                .meta(&words::more_import_meta(EN))
+                .into_block(),
+            );
+        }
+        content.push(form_block);
         room(wire::RoomKind::Editor, &self.key())
             .title(&title)
-            .ready(vec![form_block])
+            .ready(content)
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(picked) = super::mention::pick(&mut self.fields, "memo", tag) {
+            if picked {
+                self.dirty = true;
+                self.persist_draft(e.door);
+            }
+            return Outcome::default();
+        }
         match tag {
             "amount" => {
                 if let Input::Integer(minor) = input {
@@ -3453,6 +3427,7 @@ impl RoomScreen for TxnForm {
             "title" | "memo" => {
                 if let Input::Text(text) = input {
                     self.fields.set_str(tag, text);
+                    self.fields.read_trigger(tag);
                     self.dirty = true;
                     self.persist_draft(e.door);
                 }
@@ -3621,6 +3596,7 @@ impl TxnForm {
                 if self.raw_amount_minor.is_some() {
                     obj.remove("amount_minor");
                 }
+                obj.insert("mentions".to_owned(), self.fields.pins("memo"));
                 if !memo.is_empty() {
                     obj.insert("memo".to_owned(), json!(memo));
                 }
@@ -3639,6 +3615,7 @@ impl TxnForm {
                     sentence: words::txn_saved(EN),
                     undo: done.undo,
                     refused: false,
+                    seq: 0,
                 }),
                 ..Outcome::default()
             }
@@ -3655,6 +3632,7 @@ impl TxnForm {
                 if !title.is_empty() {
                     obj.insert("title".to_owned(), json!(title));
                 }
+                obj.insert("mentions".to_owned(), self.fields.pins("memo"));
                 if !memo.is_empty() {
                     obj.insert("memo".to_owned(), json!(memo));
                 }
@@ -3672,6 +3650,7 @@ impl TxnForm {
                             sentence: words::txn_saved(EN),
                             undo: done.undo,
                             refused: false,
+                            seq: 0,
                         }),
                         ..Outcome::default()
                     }
@@ -4421,6 +4400,7 @@ impl RoomScreen for CsvImportRoom {
                                 sentence: summary.unwrap_or(done.sentence),
                                 undo: done.undo,
                                 refused: false,
+                                seq: 0,
                             }),
                             ..Outcome::default()
                         }
@@ -4887,6 +4867,7 @@ impl RoomScreen for NewAccountForm {
                                 sentence: words::account_saved(EN),
                                 undo: done.undo,
                                 refused: false,
+                                seq: 0,
                             }),
                             ..Outcome::default()
                         }
@@ -5278,6 +5259,7 @@ impl RoomScreen for CurrencyRoom {
                             sentence: words::currency_changed(EN),
                             undo: done.undo,
                             refused: false,
+                            seq: 0,
                         }),
                         ..Outcome::default()
                     },
@@ -5484,6 +5466,7 @@ impl RoomScreen for CheckpointForm {
                                 sentence: words::checkpoint_saved(EN),
                                 undo: done.undo,
                                 refused: false,
+                                seq: 0,
                             }),
                             ..Outcome::default()
                         }
@@ -5572,6 +5555,7 @@ impl RoomScreen for TrashAccountConfirm {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -7249,6 +7233,7 @@ impl RoomScreen for CategoryMergeConfirm {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -7521,6 +7506,7 @@ impl RoomScreen for PurgeConfirm {
                         sentence: words::purged(EN),
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -7570,6 +7556,7 @@ impl RoomScreen for EmptyTrashConfirm {
                         sentence: words::trash_emptied(EN),
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },

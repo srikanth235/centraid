@@ -6,7 +6,7 @@ room app_place key="health"
     tab "Workouts" sym="Gym" #tab/workouts
     menu title="Health" sheet #band/more/menu
       section
-        item "Follow Health" sym="Refresh" chevron #more/follow-health
+        item "Connect Health" secondary="Changes on your phone come in. Nothing here is written back." sym="Refresh" chevron #more/follow-health
         item "Vitals" secondary="Weight, blood pressure, glucose" sym="Heart" chevron #more/vitals
         item "Workout kinds" secondary="Names for your workouts" sym="Gym" chevron #more/kinds
         item "Export" secondary="Daily totals and workouts as a spreadsheet" sym="Upload" chevron #more/export

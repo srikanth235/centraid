@@ -32,10 +32,8 @@ entity.retitle,entity,retitle,,entity.retitle,one,,restore,none,direct:edit:titl
 entity.purge,entity,purge,,entity.purge,one,,none,outlined,handoff:destructive
 entity.empty_trash,entity,empty_trash,,entity.empty_trash,one,,none,outlined,handoff:destructive
 flag.set/starred,flag,set,starred,flag.set,set,,pair:flag.clear/starred,none,direct:star
-flag.set/pinned,flag,set,pinned,flag.set,set,,pair:flag.clear/pinned,none,direct:edit:pinned
 flag.set/archived,flag,set,archived,flag.set,set,,pair:flag.clear/archived,none,direct:archive
 flag.clear/starred,flag,clear,starred,flag.clear,set,,pair:flag.set/starred,none,direct:unstar
-flag.clear/pinned,flag,clear,pinned,flag.clear,set,,pair:flag.set/pinned,none,direct:edit:unpinned
 flag.clear/archived,flag,clear,archived,flag.clear,set,,pair:flag.set/archived,none,direct:unarchive
 tag.add,tag,add,,tag.add,set,,pair:tag.remove,none,direct:tag
 tag.remove,tag,remove,,tag.remove,set,,pair:tag.add,none,direct:untag
@@ -47,6 +45,10 @@ edge.remove/contains,edge,remove,contains,edge.remove,one,,pair:edge.add/contain
 edge.move,edge,move,,edge.move,one,,pair:edge.move,none,handoff:open
 link.add,link,add,,link.add,one,,pair:link.remove,none,direct:link
 link.remove,link,remove,,link.remove,one,,pair:link.add,none,direct:unlink
+link.add_mention,link,add_mention,,link.add_mention,one,,restore,none,handoff:open
+link.remove_mention,link,remove_mention,,link.remove_mention,one,,restore,none,handoff:open
+photo.mark_gone,photo,mark_gone,,photo.mark_gone,one,,restore,none,handoff:open
+photo.keep_here,photo,keep_here,,photo.keep_here,one,,restore,none,handoff:open
 concept.merge,concept,merge,,concept.merge,one,,none,outlined,handoff:destructive
 history.keep_version,history,keep_version,,history.keep_version,one,,restore,none,handoff:open
 history.restore_version,history,restore_version,,history.restore_version,one,,restore,none,handoff:open

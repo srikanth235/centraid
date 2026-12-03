@@ -27,8 +27,8 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
       row #date/7defe8e9-66d7-7ccc-85f1-fb6eac58e4bb "Birthday" meta="14 May" trailing="Remind me"
       row #about/met "How you met" meta="Design week 2024"
     section #section/vault "In your vault"
-      row #with/events/01900000-0000-7000-8000-000000000070 "Site visit" meta="Event · Sat 28 November"
-      row #with/catch_ups/01900000-0000-7000-8000-000000000080 "Call" meta="Touch"
+      row #with/01900000-0000-7000-8000-000000000070 "Site visit" meta="Event · Sat 28 November"
+      row #with/01900000-0000-7000-8000-000000000080 "Call" meta="Touch · Thu 26 November"
     attachments
       menu #attach/add
         section
@@ -37,11 +37,12 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
         section
           item "Scan" sym="Camera" #attach/add/scan
     linked "Linked to"
-      row #linked/01900000-0000-7000-8000-000000000090 "Reference board" meta="Note"
-        menu #linked/01900000-0000-7000-8000-000000000090/menu
-          section
-            item "Remove link" #linked/01900000-0000-7000-8000-000000000090/unlink
-      add "Add link" sym="Link" #footer/linked/add
+      row #linked/01900000-0000-7000-8000-000000000090 "Reference board" meta="Note" remove="Remove link to Reference board" #linked/01900000-0000-7000-8000-000000000090/remove
+    mentioned_in "Mentioned in"
+      row #backlink/01900000-0000-7000-8000-000000000060 "Kitchen plans" remove="Remove mention in Kitchen plans" #backlink/01900000-0000-7000-8000-000000000060/remove
+    mentioned_in "Around this"
+      row #around/01900000-0000-7000-8000-000000000080 "Call" meta="Item"
+      row #around/01900000-0000-7000-8000-000000000060 "Kitchen plans" meta="Note"
     section #with/notes "Notes"
       row #with/notes/01900000-0000-7000-8000-000000000060 "Kitchen plans"
     earlier_versions "4 earlier versions" count=4 #earlier

@@ -87,37 +87,53 @@ public fun HomeBand(
     tabs: List<ShellBandTab>,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    searchKey: BandSearchKey? = null,
 ) {
     Row(
         modifier
             // CAPPED AND CENTRED ON A WIDE SCREEN (ruling 27, #1202): Home and the Backup tab draw this band
             // outside a room, so the cap must be here as well as in the rooms.
             .readableColumn()
-            // THE BAND FLOATS (§G), never a flush bar. Its ground is the page's
-            // elevated surface — not `bg`, because a page colour does not
-            // float, and not `bgChrome`, which sinks on dark — and its edge is
-            // `lineStrong`, never the lighter `line`.
             .padding(
                 start = BandPolicy.BAND_INSET.dp,
                 end = BandPolicy.BAND_INSET.dp,
                 top = BandPolicy.BAND_TOP_GAP.dp,
             )
-            .bandFloor()
-            .bandGround(RoundedCornerShape(BandPolicy.BAND_RADIUS.dp))
-            .padding(BandPolicy.BAND_PLATE_PAD.dp)
-            .testTag("home-band"),
+            .bandFloor(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        tabs.forEach { place ->
-            BandTab(
-                iconKey = place.icon_key,
-                label = place.label,
-                // SPEAK WHAT IS PAINTED, and which place is the current one:
-                // both are Rust's words.
-                spoken = place.spoken,
-                selected = place.selected,
-                testTag = "home-band-${place.tab}",
-                onPress = { onSelect(place.tab) },
-                modifier = Modifier.weight(1f),
+        Row(
+            Modifier
+                .weight(1f)
+                // THE BAND FLOATS (§G), never a flush bar. Its ground is the page's
+                // elevated surface — not `bg`, because a page colour does not
+                // float, and not `bgChrome`, which sinks on dark — and its edge is
+                // `lineStrong`, never the lighter `line`.
+                .bandGround(RoundedCornerShape(BandPolicy.BAND_RADIUS.dp))
+                .padding(BandPolicy.BAND_PLATE_PAD.dp)
+                .testTag("home-band"),
+        ) {
+            tabs.forEach { place ->
+                BandTab(
+                    iconKey = place.icon_key,
+                    label = place.label,
+                    // SPEAK WHAT IS PAINTED, and which place is the current one:
+                    // both are Rust's words.
+                    spoken = place.spoken,
+                    selected = place.selected,
+                    testTag = place.tab,
+                    onPress = { onSelect(place.tab) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (searchKey != null) {
+            BandKey(
+                iconKey = "Search",
+                spoken = searchKey.label,
+                testTag = "band-search",
+                onPress = searchKey.onOpen,
             )
         }
     }

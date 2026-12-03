@@ -11,8 +11,18 @@ use centraid_vault::model::Kind;
 use common::world::{AT, World};
 use serde_json::json;
 
+/// The links as the member counts them: a link is two mirror `linked` edges, one from each end.
 fn link_rows(w: &World) -> i64 {
-    w.one("SELECT COUNT(*) FROM link", &[])
+    w.one::<i64>("SELECT COUNT(*) FROM edge WHERE rel = 'linked'", &[]) / 2
+}
+
+/// Links whose mirror edge is missing: none, since a link is written and removed from both ends.
+fn unmirrored(w: &World) -> i64 {
+    w.one(
+        "SELECT COUNT(*) FROM edge x WHERE x.rel = 'linked' AND NOT EXISTS (
+           SELECT 1 FROM edge y WHERE y.rel = 'linked' AND y.from_id = x.to_id AND y.to_id = x.from_id)",
+        &[],
+    )
 }
 
 #[test]
@@ -52,11 +62,8 @@ fn every_linkable_kind_links_to_every_other_in_either_order_and_the_rest_are_ref
         pairs,
         "a duplicate in either direction is the same row"
     );
-    // The lower id is always `a`.
-    assert_eq!(
-        w.one::<i64>("SELECT COUNT(*) FROM link WHERE a >= b", &[]),
-        0
-    );
+    // Every link stands from both ends.
+    assert_eq!(unmirrored(&w), 0);
 
     // What is not an item (a reading, a chat, a container, a label) is no end, as the kind's own
     // row says; the member reads why.
@@ -185,6 +192,7 @@ fn the_picker_lists_one_kind_by_typed_term_bounded_and_offers_nothing_that_is_no
     w.commit(|tx| {
         for (n, id) in ids.iter().enumerate() {
             tx.insert_entity_in(id, Kind::Task, &format!("Chore {n:03}"), None, AT)?;
+            common::world::host_row(tx.connection(), id, Kind::Task, None)?;
         }
         Ok(())
     });
@@ -221,8 +229,8 @@ fn a_title_written_in_a_notes_text_reads_in_text_from_both_ends_and_a_picked_lin
     // The note's own save writes its mentions; here the rows stand where it would put them.
     w.commit(|tx| {
         tx.connection().execute(
-            "INSERT INTO mention (note_id, ordinal, wikilink, to_id) VALUES (?1, 0, 'Packing list', ?2)",
-            [&host, &target],
+            "INSERT INTO mention (source_id, ordinal, wikilink, to_id) VALUES (?1, 0, 'Packing list', ?2)",
+            [common::bind_id(&host), common::bind_id(&target)],
         )?;
         Ok(())
     });
@@ -259,16 +267,16 @@ fn a_purged_item_takes_its_links_with_it_and_its_mentions_wait_for_a_title_again
     w.ok("link.add", json!({"a": &keep, "b": &gone}));
     w.commit(|tx| {
         tx.connection().execute(
-            "INSERT INTO mention (note_id, ordinal, wikilink, to_id) VALUES (?1, 0, 'Lisbon', ?2)",
-            [&host, &gone],
+            "INSERT INTO mention (source_id, ordinal, wikilink, to_id) VALUES (?1, 0, 'Lisbon', ?2)",
+            [common::bind_id(&host), common::bind_id(&gone)],
         )?;
         Ok(())
     });
     w.ok("entity.trash", json!({"id": &gone}));
     w.ok("entity.purge", json!({"id": &gone}));
-    assert_eq!(link_rows(&w), 0, "the link went by ON DELETE CASCADE");
+    assert_eq!(link_rows(&w), 0, "the link went by the purge");
     assert_eq!(
-        w.one::<Option<String>>("SELECT to_id FROM mention WHERE note_id = ?1", &[&host]),
+        w.one::<Option<String>>("SELECT to_id FROM mention WHERE source_id = ?1", &[&host]),
         None,
         "the mention is unresolved again, as the note's text reads"
     );
@@ -304,7 +312,10 @@ fn merging_one_item_into_another_moves_every_link_with_no_duplicate_either_way()
         "only the place is new to the survivor: the shared note was there, the pair itself is dropped"
     );
     assert_eq!(
-        w.one::<i64>("SELECT COUNT(*) FROM link WHERE a = ?1 OR b = ?1", &[&from]),
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM edge WHERE rel = 'linked' AND (from_id = ?1 OR to_id = ?1)",
+            &[&from]
+        ),
         0
     );
     let read = |id: &str| -> Vec<String> {
@@ -321,10 +332,7 @@ fn merging_one_item_into_another_moves_every_link_with_no_duplicate_either_way()
     let mut want = vec![shared, only_from, only_into];
     want.sort();
     assert_eq!(read(&into), want);
-    assert_eq!(
-        w.one::<i64>("SELECT COUNT(*) FROM link WHERE a >= b", &[]),
-        0
-    );
+    assert_eq!(unmirrored(&w), 0);
     // Two of different kinds, or the same one twice, are not a merge.
     assert!(
         w.vault()

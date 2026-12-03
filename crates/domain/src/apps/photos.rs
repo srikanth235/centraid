@@ -182,6 +182,24 @@ impl PlaceRow {
     }
 }
 
+/// A photograph whose camera-roll original the phone no longer holds ("Deleted on your phone").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RollGone {
+    pub id: String,
+    pub title: String,
+    pub blob: String,
+}
+
+impl RollGone {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            blob: blob_hash(row, "blob")?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrashedPhoto {
     pub id: String,
@@ -720,9 +738,34 @@ pub const TRASH_PHOTOS: Read<TrashedPhoto> = read(
     TrashedPhoto::of,
 );
 
+/// The live photographs the phone's camera roll no longer holds, newest mark first: the review
+/// "Deleted on your phone". The mark is the camera-roll source's `gone_at`, set only by a complete
+/// read, a delta that names the photo deleted, or the member's own delete from the phone.
+pub const ROLL_GONE: Read<RollGone> = read(
+    ReadDecl {
+        name: "photos.roll_gone",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, e.title, p.blob, s.gone_at, s.id AS source_id \
+              FROM source s INDEXED BY source_gone \
+              JOIN origin o ON o.id = s.origin_id \
+              JOIN entity e ON e.id = s.entity_id \
+              JOIN photo p ON p.id = e.id \
+              WHERE s.gone_at IS NOT NULL AND o.system = 'camera_roll' AND e.deleted_at IS NULL \
+                AND (s.gone_at, s.id) < (:a, :b) \
+              ORDER BY s.gone_at DESC, s.id DESC LIMIT :n",
+        params: &[],
+        reads: &["source", "origin", "entity", "photo"],
+        across: &[],
+        bound: 100,
+        cursor: &[desc_int("gone_at", "a"), desc_id("source_id", "b")],
+    },
+    RollGone::of,
+);
+
 pub const TRASH: Read<Trashed> = trash!("photos.trash", "'photo', 'album', 'place'");
 
 pub const READS: &[ReadDecl] = &[
+    ROLL_GONE.decl,
     LIBRARY.decl,
     LIBRARY_GRID.decl,
     BY_TAKEN.decl,

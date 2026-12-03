@@ -59,7 +59,9 @@ history.restore_many
 history.restore_version
 history.undo
 link.add
+link.add_mention
 link.remove
+link.remove_mention
 locker.add_item
 locker.counts
 locker.duplicate_item
@@ -106,6 +108,8 @@ person.set_avatar
 photo.add
 photo.edit
 photo.export_zip
+photo.keep_here
+photo.mark_gone
 photo.set_place
 place.add
 place.edit

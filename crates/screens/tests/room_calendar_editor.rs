@@ -465,7 +465,7 @@ fn a_phone_calendar_says_why_it_has_no_trash_until_its_follow_stops() {
         .find_map(|store| store.fills)
         .expect("the phone calendar fills a calendar");
     let page = render(&open(&handle, &format!("calendar/calendar/{home}/edit")));
-    assert!(page.contains("Read from your phone"), "{page}");
+    assert!(page.contains("Connected from your phone"), "{page}");
     assert!(!page.contains("Move to trash"), "{page}");
 
     let stopped = handle
@@ -481,4 +481,126 @@ fn a_phone_calendar_says_why_it_has_no_trash_until_its_follow_stops() {
         page.contains("Move to trash"),
         "a stopped follow frees it\n{page}"
     );
+}
+
+fn follow_meeting(handle: &Handle, external_id: &str, title: &str, organizer: bool) {
+    let mut guests =
+        vec![json!({ "name": "Sam", "email": "sam@example.com", "state": "accepted" })];
+    if organizer {
+        guests.push(json!({
+            "name": "Alex", "email": "alex@example.com", "state": "accepted", "organizer": true
+        }));
+    }
+    let followed = handle
+        .command(
+            "follow.calendar",
+            &json!({
+                "origin": { "ref": "calendar:work", "label": "work", "device_id": "phone-1" },
+                "complete": false,
+                "records": [{ "external_id": external_id, "device_id": "phone-1", "fields": {
+                    "title": title, "starts": "2026-06-15T09:00",
+                    "ends": "2026-06-15T10:00", "timing": "floating", "attendees": guests } }]
+            }),
+            "follow.calendar",
+        )
+        .expect("command runs");
+    assert_eq!(
+        followed.status,
+        centraid_vault::CommandStatus::Executed,
+        "{:?}",
+        followed.reason
+    );
+}
+
+fn open_on(handle: &Handle, platform: &str, key: &str) -> wire::RoomShown {
+    call(
+        handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: key.to_owned(),
+            tab: "calendar".to_owned(),
+            root: true,
+            time_zone: "UTC".to_owned(),
+            platform: platform.to_owned(),
+            ..Default::default()
+        }),
+    )
+    .remove(0)
+}
+
+#[test]
+fn an_invite_from_the_phone_offers_reply_in_calendar_and_nothing_else_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    follow_meeting(&handle, "uid:invite", "Budget sync", true);
+    follow_meeting(&handle, "uid:plain", "Lunch", false);
+
+    let invite = titled(&handle, "Budget sync").id;
+    let shown = open_on(&handle, "ios", &format!("calendar/event/{invite}"));
+    let page = render(&shown);
+    assert!(page.contains("Reply in Calendar"), "{page}");
+    assert!(!page.contains("Reply in Mail"), "{page}");
+
+    let tapped = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Room(wire::RoomRequest {
+                kind: Some(wire::room_request::Kind::Send(wire::RoomSend {
+                    instance: shown.instance,
+                    event: Some(wire::RoomEvent {
+                        kind: Some(tap("reply")),
+                    }),
+                })),
+            })),
+        })
+        .expect("room call answers")
+        .kind;
+    let Some(wire::response::Kind::Room(answer)) = tapped else {
+        panic!("not a room response: {tapped:?}");
+    };
+    let effect = answer
+        .effects
+        .first()
+        .expect("the tap asks the shell to open it");
+    assert!(
+        matches!(
+            &effect.kind,
+            Some(wire::shell_effect::Kind::OpenUrl(open)) if open.url == "calshow:803206800"
+        ),
+        "{:?}",
+        effect.kind
+    );
+
+    let plain = titled(&handle, "Lunch").id;
+    let page = render(&open_on(&handle, "ios", &format!("calendar/event/{plain}")));
+    assert!(
+        !page.contains("Reply in"),
+        "no organizer, no invite\n{page}"
+    );
+
+    let page = render(&open_on(&handle, "ios", &format!("calendar/event/{EVENT}")));
+    assert!(!page.contains("Reply in"), "a self-made event\n{page}");
+
+    let imported = "01900000-0000-7000-8000-000000000743";
+    let proposed = handle
+        .command(
+            "event.propose",
+            &json!({
+                "id": imported, "title": "Imported invite", "calendar_id": CALENDAR,
+                "starts": "2026-06-16T09:00", "ends": "2026-06-16T10:00", "timing": "floating",
+                "guests": [{ "address": "alex@example.com", "name": "Alex", "organizer": true }],
+                "arrived_via": "ics", "arrived_label": "invite.ics"
+            }),
+            "propose-ics",
+        )
+        .expect("command runs");
+    assert_eq!(proposed.status, centraid_vault::CommandStatus::Executed);
+    let page = render(&open_on(
+        &handle,
+        "ios",
+        &format!("calendar/event/{imported}"),
+    ));
+    assert!(
+        page.contains("Reply in Mail"),
+        "an .ics invite replies by mail\n{page}"
+    );
+    assert!(!page.contains("Reply in Calendar"), "{page}");
 }

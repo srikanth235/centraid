@@ -1,6 +1,10 @@
 room app_place key="notes/journal"
   header title="Notes" subtitle="1 entry"
     key add sym="Plus" "New entry" #header/add
+    filter clear=#filter/clear
+      menu #journal-filter-menu
+        section
+          item "Select" #filter/select
   band home=#band/home search=#band/search more=#band/more
     tab "Notes" sym="FileText" #tab/notes
     tab "Notebooks" sym="Book" #tab/notebooks
@@ -17,7 +21,7 @@ room app_place key="notes/journal"
         menu #journal/01900000-0000-7000-8000-000000001040/menu
           section
             item "Open" #journal/01900000-0000-7000-8000-000000001040/menu/open
-            item "Pin" #journal/01900000-0000-7000-8000-000000001040/menu/pin
+            item "Star" #journal/01900000-0000-7000-8000-000000001040/menu/star
             item "Share" #journal/01900000-0000-7000-8000-000000001040/menu/share
             item "Select" #journal/01900000-0000-7000-8000-000000001040/menu/select
             item "Move to trash" destructive #journal/01900000-0000-7000-8000-000000001040/menu/trash

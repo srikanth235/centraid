@@ -179,6 +179,18 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(pass.inputJson, #"{"origin":{"ref":"contacts","label":"Contacts"},"records":[],"complete":true}"#)
     }
 
+    func testCameraRollInputNamesWhatThePlatformDeletedAndOnlyThat() throws {
+        let none = try XCTUnwrap(RoomStore.cameraRollInputJSON(
+            cursor: "k|opaque", records: [], complete: true))
+        let nonePayload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(none.utf8)) as? [String: Any])
+        XCTAssertNil(nonePayload["gone"], "a walk says nothing of deletion")
+
+        let json = try XCTUnwrap(RoomStore.cameraRollInputJSON(
+            cursor: "k|opaque", records: [], complete: false, gone: ["asset-1", "asset-2"]))
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual(payload["gone"] as? [String], ["asset-1", "asset-2"])
+    }
+
     func testCameraRollPageUsesCursorAndStagedHashAndDoesNotInferDeletions() throws {
         let record: [String: Any] = [
             "external_id": "asset-local-id",

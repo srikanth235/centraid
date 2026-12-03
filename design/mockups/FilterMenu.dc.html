@@ -23,7 +23,7 @@ button{font:inherit;color:inherit}
       <button aria-label="Filter and sort, on" aria-expanded="true" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="var(--text-ink)" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6.5 7.5V19l-3 1.5v-8z"></path></svg>
       </button>
-      <button aria-label="Add to Docs" style="width: 44px; height: 44px; border-radius: 22px; border: none; background: var(--app-docs-fill); display: flex; align-items: center; justify-content: center;">
+      <button aria-label="Add to Docs" style="width: 44px; height: 44px; border-radius: 22px; border: none; background: var(--accent); display: flex; align-items: center; justify-content: center;">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
       </button>
     </div>
@@ -74,6 +74,8 @@ button{font:inherit;color:inherit}
   <!-- part:Filter variant="menu" t0="Clear filters" t1="Type · PDFs" t2="Modified · Any time" t3="Label · Any label" t4="Sort" t5="Date changed · Newest first" t6="Date changed · Oldest first" t7="Name · A to Z" t8="Name · Z to A" t9="Kind · A to Z" t10="Size · Largest first" t11="View" t12="List" -->
   <div role="menu" aria-label="Filter and sort, on" style="position: absolute; top: 106px; right: 16px; width: 262px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-bar); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); box-shadow: 0 6px 20px var(--shadow-card); overflow: hidden; font-size: 16px;">
     <div data-slot="t0" role="menuitem" style="display: flex; align-items: center; height: 44px; padding: 0 16px 0 40px;">Clear filters</div>
+    <div aria-hidden="true" style="height: 6px; background: var(--surface-line);"></div>
+    <div role="menuitem" style="display: flex; align-items: center; height: 44px; padding: 0 16px 0 40px;">Select</div>
     <div aria-hidden="true" style="height: 6px; background: var(--surface-line);"></div>
 
     <div role="menuitem" aria-haspopup="menu" style="display: flex; align-items: center; height: 44px; padding: 0 14px 0 40px; border-bottom: 1px solid var(--surface-line);">

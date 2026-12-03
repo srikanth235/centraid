@@ -243,7 +243,11 @@ pub struct RosterPerson {
     pub starred_at: Option<String>,
     pub cadence_days: Option<i64>,
     pub created_at: String,
+    /// The last contact: the member's logged touch, or, once the screens have folded in
+    /// [`DERIVED_CONTACTS`], a newer event, payment or photograph.
     pub last_touch: Option<String>,
+    /// What `last_touch` came from when it is not a logged touch: `event`, `payment` or `photo`.
+    pub contact_via: Option<&'static str>,
 }
 
 impl RosterPerson {
@@ -256,6 +260,7 @@ impl RosterPerson {
             cadence_days: row.get("cadence_days")?,
             created_at: instant(row, "created_at")?,
             last_touch: opt_instant(row, "last_touch")?,
+            contact_via: None,
         })
     }
 }
@@ -304,6 +309,68 @@ pub const ROSTER: Read<RosterPerson> = read(
         cursor: &[],
     },
     RosterPerson::of,
+);
+
+/// What a person has been in besides a touch the member logged: the latest of a past event they
+/// were a guest at, a payment with them, a photograph they are in and a note about them. R6 (#1219): the roster and a
+/// person's page name whichever is newest as the last contact. One row per person in the roster's
+/// order, so the roster's rows and these zip; each date is the source's own day or instant in
+/// text or milliseconds, only ever up to now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DerivedContact {
+    pub id: String,
+    pub event: Option<String>,
+    pub payment: Option<String>,
+    pub photo: Option<String>,
+    pub note: Option<String>,
+}
+
+pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
+    ReadDecl {
+        name: "people.derived_contacts",
+        shape: Shape::BoundedChild,
+        sql: "SELECT e.id AS id, \
+                     (SELECT MAX(v.starts) \
+                        FROM event_guest g INDEXED BY event_guest_by_person \
+                        JOIN event v ON v.id = g.event_id \
+                        JOIN entity ve ON ve.id = v.id AND ve.deleted_at IS NULL \
+                       WHERE g.person_id = e.id AND g.role <> 'non-participant' \
+                         AND g.status <> 'declined' AND v.starts <= :now_text) AS event_at, \
+                     (SELECT MAX(t.posted_on) \
+                        FROM edge x JOIN txn t ON t.id = x.from_id \
+                        JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL \
+                       WHERE x.to_id = e.id AND x.rel = 'with' AND t.posted_on <= :today) AS payment_on, \
+                     (SELECT MAX(h.effective_at) \
+                        FROM edge x JOIN photo h ON h.id = x.from_id \
+                        JOIN entity he ON he.id = h.id AND he.deleted_at IS NULL \
+                       WHERE x.to_id = e.id AND x.rel = 'depicts' \
+                         AND h.effective_at <= :now) AS photo_at, \
+                     (SELECT MAX(ne.created_at) \
+                        FROM edge x JOIN entity ne ON ne.id = x.from_id \
+                       WHERE x.to_id = e.id AND x.rel = 'about' AND ne.kind = 'note' \
+                         AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at \
+              FROM entity e INDEXED BY entity_by_title_nocase \
+              WHERE e.kind = 'person' AND e.deleted_at IS NULL \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT 201",
+        params: &[
+            param("now", ParamTy::Int),
+            param("now_text", ParamTy::Text),
+            param("today", ParamTy::Day),
+        ],
+        reads: &["event_guest", "edge"],
+        across: &["entity", "event", "txn", "photo"],
+        bound: 200,
+        cursor: &[],
+    },
+    |row| {
+        Ok(DerivedContact {
+            id: id(row, "id")?,
+            event: row.get("event_at")?,
+            payment: row.get("payment_on")?,
+            photo: opt_instant(row, "photo_at")?,
+            note: opt_instant(row, "note_at")?,
+        })
+    },
 );
 
 /// Dates with a reminder on whose month-day (`MM-DD`) falls in `[:from_md, :to_md]`, for Touch's
@@ -669,9 +736,9 @@ pub const NOTES: Read<Id> = read(
     ReadDecl {
         name: "people.with_notes",
         shape: Shape::PagedList,
-        sql: "SELECT m.note_id AS id FROM mention m \
-              WHERE m.to_id = :person AND m.note_id < :after \
-                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = m.note_id AND e.deleted_at IS NULL) \
+        sql: "SELECT m.source_id AS id FROM mention m \
+              WHERE m.to_id = :person AND m.source_id < :after \
+                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = m.source_id AND e.deleted_at IS NULL) \
               UNION \
               SELECT x.from_id FROM edge x \
               WHERE x.to_id = :person AND x.rel = 'about' AND x.from_id < :after \
@@ -716,6 +783,7 @@ pub const TRASH: Read<Trashed> = trash!("people.trash", "'person', 'touch'");
 
 pub const READS: &[ReadDecl] = &[
     ROSTER.decl,
+    DERIVED_CONTACTS.decl,
     UPCOMING_DATES.decl,
     RECENT_TOUCHES.decl,
     LIST.decl,
