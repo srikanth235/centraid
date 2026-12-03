@@ -214,10 +214,10 @@ private fun ChatComposerArea(
     onChange: (RoomChange) -> Unit,
 ) {
     val draft = composer.draft
-    val textState = remember(composer.text_selector_id) { RoomTextState(draft?.value.orEmpty(), draft?.accepted_seq ?: 0L) }
+    val textState = remember(composer.text_selector_id) { RoomTextState(draft?.value_.orEmpty(), draft?.accepted_seq ?: 0L) }
     var text by remember(composer.text_selector_id) { mutableStateOf(textState.value) }
-    LaunchedEffect(draft?.value, draft?.accepted_seq) {
-        if (draft != null && textState.onRustUpdate(draft.value, draft.accepted_seq)) text = textState.value
+    LaunchedEffect(draft?.value_, draft?.accepted_seq) {
+        if (draft != null && textState.onRustUpdate(draft.value_, draft.accepted_seq)) text = textState.value
     }
     ChatReplyChips(composer.suggestions, onTap)
     composer.editing?.let { editing ->

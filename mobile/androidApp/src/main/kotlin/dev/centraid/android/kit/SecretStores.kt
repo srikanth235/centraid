@@ -25,17 +25,12 @@ import okio.ByteString.Companion.toByteString
  * `SecretBatch` and `SyncedSecretsProbe` effects. The shell keeps bytes; Rust
  * decides what to keep and where (`crates/screens/src/custody/secrets.rs`).
  *
- * **THE NAMES ARE TODAY'S.** Rust never spells a prefix: the device store adds
- * `centraid.v1.` to a key as it always did, so a seed an earlier build wrote is
- * found after the update.
- *
  * * DEVICE: preferences `centraid-secure-store`, every value AES-GCM sealed to
  *   its name under a Keystore key and every name an HMAC under another, so an
  *   enumeration of the file names nothing. Auto Backup and device transfer
  *   exclude it, which is what `ThisDeviceOnly` buys on iOS. **Listing** needs the
  *   plain names, which the HMAC hides: the store therefore keeps one sealed
- *   index of the names it has written ([INDEX]). Names written before this index
- *   existed are adopted once ([adoptLegacy]); a name built from a vault's id is read by [get].
+ *   index of the names it has written ([INDEX]).
  * * SYNCED: Block Store, end-to-end encrypted where the device supports it.
  *   It holds at most 16 keys per app (the member's seed, the index of vaults on
  *   their own words, and so fourteen such vaults). A refused set answers
@@ -50,7 +45,6 @@ internal object SecretStores {
     private const val NAME_KEY_ALIAS = "centraid.v1.secure-store.names"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val INDEX = PREFIX + "\u0000names"
-    private const val ADOPTED = "centraid.v1.legacy-adopted"
     private val keyLock = Any()
     // Every ShellEffects instance shares the device value/index mutation boundary.
     // Block Store awaits stay outside it; only synchronous local operations enter.
@@ -107,7 +101,11 @@ internal object SecretStores {
             SecretOp.Op.OP_DELETE ->
                 SecretAnswer(ok = if (synced) syncedDelete(context, op.key) else deviceDelete(context, op.key))
             SecretOp.Op.OP_LIST -> {
-                val entries = if (synced) syncedList(context, op.key) else deviceList(context, op.key)
+                val entries = if (synced) syncedList(context, op.key) else try {
+                    deviceList(context, op.key)
+                } catch (_: Exception) {
+                    return SecretAnswer(ok = false)
+                }
                 SecretAnswer(ok = true, entries = entries.map { (key, held) -> SecretEntry(key = key, value_ = held.encodeToByteString()) })
             }
             else -> SecretAnswer()
@@ -141,7 +139,6 @@ internal object SecretStores {
         null
     }
 
-    /** The effect's reader preserves failures; nullable legacy helpers keep their old contract. */
     private fun deviceRead(context: Context, key: String): String? = deviceMutations.exclusive {
         val name = PREFIX + key
         preferences(context).getString(nameOf(name), null)?.let { open(name, it) }
@@ -183,46 +180,14 @@ internal object SecretStores {
     }
 
     private fun deviceList(context: Context, prefix: String): List<Pair<String, String>> = deviceMutations.exclusive {
-        adoptLegacy(context)
-        val names = indexNames(context)
-        names.filter { it.startsWith(prefix) }.mapNotNull { key -> deviceGet(context, key)?.let { key to it } }
+        indexNames(context).filter { it.startsWith(prefix) }.map { key ->
+            key to checkNotNull(deviceRead(context, key))
+        }
     }
 
-    /**
-     * THE NAMES AN EARLIER BUILD WROTE, before the index existed, are adopted once: each fixed
-     * name the custody keeps is probed, and so are the entries a probed index names. A name
-     * built from a vault's id (`vault-index.<id>`, `vault-own.<id>`) cannot be probed from here:
-     * Rust asks for those by id once the shelf knows the vaults (`VaultSecrets::hydrate_ops`).
-     */
-    private fun adoptLegacy(context: Context) = deviceMutations.exclusive {
-        if (preferences(context).getBoolean(ADOPTED, false)) return@exclusive
-        val fixed = listOf(
-            "recovery-seed.this-device", "recovery-words.this-device", "recovery-words-saved", "seed-settled",
-            "vault-index-high-water", "vault-seeds.this-device", "vault-seeds.to-file",
-            "transfer-rule", "transfer-rule.include-videos",
-        )
-        val found = fixed.filter { deviceGet(context, it) != null }.toMutableList()
-        deviceGet(context, "vault-seeds.this-device")?.lines()
-            ?.mapNotNull { line -> line.substringBefore('\t').takeIf { it.isNotEmpty() } }
-            ?.forEach { id ->
-                listOf("vault-seed.this-device.$id", "vault-words.this-device.$id")
-                    .filterTo(found) { deviceGet(context, it) != null }
-            }
-        val names = indexNames(context).toMutableSet().apply { addAll(found) }
-        val written = writeIndex(context, names)
-        if (written) preferences(context).edit().putBoolean(ADOPTED, true).apply()
-    }
-
-    private fun indexNames(context: Context): Set<String> = try {
+    private fun indexNames(context: Context): Set<String> =
         preferences(context).getString(nameOf(INDEX), null)?.let { open(INDEX, it) }
             ?.split('\n')?.filter { it.isNotEmpty() }?.toSet().orEmpty()
-    } catch (error: Exception) {
-        emptySet()
-    }
-
-    /** Called only within the device mutation coordinator, including legacy adoption. */
-    private fun writeIndex(context: Context, names: Set<String>): Boolean =
-        preferences(context).edit().putString(nameOf(INDEX), seal(INDEX, names.sorted().joinToString("\n"))).commit()
 
     /** Every value AES-GCM sealed to its name, every name an HMAC: both keys in the Keystore. */
     private val sealing = SealedEntries(

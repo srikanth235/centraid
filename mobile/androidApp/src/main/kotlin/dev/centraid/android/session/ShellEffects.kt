@@ -21,7 +21,6 @@ import centraid.core.v1.DeviceGet
 import centraid.core.v1.DevicePut
 import centraid.core.v1.DeviceRequest
 import centraid.core.v1.Envelope
-import centraid.core.v1.HomeStatus
 import centraid.core.v1.KeychainOp
 import centraid.core.v1.KeychainValue
 import centraid.core.v1.PassNoted
@@ -556,86 +555,6 @@ internal class ShellEffects(
                 } else {
                     browsing.perform(request.instance, effect.browse_gateways!!, answer)
                 }
-            effect.clipboard_set != null -> {
-                val set = effect.clipboard_set!!
-                val clip = ClipData.newPlainText("", set.text)
-                val leaseId = ClipboardDeadline.newLeaseId(set.owner_vault_id, set.clear_after_ms)
-                if (set.sensitive) ClipboardSensitivity.mark(clip)
-                ClipboardDeadline.markOwnedClip(clip, leaseId)
-                val issuedAtMs = try {
-                    withContext(Dispatchers.Main) {
-                        val issuedAt = System.currentTimeMillis()
-                        clipboard().setPrimaryClip(clip)
-                        issuedAt
-                    }
-                } catch (cancelled: CancellationException) {
-                    if (leaseId.isNotBlank()) {
-                        withContext(NonCancellable + Dispatchers.Main) {
-                            ClipboardDeadline.clearClipIfLeaseMatches(context, leaseId)
-                            ClipboardDeadline.activate(context)
-                        }
-                    }
-                    throw cancelled
-                } catch (_: Exception) {
-                    withContext(Dispatchers.Main) { ClipboardDeadline.clearClipIfLeaseMatches(context, leaseId) }
-                    return failed(EffectReason.UNWRITABLE)
-                }
-
-                val persisted = try {
-                    withContext(Dispatchers.IO) {
-                        ClipboardDeadline.persist(
-                            context,
-                            set.text,
-                            set.clear_after_ms,
-                            set.owner_vault_id,
-                            leaseId,
-                            issuedAtMs,
-                        )
-                    }
-                } catch (cancelled: CancellationException) {
-                    if (leaseId.isNotBlank()) {
-                        withContext(NonCancellable + Dispatchers.Main) {
-                            ClipboardDeadline.clearClipIfLeaseMatches(context, leaseId)
-                            ClipboardDeadline.activate(context)
-                        }
-                    }
-                    throw cancelled
-                } catch (_: Exception) {
-                    if (leaseId.isNotBlank()) {
-                        withContext(Dispatchers.Main) {
-                            runCatching { ClipboardDeadline.clearClipIfLeaseMatches(context, leaseId) }
-                            ClipboardDeadline.activate(context)
-                        }
-                    }
-                    return failed(EffectReason.UNWRITABLE)
-                }
-                if (!persisted && leaseId.isNotBlank()) {
-                    withContext(Dispatchers.Main) {
-                        ClipboardDeadline.clearClipIfLeaseMatches(context, leaseId)
-                        ClipboardDeadline.activate(context)
-                    }
-                    return failed(EffectReason.UNWRITABLE)
-                }
-                val activated = withContext(Dispatchers.Main) {
-                    if (leaseId.isBlank()) {
-                        ClipboardDeadline.activate(context)
-                        true
-                    } else {
-                        ClipboardDeadline.activate(context, set.owner_vault_id, leaseId)
-                    }
-                }
-                if (!activated) {
-                    withContext(Dispatchers.Main) { ClipboardDeadline.clearClipIfLeaseMatches(context, leaseId) }
-                    return failed(EffectReason.UNWRITABLE)
-                }
-                done
-            }
-            effect.clipboard_clear != null -> {
-                withContext(Dispatchers.Main) {
-                    ClipboardDeadline.clearIfMatches(context, effect.clipboard_clear!!.expected_text)
-                }
-                done
-            }
             effect.clipboard_clear_owned != null -> {
                 withContext(Dispatchers.Main) {
                     ClipboardDeadline.clearOwned(context, effect.clipboard_clear_owned!!.vault_id)
@@ -656,8 +575,6 @@ internal class ShellEffects(
             }
             effect.announce != null -> done
             effect.select_tab != null -> done
-            effect.vault_command?.open_ != null -> settingsDoor(effect.vault_command!!.open_!!)
-            effect.vault_command != null -> failed(EffectReason.UNSUPPORTED)
             else -> performUiEffect(ui, request, answer)
         }
     }
@@ -678,16 +595,6 @@ internal class ShellEffects(
         read = { SecretStores.readForEffect(context, op.key) },
         write = { value -> SecretStores.write(context, op.key, value) },
     )
-
-    private fun settingsDoor(door: HomeStatus.Destination): EffectResult = when (door) {
-        HomeStatus.Destination.DESTINATION_NOTIFICATIONS -> start(
-            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-        )
-        HomeStatus.Destination.DESTINATION_PHONE -> start(
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
-        )
-        else -> EffectResult(done = EffectDone())
-    }
 
     private fun start(intent: Intent): EffectResult = try {
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -743,11 +650,7 @@ internal class EffectRequestQueues(
         val effect = request.effect
         if (effect?.model_download != null || effect?.owner_check?.cancel == true) {
             scope.launch { perform(request) }
-        } else if (
-            effect?.clipboard_set != null ||
-            effect?.clipboard_clear != null ||
-            effect?.clipboard_clear_owned != null
-        ) {
+        } else if (effect?.clipboard_clear_owned != null) {
             clipboard.send(request)
         } else {
             queueOf(request.instance).send(request)

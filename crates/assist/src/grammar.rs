@@ -3,11 +3,6 @@ use crate::manifest::{ActionCard, CatalogManifest, FieldCard, FieldType, ReadCar
 use crate::state::SessionState;
 
 #[must_use]
-pub fn compile_provenance_gbnf(grounded: &GroundedTurn, catalog: &CatalogManifest) -> String {
-    compile_provenance_gbnf_with_state(grounded, catalog, &SessionState::default())
-}
-
-#[must_use]
 pub fn compile_provenance_gbnf_with_state(
     grounded: &GroundedTurn,
     catalog: &CatalogManifest,

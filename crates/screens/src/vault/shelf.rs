@@ -68,7 +68,7 @@ use super::types::{Effected, Foreground, Found, FoundRefusal, Restored};
 use crate::custody::keeper::Keeper;
 use crate::custody::secrets::{VaultKey, VaultSecrets};
 use crate::passes::{Held, Holdings};
-use crate::strings::{self, Locale, custody as custody_words, fill};
+use crate::strings::{self, Locale};
 
 /// What the demo seed's vaults are indexed at: `demo-vault.sh` seals under the
 /// public 24 demo words at index 0.
@@ -147,9 +147,6 @@ struct Inner {
     /// index at or below it.
     spent: Option<u32>,
     surveyed: Vec<Surveyed>,
-    /// What the last vault made says, once, for Home's status line: taken by
-    /// [`Shelf::take_outcome`].
-    outcome: Option<String>,
     /// A restore laid a vault down, and nobody has asked for its first snapshot
     /// yet: taken by [`Shelf::take_restored`].
     restored: bool,
@@ -425,27 +422,10 @@ impl Shelf {
             })
     }
 
-    /// The ids of the vaults the survey named, for reading the per-vault keys an
-    /// earlier build wrote under names built from them.
-    #[must_use]
-    pub fn surveyed_ids(&self) -> Vec<String> {
-        self.lock()
-            .surveyed
-            .iter()
-            .map(|surveyed| surveyed.vault_id.clone())
-            .collect()
-    }
-
     /// Whether a restore laid a vault down since this was last asked: the pass
     /// service is owed an ask for its first snapshot.
     pub fn take_restored(&self) -> bool {
         std::mem::take(&mut self.lock().restored)
-    }
-
-    /// What making a vault says, once: "{name} is on this phone, and your
-    /// recovery key brings it back." Home's status line takes it.
-    pub fn take_outcome(&self) -> Option<String> {
-        self.lock().outcome.take()
     }
 
     /// Forget every marker the secret store is seen to hold, and answer the
@@ -620,14 +600,6 @@ impl Shelf {
             let _ = core.device_core_write(crate::room::first::WELCOME_SEEN, Some("1"));
         }
         self.pump(&vault_id, &core);
-        inner.outcome = Some(fill(
-            &if own.is_some() {
-                custody_words::made_own_body(Locale::En)
-            } else {
-                custody_words::made_body(Locale::En)
-            },
-            &[("name", &named)],
-        ));
         inner.holdings.push(Holding {
             vault_id: vault_id.clone(),
             path,

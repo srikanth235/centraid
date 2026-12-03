@@ -9,9 +9,7 @@
 //!
 //! ## Forward-only, and what happens at each end
 //!
-//! - A file BELOW the binary is migrated, in order, each rung in its own
-//!   transaction, with a pre-migration snapshot taken FIRST (the one-snapshot
-//!   rule: the same artifact serves backup, bootstrap and migration safety).
+//! - Each rung runs in its own transaction on the open vault.
 //! - A file ABOVE the binary is `DowngradeRefused`. Never guessed down: a
 //!   newer rung may have moved data this binary does not know the shape of.
 //!
@@ -120,10 +118,7 @@ pub fn head_version() -> i64 {
 
 /// Run every rung above `from`, each in its own transaction.
 ///
-/// Returns the version the file reached. The caller takes the pre-migration
-/// snapshot before calling — it cannot be taken from in here, because
-/// `VACUUM INTO` may not run inside a transaction and a snapshot taken
-/// mid-ladder would be a copy of a half-migrated file.
+/// Returns the version the file reached.
 pub fn run_from(connection: &Connection, from: i64) -> Result<i64> {
     run_rungs(connection, LADDER, from)
 }
@@ -354,9 +349,6 @@ mod tests {
 
     #[test]
     fn a_rung_that_fails_midway_rolls_back_whole_and_leaves_the_version() {
-        // `999_fails.sql` creates a table, writes a row, then fails: the file it would leave is
-        // CHANGED, which is the case the pre-migration snapshot exists for. The rung's own
-        // transaction is what undoes it here.
         let connection = founded_at_baseline();
         let ladder = [
             Migration {

@@ -152,7 +152,6 @@ internal object Notify {
             pending = recorded.filter { !it.immediate }.map { it.notification_id },
             showing = showing,
             nowMs = now,
-            retainDelivered = request.retain_delivered,
             explicitIds = request.cancel_delivered_ids,
             seenImmediateIds = seen,
             recorded = recorded,
@@ -169,7 +168,7 @@ internal object Notify {
                 .build(),
         )
         plan.removePending.forEach { cancelAlarm(app, it) }
-        (plan.removeShowing + request.cancel_delivered_ids).distinct().forEach { manager.cancel(it, SLOT) }
+        plan.removeShowing.forEach { manager.cancel(it, SLOT) }
 
         // THE RECORD FIRST: an alarm that fires the moment it is set finds its words in it.
         val next = request.copy(
@@ -386,7 +385,6 @@ internal object Notify {
         val previous = store.activeOwner()
         if (previous == nextOwner) return true
         val manager = NotificationManagerCompat.from(context)
-        // Empty `previous` can be a legacy unbound record from before owner-scoped partitions.
         store.load(previous).all.forEach { cancel(context, manager, it.notification_id) }
         delivered(context, previous).forEach { manager.cancel(it.notification_id, SLOT) }
         return store.setActiveOwner(nextOwner)

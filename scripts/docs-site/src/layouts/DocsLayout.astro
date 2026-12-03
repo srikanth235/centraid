@@ -115,7 +115,7 @@ const jsonLdHtml = JSON.stringify(jsonLd);
         syncs it, but on a heavy page like the ontology it runs late enough
         that a wrong-theme paint is visible as a light→dark flash; setting it
         here, blocking in <head>, means no page ever paints the wrong theme.
-        Keep the storage key and the legacy migration in sync with docs.js. */}
+        Keep the storage key in sync with docs.js. */}
     <script is:inline>
       (() => {
         let theme;
@@ -124,10 +124,6 @@ const jsonLdHtml = JSON.stringify(jsonLd);
         } catch {
           /* storage blocked (private mode) — fall through to the media query */
         }
-        // `paper`/`night` were this site's theme names before it moved onto
-        // the product's tokens; migrate a returning visitor's choice.
-        const legacy = { night: 'dark', paper: 'light' };
-        if (legacy[theme]) theme = legacy[theme];
         if (theme === 'light' || theme === 'dark') {
           document.documentElement.dataset.theme = theme;
         }

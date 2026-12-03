@@ -414,7 +414,7 @@ async fn run(
             short_code_mdns =
                 Advertisement::start_short_code(&code, &sealed, &host, bound.port()).ok();
         }
-        for line in report::payload_lines_with_code(&payload, Some(&code)) {
+        for line in report::payload_lines(&payload, &code) {
             println!("{line}");
         }
     } else if pairings.is_empty() {
@@ -530,7 +530,7 @@ async fn pair(
     {
         eprintln!("warning: could not publish short code to Pkarr: {error}");
     }
-    for line in report::payload_lines_with_code(&payload, Some(&code)) {
+    for line in report::payload_lines(&payload, &code) {
         println!("{line}");
     }
     Ok(())

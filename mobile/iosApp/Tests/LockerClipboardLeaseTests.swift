@@ -277,28 +277,4 @@ final class LockerClipboardLeaseTests: XCTestCase {
 
         XCTAssertNil(LockerClipboardLeaseStore.load(directory: directory))
     }
-
-    func testLegacyTextClearRetiresOnlyAnOwnedLeaseWhoseMarkerIsGone() {
-        XCTAssertEqual(
-            LockerClipboardLeaseStore.legacyClearAction(
-                leasePresent: true,
-                markerPresent: true
-            ),
-            .keepOwnedLease
-        )
-        XCTAssertEqual(
-            LockerClipboardLeaseStore.legacyClearAction(
-                leasePresent: true,
-                markerPresent: false
-            ),
-            .retireStaleLease
-        )
-        XCTAssertEqual(
-            LockerClipboardLeaseStore.legacyClearAction(
-                leasePresent: false,
-                markerPresent: true
-            ),
-            .inspectUnownedText
-        )
-    }
 }

@@ -783,7 +783,7 @@ final class RoomStore: ObservableObject {
             } else {
                 switch effect.kind {
                 case .ownerCheck?: cancelOwnerCheck()
-                case .clipboardCopy(let copy)?: Self.clearOwnedClipboard(vaultID: copy.ownerVaultID)
+                case .clipboardCopy(let copy)?: LockerClipboardLeaseStore.clearOwnedClipboard(vaultID: copy.ownerVaultID)
                 default: break
                 }
             }
@@ -2012,7 +2012,7 @@ final class RoomStore: ObservableObject {
             }
         case .clipboardCopy(let copy)?:
             if copy.clearOwned_p {
-                Self.clearOwnedClipboard(vaultID: copy.ownerVaultID)
+                LockerClipboardLeaseStore.clearOwnedClipboard(vaultID: copy.ownerVaultID)
                 answer(effect, instance: instance, done: true)
                 return
             }
@@ -2885,22 +2885,6 @@ final class RoomStore: ObservableObject {
         while let next = controller?.presentedViewController { controller = next }
         return controller
     }
-
-    #if os(iOS)
-    private static func clearOwnedClipboard(vaultID: String) {
-        let pasteboard = UIPasteboard.general
-        _ = LockerClipboardLeaseStore.clearOwned(
-            vaultID: vaultID,
-            markerPresent: { pasteboard.contains(pasteboardTypes: [LockerClipboardLeaseStore.markerType]) },
-            readMarkerToken: {
-                pasteboard.data(forPasteboardType: LockerClipboardLeaseStore.markerType)
-                    .flatMap { String(data: $0, encoding: .utf8) }
-            },
-            readContentDigest: { pasteboard.string.map(LockerClipboardLeaseStore.digest) },
-            clearPasteboard: { pasteboard.items = [] }
-        )
-    }
-    #endif
 
     func apply(_ shown: Centraid_Core_V1_RoomShown) {
         guard !shown.room.secure || shown.secureEpoch >= secureEpochFloor else { return }

@@ -97,7 +97,12 @@ fn a_damaged_vault_is_restored_over_through_a_handle_that_holds_no_vault() {
     );
 
     // THE HANDLE THAT HOLDS NO VAULT: it opened nothing and read nothing.
-    let door = Core::open(CoreConfig::new(&path).without_vault()).expect("a handle with no vault");
+    let door = Core::open(
+        CoreConfig::new(&path)
+            .without_vault()
+            .with_pkarr_relays(Vec::new()),
+    )
+    .expect("a handle with no vault");
     assert!(!door.holds_a_replica());
     assert_eq!(hash_of(&path), damaged_bytes, "the file was not touched");
 
@@ -130,15 +135,34 @@ fn a_restore_that_dies_before_its_claim_leaves_the_damaged_file_as_it_was() {
     let damaged_bytes = hash_of(&path);
     let epoch = gateway.writer(&vault_id()).0;
     let runtime = runtime();
+    let mut request = restore_request(gateway.payload());
+    let prepared = centraid_core::phone::restore::run_over_damaged_observed(
+        &path,
+        &request,
+        runtime.handle(),
+        &mut |_| panic!("claim before credentials were saved"),
+    )
+    .expect("prepare the replacement phone");
+    assert_eq!(prepared.credentials_to_store.len(), 1);
+    request.credentials = Some(wire::WriterCredentials {
+        saved: prepared.credentials_to_store,
+    });
+    let mut reached_claim = false;
     let killed = std::panic::catch_unwind(AssertUnwindSafe(|| {
         centraid_core::phone::restore::run_over_damaged_observed(
             &path,
-            &restore_request(gateway.payload()),
+            &request,
             runtime.handle(),
-            &mut |_| panic!("the phone dies between the check and the claim"),
+            &mut |_| {
+                reached_claim = true;
+                panic!("the phone dies between the check and the claim");
+            },
         )
     }));
-    assert!(killed.is_err(), "the restore died");
+    assert!(
+        reached_claim && killed.is_err(),
+        "the restore stopped at the claim"
+    );
     assert_eq!(hash_of(&path), damaged_bytes, "byte for byte as it was");
     assert_eq!(gateway.writer(&vault_id()).0, epoch, "no claim landed");
     assert!(

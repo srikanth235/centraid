@@ -10,7 +10,7 @@
 // HOW AN APP LANE ADDS A SCREEN: one arm in each of `Route.args`,
 // `ScreenEvent.kind` and `ViewState.kind`, in the app's reserved range (below),
 // and its messages in its own file (`<app>_screens.proto`) imported here.
-// Reserved arm ranges: 10-19 proof, 100-199 agenda, 200-299 docs, 300-399
+// Reserved arm ranges: 100-199 agenda, 200-299 docs, 300-399
 // health, 400-499 locker, 500-599 money, 600-699 notes, 700-799 people, 800-899
 // photos, 900-999 the kit (trash), 1000-1999 the shell (Home, search, chat,
 // onboarding, backup).
@@ -208,6 +208,10 @@ message InstanceEvent {
 }
 
 message ScreenEvent {
+  reserved 1561;
+  reserved "vault_commanded";
+  reserved 10;
+  reserved "counter";
   // 404 was `locker.access`'s event, gone with the Locker's access history (#1146).
   reserved 404;
   reserved "locker_access";
@@ -251,7 +255,6 @@ message ScreenEvent {
     // the cards, the answer). Only a screen that opts in (`hears_assist`, the
     // chat) hears it; a shell never sends it.
     AssistEvent assist = 11;
-    CounterEvent counter = 10;
     // RUNTIME-ORIGINATED: a screen asked the shell to act on a topic
     // (`Announce`), and every open screen, services included, hears it.
     Announced announced = 9;
@@ -287,9 +290,6 @@ message ScreenEvent {
     // ---- the vault shelf (1560-1599, lane H2): vault_screens.proto ----
     // RUNTIME-ORIGINATED from `ScreenRequest.memory_warning`.
     MemoryWarning memory_warning = 1560;
-    // RUNTIME-ORIGINATED, to services only: a screen asked the shelf for
-    // something (Home's `VaultCommand` effect, which never reaches a shell).
-    VaultCommand vault_commanded = 1561;
     // RUNTIME-ORIGINATED, to services only: a screen was opened.
     ScreenOpened screen_opened = 1562;
     // ---- the shell (1000-1999): chat (1600-1699) ----
@@ -329,6 +329,8 @@ message DataChanged {
 // ---------------------------------------------------------------------------
 
 message ViewState {
+  reserved 10;
+  reserved "counter";
   uint64 instance = 1;
   uint64 revision = 2;
   // 403 was `locker.access`'s state, gone with the Locker's access history (#1146).
@@ -345,7 +347,6 @@ message ViewState {
   reserved 203, 602;
   reserved "docs_versions", "notes_history";
   oneof kind {
-    CounterView counter = 10;
     // ---- words (1300-1399, lane H2) ----
     WordsMakeState words_make = 1300;
     WordsEnterState words_enter = 1301;
@@ -384,9 +385,11 @@ message EffectRequest {
 }
 
 message Effect {
+  reserved 1000;
+  reserved "vault_command";
+  reserved 1, 2;
+  reserved "clipboard_set", "clipboard_clear";
   oneof kind {
-    ClipboardSet clipboard_set = 1;
-    ClipboardClear clipboard_clear = 2;
     Haptic haptic = 3;
     Share share = 4;
     OpenUrl open_url = 5;
@@ -447,8 +450,6 @@ message Effect {
     LibraryDerivatives library_derivatives = 1704;
     StreamLibrary stream_library = 1705;
     // ---- the shell (1000-1999) ----
-    // Home asks the shell to act on the vaults the phone holds.
-    VaultCommand vault_command = 1000;
     // Select a tab: the runtime performs it itself (the shell hears the new
     // `Navigation`), so no destination is ever named in Swift or Kotlin.
     SelectTab select_tab = 1001;
@@ -468,26 +469,6 @@ message Effect {
   // back to them (#1183).
   reserved 1708;
   reserved "calendar_write";
-}
-
-message ClipboardSet {
-  string text = 1;
-  // A secret is marked so the OS keeps it out of clipboard history.
-  bool sensitive = 2;
-  // When the clip must be gone, in milliseconds from the set; 0 keeps it. A
-  // shell persists the deadline and digest with the clip, so a process killed
-  // before the Rust timer fires still clears it. The Rust timer's
-  // `ClipboardClear` is the same conditional clear while the app lives.
-  uint64 clear_after_ms = 3;
-  // Set only for sensitive Locker copies; empty for ordinary clipboard writes.
-  // Lets an explicit Lock clear its copy after a process restart without
-  // persisting the secret text in the shell.
-  string owner_vault_id = 4;
-}
-
-// Clears the clipboard only if it still holds what the core put there.
-message ClipboardClear {
-  string expected_text = 1;
 }
 
 // Clears a sensitive Locker copy only when its current shell-owned lease is
@@ -842,46 +823,4 @@ message SaveFilePath {
   // The file's name as the member sees it in the save sheet: "Documents.zip".
   string name = 2;
   string media_type = 3;
-}
-
-// ---------------------------------------------------------------------------
-// The proof screen (`proof.counter`): how many events are upcoming, one `load`
-// over `agenda.upcoming`. Exists to prove the runtime end to end — load, a
-// re-render on a change, an effect and a timer — and is deleted when the first
-// real screen is ported.
-// ---------------------------------------------------------------------------
-
-message CounterEvent {
-  oneof kind {
-    // The member tapped the count: copy it, and clear the clipboard later.
-    CounterCopyTapped copy_tapped = 1;
-    CounterRetryTapped retry_tapped = 2;
-  }
-}
-
-message CounterCopyTapped {}
-
-message CounterRetryTapped {}
-
-message CounterView {
-  string title = 1;
-  // 2 and 3 were `loading` and `failed`: the read is `page` (#1185).
-  reserved 2, 3;
-  reserved "loading", "failed";
-  // Set when the page is ready.
-  oneof content {
-    CounterData data = 4;
-  }
-  // THE READ: loading, failed, or ready.
-  PageState page = 5;
-  // "Loading…", said under the skeleton while the first read is out.
-  string loading_label = 6;
-}
-
-message CounterData {
-  // "3 upcoming events": plural-aware, finished.
-  string count_label = 1;
-  string copy_label = 2;
-  // "Copied. The clipboard clears in 30 seconds." Empty when nothing was copied.
-  string notice = 3;
 }

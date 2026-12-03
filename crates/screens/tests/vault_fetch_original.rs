@@ -114,7 +114,7 @@ fn actual_words_runtime_persists_restored_indices_before_foreground_replaces_the
     drop(phone);
     let mut cold = vault_support::Phone::standard(&dir);
     cold.shell = shell;
-    cold.launch_blind();
+    cold.launch();
     assert!(
         cold.held(&vault_id).keyed,
         "the acknowledged restored index must survive the actual runtime lifetime"

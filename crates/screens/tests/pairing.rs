@@ -650,7 +650,7 @@ impl Screen for Follower {
 
     fn view(&self, _ctx: &Ctx) -> wire::ViewState {
         wire::ViewState {
-            kind: Some(wire::view_state::Kind::Counter(wire::CounterView {
+            kind: Some(wire::view_state::Kind::Settings(wire::SettingsState {
                 title: format!("asked {} heard {}", self.asked, self.heard),
                 content: None,
                 ..Default::default()
@@ -720,7 +720,7 @@ fn sight(driver: &mut Driver, id: u64, sightings: Vec<wire::GatewaySighting>) {
 }
 
 fn title(driver: &Driver, id: u64) -> String {
-    driver.counter(id).title.clone()
+    driver.settings_view(id).title.clone()
 }
 
 fn started() -> (Driver, u64) {

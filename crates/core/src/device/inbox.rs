@@ -258,28 +258,23 @@ fn is_minted_id(id: &str) -> bool {
         })
 }
 
-fn drained(inbox: &Path) -> Vec<String> {
-    std::fs::read_to_string(inbox.join(LEDGER))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| {
-            let list = if let Some(array) = value.as_array() {
-                array
-            } else {
-                if let Some(v) = value.get("v")
-                    && v.as_u64() != Some(1)
-                {
-                    return None;
-                }
-                value.get("uuids").and_then(Value::as_array)?
-            };
-            Some(
-                list.iter()
-                    .filter_map(|id| id.as_str().map(str::to_owned))
-                    .collect(),
-            )
-        })
-        .unwrap_or_default()
+#[derive(Deserialize)]
+struct Ledger {
+    v: u32,
+    uuids: Vec<String>,
+}
+
+fn drained(inbox: &Path) -> Result<Vec<String>, String> {
+    let bytes = match std::fs::read(inbox.join(LEDGER)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let ledger: Ledger = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    if ledger.v != 1 {
+        return Err("unsupported share inbox ledger version".to_owned());
+    }
+    Ok(ledger.uuids)
 }
 
 const MAX_TEXT_PAYLOAD_BYTES: u64 = 16 * 1024 * 1024;
@@ -301,7 +296,7 @@ fn remember(inbox: &Path, uuid: &str) -> Result<(), String> {
     let _guard = LEDGER_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut seen = drained(inbox);
+    let mut seen = drained(inbox)?;
     if !seen.iter().any(|id| id == uuid) {
         seen.push(uuid.to_owned());
     }
@@ -756,20 +751,14 @@ pub fn parse_ics_calendar(text: &str) -> IcsCalendar {
     calendar
 }
 
-/// File every item in `inbox` and delete what was filed.
-pub fn drain(inbox: &Path, filer: &dyn Filer) -> Report {
-    drain_cancellable(inbox, filer, || Ok(()))
-        .expect("the non-cancellable compatibility drain cannot be cancelled")
-}
-
 /// Drain until empty or cooperatively stop between files and stage chunks. A stopped item stays
 /// in the inbox unless its command already succeeded, in which case the UUID ledger settles it.
-pub fn drain_cancellable(
+pub fn drain(
     inbox: &Path,
     filer: &dyn Filer,
     mut check: impl FnMut() -> crate::error::Result<()>,
 ) -> crate::error::Result<Report> {
-    let seen = drained(inbox);
+    let seen = drained(inbox).map_err(|context| crate::error::CoreError::Invariant { context })?;
     let mut report = Report::default();
     for item in list(inbox) {
         check()?;

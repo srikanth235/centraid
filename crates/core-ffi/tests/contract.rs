@@ -1525,8 +1525,10 @@ fn the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone() {
     let Some(wire::response::Kind::Released(released)) = Some(answered(
         47,
         wire::request::Kind::Released(wire::ReleasedRequest {
-            content_hash: vec![vec![7; 32]],
-            ..Default::default()
+            locators: vec![wire::ReleasedLocator {
+                content_hash: vec![7; 32],
+                os_ref: "unknown".to_owned(),
+            }],
         }),
     )) else {
         panic!("released answers");

@@ -92,7 +92,7 @@ final class RoomStoreTests: XCTestCase {
         let core = RoomEffectTestCore()
         let store = RoomStore(core: core)
         let expected = Centraid_Core_V1_Route.with {
-            $0.screen = "proof.counter"
+            $0.screen = "home.settings"
             $0.sheet = true
         }
         var received: Centraid_Core_V1_Route?

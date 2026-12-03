@@ -7,7 +7,7 @@
 //! (days apart), run the engine for a few ticks (a kill at any point), read back, collect, or a
 //! fault: a bundle cut at or inside a frame, a duplicated or reordered request, `BUSY`,
 //! unreachable, disk full, bit rot, a gateway rolled back, the phone killed with its state lost,
-//! a lying OS report, a checkpoint made outside the core.
+//! a lost bundle acknowledgement, a checkpoint made outside the core.
 //!
 //! **The invariants**, checked after steps:
 //!
@@ -77,7 +77,7 @@ impl Rng {
 enum Bug {
     None,
     AckTaken,
-    TrustOs,
+    AckInterruptedBundle,
     SkipHeadCheck,
     NoFullRead,
     GatewayCommitsTruncatedFrame,
@@ -90,7 +90,7 @@ enum Bug {
 impl Bug {
     const ALL: [Self; 9] = [
         Self::AckTaken,
-        Self::TrustOs,
+        Self::AckInterruptedBundle,
         Self::SkipHeadCheck,
         Self::NoFullRead,
         Self::GatewayCommitsTruncatedFrame,
@@ -103,7 +103,7 @@ impl Bug {
     fn engine(self) -> Bugs {
         Bugs {
             ack_taken: self == Self::AckTaken,
-            trust_os: self == Self::TrustOs,
+            ack_interrupted_bundle: self == Self::AckInterruptedBundle,
             skip_head_check: self == Self::SkipHeadCheck,
             no_full_read: self == Self::NoFullRead,
             head_before_records: self == Self::HeadBeforeRecords,
@@ -418,7 +418,6 @@ struct Sim {
     /// Names the harness corrupted or lost on a gateway and the engine has not yet mended.
     damaged: Vec<BTreeSet<Name>>,
     stale: Vec<u32>,
-    lie_about_the_os: bool,
     second: Option<Second>,
     violations: Vec<String>,
     log: Vec<String>,
@@ -484,7 +483,6 @@ impl Sim {
             since_taint: 0,
             damaged: vec![BTreeSet::new(); count],
             stale: vec![0; count],
-            lie_about_the_os: false,
             second: None,
             violations: Vec::new(),
             log: Vec::new(),
@@ -691,7 +689,6 @@ impl Sim {
             .iter()
             .map(|store| claims_of(&self.rig, store.gateway_id()))
             .collect();
-        let lies = self.lie_about_the_os || self.bug == Bug::TrustOs;
         let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let mut env = Env::new(
                 self.rig.vault(),
@@ -711,20 +708,6 @@ impl Sim {
             let mut scheduler = Scheduler::new(passes, 4);
             let mut verdicts: Vec<String> = Vec::new();
             for _ in 0..limit {
-                if lies {
-                    // The OS says everything was uploaded. It only wakes a pass.
-                    for (index, pass) in scheduler.passes.iter_mut().enumerate() {
-                        let root = *pass.target();
-                        let mut owed = Vec::new();
-                        for class in [Class::Thumbnails, Class::Originals] {
-                            if let Ok(media) = tree::media_of(&self.rig.state, &root, class) {
-                                owed.extend(media.into_keys());
-                            }
-                        }
-                        let missing = self.inner[index].exists(&owed).unwrap_or_default();
-                        pass.os_reported(&missing);
-                    }
-                }
                 match scheduler.tick() {
                     Ok(true) => {}
                     Ok(false) => break,
@@ -1007,6 +990,7 @@ impl Sim {
         let index = usize::try_from(self.rng.below(self.inner.len() as u64)).unwrap_or(0);
         // A planted bug is looked for where it lives: its own fault is drawn half the time.
         let kind = match self.bug {
+            Bug::AckInterruptedBundle if self.rng.chance(2) => 10,
             Bug::AckTaken if self.rng.chance(2) => 12,
             Bug::GatewayCommitsTruncatedFrame if self.rng.chance(2) => 1,
             Bug::NoFullRead if self.rng.chance(2) => 11,
@@ -1058,7 +1042,7 @@ impl Sim {
                 self.rig.lose_state(&refs);
                 self.newest = None;
             }
-            10 => self.lie_about_the_os = !self.lie_about_the_os,
+            10 => self.faults.borrow_mut().cut = Some(Cut::AtFrame(0)),
             12 => self.squat(index),
             _ => {
                 // A checkpoint made outside the core.
@@ -1271,7 +1255,6 @@ impl Sim {
         faults.disk_full = 0;
         faults.rollback_on_list = None;
         drop(faults);
-        self.lie_about_the_os = false;
     }
 
     fn converged(&self) -> bool {

@@ -498,12 +498,6 @@ impl Refusal {
             other => Self::Other(other.as_str().to_owned()),
         }
     }
-
-    /// Read a code back.
-    #[must_use]
-    pub fn from_code(code: &str) -> Self {
-        WireCode::parse(code).map_or_else(|| Self::Other(code.to_owned()), Self::from_wire_code)
-    }
 }
 
 impl std::fmt::Display for Refusal {

@@ -102,7 +102,6 @@ internal class FakeCentraidAbi(
                 stalled = true,
                 queue_depth = depth,
                 capacity = CentraidCore.EVENT_BUFFER,
-                behind = depth.toLong(),
             ),
         )
     }

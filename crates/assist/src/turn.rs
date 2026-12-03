@@ -254,12 +254,9 @@ impl TurnEngine {
             model,
         );
         if model.token_count("").is_some() {
-            let _ = grounded.fit_token_budget_for_input(
-                state,
-                &self.catalog,
-                vision.is_some(),
-                |text| model.token_count(text).unwrap_or(usize::MAX),
-            );
+            grounded.fit_token_budget_for_input(state, &self.catalog, vision.is_some(), |text| {
+                model.token_count(text).unwrap_or(usize::MAX)
+            });
         }
         state.set_visible_entities(grounded.entities.clone());
         let grammar = compile_provenance_gbnf_with_state(&grounded, &self.catalog, state);

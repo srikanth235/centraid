@@ -117,8 +117,6 @@ struct RustScreenView: View {
                 send: { store.send(instance, .pairLaptop($0)) },
                 onDone: pop
             )
-        case .counter?:
-            ProofScreenView(store: store, instance: instance)
         default:
             BarePaper()
                 .onAppear {

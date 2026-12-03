@@ -59,9 +59,7 @@ impl ContentFile {
 /// # Errors
 /// A vault read failure or invalid blob metadata.
 pub fn content_files(vault: &Vault) -> Result<Vec<ContentFile>> {
-    let now_text = vault.clock().now_text();
-    let now_ms = vault.clock().now_ms();
-    vault.read(|connection| Ok(content_files_on(connection, &now_text, now_ms)))?
+    vault.read(|connection| Ok(content_files_on(connection)))?
 }
 
 /// [`content_files`] read directly on `connection` (used by pinned read transactions without
@@ -69,11 +67,7 @@ pub fn content_files(vault: &Vault) -> Result<Vec<ContentFile>> {
 ///
 /// # Errors
 /// As [`content_files`].
-pub fn content_files_on(
-    connection: &rusqlite::Connection,
-    _now_text: &str,
-    _now_ms: i64,
-) -> Result<Vec<ContentFile>> {
+pub fn content_files_on(connection: &rusqlite::Connection) -> Result<Vec<ContentFile>> {
     type Row = (
         Vec<u8>,
         i64,
@@ -85,7 +79,7 @@ pub fn content_files_on(
     let rows: Vec<Row> = (|| -> rusqlite::Result<Vec<Row>> {
         let mut statement = connection.prepare(&format!(
             "{} ORDER BY 5 DESC, variant IS NOT NULL, 1",
-            select_files("")
+            select_files()
         ))?;
         let rows = statement.query_map([], |row| {
             Ok((
@@ -124,7 +118,7 @@ pub fn content_files_on(
 
 /// The query behind [`content_files_on`]: one row per blob,
 /// `(hash, size, variant, media type, taken, sealed)`.
-fn select_files(filter: &str) -> String {
+fn select_files() -> String {
     format!(
         "SELECT b.hash, b.size,
                 (SELECT variant FROM derivative WHERE out = b.hash LIMIT 1) AS variant,
@@ -142,7 +136,7 @@ fn select_files(filter: &str) -> String {
                          (SELECT r.at FROM revision_blob rb JOIN revision r ON r.entity_id = rb.entity_id AND r.seq = rb.seq
                            WHERE rb.blob = b.hash LIMIT 1)),
                 {sealed}
-           FROM blob b {filter}",
+           FROM blob b",
         sealed = crate::blob::sealed_condition("b.hash"),
     )
 }
@@ -163,14 +157,7 @@ fn read_as(
     (media_type, variant, video)
 }
 
-/// Whose each renting column is: `(table, column, the column of that table naming the entity it
-/// belongs to)`. **Which columns rent a blob is the schema's** (`PRAGMA foreign_key_list`, read by
-/// [`crate::blob::references`], the same walk the collector makes); this list only says whose a
-/// row of each is, which the schema cannot. [`lapsed_blobs_on`] fails, naming the column, when the
-/// schema has a renter this list does not, and `tests/backup_renters.rs` holds the two equal, so a
-/// column that rents bytes cannot be added without saying whose they are.
-///
-/// `derivative.out` is not here: a derivative's file is its original's.
+/// Blob references and their owning entity columns. Derivatives belong to their original.
 pub const RENTERS: &[(&str, &str, &str)] = &[
     ("document", "blob", "id"),
     // A sealed file is a field of its item (I7); an earlier version names every blob it held

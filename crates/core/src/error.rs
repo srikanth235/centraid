@@ -295,7 +295,6 @@ fn vault_code(error: &centraid_vault::VaultError) -> ErrorCode {
         V::RebootstrapRequired { .. } => ErrorCode::RebootstrapRequired,
         V::DowngradeRefused { .. } => ErrorCode::DowngradeRefused,
         V::Damaged { .. } => ErrorCode::VaultDamaged,
-        V::NotImplemented { .. } => ErrorCode::NotYetAvailable,
         V::InvalidInput { .. }
         | V::InvalidCursor { .. }
         | V::UnknownCommand { .. }

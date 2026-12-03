@@ -5,12 +5,8 @@ import Security
 // `SecretBatch` and `SyncedSecretsProbe` effects. The shell keeps bytes; Rust
 // decides what to keep and where (`crates/screens/src/custody/secrets.rs`).
 //
-// **THE ACCOUNT NAMES ARE TODAY'S**, so a member's seed and vault indices that an
-// earlier build wrote are found after the update. Rust never spells a prefix:
-//
 // * DEVICE: `kSecClassGenericPassword`, service `centraid.v1.`, account
-//   `centraid.v1.<key>`, `AfterFirstUnlockThisDeviceOnly`, as earlier builds
-//   wrote it. Never in iCloud Keychain and never in an encrypted backup.
+//   `centraid.v1.<key>`, `AfterFirstUnlockThisDeviceOnly`, local to this device.
 // * SYNCED: service `centraid.v1.synced.`, account `<key>`, `kSecAttrSynchronizable`
 //   true, `AfterFirstUnlock` WITHOUT `ThisDeviceOnly` (the two go together; a
 //   synchronizable item with a device-only accessibility is refused): the seed
@@ -129,9 +125,6 @@ enum SecretStores {
         _ = delete(store, key: key)
         var add = query(store, key: key)
         add[kSecValueData as String] = value
-        // ONLY ON THE ADD: `kSecAttrAccessible` is a matching attribute as well
-        // as a stored one, so putting it in the read and delete queries would
-        // miss any item an earlier build wrote with a different accessibility.
         add[kSecAttrAccessible as String] = store == .synced
             ? kSecAttrAccessibleAfterFirstUnlock
             : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly

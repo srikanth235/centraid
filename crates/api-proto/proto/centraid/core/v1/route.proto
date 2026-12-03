@@ -18,7 +18,7 @@ syntax = "proto3";
 package centraid.core.v1;
 
 message Route {
-  // The screen's registered name, e.g. `proof.counter`, `agenda.event`.
+  // The screen's registered name, e.g. `home.settings`, `pair.laptop`.
   string screen = 1;
   // The screen opens as a sheet over the page that asked for it, not as a page pushed on the
   // stack (Money's target, Photos' picker): the shells present it that way, and a swipe down or
@@ -39,8 +39,9 @@ message Route {
   // screen (#1185).
   reserved 203, 602;
   reserved "docs_versions", "notes_history";
+  reserved 10;
+  reserved "counter";
   oneof args {
-    CounterRoute counter = 10;
     // ---- words (1300-1399, lane H2) ----
     WordsMakeRoute words_make = 1300;
     WordsEnterRoute words_enter = 1301;
@@ -74,9 +75,6 @@ message Route {
   reserved 1011;
   reserved "reconnect";
 }
-
-// The proof screen's route: no arguments.
-message CounterRoute {}
 
 // ---------------------------------------------------------------------------
 // The 24 words (lane H2)

@@ -13,6 +13,10 @@ use centraid_core::device::registry::{self, DEVICE_KEYS, KeyError};
 use centraid_core::device::{Checked, MemoryStore};
 use serde_json::{Value, json};
 
+fn drain(inbox: &Path, filer: &dyn Filer) -> inbox::Report {
+    inbox::drain(inbox, filer, || Ok(())).expect("drain")
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -125,9 +129,7 @@ fn notification_active_owner_is_a_registered_shell_settings_marker() {
             .as_deref(),
         Some("vault-owner-a")
     );
-    settings
-        .delete(key)
-        .expect("legacy owner markers can be cleared");
+    settings.delete(key).expect("the owner marker clears");
     assert_eq!(
         settings.get(key).expect("the marker reads after clear"),
         None
@@ -405,7 +407,7 @@ fn each_inbox_item_is_filed_through_the_mapping_with_its_arrival() {
     );
     let filer = Recorder::default();
 
-    let report = inbox::drain(inbox, &filer);
+    let report = drain(inbox, &filer);
 
     let fates: Vec<_> = report
         .items
@@ -490,11 +492,11 @@ fn draining_twice_files_nothing_twice() {
     let inbox = dir.path();
     share(inbox, U2, "file", "image/png", "a.png", 1, b"png");
     let filer = Recorder::default();
-    inbox::drain(inbox, &filer);
+    drain(inbox, &filer);
     assert_eq!(filer.commands.lock().unwrap().len(), 1);
 
     share(inbox, U2, "file", "image/png", "a.png", 1, b"png");
-    let again = inbox::drain(inbox, &filer);
+    let again = drain(inbox, &filer);
     assert_eq!(again.items, [(U2.to_owned(), Fate::Already)]);
     assert_eq!(filer.commands.lock().unwrap().len(), 1);
     assert!(
@@ -510,7 +512,7 @@ fn a_photo_the_vault_already_holds_is_not_filed_again_after_a_crash_before_the_l
     share(inbox, U2, "file", "image/png", "a.png", 1, b"png");
     let filer = Recorder::default();
     filer.known.lock().unwrap().insert(U2.to_owned());
-    let report = inbox::drain(inbox, &filer);
+    let report = drain(inbox, &filer);
     assert_eq!(report.filed(), 1);
     assert!(filer.commands.lock().unwrap().is_empty());
     assert!(filer.staged.lock().unwrap().is_empty());
@@ -523,11 +525,11 @@ fn a_refused_filing_keeps_the_item_for_the_next_open() {
     share(inbox, U1, "text", "text/plain", "", 1, b"hello");
     let filer = Recorder::default();
     *filer.fail.lock().unwrap() = true;
-    let report = inbox::drain(inbox, &filer);
+    let report = drain(inbox, &filer);
     assert_eq!(report.kept(), 1);
     assert!(inbox.join(U1).exists());
     *filer.fail.lock().unwrap() = false;
-    assert_eq!(inbox::drain(inbox, &filer).filed(), 1);
+    assert_eq!(drain(inbox, &filer).filed(), 1);
     assert!(!inbox.join(U1).exists());
 }
 
@@ -539,7 +541,7 @@ fn cancelling_share_in_stops_between_items_and_keeps_unprocessed_payloads() {
     share(inbox, U2, "text", "text/plain", "", 2, b"second");
     let filer = Recorder::default();
     let mut checks = 0;
-    let result = inbox::drain_cancellable(inbox, &filer, || {
+    let result = inbox::drain(inbox, &filer, || {
         checks += 1;
         if checks == 2 {
             Err(CoreError::Cancelled { request_id: 41 })
@@ -560,12 +562,12 @@ fn cancelling_share_in_stops_between_items_and_keeps_unprocessed_payloads() {
 }
 
 #[test]
-fn drained_ledger_writes_v1_and_tolerates_legacy_array_while_ignoring_future_version() {
+fn drained_ledger_writes_v1_and_preserves_unreadable_ledgers_and_pending_shares() {
     let dir = tempfile::tempdir().unwrap();
     let inbox = dir.path();
     share(inbox, U1, "text", "text/plain", "", 1, b"hello");
     let filer = Recorder::default();
-    assert_eq!(inbox::drain(inbox, &filer).filed(), 1);
+    assert_eq!(drain(inbox, &filer).filed(), 1);
 
     let ledger: Value =
         serde_json::from_str(&std::fs::read_to_string(inbox.join("drained.json")).unwrap())
@@ -573,19 +575,20 @@ fn drained_ledger_writes_v1_and_tolerates_legacy_array_while_ignoring_future_ver
     assert_eq!(ledger["v"], 1);
     assert_eq!(ledger["uuids"], json!([U1]));
 
-    // Legacy unversioned plain array is still readable.
-    std::fs::write(inbox.join("drained.json"), json!([U2]).to_string()).unwrap();
-    share(inbox, U2, "text", "text/plain", "", 2, b"already");
-    let report = inbox::drain(inbox, &filer);
-    assert_eq!(report.items, [(U2.to_owned(), Fate::Already)]);
-
-    // Unknown future version is ignored rather than misread.
-    std::fs::write(
-        inbox.join("drained.json"),
-        json!({ "v": 2, "uuids": [U3] }).to_string(),
-    )
-    .unwrap();
-    share(inbox, U3, "text", "text/plain", "", 3, b"fresh");
-    let report = inbox::drain(inbox, &filer);
-    assert_eq!(report.items, [(U3.to_owned(), Fate::Filed(Route::Note))]);
+    share(inbox, U2, "text", "text/plain", "", 2, b"pending");
+    for invalid in [
+        json!([U2]),
+        json!({"uuids":[U2]}),
+        json!({"v":2,"uuids":[U2]}),
+        json!({"v":1,"uuids":[42]}),
+    ] {
+        let path = inbox.join("drained.json");
+        std::fs::write(&path, invalid.to_string()).unwrap();
+        assert!(inbox::drain(inbox, &filer, || Ok(())).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid.to_string());
+        assert!(inbox.join(U2).is_dir());
+        assert_eq!(filer.commands.lock().unwrap().len(), 1);
+    }
+    std::fs::write(inbox.join("drained.json"), ledger.to_string()).unwrap();
+    assert_eq!(drain(inbox, &filer).filed(), 1);
 }

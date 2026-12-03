@@ -22,8 +22,7 @@ struct ChatAsset: Codable, Hashable, Sendable {
     let bytes: UInt64
     let directory: String
     let transferID: String?
-    /// The member allowed mobile data for this transfer (absent in a task an earlier build made).
-    let allowCellular: Bool?
+    let allowCellular: Bool
 
     init(_ download: Centraid_Core_V1_ModelDownload) {
         allowCellular = download.allowCellular
@@ -54,7 +53,7 @@ struct ChatAsset: Codable, Hashable, Sendable {
         sha256: String,
         bytes: UInt64,
         directory: String,
-        allowCellular: Bool? = nil,
+        allowCellular: Bool = false,
         transferID: String? = nil
     ) {
         self.vision = vision
@@ -146,7 +145,7 @@ enum ChatModelStore {
 
     static func resumeURL(for asset: ChatAsset) -> URL {
         // Foundation's resume blob retains the original request's cellular policy.
-        let network = asset.allowCellular == true ? "mobile" : "wifi"
+        let network = asset.allowCellular ? "mobile" : "wifi"
         return directory.appendingPathComponent(".resume-\(asset.sha256)-\(network)")
     }
 
@@ -291,7 +290,7 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         guard asset.isValid, asset.encoded != nil else { finishWithoutTransfer(asset, kept: false); return }
         held[asset.key] = nil
         ChatModelStore.prepareDirectory()
-        if asset.allowCellular == true { cellularAllowed.insert(asset.key) } else { cellularAllowed.remove(asset.key) }
+        if asset.allowCellular { cellularAllowed.insert(asset.key) } else { cellularAllowed.remove(asset.key) }
         if let deferred = waiting[asset.key], let id = deferred.asset.transferID {
             waiting[asset.key] = (asset.forTransfer(id), deferred.task)
             return
@@ -311,7 +310,7 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
                     self.asset(of: $0)?.key == asset.key && ($0.state == .running || $0.state == .suspended)
                 }) {
                     var runningAsset = self.asset(of: running) ?? asset
-                    if (runningAsset.allowCellular == true) == (asset.allowCellular == true) {
+                    if runningAsset.allowCellular == asset.allowCellular {
                         if runningAsset.transferID == nil {
                             runningAsset = self.trackTransfer(runningAsset, task: running)
                         }
@@ -340,7 +339,7 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
                     task = session.downloadTask(withResumeData: resume)
                 } else {
                     var request = URLRequest(url: url)
-                    request.allowsCellularAccess = asset.allowCellular == true
+                    request.allowsCellularAccess = asset.allowCellular
                     task = session.downloadTask(with: request)
                 }
                 _ = self.trackTransfer(transferAsset, task: task)

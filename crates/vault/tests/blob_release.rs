@@ -305,9 +305,7 @@ fn a_new_column_that_references_blob_is_refused_until_the_backup_says_whose_it_i
             "ALTER TABLE document ADD COLUMN extra TEXT REFERENCES blob(hash) ON DELETE NO ACTION",
         )
         .expect("a new renter");
-    let error =
-        centraid_vault::backup::files::content_files_on(&connection, "2026-03-01T09:00:00.000Z", 0)
-            .expect_err("refused");
+    let error = centraid_vault::backup::files::content_files_on(&connection).expect_err("refused");
     assert!(
         error.to_string().contains("document.extra"),
         "the sentence names the column: {error}"

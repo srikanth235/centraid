@@ -426,7 +426,7 @@ fn thumbnails_go_newest_first() {
 }
 
 #[test]
-fn nothing_an_os_reports_marks_anything_stored() {
+fn a_completed_pass_stores_every_original() {
     let rig = Rig::new("os");
     photos(&rig, 2);
     let (store, root) = front(&rig);
@@ -436,12 +436,11 @@ fn nothing_an_os_reports_marks_anything_stored() {
         .expect("media")
         .into_keys()
         .collect();
-    pass.os_reported(&originals);
     while matches!(pass.step().expect("steps"), Step::Worked | Step::Restarted) {}
     for name in &originals {
         assert!(
             store.has_bytes(name),
-            "the report changed nothing: the engine still sent it"
+            "a confirmed original must be present"
         );
     }
     assert!(
@@ -1312,7 +1311,7 @@ fn unstreamed_os_original_blocks_oroot_confirmation_until_streamed() {
     assert!(standing.thumbnails);
     assert!(!standing.originals);
 
-    // Now the OS library streams the original: seal chunk, stage it, record os_chunks, re-snapshot.
+    // Now the OS library streams the original: seal chunk, stage it, record original chunks, re-snapshot.
     let sealed =
         centraid_media::sealed::seal(&rig.keys, Class::Originals, &os_bytes).expect("seal");
     let staged_path = rig
@@ -1327,8 +1326,8 @@ fn unstreamed_os_original_blocks_oroot_confirmation_until_streamed() {
         )
         .expect("record stage");
     rig.state
-        .put_os_chunks(&os_hash, &[sealed.reference()])
-        .expect("record os_chunks");
+        .put_blob_chunks(&os_hash, Class::Originals, &[sealed.reference()])
+        .expect("record original chunks");
 
     let next = rig.snapshot(T0 + 1_000);
     let next_root = tree::root_of(&rig.state, &next.root).expect("next root");

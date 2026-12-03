@@ -323,7 +323,7 @@ fn the_core_pushes_the_notification_set_when_a_commit_reaches_the_alert_index() 
         set.all[0].fire_at_ms,
         NOW + DAY + 5 * 3_600_000 - 30 * 60_000
     );
-    assert!(set.retain_delivered);
+    assert!(set.cancel_delivered_ids.is_empty());
 }
 
 fn notes(handle: &Handle) -> Vec<String> {

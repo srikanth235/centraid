@@ -14,7 +14,6 @@
 //! | [`the_members_rule_decides_each_class_and_video_originals_never_cross_a_metered_link`] | the rule per class: records only on a tap, photos on cellular only when allowed, a video original never on a metered link |
 //! | [`a_library_item_is_asked_for_streamed_through_the_stage_door_and_backed_up`] | C2/C3: nothing is sealed at import; `need_bytes` asks, the stage door seals into staging, the next pass confirms, staging is released |
 //! | [`a_library_film_larger_than_staging_backs_up_a_window_at_a_time`] | staging is a budget: a film of three chunks through a staging area of one goes a window per round, and never stages more than its ceiling |
-//! | [`os_bundle_files_are_uploaded_by_the_os_and_only_wake_a_pass`] | §6.5, R7: the pass names bundle files, the OS uploads them, and nothing is confirmed until a pass re-reads the head |
 //! | [`a_gateway_older_than_this_build_is_told_to_be_updated`] | C1: protocol below the required one is `too_old`, `DRAIN_STOP_TOO_OLD` and `DESTINATION_REACH_GATEWAY_OLD` |
 //! | [`held_whole_names_the_gateways_that_hold_an_original_and_says_none_before_the_pass`] | R4: the delete warning's read |
 //! | [`a_gateway_that_moved_is_found_again_by_its_identity_and_only_by_it`] | `refresh_destination` (Q-1080-D3) |

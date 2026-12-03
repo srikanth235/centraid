@@ -14,11 +14,7 @@
 //! | the work | `engine::GatewayPass`, one per reached gateway, stepped here in the order of §6.3 |
 //! | read-back, retention, housekeeping | the library's, after a pass that ended whole |
 //! | photo-library originals | `need_bytes`: the shell streams them in through the stage door, which seals into staging (`crate::stage`) |
-//! | the OS's uploads | [`write_os_bundles`](centraid_vault::backup::engine::write_os_bundles), handed back as `os_bundles` |
 //! | the status | `phone::status`, read once at the end |
-//!
-//! **Only the engine confirms (R7).** Nothing the OS reports of a bundle file reaches this file as
-//! a fact: it wakes a pass, which re-reads each head and diffs.
 //!
 //! **A pass holds the vault only to take a snapshot.** The engine's source reads go through a
 //! real vault path and the independent content store, so a pass that runs for minutes never
@@ -387,15 +383,8 @@ pub(crate) fn run_cancellable(
     let check = || cancellation.as_ref().map_or(Ok(()), Cancellation::check);
     check()?;
 
-    // THE TWO CLOCKS: a snapshot is dated on the phone's (the vault's own writes are, and the
-    // gateway only checks it is not ahead of its own), and what a gateway confirms is dated on
-    // the gateway's, the only moment a member may be shown as "backed up".
-    // The vault's own clock: its writes are dated on it, and a head is compared with them.
-    let phone_ms = handle.with_vault(|vault| {
-        Ok(u64::try_from(vault.clock().now_ms())
-            .unwrap_or(0)
-            .saturating_add(super::skew_ms()))
-    })?;
+    let phone_ms =
+        handle.with_vault(|vault| Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0)))?;
 
     // The gateways, all at once under one cap.
     let gateways = state.gateways().map_err(plane_error)?;

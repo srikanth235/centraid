@@ -91,21 +91,12 @@ class AssistRoundTripSpec : StringSpec({
             ).answer().started!!
             (started.session_id > 0L) shouldBe true
 
-            // There is no `tasks` app: the tasks are Agenda's, so that scope is refused.
-            val tasks = core.assist(AssistRequest(start = AssistStartRequest(app = "tasks")))
-            tasks.shouldBeInstanceOf<CoreOutcome.Failed>()
-            tasks.failure.shouldBeInstanceOf<CoreFailure.Refused>().code shouldBe
-                ErrorCode.ERROR_CODE_INVALID_REQUEST.value
-
-            // Locker is an app like any other: a chat may be scoped to it. An app the assistant
-            // does not read is the request's fault.
-            val locker = core.assist(AssistRequest(start = AssistStartRequest(app = "locker")))
-                .answer().started!!
-            (locker.session_id > 0L) shouldBe true
-            val unknown = core.assist(AssistRequest(start = AssistStartRequest(app = "nope")))
-            unknown.shouldBeInstanceOf<CoreOutcome.Failed>()
-            val failure = unknown.failure.shouldBeInstanceOf<CoreFailure.Refused>()
-            failure.code shouldBe ErrorCode.ERROR_CODE_INVALID_REQUEST.value
+            for (app in listOf("tasks", "agenda", "files", "locker", "nope")) {
+                val refused = core.assist(AssistRequest(start = AssistStartRequest(app = app)))
+                    .shouldBeInstanceOf<CoreOutcome.Failed>()
+                refused.failure.shouldBeInstanceOf<CoreFailure.Refused>().code shouldBe
+                    ErrorCode.ERROR_CODE_INVALID_REQUEST.value
+            }
 
             // --- a turn with no model, and the event that says so --------------
             val sawFailure = coroutineScope {

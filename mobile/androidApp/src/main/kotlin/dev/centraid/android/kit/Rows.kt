@@ -2,11 +2,7 @@ package dev.centraid.android.kit
 
 import androidx.compose.foundation.background
 import dev.centraid.android.theme.centraidDark
-import androidx.compose.foundation.border
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,11 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
@@ -36,14 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.semantics.semantics
@@ -57,7 +45,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import dev.centraid.android.theme.centraidType
 
 /**
  * THE ONE ROW SHAPE (hand-off v17: "one row shape per app reused by every list
@@ -305,117 +292,6 @@ public fun toneInk(tone: RoomTone, neutral: String): Color = when (tone) {
     else -> if (neutral == "text") Surface.ink else Surface.meta
 }
 
-/** THE SECTION HEAD: a title, its count, and one text verb. */
-@Composable
-public fun SectionHeader(
-    head: SectionHead,
-    modifier: Modifier = Modifier,
-    /** The board's sentence-case head (Catch up's piles): the row rung in semibold, not 12pt capitals. */
-    sentenceCase: Boolean = false,
-    onVerb: (() -> Unit)? = null,
-) {
-    // THE VERB UNDER THE TITLE AT THE LARGEST TEXT (#1202): beside it, a long title was left a
-    // column a few letters wide.
-    val stacked = rememberLargestText() && head.verb_label.isNotEmpty() && onVerb != null
-    val titleAt = Modifier.semantics { heading() }
-    val count = head.count
-    val title = if (count != null) "${head.title} · $count" else head.title
-    val titleView: @Composable (Modifier) -> Unit = { m ->
-        if (sentenceCase) {
-            Text(
-                title,
-                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                color = Surface.meta,
-                modifier = m.then(titleAt),
-            )
-        } else {
-            KitText(title, KitType.Group, Surface.meta, m.then(titleAt))
-        }
-    }
-    val verbView: @Composable () -> Unit = {
-        if (head.verb_label.isNotEmpty() && onVerb != null) {
-            Text(
-                head.verb_label,
-                style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-                color = appAccent().text,
-                modifier = Modifier
-                    .heightIn(min = 36.dp)
-                    .clip(RoundedCornerShape(KitGeometry.RADIUS))
-                    .clickable(onClick = onVerb)
-                    .padding(horizontal = 8.dp, vertical = 9.dp)
-                    .semantics { role = Role.Button },
-            )
-        }
-    }
-    val frame = modifier
-        .fillMaxWidth()
-        .padding(start = KitGeometry.GUTTER, end = 8.dp, top = 20.dp, bottom = 4.dp)
-        .testTag("kit-section")
-    if (stacked) {
-        Column(frame) {
-            titleView(Modifier)
-            verbView()
-        }
-    } else {
-        Row(frame, verticalAlignment = Alignment.CenterVertically) {
-            titleView(Modifier.weight(1f))
-            verbView()
-        }
-    }
-}
-
-/**
- * "SHOW MORE" at the foot of a paged list: drawn while there is a next page,
- * quiet while the page is on its way. The member pulls the next page; nothing
- * pages on its own.
- */
-@Composable
-public fun ShowMoreFooter(
-    visible: Boolean,
-    loading: Boolean,
-    onMore: () -> Unit,
-    modifier: Modifier = Modifier,
-    label: String = KitWords.SHOW_MORE,
-    loadingLabel: String = KitWords.LOADING_MORE,
-) {
-    if (!visible) return
-    Box(modifier.fillMaxWidth().padding(KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
-        if (loading) {
-            Text(loadingLabel, style = centraidType("annotLabel"), color = centraidColor("textFaint"))
-        } else {
-            OutlineButton(label = label, testTag = "kit-show-more", onPress = onMore)
-        }
-    }
-}
-
-/** THE FIELD ROW: key, value, and a note under them. Read-only. */
-@Composable
-public fun FieldRow(key: String, value: String, modifier: Modifier = Modifier, note: String = "") {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = KitGeometry.ROW_MIN)
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
-            .semantics(mergeDescendants = true) { },
-    ) {
-        Text(key, style = centraidType("eyebrow"), color = centraidColor("textSoft"))
-        Text(value, style = centraidType("body"), color = centraidColor("text"))
-        if (note.isNotEmpty()) Text(note, style = centraidType("annotLabel"), color = centraidColor("textFaint"))
-    }
-}
-
-/**
- * EDITOR TEXT THAT CANNOT DROP A KEYSTROKE.
- *
- * The member's typing lives HERE, not in the machine's state: a field whose
- * value round-tripped through an event and a reduce would lose every character
- * typed while the last one was in flight. The machine's value replaces the
- * local text only when [reload] changes to a non-null value — the state's own
- * "this came from the vault" signal (for an autosave editor: the baseline,
- * while the phase is CLEAN) — AND the value is not an echo of this field's own
- * typing ([TypedText]): a save that lands mid-typing carries an older draft,
- * and taking it back dropped every keystroke since (#1047 walk, B1).
- */
 public class EditorText internal constructor(
     public val text: MutableState<String>,
     private val typed: TypedText,
@@ -432,16 +308,6 @@ public class EditorText internal constructor(
     }
 }
 
-@Composable
-public fun rememberEditorText(value: String, reload: Any?): EditorText {
-    val editor = remember { EditorText(mutableStateOf(value), TypedText(value)) }
-    val lastReload = remember { arrayOfNulls<Any?>(1) }
-    val open = reload != null && reload != lastReload[0]
-    lastReload[0] = reload
-    editor.heard(value, open)
-    return editor
-}
-
 /**
  * A FIELD WITH NO RELOAD SIGNAL (a search term, a quick add): the local text
  * follows every value the machine says that is not an echo of its typing — a
@@ -453,103 +319,6 @@ public fun rememberFollowedText(value: String): EditorText {
     editor.heard(value)
     return editor
 }
-
-/**
- * AN EDITABLE FIELD ROW: key over a bare text field. [onEdit] is sent only for
- * a difference from [value], from local text held by [rememberEditorText].
- *
- * [imeNext] says another text field follows directly below: the keyboard's action is Next and moves
- * focus to it (#1202), where a field that ends the form keeps Done and closes the keyboard.
- */
-@Composable
-public fun EditableFieldRow(
-    key: String,
-    value: String,
-    reload: Any?,
-    onEdit: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    placeholder: String = "",
-    singleLine: Boolean = true,
-    style: String = "body",
-    testTag: String = "kit-field",
-    onNext: (() -> Unit)? = null,
-    imeNext: Boolean = false,
-) {
-    val editor = rememberEditorText(value, reload)
-    val focus = LocalFocusManager.current
-    val text = editor.text
-    // A FIELD WRAPS at the largest text (#1202): a one-line field clipped the words at its edge. Return
-    // still finishes (or moves on) rather than adding a line.
-    val wraps = singleLine && rememberLargestText()
-    Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)) {
-        if (key.isNotEmpty()) Text(key, style = centraidType("eyebrow"), color = centraidColor("textSoft"))
-        Box(Modifier.fillMaxWidth().heightIn(min = 36.dp), contentAlignment = Alignment.CenterStart) {
-            if (text.value.isEmpty() && placeholder.isNotEmpty()) {
-                Text(
-                    placeholder,
-                    style = centraidType(style),
-                    color = centraidColor("textFaint"),
-                    modifier = Modifier.clearAndSetSemantics { },
-                )
-            }
-            BasicTextField(
-                value = text.value,
-                onValueChange = { next -> if (editor.edited(next)) onEdit(next) },
-                singleLine = singleLine && !wraps,
-                // RETURN LEAVES THE FIELD for the next one (the note's title hands focus to its body).
-                keyboardOptions = when {
-                    onNext != null || imeNext -> KeyboardOptions(imeAction = ImeAction.Next)
-                    wraps -> KeyboardOptions(imeAction = ImeAction.Done)
-                    else -> KeyboardOptions.Default
-                },
-                keyboardActions = KeyboardActions(
-                    onNext = { onNext?.invoke() ?: focus.moveFocus(FocusDirection.Down) },
-                ),
-                textStyle = centraidType(style).copy(color = centraidColor("text")),
-                cursorBrush = SolidColor(centraidColor("text")),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(testTag)
-                    .semantics { contentDescription = key.ifEmpty { placeholder } },
-            )
-        }
-    }
-}
-
-/** A CHOICE FIELD ROW: key and the current value; a tap opens the choice sheet. */
-@Composable
-public fun ChoiceFieldRow(
-    key: String,
-    value: String,
-    onTap: () -> Unit,
-    modifier: Modifier = Modifier,
-    testTag: String = "kit-choice",
-) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = KitGeometry.ROW_MIN)
-            .clickable(onClick = onTap)
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
-            .testTag(testTag)
-            .clearAndSetSemantics {
-                contentDescription = "$key, $value"
-                role = Role.Button
-            },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(key, style = centraidType("body"), color = centraidColor("textSoft"), modifier = Modifier.weight(1f))
-        Text(value, style = centraidType("body"), color = centraidColor("text"))
-        CentraidIcon(
-            iconKey = "ChevronRight",
-            tint = centraidColor("textFaint"),
-            size = 16.dp,
-            modifier = Modifier.padding(start = 6.dp),
-        )
-    }
-}
-
-// Party hues below.
 
 /**
  * A party hue to its colour. The state carries either the theme's colour role
@@ -572,6 +341,3 @@ private val PARTY_HUES: Set<String> =
 
 /** The same eight, as the theme's colour roles. */
 private val PARTY_ROLES: Set<String> = PARTY_HUES.mapTo(mutableSetOf()) { "c" + it.replaceFirstChar(Char::uppercaseChar) }
-
-
-

@@ -63,7 +63,6 @@ pub struct Make {
     custody: String,
     notice: String,
     retry: Retry,
-    made_line: String,
     /// The owner check "Save a copy" asks first (the words leave the phone in
     /// the clear); no passcode warns and goes ahead.
     gate: OwnerGate,
@@ -116,7 +115,6 @@ impl Make {
             custody: String::new(),
             notice: String::new(),
             retry: Retry::None,
-            made_line: String::new(),
             gate: OwnerGate::default(),
         }
     }
@@ -255,11 +253,7 @@ impl Make {
             return Vec::new();
         }
         match found {
-            // NO "VAULT READY" SCREEN: the sheet closes onto Home, and the
-            // sentence it would have said rides on the closed view for Home's
-            // status line to take.
-            Found::Made(vault_name) => {
-                self.made_line = fill(&words::made_body(locale), &[("name", &vault_name)]);
+            Found::Made(_) => {
                 self.phrase.clear();
                 self.finished = true;
             }
@@ -493,11 +487,6 @@ impl Make {
                 String::new()
             },
             finished: self.finished,
-            made_line: if self.finished {
-                self.made_line.clone()
-            } else {
-                String::new()
-            },
         }
     }
 }

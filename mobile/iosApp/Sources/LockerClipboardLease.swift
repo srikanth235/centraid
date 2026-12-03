@@ -1,5 +1,8 @@
 import CryptoKit
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 /// The shell's restart-safe ownership record for the latest Locker clipboard item.
 /// It contains no clipboard text, only an opaque item marker, its vault, a digest,
@@ -15,12 +18,6 @@ enum LockerClipboardLeaseDisposition: Equatable {
     case ignore
     case discard
     case clear
-}
-
-enum LockerLegacyClearAction: Equatable {
-    case inspectUnownedText
-    case keepOwnedLease
-    case retireStaleLease
 }
 
 enum LockerClipboardLeaseStore {
@@ -44,10 +41,22 @@ enum LockerClipboardLeaseStore {
         return contentDigest == lease.digest ? .clear : .discard
     }
 
-    static func legacyClearAction(leasePresent: Bool, markerPresent: Bool) -> LockerLegacyClearAction {
-        guard leasePresent else { return .inspectUnownedText }
-        return markerPresent ? .keepOwnedLease : .retireStaleLease
+    #if os(iOS)
+    @MainActor
+    static func clearOwnedClipboard(vaultID: String) {
+        let pasteboard = UIPasteboard.general
+        _ = LockerClipboardLeaseStore.clearOwned(
+            vaultID: vaultID,
+            markerPresent: { pasteboard.contains(pasteboardTypes: [LockerClipboardLeaseStore.markerType]) },
+            readMarkerToken: {
+                pasteboard.data(forPasteboardType: LockerClipboardLeaseStore.markerType)
+                    .flatMap { String(data: $0, encoding: .utf8) }
+            },
+            readContentDigest: { pasteboard.string.map(LockerClipboardLeaseStore.digest) },
+            clearPasteboard: { pasteboard.items = [] }
+        )
     }
+    #endif
 
     static func load(directory: URL? = nil) -> LockerClipboardLease? {
         guard let url = fileURL(directory: directory),

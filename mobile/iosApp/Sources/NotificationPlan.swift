@@ -7,10 +7,7 @@ import Foundation
 /// shell has the same function (`NotifyPlan.reconcile`) and both are tested against ONE fixture,
 /// `contracts/notify/reconcile-cases.json`.
 ///
-/// PENDING AND DELIVERED ARE SEPARATE. A pending request leaves when it is not scheduled again. A
-/// delivered notification follows the older wanted/`live` contract unless Rust explicitly opts
-/// into retention. Then only its named withdrawals remove cards; the actual OS inventory lets
-/// Rust validate changed sources without a capped live-ID query dropping an older alert.
+/// Only explicit withdrawals remove delivered cards, even when the OS inventory races.
 enum NotificationPlan {
     struct Plan: Equatable {
         var removePending: [String]
@@ -29,11 +26,9 @@ enum NotificationPlan {
 
     static func reconcile(
         wanted: [Centraid_Core_V1_PendingNotification],
-        live: [String],
         pending: [String],
         delivered: [String],
         nowMs: Int64,
-        retainDelivered: Bool = false,
         cancelDeliveredIDs: [String] = []
     ) -> Plan {
         // THE LAST OF A REPEATED ID WINS, as a replace by id would.
@@ -46,12 +41,9 @@ enum NotificationPlan {
         let items = order.compactMap { latest[$0] }
         let schedule = items.filter { !$0.immediate && $0.fireAtMs > nowMs }
         let scheduled = Set(schedule.map(\.notificationID))
-        let keep = Set(order).union(live)
         return Plan(
             removePending: Array(Set(pending.filter { !scheduled.contains($0) })).sorted(),
-            removeDelivered: retainDelivered
-                ? Array(Set(cancelDeliveredIDs)).sorted()
-                : Array(Set(delivered.filter { !keep.contains($0) })).sorted(),
+            removeDelivered: Array(Set(cancelDeliveredIDs)).sorted(),
             schedule: schedule,
             post: items.filter { $0.immediate && !delivered.contains($0.notificationID) }
         )

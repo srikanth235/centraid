@@ -286,7 +286,7 @@ impl RoomScreen for Settings {
             return Outcome::effect(
                 "export:opened",
                 wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
-                    route: Some(crate::kit::export::entry(EN, crate::shell::EXPORT).route),
+                    route: Some(crate::shell::routes::export()),
                 }),
             );
         }

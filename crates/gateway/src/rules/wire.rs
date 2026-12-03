@@ -157,9 +157,6 @@ pub struct Info {
     pub label: Option<String>,
 }
 
-/// Alias for [`Info`], `/v1/info`'s response body.
-pub type InfoResponse = Info;
-
 /// How a phone asks to be paired.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

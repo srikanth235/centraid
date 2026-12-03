@@ -71,15 +71,6 @@ impl GroundedTurn {
     }
 
     #[must_use]
-    pub fn render_dynamic_prompt_with_state(
-        &self,
-        state: &SessionState,
-        catalog: &CatalogManifest,
-    ) -> String {
-        self.render_for_input(state, catalog, false)
-    }
-
-    #[must_use]
     pub fn render_for_input(
         &self,
         state: &SessionState,
@@ -155,28 +146,15 @@ impl GroundedTurn {
         format!("{name}({}) // {gloss}", slots.join(","))
     }
 
-    /// Shrinks the offered schema without separating a selected operation from its companions.
-    /// An essential request or its extracted evidence may itself exceed the budget.
-    #[must_use]
-    pub fn fit_token_budget(
-        &mut self,
-        state: &SessionState,
-        catalog: &CatalogManifest,
-        count: impl Fn(&str) -> usize,
-    ) -> bool {
-        self.fit_token_budget_for_input(state, catalog, false, count)
-    }
-
-    #[must_use]
     pub fn fit_token_budget_for_input(
         &mut self,
         state: &SessionState,
         catalog: &CatalogManifest,
         image: bool,
         count: impl Fn(&str) -> usize,
-    ) -> bool {
+    ) {
         if count(&self.render_for_input(state, catalog, image)) <= DYNAMIC_TOKEN_TARGET {
-            return true;
+            return;
         }
         let ranked = std::mem::take(&mut self.candidate_ops);
         for seed in &ranked {
@@ -195,14 +173,12 @@ impl GroundedTurn {
                 idx += 1;
             }
             if count(&self.render_for_input(state, catalog, image)) > DYNAMIC_TOKEN_TARGET {
-                if start == 0 {
-                    return false;
+                if start > 0 {
+                    self.candidate_ops.truncate(start);
                 }
-                self.candidate_ops.truncate(start);
                 break;
             }
         }
-        count(&self.render_for_input(state, catalog, image)) <= DYNAMIC_TOKEN_TARGET
     }
 
     fn render_dynamic_prompt_inner(

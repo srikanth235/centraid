@@ -36,10 +36,10 @@ use super::staging::Staging;
 use super::state::DeviceState;
 use super::state::{Gateway, Reach};
 use super::store::{
-    Deleted, FrameAnswer, Head, NAMES_PER_CALL, NameState, Outgoing, Refusal, Store, StoreError,
+    FrameAnswer, Head, NAMES_PER_CALL, NameState, Outgoing, Refusal, Store, StoreError,
 };
 use super::tree::{self, Entry};
-use super::{PlaneError, Result, invariant};
+use super::{Result, invariant};
 use crate::file::Vault;
 
 /// The most a bundle carries before it is sent: well under the protocol's cap, so a window of
@@ -77,8 +77,7 @@ pub const fn head_recheck_every(gateways: usize, window_calls: usize) -> usize {
 pub struct Bugs {
     /// Acknowledge a `taken` frame whatever digest it names.
     pub ack_taken: bool,
-    /// Believe the OS when it says a name was uploaded.
-    pub trust_os: bool,
+    pub ack_interrupted_bundle: bool,
     /// Skip comparing the head with `conf`.
     pub skip_head_check: bool,
     /// Never take the periodic full read.
@@ -102,7 +101,7 @@ impl Bugs {
         {
             Self {
                 ack_taken: false,
-                trust_os: false,
+                ack_interrupted_bundle: false,
                 skip_head_check: false,
                 no_full_read: false,
                 head_before_records: false,
@@ -120,14 +119,6 @@ impl Bugs {
     }
     #[cfg(not(feature = "plant-bugs"))]
     const fn ack_taken(&self) -> bool {
-        false
-    }
-    #[cfg(feature = "plant-bugs")]
-    pub(crate) const fn trust_os(&self) -> bool {
-        self.trust_os
-    }
-    #[cfg(not(feature = "plant-bugs"))]
-    pub(crate) const fn trust_os(&self) -> bool {
         false
     }
     #[cfg(feature = "plant-bugs")]
@@ -668,19 +659,6 @@ impl<'e, 's> GatewayPass<'e, 's> {
         Ok(Step::Restarted)
     }
 
-    /// The OS says some of this gateway's names were uploaded by a background task. **That only
-    /// wakes a pass (R7)**: nothing is recorded as stored, and the pass re-reads the head and
-    /// diffs. (With the planted bug on, the report is believed.)
-    pub fn os_reported(&mut self, names: &[Name]) {
-        if !self.env.bugs.trust_os() {
-            return;
-        }
-        self.acked.extend(names.iter().copied());
-        if let Stage::Media(phase) = &mut self.stage {
-            phase.held.extend(names.iter().copied());
-        }
-    }
-
     /// Re-read the head while in a media phase: if it is no longer `conf`, start over (§6.2 step 6).
     ///
     /// # Errors
@@ -941,6 +919,11 @@ impl<'e, 's> GatewayPass<'e, 's> {
     fn send(&mut self, frames: &[Outgoing], refs: &[Ref], retry_unanswered: bool) -> Result<Sent> {
         let answers = match self.store.bundle(frames) {
             Ok(answers) => answers,
+            #[cfg(feature = "plant-bugs")]
+            Err(StoreError::Unreachable(_)) if self.env.bugs.ack_interrupted_bundle => frames
+                .iter()
+                .map(|frame| (frame.name, FrameAnswer::Stored))
+                .collect(),
             Err(error) => return Ok(Sent::Stop(self.stopped(error)?)),
         };
         self.stats.bundles += 1;
@@ -1742,19 +1725,3 @@ pub fn housekeeping(env: &Env<'_>, extra_roots: &[Ref]) -> Result<(usize, usize)
     let forgotten = env.state.forget_nodes_except(&keep)?;
     Ok((released, forgotten))
 }
-
-// ─── errors from outside the module ─────────────────────────────────────────
-
-impl PlaneError {
-    /// Whether this refusal is the destination being unreachable rather than a fault here.
-    #[must_use]
-    pub const fn is_unreachable(&self) -> bool {
-        matches!(
-            self,
-            Self::Store(StoreError::Unreachable(_) | StoreError::Io(_))
-        )
-    }
-}
-
-/// Re-exported for callers that delete by hand.
-pub type DeleteAnswer = Deleted;

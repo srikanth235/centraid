@@ -496,7 +496,6 @@ impl Core {
         let plane = crate::phone::Plane::of(&path)
             .with_ceiling(staging_ceiling)
             .with_pkarr_relays(pkarr_relays);
-        // A CHECK'S SCRATCH A CRASH LEFT (and any copy of the vault an earlier build left in the clear) goes first.
         plane.sweep_scratch();
         let handle = Handle::new(|me| HandleState {
             me,
@@ -4663,8 +4662,10 @@ mod tests {
         let Ok(wire::response::Kind::Released(released)) = ask(
             &scratch,
             wire::request::Kind::Released(wire::ReleasedRequest {
-                content_hash: vec![vec![7; 32]],
-                ..Default::default()
+                locators: vec![wire::ReleasedLocator {
+                    content_hash: vec![7; 32],
+                    os_ref: "unknown".to_owned(),
+                }],
             }),
         ) else {
             panic!("released answers");

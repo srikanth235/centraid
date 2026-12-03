@@ -2,17 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use centraid_assist::bundle::{BundleSpec, ModelManifest, manifest};
+use centraid_assist::bundle::{BundleSpec, manifest};
 use centraid_assist::model::BundlePaths;
 
 /// Name of the atomic bundle pointer file inside `models_dir`.
 pub const ACTIVE_POINTER_FILE: &str = "active_bundle.json";
-
-/// Returns the committed [`ModelManifest`] (`crates/assist/model.json`).
-#[must_use]
-pub fn model_manifest() -> &'static ModelManifest {
-    manifest()
-}
 
 /// Returns the current target unified `(base, mmproj, adapter)` bundle.
 #[must_use]

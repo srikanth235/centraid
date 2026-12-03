@@ -1,6 +1,5 @@
 //! THE SHELF'S SERVICE (#1135, lane H2): a screen with no view and no tab that
-//! runs for as long as the runtime does. It opens the vaults at launch, performs
-//! what screens ask of the shelf, and tells Home what the shelf holds.
+//! runs for as long as the runtime does. It opens the vaults at launch.
 //!
 //! ## The launch
 //!
@@ -12,21 +11,9 @@
 //! 2. a debug build's demo seed is stored where a real seed lives;
 //! 3. [`Shelf::survey`] asks each vault file which vault it is, and answers the
 //!    writes the launch owes (the index a found recorded only in its marker);
-//! 4. the per-vault keys an earlier build wrote under names built from a vault's
-//!    id are read, now that the ids are known (`VaultSecrets::hydrate_ops`: the
-//!    Android store lists only the names it has indexed);
-//! 5. [`Shelf::open_all`] opens every vault, keyed when it can be.
+//! 4. [`Shelf::open_all`] opens every vault, keyed when it can be.
 //!
 //! One batch is in flight at a time, so an answer finds its ops.
-//!
-//! ## What Home is told
-//!
-//! Home (`shell::home`) takes what the phone holds as events the shell tells it.
-//! The shell is this service now: when a Home opens, when the shelf changes (it
-//! announces under the table `shelf`, which this service reads) and when a pass
-//! moved the backup line, it tells every Home `VaultsTold`, `BackupLineTold` and
-//! `OutcomeTold`. What Home asks of the shelf (`VaultCommand`: switch, make,
-//! restore, forget, rename) reaches this service and not a shell.
 //!
 //! Afterwards it hears the app's lifecycle: the app leaving the foreground
 //! settles the crash window's markers, and the operating system asking for
@@ -40,13 +27,8 @@ use wire::screen_event::Kind as E;
 
 use super::shelf::Shelf;
 use crate::Registry;
-use crate::backup::{line, reading};
-use crate::catalog::load;
 use crate::custody::secrets::{self, VaultSecrets};
-use crate::kit::read::Reading;
 use crate::screen::{Ctx, Screen};
-use crate::shell::HOME;
-use crate::strings::home as words;
 
 /// The service's route name.
 pub const NAME: &str = "vault.shelf";
@@ -80,7 +62,7 @@ pub fn registry(shelf: &Arc<Shelf>, secrets: &VaultSecrets) -> Registry {
 enum Launch {
     /// Not begun, or no shelf to open.
     Idle,
-    /// Waiting on the secrets, the demo seed, the owed writes or the hydration.
+    /// Waiting on the secrets, the demo seed or the owed writes.
     Waiting,
     /// The vaults are open.
     Ready,
@@ -93,9 +75,7 @@ enum Then {
     AfterRead,
     /// The demo seed is stored: survey.
     Survey,
-    /// The writes the survey owed landed: hydrate.
-    Hydrate,
-    /// The per-vault keys are read: open.
+    /// The survey writes are complete.
     Open,
     /// Nothing follows: a settle's or a command's writes.
     Nothing,
@@ -140,12 +120,7 @@ impl Service {
             }
             Then::Survey => {
                 let owed = self.shelf.survey();
-                self.send(owed, Then::Hydrate, ctx)
-            }
-            Then::Hydrate => {
-                let ids = self.shelf.surveyed_ids();
-                let ops = VaultSecrets::hydrate_ops(&ids);
-                self.send(ops, Then::Open, ctx)
+                self.send(owed, Then::Open, ctx)
             }
             Then::Open => {
                 self.shelf.open_all();
@@ -186,144 +161,6 @@ impl Service {
         }
         effects
     }
-
-    // ---- what Home is told -------------------------------------------------
-
-    /// The shelf's holdings, through the same read every screen has.
-    fn holdings(ctx: &Ctx) -> Option<wire::Holdings> {
-        let loaded = ctx.load(load::shell::Holdings {}.into()).ok()?;
-        match loaded.answer?.answer? {
-            wire::app_query_response::Answer::Holdings(holdings) => Some(holdings),
-            _ => None,
-        }
-    }
-
-    fn told(event: wire::home_event::Kind) -> wire::ScreenEvent {
-        wire::ScreenEvent {
-            kind: Some(E::Home(wire::HomeEvent { kind: Some(event) })),
-        }
-    }
-
-    /// Tell every Home what the shelf holds, and the backup line under the
-    /// vault in front. Nothing is told before the shelf has read its directory:
-    /// Home keeps its loading state rather than a claim.
-    fn tell_home(&self, ctx: &Ctx) {
-        let Some(held) = Self::holdings(ctx) else {
-            return;
-        };
-        if !held.loaded {
-            return;
-        }
-        let shell_vault = |vault: &wire::HeldVault| wire::ShellVault {
-            vault_id: vault.vault_id.clone(),
-            name: vault.name.clone(),
-            color: String::new(),
-            state: if vault.frozen.is_some() {
-                wire::HomeVaultState::Frozen
-            } else {
-                wire::HomeVaultState::Online
-            } as i32,
-            originals_withheld: 0,
-        };
-        let vaults: Vec<wire::ShellVault> = held.vaults.iter().map(shell_vault).collect();
-        ctx.post(
-            HOME,
-            Self::told(wire::home_event::Kind::VaultsTold(
-                wire::home_event::VaultsTold {
-                    vault: held.vaults.iter().find(|v| v.foreground).map(shell_vault),
-                    none: vaults.is_empty(),
-                },
-            )),
-        );
-        ctx.post(
-            HOME,
-            Self::told(wire::home_event::Kind::BackupTold(
-                wire::home_event::BackupLineTold {
-                    line: Self::backup_line(
-                        ctx,
-                        held.foreground.is_empty(),
-                        self.secrets.conductor().facts().running,
-                    ),
-                },
-            )),
-        );
-        if let Some(sentence) = self.shelf.take_outcome() {
-            ctx.post(
-                HOME,
-                Self::told(wire::home_event::Kind::OutcomeTold(
-                    wire::home_event::OutcomeTold {
-                        status_line: sentence,
-                    },
-                )),
-            );
-        }
-    }
-
-    /// The line under the vault's name, from the backup lane's reading of the
-    /// vault in front. A vault that could not be asked draws no line.
-    fn backup_line(ctx: &Ctx, none: bool, running: bool) -> Option<wire::HomeBackupLine> {
-        if none {
-            return None;
-        }
-        let Reading::Data(standing) = reading::load(ctx) else {
-            return None;
-        };
-        let line = line::line(
-            ctx.locale(),
-            Some(&standing.reading),
-            standing.reading.frozen,
-            running,
-            standing.now_ms,
-        );
-        // NOTHING PAIRED: the line is the way to pairing (decided in #1173), not
-        // the Backup place, whose page says the same and offers the same door.
-        let unpaired = standing.reading.destinations.is_empty() && !standing.reading.frozen;
-        if unpaired {
-            // A DAY HAS TO PASS since the first thing the member added.
-            if !line::pair_owed(&standing.reading, standing.now_ms) {
-                return None;
-            }
-            // ONE SEAT, ONE QUIET LINE (2026-11-17, HomeBackupDayTwo): the status and its verb.
-            // Whether it is shown yet (not on day zero) is Home's to say.
-            let locale = ctx.locale();
-            let status = words::home_backup_unpaired_status(locale);
-            let action = words::home_backup_unpaired_action(locale);
-            return Some(wire::HomeBackupLine {
-                accessibility_label: format!("{status}. {action}"),
-                status,
-                tone: line.tone,
-                route: Some(crate::pairing::routes::laptop()),
-                action,
-            });
-        }
-        (!line.status.is_empty()).then_some(wire::HomeBackupLine {
-            status: line.status,
-            tone: line.tone,
-            accessibility_label: line.accessibility_label,
-            route: None,
-            action: String::new(),
-        })
-    }
-
-    // ---- what Home asks ------------------------------------------------------
-
-    fn open(route: wire::Route) -> wire::Effect {
-        wire::Effect {
-            kind: Some(wire::effect::Kind::OpenRoute(wire::OpenRoute {
-                route: Some(route),
-            })),
-        }
-    }
-
-    fn commanded(&mut self, command: wire::VaultCommand) -> Vec<wire::Effect> {
-        use wire::vault_command::Kind as C;
-        match command.kind {
-            // MAKING AND RESTORING ARE THE WORDS' PAGES, pushed where the member is.
-            Some(C::Make(true)) => vec![Self::open(crate::custody::routes::make())],
-            Some(C::Restore(true)) => vec![Self::open(crate::custody::routes::restore())],
-            _ => Vec::new(),
-        }
-    }
 }
 
 impl Screen for Service {
@@ -336,47 +173,19 @@ impl Screen for Service {
                 };
                 self.answered(&batched, ctx)
             }
-            Some(E::ScreenOpened(opened)) => {
-                if opened.screen == HOME {
-                    self.tell_home(ctx);
-                }
-                Vec::new()
-            }
             Some(E::DataChanged(changed)) => {
-                // THE LEDGER MOVED (a pairing, a pass, a forget, a refreshed address): Home's
-                // line is the backup lane's reading of it, so it is read again, as the Backup
-                // page and Settings read it. A pairing wakes no pass, so nothing else would.
-                // The line is a read and writes nothing: no change of its own follows.
-                if changed
-                    .tables
-                    .iter()
-                    .any(|table| table == crate::passes::service::LEDGER_TABLE)
-                    && self.launch == Launch::Ready
-                {
-                    self.tell_home(ctx);
-                }
                 if changed
                     .tables
                     .iter()
                     .any(|table| table == centraid_core::vaults::SHELF_TABLE)
+                    && self.shelf.take_restored()
                 {
-                    // A RESTORE LAID A VAULT DOWN: its first snapshot, now.
-                    if self.shelf.take_restored() {
-                        self.secrets
-                            .conductor()
-                            .ask(ctx, wire::pass_asked::Ask::RestoreFinished);
-                    }
-                    self.tell_home(ctx);
+                    self.secrets
+                        .conductor()
+                        .ask(ctx, wire::pass_asked::Ask::RestoreFinished);
                 }
                 Vec::new()
             }
-            Some(E::Signalled(_)) => {
-                if self.launch == Launch::Ready {
-                    self.tell_home(ctx);
-                }
-                Vec::new()
-            }
-            Some(E::VaultCommanded(command)) => self.commanded(command),
             Some(E::MemoryWarning(_)) => {
                 if self.launch == Launch::Ready {
                     self.shelf.rest();

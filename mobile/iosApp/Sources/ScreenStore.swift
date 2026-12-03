@@ -59,8 +59,6 @@ final class ScreenStore: ObservableObject {
     private var claimed: Set<UInt64> = []
     /// Receives routes opened by the core.
     var onOpenRoute: ((Centraid_Core_V1_Route) -> Void)?
-    /// Receives Home's appearance setting.
-    var onHomeScheme: ((Centraid_Core_V1_HomeScheme) -> Void)?
     /// Called once Home is on the navigation stack.
     var onHomeAppeared: (() -> Void)?
     /// Called when the core closes screen instances.
@@ -87,7 +85,7 @@ final class ScreenStore: ObservableObject {
     /// return after installing a callback so they do not block later effects.
     private var queues: [UInt64: [Centraid_Core_V1_EffectRequest]] = [:]
     private var running: Set<UInt64> = []
-    /// Clipboard writes and clears share one FIFO across screen instances.
+    /// Lock clears run in order across screen instances.
     private var clipboardQueue: [Centraid_Core_V1_EffectRequest] = []
     private var clipboardRunning = false
 
@@ -377,7 +375,7 @@ final class ScreenStore: ObservableObject {
             return
         }
         switch request.effect.kind {
-        case .clipboardSet(_)?, .clipboardClear(_)?, .clipboardClearOwned(_)?:
+        case .clipboardClearOwned(_)?:
             clipboardQueue.append(request)
             drainClipboard()
             return
@@ -427,83 +425,8 @@ final class ScreenStore: ObservableObject {
         let done = Centraid_Core_V1_EffectResult.OneOf_Outcome.done(Centraid_Core_V1_EffectDone())
         switch request.effect.kind {
         #if os(iOS)
-        case .clipboardSet(let set)?:
-            let pasteboard = UIPasteboard.general
-            if set.sensitive && set.clearAfterMs_p > 0 {
-                // The OS expires local-only pasteboard items; the marker lets Lock
-                // clear only a lease this vault still owns after process restart.
-                let expiresAt = Date(timeIntervalSinceNow: Double(set.clearAfterMs_p) / 1000)
-                var item: [String: Any] = ["public.utf8-plain-text": set.text]
-                if !set.ownerVaultID.isEmpty {
-                    let token = UUID().uuidString
-                    do {
-                        try LockerClipboardLeaseStore.record(
-                            vaultID: set.ownerVaultID,
-                            token: token,
-                            text: set.text,
-                            expiresAt: expiresAt
-                        )
-                    } catch {
-                        answer(
-                            request,
-                            .failed(Self.failure(EffectReason.ofWrite(error, otherwise: EffectReason.unwritable)))
-                        )
-                        return
-                    }
-                    item[LockerClipboardLeaseStore.markerType] = Data(token.utf8)
-                } else {
-                    LockerClipboardLeaseStore.remove()
-                }
-                pasteboard.setItems(
-                    [item],
-                    options: [
-                        .expirationDate: expiresAt,
-                        .localOnly: true,
-                    ]
-                )
-            } else {
-                pasteboard.string = set.text
-                LockerClipboardLeaseStore.remove()
-            }
-            answer(request, done)
-        case .clipboardClear(let clear)?:
-            let pasteboard = UIPasteboard.general
-            let hasLockerLease = LockerClipboardLeaseStore.load() != nil
-            let hasLockerMarker = hasLockerLease
-                && pasteboard.contains(pasteboardTypes: [LockerClipboardLeaseStore.markerType])
-            switch LockerClipboardLeaseStore.legacyClearAction(
-                leasePresent: hasLockerLease,
-                markerPresent: hasLockerMarker
-            ) {
-            case .keepOwnedLease:
-                // A text-only clear cannot consume another vault's lease.
-                answer(request, done)
-                return
-            case .retireStaleLease:
-                // A missing marker means the owned item was replaced; retire metadata only.
-                LockerClipboardLeaseStore.remove()
-                answer(request, done)
-                return
-            case .inspectUnownedText:
-                if pasteboard.string == clear.expectedText { pasteboard.string = "" }
-                answer(request, done)
-            }
         case .clipboardClearOwned(let clear)?:
-            let pasteboard = UIPasteboard.general
-            _ = LockerClipboardLeaseStore.clearOwned(
-                vaultID: clear.vaultID,
-                markerPresent: {
-                    pasteboard.contains(pasteboardTypes: [LockerClipboardLeaseStore.markerType])
-                },
-                readMarkerToken: {
-                    pasteboard.data(forPasteboardType: LockerClipboardLeaseStore.markerType)
-                        .flatMap { String(data: $0, encoding: .utf8) }
-                },
-                readContentDigest: {
-                    pasteboard.string.map(LockerClipboardLeaseStore.digest)
-                },
-                clearPasteboard: { pasteboard.items = [] }
-            )
+            LockerClipboardLeaseStore.clearOwnedClipboard(vaultID: clear.vaultID)
             answer(request, done)
         case .haptic(let haptic)?:
             Self.play(haptic.kind)
@@ -636,24 +559,6 @@ final class ScreenStore: ObservableObject {
         case .openRoute(let open)?:
             onOpenRoute?(open.route)
             answer(request, done)
-        case .vaultCommand(let command)?:
-            switch command.kind {
-            case .make(let make)?:
-                if make { sendHome(.make(.init())) }
-            case .restore(let restore)?:
-                if restore { sendHome(.restore(.init())) }
-            case .open(let destination)?:
-                #if os(iOS)
-                if destination == .phone || destination == .notifications,
-                   let url = URL(string: UIApplication.openSettingsURLString)
-                {
-                    UIApplication.shared.open(url, options: [:], completionHandler: nil)
-                }
-                #endif
-            case nil:
-                break
-            }
-            answer(request, done)
         case .pickFile?:
             answer(request, .failed(Self.failure(EffectReason.unsupported)))
         case .modelDownload(let download)?:
@@ -711,42 +616,6 @@ final class ScreenStore: ObservableObject {
         failed.restricted = restricted
         failed.limited = limited
         return failed
-    }
-
-    static func isResting(_ vault: Centraid_Core_V1_HeldVault) -> Bool {
-        vault.resting
-    }
-
-    static func confirmedCount(_ line: Centraid_Core_V1_BackupLine) -> UInt64 {
-        line.confirmed
-    }
-
-    static func statusTimestampMs(_ status: Centraid_Core_V1_ShellBackupStatus) -> Int64 {
-        status.nowMs
-    }
-
-    static func changedTables(_ changed: Centraid_Core_V1_DataChanged) -> [String] {
-        changed.tables
-    }
-
-    static func isHoldingsLoaded(_ holdings: Centraid_Core_V1_Holdings) -> Bool {
-        holdings.loaded
-    }
-
-    static func chatCardApp(_ card: Centraid_Core_V1_ChatCard) -> String {
-        card.app
-    }
-
-    static func chatCardEntity(_ card: Centraid_Core_V1_ChatCard) -> String {
-        card.entity
-    }
-
-    static func wordsMadeLine(_ state: Centraid_Core_V1_WordsMakeState) -> String {
-        state.madeLine
-    }
-
-    static func originalsWithheld(_ vault: Centraid_Core_V1_ShellVault) -> UInt32 {
-        vault.originalsWithheld
     }
 
     /// Stores per-device habits in non-synchronizing Keychain entries.

@@ -47,11 +47,12 @@ fn a_restore_killed_before_its_claim_is_finished_by_the_next_one() {
     let runtime = runtime();
     let request = prepared_request(new_dir.path(), &gateway, &runtime);
     let killed = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        centraid_core::phone::restore::run_observed(
+        centraid_core::phone::restore::run_hooked(
             &new_dir.path().join("custody.db"),
             &request,
             runtime.handle(),
             &mut |_| panic!("the phone dies between the check and the claim"),
+            &mut |_| {},
         )
     }));
     assert!(killed.is_err(), "the first attempt died");
@@ -205,9 +206,14 @@ fn prepared_request(
         confirm_unproven: true,
         ..Default::default()
     };
-    let reply =
-        centraid_core::phone::restore::run(&dir.join("custody.db"), &request, runtime.handle())
-            .expect("prepare writer credentials");
+    let reply = centraid_core::phone::restore::run_hooked(
+        &dir.join("custody.db"),
+        &request,
+        runtime.handle(),
+        &mut |_| {},
+        &mut |_| {},
+    )
+    .expect("prepare writer credentials");
     request.credentials = Some(wire::WriterCredentials {
         saved: reply.credentials_to_store,
     });
@@ -475,13 +481,14 @@ fn a_gateway_that_dies_after_the_claim_leaves_the_restored_vault() {
     let new_dir = tempfile::tempdir().expect("a directory");
     let runtime = runtime();
     let request = prepared_request(new_dir.path(), &gateway, &runtime);
-    let restored = centraid_core::phone::restore::run_observed(
+    let restored = centraid_core::phone::restore::run_hooked(
         &new_dir.path().join("custody.db"),
         &request,
         runtime.handle(),
         // THE GATEWAY GOES once the claim's answer is through, before the
         // grid's 360 KB.
         &mut |_| gateway.cable().cut_after_answers(8 * 1024),
+        &mut |_| {},
     )
     .unwrap_or_else(|error| panic!("the claim landed and the vault is kept: {error}"));
     keep_restored(&restored);
@@ -1470,13 +1477,15 @@ fn a_claim_that_landed_is_never_forgotten_when_adopting_fails() {
 
     // THE MEMBER RESTORES AGAIN, naming the vault, and it is finished.
     std::fs::remove_dir_all(broken.expect("the hook ran")).expect("the way is clear");
-    let again = centraid_core::phone::restore::run(
+    let again = centraid_core::phone::restore::run_hooked(
         &new_dir.path().join("custody.db"),
         &wire::RestoreRequest {
             indices: first.unclaimed.iter().map(|vault| vault.index).collect(),
             ..request.clone()
         },
         runtime.handle(),
+        &mut |_| {},
+        &mut |_| {},
     )
     .expect("restores again");
     assert_eq!(again.vaults.len(), 1, "{again:?}");

@@ -133,24 +133,13 @@ pub fn token_id(hash: &TokenHash) -> String {
 /// How many hex characters of a token's hash name it to an operator.
 pub const TOKEN_ID_HEX: usize = 12;
 
-/// What `pair` prints: the payload, its QR and when it stops working.
-#[must_use]
-pub fn payload_lines(payload: &PairPayload) -> Vec<String> {
-    payload_lines_with_code(payload, None)
-}
-
 /// What `pair` prints when a short code was also minted: the payload, the
 /// short code `XXXX-XXXX`, its QR and when it stops working.
 #[must_use]
-pub fn payload_lines_with_code(
-    payload: &PairPayload,
-    short_code: Option<&ShortCode>,
-) -> Vec<String> {
+pub fn payload_lines(payload: &PairPayload, code: &ShortCode) -> Vec<String> {
     let text = payload.to_json();
     let mut lines = vec![format!("pair      {text}")];
-    if let Some(code) = short_code {
-        lines.push(format!("code      {}", code.format()));
-    }
+    lines.push(format!("code      {}", code.format()));
     if let Some(label) = &payload.label {
         lines.push(format!("name      {label}"));
     }
