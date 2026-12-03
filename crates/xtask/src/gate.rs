@@ -199,6 +199,7 @@ pub fn steps(profile: Profile) -> Vec<Step> {
     }
     let mut nightly = pr;
     nightly.extend([
+        step("backup-volume", run_backup_volume),
         // The device end-to-end lanes are the phone's; there is no desktop or
         // extension end-to-end (#1029 §6).
         step("device-lanes", run_device_lanes),
@@ -920,6 +921,26 @@ fn run_fault_door(ctx: &Ctx) -> Result<Outcome> {
             "--test",
             "contract",
             "a_real_panic_inside_call_poisons_the_handle_through_the_abi",
+        ],
+    )
+}
+
+fn run_backup_volume(ctx: &Ctx) -> Result<Outcome> {
+    process(
+        ctx,
+        "backup-volume",
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "centraid-core",
+            "--test",
+            "backup_volume",
+            "--test",
+            "backup_work",
+            "--",
+            "--ignored",
         ],
     )
 }

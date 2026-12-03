@@ -1330,6 +1330,54 @@ fn blobs_node_incremental(
     Ok((reference, stats))
 }
 
+pub(super) fn replace_entries(
+    keys: &BackupKeys,
+    source: &dyn NodeSource,
+    prior: &Ref,
+    changed: &BTreeMap<PlaintextHash, Entry>,
+    dirty: &BTreeSet<PlaintextHash>,
+    out: &mut Vec<Made>,
+) -> Result<(Ref, BlobsStats)> {
+    let mut node = blobs_node_of(source, prior)?;
+    match &mut node.body {
+        BlobsBody::Entries(old) => {
+            let entries = old
+                .iter()
+                .map(|leaf| match changed.get(&leaf.h) {
+                    Some(entry) => Ok(entry.clone()),
+                    None => resolve_leaf_entry(source, leaf.clone()),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            blobs_node_incremental(
+                keys,
+                &entries,
+                usize::from(node.depth),
+                Some((source, prior)),
+                Some(dirty),
+                out,
+            )
+        }
+        BlobsBody::Children(children) => {
+            let mut prefix = node.prefix.clone();
+            for (byte, child) in children {
+                prefix.push(*byte);
+                if has_prefix_in(dirty, &prefix) {
+                    let previous = blobs_node_of(source, child)?.stats;
+                    let (next, stats) = replace_entries(keys, source, child, changed, dirty, out)?;
+                    if !node.stats.sub_assign_checked(previous) {
+                        return Err(invariant("a blobs branch's stats underflowed"));
+                    }
+                    node.stats.add_assign(stats);
+                    *child = next;
+                }
+                prefix.pop();
+            }
+            let stats = node.stats;
+            Ok((make(keys, &Node::Blobs(node), out)?, stats))
+        }
+    }
+}
+
 /// Where a walk finds a node by name: the device's node cache, or a map.
 pub trait NodeSource {
     /// The node's plaintext, when this source holds it.
@@ -1337,6 +1385,10 @@ pub trait NodeSource {
     /// # Errors
     /// The source's own failure.
     fn plaintext(&self, name: &Name) -> Result<Option<Vec<u8>>>;
+
+    fn referenced(&self, reference: &Ref) -> Result<Option<Vec<u8>>> {
+        self.plaintext(&reference.name)
+    }
 }
 
 impl NodeSource for BTreeMap<Name, Vec<u8>> {
@@ -1348,7 +1400,7 @@ impl NodeSource for BTreeMap<Name, Vec<u8>> {
 /// A node that a walk needed and the source did not hold.
 fn node_of(source: &dyn NodeSource, reference: &Ref) -> Result<Node> {
     let plaintext = source
-        .plaintext(&reference.name)?
+        .referenced(reference)?
         .ok_or_else(|| PlaneError::NodeMissing(reference.name))?;
     Node::decode(&plaintext)
 }
@@ -1642,20 +1694,7 @@ fn collect_chunks_node_refs(
 /// A missing or malformed node.
 pub fn records_of(source: &dyn NodeSource, root_ref: &Ref) -> Result<BTreeMap<Name, Ref>> {
     let root = root_of(source, root_ref)?;
-    let mut out = BTreeMap::new();
-    out.insert(root_ref.name, *root_ref);
-    out.insert(root.directory.name, root.directory);
-    for leaf in &root.range_leaves {
-        out.insert(leaf.name, *leaf);
-        match node_of(source, leaf)? {
-            Node::Leaf(leaf) => {
-                for range in leaf.ranges {
-                    out.insert(range.name, range);
-                }
-            }
-            _ => return Err(invariant("a range leaf's ref names something else")),
-        }
-    }
+    let mut out = database_records_of(source, root_ref)?;
     let mut stack = vec![root.blobs];
     while let Some(reference) = stack.pop() {
         out.insert(reference.name, reference);
@@ -1680,6 +1719,28 @@ pub fn records_of(source: &dyn NodeSource, root_ref: &Ref) -> Result<BTreeMap<Na
                     )?;
                 }
             }
+        }
+    }
+    Ok(out)
+}
+
+pub(super) fn database_records_of(
+    source: &dyn NodeSource,
+    root_ref: &Ref,
+) -> Result<BTreeMap<Name, Ref>> {
+    let root = root_of(source, root_ref)?;
+    let mut out = BTreeMap::new();
+    out.insert(root_ref.name, *root_ref);
+    out.insert(root.directory.name, root.directory);
+    for leaf in &root.range_leaves {
+        out.insert(leaf.name, *leaf);
+        match node_of(source, leaf)? {
+            Node::Leaf(leaf) => {
+                for range in leaf.ranges {
+                    out.insert(range.name, range);
+                }
+            }
+            _ => return Err(invariant("a range leaf's ref names something else")),
         }
     }
     Ok(out)

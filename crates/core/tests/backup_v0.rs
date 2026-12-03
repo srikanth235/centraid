@@ -210,3 +210,233 @@ fn video_larger_than_staging_finishes_with_an_offline_replica_and_restores_on_a_
         .expect("original restored");
     assert_eq!(std::fs::read(actual).expect("video"), video);
 }
+
+#[test]
+fn a_note_only_checkpoint_preserves_evidence_for_a_completed_photo() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let p = phone(dir.path());
+    pair(&p, &home);
+    followed_library_photo(&p, "can-read", "image/jpeg", b"ready");
+    followed_library_photo(&p, "cannot-read", "image/jpeg", b"wait");
+    let initial = drain(&p, at_home());
+    assert_eq!(initial.need_bytes.len(), 2);
+    stage(
+        &p,
+        library("image/jpeg", "can-read", b"ready", false),
+        b"ready",
+    );
+    drain(&p, at_home());
+    let before = status(&p);
+    assert_eq!(before.content_confirmed, 1);
+    command(
+        &p,
+        "note.create",
+        &json!({"title":"new note","body":"new","format":"plain"}),
+        "note",
+    );
+    assert!(status(&p).destinations[0].records_behind);
+    drain(
+        &p,
+        wire::DrainRequest {
+            metered: true,
+            asked: true,
+            ..at_home()
+        },
+    );
+    let after = status(&p);
+    assert!(!after.destinations[0].records_behind);
+    assert!(
+        home.held(&vault_id())
+            .contains(&name_of(&keys().backup, Class::Originals, b"ready"))
+    );
+    assert_eq!(
+        after.content_confirmed, before.content_confirmed,
+        "same photo, same gateway, only records changed"
+    );
+}
+
+#[test]
+fn a_readable_65th_original_gets_a_turn() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let p = phone(dir.path());
+    pair(&p, &home);
+    for i in 0..65 {
+        let id = format!("photo-{i}");
+        followed_library_photo(&p, &id, "image/jpeg", id.as_bytes());
+    }
+    let first = drain(&p, at_home()).need_bytes;
+    assert_eq!(first.len(), 64);
+    let mut offered = std::collections::BTreeSet::new();
+    for need in first {
+        offered.insert(need.os_ref);
+    }
+    for _ in 0..4 {
+        for need in drain(&p, at_home()).need_bytes {
+            offered.insert(need.os_ref);
+        }
+    }
+    assert_eq!(
+        offered.len(),
+        65,
+        "the first 64 are unavailable, so the remaining original must get a turn"
+    );
+}
+
+#[test]
+fn restart_after_native_stage_preserves_uploadable_bytes() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let p = phone(dir.path());
+    pair(&p, &home);
+    followed_library_photo(&p, "original", "image/jpeg", b"ready");
+    assert_eq!(drain(&p, at_home()).need_bytes.len(), 1);
+    stage(
+        &p,
+        library("image/jpeg", "original", b"ready", false),
+        b"ready",
+    );
+    let staged = status(&p).spool_bytes;
+    assert!(staged > 0);
+    p.close();
+    drop(p);
+    let p = reopen(&dir.path().join("vault.db"));
+    let pass = drain(&p, at_home());
+    let after = status(&p);
+    assert!(pass.need_bytes.is_empty());
+    assert_eq!(after.content_confirmed, 1);
+    assert!(
+        home.held(&vault_id())
+            .contains(&name_of(&keys().backup, Class::Originals, b"ready"))
+    );
+}
+
+#[test]
+fn a_live_photo_movie_obeys_the_metered_video_rule() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let p = phone(dir.path());
+    pair(&p, &home);
+    let still = stage(&p, library("image/heic", "live", b"still", false), b"still");
+    let motion = stage(
+        &p,
+        library("video/quicktime", "live#pairedVideo", b"movie", false),
+        b"movie",
+    );
+    command(
+        &p,
+        "follow.camera_roll",
+        &json!({
+     "origin":{"ref":"camera-roll","label":"Camera roll","device_id":"this-phone"},
+     "records":[{"external_id":"live","device_id":"this-phone","size":5,
+       "fields":{"blob":still.content_hash,"media_type":"image/heic","motion_blob":motion.content_hash,"motion_size":5}}],
+     "complete":true}),
+        "live",
+    );
+    let cellular = wire::DrainRequest {
+        metered: true,
+        asked: true,
+        rule: wire::TransferRule::WifiAndCellularPhotos as i32,
+        ..at_home()
+    };
+    let needs = drain(&p, cellular).need_bytes;
+    assert!(needs.iter().any(|n| n.os_ref == "live"));
+    for need in needs {
+        assert_ne!(need.os_ref, "live#pairedVideo");
+        if need.os_ref == "live" {
+            stage(&p, library("image/heic", "live", b"still", false), b"still");
+        } else {
+            stage(
+                &p,
+                library("video/quicktime", "live#pairedVideo", b"movie", false),
+                b"movie",
+            );
+        }
+    }
+    drain(&p, cellular);
+    let held = home.held(&vault_id());
+    assert!(held.contains(&name_of(&keys().backup, Class::Originals, b"still")));
+    assert!(
+        !held.contains(&name_of(&keys().backup, Class::Originals, b"movie")),
+        "paired movie crossed a metered link under photos-only policy"
+    );
+}
+
+#[test]
+fn existing_library_gets_one_backup_read_even_when_the_movie_exceeds_staging() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let p = phone_with(dir.path(), |config| {
+        config.with_staging_ceiling(CHUNK_BYTES as u64 + 4096)
+    });
+    let video = bytes_of("existing movie", 3 * CHUNK_BYTES);
+    followed_library_photo(&p, "movie", "video/mp4", &video);
+    pair(&p, &home);
+    let pass = drain(&p, at_home());
+    assert_eq!(pass.need_bytes.len(), 1);
+    assert!(home.writer(&vault_id()).1.is_some());
+    let mut begin = library("video/mp4", "movie", &video, false);
+    begin.stream_backup = true;
+    stage(&p, begin, &video);
+    assert!(drain(&p, at_home()).need_bytes.is_empty());
+    assert_eq!(status(&p).content_confirmed, 1);
+    for chunk in video.chunks(CHUNK_BYTES) {
+        assert!(
+            home.held(&vault_id())
+                .contains(&name_of(&keys().backup, Class::Originals, chunk))
+        );
+    }
+}
+
+#[test]
+fn discovery_does_not_spend_a_previous_manual_tap_or_upload_on_a_metered_link() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let p = phone(dir.path());
+    pair(&p, &home);
+    for (id, request) in [
+        (
+            "manual",
+            wire::DrainRequest {
+                rule: wire::TransferRule::Manual as i32,
+                asked: true,
+                ..at_home()
+            },
+        ),
+        (
+            "metered",
+            wire::DrainRequest {
+                metered: true,
+                ..at_home()
+            },
+        ),
+        (
+            "excluded",
+            wire::DrainRequest {
+                exclude_videos: true,
+                ..at_home()
+            },
+        ),
+        (
+            "off charger",
+            wire::DrainRequest {
+                charging: false,
+                ..at_home()
+            },
+        ),
+    ] {
+        drain(&p, request);
+        let mut begin = library("video/mp4", id, id.as_bytes(), false);
+        begin.stream_backup = true;
+        stage(&p, begin, id.as_bytes());
+        assert!(
+            !home.held(&vault_id()).contains(&name_of(
+                &keys().backup,
+                Class::Originals,
+                id.as_bytes()
+            )),
+            "{id}"
+        );
+    }
+}

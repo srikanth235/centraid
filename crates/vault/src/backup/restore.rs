@@ -29,6 +29,42 @@ use super::tree::{self, Entry, Node, NodeSource, RANGE_BYTES, Root};
 use super::{PlaneError, Result, invariant};
 use crate::migrations::{LADDER, Migration};
 
+pub struct RetainedNote {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub format: String,
+    pub trashed: bool,
+}
+
+pub fn retained_notes(
+    vault: &crate::Vault,
+    after: &str,
+    limit: u32,
+) -> crate::error::Result<Vec<RetainedNote>> {
+    let lower = if after.is_empty() {
+        Vec::new()
+    } else {
+        crate::id::parse_id_bytes(after)?.to_vec()
+    };
+    vault.read(|connection| {
+        let mut query = connection.prepare(
+            "SELECT n.id,e.title,n.body,n.format,e.deleted_at IS NOT NULL
+            FROM note n JOIN entity e ON e.id=n.id WHERE n.id>?1 ORDER BY n.id LIMIT ?2",
+        )?;
+        let rows = query.query_map(rusqlite::params![lower, limit], |row| {
+            Ok(RetainedNote {
+                id: crate::id::get_id(row, 0)?,
+                title: row.get(1)?,
+                body: row.get(2)?,
+                format: row.get(3)?,
+                trashed: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })
+}
+
 /// How many 64 KiB vault ranges one batched fetch asks a gateway for (4 MiB per batch).
 const RANGE_BATCH_SIZE: usize = 64;
 
@@ -255,6 +291,18 @@ fn failure(name: &'static str, detail: impl std::fmt::Display) -> PlaneError {
 }
 
 impl NodeSource for Restore<'_> {
+    fn referenced(&self, reference: &Ref) -> Result<Option<Vec<u8>>> {
+        if let Some(bytes) = self.plaintext(&reference.name)? {
+            return Ok(Some(bytes));
+        }
+        let bytes = self.fetch_open(reference)?;
+        self.nodes
+            .lock()
+            .map_err(|_| invariant("restore node cache lock poisoned"))?
+            .insert(reference.name, bytes.clone());
+        Ok(Some(bytes))
+    }
+
     fn plaintext(&self, name: &Name) -> Result<Option<Vec<u8>>> {
         let nodes = self
             .nodes

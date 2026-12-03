@@ -36,6 +36,10 @@ import centraid.core.v1.ShellDone
 import centraid.core.v1.ShellPicked
 import centraid.core.v1.ShellPickedItem
 import centraid.core.v1.ShellPhotoDelete
+import centraid.core.v1.ShellPhotoDeleteItem
+import centraid.core.v1.Envelope
+import centraid.core.v1.Request
+import dev.centraid.core.CoreOutcome
 import centraid.core.v1.ShellPhotoDeleted
 import centraid.core.v1.ShellOpenScreen
 import android.provider.MediaStore
@@ -199,6 +203,19 @@ internal fun HostScreenEffects(
                     { launch -> takingScan.ask(launch) },
                     scanCamera::launch,
                 )
+                effect.release_photos != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                    val batch = effect.release_photos!!
+                    val result = session.core.call(Envelope(request = Request(releasable = batch)))
+                    val checked = (result as? CoreOutcome.Answered)?.value?.response?.releasable
+                    if (batch.verify.isEmpty() || checked?.verified != true || checked.items != batch.verify) {
+                        ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+                    } else {
+                        val items = checked.items.map {
+                            ShellPhotoDeleteItem(os_ref = it.os_ref, content_hash = it.content_hash, byte_size = it.size)
+                        }
+                        deletePhotos(context, session.core, ShellPhotoDelete(items = items), deleting, deleteLauncher::launch)
+                    }
+                }
                 effect.photo_delete != null -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     deletePhotos(context, session.core, effect.photo_delete!!, deleting, deleteLauncher::launch)
                 } else {

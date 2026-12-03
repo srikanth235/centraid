@@ -20,6 +20,7 @@ path = "src/bin/export-ladder-ddl.rs"
 # prove it would catch them (#1209, spec §8). Never enabled in a product build: the dev-dependency
 # on this crate below turns it on for tests alone.
 plant-bugs = []
+backup-measurements = []
 
 [dependencies]
 aes-gcm.workspace = true

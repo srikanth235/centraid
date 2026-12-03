@@ -143,9 +143,8 @@ message StageBegin {
   //
   // 0 is "not known" (#1080) — an operating system's library does not always
   // say how long an item is before it is read — and the session then takes
-  // what arrives: the bytes stream to a file, never into memory, and the
-  // sealing that runs beside an item from the library stops at the spool's
-  // budget and leaves the item to be asked for again (`NeedBytes`).
+  // what arrives. A library stream can send sealed chunks directly or use
+  // bounded staging. A later pass can request missing bytes (`NeedBytes`).
   uint64 byte_size = 2;
   // WHERE THESE BYTES LIVE ON THIS PHONE (#1080 ruling 6). Unspecified is
   // OWNED. See `StageSource`.
@@ -173,6 +172,10 @@ message StageBegin {
   string export_job_id = 8;
   string export_photo_id = 9;
   bytes export_hash = 10;
+  // Library backup only. Allow the core to send sealed chunks as they arrive
+  // when the link and transfer policy permit it. Publication still needs the
+  // complete resource hash and a committed record.
+  bool stream_backup = 11;
 }
 
 // WHERE STAGED BYTES LIVE ON THIS PHONE (#1080 ruling 6).

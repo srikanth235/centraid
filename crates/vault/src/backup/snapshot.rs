@@ -193,7 +193,7 @@ fn entry_of(
         match content::refs_of_from(blobs, keys, &file.h, size, class)? {
             Some(refs) => {
                 if !refs.is_empty() {
-                    state.put_blob_chunks(&file.h, class, &refs)?;
+                    state.cache_chunks(&file.h, class, &refs)?;
                 }
                 refs
             }
@@ -391,7 +391,7 @@ fn take_pinned(
     let device = state.device()?;
     let prior_disk_mark = state.disk_mark()?;
     let prior_exclude_videos = state.exclude_videos()?;
-    let prior = previous(state, keys, &device);
+    let mut prior = previous(state, keys, &device);
     let prior_ranges = match &prior {
         Some((_, root)) => tree::ranges_of(state, root)?,
         None => Vec::new(),
@@ -498,7 +498,9 @@ fn take_pinned(
     } else {
         BTreeMap::new()
     };
-    let blobs_reused = !full
+    let (generation, listed) = state.media_generation()?;
+    let index_current = listed >= 0
+        && !full
         && !disk_changed
         && !fresh_open
         && options.exclude_videos == prior_exclude_videos
@@ -507,7 +509,9 @@ fn take_pinned(
         && prior
             .as_ref()
             .is_some_and(|(_, root)| check.track.scanned_blobs_name == Some(root.blobs.name));
-    let scanned_pin = if blobs_reused {
+    let blobs_reused = index_current && generation == listed;
+    let patch = index_current && !blobs_reused && options.defer_content;
+    let scanned_pin = if blobs_reused || patch {
         None
     } else {
         Some(pinned.content_files()?)
@@ -593,8 +597,46 @@ fn take_pinned(
                 }
             }
         }
-        let any_unheld = entries.iter().any(Entry::is_unheld);
+        state.index_files(&entries)?;
+        let any_unheld = !options.defer_content && entries.iter().any(Entry::is_unheld);
         (entries, entries_new, dirty_blobs, Some(any_unheld))
+    } else if patch {
+        let (_, root) = prior
+            .as_mut()
+            .ok_or_else(|| invariant("missing prior media tree"))?;
+        let mut changes = BTreeMap::new();
+        for hash in state.changed_content(generation)? {
+            let Some(mut entry) = tree::lookup_entry(state, &root.blobs, &hash)? else {
+                continue;
+            };
+            if !entry.is_unheld() {
+                continue;
+            }
+            match entry.kind {
+                EntryKind::Original => {
+                    entry.original = state.blob_chunks(&hash, Class::Originals)?
+                }
+                EntryKind::Thumbnail => {
+                    entry.thumbnail = state.blob_chunks(&hash, Class::Thumbnails)?
+                }
+                EntryKind::ExcludedOriginal => continue,
+            }
+            if entry.has_bytes() {
+                changes.insert(hash, entry);
+            }
+        }
+        if !changes.is_empty() {
+            let mut nodes = Vec::new();
+            let dirty = changes.keys().copied().collect();
+            root.blobs =
+                tree::replace_entries(keys, state, &root.blobs, &changes, &dirty, &mut nodes)?.0;
+            state.put_nodes(
+                nodes
+                    .iter()
+                    .map(|made| (&made.sealed.name, made.plaintext.as_slice())),
+            )?;
+        }
+        (Vec::new(), changes.len(), BTreeSet::new(), Some(false))
     } else {
         (Vec::new(), 0, BTreeSet::new(), None)
     };
@@ -689,6 +731,7 @@ fn take_pinned(
                 },
                 carry,
             })?;
+            state.listed_generation(generation)?;
             state.clear_dirty_ranges_matching(&consumed_dirty)?;
             state.set_exclude_videos(options.exclude_videos)?;
             Ok(())
@@ -728,6 +771,13 @@ fn take_pinned(
         },
         scan_outcome,
     ))
+}
+
+pub fn inventory_current(vault: &Vault, blobs: &Name) -> Result<bool> {
+    let track = vault.blob_track.get();
+    Ok(track.generation == track.scanned_generation
+        && track.scanned_blobs_name == Some(*blobs)
+        && track.scanned_data_version == Some(vault.data_version()?))
 }
 
 fn record_blob_scan(vault: &Vault, pre_pin_check: BlobReuseCheck, scan: BlobScanOutcome) {

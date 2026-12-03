@@ -25,7 +25,7 @@ use super::{Result, invariant};
 /// `CBS2`: this file is a backup device state.
 pub const STATE_APPLICATION_ID: i64 = 0x4342_5332;
 
-const STATE_VERSION: i64 = 3;
+const STATE_VERSION: i64 = 4;
 
 /// Whether a gateway can be reached, as the last pass found it (spec §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,7 +302,7 @@ fn has_state_header(connection: &Connection) -> Result<bool> {
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     match header {
-        (STATE_APPLICATION_ID, STATE_VERSION) => Ok(true),
+        (STATE_APPLICATION_ID, 3 | STATE_VERSION) => Ok(true),
         (0, 0) => Ok(false),
         _ => Err(invariant("unsupported backup device state format")),
     }
@@ -328,6 +328,15 @@ impl DeviceState {
                 }
                 tx.execute_batch(include_str!("state_ladder/003_baseline.sql"))?;
                 tx.pragma_update(None, "application_id", STATE_APPLICATION_ID)?;
+                tx.pragma_update(None, "user_version", 3)?;
+            }
+            tx.commit()?;
+        }
+        if connection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 3 {
+            let tx =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 3 {
+                tx.execute_batch(include_str!("state_ladder/004_progress.sql"))?;
                 tx.pragma_update(None, "user_version", STATE_VERSION)?;
             }
             tx.commit()?;
@@ -575,14 +584,38 @@ impl DeviceState {
     /// # Errors
     /// SQLite's refusal.
     pub fn confirm_records(&self, gateway_id: &str, head: &Name, now_ms: u64) -> Result<()> {
-        self.connection.execute(
-            "DELETE FROM media_receipt WHERE gateway_id = ?1 AND root <> ?2",
-            params![gateway_id, head.as_bytes().as_slice()],
-        )?;
+        self.advance_records(gateway_id, head, now_ms, None, &[])
+    }
+
+    pub(crate) fn advance_records(
+        &self,
+        gateway_id: &str,
+        head: &Name,
+        now_ms: u64,
+        previous: Option<&Name>,
+        changed: &[PlaintextHash],
+    ) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        let current = self.gateway(gateway_id)?.and_then(|g| g.conf.map(|p| p.0));
+        if current != Some(*head) {
+            if previous.is_some() && previous == current.as_ref() {
+                let mut remove =
+                    tx.prepare("DELETE FROM media_receipt WHERE gateway_id=?1 AND hash=?2")?;
+                for hash in changed {
+                    remove.execute(params![gateway_id, hash.as_bytes().as_slice()])?;
+                }
+            } else {
+                tx.execute(
+                    "DELETE FROM media_receipt WHERE gateway_id=?1",
+                    [gateway_id],
+                )?;
+            }
+        }
         self.connection.execute(
             "UPDATE gateway SET conf = ?2, conf_ms = ?3, regressed = 0 WHERE gateway_id = ?1",
             params![gateway_id, head.as_bytes().as_slice(), signed(now_ms)],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1036,7 +1069,200 @@ impl DeviceState {
         Ok(())
     }
 
-    pub fn begin_records(&self, gateway: &str, target: &Name) -> Result<Option<Name>> {
+    pub fn sampled_ms(&self, id: &str) -> Result<u64> {
+        Ok(unsigned(self.connection.query_row(
+            "SELECT sampled_ms FROM gateway WHERE gateway_id=?1",
+            [id],
+            |r| r.get(0),
+        )?))
+    }
+
+    pub fn sampled(&self, id: &str, now: u64) -> Result<()> {
+        self.connection.execute(
+            "UPDATE gateway SET sampled_ms=?2 WHERE gateway_id=?1",
+            params![id, signed(now)],
+        )?;
+        Ok(())
+    }
+
+    pub fn pruned_ms(&self) -> Result<u64> {
+        Ok(unsigned(self.connection.query_row(
+            "SELECT pruned_ms FROM device WHERE id=1",
+            [],
+            |r| r.get(0),
+        )?))
+    }
+
+    pub fn pruned(&self, now: u64) -> Result<()> {
+        self.connection
+            .execute("UPDATE device SET pruned_ms=?1 WHERE id=1", [signed(now)])?;
+        Ok(())
+    }
+
+    pub fn coverage_revision(&self) -> Result<i64> {
+        Ok(self.connection.query_row(
+            "SELECT coverage_revision FROM device WHERE id=1",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(super) fn index_files(&self, entries: &[super::tree::Entry]) -> Result<()> {
+        use super::tree::EntryKind;
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute("UPDATE device SET listed_generation=-1 WHERE id=1", [])?;
+        tx.execute("DELETE FROM pending_content", [])?;
+        {
+            let mut put = tx.prepare("INSERT INTO pending_content(hash,class,size,media_type,video,prepare) VALUES (?1,?2,?3,?4,?5,?6)")?;
+            for entry in entries {
+                let class = match entry.kind {
+                    EntryKind::Original => Class::Originals,
+                    EntryKind::Thumbnail => Class::Thumbnails,
+                    EntryKind::ExcludedOriginal => continue,
+                };
+                put.execute(params![
+                    entry.h.as_bytes().as_slice(),
+                    class.byte(),
+                    signed(entry.size),
+                    entry.media_type,
+                    entry
+                        .media_type
+                        .trim()
+                        .to_ascii_lowercase()
+                        .starts_with("video/"),
+                    entry.is_unheld()
+                ])?;
+            }
+        }
+        tx.execute(
+            "UPDATE device SET coverage_revision=coverage_revision+1 WHERE id=1",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn to_prepare(
+        &self,
+        photos: bool,
+        videos: bool,
+        thumbnails: bool,
+        limit: usize,
+    ) -> Result<Vec<(PlaintextHash, Class, u64)>> {
+        let mut query = self.connection.prepare("SELECT p.hash,p.class,p.size FROM pending_content p
+            WHERE p.prepare=1 AND ((p.class=2 AND ?1) OR (p.class=3 AND ((p.video=0 AND ?2) OR (p.video=1 AND ?3))))
+            AND NOT EXISTS (SELECT 1 FROM local_bytes l WHERE l.hash=p.hash AND l.source='os')
+            ORDER BY p.class,p.video,p.hash LIMIT ?4")?;
+        let rows = query.query_map(
+            params![thumbnails, photos, videos, signed(limit as u64)],
+            |row| {
+                let hash: [u8; 32] = row.get(0)?;
+                Ok((
+                    PlaintextHash::from_bytes(hash),
+                    if row.get::<_, u8>(1)? == Class::Originals.byte() {
+                        Class::Originals
+                    } else {
+                        Class::Thumbnails
+                    },
+                    unsigned(row.get(2)?),
+                ))
+            },
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn prepared(&self, hashes: &[PlaintextHash]) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        {
+            let mut update = tx.prepare("UPDATE pending_content SET prepare=0 WHERE hash=?1")?;
+            for hash in hashes {
+                update.execute([hash.as_bytes().as_slice()])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn library_page(
+        &self,
+        videos: bool,
+        limit: usize,
+    ) -> Result<Vec<(String, PlaintextHash, String, u64)>> {
+        let cursor = self.library_cursor()?;
+        let mut out = Vec::new();
+        for (lo, hi) in [(cursor.as_str(), None), ("", Some(cursor.as_str()))] {
+            let mut query=self.connection.prepare("SELECT l.ref,p.hash,p.media_type,p.size
+                FROM local_bytes l CROSS JOIN pending_content p ON p.hash=l.hash
+                WHERE l.source='os' AND l.ref>?1 AND (?2 IS NULL OR l.ref<=?2) AND p.class=3 AND (?3 OR p.video=0)
+                AND EXISTS (SELECT 1 FROM gateway g WHERE g.moved_epoch IS NULL AND
+                    (g.oroot IS NULL OR g.oroot IS NOT (SELECT newest FROM device WHERE id=1)) AND
+                    NOT EXISTS (SELECT 1 FROM media_receipt m WHERE m.gateway_id=g.gateway_id AND g.conf IS NOT NULL AND m.class=p.class AND m.hash=p.hash))
+                ORDER BY l.ref,p.hash LIMIT ?4")?;
+            let rows = query.query_map(
+                params![lo, hi, videos, signed((limit - out.len()) as u64)],
+                |row| {
+                    let hash: [u8; 32] = row.get(1)?;
+                    Ok((
+                        row.get(0)?,
+                        PlaintextHash::from_bytes(hash),
+                        row.get(2)?,
+                        unsigned(row.get(3)?),
+                    ))
+                },
+            )?;
+            out.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+            if out.len() == limit {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn media_generation(&self) -> Result<(i64, i64)> {
+        Ok(self.connection.query_row(
+            "SELECT media_generation, listed_generation FROM device WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
+    pub(super) fn changed_content(&self, through: i64) -> Result<Vec<PlaintextHash>> {
+        let mut query = self
+            .connection
+            .prepare("SELECT hash FROM changed_content WHERE generation<=?1")?;
+        let rows = query.query_map([through], |row| Ok(PlaintextHash::from_bytes(row.get(0)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn listed_generation(&self, generation: i64) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM changed_content WHERE generation<=?1",
+            [generation],
+        )?;
+        tx.execute(
+            "UPDATE device SET listed_generation=?1 WHERE id=1",
+            [generation],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn library_cursor(&self) -> Result<String> {
+        Ok(self
+            .connection
+            .query_row("SELECT library_cursor FROM device WHERE id=1", [], |r| {
+                r.get(0)
+            })?)
+    }
+
+    pub fn advance_library(&self, after: &str) -> Result<()> {
+        self.connection
+            .execute("UPDATE device SET library_cursor=?1 WHERE id=1", [after])?;
+        Ok(())
+    }
+
+    pub fn attempted_records(&self, gateway: &str) -> Result<Option<Name>> {
         let previous = self
             .connection
             .query_row(
@@ -1045,8 +1271,13 @@ impl DeviceState {
                 |row| row.get::<_, Vec<u8>>(0),
             )
             .optional()?;
-        self.connection.execute("INSERT INTO record_attempt(gateway_id, target) VALUES (?1, ?2) ON CONFLICT(gateway_id) DO UPDATE SET target = excluded.target", params![gateway, target.as_bytes().as_slice()])?;
         previous.map(|bytes| name_from_bytes(&bytes)).transpose()
+    }
+
+    pub fn begin_records(&self, gateway: &str, target: &Name) -> Result<Option<Name>> {
+        let previous = self.attempted_records(gateway)?;
+        self.connection.execute("INSERT INTO record_attempt(gateway_id, target) VALUES (?1, ?2) ON CONFLICT(gateway_id) DO UPDATE SET target = excluded.target", params![gateway, target.as_bytes().as_slice()])?;
+        Ok(previous)
     }
 
     pub fn confirm_media_item(
@@ -1057,7 +1288,7 @@ impl DeviceState {
         class: Class,
     ) -> Result<()> {
         self.connection.execute(
-            "INSERT OR IGNORE INTO media_receipt(gateway_id, root, hash, class) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT OR IGNORE INTO media_receipt(gateway_id, hash, class) SELECT gateway_id, ?3, ?4 FROM gateway WHERE gateway_id=?1 AND conf=?2",
             params![gateway, root.as_bytes().as_slice(), hash.as_bytes().as_slice(), i64::from(class.byte())],
         )?;
         Ok(())
@@ -1070,7 +1301,7 @@ impl DeviceState {
         class: Class,
     ) -> Result<BTreeSet<PlaintextHash>> {
         let mut statement = self.connection.prepare(
-            "SELECT hash FROM media_receipt WHERE gateway_id = ?1 AND root = ?2 AND class = ?3",
+            "SELECT hash FROM media_receipt JOIN gateway USING(gateway_id) WHERE gateway_id = ?1 AND conf = ?2 AND class = ?3",
         )?;
         let rows = statement.query_map(
             params![gateway, root.as_bytes().as_slice(), i64::from(class.byte())],
@@ -1218,6 +1449,13 @@ impl DeviceState {
     /// # Errors
     /// A row that breaks those, or SQLite's refusal.
     pub fn put_local(&self, local: &LocalBytes) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        Self::record_local(&tx, local)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn record_local(transaction: &Connection, local: &LocalBytes) -> Result<()> {
         let identified = local.os_ref.as_deref().is_some_and(|text| !text.is_empty());
         if (local.edited && local.source != LocalSource::Os)
             || identified != (local.source == LocalSource::Os)
@@ -1231,7 +1469,6 @@ impl DeviceState {
         let ref_key = local.os_ref.as_deref().unwrap_or("");
         // RECORDED LAST IS RECORDED NEWEST: re-recording the exact locator refreshes its order
         // without erasing sibling locators for the same content hash.
-        let transaction = self.connection.unchecked_transaction()?;
         transaction.execute(
             "DELETE FROM local_bytes WHERE hash = ?1 AND source = ?2 AND ref = ?3",
             params![
@@ -1249,7 +1486,6 @@ impl DeviceState {
                 i64::from(local.edited)
             ],
         )?;
-        transaction.commit()?;
         Ok(())
     }
 
@@ -1362,6 +1598,43 @@ impl DeviceState {
     /// # Errors
     /// `Class::Records` (which is not a content blob class), or SQLite's refusal.
     pub fn put_blob_chunks(&self, hash: &PlaintextHash, class: Class, refs: &[Ref]) -> Result<()> {
+        self.write_chunks(hash, class, refs, &[], true, None)
+    }
+
+    pub fn stage_library(
+        &self,
+        local: &LocalBytes,
+        refs: &[Ref],
+        staged: &[(Name, String, u64)],
+    ) -> Result<()> {
+        self.write_chunks(
+            &local.hash,
+            Class::Originals,
+            refs,
+            staged,
+            true,
+            Some(local),
+        )
+    }
+
+    pub(super) fn cache_chunks(
+        &self,
+        hash: &PlaintextHash,
+        class: Class,
+        refs: &[Ref],
+    ) -> Result<()> {
+        self.write_chunks(hash, class, refs, &[], false, None)
+    }
+
+    fn write_chunks(
+        &self,
+        hash: &PlaintextHash,
+        class: Class,
+        refs: &[Ref],
+        staged: &[(Name, String, u64)],
+        notify: bool,
+        local: Option<&LocalBytes>,
+    ) -> Result<()> {
         if class == Class::Records {
             return Err(invariant(
                 "blob_chunk stores only thumbnails and originals, not records",
@@ -1370,6 +1643,16 @@ impl DeviceState {
         let hash_bytes = hash.as_bytes().as_slice();
         let class_byte = i64::from(class.byte());
         let transaction = self.connection.unchecked_transaction()?;
+        if let Some(local) = local {
+            Self::record_local(&transaction, local)?;
+        }
+        if notify && !refs.is_empty() && self.blob_chunks(hash, class)? == refs {
+            for (name, path, size) in staged {
+                self.stage(name, path, *size)?;
+            }
+            transaction.commit()?;
+            return Ok(());
+        }
         transaction.execute(
             "DELETE FROM blob_chunk WHERE hash = ?1 AND class = ?2",
             params![hash_bytes, class_byte],
@@ -1389,6 +1672,20 @@ impl DeviceState {
                 ],
             )?;
         }
+        for (name, path, size) in staged {
+            self.stage(name, path, *size)?;
+        }
+        if notify {
+            transaction.execute(
+                "UPDATE device SET media_generation=media_generation+1 WHERE id=1",
+                [],
+            )?;
+            transaction.execute("INSERT OR REPLACE INTO changed_content(hash,generation) SELECT ?1,media_generation FROM device WHERE id=1",[hash_bytes])?;
+            transaction.execute(
+                "UPDATE pending_content SET prepare=0 WHERE hash=?1 AND class=?2",
+                params![hash_bytes, class_byte],
+            )?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -1402,6 +1699,9 @@ impl DeviceState {
         if class == Class::Records {
             return Ok(Vec::new());
         }
+        #[cfg(feature = "backup-measurements")]
+        super::files::measurements::CHUNK_QUERIES
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut statement = self.connection.prepare(
             "SELECT name, digest, len, profile FROM blob_chunk WHERE hash = ?1 AND class = ?2 ORDER BY idx",
         )?;

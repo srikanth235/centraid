@@ -112,6 +112,7 @@ internal object Stage {
                 osLibrary -> StageSource.STAGE_SOURCE_OS_LIBRARY
                 else -> StageSource.STAGE_SOURCE_OWNED
             },
+            stream_backup = osLibrary && !hashOnly && !archive,
             os_ref = osRef,
             for_hash = raw(forHash),
             tier = tier,

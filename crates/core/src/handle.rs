@@ -1979,13 +1979,49 @@ impl HandleState {
                     crate::phone::refresh_destination(&self.plane, &runtime, request)?,
                 )))
             }
+            K::CheckpointNotes(request) => Ok(response(wire::response::Kind::CheckpointNotes(
+                crate::phone::check::checkpoint_notes(
+                    self,
+                    self.keyring()?,
+                    request,
+                    &self.runtime_handle()?,
+                    &cancellation,
+                )?,
+            ))),
             K::Releasable(request) => {
                 let keyring = self.keyring()?;
-                Ok(response(wire::response::Kind::Releasable(
+                let eligible = || {
                     self.with_vault(|vault| {
                         crate::phone::releasable(&self.plane, &self.path, vault, keyring, request)
-                    })?,
-                )))
+                    })
+                };
+                let mut batch = eligible()?;
+                if !request.verify.is_empty()
+                    && batch.items == request.verify
+                    && self
+                        .checking
+                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok()
+                {
+                    let checked = self.runtime_handle().and_then(|runtime| {
+                        if self.draining.load(Ordering::SeqCst) {
+                            return Ok(false);
+                        }
+                        crate::phone::check::verify_release(
+                            self,
+                            keyring,
+                            &request.verify,
+                            &runtime,
+                            &cancellation,
+                        )
+                    });
+                    self.checking.store(false, Ordering::SeqCst);
+                    if checked? {
+                        batch = eligible()?;
+                        batch.verified = batch.items == request.verify;
+                    }
+                }
+                Ok(response(wire::response::Kind::Releasable(batch)))
             }
             K::LibraryRefs(request) => Ok(response(wire::response::Kind::LibraryRefs(
                 self.with_vault(|vault| crate::phone::library_refs(&self.plane, vault, request))?,
@@ -2495,7 +2531,7 @@ impl HandleState {
 
     /// The keys a door that seals, signs or names needs, or the refusal a
     /// shell draws as "unlock to back up".
-    fn keyring(&self) -> Result<&crate::phone::Keyring> {
+    pub(crate) fn keyring(&self) -> Result<&crate::phone::Keyring> {
         self.keys.as_ref().ok_or_else(|| CoreError::Unavailable {
             reason: "this core holds no vault keys, so it cannot back up; open it with a seed"
                 .to_owned(),
@@ -2884,6 +2920,14 @@ impl HandleState {
                 (Some(keys), true) => Some(crate::stage::SealInto {
                     keys: keys.backup.clone(),
                     area: plane.staging()?,
+                    upload: if begin.stream_backup
+                        && wire::StageSource::try_from(begin.source)
+                            == Ok(wire::StageSource::OsLibrary)
+                    {
+                        crate::phone::stream::open(self.me.clone(), &begin.media_type)
+                    } else {
+                        None
+                    },
                     planned: if begin.os_ref.is_empty() {
                         None
                     } else {
@@ -3011,26 +3055,31 @@ impl HandleState {
                         .local(&h)
                         .map_err(crate::phone::plane_error)?
                         .is_some();
-                ledger
-                    .put_local(&centraid_vault::backup::state::LocalBytes {
-                        hash: h,
-                        source: centraid_vault::backup::state::LocalSource::Os,
-                        os_ref: Some(os_ref),
-                        edited,
-                    })
-                    .map_err(crate::phone::plane_error)?;
-                // THE ITEM'S CHUNKS WERE SEALED AS IT STREAMED (a pass asked for it): their refs are
-                // what the next snapshot lists, and the ones that fit are staged for a gateway.
+                let local = centraid_vault::backup::state::LocalBytes {
+                    hash: h,
+                    source: centraid_vault::backup::state::LocalSource::Os,
+                    os_ref: Some(os_ref),
+                    edited,
+                };
                 if let Some(sealed) = sealed {
+                    let staged = sealed
+                        .staged
+                        .iter()
+                        .map(|chunk| {
+                            (
+                                chunk.name,
+                                chunk.path.to_string_lossy().into_owned(),
+                                chunk.size,
+                            )
+                        })
+                        .collect::<Vec<_>>();
                     ledger
-                        .put_blob_chunks(&h, centraid_media::sealed::Class::Originals, &sealed.refs)
+                        .stage_library(&local, &sealed.refs, &staged)
                         .map_err(crate::phone::plane_error)?;
-                    for chunk in &sealed.staged {
-                        ledger
-                            .stage(&chunk.name, &chunk.path.to_string_lossy(), chunk.size)
-                            .map_err(crate::phone::plane_error)?;
-                    }
-                    plane.set_snapshot_owed(true);
+                } else {
+                    ledger
+                        .put_local(&local)
+                        .map_err(crate::phone::plane_error)?;
                 }
                 let _ = &media_type;
                 let hash = h.to_hex();
@@ -3191,6 +3240,7 @@ fn response(kind: wire::response::Kind) -> wire::Response {
 fn request_kind(request: &wire::Request) -> RequestKind {
     use wire::request::Kind as K;
     match &request.kind {
+        Some(K::Releasable(r)) if !r.verify.is_empty() => RequestKind::Unbounded,
         Some(
             K::Hello(_)
             | K::Page(_)
@@ -3290,7 +3340,7 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             RequestKind::Bounded
         }
         Some(
-            K::Drain(_) | K::Restore(_) | K::FetchOriginal(_) | K::CheckBackup(_) | K::ShareIn(_),
+            K::Drain(_) | K::Restore(_) | K::FetchOriginal(_) | K::CheckBackup(_) | K::CheckpointNotes(_) | K::ShareIn(_),
         ) => {
             RequestKind::Unbounded
         }
@@ -4665,7 +4715,10 @@ mod tests {
         assert_eq!(drained.stopped, wire::DrainStop::Unreachable as i32);
         let Ok(wire::response::Kind::Releasable(releasable)) = ask(
             &scratch,
-            wire::request::Kind::Releasable(wire::ReleasableRequest { limit: 10 }),
+            wire::request::Kind::Releasable(wire::ReleasableRequest {
+                limit: 10,
+                ..Default::default()
+            }),
         ) else {
             panic!("releasable answers");
         };
@@ -4696,7 +4749,10 @@ mod tests {
 
         for (kind, code) in [
             (
-                wire::request::Kind::Releasable(wire::ReleasableRequest { limit: 0 }),
+                wire::request::Kind::Releasable(wire::ReleasableRequest {
+                    limit: 0,
+                    ..Default::default()
+                }),
                 wire::ErrorCode::InvalidRequest,
             ),
             (
@@ -4745,7 +4801,10 @@ mod tests {
                 content_hash: vec![7; 32],
                 ..Default::default()
             }),
-            wire::request::Kind::Releasable(wire::ReleasableRequest { limit: 1 }),
+            wire::request::Kind::Releasable(wire::ReleasableRequest {
+                limit: 1,
+                ..Default::default()
+            }),
         ] {
             let refusal = ask(&scratch, kind.clone()).expect_err("refused");
             assert_eq!(
@@ -4920,7 +4979,10 @@ mod tests {
         assert!(!scratch.handle.plane().snapshot_owed());
         let wire::response::Kind::Releasable(releasable) = ask(
             &scratch,
-            wire::request::Kind::Releasable(wire::ReleasableRequest { limit: 10 }),
+            wire::request::Kind::Releasable(wire::ReleasableRequest {
+                limit: 10,
+                ..Default::default()
+            }),
         )
         .expect("releasable query") else {
             panic!("releasable response");

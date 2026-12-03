@@ -1517,7 +1517,10 @@ fn the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone() {
     assert!(!refreshed.refreshed && refreshed.addrs.is_empty());
     let Some(wire::response::Kind::Releasable(releasable)) = Some(answered(
         46,
-        wire::request::Kind::Releasable(wire::ReleasableRequest { limit: 10 }),
+        wire::request::Kind::Releasable(wire::ReleasableRequest {
+            limit: 10,
+            ..Default::default()
+        }),
     )) else {
         panic!("releasable answers");
     };

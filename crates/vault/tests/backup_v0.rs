@@ -243,3 +243,85 @@ fn an_unavailable_original_does_not_hide_an_acknowledged_file() {
     );
     assert!(!restored.contains_key(&missing));
 }
+
+#[test]
+fn publish_a_complete_interrupted_checkpoint_even_if_notes_keep_changing() {
+    let rig = Rig::new("three-steps");
+    let gateway = MemoryStore::new("desk");
+    gateway.set_clock_ms(T0 * 2);
+    rig.pair(&gateway);
+    rig.grow(1, "first note");
+    let first = rig.snapshot(T0);
+    {
+        let env = rig.env(T0);
+        let mut pass = GatewayPass::new(&env, &gateway).expect("pass");
+        while pass.stats.bundles == 0 {
+            assert!(matches!(pass.step().expect("step"), Step::Worked));
+        }
+    }
+    assert!(gateway.head().expect("head").is_none());
+    let sent = gateway.counts().frames;
+    rig.grow(1, "second note");
+    let latest = rig.snapshot(T0 + 60_000);
+    let env = rig.env(T0 + 60_000);
+    let mut pass = GatewayPass::new(&env, &gateway).expect("restart");
+    pass.step().expect("publish the interrupted revision");
+    assert_eq!(gateway.head().expect("head").unwrap().name, first.root.name);
+    assert_eq!(gateway.counts().frames, sent);
+    drop(pass);
+    finish(&env, &gateway);
+    assert_eq!(
+        gateway.head().expect("head").unwrap().name,
+        latest.root.name
+    );
+    recovered(&rig, &gateway);
+}
+
+#[test]
+fn a_published_v0_backup_opens_without_the_original_phone_or_writer() {
+    use centraid_media::sealed::{BackupKeys, Name};
+    use centraid_vault::backup::store::Outgoing;
+    use std::io::Read;
+    let mut input = &include_bytes!("fixtures/published-v0-6c58ef23.bin")[..];
+    let mut name = [0; 32];
+    input.read_exact(&mut name).expect("published head");
+    let head = Name::from_bytes(name);
+    let gateway = MemoryStore::new("reader");
+    while !input.is_empty() {
+        input.read_exact(&mut name).expect("object name");
+        let mut len = [0; 4];
+        input.read_exact(&mut len).expect("object length");
+        let mut object = vec![0; u32::from_le_bytes(len) as usize];
+        input.read_exact(&mut object).expect("sealed object");
+        gateway
+            .bundle(&[Outgoing::of(Name::from_bytes(name), object)])
+            .expect("load fixture");
+    }
+    let keys = BackupKeys::from_root(&[0x42; 32]);
+    let restore = Restore::open(&keys, &[&gateway], &head).expect("published catalog");
+    let dir = tempfile::tempdir().expect("replacement phone");
+    let mut originals = Vec::new();
+    restore
+        .restore_all(
+            &dir.path().join("vault.db"),
+            &mut |file| {
+                let vault = Vault::open(file).expect("open published records");
+                let notes =
+                    centraid_vault::backup::restore::retained_notes(&vault, "", 16).expect("notes");
+                assert!(
+                    notes
+                        .iter()
+                        .any(|n| n.title.contains("retained note")
+                            || n.body.contains("retained note"))
+                );
+                Ok(())
+            },
+            &mut |entry, bytes| {
+                assert_eq!(entry.h, PlaintextHash::of(bytes));
+                originals.push(bytes.to_vec());
+                Ok(())
+            },
+        )
+        .expect("restore the published backup");
+    assert_eq!(originals, vec![b"an original from the v0 phone".to_vec()]);
+}

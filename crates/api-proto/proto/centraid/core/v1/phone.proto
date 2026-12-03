@@ -584,8 +584,8 @@ message BackupStatusResponse {
   optional int64 last_snapshot_ms = 6;
   // CONTENT HASHES THE VAULT KNOWS, originals and derivatives alike (#1080).
   // A body kept in its own row (a `data:` URI, as a note's is) is the
-  // records' and not counted here, nor is a file deleted forever or past its
-  // trash window.
+  // records' and not counted here. Trash remains eligible until committed
+  // purge removes the last reference.
   uint64 content_total = 7;
   // Of those, the ones every part of which a gateway acknowledged AND whose
   // row is in the snapshot a gateway's head names: bytes no snapshot names
@@ -936,6 +936,8 @@ message ReleasableRequest {
   // At most this many items. Required: a zero is refused
   // `ERROR_CODE_INVALID_REQUEST`, never read as "no limit".
   uint64 limit = 1;
+  // Supply the exact reviewed batch to read it back from each current backup.
+  repeated Releasable verify = 2;
 }
 
 message ReleasableResponse {
@@ -944,6 +946,8 @@ message ReleasableResponse {
   // The bytes every releasable item adds up to, `items` or not: the "Free up
   // N GB" a shell draws.
   uint64 total_bytes = 2;
+  // Only true for a matching, freshly opened batch. Required before removal.
+  bool verified = 3;
 }
 
 // One original the library holds and a gateway holds too.
@@ -1281,4 +1285,32 @@ message DeviceCheck {
     // A backup pass is running: files in flight would read as missing.
     NOT_RUN_BACKUP_RUNNING = 6;
   }
+}
+
+// Read-only history. Omit checkpoint to list available revisions, then pass
+// one opaque identifier to read its notes. Never changes writer authority.
+message CheckpointNotesRequest {
+  string gateway_id = 1;
+  bytes checkpoint = 2;
+  string after_note_id = 3;
+}
+
+message CheckpointNotesResponse {
+  repeated RetainedCheckpoint checkpoints = 1;
+  repeated RetainedNote notes = 2;
+  string next_after_note_id = 3;
+}
+
+message RetainedCheckpoint {
+  bytes checkpoint = 1;
+  uint64 taken_at_ms = 2;
+  optional uint64 purge_after_ms = 3;
+}
+
+message RetainedNote {
+  string id = 1;
+  string title = 2;
+  string body = 3;
+  string format = 4;
+  bool trashed = 5;
 }

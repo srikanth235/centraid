@@ -167,6 +167,7 @@ pub enum Link {
 /// Why a chunk or class is held back from uploading during a pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaitReason {
+    Charger,
     /// The member's Wi-Fi / cellular rule held this class (or video original) back on a metered link.
     Metered,
     /// The gateway is only reachable through a public relay (`relayed && !relay_custom`):
@@ -179,6 +180,7 @@ pub enum WaitReason {
 /// The member's rule, and whether they just asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
+    pub charging: bool,
     pub link: Link,
     /// The member lets photos use cellular data. Off by default (Wi-Fi only).
     pub photos_on_cellular: bool,
@@ -190,6 +192,7 @@ impl Policy {
     /// Wi-Fi only, nothing asked.
     pub const WIFI: Self = Self {
         link: Link::Unmetered,
+        charging: true,
         photos_on_cellular: false,
         asked: false,
     };
@@ -197,6 +200,9 @@ impl Policy {
     /// Whether `class` may cross this link now. A video original never crosses a metered one.
     #[must_use]
     pub const fn allows(&self, class: Class, video: bool) -> bool {
+        if matches!(class, Class::Originals) && video && !self.charging && !self.asked {
+            return false;
+        }
         match (self.link, class) {
             (Link::Unmetered, _) => true,
             (Link::Metered, Class::Records) => self.asked || self.photos_on_cellular,
@@ -221,6 +227,9 @@ impl Policy {
         custom_relay: bool,
     ) -> Option<WaitReason> {
         if !self.allows(class, video) {
+            if matches!(self.link, Link::Unmetered) {
+                return Some(WaitReason::Charger);
+            }
             return Some(WaitReason::Metered);
         }
         if relayed && !custom_relay && matches!(class, Class::Originals) {
@@ -501,6 +510,7 @@ pub struct GatewayPass<'e, 's> {
     id: String,
     relay_custom: bool,
     target: Ref,
+    finishing_attempt: bool,
     head: Option<Head>,
     mode: Mode,
     stage: Stage,
@@ -543,6 +553,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
             id,
             relay_custom: gateway.relay_custom,
             target,
+            finishing_attempt: false,
             head: None,
             mode: Mode::Incremental,
             stage: Stage::Start,
@@ -645,6 +656,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
     }
 
     fn restart(&mut self) -> Result<Step> {
+        self.finishing_attempt = false;
         self.stats.restarts += 1;
         self.target = self
             .env
@@ -692,6 +704,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
             });
         }
         if let Some(newest) = self.env.newest()?
+            && !self.finishing_attempt
             && newest.name != self.target.name
         {
             return self.restart();
@@ -711,6 +724,36 @@ impl<'e, 's> GatewayPass<'e, 's> {
 
     // ── 1: the head ──
 
+    fn confirm_target(&self, target: &Ref) -> Result<()> {
+        let state = self.env.state;
+        let old = self.gateway()?.conf.map(|(name, _)| name);
+        let mut changed = Vec::new();
+        let mut carry = None;
+        if let Some(name) = old.filter(|n| *n != target.name)
+            && let Some(reference) = self.env.node_ref(&name)?
+            && let Ok(prior) = tree::root_of(state, &reference)
+        {
+            let next = tree::root_of(state, target)?;
+            if prior.blobs.name == next.blobs.name {
+                carry = Some(name);
+            } else if let (Ok(removed), Ok(added)) = (
+                tree::diff_entries(state, Some(&next.blobs), &prior.blobs),
+                tree::diff_entries(state, Some(&prior.blobs), &next.blobs),
+            ) {
+                changed.extend(removed.into_iter().chain(added).map(|e| e.h));
+                carry = Some(name);
+            }
+        }
+        state.advance_records(
+            &self.id,
+            &target.name,
+            self.env.now_ms,
+            carry.as_ref(),
+            &changed,
+        )?;
+        state.set_generation(&self.id, self.store.generation())
+    }
+
     fn start(&mut self) -> Result<Step> {
         let head = match self.store.head() {
             Ok(head) => head,
@@ -723,7 +766,17 @@ impl<'e, 's> GatewayPass<'e, 's> {
         self.env
             .state
             .set_reach(&self.id, Reach::Ok, None, self.env.now_ms)?;
-        self.records = tree::records_of(self.env.state, &self.target)?;
+        if let Some(name) = self.env.state.attempted_records(&self.id)?
+            && name != self.target.name
+            && Some(name) != conf
+            && (standing == conf || standing == Some(name))
+            && let Some(previous) = self.env.node_ref(&name)?
+            && tree::root_of(self.env.state, &self.target)?.has_ancestor(&name)
+            && tree::root_of(self.env.state, &previous).is_ok()
+        {
+            self.target = previous;
+            self.finishing_attempt = true;
+        }
         let same = conf == standing || self.env.bugs.skip_head_check();
         self.mode = if same {
             Mode::Incremental
@@ -741,22 +794,28 @@ impl<'e, 's> GatewayPass<'e, 's> {
             self.env.state.withdraw(&self.id)?;
             Mode::Recovery
         };
-        self.conf_refs = match (self.mode, conf) {
-            (Mode::Incremental, Some(conf)) => {
-                match self
-                    .env
-                    .node_ref(&conf)?
-                    .map(|reference| tree::records_of(self.env.state, &reference))
-                {
-                    Some(Ok(refs)) => Some(refs.into_keys().collect()),
-                    // The tree `conf` names is not in the cache: nothing can be assumed held.
-                    _ => {
-                        self.mode = Mode::Recovery;
-                        None
-                    }
-                }
-            }
+        let prior = match (self.mode, conf) {
+            (Mode::Incremental, Some(name)) => self.env.node_ref(&name)?,
             _ => None,
+        };
+        let blobs = tree::root_of(self.env.state, &self.target)?.blobs;
+        let shared = prior
+            .as_ref()
+            .is_some_and(|r| tree::root_of(self.env.state, r).is_ok_and(|old| old.blobs == blobs));
+        let records = if shared {
+            tree::database_records_of
+        } else {
+            tree::records_of
+        };
+        self.conf_refs = prior
+            .as_ref()
+            .and_then(|r| records(self.env.state, r).ok())
+            .map(|refs| refs.into_keys().collect());
+        self.records = if conf.is_some() && self.conf_refs.is_none() {
+            self.mode = Mode::Recovery;
+            tree::records_of(self.env.state, &self.target)?
+        } else {
+            records(self.env.state, &self.target)?
         };
         let candidates: Vec<Ref> = self
             .records
@@ -791,6 +850,9 @@ impl<'e, 's> GatewayPass<'e, 's> {
         } else {
             candidates
         };
+        if self.finishing_attempt && owed.is_empty() {
+            return self.commit();
+        }
         if self.env.bugs.head_before_records() {
             self.stage = Stage::Records(owed.into());
             return self.commit_anyway();
@@ -877,6 +939,11 @@ impl<'e, 's> GatewayPass<'e, 's> {
             } else {
                 if let Some(pin) = pinned.take() {
                     pin.end()?;
+                }
+                if self.finishing_attempt {
+                    self.restart()?;
+                    self.env.state.begin_records(&self.id, &self.target.name)?;
+                    return Ok(Step::Restarted);
                 }
                 // A range this gateway is owed is nowhere to be read again.
                 self.stage = Stage::Records(queue);
@@ -1051,12 +1118,10 @@ impl<'e, 's> GatewayPass<'e, 's> {
                 Err(error) => return self.stopped(error),
             }
         }
-        self.env
-            .state
-            .confirm_records(&self.id, &self.target.name, self.env.now_ms)?;
-        self.env
-            .state
-            .set_generation(&self.id, self.store.generation())?;
+        self.confirm_target(&self.target)?;
+        if self.finishing_attempt {
+            return self.restart();
+        }
         self.after_media = Class::Thumbnails;
         self.enter_media(Class::Thumbnails)
     }
@@ -1077,12 +1142,21 @@ impl<'e, 's> GatewayPass<'e, 's> {
             return self.finish_media(class, true);
         }
         let blob_stats = tree::stats_of(self.env.state, &root.blobs)?;
-        let entries = tree::entries_of(self.env.state, &root.blobs)?;
         let unheld = match class {
             Class::Thumbnails => blob_stats.unheld_thumb_files,
             Class::Originals => blob_stats.unheld_orig_files,
             Class::Records => 0,
         };
+        let files = if class == Class::Originals {
+            blob_stats.orig_files
+        } else {
+            blob_stats.thumb_files
+        };
+        if files == unheld {
+            self.stats.waiting += unheld;
+            return self.finish_media(class, unheld == 0);
+        }
+        let entries = tree::entries_of(self.env.state, &root.blobs)?;
         let held: BTreeSet<Name> = match held_root {
             Some((name, _)) => match self.env.node_ref(&name)? {
                 Some(reference) => tree::media_of(self.env.state, &reference, class)
@@ -1490,6 +1564,12 @@ pub fn debt(env: &Env<'_>, gateway_id: &str) -> Result<Debt> {
                     blobs
                 }
             };
+            let stats = tree::stats_of(env.state, &new_blobs)?;
+            if (class == Class::Originals && stats.orig_files == stats.unheld_orig_files)
+                || (class == Class::Thumbnails && stats.thumb_files == stats.unheld_thumb_files)
+            {
+                continue;
+            }
             let old_ref = held_tree(root_ptr)?;
             let old_root = old_ref
                 .as_ref()
@@ -1653,11 +1733,32 @@ pub fn read_back(env: &Env<'_>, store: &dyn Store) -> Result<ReadBack> {
 /// # Errors
 /// The state's, staging's refusal.
 pub fn housekeeping(env: &Env<'_>, extra_roots: &[Ref]) -> Result<(usize, usize)> {
+    let released = release_staged(env)?;
+    Ok((released, prune_nodes(env, extra_roots)?))
+}
+
+pub fn release_staged(env: &Env<'_>) -> Result<usize> {
     let mut released = 0;
     let newest = env.newest()?;
     let gateways = env.state.gateways()?;
     let mut needed: BTreeSet<Name> = BTreeSet::new();
-    if let Some(newest) = &newest {
+    let staged_rows = env.state.staged_all()?;
+    let (generation, listed) = env.state.media_generation()?;
+    if generation != listed {
+        return Ok(0);
+    }
+    if !staged_rows.is_empty()
+        && let Some(newest) = &newest
+    {
+        for gateway in &gateways {
+            if let Some(attempt) = env.state.attempted_records(&gateway.gateway_id)?
+                && Some(attempt) != gateway.conf.map(|p| p.0)
+                && attempt != newest.name
+                && let Some(reference) = env.node_ref(&attempt)?
+            {
+                needed.extend(tree::records_of(env.state, &reference)?.into_keys());
+            }
+        }
         let all_caught_up = !gateways.is_empty()
             && gateways.iter().all(|gateway| {
                 gateway.conf.map(|(name, _)| name) == Some(newest.name)
@@ -1665,9 +1766,17 @@ pub fn housekeeping(env: &Env<'_>, extra_roots: &[Ref]) -> Result<(usize, usize)
                     && gateway.oroot.map(|(name, _)| name) == Some(newest.name)
             });
         if !all_caught_up {
-            let records = tree::records_of(env.state, newest)?;
-            let thumbs = tree::media_of(env.state, newest, Class::Thumbnails)?;
-            let originals = tree::media_of(env.state, newest, Class::Originals)?;
+            let mut records = tree::database_records_of(env.state, newest)?;
+            let records_only = staged_rows.iter().all(|s| records.contains_key(&s.name));
+            let (thumbs, originals) = if records_only {
+                (BTreeMap::new(), BTreeMap::new())
+            } else {
+                records = tree::records_of(env.state, newest)?;
+                (
+                    tree::media_of(env.state, newest, Class::Thumbnails)?,
+                    tree::media_of(env.state, newest, Class::Originals)?,
+                )
+            };
             let held_of =
                 |root: Option<(Name, u64)>, class: Option<Class>| -> Result<BTreeSet<Name>> {
                     let Some((name, _)) = root else {
@@ -1677,6 +1786,10 @@ pub fn housekeeping(env: &Env<'_>, extra_roots: &[Ref]) -> Result<(usize, usize)
                         return Ok(BTreeSet::new());
                     };
                     Ok(match class {
+                        Some(_) if records_only => BTreeSet::new(),
+                        None if records_only => tree::database_records_of(env.state, &reference)
+                            .map(|refs| refs.into_keys().collect())
+                            .unwrap_or_default(),
                         None => tree::records_of(env.state, &reference)
                             .map(|refs| refs.into_keys().collect())
                             .unwrap_or_default(),
@@ -1698,17 +1811,33 @@ pub fn housekeeping(env: &Env<'_>, extra_roots: &[Ref]) -> Result<(usize, usize)
             }
         }
     }
-    for staged in env.state.staged_all()? {
+    for staged in staged_rows {
         if !needed.contains(&staged.name) {
             env.staging.release(&staged.name)?;
             env.state.unstage(&staged.name)?;
             released += 1;
         }
     }
+    Ok(released)
+}
+
+pub fn prune_nodes(env: &Env<'_>, extra_roots: &[Ref]) -> Result<usize> {
+    let newest = env.newest()?;
+    let gateways = env.state.gateways()?;
     // Nodes: every root a gateway's pointers name, the newest, and the kept ones.
     let mut roots: Vec<Ref> = extra_roots.to_vec();
     roots.extend(newest);
+    for (_, name, _) in env.state.all_pinned_checkpoints()? {
+        if let Some(reference) = env.node_ref(&name)? {
+            roots.push(reference);
+        }
+    }
     for gateway in &gateways {
+        if let Some(attempt) = env.state.attempted_records(&gateway.gateway_id)?
+            && let Some(reference) = env.node_ref(&attempt)?
+        {
+            roots.push(reference);
+        }
         for pointer in [gateway.conf, gateway.troot, gateway.oroot]
             .into_iter()
             .flatten()
@@ -1720,8 +1849,9 @@ pub fn housekeeping(env: &Env<'_>, extra_roots: &[Ref]) -> Result<(usize, usize)
     }
     let mut keep: BTreeSet<Name> = BTreeSet::new();
     for root in &roots {
-        let _ = tree::collect_nodes_into(env.state, root, &mut keep);
+        if tree::collect_nodes_into(env.state, root, &mut keep).is_err() {
+            return Ok(0);
+        }
     }
-    let forgotten = env.state.forget_nodes_except(&keep)?;
-    Ok((released, forgotten))
+    env.state.forget_nodes_except(&keep)
 }

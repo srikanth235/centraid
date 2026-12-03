@@ -529,7 +529,27 @@ impl Conductor {
     /// The rule and "Include videos" as the device store holds them now. Read
     /// before EVERY pass and never cached across passes.
     pub fn set_rules(&self, rules: Rules) {
-        self.lock().rules = rules;
+        let changed = {
+            let mut inner = self.lock();
+            std::mem::replace(&mut inner.rules, rules) != rules
+        };
+        if changed {
+            self.update_streams(None);
+        }
+    }
+
+    fn update_streams(&self, charging: Option<bool>) {
+        let holdings = self.lock().holdings.clone();
+        if let Some(holdings) = holdings {
+            for vault in holdings.held() {
+                if let Some(core) = holdings.core(&vault.vault_id) {
+                    match charging {
+                        Some(value) => core.plane().update_charging(value),
+                        None => core.plane().pause_streams(),
+                    }
+                }
+            }
+        }
     }
 
     /// What the OS said to a request for windows.
@@ -732,6 +752,8 @@ impl Conductor {
     /// moment ago does not swallow the move from cellular to Wi-Fi.
     #[must_use]
     pub fn link_changed(&self, fact: &wire::LinkChanged) -> Vec<Action> {
+        let available = fact.online && fact.metered_known && !fact.metered;
+        self.update_streams(available.then_some(fact.charging_known && fact.charging));
         let mut inner = self.lock();
         inner.link = Link::of(fact);
         let mut out = vec![Action::Changed];
@@ -1001,7 +1023,9 @@ impl Inner {
             self.finish_cur(id, out);
             return;
         };
-        if answer.stopped != Stopped::Empty || answer.need_bytes.is_empty() {
+        if !matches!(answer.stopped, Stopped::Empty | Stopped::Refused)
+            || answer.need_bytes.is_empty()
+        {
             self.finish_cur(id, out);
             return;
         }

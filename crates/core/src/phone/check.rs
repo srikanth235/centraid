@@ -392,6 +392,201 @@ fn open_copy<'a>(
     Ok(restore)
 }
 
+pub(crate) fn checkpoint_notes(
+    handle: &Handle,
+    keys: &Keyring,
+    request: &wire::CheckpointNotesRequest,
+    runtime: &tokio::runtime::Handle,
+    cancellation: &Cancellation,
+) -> Result<wire::CheckpointNotesResponse> {
+    const PAGE: u32 = 16;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let plane = handle.plane();
+    if Conditions::remembered(plane, false).metered {
+        return Err(CoreError::Unavailable {
+            reason: "history needs an unmetered link".to_owned(),
+        });
+    }
+    let destination = plane
+        .state()?
+        .gateway(&request.gateway_id)
+        .map_err(plane_error)?
+        .ok_or(CoreError::Unpaired)?;
+    let token = plane
+        .tokens()
+        .get(&destination.gateway_id)
+        .copied()
+        .ok_or(CoreError::Unpaired)?;
+    let mut store =
+        GatewayStore::for_gateway(&destination, token, keys.vault.identity.signing(), runtime)?;
+    store.set_cancellation(Some(cancellation.clone()));
+    let mut snapshots = store.snapshots().map_err(super::store_error)?;
+    snapshots.sort_by_key(|s| std::cmp::Reverse((s.epoch, s.generation, s.taken_at_ms)));
+    if request.checkpoint.is_empty() {
+        return Ok(wire::CheckpointNotesResponse {
+            checkpoints: snapshots
+                .into_iter()
+                .map(|s| wire::RetainedCheckpoint {
+                    checkpoint: s.name.as_bytes().to_vec(),
+                    taken_at_ms: s.taken_at_ms,
+                    purge_after_ms: s.purge_after_ms,
+                })
+                .collect(),
+            ..Default::default()
+        });
+    }
+    let selected = snapshots
+        .iter()
+        .find(|s| s.name.as_bytes().as_slice() == request.checkpoint)
+        .ok_or_else(|| CoreError::InvalidRequest {
+            detail: "choose a retained checkpoint".to_owned(),
+        })?;
+    let len = std::fs::metadata(&plane.vault_file).map_or(u64::MAX, |m| m.len());
+    if plane.free_bytes() < scratch_budget(len) {
+        return Err(CoreError::Unavailable {
+            reason: "history needs room for a temporary copy".to_owned(),
+        });
+    }
+    let scratch = Scratch::make(
+        plane,
+        &format!("history-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
+    )?;
+    let opened = open_copy(&store, &keys.backup, &selected.name, &scratch.file());
+    cancellation.check()?;
+    let _copy = opened.map_err(|_| CoreError::Unavailable {
+        reason: "the retained records could not be opened".to_owned(),
+    })?;
+    let vault = Vault::open(scratch.file())?;
+    let mut notes =
+        centraid_vault::backup::restore::retained_notes(&vault, &request.after_note_id, PAGE + 1)?;
+    vault.close()?;
+    let more = notes.len() > PAGE as usize;
+    notes.truncate(PAGE as usize);
+    let next_after_note_id = if more {
+        notes.last().map(|n| n.id.clone()).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    Ok(wire::CheckpointNotesResponse {
+        notes: notes
+            .into_iter()
+            .map(|n| wire::RetainedNote {
+                id: n.id,
+                title: n.title,
+                body: n.body,
+                format: n.format,
+                trashed: n.trashed,
+            })
+            .collect(),
+        next_after_note_id,
+        ..Default::default()
+    })
+}
+
+pub(crate) fn verify_release(
+    handle: &Handle,
+    keys: &Keyring,
+    items: &[wire::Releasable],
+    runtime: &tokio::runtime::Handle,
+    cancellation: &Cancellation,
+) -> Result<bool> {
+    let plane = handle.plane();
+    let ledger = plane.state()?;
+    let fed = || {
+        ledger
+            .gateways()
+            .map(|mut all| {
+                all.retain(|g| g.moved_epoch.is_none());
+                all
+            })
+            .map_err(plane_error)
+    };
+    let destinations = fed()?;
+    let vault_len = std::fs::metadata(&plane.vault_file).map_or(u64::MAX, |m| m.len());
+    if items.is_empty()
+        || destinations.is_empty()
+        || plane.free_bytes() < scratch_budget(vault_len)
+        || Conditions::remembered(plane, false).metered
+    {
+        return Ok(false);
+    }
+    for destination in &destinations {
+        let Some(token) = plane.tokens().get(&destination.gateway_id).copied() else {
+            return Ok(false);
+        };
+        let mut store =
+            GatewayStore::for_gateway(destination, token, keys.vault.identity.signing(), runtime)?;
+        store.set_cancellation(Some(cancellation.clone()));
+        let Some(head) = store.head().map_err(super::store_error)? else {
+            return Ok(false);
+        };
+        if Some(head.name) != destination.checked_head
+            || Some(head.name) != destination.conf.map(|c| c.0)
+        {
+            return Ok(false);
+        }
+        let scratch = Scratch::make(plane, &destination.gateway_id)?;
+        let Ok(restore) = open_copy(&store, &keys.backup, &head.name, &scratch.file()) else {
+            cancellation.check()?;
+            return Ok(false);
+        };
+        let copy = Vault::open(scratch.file())?;
+        let records: BTreeSet<_> = super::content_files(&copy)
+            .map_err(plane_error)?
+            .into_iter()
+            .filter(super::ContentFile::is_original)
+            .map(|f| (f.h, f.len))
+            .collect();
+        copy.close()?;
+        let mut opened = BTreeSet::new();
+        for item in items {
+            cancellation.check()?;
+            let Ok(raw) = item.content_hash.as_slice().try_into() else {
+                return Ok(false);
+            };
+            let hash = PlaintextHash::from_bytes(raw);
+            if !records.contains(&(hash, item.size)) || Conditions::remembered(plane, false).metered
+            {
+                return Ok(false);
+            }
+            if !opened.insert(hash) {
+                continue;
+            }
+            let Some(entry) =
+                tree::lookup_entry(&restore, &restore.root.blobs, &hash).map_err(plane_error)?
+            else {
+                return Ok(false);
+            };
+            if entry.kind != tree::EntryKind::Original
+                || entry.is_unheld()
+                || entry.size != item.size
+            {
+                return Ok(false);
+            }
+            let file = Listed {
+                entry,
+                class: Class::Originals,
+            };
+            match open_file(&store, &keys.backup, &file, &Progress::default()) {
+                Ok(n) if n == item.size => {}
+                Err(OpenFailed::Silent) => return Ok(false),
+                _ => {
+                    cancellation.check()?;
+                    ledger
+                        .withdraw(&destination.gateway_id)
+                        .map_err(plane_error)?;
+                    return Ok(false);
+                }
+            }
+        }
+        if store.head().map_err(super::store_error)?.map(|h| h.name) != Some(head.name) {
+            return Ok(false);
+        }
+    }
+    cancellation.check()?;
+    Ok(fed()? == destinations)
+}
+
 /// One file the tree lists whole: what a sample opens.
 struct Listed {
     entry: Entry,

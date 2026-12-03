@@ -34,6 +34,7 @@ impl Door for PhotoDoor {
         let kind = match request.kind.as_ref() {
             Some(wire::request::Kind::Releasable(_)) => {
                 wire::response::Kind::Releasable(wire::ReleasableResponse {
+                    verified: false,
                     items: self.items.clone(),
                     total_bytes: u64::MAX,
                 })
@@ -89,16 +90,21 @@ fn free_space_releases_only_the_exact_os_confirmed_live_photo_part() {
     let effect = rooms
         .take_effects()
         .into_iter()
-        .find(|effect| matches!(effect.kind, Some(wire::shell_effect::Kind::PhotoDelete(_))))
-        .expect("OS deletion effect");
-    let Some(wire::shell_effect::Kind::PhotoDelete(request)) = effect.kind else {
+        .find(|effect| {
+            matches!(
+                effect.kind,
+                Some(wire::shell_effect::Kind::ReleasePhotos(_))
+            )
+        })
+        .expect("verification effect");
+    let Some(wire::shell_effect::Kind::ReleasePhotos(request)) = effect.kind else {
         unreachable!()
     };
     assert_eq!(effect.effect_id >> 32, shown.instance);
     assert_eq!(rooms.top(&shown.tab).unwrap().instance, shown.instance);
-    assert_eq!(request.items.len(), 2);
-    assert_eq!(request.items[0].byte_size, 20);
-    assert_eq!(request.items[1].byte_size, 30);
+    assert_eq!(request.verify.len(), 2);
+    assert_eq!(request.verify[0].size, 20);
+    assert_eq!(request.verify[1].size, 30);
 
     let resolved = rooms
         .event(
@@ -148,8 +154,13 @@ fn free_space_cancel_does_not_release_any_hash() {
     let effect = rooms
         .take_effects()
         .into_iter()
-        .find(|effect| matches!(effect.kind, Some(wire::shell_effect::Kind::PhotoDelete(_))))
-        .expect("OS deletion effect");
+        .find(|effect| {
+            matches!(
+                effect.kind,
+                Some(wire::shell_effect::Kind::ReleasePhotos(_))
+            )
+        })
+        .expect("verification effect");
     rooms
         .event(
             &door,
@@ -170,4 +181,24 @@ fn free_space_cancel_does_not_release_any_hash() {
         )
         .expect("cancel receipt handled");
     assert!(door.released.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_changed_review_batch_never_reaches_os_deletion() {
+    let mut door = PhotoDoor {
+        items: vec![part("shown", 1, 20)],
+        released: Mutex::default(),
+    };
+    let mut rooms = Rooms::new(photos::registry());
+    let shown = rooms
+        .open(&door, "photos/free-space", "home", true)
+        .expect("review");
+    door.items = vec![part("replacement", 2, 20)];
+    rooms
+        .event(&door, shown.instance, &tap("free-space/delete"))
+        .expect("tap");
+    assert!(!rooms.take_effects().iter().any(|effect| matches!(
+        effect.kind,
+        Some(wire::shell_effect::Kind::ReleasePhotos(_))
+    )));
 }

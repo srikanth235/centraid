@@ -56,6 +56,7 @@ fn the_device_state_keeps_pending_discovery_removals() {
         tables,
         [
             "blob_chunk",
+            "changed_content",
             "device",
             "dirty_range",
             "discovery_removal",
@@ -63,6 +64,7 @@ fn the_device_state_keeps_pending_discovery_removals() {
             "local_bytes",
             "media_receipt",
             "node",
+            "pending_content",
             "pinned_checkpoint",
             "record_attempt",
             "sqlite_sequence",
@@ -80,7 +82,7 @@ fn the_device_state_keeps_pending_discovery_removals() {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("version"),
     );
-    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 3));
+    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 4));
     assert_eq!(STATE_APPLICATION_ID, 0x4342_5332);
 }
 
@@ -397,7 +399,7 @@ fn unsupported_files_are_refused_without_rewriting_them() {
         (0, 0),
         (1234, 3),
         (STATE_APPLICATION_ID, 2),
-        (STATE_APPLICATION_ID, 4),
+        (STATE_APPLICATION_ID, 5),
     ] {
         let dir = tempfile::tempdir().expect("a temp dir");
         let path = dir.path().join("state.db");
@@ -732,4 +734,29 @@ fn gateway_notes_blob_chunks_and_dirty_ranges_round_trip() {
         state.dirty_ranges_with_stamp().expect("preserved"),
         vec![(4, 5_001), (6, 5_000)]
     );
+}
+
+#[test]
+fn upgrading_v3_keeps_pending_work_and_requires_a_fresh_inventory() {
+    let dir = tempfile::tempdir().expect("state");
+    let path = dir.path().join("old.db");
+    let old = rusqlite::Connection::open(&path).expect("old state");
+    old.execute_batch(include_str!("../src/backup/state_ladder/003_baseline.sql"))
+        .expect("v3 schema");
+    old.pragma_update(None, "application_id", STATE_APPLICATION_ID)
+        .expect("header");
+    old.pragma_update(None, "user_version", 3).expect("version");
+    old.execute(
+        "INSERT INTO staged(name,path,size) VALUES (zeroblob(32),'pending',17)",
+        [],
+    )
+    .expect("pending work");
+    drop(old);
+    for _ in 0..2 {
+        let state = DeviceState::open(&path).expect("open and upgrade");
+        assert_eq!(state.media_generation().expect("inventory"), (0, -1));
+        let staged = state.staged_all().expect("staged");
+        assert_eq!(staged.len(), 1);
+        assert_eq!(staged[0].size, 17);
+    }
 }

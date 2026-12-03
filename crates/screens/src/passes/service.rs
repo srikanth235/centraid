@@ -7,10 +7,8 @@
 //! answered to it, and it tells its effects apart by what they answer
 //! (`PassNoted`, `WindowsScheduled`, `UploadsState`).
 //!
-//! **The camera roll is not the shell's to relay**: the walk and the bytes the
-//! core asked for again are posted to `imports.camera_roll` by name
-//! (`Ctx::post`), and that service reports back as `RollReported` when the work
-//! ended. The shell performs only that service's platform effects.
+//! A manual pass also asks the enrolled camera roll for changes. The records
+//! pass can start immediately. New imports wake the normal commit path.
 //!
 //! **A door that waits on a gateway is never called from `update`**: the runtime
 //! lock is held across `update`, and a pass takes minutes. A pass runs off the lock (`Ctx::vault_async`, or the same on
@@ -124,10 +122,22 @@ impl Service {
         let rule = Rules::read(&self.secrets).rule;
         for action in actions {
             match action {
-                // THERE IS NO CAMERA ROLL TO WALK OR FEED: the pass goes on as if it had finished.
                 Action::Walk => {
+                    let refresh = self.conductor.back_up_now_going();
                     let next = self.conductor.walked();
                     self.perform(next, ctx, out);
+                    if refresh {
+                        ctx.off_thread("refresh-camera-roll", |handle| {
+                            let _ = handle.call(&wire::Request {
+                                kind: Some(wire::request::Kind::Follow(wire::FollowRequest {
+                                    verb: wire::FollowVerb::Trigger as i32,
+                                    system: "camera_roll".to_owned(),
+                                    ..Default::default()
+                                })),
+                            });
+                            Vec::new()
+                        });
+                    }
                 }
                 Action::Stream { vault, needs } => {
                     self.effect(

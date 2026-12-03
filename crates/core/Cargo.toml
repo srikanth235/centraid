@@ -95,6 +95,7 @@ zeroize = "1"
 tracing.workspace = true
 
 [dev-dependencies]
+centraid-vault = { path = "../vault", features = ["backup-measurements"] }
 rusqlite.workspace = true
 serde_json.workspace = true
 jiff.workspace = true

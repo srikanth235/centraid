@@ -519,11 +519,36 @@ fn read_back_finds_a_rotten_chunk_withdraws_the_claims_and_the_next_pass_mends_i
 #[test]
 fn the_members_rule_decides_which_class_crosses_which_link() {
     let metered = |photos_on_cellular, asked| Policy {
+        charging: true,
         link: Link::Metered,
         photos_on_cellular,
         asked,
     };
     assert!(Policy::WIFI.allows(Class::Originals, true));
+    let battery = Policy {
+        charging: false,
+        ..Policy::WIFI
+    };
+    assert!(battery.allows(Class::Originals, false));
+    assert_eq!(
+        battery.wait_reason(Class::Originals, true, false, false),
+        Some(WaitReason::Charger)
+    );
+    assert!(
+        Policy {
+            asked: true,
+            ..battery
+        }
+        .allows(Class::Originals, true)
+    );
+    assert!(
+        !Policy {
+            link: Link::Metered,
+            asked: true,
+            ..battery
+        }
+        .allows(Class::Originals, true)
+    );
     assert!(
         !metered(false, false).allows(Class::Records, false),
         "Wi-Fi only by default"
@@ -554,6 +579,7 @@ fn on_a_metered_link_with_the_default_rule_nothing_moves() {
     photos(&rig, 2);
     let (store, _) = front(&rig);
     let policy = Policy {
+        charging: true,
         link: Link::Metered,
         photos_on_cellular: false,
         asked: false,
@@ -881,6 +907,7 @@ fn direct_and_custom_relay_paths_upload_originals_and_confirm_oroot() {
         None
     );
     let metered = Policy {
+        charging: true,
         link: Link::Metered,
         photos_on_cellular: false,
         asked: false,

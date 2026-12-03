@@ -150,6 +150,7 @@ message Request {
     LibraryRefsRequest library_refs = 55;
     // THE LIBRARY REFS THIS PHONE KNOWS, PAGED (#1219): what a shell re-checks against the library.
     RollRefsRequest roll_refs = 56;
+    CheckpointNotesRequest checkpoint_notes = 57;
   }
 }
 
@@ -200,6 +201,7 @@ message Response {
     ShareInResponse share_in = 54;
     LibraryRefsResponse library_refs = 55;
     RollRefsResponse roll_refs = 56;
+    CheckpointNotesResponse checkpoint_notes = 57;
   }
 }
 

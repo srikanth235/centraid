@@ -244,3 +244,95 @@ fn a_device_never_backed_up_has_nothing_to_open() {
         "{answer:?}"
     );
 }
+
+#[test]
+fn removal_reopens_the_reviewed_original_even_after_a_successful_check() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("phone");
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    let bytes = b"the only original";
+    let original = stage(&phone, library("image/jpeg", "photo", bytes, false), bytes);
+    command(
+        &phone,
+        "follow.camera_roll",
+        &serde_json::json!({
+            "origin":{"ref":"camera-roll","label":"Camera roll","device_id":"this-phone"},
+            "records":[{"external_id":"photo","device_id":"this-phone","size":bytes.len(),
+            "fields":{"blob":original.content_hash,"media_type":"image/jpeg","taken_at":"2000-01-01T00:00:00Z"}}],
+            "complete":true
+        }),
+        "older-photo",
+    );
+    drain(&phone, at_home());
+    stage(&phone, library("image/jpeg", "photo", bytes, false), bytes);
+    drain(&phone, at_home());
+    assert_eq!(
+        only(&check(&phone, at_home_check())).verdict,
+        Verdict::Opens as i32
+    );
+    let review = |verify| {
+        let wire::response::Kind::Releasable(answer) = ask(
+            &phone,
+            wire::request::Kind::Releasable(wire::ReleasableRequest { limit: 10, verify }),
+        ) else {
+            panic!("review")
+        };
+        answer
+    };
+    let shown = review(Vec::new());
+    assert_eq!(shown.items.len(), 1);
+    assert!(!shown.verified);
+    assert!(review(shown.items.clone()).verified);
+    let mut changed = shown.items.clone();
+    changed[0].os_ref = "another".to_owned();
+    assert!(!review(changed).verified);
+    gateway
+        .spawned
+        .corrupt(&vault_id(), &chunk_of(bytes, 0, Class::Originals))
+        .expect("damage after checking");
+    assert!(!review(shown.items).verified);
+    assert!(!originals_backed_up(&phone));
+}
+
+#[test]
+fn reading_yesterdays_notes_preserves_todays_vault_and_writer() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("phone");
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    let add = |title: &str| {
+        command(
+            &phone,
+            "note.create",
+            &serde_json::json!({"title":title,"body":title,"format":"plain"}),
+            title,
+        )
+    };
+    add("yesterday");
+    drain(&phone, at_home());
+    let id = status(&phone).destinations[0].gateway_id.clone();
+    let read = |checkpoint| {
+        let wire::response::Kind::CheckpointNotes(page) = ask(
+            &phone,
+            wire::request::Kind::CheckpointNotes(wire::CheckpointNotesRequest {
+                gateway_id: id.clone(),
+                checkpoint,
+                ..Default::default()
+            }),
+        ) else {
+            panic!("history")
+        };
+        page
+    };
+    let yesterday = read(Vec::new()).checkpoints[0].checkpoint.clone();
+    add("today");
+    drain(&phone, at_home());
+    let before = rows(&dir.path().join("vault.db"));
+    let writer = gateway.writer(&vault_id());
+    let notes = read(yesterday).notes;
+    assert!(notes.iter().any(|n| n.body == "yesterday"));
+    assert!(!notes.iter().any(|n| n.body == "today"));
+    assert_eq!(gateway.writer(&vault_id()), writer);
+    assert_eq!(rows(&dir.path().join("vault.db")), before);
+}

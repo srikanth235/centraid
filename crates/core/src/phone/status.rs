@@ -335,7 +335,7 @@ fn class_rows(
 }
 
 /// How many files each media class covers, a video the member left out not among them.
-#[derive(Default, Clone)]
+#[derive(Debug, Default, Clone)]
 struct Totals {
     thumbnails: u64,
     originals: u64,
@@ -344,7 +344,7 @@ struct Totals {
 }
 
 /// What the files say, in the shape the status needs.
-#[derive(Default)]
+#[derive(Debug, Default, Clone)]
 struct Counted {
     total: u64,
     confirmed: u64,
@@ -355,6 +355,31 @@ struct Counted {
     left_out_bytes: u64,
     waiting: BTreeMap<i32, u64>,
     oldest_waiting_ms: Option<i64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct CoverageKey {
+    blobs: Name,
+    revision: i64,
+    gateway: String,
+    confirmed: Option<Name>,
+    thumbnails: Option<Name>,
+    originals: Option<Name>,
+    conditions: Conditions,
+    reach: Reach,
+    refusal: Option<wire::WaitReason>,
+    relayed: bool,
+    custom: bool,
+    no_room: bool,
+    paired: u64,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Coverage {
+    key: std::sync::Arc<CoverageKey>,
+    counted: Counted,
+    totals: Totals,
+    held: (u64, u64),
 }
 
 /// **What the shell draws on the backup screen** (`backup_status`).
@@ -395,6 +420,42 @@ pub fn backup_status(
         }
         _ => false,
     };
+    let cache_key = match (vault, keys, newest.as_ref(), gateways.as_slice()) {
+        (Some(vault), Some(keys), Some(reference), [g]) if g.moved_epoch.is_none() => {
+            let root = tree::root_of(&state, reference).map_err(plane_error)?;
+            let notes = plane.notes(&g.gateway_id);
+            if centraid_vault::backup::snapshot::inventory_current(vault, &root.blobs.name)
+                .map_err(plane_error)?
+            {
+                let blobs = |pointer| root_blobs_of(&state, &keys.backup, pointer).map(|r| r.name);
+                Some(std::sync::Arc::new(CoverageKey {
+                    blobs: root.blobs.name,
+                    revision: state.coverage_revision().map_err(plane_error)?,
+                    gateway: g.gateway_id.clone(),
+                    confirmed: blobs(g.conf),
+                    thumbnails: blobs(g.troot),
+                    originals: blobs(g.oroot),
+                    conditions,
+                    reach: g.reach,
+                    refusal: notes.refusal,
+                    relayed: notes.relayed,
+                    custom: g.relay_custom,
+                    no_room: plane.no_room(),
+                    paired: g.paired_ms,
+                }))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    let cached = plane
+        .coverage
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .filter(|c| Some(&c.key) == cache_key.as_ref())
+        .cloned();
     let mut replicas: Vec<Replica> = Vec::new();
     for gateway in &gateways {
         let standing = engine::standing(&state, &gateway.gateway_id).map_err(plane_error)?;
@@ -402,7 +463,7 @@ pub fn backup_status(
             Some(env) => engine::debt(env, &gateway.gateway_id).map_err(plane_error)?,
             None => engine::Debt::default(),
         };
-        let (originals, thumbnails) = match keys {
+        let (originals, thumbnails) = match keys.filter(|_| cached.is_none()) {
             Some(keys) => (
                 held_hashes(&state, &keys.backup, gateway, Class::Originals),
                 held_hashes(&state, &keys.backup, gateway, Class::Thumbnails),
@@ -440,7 +501,15 @@ pub fn backup_status(
 
     let mut counted = Counted::default();
     let mut totals = Totals::default();
-    if let Some(vault) = vault
+    if let Some(saved) = cached {
+        counted = saved.counted;
+        totals = saved.totals;
+        let replica = &mut replicas[0];
+        replica.held_bytes = counted.confirmed_bytes;
+        replica.behind_bytes = counted.pending_bytes;
+        replica.behind_files = totals.originals + totals.thumbnails - counted.confirmed;
+        (replica.held_thumbnails, replica.held_originals) = saved.held;
+    } else if let Some(vault) = vault
         && keys.is_some()
     {
         let earliest_pairing = gateways
@@ -510,6 +579,19 @@ pub fn backup_status(
         counted.oldest_waiting_ms = counted
             .oldest_waiting_ms
             .map(|made| made.max(earliest_pairing.unwrap_or(0)));
+        if let Some(key) = cache_key
+            && state.coverage_revision().map_err(plane_error)? == key.revision
+        {
+            *plane
+                .coverage
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Coverage {
+                key,
+                counted: counted.clone(),
+                totals: totals.clone(),
+                held: (replicas[0].held_thumbnails, replicas[0].held_originals),
+            });
+        }
     }
 
     // THE OLDEST CONFIRMATION, not the newest: "backed up" says all are current (NB1).
@@ -533,11 +615,6 @@ pub fn backup_status(
         .map(|index| snapshot_ms(&replicas[*index].gateway))
         .collect::<Option<Vec<u64>>>()
         .and_then(|all| all.into_iter().min());
-    let newest_taken = newest
-        .as_ref()
-        .and_then(|reference| tree::root_of(&state, reference).ok())
-        .map(|root| root.taken_at_ms);
-
     let mut wired = Vec::with_capacity(replicas.len());
     for replica in &replicas {
         let gateway = &replica.gateway;
@@ -547,14 +624,7 @@ pub fn backup_status(
         row.behind_bytes = replica.behind_bytes;
         let head_ms = snapshot_ms(gateway);
         row.head_snapshot_ms = head_ms.and_then(|at| i64::try_from(at).ok());
-        row.records_behind = !records_current
-            || match (head_ms, newest_taken) {
-                // A GATEWAY WHOSE HEAD NAMES NO SNAPSHOT is behind only when this phone has taken one:
-                // with none taken there is nothing for it to be behind on.
-                (None, newest) => newest.is_some(),
-                (Some(held), Some(newest)) => held < newest,
-                (Some(_), None) => false,
-            };
+        row.records_behind = !replica.current;
         // A gateway whose head went backwards is found by the engine's recovery pass (§6.2 step
         // 1), which keeps that on the gateway's row until a new head is confirmed there.
         row.rolled_back = gateway.regressed;
@@ -636,6 +706,12 @@ fn aggregate(replicas: &[Replica], fed: &[usize], totals: &Totals) -> Vec<wire::
             row.held = row.held.min(theirs.held);
         }
     }
+    rows[1].held = totals
+        .thumbnails
+        .saturating_sub(totals.waiting.0.values().sum());
+    rows[2].held = totals
+        .originals
+        .saturating_sub(totals.waiting.1.values().sum());
     rows[1].waiting = waiting_rows(&totals.waiting.0);
     rows[2].waiting = waiting_rows(&totals.waiting.1);
     rows
@@ -667,11 +743,16 @@ fn waiting_reason(
         Class::Thumbnails
     };
     if !conditions.admits(class, file.video) {
-        return Ok(if conditions.rule == wire::TransferRule::Manual {
-            wire::WaitReason::Ask
-        } else {
-            wire::WaitReason::Wifi
-        });
+        return Ok(
+            if conditions.rule == wire::TransferRule::Manual && !conditions.asked {
+                wire::WaitReason::Ask
+            } else if file.video && !conditions.metered && !conditions.charging && !conditions.asked
+            {
+                wire::WaitReason::Charger
+            } else {
+                wire::WaitReason::Wifi
+            },
+        );
     }
     if file.is_original()
         && plane.notes(&replica.gateway.gateway_id).relayed

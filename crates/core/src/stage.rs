@@ -34,17 +34,10 @@
 //!   stream into the app's content store as they arrive, hashed as they are
 //!   written, and are named when they end (`centraid_blobs::Writer`). A film
 //!   is never in memory: the 512 MiB buffer this door used to fill is gone.
-//! - **Bytes the operating system's library holds** are hashed as they stream and **nothing is
-//!   sealed at import** (#1209): objects are rebuilt from their source whenever they are owed,
-//!   and the library is the source. No plaintext copy is kept: the ledger records where
-//!   (`local_bytes`), so a grid asks the shell for them by the library's own identifier.
-//! - **An item a pass asked for** (`NeedBytes`) streams again, and this time its chunks are
-//!   sealed as they go (`centraid_media::sealed`, class originals, one object per 4 MiB chunk)
-//!   into the staging area (`centraid_vault::backup::staging`, spec §6.4), **only the chunks
-//!   some gateway is owed** ([`Planned::owed`]) and only as far as the budget allows. The refs of
-//!   every chunk are recorded whatever fits, so the next snapshot lists the whole original and a
-//!   video larger than staging goes a window at a time. A stream that does not hash to the item
-//!   the pass asked for stages nothing.
+//! - The library remains the source for OS originals. A permitted stream can
+//!   send chunks to one gateway while hashing. The bounded spool can hold
+//!   unsent chunks for a later pass. A restart may need another source read.
+//!   Only a completed stream supplies a file hash and its ordered refs.
 //!
 //! ## The refusals, each a real failure mode
 //!
@@ -127,6 +120,8 @@ pub struct ExportArchiveInto {
     pub cancelled: std::sync::Arc<AtomicBool>,
 }
 
+pub(crate) type Upload = Box<dyn FnMut(&centraid_vault::backup::store::Outgoing) -> bool + Send>;
+
 /// The staging area a library item is sealed into.
 pub struct SealInto {
     pub keys: BackupKeys,
@@ -134,6 +129,7 @@ pub struct SealInto {
     /// What the last pass planned for this item, when it asked for it. An item no pass asked
     /// for is only hashed.
     pub planned: Option<Planned>,
+    pub(crate) upload: Option<Upload>,
 }
 
 /// **A library item a pass asked for** (`NeedBytes`): its hash and length, which the core
@@ -173,7 +169,8 @@ pub struct OsChunks {
 pub struct ChunkSealer {
     keys: BackupKeys,
     area: std::sync::Arc<StagingArea>,
-    plan: Planned,
+    plan: Option<Planned>,
+    upload: Option<Upload>,
     buffer: Vec<u8>,
     refs: Vec<Ref>,
     staged: Vec<StagedChunk>,
@@ -182,11 +179,12 @@ pub struct ChunkSealer {
 }
 
 impl ChunkSealer {
-    fn new(into: SealInto, plan: Planned) -> Self {
+    fn new(into: SealInto) -> Self {
         Self {
             keys: into.keys,
             area: into.area,
-            plan,
+            plan: into.planned,
+            upload: into.upload,
             buffer: Vec::new(),
             refs: Vec::new(),
             staged: Vec::new(),
@@ -210,20 +208,34 @@ impl ChunkSealer {
             return;
         };
         self.refs.push(sealed.reference());
-        let wanted = self
+        if self
             .plan
-            .owed
             .as_ref()
-            .is_none_or(|owed| owed.contains(&sealed.name));
-        if !wanted || self.full {
+            .and_then(|p| p.owed.as_ref())
+            .is_some_and(|owed| !owed.contains(&sealed.name))
+        {
+            return;
+        }
+        let frame = centraid_vault::backup::store::Outgoing {
+            name: sealed.name,
+            digest: sealed.reference().digest,
+            bytes: sealed.object,
+        };
+        if let Some(send) = self.upload.as_mut() {
+            if send(&frame) {
+                return;
+            }
+            self.upload = None;
+        }
+        if self.full {
             return;
         }
         let fresh = !self.area.path_of(&sealed.name).exists();
-        match self.area.put(&sealed.name, &sealed.object) {
+        match self.area.put(&sealed.name, &frame.bytes) {
             Ok(path) => self.staged.push(StagedChunk {
                 name: sealed.name,
                 path,
-                size: sealed.object.len() as u64,
+                size: frame.bytes.len() as u64,
                 fresh,
             }),
             // THE BUDGET IS THE WINDOW: when staging is full (or I/O cannot stage the chunk),
@@ -244,7 +256,12 @@ impl ChunkSealer {
             let rest = std::mem::take(&mut self.buffer);
             self.seal(&rest);
         }
-        if *h != self.plan.h || len != self.plan.len {
+        if self
+            .plan
+            .as_ref()
+            .is_some_and(|p| *h != p.h || len != p.len)
+            || self.refs.len() as u64 != len.div_ceil(CHUNK_BYTES as u64)
+        {
             return None;
         }
         self.kept = true;
@@ -322,7 +339,7 @@ struct Session {
 /// Every open staging session on one core.
 #[derive(Default)]
 pub struct Staging {
-    sessions: Mutex<BTreeMap<String, Session>>,
+    sessions: Mutex<BTreeMap<String, Option<Session>>>,
     minted: Mutex<u64>,
 }
 
@@ -508,8 +525,11 @@ impl Staging {
         if sessions.len() >= MAX_OPEN_SESSIONS {
             // A FULL TABLE REAPS THE SESSIONS NOBODY IS FEEDING: dropping one
             // closes its writer and removes its partial bytes.
-            sessions
-                .retain(|_, session| now.saturating_duration_since(session.touched) < IDLE_LIMIT);
+            sessions.retain(|_, session| {
+                session
+                    .as_ref()
+                    .is_none_or(|s| now.saturating_duration_since(s.touched) < IDLE_LIMIT)
+            });
         }
         if sessions.len() >= MAX_OPEN_SESSIONS {
             return Err(invalid(format!(
@@ -530,13 +550,15 @@ impl Staging {
                 edited: begin.os_edited,
                 hasher: Box::new(blake3::Hasher::new()),
                 seal: doors.seal.and_then(|into| {
-                    // ONLY AN ITEM A PASS ASKED FOR IS SEALED. A size that contradicts the
-                    // plan's is another file, and gets no staging.
-                    let planned = into.planned.clone()?;
-                    if declared.is_some_and(|size| size != planned.len) {
+                    if into.planned.is_none() && into.upload.is_none() {
                         return None;
                     }
-                    Some(Box::new(ChunkSealer::new(into, planned)))
+                    if let Some(planned) = &into.planned
+                        && declared.is_some_and(|size| size != planned.len)
+                    {
+                        return None;
+                    }
+                    Some(Box::new(ChunkSealer::new(into)))
                 }),
             }
         } else if let Some(snapshot) = source.archive {
@@ -587,22 +609,26 @@ impl Staging {
         };
         sessions.insert(
             staging_id.clone(),
-            Session {
+            Some(Session {
                 media_type: begin.media_type.clone(),
                 declared,
                 next_seq: 0,
                 received: 0,
                 holding,
                 touched: now,
-            },
+            }),
         );
-        if sessions.get(&staging_id).is_some_and(|session| {
-            matches!(
-                &session.holding,
-                Holding::ExportArchive { cancelled, .. }
-                    if cancelled.load(Ordering::SeqCst)
-            )
-        }) {
+        if sessions
+            .get(&staging_id)
+            .and_then(Option::as_ref)
+            .is_some_and(|session| {
+                matches!(
+                    &session.holding,
+                    Holding::ExportArchive { cancelled, .. }
+                        if cancelled.load(Ordering::SeqCst)
+                )
+            })
+        {
             sessions.remove(&staging_id);
             return Err(invalid("the whole-vault export was cancelled"));
         }
@@ -620,18 +646,21 @@ impl Staging {
     /// [`CoreError::Unavailable`] when the store will not take them. A session
     /// that refused a write is closed.
     pub fn chunk(&self, staging_id: &str, seq: u64, payload: &[u8]) -> Result<wire::StageChunked> {
+        // Reserve the slot while a library upload waits on the gateway. An abort
+        // can remove the reservation and unrelated sessions can continue.
+        let mut session = self
+            .lock_sessions()?
+            .get_mut(staging_id)
+            .and_then(Option::take)
+            .ok_or_else(|| unknown_session(staging_id))?;
+        let answer = Self::take(&mut session, seq, payload);
         let mut sessions = self.lock_sessions()?;
-        let answer = {
-            let session = sessions
-                .get_mut(staging_id)
-                .ok_or_else(|| unknown_session(staging_id))?;
-            Self::take(session, seq, payload)
-        };
         if answer.is_err() {
-            // ANY REFUSAL CLOSES THE SESSION (#1202): the shell ends a stage
-            // where it was refused and there is no resume, so keeping it would
-            // only hold one of four places and a partial file.
             sessions.remove(staging_id);
+        } else {
+            *sessions
+                .get_mut(staging_id)
+                .ok_or_else(|| unknown_session(staging_id))? = Some(session);
         }
         answer
     }
@@ -714,10 +743,10 @@ impl Staging {
     }
 
     /// Close every partial export-original stream after its job is cancelled.
-    /// A frame holds this table lock for at most its fixed 512 KiB write.
     pub fn cancel_export(&self, job_id: &str) {
         if let Ok(mut sessions) = self.sessions.lock() {
             sessions.retain(|_, session| {
+                let Some(session) = session else { return true };
                 !matches!(
                     &session.holding,
                     Holding::ExportArchive { job_id: owner, .. } if owner == job_id
@@ -738,6 +767,7 @@ impl Staging {
         let session = self
             .lock_sessions()?
             .remove(staging_id)
+            .flatten()
             .ok_or_else(|| unknown_session(staging_id))?;
         if matches!(
             &session.holding,
@@ -821,7 +851,9 @@ impl Staging {
         self.sessions.lock().map(|held| held.len()).unwrap_or(0)
     }
 
-    fn lock_sessions(&self) -> Result<std::sync::MutexGuard<'_, BTreeMap<String, Session>>> {
+    fn lock_sessions(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, BTreeMap<String, Option<Session>>>> {
         self.sessions.lock().map_err(|_| poisoned())
     }
 }
@@ -884,6 +916,7 @@ mod tests {
                     keys: keys(),
                     area: Arc::clone(&self.area),
                     planned: None,
+                    upload: None,
                 }),
             }
         }
@@ -901,6 +934,7 @@ mod tests {
                     keys: keys(),
                     area,
                     planned: Some(planned),
+                    upload: None,
                 }),
             }
         }

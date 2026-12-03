@@ -155,6 +155,11 @@ pub fn collect(env: &Env<'_>, store: &dyn Store) -> Result<Collected> {
     let source = Fetching { env, store };
     let mut roots: BTreeSet<Name> = kept;
     roots.insert(head.name);
+    if let Some(attempt) = env.state.attempted_records(&id)?
+        && env.state.get_node(&attempt)?.is_some()
+    {
+        roots.insert(attempt);
+    }
     for pointer in [gateway.conf, gateway.troot, gateway.oroot]
         .into_iter()
         .flatten()

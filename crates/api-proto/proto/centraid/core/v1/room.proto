@@ -11,6 +11,7 @@ import "centraid/core/v1/assist.proto";
 import "centraid/core/v1/chat_screens.proto";
 import "centraid/core/v1/content.proto";
 import "centraid/core/v1/kit_screens.proto";
+import "centraid/core/v1/phone.proto";
 import "centraid/core/v1/route.proto";
 
 enum RoomKind {
@@ -1825,6 +1826,9 @@ message ShellEffect {
     ShellScanDocument scan_document = 11;
     ShellClipboardCopy clipboard_copy = 12;
     ShellPhotoDelete photo_delete = 13;
+    // Free up space. Verify this exact batch through releasable before the
+    // native resource check and OS confirmation. Answer with photo_deleted.
+    ReleasableRequest release_photos = 41;
     ShellModelDownload model_download = 14;
     ShellPermissionStatus permission_status = 15;
     ShellOpenScreen open_screen = 16;

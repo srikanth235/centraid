@@ -51,6 +51,7 @@ pub mod phrase;
 pub mod restore;
 pub(crate) mod shell_reads;
 mod status;
+pub(crate) mod stream;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -194,6 +195,8 @@ pub struct Plane {
     pretend_free: std::sync::atomic::AtomicU64,
     /// The gateway tokens the shell handed over (#1191, E12), in memory only.
     tokens: std::sync::Mutex<link::Tokens>,
+    stream: std::sync::Mutex<Option<stream::Connection>>,
+    coverage: std::sync::Mutex<Option<status::Coverage>>,
     /// What the last drain request told this core, kept for the status read, which carries no
     /// request of its own: the member's rule and the link as that pass saw them. In memory
     /// only: the rule is the shell's to send again with every request (#1191).
@@ -223,6 +226,8 @@ impl Plane {
             asked: std::sync::atomic::AtomicBool::new(false),
             pretend_free: std::sync::atomic::AtomicU64::new(u64::MAX),
             tokens: std::sync::Mutex::new(link::Tokens::new()),
+            stream: std::sync::Mutex::new(None),
+            coverage: std::sync::Mutex::new(None),
             conditions: std::sync::Mutex::new(None),
             snapshot_owed: std::sync::atomic::AtomicBool::new(false),
             notes: std::sync::Mutex::new(BTreeMap::new()),
@@ -243,6 +248,29 @@ impl Plane {
     #[must_use]
     pub fn pkarr_relays(&self) -> Option<&[String]> {
         self.pkarr_relays.as_deref()
+    }
+
+    pub fn update_charging(&self, charging: bool) {
+        if let Some(conditions) = self
+            .conditions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+        {
+            conditions.charging = charging;
+        }
+    }
+
+    /// Stop opportunistic transfers until the next pass supplies current link and rule facts.
+    pub fn pause_streams(&self) {
+        self.conditions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        self.stream
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
     }
 
     /// Remember what a drain request said (the rule and the link).
@@ -351,6 +379,10 @@ impl Plane {
 
     /// Replace the gateway tokens held in memory (#1191, E12).
     pub fn set_tokens(&self, tokens: link::Tokens) {
+        self.stream
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         *self
             .tokens
             .lock()
@@ -460,9 +492,6 @@ impl Plane {
         let opened = std::sync::Arc::new(
             Staging::open(self.staging_dir(), self.budget()).map_err(plane_error)?,
         );
-        // A SNAPSHOT'S COPY A CRASH LEFT in `<stem>.scratch/`: the next check would clear it but
-        // that may be a long while off. No check of this core's has begun.
-        self.sweep_scratch();
         *held = Some(std::sync::Arc::clone(&opened));
         Ok(opened)
     }
@@ -1472,6 +1501,7 @@ pub fn releasable(
         answered.extend(group);
     }
     Ok(wire::ReleasableResponse {
+        verified: false,
         items: answered,
         total_bytes,
     })

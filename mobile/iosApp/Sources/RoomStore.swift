@@ -2231,6 +2231,27 @@ final class RoomStore: ObservableObject {
                 picked.items = staged
                 self?.answer(effect, instance: instance, picked: picked)
             }
+        case .releasePhotos(let batch)?:
+            Task { [weak self] in
+                guard let self else { return }
+                var request = Centraid_Core_V1_Request()
+                request.kind = .releasable(batch)
+                guard !batch.verify.isEmpty,
+                      let response = try? await self.core.call(request, lane: .bulk),
+                      case .releasable(let checked)? = response.kind,
+                      checked.verified, checked.items == batch.verify, !Task.isCancelled else {
+                    self.answer(effect, instance: instance, failed: EffectReason.unreadable)
+                    return
+                }
+                let items = checked.items.map { original in
+                    var item = Centraid_Core_V1_ShellPhotoDeleteItem()
+                    item.osRef = original.osRef
+                    item.contentHash = original.contentHash
+                    item.byteSize = original.size
+                    return item
+                }
+                self.answer(effect, instance: instance, outcome: await Self.deletePhonePhotos(items, core: self.core))
+            }
         case .photoDelete(let deletion)?:
             Task { [weak self] in
                 guard let self else { return }

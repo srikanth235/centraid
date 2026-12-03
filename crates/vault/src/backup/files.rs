@@ -25,6 +25,40 @@ use super::naming::PlaintextHash;
 use super::{Result, invariant};
 use crate::file::Vault;
 
+#[cfg(feature = "backup-measurements")]
+pub mod measurements {
+    use std::sync::atomic::AtomicUsize;
+    pub static INVENTORY: AtomicUsize = AtomicUsize::new(0);
+    pub static CHUNK_QUERIES: AtomicUsize = AtomicUsize::new(0);
+
+    pub fn missing_photos(vault: &crate::Vault, count: usize) -> crate::error::Result<()> {
+        let now = vault.clock().now_text();
+        let ms = vault.clock().now_ms();
+        vault.commit(|tx| {
+            let mut insert = tx
+                .connection()
+                .prepare("INSERT INTO blob(hash,size) VALUES (?1,1048576)")?;
+            let mut photo = tx.connection().prepare(
+                "INSERT INTO photo(id,blob,media_type,form,effective_at)
+                 VALUES (?1,?2,'image/jpeg','photo',?3)",
+            )?;
+            for _ in 0..count {
+                let id = vault.ids().next();
+                let h = blake3::hash(id.as_bytes());
+                tx.insert_entity(&id, crate::model::Kind::Photo, "", &now)?;
+                insert.execute([h.as_bytes().as_slice()])?;
+                photo.execute(rusqlite::params![
+                    crate::id::parse_id_bytes(&id)?,
+                    h.as_bytes().as_slice(),
+                    ms
+                ])?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 /// One file the vault knows by hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentFile {
@@ -68,6 +102,13 @@ pub fn content_files(vault: &Vault) -> Result<Vec<ContentFile>> {
 /// # Errors
 /// As [`content_files`].
 pub fn content_files_on(connection: &rusqlite::Connection) -> Result<Vec<ContentFile>> {
+    for (table, column) in renting_columns(connection)? {
+        if !(RENTERS.iter().any(|(t, c, _)| *t == table && *c == column)
+            || table == "derivative" && column == "out")
+        {
+            return Err(invariant(format!("unknown blob owner {table}.{column}")));
+        }
+    }
     type Row = (
         Vec<u8>,
         i64,
@@ -93,6 +134,8 @@ pub fn content_files_on(connection: &rusqlite::Connection) -> Result<Vec<Content
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
     })()?;
+    #[cfg(feature = "backup-measurements")]
+    measurements::INVENTORY.fetch_add(rows.len(), std::sync::atomic::Ordering::Relaxed);
     let mut out = Vec::with_capacity(rows.len());
     for (hash_bytes, size, variant, media_type, created_at_ms, sealed) in rows {
         let hash = crate::blob::encode_hash(&hash_bytes);
@@ -122,7 +165,8 @@ fn select_files() -> String {
     format!(
         "SELECT b.hash, b.size,
                 (SELECT variant FROM derivative WHERE out = b.hash LIMIT 1) AS variant,
-                COALESCE((SELECT media_type FROM derivative WHERE out = b.hash LIMIT 1),
+                COALESCE((SELECT 'video/quicktime' FROM photo WHERE motion_blob = b.hash LIMIT 1),
+                         (SELECT media_type FROM derivative WHERE out = b.hash LIMIT 1),
                          (SELECT media_type FROM photo WHERE blob = b.hash LIMIT 1),
                          (SELECT media_type FROM document WHERE blob = b.hash LIMIT 1),
                          (SELECT media_type FROM revision_blob WHERE blob = b.hash AND media_type IS NOT NULL LIMIT 1)),

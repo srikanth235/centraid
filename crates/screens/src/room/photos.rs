@@ -379,6 +379,7 @@ fn releasable_batch(door: &dyn Door) -> Result<Vec<wire::Releasable>, String> {
         .call(&wire::Request {
             kind: Some(wire::request::Kind::Releasable(wire::ReleasableRequest {
                 limit: FREE_SPACE_BATCH,
+                verify: Vec::new(),
             })),
         })
         .map_err(|_| words::free_up_space_failed(EN))?;
@@ -3650,6 +3651,7 @@ impl RoomScreen for MergePlaceConfirm {
 
 #[derive(Default)]
 struct FreeSpaceReview {
+    reviewed: Vec<wire::Releasable>,
     pending: Option<Vec<wire::Releasable>>,
 }
 
@@ -3659,6 +3661,7 @@ impl RoomScreen for FreeSpaceReview {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        self.reviewed.clear();
         if !b.door.photo_delete_supported() {
             return room(wire::RoomKind::PushedPage, FREE_SPACE)
                 .title(&words::free_up_space_title(EN))
@@ -3740,6 +3743,7 @@ impl RoomScreen for FreeSpaceReview {
                 None,
             )]
         } else {
+            self.reviewed.clone_from(&items);
             let count = words::photos_count(EN, photo_count as u64);
             let size_label = format_bytes(size);
             let summary = fill(
@@ -3828,31 +3832,20 @@ impl RoomScreen for FreeSpaceReview {
             self.pending = None;
             return Outcome::refuse(&words::free_up_space_failed(EN));
         }
-        let items = match releasable_batch(e.door) {
-            Ok(items) => items,
-            Err(_) => return Outcome::refuse(&words::free_up_space_failed(EN)),
-        };
-        if items.is_empty() {
-            return Outcome::say(&words::free_up_space_empty(EN));
-        }
-        if items
-            .iter()
-            .any(|item| item.content_hash.len() != 32 || item.os_ref.is_empty())
-        {
+        if self.reviewed.is_empty() || self.pending.is_some() {
             return Outcome::refuse(&words::free_up_space_failed(EN));
         }
-        let requests = items
-            .iter()
-            .map(|item| wire::ShellPhotoDeleteItem {
-                os_ref: item.os_ref.clone(),
-                content_hash: item.content_hash.clone(),
-                byte_size: item.size,
-            })
-            .collect();
-        self.pending = Some(items);
+        if releasable_batch(e.door).as_ref() != Ok(&self.reviewed) {
+            return Outcome::refuse(&words::free_up_space_failed(EN));
+        }
+        let verify = std::mem::take(&mut self.reviewed);
+        self.pending = Some(verify.clone());
         Outcome::effect(
             "photos:delete-originals",
-            wire::shell_effect::Kind::PhotoDelete(wire::ShellPhotoDelete { items: requests }),
+            wire::shell_effect::Kind::ReleasePhotos(wire::ReleasableRequest {
+                limit: FREE_SPACE_BATCH,
+                verify,
+            }),
         )
     }
 }

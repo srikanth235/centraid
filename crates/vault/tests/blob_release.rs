@@ -658,9 +658,16 @@ fn a_derivatives_file_is_a_rented_blob_that_follows_its_original() {
             .is_empty(),
         "a derivative's file is named by its row"
     );
-    // The original lapses, and its derivative lapses with it.
+
     w.ok("entity.trash", json!({ "id": doc }));
     w.later(31);
+    let listed = w.listed();
+    assert!(listed.contains(&original) && listed.contains(&thumb));
+    w.ok("entity.purge", json!({ "id": doc }));
+    w.scratch
+        .vault
+        .collect_blobs()
+        .expect("collect after purge");
     let listed = w.listed();
     assert!(!listed.contains(&original) && !listed.contains(&thumb));
 }
@@ -938,11 +945,11 @@ fn the_file_sweep_looks_at_a_bounded_batch_and_resumes() {
 }
 
 // ---------------------------------------------------------------------------
-// the backup skips what is past its purge date
+// the backup follows committed references
 // ---------------------------------------------------------------------------
 
 #[test]
-fn the_backup_lists_no_blob_only_a_lapsed_entity_names() {
+fn the_backup_keeps_overdue_bytes_until_purge_and_preserves_shared_bytes() {
     let w = World::new();
     let (lapsing, lapsing_blob) = w.document("Lapsing", "lapsing");
     let (kept, kept_blob) = w.document("Kept", "kept");
@@ -962,34 +969,39 @@ fn the_backup_lists_no_blob_only_a_lapsed_entity_names() {
     w.ok("entity.trash", json!({ "id": trashed }));
     w.later(15);
     // `lapsing` is 35 days in the trash, `trashed` 15, `kept` live.
-    let listed: Vec<String> = centraid_vault::backup::files::content_files(&w.scratch.vault)
-        .expect("lists")
-        .into_iter()
-        .map(|file| file.h.to_hex())
-        .collect();
-    assert!(!listed.contains(&lapsing_blob), "past its purge date");
-    assert!(!listed.contains(&thumb), "its thumbnail follows it");
+    let listed = w.listed();
+    for hash in [
+        &lapsing_blob,
+        &thumb,
+        &trashed_blob,
+        &shared_blob,
+        &kept_blob,
+    ] {
+        assert!(listed.contains(hash));
+    }
+    for id in [lapsing, shared_lapsing] {
+        w.ok("entity.purge", json!({ "id": id }));
+    }
+    w.scratch
+        .vault
+        .collect_blobs()
+        .expect("collect after purge");
+    let listed = w.listed();
+    assert!(!listed.contains(&lapsing_blob));
+    assert!(!listed.contains(&thumb));
+    assert!(listed.contains(&trashed_blob));
+    assert!(listed.contains(&shared_blob));
     assert!(listed.contains(&kept_blob));
-    assert!(
-        listed.contains(&trashed_blob),
-        "inside its window, still held"
-    );
-    assert!(
-        listed.contains(&shared_blob),
-        "a lapsed entity does not release bytes still named by the live twin"
-    );
-    let _ = (kept, twin, trashed);
 
     w.exec("UPDATE entity SET purge_at = 946684800000 WHERE deleted_at IS NOT NULL");
-    let listed: Vec<String> = centraid_vault::backup::files::content_files(&w.scratch.vault)
-        .expect("lists")
-        .into_iter()
-        .map(|file| file.h.to_hex())
-        .collect();
-    assert!(listed.contains(&kept_blob));
-    assert!(
-        listed.contains(&shared_blob),
-        "the lapsed row's live twin still holds the bytes"
-    );
+    assert!(w.listed().contains(&trashed_blob));
+    w.ok("entity.purge", json!({ "id": trashed }));
+    w.scratch
+        .vault
+        .collect_blobs()
+        .expect("collect after purge");
+    let listed = w.listed();
     assert!(!listed.contains(&trashed_blob));
+    assert!(listed.contains(&shared_blob) && listed.contains(&kept_blob));
+    let _ = (kept, twin);
 }

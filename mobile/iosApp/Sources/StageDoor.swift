@@ -55,6 +55,7 @@ enum StageDoor {
         frame.mediaType = begin.mediaType.isEmpty ? "application/octet-stream" : begin.mediaType
         frame.byteSize = begin.byteSize
         frame.source = !begin.exportJobID.isEmpty ? .exportArchive : (begin.hashOnly ? .hashOnly : (begin.osRef.isEmpty ? .owned : .osLibrary))
+        frame.streamBackup = frame.source == .osLibrary
         frame.osRef = begin.osRef
         frame.osEdited = begin.osEdited
         frame.forHash = raw(begin.forHash)

@@ -980,3 +980,22 @@ fn every_reason_a_pass_is_named_for_has_a_trigger() {
         );
     }
 }
+
+#[test]
+fn a_refusal_leaves_a_reachable_gateways_library_work_runnable() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    let mut first = true;
+    sim.answer = Box::new(move |_| {
+        if !std::mem::take(&mut first) {
+            return empty();
+        }
+        Drained::Response(wire::DrainResponse {
+            stopped: wire::DrainStop::Refused as i32,
+            need_bytes: vec![need(7)],
+            ..Default::default()
+        })
+    });
+    let actions = sim.conductor.trigger(Reason::BackUpNow, 0);
+    sim.run(actions);
+    assert_eq!(sim.streamed, vec![("a".to_owned(), vec![need(7)])]);
+}
