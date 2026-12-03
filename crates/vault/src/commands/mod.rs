@@ -115,11 +115,6 @@ impl Principal {
             device_id: device_id.into(),
         }
     }
-
-    #[must_use]
-    pub fn caller_id(&self) -> &str {
-        &self.device_id
-    }
 }
 
 /// How safe a command is to run again.
@@ -954,15 +949,4 @@ struct Ran {
     /// The sentence and the raw predicate, when the gate refused.
     refusal: Option<(String, String)>,
     output: serde_json::Value,
-}
-
-/// The handler every stub carries.
-///
-/// A TYPED error, not a panic: a shell renders "not in this build yet" and the
-/// process survives. And it is reached only AFTER the gate order has run, so a
-/// stub still validates its input and refuses with its sentence.
-pub fn not_implemented(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
-    Err(VaultError::NotImplemented {
-        name: ctx.command.to_owned(),
-    })
 }

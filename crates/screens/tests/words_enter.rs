@@ -425,12 +425,8 @@ fn a_restore_with_previews_still_on_the_backup_device_finishes_and_keeps_the_vau
     );
     assert!(phone.enter().finished);
     assert_eq!(phone.keeper.log(), vec!["adopt [0] seed=true".to_owned()]);
-    assert_eq!(
-        centraid_screens::strings::custody::restore_previews_pending(
-            centraid_screens::strings::Locale::En
-        ),
-        "Restored. Some previews load when you open them."
-    );
+    assert!(phone.shell.device.contains_key(secrets::LOCAL_WORDS));
+    assert!(phone.enter().cells.is_empty());
 }
 
 #[test]

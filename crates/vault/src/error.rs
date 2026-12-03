@@ -154,9 +154,6 @@ pub enum VaultError {
     #[error("no command named `{name}` is registered")]
     UnknownCommand { name: String },
 
-    #[error("`{name}` is registered but has no body yet")]
-    NotImplemented { name: String },
-
     #[error("`{name}`: {detail}")]
     InvalidInput { name: String, detail: String },
 

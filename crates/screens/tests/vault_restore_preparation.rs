@@ -66,7 +66,7 @@ fn a_crash_before_secret_ack_recovers_the_index_from_the_existing_marker() {
     };
     let mut reopened = Phone::on(&dir, None);
     reopened.shell = stores;
-    reopened.launch_blind();
+    reopened.launch();
     assert_eq!(reopened.secrets.vault_index(&id), Some(7));
     assert!(reopened.held(&id).keyed);
     assert!(files::Marker::read(&dir.join("restored")).is_some());
@@ -177,7 +177,7 @@ fn a_seed_lost_after_preparation_cannot_mount_an_unkeyed_success() {
 }
 
 #[test]
-fn own_word_metadata_survives_a_blind_cold_reopen_without_spending_a_member_index() {
+fn own_word_metadata_survives_a_cold_reopen_without_spending_a_member_index() {
     let dir = scratch();
     let entry = "aabbccddeeff0011";
     let (id, stores) = {
@@ -209,7 +209,7 @@ fn own_word_metadata_survives_a_blind_cold_reopen_without_spending_a_member_inde
     };
     let mut reopened = Phone::on(&dir, None);
     reopened.shell = stores;
-    reopened.launch_blind();
+    reopened.launch();
     assert!(reopened.held(&id).keyed);
     assert_eq!(reopened.secrets.vault_index(&id), Some(4));
     assert_eq!(reopened.secrets.next_vault_index(), 0);

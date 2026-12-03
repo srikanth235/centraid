@@ -234,10 +234,7 @@ fn the_demo_seed_never_overrides_an_index_already_recorded() {
 }
 
 #[test]
-fn a_store_that_lists_only_what_it_indexed_still_opens_each_vault_keyed_by_id() {
-    // An upgraded Android install wrote `vault-index.<id>` before the store
-    // indexed names: a list never answers it, a get does, and the launch asks
-    // for each by id once the survey knows the ids.
+fn launch_opens_both_member_and_own_word_vaults_from_the_store_listing() {
     let dir = scratch();
     let id = lay_down(&dir, "a", "A");
     let own_id = lay_down(&dir, "b", "B");
@@ -258,7 +255,7 @@ fn a_store_that_lists_only_what_it_indexed_still_opens_each_vault_keyed_by_id() 
         .shell
         .device
         .insert(format!("vault-own.{own_id}"), own.to_owned());
-    phone.launch_blind();
+    phone.launch();
     assert!(phone.held(&id).keyed);
     assert!(phone.held(&own_id).keyed);
     assert_eq!(phone.secrets.vault_index(&id), Some(2));

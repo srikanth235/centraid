@@ -67,9 +67,8 @@ message WordsMakeState {
   reserved "own_label", "own_on", "name_label", "name";
   // The flow is over; the shell pops the screen.
   bool finished = 18;
-  // Set with `finished` after a vault was made: the sentence Home's status line
-  // takes and the camera-roll ask follows (R-ONBOARD-8). Empty otherwise.
-  string made_line = 19;
+  reserved 19;
+  reserved "made_line";
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;

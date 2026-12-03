@@ -122,7 +122,7 @@ enum StatusKind {
 }
 
 // The status line's verb is tapped. One event for every screen: the screen runs the inverse it
-// offered (`kit::undo`).
+// offered.
 message StatusActed {}
 
 // ---------------------------------------------------------------------------

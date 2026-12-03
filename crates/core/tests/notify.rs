@@ -289,7 +289,7 @@ fn an_event_alert_is_held_with_its_buttons_and_its_link() {
         centraid_core::device::open_url::link_owned("event", &event, &world.vault_id())
     );
     assert_eq!(held.entity_id, event);
-    assert!(set.retain_delivered);
+    assert!(set.cancel_delivered_ids.is_empty());
 }
 
 #[test]

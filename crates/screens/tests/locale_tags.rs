@@ -30,15 +30,22 @@ const TAGS: &[&str] = &[
 
 #[test]
 fn every_tag_resolves_and_the_same_catalog_answers_for_all() {
-    let english = strings::counter_title(Locale::En);
+    let english = strings::settings::settings_title(Locale::En);
     assert!(!english.is_empty());
     for tag in TAGS {
         let locale = Locale::from_tag(tag);
         assert_eq!(locale, Locale::En, "{tag:?}");
-        assert_eq!(strings::counter_title(locale), english, "{tag:?}");
-        assert!(!strings::counter_loading(locale).is_empty(), "{tag:?}");
+        assert_eq!(
+            strings::settings::settings_title(locale),
+            english,
+            "{tag:?}"
+        );
         assert!(
-            !strings::counter_count(locale, 0).contains("{n}"),
+            !strings::settings::settings_export_title(locale).is_empty(),
+            "{tag:?}"
+        );
+        assert!(
+            !strings::shared::selected_count(locale, 0).contains("{n}"),
             "{tag:?}"
         );
     }
@@ -51,6 +58,6 @@ fn a_counted_sentence_takes_its_form_from_the_count_and_fills_the_number() {
     for n in [0_u64, 2, 11, 100, u64::MAX] {
         assert_eq!(locale.plural(n), Plural::Other, "{n}");
     }
-    assert_eq!(strings::counter_count(locale, 1), "1 upcoming event");
-    assert_eq!(strings::counter_count(locale, 3), "3 upcoming events");
+    assert_eq!(strings::shared::selected_count(locale, 1), "1 selected");
+    assert_eq!(strings::shared::selected_count(locale, 3), "3 selected");
 }

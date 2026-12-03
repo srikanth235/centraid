@@ -13,7 +13,7 @@
 #![allow(dead_code)]
 
 pub mod chat;
-pub mod writer;
+mod writer;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -337,7 +337,10 @@ pub fn bytes_of(label: &str, size: usize) -> Vec<u8> {
 pub fn stage_frame(handle: &Handle, kind: wire::stage_request::Kind) -> wire::stage_response::Kind {
     let wire::response::Kind::Stage(answer) = ask(
         handle,
-        wire::request::Kind::Stage(wire::StageRequest { kind: Some(kind) }),
+        wire::request::Kind::Stage(wire::StageRequest {
+            kind: Some(kind),
+            owner_vault_id: String::new(),
+        }),
     ) else {
         panic!("a stage frame answers");
     };
@@ -706,8 +709,9 @@ pub fn head_of(path: &Path, id: &str) -> Name {
     conf_of(path, id).expect("a head")
 }
 
-/// What each records object of the tree at `root` is: `directory`, `leaf`, `blobs` or `range`.
-pub fn record_roles(path: &Path, root: &Name) -> std::collections::BTreeMap<Name, &'static str> {
+/// Every records object the tree rooted at `root` lists (the root itself, its leaves, its ranges,
+/// its blobs nodes and its directory), read from the phone's own cached nodes.
+pub fn records_at(path: &Path, root: &Name) -> BTreeSet<Name> {
     use centraid_media::sealed::{self, Class};
     let state = state(path);
     let plaintext = state
@@ -717,18 +721,8 @@ pub fn record_roles(path: &Path, root: &Name) -> std::collections::BTreeMap<Name
     let reference = sealed::seal(&keys().backup, Class::Records, &plaintext)
         .expect("seals")
         .reference();
-    let tree = centraid_vault::backup::tree::root_of(&state, &reference).expect("the root reads");
-    let mut roles: std::collections::BTreeMap<Name, &'static str> =
-        centraid_vault::backup::tree::records_of(&state, &reference)
-            .expect("the tree reads")
-            .into_keys()
-            .map(|name| (name, "range"))
-            .collect();
-    roles.insert(reference.name, "root");
-    roles.insert(tree.directory.name, "directory");
-    roles.insert(tree.blobs.name, "blobs");
-    for leaf in &tree.range_leaves {
-        roles.insert(leaf.name, "leaf");
-    }
-    roles
+    centraid_vault::backup::tree::records_of(&state, &reference)
+        .expect("the tree reads")
+        .into_keys()
+        .collect()
 }

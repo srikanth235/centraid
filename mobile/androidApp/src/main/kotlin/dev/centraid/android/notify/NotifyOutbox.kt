@@ -124,7 +124,7 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
                 dateId = obj.string("date_id"),
                 fieldId = obj.string("field_id"),
                 atMs = obj.optLong("at_ms", 0L),
-                ownerVaultId = obj.string("owner_vault_id"),
+                ownerVaultId = obj.getString("owner_vault_id"),
             )
         }
     }.getOrDefault(emptyList())

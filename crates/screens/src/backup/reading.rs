@@ -201,7 +201,9 @@ impl Reading {
     /// Items no gateway has acknowledged yet.
     #[must_use]
     pub fn unconfirmed(&self) -> u64 {
-        self.content_total.saturating_sub(self.content_confirmed)
+        self.content_total
+            .saturating_sub(self.content_confirmed)
+            .saturating_sub(self.left_out_items)
     }
 
     /// Whether every paired device holds the vault's records as of the newest snapshot. A core

@@ -43,13 +43,10 @@ internal object NotifyPlan {
      * PENDING AND DELIVERED ARE SEPARATE (#1188, A2). What to do to make the OS hold what Rust wants:
      *
      * - [removePending]: alarms set for ids that are no longer wanted to come, or that are already past.
-     * - [removeShowing]: notifications on the screen whose id is in NEITHER the wanted set NOR [live],
-     *   Rust's ids of reminders already fired and still wanted. TIME PASSING NEVER REMOVES A DELIVERED
-     *   REMINDER; RESOLVING THE ITEM DOES.
+     * - [removeShowing]: delivered cards Rust explicitly withdrew, even if the OS inventory raced.
      * - [schedule]: every timed one still to come, set again whether or not it changed (the same request
      *   code replaces it).
      * - [post]: immediate offers not showing and not previously delivered during this offer.
-     * Explicit retention leaves delivered cards alone except the ids Rust withdraws.
      *
      * Pure, and tested against the one fixture the iOS shell reads too (`contracts/notify/reconcile-cases.json`).
      */
@@ -72,7 +69,6 @@ internal object NotifyPlan {
         pending: Collection<String>,
         showing: Collection<String>,
         nowMs: Long,
-        retainDelivered: Boolean = false,
         explicitIds: Collection<String> = emptyList(),
         seenImmediateIds: Set<String> = emptySet(),
         recorded: List<PendingNotification> = emptyList(),
@@ -82,7 +78,6 @@ internal object NotifyPlan {
         wanted.forEach { next[it.notification_id] = it }
         val schedule = next.values.filter { !it.immediate && it.fire_at_ms > nowMs }
         val scheduled = schedule.map { it.notification_id }.toSet()
-        val keep = next.keys + live
         // A TIMED ONE WHOSE MOMENT HAS JUST PASSED AND WHOSE ALARM HAS NOT YET SOUNDED IS NOT CANCELLED,
         // BUT ONLY WHILE RUST STILL WANTS IT. Rust sends only what is still to come, so a resync in the
         // minutes an inexact alarm runs late would take the alarm down and the reminder would never
@@ -98,7 +93,7 @@ internal object NotifyPlan {
         return Plan(
             late = late,
             removePending = pending.filter { it !in scheduled && it !in lateIds }.distinct().sorted(),
-            removeShowing = showing.filter { it in explicitIds || (!retainDelivered && it !in keep) }.distinct().sorted(),
+            removeShowing = explicitIds.distinct().sorted(),
             schedule = schedule,
             post = next.values.filter { it.immediate && it.notification_id !in showing && it.notification_id !in seenImmediateIds },
         )

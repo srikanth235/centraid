@@ -45,7 +45,7 @@ impl Screen for Job {
 
     fn view(&self, _ctx: &Ctx) -> wire::ViewState {
         wire::ViewState {
-            kind: Some(wire::view_state::Kind::Counter(wire::CounterView {
+            kind: Some(wire::view_state::Kind::Settings(wire::SettingsState {
                 title: self.heard.clone(),
                 content: None,
                 ..Default::default()
@@ -81,12 +81,16 @@ fn a_slow_door_answers_the_screen_that_asked_like_a_timer() {
     }));
     driver.start();
     let id = driver.navigation.as_ref().unwrap().tabs[0].entries[0].instance;
-    assert_eq!(driver.counter(id).title, "", "nothing has come back yet");
+    assert_eq!(
+        driver.settings_view(id).title,
+        "",
+        "nothing has come back yet"
+    );
     assert!(
         driver.pump(Duration::from_secs(10)) >= 1,
         "the answer is pushed"
     );
-    assert_eq!(driver.counter(id).title, "mint:24");
+    assert_eq!(driver.settings_view(id).title, "mint:24");
 }
 
 #[test]
@@ -97,9 +101,9 @@ fn a_refusal_comes_back_typed() {
     let id = driver.navigation.as_ref().unwrap().tabs[0].entries[0].instance;
     driver.pump(Duration::from_secs(10));
     assert!(
-        driver.counter(id).title.starts_with("mint:refused:"),
+        driver.settings_view(id).title.starts_with("mint:refused:"),
         "{}",
-        driver.counter(id).title
+        driver.settings_view(id).title
     );
 }
 

@@ -1295,9 +1295,8 @@ fn a_card_is_live_while_its_row_is_and_an_unknown_word_is_not_evidence_of_a_hole
             .chat_card_row_exists("weather", "note", &note)
             .unwrap()
     );
-    // A card an older build stored as `agenda` is read as the app of its kind.
     let task = w.bare(Kind::Task, "T", None);
-    assert!(vault.chat_card_row_exists("agenda", "task", &task).unwrap());
+    assert!(!vault.chat_card_row_exists("agenda", "task", &task).unwrap());
     assert!(
         vault
             .chat_card_row_exists("reminders", "task", &task)

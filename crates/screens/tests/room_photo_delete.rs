@@ -64,6 +64,7 @@ fn stage(handle: &Handle, media_type: &str, bytes: &[u8], os_ref: &str) -> wire:
             .call(&wire::Request {
                 kind: Some(wire::request::Kind::Stage(wire::StageRequest {
                     kind: Some(kind),
+                    ..Default::default()
                 })),
             })
             .expect("stage frame");

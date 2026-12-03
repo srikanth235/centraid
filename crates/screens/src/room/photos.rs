@@ -400,7 +400,6 @@ fn acknowledge_released(door: &dyn Door, items: &[wire::Releasable]) -> Result<u
         .call(&wire::Request {
             kind: Some(wire::request::Kind::Released(wire::ReleasedRequest {
                 locators,
-                ..Default::default()
             })),
         })
         .map_err(|_| words::free_up_space_failed(EN))?;

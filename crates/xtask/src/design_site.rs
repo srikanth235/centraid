@@ -590,7 +590,7 @@ fn forbidden(text: &str) -> Vec<Finding> {
                     out.push(Finding {
                         label: "a retired site theme name",
                         hit: quoted.clone(),
-                        hint: "the product's themes are `light` and `dark`; the migration in DocsLayout/docs.js is the only place the old names may appear",
+                        hint: "the product's themes are `light` and `dark`",
                     });
                 }
                 at = end;
@@ -600,7 +600,7 @@ fn forbidden(text: &str) -> Vec<Finding> {
                 out.push(Finding {
                     label: "a retired site theme name",
                     hit: attribute,
-                    hint: "the product's themes are `light` and `dark`; the migration in DocsLayout/docs.js is the only place the old names may appear",
+                    hint: "the product's themes are `light` and `dark`",
                 });
             }
         }

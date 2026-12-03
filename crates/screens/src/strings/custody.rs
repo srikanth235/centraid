@@ -19,8 +19,6 @@ catalog! {
     plain endpoint_label = ("Paste the pairing code your backup device prints with “centraid-gateway pair”.", "Paste the pairing code your backup device prints with “centraid-gateway pair”.");
     plain failed_title = ("Your vault was not made", "Your vault was not made");
     plain keep_failed = ("Couldn’t keep your recovery key on this phone. Try again.", "Couldn’t keep your recovery key on this phone. Try again.");
-    plain made_body = ("{name} is on this phone, and your recovery key brings it back.", "{name} is on this phone, and your recovery key brings it back.");
-    plain made_own_body = ("{name} is on this phone, and its own recovery key brings it back.", "{name} is on this phone, and its own recovery key brings it back.");
     plain made_title = ("Your vault is ready", "Your vault is ready");
     plain making_body = ("This takes a moment.", "This takes a moment.");
     plain making_title = ("Making your vault", "Making your vault");
@@ -69,7 +67,6 @@ catalog! {
     plain restore_held_words = ("Type recovery key", "Type recovery key");
     plain restore_nothing_held = ("Your backup device has no backup for that recovery key. Check it’s the right one.", "Your backup device has no backup for that recovery key. Check it’s the right one.");
     plain restore_unfinished = ("Your old phone has stopped, but this phone couldn’t finish restoring. Restore again to finish.", "Your old phone has stopped, but this phone couldn’t finish restoring. Restore again to finish.");
-    plain restore_previews_pending = ("Restored. Some previews load when you open them.", "Restored. Some previews load when you open them.");
     plain restore_not_taken = ("Your backup device refused the restore. Try again, and check it’s the one you paired.", "Your backup device refused the restore. Try again, and check it’s the one you paired.");
     plain restore_primary = ("Restore", "Restore");
     plain restore_title = ("Restore with your recovery key", "Restore with your recovery key");

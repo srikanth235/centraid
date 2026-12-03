@@ -1,7 +1,4 @@
-//! Home and the shelf (#1135, lane H2): what the Rust shelf tells Home, and what
-//! Home asks of it. Ports the shelf's side of `HomeSwitchSpec`, `HomeNoVaultSpec`
-//! and `HomeNoticeSpec` over the standard runtime and real vaults; Home's own
-//! behaviour is `shell_home.rs`.
+//! First backup scheduling and the restore entry on a phone with no open vault.
 
 mod vault_support;
 
@@ -10,7 +7,6 @@ use std::time::Duration;
 use centraid_api_proto::core_v1 as wire;
 use vault_support::*;
 
-/// Launch the standard runtime and let the shelf tell Home what it holds.
 fn launched(phone: &mut Phone) {
     phone.launch();
     phone.driver.pump(Duration::from_millis(800));

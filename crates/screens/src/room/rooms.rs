@@ -1630,7 +1630,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     if let Some(status) = entry.status.as_mut()
         && status.seq == 0
     {
-        status.seq = crate::kit::undo::next_status_seq();
+        status.seq = next_status_seq();
     }
     if let Some(status) = &entry.status {
         room.status_line = Some(wire::RoomStatusLine {
@@ -1978,4 +1978,12 @@ mod hue_tests {
         assert_eq!(hue_key_for_room("organize/picker", "people"), "people");
         assert_eq!(hue_key_for_room("home", ""), "");
     }
+}
+
+static STATUS_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The next status-line sequence number: it only rises, so a view can tell two lines with the same
+/// words apart.
+pub(crate) fn next_status_seq() -> u64 {
+    STATUS_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }

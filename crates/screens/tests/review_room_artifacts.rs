@@ -154,6 +154,7 @@ fn stage_bytes(handle: &Handle, bytes: &[u8], media_type: &str) -> wire::StageHa
             .call(&wire::Request {
                 kind: Some(wire::request::Kind::Stage(wire::StageRequest {
                     kind: Some(kind),
+                    owner_vault_id: String::new(),
                 })),
             })
             .expect("staging request succeeds")

@@ -26,6 +26,7 @@ enum StageDoor {
     /// Where the bytes live, and what they are a rendering of.
     struct Begin {
         var mediaType: String
+        var ownerVaultID = ""
         var byteSize: UInt64 = 0
         /// Hash bytes for a non-mutating witness check without retaining them in the vault,
         /// backup ledger, or blob store.
@@ -33,6 +34,7 @@ enum StageDoor {
         /// A PhotoKit local identifier with its role suffix, for bytes the
         /// operating system's library holds: no second copy is kept.
         var osRef = ""
+        var osEdited = false
         /// A derivative: the original's content hash (64 hex) and the tier.
         var forHash = ""
         var tier = ""
@@ -54,13 +56,14 @@ enum StageDoor {
         frame.byteSize = begin.byteSize
         frame.source = !begin.exportJobID.isEmpty ? .exportArchive : (begin.hashOnly ? .hashOnly : (begin.osRef.isEmpty ? .owned : .osLibrary))
         frame.osRef = begin.osRef
+        frame.osEdited = begin.osEdited
         frame.forHash = raw(begin.forHash)
         frame.tier = begin.tier
         frame.exportJobID = begin.exportJobID
         frame.exportPhotoID = begin.exportPhotoID
         frame.exportHash = raw(begin.exportHash)
         let begun: Centraid_Core_V1_StageBegun
-        switch await send(core, .begin(frame)) {
+        switch await send(core, owner: begin.ownerVaultID, .begin(frame)) {
         case let .success(.begun(answer)?): begun = answer
         case let .failure(refusal): return .refused(refusal.error)
         default: return .refused(nil)
@@ -74,7 +77,7 @@ enum StageDoor {
                 slice = try await read(chunkBytes)
                 try Task.checkCancellation()
             } catch {
-                await abort(core, begun.stagingID)
+                await abort(core, begun.stagingID, owner: begin.ownerVaultID)
                 return .refused(nil)
             }
             if slice.isEmpty { break }
@@ -82,14 +85,14 @@ enum StageDoor {
             chunk.stagingID = begun.stagingID
             chunk.seq = seq
             chunk.payload = slice
-            let sent = await send(core, .chunk(chunk))
+            let sent = await send(core, owner: begin.ownerVaultID, .chunk(chunk))
             if Task.isCancelled {
-                await abort(core, begun.stagingID)
+                await abort(core, begun.stagingID, owner: begin.ownerVaultID)
                 return .refused(nil)
             }
             if case let .failure(refusal) = sent {
                 // The core closes a session it refused a chunk of; this covers a call that never reached it.
-                await abort(core, begun.stagingID)
+                await abort(core, begun.stagingID, owner: begin.ownerVaultID)
                 return .refused(refusal.error)
             }
             seq += 1
@@ -97,25 +100,25 @@ enum StageDoor {
         do {
             try Task.checkCancellation()
         } catch {
-            await abort(core, begun.stagingID)
+            await abort(core, begun.stagingID, owner: begin.ownerVaultID)
             return .refused(nil)
         }
         var end = Centraid_Core_V1_StageEnd()
         end.stagingID = begun.stagingID
-        let ended = await send(core, .end(end))
+        let ended = await send(core, owner: begin.ownerVaultID, .end(end))
         if Task.isCancelled {
             // Screen closure also cancels its archive lease in Rust; this abort is idempotent for
             // a session which End already closed, and covers End interrupted before it arrived.
-            await abort(core, begun.stagingID)
+            await abort(core, begun.stagingID, owner: begin.ownerVaultID)
             return .refused(nil)
         }
         switch ended {
         case let .success(.handle(handle)?): return .staged(handle)
         case let .failure(refusal):
-            await abort(core, begun.stagingID)
+            await abort(core, begun.stagingID, owner: begin.ownerVaultID)
             return .refused(refusal.error)
         default:
-            await abort(core, begun.stagingID)
+            await abort(core, begun.stagingID, owner: begin.ownerVaultID)
             return .refused(nil)
         }
     }
@@ -155,10 +158,10 @@ enum StageDoor {
     }
 
     /// Drop a session this shell will not finish. The core answers nothing and forgives an unknown id.
-    private static func abort(_ core: any ScreenCore, _ stagingID: String) async {
+    private static func abort(_ core: any ScreenCore, _ stagingID: String, owner: String = "") async {
         var frame = Centraid_Core_V1_StageAbort()
         frame.stagingID = stagingID
-        _ = await send(core, .abort(frame))
+        _ = await send(core, owner: owner, .abort(frame))
     }
 
     /// A `Result`'s failure must be an `Error`, and `nil` (no refusal on the wire) is a failure too.
@@ -168,10 +171,12 @@ enum StageDoor {
 
     private static func send(
         _ core: any ScreenCore,
+        owner: String = "",
         _ kind: Centraid_Core_V1_StageRequest.OneOf_Kind
     ) async -> Result<Centraid_Core_V1_StageResponse.OneOf_Kind?, Refusal> {
         var stage = Centraid_Core_V1_StageRequest()
         stage.kind = kind
+        stage.ownerVaultID = owner
         var request = Centraid_Core_V1_Request()
         request.kind = .stage(stage)
         do {

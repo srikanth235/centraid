@@ -968,12 +968,6 @@ private struct ShownWords: View {
 /// A FIELD FOR ONE WORD, with nothing a keyboard could learn from and no
 /// menu that could paste or copy.
 ///
-/// The keystrokes live in the field (a round trip per key loses letters —
-/// `MachineTextField`'s reason), and each difference goes over as the
-/// screen's edit event. The field ADOPTS the machine's value only when it is
-/// something the field did not send: a picked suggestion, or the words a
-/// space ran on from this cell (the machine keeps this cell's word and
-/// spreads the rest).
 struct WordField: UIViewRepresentable {
     let value: String
     /// What the cell says while it is empty ("Word 19").

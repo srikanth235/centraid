@@ -85,9 +85,6 @@ pub fn pick(
     Some(pool[keep - 1].0)
 }
 
-/// Decision-token probability threshold below which conditional `beam=2` activates.
-pub const BEAM_PROB_THRESHOLD: f32 = 0.85;
-
 /// One candidate token with its raw logit and softmax probability.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScoredToken {
@@ -137,12 +134,6 @@ pub fn top_k_probs(candidates: &[(usize, f32)], k: usize) -> Vec<ScoredToken> {
             prob: (f64::from(logit - max_logit).exp() / denom) as f32,
         })
         .collect()
-}
-
-/// Returns `true` when the first-token probability is below [`BEAM_PROB_THRESHOLD`].
-#[must_use]
-pub fn should_beam(decision_prob: Option<f32>) -> bool {
-    decision_prob.is_some_and(|p| p < BEAM_PROB_THRESHOLD)
 }
 
 #[cfg(test)]

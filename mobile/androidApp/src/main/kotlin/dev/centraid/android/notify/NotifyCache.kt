@@ -18,7 +18,6 @@ internal object NotifyCache {
         .put("ask_permission", record.ask_permission)
         .put("channel_name", record.channel_name)
         .put("backup_channel_name", record.backup_channel_name)
-        .put("retain_delivered", record.retain_delivered)
         .put("live_ids", encodeStrings(record.live_ids))
         .put("cancel_delivered_ids", encodeStrings(record.cancel_delivered_ids))
         .put("all", JSONArray().apply { record.all.forEach { put(encodePending(it)) } })
@@ -37,7 +36,6 @@ internal object NotifyCache {
             live_ids = strings(root.optJSONArray("live_ids")),
             backup_channel_name = root.string("backup_channel_name"),
             completed_answers = objects(root.optJSONArray("completed_answers")).map(::decodeAnswered),
-            retain_delivered = root.optBoolean("retain_delivered", false),
             cancel_delivered_ids = strings(root.optJSONArray("cancel_delivered_ids")),
             owner_vault_id = root.string("owner_vault_id"),
         )

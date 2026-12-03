@@ -76,6 +76,7 @@ class NotifyPlanTest {
             val plan = NotifyPlan.reconcile(
                 wanted = wanted,
                 live = case.getJSONArray("live").strings(),
+                explicitIds = case.getJSONArray("cancel").strings(),
                 pending = case.getJSONArray("pending").strings(),
                 showing = case.getJSONArray("showing").strings(),
                 nowMs = now,
@@ -117,8 +118,8 @@ class NotifyPlanTest {
     }
 
     @Test
-    fun aFiredCardSurvivesTheFutureSetBecomingEmptyInRetentionMode() {
-        val plan = NotifyPlan.reconcile(emptyList(), emptyList(), listOf("fired"), listOf("fired"), 1_000L, retainDelivered = true)
+    fun aFiredCardSurvivesTheFutureSetBecomingEmpty() {
+        val plan = NotifyPlan.reconcile(emptyList(), emptyList(), listOf("fired"), listOf("fired"), 1_000L)
         assertTrue(plan.removeShowing.isEmpty())
         assertEquals(listOf("fired"), plan.removePending)
     }
@@ -127,7 +128,7 @@ class NotifyPlanTest {
     fun explicitWithdrawalDoesNotCancelTheEditedRecordsNextAlarm() {
         val plan = NotifyPlan.reconcile(
             listOf(item("edited", at = 2_000L)), emptyList(), listOf("edited"), listOf("edited", "other"),
-            1_000L, retainDelivered = true, explicitIds = listOf("edited"),
+            1_000L, explicitIds = listOf("edited"),
         )
         assertEquals(listOf("edited"), plan.schedule.map { it.notification_id })
         assertEquals(listOf("edited"), plan.removeShowing)
@@ -135,10 +136,11 @@ class NotifyPlanTest {
     }
 
     @Test
-    fun legacyOrVaultSwitchWithdrawalIncludesCardsNoLongerInThePendingRecord() {
-        val plan = NotifyPlan.reconcile(listOf(item("new-vault")), emptyList(), listOf("old-pending"), listOf("old-delivered"), 1_000L)
-        assertEquals(listOf("old-pending"), plan.removePending)
-        assertEquals(listOf("old-delivered"), plan.removeShowing)
+    fun anExplicitWithdrawalSurvivesAnEmptyOsInventory() {
+        val plan = NotifyPlan.reconcile(
+            emptyList(), emptyList(), emptyList(), emptyList(), 1_000L, explicitIds = listOf("obsolete"),
+        )
+        assertEquals(listOf("obsolete"), plan.removeShowing)
     }
 
     @Test

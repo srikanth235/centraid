@@ -99,6 +99,28 @@ pub(crate) fn listed_hashes(
     out
 }
 
+pub(crate) fn held_hashes(
+    state: &DeviceState,
+    keys: &sealed::BackupKeys,
+    gateway: &Gateway,
+    class: Class,
+) -> BTreeSet<PlaintextHash> {
+    let pointer = if class == Class::Originals {
+        gateway.oroot
+    } else {
+        gateway.troot
+    };
+    let mut hashes = listed_hashes(state, keys, pointer, class);
+    if let Some((root, _)) = gateway.conf {
+        hashes.extend(
+            state
+                .confirmed_media(&gateway.gateway_id, &root, class)
+                .unwrap_or_default(),
+        );
+    }
+    hashes
+}
+
 /// R4: the gateways that hold the original `h` whole, from the device state alone: every chunk of
 /// it listed in the tree the gateway's `oroot` names, checked in `O(depth)` via `lookup_entry`. A
 /// gateway a newer writer superseded is not one this phone feeds, and not one that counts.
@@ -113,11 +135,16 @@ pub(crate) fn holders(
     let mut out = Vec::new();
     for gateway in state.gateways().map_err(plane_error)? {
         if gateway.moved_epoch.is_none()
-            && let Some(blobs_ref) = root_blobs_of(state, keys, gateway.oroot)
-            && tree::lookup_entry(state, &blobs_ref, h)
-                .ok()
-                .flatten()
-                .is_some_and(|e| e.kind == tree::EntryKind::Original && e.has_bytes())
+            && (gateway.conf.is_some_and(|(root, _)| {
+                state
+                    .confirmed_media(&gateway.gateway_id, &root, Class::Originals)
+                    .is_ok_and(|hashes| hashes.contains(h))
+            }) || root_blobs_of(state, keys, gateway.oroot).is_some_and(|blobs_ref| {
+                tree::lookup_entry(state, &blobs_ref, h)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|e| e.kind == tree::EntryKind::Original && e.has_bytes())
+            }))
         {
             out.push(gateway.gateway_id);
         }
@@ -359,6 +386,15 @@ pub fn backup_status(
         Some(env) => env.newest().map_err(plane_error)?,
         None => None,
     };
+    let records_current = match (vault, newest.as_ref()) {
+        (Some(vault), Some(reference)) => {
+            let root = tree::root_of(&state, reference).map_err(plane_error)?;
+            vault.read(|connection| {
+                Ok(centraid_vault::clock::writes_and_written_at(connection)?.0)
+            })? == i64::try_from(root.writes).unwrap_or(i64::MAX)
+        }
+        _ => false,
+    };
     let mut replicas: Vec<Replica> = Vec::new();
     for gateway in &gateways {
         let standing = engine::standing(&state, &gateway.gateway_id).map_err(plane_error)?;
@@ -368,8 +404,8 @@ pub fn backup_status(
         };
         let (originals, thumbnails) = match keys {
             Some(keys) => (
-                listed_hashes(&state, &keys.backup, gateway.oroot, Class::Originals),
-                listed_hashes(&state, &keys.backup, gateway.troot, Class::Thumbnails),
+                held_hashes(&state, &keys.backup, gateway, Class::Originals),
+                held_hashes(&state, &keys.backup, gateway, Class::Thumbnails),
             ),
             None => (BTreeSet::new(), BTreeSet::new()),
         };
@@ -377,7 +413,7 @@ pub fn backup_status(
             current: gateway
                 .conf
                 .zip(newest.as_ref())
-                .is_some_and(|((name, _), root)| name == root.name),
+                .is_some_and(|((name, _), root)| records_current && name == root.name),
             gateway: gateway.clone(),
             originals,
             thumbnails,
@@ -511,13 +547,14 @@ pub fn backup_status(
         row.behind_bytes = replica.behind_bytes;
         let head_ms = snapshot_ms(gateway);
         row.head_snapshot_ms = head_ms.and_then(|at| i64::try_from(at).ok());
-        row.records_behind = match (head_ms, newest_taken) {
-            // A GATEWAY WHOSE HEAD NAMES NO SNAPSHOT is behind only when this phone has taken one:
-            // with none taken there is nothing for it to be behind on.
-            (None, newest) => newest.is_some(),
-            (Some(held), Some(newest)) => held < newest,
-            (Some(_), None) => false,
-        };
+        row.records_behind = !records_current
+            || match (head_ms, newest_taken) {
+                // A GATEWAY WHOSE HEAD NAMES NO SNAPSHOT is behind only when this phone has taken one:
+                // with none taken there is nothing for it to be behind on.
+                (None, newest) => newest.is_some(),
+                (Some(held), Some(newest)) => held < newest,
+                (Some(_), None) => false,
+            };
         // A gateway whose head went backwards is found by the engine's recovery pass (§6.2 step
         // 1), which keeps that on the gateway's row until a new head is confirmed there.
         row.rolled_back = gateway.regressed;

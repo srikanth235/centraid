@@ -112,6 +112,25 @@ impl ByteStore {
         &self.root
     }
 
+    pub fn recovery_path(&self, hash: ContentHash) -> Result<PathBuf> {
+        let dir = self.root.join("recovery");
+        fs::create_dir_all(&dir).map_err(io_at(&dir))?;
+        Ok(dir.join(hash.to_hex()))
+    }
+
+    pub fn finish_recovery(&self, hash: ContentHash) -> Result<Stored> {
+        let path = self.recovery_path(hash)?;
+        let mut file = fs::File::open(&path).map_err(io_at(&path))?;
+        let mut hasher = blake3::Hasher::new();
+        let bytes = io::copy(&mut file, &mut hasher).map_err(io_at(&path))?;
+        let actual = ContentHash::from_bytes(*hasher.finalize().as_bytes());
+        if actual != hash {
+            return Err(StoreError::Corrupt { hash, actual });
+        }
+        file.sync_all().map_err(io_at(&path))?;
+        self.settle(&path, hash, bytes)
+    }
+
     /// Where a blob's bytes are, or would be. Says nothing about whether they
     /// are.
     #[must_use]
@@ -244,6 +263,12 @@ impl ByteStore {
     /// # Errors
     /// [`StoreError::Io`] when the file system refuses.
     pub fn remove(&self, hash: ContentHash) -> Result<bool> {
+        let recovery = self.root.join("recovery").join(hash.to_hex());
+        match fs::remove_file(&recovery) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(io_at(&recovery)(error)),
+        }
         let path = self.path_for(hash);
         match fs::remove_file(&path) {
             Ok(()) => Ok(true),

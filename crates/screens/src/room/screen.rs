@@ -42,7 +42,7 @@ pub struct Status {
     pub sentence: String,
     pub undo: bool,
     pub refused: bool,
-    /// Given when the line is first drawn (`kit::undo::next_status_seq`); 0 until then.
+    /// Given when the line is first drawn (`room::rooms::next_status_seq`); 0 until then.
     pub seq: u64,
 }
 

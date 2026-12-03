@@ -82,9 +82,9 @@ Layout used below: `gateway/tests/` is `crates/gateway/tests/`, `gateway/conform
 
 - `a_vault_opened_through_a_migration_has_foreign_keys_and_its_clock` (vault, `vault/tests/format_identity.rs`). Open a vault file left at the rung below through `Vault::open` with the injected clock and id source so a migration runs. Observe: `PRAGMA foreign_keys` is 1, an insert with a dangling reference is refused, and the next write carries the injected clock's time and ids. V15.
 
-### D3: the pre-migration copy is plaintext, never deleted
+### D3. Vault migration leaves no plaintext copy
 
-- `a_migration_leaves_no_plaintext_copy_of_the_vault` (vault, `vault/tests/format_identity.rs`). Run a migration on a vault holding a known Locker secret and a known note. Observe: no file beside the vault (list the directory) holds the note's bytes or `locker_key`, no `.gz`. V16.
+- `a_migration_leaves_no_plaintext_copy_of_the_vault` (vault, `vault/tests/format_identity.rs`) checks the directory after migration and a note write. Only the vault and its sidecars may exist. V16.
 
 ### D4: no damage check at open; a damaged copy can be kept over a restore
 

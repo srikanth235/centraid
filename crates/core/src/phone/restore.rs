@@ -114,59 +114,12 @@ const ADOPT_ATTEMPTS: u32 = 2;
 /// for the member to see rather than for a loop to win.
 const CLAIM_ATTEMPTS: u32 = 3;
 
-/// **Bring every vault back.**
+/// Exercise both sides of a claim against the test gateway supplied in the request.
+/// Test phrases are shared across runs, so public discovery must stay disabled.
 ///
 /// # Errors
-/// [`CoreError::InvalidRequest`] for words that are not 24 valid BIP-39 words
-/// (refused before anything is derived), a seed that is not 64 bytes, both, or
-/// a missing or unreadable pairing payload. [`CoreError::Unavailable`] when the
-/// gateway cannot be reached. [`CoreError::Invariant`] (`INTERNAL`) when any
-/// snapshot the gateway holds would not open, rebuild or pass its checks — no
-/// writer epoch has moved and nothing is left on disk.
-/// [`CoreError::GatewayRefused`] (`UNAUTHORIZED`) when the gateway answered
-/// and no claim landed at all. A refusal after some claim landed is not an
-/// error: it is `RestoreResponse.unclaimed`.
-pub fn run(
-    vault_file: &Path,
-    request: &wire::RestoreRequest,
-    runtime: &tokio::runtime::Handle,
-) -> Result<wire::RestoreResponse> {
-    run_observed(vault_file, request, runtime, &mut |_| {})
-}
-
-/// [`run`], calling `before_claim` with a vault's index just before each of
-/// its claims is sent.
-///
-/// The product calls [`run`]. This exists because the window it opens —
-/// between the check and the claim, where the old phone can still set a head
-/// — cannot be timed from outside, and the rule that a head moving in it moves
-/// no writer epoch (#1047 L1) is one a test has to drive rather than wait for.
-///
-/// # Errors
-/// As [`run`].
-pub fn run_observed(
-    vault_file: &Path,
-    request: &wire::RestoreRequest,
-    runtime: &tokio::runtime::Handle,
-    before_claim: &mut dyn FnMut(u32),
-) -> Result<wire::RestoreResponse> {
-    run_controlled(
-        vault_file,
-        request,
-        runtime,
-        before_claim,
-        &mut |_| {},
-        None,
-        None,
-        None,
-    )
-}
-
-/// [`run_observed`] that also calls `after_claim` once a claim has landed and before it is
-/// adopted: the window in which a failure must not forget a vault the gateway already moved.
-///
-/// # Errors
-/// As [`run`].
+/// Returns the same errors as a phone restore.
+#[doc(hidden)]
 pub fn run_hooked(
     vault_file: &Path,
     request: &wire::RestoreRequest,
@@ -182,10 +135,22 @@ pub fn run_hooked(
         after_claim,
         None,
         None,
-        None,
+        Some(&[]),
     )
 }
 
+/// **Bring every vault back.**
+///
+/// # Errors
+/// [`CoreError::InvalidRequest`] for words that are not 24 valid BIP-39 words
+/// (refused before anything is derived), a seed that is not 64 bytes, both, or
+/// a missing or unreadable pairing payload. [`CoreError::Unavailable`] when the
+/// gateway cannot be reached. [`CoreError::Invariant`] (`INTERNAL`) when any
+/// snapshot the gateway holds would not open, rebuild or pass its checks — no
+/// writer epoch has moved and nothing is left on disk.
+/// [`CoreError::GatewayRefused`] (`UNAUTHORIZED`) when the gateway answered
+/// and no claim landed at all. A refusal after some claim landed is not an
+/// error: it is `RestoreResponse.unclaimed`.
 pub(crate) fn run_cancellable(
     vault_file: &Path,
     request: &wire::RestoreRequest,
@@ -211,7 +176,7 @@ pub(crate) fn run_cancellable(
 /// byte-for-byte untouched, and so is every healthy vault the phone holds.
 ///
 /// # Errors
-/// As [`run`].
+/// Returns the same errors as a phone restore.
 pub(crate) fn run_over_damaged(
     damaged: &Path,
     request: &wire::RestoreRequest,
@@ -237,7 +202,7 @@ pub(crate) fn run_over_damaged(
 /// [`run_over_damaged`] for a test that drives the window before a claim.
 ///
 /// # Errors
-/// As [`run`].
+/// Returns the same errors as a phone restore.
 #[doc(hidden)]
 pub fn run_over_damaged_observed(
     damaged: &Path,
@@ -245,7 +210,7 @@ pub fn run_over_damaged_observed(
     runtime: &tokio::runtime::Handle,
     before_claim: &mut dyn FnMut(u32),
 ) -> Result<wire::RestoreResponse> {
-    run_over_damaged(damaged, request, runtime, None, None, before_claim)
+    run_over_damaged(damaged, request, runtime, None, Some(&[]), before_claim)
 }
 
 /// A candidate backup gateway discovered from a scanned payload, a `CD2` Pkarr
@@ -1429,12 +1394,7 @@ impl Scan<'_> {
                     writer_tokens: Default::default(),
                 })))
             }
-            Err(error) => {
-                if let Some(dir) = &made {
-                    let _ = std::fs::remove_dir_all(dir);
-                }
-                Err(error)
-            }
+            Err(error) => Err(error),
         }
     }
 
@@ -1812,8 +1772,7 @@ impl Scan<'_> {
 
 /// Fetch the snapshot `head` names across all reachable `stores` and rebuild
 /// the vault at `file`, every check passed, then open it through the ladder
-/// once. **Any refusal removes the file**, so a snapshot this phone would not
-/// accept is never left for a shell to open.
+/// once. Verified partial ranges stay private until adoption succeeds.
 fn lay_down(
     stores: &[&dyn centraid_vault::backup::store::Store],
     keyring: &Keyring,
@@ -1821,9 +1780,8 @@ fn lay_down(
     file: &Path,
     index: u32,
 ) -> Result<Restored> {
-    discard(file);
     let name = Name::from_bytes(*head.as_bytes());
-    let outcome = Restore::open(&keyring.backup, stores, &name)
+    Restore::open(&keyring.backup, stores, &name)
         .map_err(RestoreError::from)
         .and_then(|restore| {
             // R3, PHASE 1: the pages are written, `db_hash` is verified when the root has one, the
@@ -1862,11 +1820,7 @@ fn lay_down(
             })?;
             vault.close()?;
             Ok(restored)
-        });
-    if outcome.is_err() {
-        discard(file);
-    }
-    outcome
+        })
 }
 
 /// A restored vault's device state and staging start over: they are derived from the vault the

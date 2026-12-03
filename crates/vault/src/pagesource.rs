@@ -33,8 +33,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use centraid_media::sealed::PlaintextHash;
-
 use rusqlite::{Connection, OpenFlags};
 
 use crate::backup::{Result, invariant};
@@ -283,32 +281,6 @@ impl PinnedPages {
         Ok(census_of(&self.connection)?)
     }
 
-    /// Every blob the vault claims at the pin, by hash: the content a snapshot's rows name.
-    ///
-    /// # Errors
-    /// SQLite's refusal, or a row whose hash cannot be named.
-    pub fn blobs(&self) -> Result<Vec<(PlaintextHash, u64)>> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT hash, size FROM blob ORDER BY hash")?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.into_iter()
-            .map(|(hash_bytes, size)| {
-                let hash = crate::blob::encode_hash(&hash_bytes);
-                let h = PlaintextHash::from_hex(&hash).map_err(|_| {
-                    invariant(format!("a content row's hash `{hash}` cannot be named"))
-                })?;
-                let len = u64::try_from(size)
-                    .map_err(|_| invariant(format!("content `{hash}` has a negative size")))?;
-                Ok((h, len))
-            })
-            .collect()
-    }
-
     /// The page where `table`'s b-tree begins (1-based), for a test that must damage one page and
     /// know which; `None` for a table the vault does not have.
     ///
@@ -341,32 +313,8 @@ impl PinnedPages {
     ///
     /// # Errors
     /// What [`crate::backup::files::content_files_on`] refuses.
-    pub fn content_files(
-        &self,
-        now_text: &str,
-        now_ms: i64,
-    ) -> crate::backup::Result<Vec<crate::backup::files::ContentFile>> {
-        crate::backup::files::content_files_on(&self.connection, now_text, now_ms)
-    }
-
-    /// Whether `now_ms` is credible against the vault's last commit at the pin.
-    ///
-    /// # Errors
-    /// SQLite's refusal.
-    pub fn is_clock_credible(&self, now_ms: i64) -> Result<bool> {
-        Ok(crate::clock::is_credible(&self.connection, now_ms)?)
-    }
-
-    /// Earliest future `entity.purge_at` strictly after `now_ms` (uses `entity_purge` index).
-    ///
-    /// # Errors
-    /// SQLite's refusal.
-    pub fn next_purge_at_after(&self, now_ms: i64) -> Result<Option<i64>> {
-        Ok(self.connection.query_row(
-            "SELECT MIN(purge_at) FROM entity WHERE purge_at IS NOT NULL AND purge_at > ?1",
-            [now_ms],
-            |row| row.get(0),
-        )?)
+    pub fn content_files(&self) -> crate::backup::Result<Vec<crate::backup::files::ContentFile>> {
+        crate::backup::files::content_files_on(&self.connection)
     }
 
     /// End the pin.

@@ -7,19 +7,6 @@ use crate::value::{RowImage, Value};
 /// The ceiling a wire page is clamped to.
 pub const MAX_PAGE_ROWS: i64 = 500;
 
-/// Parameters for [`Vault::read_table_window`].
-#[derive(Debug, Clone, Copy)]
-pub struct TableWindowQuery<'a> {
-    pub table: &'a str,
-    pub columns: &'a str,
-    pub sort: &'a str,
-    pub pk: &'a str,
-    pub predicate: Option<&'a str>,
-    pub binds: &'a [Value],
-    pub limit: usize,
-    pub descending: bool,
-}
-
 fn is_instant_column(table: &str, column: &str) -> bool {
     matches!(
         (table, column),
@@ -110,76 +97,6 @@ impl Vault {
             }
             Ok(out)
         })
-    }
-
-    /// Direct read-only table/window query for the assistant door, enforcing the sealed-column wall.
-    /// Returns up to `limit` rows and whether more rows exist past `limit`.
-    pub fn read_table_window(&self, query: &TableWindowQuery<'_>) -> Result<(Vec<RowImage>, bool)> {
-        let TableWindowQuery {
-            table,
-            columns,
-            sort,
-            pk,
-            predicate,
-            binds,
-            limit,
-            descending,
-        } = *query;
-        if limit == 0 {
-            return Err(VaultError::InvalidInput {
-                name: format!("assist.native.{table}"),
-                detail: "a read limit must be > 0".to_owned(),
-            });
-        }
-        let select: Vec<String> = columns
-            .split(',')
-            .map(str::trim)
-            .filter(|column| !column.is_empty())
-            .map(str::to_owned)
-            .collect();
-        if select.is_empty() {
-            return Err(VaultError::InvalidInput {
-                name: format!("assist.native.{table}"),
-                detail: "a table read selects nothing".to_owned(),
-            });
-        }
-        let check = KeysetPage {
-            name: format!("assist.native.{table}"),
-            select: select.clone(),
-            from: table.to_owned(),
-            predicate: predicate.map(str::to_owned),
-            binds: Vec::new(),
-            sort_column: sort.to_owned(),
-            pk_column: pk.to_owned(),
-            descending,
-            limit: 1,
-            after: None,
-            held_thumbnail: false,
-            document_size: false,
-        };
-        let clauses = served_clauses(&check)?;
-        let where_sql = if clauses.is_empty() {
-            String::new()
-        } else {
-            format!(" WHERE {}", clauses.join(" AND "))
-        };
-        let projection = select
-            .iter()
-            .map(|column| projected(column))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let direction = if descending { "DESC" } else { "ASC" };
-        let probe = limit.saturating_add(1);
-        let sql = format!(
-            "SELECT {projection} FROM {from}{where_sql} ORDER BY {sort} {direction}, {pk} {direction} LIMIT {probe}",
-            from = crate::log::quoted(table),
-            sort = crate::log::quoted(sort),
-            pk = crate::log::quoted(pk),
-        );
-        let mut rows = self.run_select_limited(table, &sql, binds, probe)?;
-        let more = rows.len() > limit;
-        rows.truncate(limit);
-        Ok((rows, more))
     }
 }
 

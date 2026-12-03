@@ -170,29 +170,15 @@ pub fn enum_words(code: &str) -> String {
     })
 }
 
-// The proof screen's sentences (`proof.counter`), kept with the runtime's own
-// tests. A plain entry repeats its text in both slots so the table stays one
-// shape.
-catalog! {
-    plain counter_title = ("Upcoming", "Upcoming");
-    plain counter_loading = ("Loading…", "Loading…");
-    counted counter_count = ("{n} upcoming event", "{n} upcoming events");
-    plain counter_copy = ("Copy the count", "Copy the count");
-    plain counter_copied = (
-        "Copied. The clipboard clears in 30 seconds.",
-        "Copied. The clipboard clears in 30 seconds."
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_count_picks_its_plural_form() {
-        assert_eq!(counter_count(Locale::En, 1), "1 upcoming event");
-        assert_eq!(counter_count(Locale::En, 0), "0 upcoming events");
-        assert_eq!(counter_count(Locale::En, 12), "12 upcoming events");
+        assert_eq!(shared::selected_count(Locale::En, 1), "1 selected");
+        assert_eq!(shared::selected_count(Locale::En, 0), "0 selected");
+        assert_eq!(shared::selected_count(Locale::En, 12), "12 selected");
     }
 
     #[test]

@@ -128,6 +128,7 @@ pub const DEVICE_KEYS: &[KeyDecl] = &[
     family("vault-words.this-device.", "D8", Shell, Keychain, Opaque),
     family("vault-own.", "D8", Shell, Keychain, Opaque),
     family("gateway-token.", "D8", Shell, Keychain, Opaque),
+    family("gateway-pending.", "D8", Shell, Keychain, Opaque),
     key("appearance", "D8", Shell, Settings, Opaque),
     key("units", "D8", Shell, Settings, Opaque),
     key("alert_details", "D8", Shell, Settings, Opaque),

@@ -7,9 +7,8 @@
 //! between the newest tree and the one it confirmed (`conf`, `troot`,
 //! `oroot`), computed from the node cache.
 //!
-//! The file carries `application_id = CBS2` ([`STATE_APPLICATION_ID`]) and a
-//! `user_version` that counts the rungs of `state_ladder/`, which is one:
-//! v0 has nothing to upgrade from.
+//! The file carries `application_id = CBS2` ([`STATE_APPLICATION_ID`]) and the
+//! schema version of the device state.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -26,11 +25,7 @@ use super::{Result, invariant};
 /// `CBS2`: this file is a backup device state.
 pub const STATE_APPLICATION_ID: i64 = 0x4342_5332;
 
-/// The rungs of the ladder, in order. `user_version` is how many are applied.
-const LADDER: &[&str] = &[
-    include_str!("state_ladder/001_founding.sql"),
-    include_str!("state_ladder/002_discovery_removal.sql"),
-];
+const STATE_VERSION: i64 = 3;
 
 /// Whether a gateway can be reached, as the last pass found it (spec §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -300,49 +295,46 @@ const GATEWAY_COLUMNS: &str = "gateway_id, addrs, relay_url, relay_custom, label
      discovery_slot, discovery_dirty, discovery_published_ms, claim_owed, \
      checked_ms, checked_head, checked_bytes";
 
+fn has_state_header(connection: &Connection) -> Result<bool> {
+    let header: (i64, i64) = connection.query_row(
+        "SELECT application_id, user_version FROM pragma_application_id, pragma_user_version",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    match header {
+        (STATE_APPLICATION_ID, STATE_VERSION) => Ok(true),
+        (0, 0) => Ok(false),
+        _ => Err(invariant("unsupported backup device state format")),
+    }
+}
+
 impl DeviceState {
     /// Open (founding when new) the state at `path`.
     ///
     /// # Errors
     /// SQLite's refusal, or a file that is not a backup device state.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let connection = Connection::open(path.as_ref())?;
+        let mut connection = Connection::open(path.as_ref())?;
+        if !has_state_header(&connection)? {
+            let tx =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if !has_state_header(&tx)? {
+                let populated: bool =
+                    tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [], |row| {
+                        row.get(0)
+                    })?;
+                if populated {
+                    return Err(invariant("this file is not a backup device state"));
+                }
+                tx.execute_batch(include_str!("state_ladder/003_baseline.sql"))?;
+                tx.pragma_update(None, "application_id", STATE_APPLICATION_ID)?;
+                tx.pragma_update(None, "user_version", STATE_VERSION)?;
+            }
+            tx.commit()?;
+        }
         connection.pragma_update(None, "journal_mode", "wal")?;
         connection.pragma_update(None, "synchronous", "FULL")?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        let application_id: i64 =
-            connection.query_row("PRAGMA application_id", [], |row| row.get(0))?;
-        let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        let rungs = i64::try_from(LADDER.len()).unwrap_or(i64::MAX);
-        let fresh = version == 0 && application_id == 0;
-        if !fresh && application_id != STATE_APPLICATION_ID {
-            return Err(invariant("this file is not a backup device state"));
-        }
-        if version > rungs {
-            return Err(invariant("this device state is from a newer build"));
-        }
-        for (index, rung) in LADDER
-            .iter()
-            .enumerate()
-            .skip(usize::try_from(version).unwrap_or(0))
-        {
-            connection.execute_batch("BEGIN IMMEDIATE")?;
-            let applied = connection.execute_batch(rung).and_then(|()| {
-                connection.pragma_update(None, "application_id", STATE_APPLICATION_ID)?;
-                connection.pragma_update(
-                    None,
-                    "user_version",
-                    i64::try_from(index + 1).unwrap_or(1),
-                )
-            });
-            match applied {
-                Ok(()) => connection.execute_batch("COMMIT")?,
-                Err(error) => {
-                    let _ = connection.execute_batch("ROLLBACK");
-                    return Err(error.into());
-                }
-            }
-        }
         Ok(Self {
             connection,
             path: path.as_ref().to_owned(),
@@ -584,6 +576,10 @@ impl DeviceState {
     /// SQLite's refusal.
     pub fn confirm_records(&self, gateway_id: &str, head: &Name, now_ms: u64) -> Result<()> {
         self.connection.execute(
+            "DELETE FROM media_receipt WHERE gateway_id = ?1 AND root <> ?2",
+            params![gateway_id, head.as_bytes().as_slice()],
+        )?;
+        self.connection.execute(
             "UPDATE gateway SET conf = ?2, conf_ms = ?3, regressed = 0 WHERE gateway_id = ?1",
             params![gateway_id, head.as_bytes().as_slice(), signed(now_ms)],
         )?;
@@ -633,6 +629,10 @@ impl DeviceState {
     /// # Errors
     /// SQLite's refusal.
     pub fn withdraw(&self, gateway_id: &str) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM media_receipt WHERE gateway_id = ?1",
+            [gateway_id],
+        )?;
         self.connection.execute(
             "UPDATE gateway SET conf = NULL, conf_ms = NULL, troot = NULL, troot_ms = NULL,
                     oroot = NULL, oroot_ms = NULL WHERE gateway_id = ?1",
@@ -728,30 +728,6 @@ impl DeviceState {
         Ok(())
     }
 
-    /// Mark whether this gateway's Pkarr discovery slot needs republication.
-    ///
-    /// # Errors
-    /// SQLite's refusal.
-    pub fn set_discovery_dirty(&self, gateway_id: &str, dirty: bool) -> Result<()> {
-        self.connection.execute(
-            "UPDATE gateway SET discovery_dirty = ?2 WHERE gateway_id = ?1",
-            params![gateway_id, i64::from(dirty)],
-        )?;
-        Ok(())
-    }
-
-    /// Mark whether this gateway still owes a writer-authority claim.
-    ///
-    /// # Errors
-    /// SQLite's refusal.
-    pub fn set_claim_owed(&self, gateway_id: &str, owed: bool) -> Result<()> {
-        self.connection.execute(
-            "UPDATE gateway SET claim_owed = ?2 WHERE gateway_id = ?1",
-            params![gateway_id, i64::from(owed)],
-        )?;
-        Ok(())
-    }
-
     /// Record verified backup-check evidence bound to a checkpoint and byte count.
     ///
     /// # Errors
@@ -826,18 +802,6 @@ impl DeviceState {
             out.push((gw, name_from_bytes(&bytes)?, noted_ms));
         }
         Ok(out)
-    }
-
-    /// Remove a pinned divergent checkpoint once the member resolves or discards it.
-    ///
-    /// # Errors
-    /// SQLite's refusal.
-    pub fn clear_pinned_checkpoint(&self, gateway_id: &str, root: &Name) -> Result<()> {
-        self.connection.execute(
-            "DELETE FROM pinned_checkpoint WHERE gateway_id = ?1 AND root_name = ?2",
-            params![gateway_id, root.as_bytes().as_slice()],
-        )?;
-        Ok(())
     }
 
     /// Persistent notes for `gateway_id`; returns defaults when the gateway is not paired.
@@ -1070,6 +1034,55 @@ impl DeviceState {
             [name.as_bytes().as_slice()],
         )?;
         Ok(())
+    }
+
+    pub fn begin_records(&self, gateway: &str, target: &Name) -> Result<Option<Name>> {
+        let previous = self
+            .connection
+            .query_row(
+                "SELECT target FROM record_attempt WHERE gateway_id = ?1",
+                [gateway],
+                |row| row.get::<_, Vec<u8>>(0),
+            )
+            .optional()?;
+        self.connection.execute("INSERT INTO record_attempt(gateway_id, target) VALUES (?1, ?2) ON CONFLICT(gateway_id) DO UPDATE SET target = excluded.target", params![gateway, target.as_bytes().as_slice()])?;
+        previous.map(|bytes| name_from_bytes(&bytes)).transpose()
+    }
+
+    pub fn confirm_media_item(
+        &self,
+        gateway: &str,
+        root: &Name,
+        hash: &PlaintextHash,
+        class: Class,
+    ) -> Result<()> {
+        self.connection.execute(
+            "INSERT OR IGNORE INTO media_receipt(gateway_id, root, hash, class) VALUES (?1, ?2, ?3, ?4)",
+            params![gateway, root.as_bytes().as_slice(), hash.as_bytes().as_slice(), i64::from(class.byte())],
+        )?;
+        Ok(())
+    }
+
+    pub fn confirmed_media(
+        &self,
+        gateway: &str,
+        root: &Name,
+        class: Class,
+    ) -> Result<BTreeSet<PlaintextHash>> {
+        let mut statement = self.connection.prepare(
+            "SELECT hash FROM media_receipt WHERE gateway_id = ?1 AND root = ?2 AND class = ?3",
+        )?;
+        let rows = statement.query_map(
+            params![gateway, root.as_bytes().as_slice(), i64::from(class.byte())],
+            |row| row.get::<_, Vec<u8>>(0),
+        )?;
+        rows.map(|row| {
+            let raw: [u8; 32] = row?
+                .try_into()
+                .map_err(|_| invariant("a media receipt hash has the wrong length"))?;
+            Ok(PlaintextHash::from_bytes(raw))
+        })
+        .collect()
     }
 
     // ── the device row ──
@@ -1432,23 +1445,6 @@ impl DeviceState {
             [hash.as_bytes().as_slice()],
         )?;
         Ok(())
-    }
-
-    /// Record the sealed chunks of the original `hash`, in order, whose bytes only the OS photo
-    /// library holds: what the snapshot lists for it. Replaces any earlier record.
-    ///
-    /// # Errors
-    /// SQLite's refusal.
-    pub fn put_os_chunks(&self, hash: &PlaintextHash, refs: &[Ref]) -> Result<()> {
-        self.put_blob_chunks(hash, Class::Originals, refs)
-    }
-
-    /// The recorded chunks of `hash`, in order; empty when none were recorded.
-    ///
-    /// # Errors
-    /// SQLite's refusal, or a row that will not read back.
-    pub fn os_chunks(&self, hash: &PlaintextHash) -> Result<Vec<Ref>> {
-        self.blob_chunks(hash, Class::Originals)
     }
 
     // ── folded WAL dirty ranges ──

@@ -6,7 +6,7 @@ One protobuf package, one generator ([#1020](https://github.com/srikanth235/cent
 
 | Package | Files | `buf breaking` runs against | What the promise means |
 | --- | --- | --- | --- |
-| `centraid.core.v1` | `proto/centraid/core/v1/*.proto` | the PR base **and every released `v*` tag inside the version window** (N = 3 minors) | The shell and core ship in one artifact. Most messages live for the process and can change with that artifact; only the Android notification cache persists serialized protobuf bytes (`ScheduleNotifications` in `notify_screens.proto`), behind its explicit cache version and compatibility conversion. Buf keeps full WIRE_JSON checks on that file. For the other explicitly listed process-lifetime files, only the two reserve-on-delete checks are excluded; lint and all field type, cardinality, name, JSON-name and wire-compatibility checks stay active. |
+| `centraid.core.v1` | `proto/centraid/core/v1/*.proto` | the PR base **and every released `v*` tag inside the version window** (N = 3 minors) | The shell and core ship in one artifact. Most messages live for the process and can change with that artifact. Android stores the fields of `ScheduleNotifications` in its versioned JSON notification cache. Buf keeps full WIRE_JSON checks on that file. For the other explicitly listed process-lifetime files, only the two reserve-on-delete checks are excluded; lint and all field type, cardinality, name, JSON-name and wire-compatibility checks stay active. |
 
 The screen runtime's wire (route stacks, events, view states, effects) is part of this package: `screens.proto` and the per-app `*_screens.proto` files ([#1135](https://github.com/srikanth235/centraid/issues/1135)).
 

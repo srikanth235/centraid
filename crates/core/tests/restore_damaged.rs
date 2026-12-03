@@ -135,17 +135,34 @@ fn a_restore_that_dies_before_its_claim_leaves_the_damaged_file_as_it_was() {
     let damaged_bytes = hash_of(&path);
     let epoch = gateway.writer(&vault_id()).0;
     let runtime = runtime();
+    let mut request = restore_request(gateway.payload());
+    let prepared = centraid_core::phone::restore::run_over_damaged_observed(
+        &path,
+        &request,
+        runtime.handle(),
+        &mut |_| panic!("claim before credentials were saved"),
+    )
+    .expect("prepare the replacement phone");
+    assert_eq!(prepared.credentials_to_store.len(), 1);
+    request.credentials = Some(wire::WriterCredentials {
+        saved: prepared.credentials_to_store,
+    });
+    let mut reached_claim = false;
     let killed = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        common::writer::restore_with_credentials(restore_request(gateway.payload()), |request| {
-            centraid_core::phone::restore::run_over_damaged_observed(
-                &path,
-                request,
-                runtime.handle(),
-                &mut |_| panic!("the phone dies between the check and the claim"),
-            )
-        })
+        centraid_core::phone::restore::run_over_damaged_observed(
+            &path,
+            &request,
+            runtime.handle(),
+            &mut |_| {
+                reached_claim = true;
+                panic!("the phone dies between the check and the claim");
+            },
+        )
     }));
-    assert!(killed.is_err(), "the restore died");
+    assert!(
+        reached_claim && killed.is_err(),
+        "the restore stopped at the claim"
+    );
     assert_eq!(hash_of(&path), damaged_bytes, "byte for byte as it was");
     assert_eq!(gateway.writer(&vault_id()).0, epoch, "no claim landed");
     assert!(

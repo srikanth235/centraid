@@ -1027,8 +1027,8 @@ message RollRefsResponse {
 // confirmation. The core records that their bytes are no longer on this phone
 // and announces the ordinary `RowsChanged`, so a grid draws them as fetchable.
 message ReleasedRequest {
-  // Legacy hash-only acknowledgements apply when exactly one library locator exists.
-  repeated bytes content_hash = 1;
+  reserved 1;
+  reserved "content_hash";
   repeated ReleasedLocator locators = 2;
 }
 
@@ -1039,7 +1039,7 @@ message ReleasedLocator {
 
 message ReleasedResponse {
   // How many of those this phone had recorded in the library, and now does
-  // not. A hash it never recorded is not counted.
+  // not. Only an exact hash and library identifier match counts.
   uint32 recorded = 1;
 }
 

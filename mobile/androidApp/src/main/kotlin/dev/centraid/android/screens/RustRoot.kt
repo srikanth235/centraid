@@ -25,10 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import centraid.core.v1.DataChanged
-import centraid.core.v1.HeldVault
-import centraid.core.v1.HomeEvent
-import centraid.core.v1.HomeStatus
 import centraid.core.v1.NavEvent
 import centraid.core.v1.NavPopped
 import centraid.core.v1.NavPush
@@ -36,9 +32,7 @@ import centraid.core.v1.NavSelectTab
 import centraid.core.v1.RoomKind
 import centraid.core.v1.Route
 import centraid.core.v1.ScreenEvent
-import centraid.core.v1.ShellBackupStatus
 import centraid.core.v1.StatusActed
-import centraid.core.v1.VaultCommand
 import dev.centraid.android.kit.BackupCheckScreen
 import dev.centraid.android.kit.HomeBand
 import dev.centraid.android.kit.HostScreenEffects
@@ -84,7 +78,7 @@ internal class RustRoot {
 
     private fun activeTab(): String {
         val nav = screens?.navigation?.value ?: return TAB
-        return nav.selected_tab.takeIf { selected -> !selected.startsWith(HIDDEN) && nav.tabs.any { it.tab == selected } } ?: TAB
+        return nav.selected_tab.takeIf { selected -> nav.tabs.any { it.tab == selected } } ?: TAB
     }
 
     private fun tabOf(instance: Long): String =
@@ -94,65 +88,6 @@ internal class RustRoot {
         val runtime = screens ?: return
         val tab = activeTab()
         scope?.launch { runtime.navigate(NavEvent(push = NavPush(tab = tab, route = route))) }
-    }
-
-    fun askEntry(entry: HomeEvent.EntryAsked.Entry) {
-        val runtime = screens ?: return
-        scope?.launch {
-            val root = runtime.navigation.value?.tabs?.firstOrNull { it.tab == TAB }?.entries?.firstOrNull()?.instance ?: return@launch
-            runtime.send(root, ScreenEvent(home = HomeEvent(entry_asked = HomeEvent.EntryAsked(entry = entry))))
-        }
-    }
-
-    fun makeVault() {
-        val runtime = screens ?: return
-        scope?.launch {
-            val root = runtime.navigation.value?.tabs?.firstOrNull { it.tab == TAB }?.entries?.firstOrNull()?.instance ?: return@launch
-            runtime.send(root, ScreenEvent(home = HomeEvent(make = HomeEvent.MakePressed())))
-        }
-    }
-
-    internal fun vaultCommandMake(cmd: VaultCommand): Any? = cmd.make
-
-    internal fun statusDestination(status: HomeStatus): HomeStatus.Destination = status.destination
-
-    internal fun backupStatusNowMs(status: ShellBackupStatus): Long = status.now_ms
-
-    internal fun changedTables(change: DataChanged): List<String> = change.tables
-
-    internal fun isVaultResting(vault: HeldVault): Boolean = vault.resting
-
-    internal fun isHoldingsLoaded(holdings: centraid.core.v1.Holdings): Boolean = holdings.loaded
-
-    internal fun backupLineConfirmed(line: centraid.core.v1.BackupLine): Long = line.confirmed
-
-    internal fun chatCardEntity(card: centraid.core.v1.ChatCard): String = card.entity
-
-    internal fun wordsMadeLine(state: centraid.core.v1.WordsMakeState): String = state.made_line
-
-    internal fun isWordsDismissed(
-        make: centraid.core.v1.WordsMakeEvent?,
-        enter: centraid.core.v1.WordsEnterEvent?,
-        show: centraid.core.v1.WordsShowEvent?,
-    ): Boolean = make?.dismissed != null || enter?.dismissed != null || show?.dismissed != null
-
-    internal fun neededHash(bytes: centraid.core.v1.NeededBytes): String = bytes.content_hash
-
-    internal fun originalsWithheld(vault: centraid.core.v1.ShellVault): Int = vault.originals_withheld
-
-    internal fun tellPhoneScheme(instance: Long, dark: Boolean) {
-        val runtime = screens ?: return
-        scope?.launch {
-            runtime.send(instance, ScreenEvent(home = HomeEvent(phone_scheme_told = HomeEvent.PhoneSchemeTold(dark = dark))))
-        }
-    }
-
-    internal fun toldVault(told: HomeEvent.VaultsTold): centraid.core.v1.ShellVault? = told.vault
-
-    private fun popToRoot() {
-        val runtime = screens ?: return
-        val tab = activeTab()
-        scope?.launch { runtime.navigate(NavEvent(pop_to_root = centraid.core.v1.NavPopToRoot(tab = tab))) }
     }
 
     private fun pop(instance: Long) {
@@ -200,7 +135,7 @@ internal class RustRoot {
         val root = entries.firstOrNull()
 
         val view = top?.let { views[it.instance] }
-        if (top == null || root == null || view == null || !hasLegacyScreen(view)) {
+        if (top == null || root == null || view == null || !hasScreenView(view)) {
             if (roomClient != null) {
                 RoomHost(roomClient)
             } else {
@@ -298,7 +233,7 @@ internal class RustRoot {
         }
     }
 
-    private fun hasLegacyScreen(view: centraid.core.v1.ViewState): Boolean =
+    private fun hasScreenView(view: centraid.core.v1.ViewState): Boolean =
         view.settings != null ||
             view.transfer != null ||
             view.backup_home != null ||
@@ -359,7 +294,6 @@ internal class RustRoot {
 
     private companion object {
         const val TAB = "home"
-        const val HIDDEN = "imports-"
     }
 }
 

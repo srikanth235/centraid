@@ -214,7 +214,7 @@ internal object LibraryRoll {
         return if (total in -1080..1080) total else 0
     }
 
-    suspend fun stage(context: Context, core: CentraidCore, ask: LibraryStage): LibraryStageOutcome {
+    suspend fun stage(context: Context, core: CentraidCore, ask: LibraryStage, ownerVaultId: String = ""): LibraryStageOutcome {
         val prior = if (ask.changed_in_place) priorOf(core, ask.ref) else null
         val uri = uriOf(ask.ref) ?: return LibraryStageOutcome(ready = false, gone = true)
         val resolver = context.contentResolver
@@ -238,7 +238,7 @@ internal object LibraryRoll {
         val size = if (ask.byte_size > 0) ask.byte_size else descriptor.statSize.coerceAtLeast(0L)
         val outcome = try {
             ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
-                Stage.stage(core, type, size, osLibrary = true, osRef = ask.ref, read = Stage.slices(input))
+                Stage.stage(core, type, size, osLibrary = true, osRef = ask.ref, ownerVaultId = ownerVaultId, read = Stage.slices(input))
             }
         } catch (_: IOException) {
             Stage.Outcome.Refused("")

@@ -123,17 +123,3 @@ def load(path, max_len: int, limit: int = 0) -> tuple[list[dict], dict]:
         stats["weight_mass"] += sum(enc["weights"][1:])
     stats["kept"] = len(kept)
     return kept, stats
-
-
-def check_text(tok, path, n: int = 8) -> int:
-    """Tokenise `render.text` of the first `n` records and count those whose ids differ from `render.input_ids`. The trainer trains on the
-    ids anyway; a difference means the Rust renderer and the tokenizer in use disagree (a wrong tokenizer, a changed template)."""
-    bad = 0
-    for i, rec in enumerate(read_jsonl(path)):
-        if i >= n:
-            break
-        render = rec.get("render") or {}
-        text = render.get("text")
-        if text is not None and tok(text, add_special_tokens=False)["input_ids"] != render.get("input_ids"):
-            bad += 1
-    return bad

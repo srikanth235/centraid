@@ -16,8 +16,6 @@ use centraid_core::screens::VaultRequest;
 use centraid_core::{Handle, Result};
 use prost::Message;
 
-use crate::kit::act::Settled;
-use crate::kit::undo::Handed;
 use crate::strings::Locale;
 
 /// One screen. `Send` because the runtime lives behind a mutex shared by the
@@ -103,9 +101,6 @@ pub(crate) struct Done {
     pub posts: Vec<(String, wire::ScreenEvent)>,
     /// Every other open screen must draw again, see [`Ctx::redraw_all`].
     pub redraw_all: bool,
-    /// The status line this update's page leaves for the page beneath it, see
-    /// [`crate::kit::undo::Undo::hand_down`].
-    pub handed: Option<Handed>,
 }
 
 /// A screen's door to the core, the catalog and the clock.
@@ -114,9 +109,6 @@ pub struct Ctx<'a> {
     env: &'a Environment,
     done: RefCell<Done>,
     alerts: crate::kit::permission::AlertBoard,
-    clipboard: crate::kit::secret::ClipboardBoard,
-    /// The line a page that just closed handed down to this screen, until it takes it.
-    handed_in: RefCell<Option<Handed>>,
 }
 
 impl<'a> Ctx<'a> {
@@ -132,35 +124,7 @@ impl<'a> Ctx<'a> {
             env,
             done: RefCell::new(Done::default()),
             alerts: crate::kit::permission::AlertBoard::default(),
-            clipboard: crate::kit::secret::ClipboardBoard::default(),
-            handed_in: RefCell::new(None),
         }
-    }
-
-    /// This context for the screen a closing page handed its Undo line to (the runtime sets it
-    /// for the one event it sends that screen after the pop).
-    #[must_use]
-    pub(crate) fn with_handed(self, handed: Option<Handed>) -> Self {
-        *self.handed_in.borrow_mut() = handed;
-        self
-    }
-
-    /// A page that closes leaves its Undo line for the page beneath (`Undo::hand_down`).
-    pub(crate) fn hand_down(&self, handed: Handed) {
-        self.done.borrow_mut().handed = Some(handed);
-    }
-
-    /// The line this update hands down goes onward, to the page pushed after the pop
-    /// ([`crate::kit::undo::Undo::hand_onward`]).
-    pub(crate) fn mark_handed_onward(&self) {
-        if let Some(handed) = self.done.borrow_mut().handed.as_mut() {
-            handed.mark_onward();
-        }
-    }
-
-    /// The line handed down to this screen: given once, then gone (`Undo::take_handed`).
-    pub(crate) fn take_handed(&self) -> Option<Handed> {
-        self.handed_in.borrow_mut().take()
     }
 
     /// This context over the runtime's one alert board (`kit::permission::AlertBoard`).
@@ -173,26 +137,10 @@ impl<'a> Ctx<'a> {
         self
     }
 
-    /// This context over the runtime's one volatile Locker clipboard owner.
-    #[must_use]
-    pub(crate) fn with_clipboard(mut self, clipboard: crate::kit::secret::ClipboardBoard) -> Self {
-        self.clipboard = clipboard;
-        self
-    }
-
-    /// The Locker copy board, shared across routes until the runtime closes.
-    #[must_use]
-    pub(crate) fn clipboard(&self) -> &crate::kit::secret::ClipboardBoard {
-        &self.clipboard
-    }
-
-    /// The vault whose Locker screen is currently in front, with the one-vault test host's empty
-    /// id as its binding when it has no multi-vault shelf.
-    #[must_use]
     pub(crate) fn foreground_vault_id(&self) -> String {
-        self.vaults().map_or_else(String::new, |vaults| {
-            vaults.foreground_id().unwrap_or_default()
-        })
+        self.vaults()
+            .and_then(|vaults| vaults.foreground_id())
+            .unwrap_or_default()
     }
 
     /// What the phone last said about alerts, shared by every screen (#1188, NA1).
@@ -228,50 +176,6 @@ impl<'a> Ctx<'a> {
             .tables
             .extend(response.tables.iter().cloned());
         Ok(response)
-    }
-
-    /// The one write.
-    ///
-    /// # Errors
-    /// Whatever the core refuses with. A refusal the vault itself makes is an
-    /// `Ok` response with `status: refused`, to be shown as the screen decides.
-    pub fn act(&self, request: &wire::ActRequest) -> Result<wire::ActResponse> {
-        self.core.act(request)
-    }
-
-    /// One of the shell's own commands, which no app's manifest declares
-    /// (`vault.export_all`), answered as `act` is: the verdict, the sentence of a refusal and
-    /// the output.
-    pub fn command(&self, name: &str, input: &serde_json::Value, invoke_key: &str) -> Settled {
-        match self.core.command(name, input, invoke_key) {
-            Ok(outcome) if outcome.status == centraid_vault::CommandStatus::Executed => Settled {
-                committed: true,
-                refusal: String::new(),
-                output: serde_json::to_vec(&outcome.output).unwrap_or_default(),
-                inverse: None,
-                tables: outcome.tables,
-                check: String::new(),
-            },
-            Ok(outcome) => Settled {
-                committed: false,
-                refusal: outcome
-                    .reason
-                    .filter(|reason| !reason.trim().is_empty())
-                    .unwrap_or_else(|| crate::strings::shared::write_refused(self.locale())),
-                output: Vec::new(),
-                inverse: None,
-                tables: Vec::new(),
-                check: outcome.predicate.unwrap_or_default(),
-            },
-            Err(_) => Settled {
-                committed: false,
-                refusal: crate::strings::shared::write_refused(self.locale()),
-                output: Vec::new(),
-                inverse: None,
-                tables: Vec::new(),
-                check: String::new(),
-            },
-        }
     }
 
     /// The keep list and the census of originals (`originals.proto`).

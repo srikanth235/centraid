@@ -544,15 +544,12 @@ pub fn self_person(vault: &Vault) -> Result<String> {
 /// look for in a file and a copy, not a key anything opens. (It was an `access_device_secret`
 /// row until the device tables left the baseline with the gateway's allowlist, #1080.)
 pub fn plant_canary(vault: &Vault, canary: &str) -> Result<()> {
-    let now = vault.clock().now_text();
+    let now = vault.clock().now_ms();
     vault.commit(|tx| {
         tx.set_producer("test.plant_canary");
         tx.connection().execute(
             "INSERT INTO locker_key (key_id, created_at) VALUES (?1, ?2)",
-            rusqlite::params![
-                canary,
-                centraid_vault::time::recurrence::parse_instant_ms(&now).expect("an instant")
-            ],
+            rusqlite::params![canary, now],
         )?;
         Ok(())
     })?;

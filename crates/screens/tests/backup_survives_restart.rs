@@ -288,8 +288,8 @@ fn a_paired_phone_is_still_paired_and_still_backs_up_after_the_process_dies() {
     assert!(deleted[0].starts_with(&format!("gateway-token.{identity}.")));
 }
 
-/// RULING 28 (#1202): a phone whose backup device no longer knows it (an upgrade that lost the
-/// token) reads "Pair again" on Backup's status card, routed to pairing; a healthy phone has none.
+/// RULING 28 (#1202): a phone whose backup device no longer knows it (both stored copies of its
+/// writer grant are gone) reads "Pair again" on Backup's status card, routed to pairing; a healthy phone has none.
 #[test]
 fn a_phone_the_backup_device_does_not_know_offers_pair_again_on_the_status_card() {
     use centraid_screens::backup::routes as backup_routes;
@@ -323,8 +323,6 @@ fn a_phone_the_backup_device_does_not_know_offers_pair_again_on_the_status_card(
     };
     assert_eq!(card(&mut phone), (String::new(), None), "a healthy phone");
 
-    // THE UPGRADE: the process comes back with the device store holding no gateway credential: not
-    // the token, and not the pending copy a grant keeps beside it (the core is handed either).
     let mut shell = phone.shell.clone();
     shell.device.retain(|key, _| {
         !key.starts_with("gateway-token.") && !key.starts_with("gateway-pending.")

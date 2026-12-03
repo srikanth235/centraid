@@ -276,14 +276,6 @@ pub fn get_label_id(row: &rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<Str
     decode_label_value_ref(idx, row.get_ref(idx)?)
 }
 
-/// Read an `edge.label_id` binary column from a `rusqlite::Row` by column name.
-///
-/// # Errors
-/// SQLite column or conversion error.
-pub fn get_label_id_by_name(row: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<String> {
-    decode_label_value_ref(0, row.get_ref(name)?)
-}
-
 /// Whether `(table, column)` stores a 16-byte binary ID (`BLOB(16)`).
 #[must_use]
 pub fn is_id_column(table: &str, column: &str) -> bool {

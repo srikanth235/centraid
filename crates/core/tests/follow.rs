@@ -146,6 +146,7 @@ fn stage_pdf(handle: &Handle) -> String {
             .call(&wire::Request {
                 kind: Some(wire::request::Kind::Stage(wire::StageRequest {
                     kind: Some(kind),
+                    owner_vault_id: String::new(),
                 })),
             })
             .expect("staging succeeds");

@@ -49,6 +49,15 @@ pub mod routes {
         }
     }
 
+    #[must_use]
+    pub fn export() -> wire::Route {
+        wire::Route {
+            sheet: false,
+            screen: super::EXPORT.to_owned(),
+            args: Some(wire::route::Args::Transfer(wire::TransferRoute::default())),
+        }
+    }
+
     /// Settings: the appearance, the vault, the backup, the recovery key and the version.
     #[must_use]
     pub fn settings() -> wire::Route {

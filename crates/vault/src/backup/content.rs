@@ -127,26 +127,6 @@ pub fn read_chunk(vault: &Vault, h: &PlaintextHash, index: u64) -> Result<Option
     read_chunk_from(vault.blobs().map(|s| s as &dyn BlobStore), h, index)
 }
 
-/// Seal chunk `index` of `h` as `class`, when the bytes are there.
-///
-/// # Errors
-/// A vault that will not read, or a chunk that does not seal.
-pub fn seal_chunk(
-    vault: &Vault,
-    keys: &BackupKeys,
-    h: &PlaintextHash,
-    index: u64,
-    class: Class,
-) -> Result<Option<Sealed>> {
-    seal_chunk_from(
-        vault.blobs().map(|s| s as &dyn BlobStore),
-        keys,
-        h,
-        index,
-        class,
-    )
-}
-
 /// Every chunk's ref of the content `h`, read and sealed in one pass, **only
 /// when the bytes hash to `h`**: a file that changed under its name is not
 /// backed up under it.

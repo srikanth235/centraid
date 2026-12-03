@@ -526,14 +526,6 @@ pub fn kinds(connection: &Connection) -> Result<Vec<(String, String)>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// The id of the touch kind a word names, when the vault has one.
-///
-/// # Errors
-/// SQLite's refusal.
-pub fn kind_named(connection: &Connection, label: &str) -> Result<Option<String>> {
-    find_concept(connection, Kind::TouchKind, label)
-}
-
 #[must_use]
 pub fn definitions() -> Vec<CommandDefinition> {
     vec![

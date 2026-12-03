@@ -125,7 +125,11 @@ enum PhoneLibrary {
         let fetched = PHAsset.fetchAssets(with: options)
         var assets: [RollAssetRecord] = []
         var index = 0
-        var passed = from == nil
+        let boundary = from.flatMap {
+            PHAsset.fetchAssets(withLocalIdentifiers: [$0.localID], options: nil).firstObject
+        }
+        var passed = from == nil || boundary == nil
+            || boundary.map { epochMillis(of: $0) != from?.epochMillis } == true
         while index < fetched.count, assets.count < limit {
             let asset = fetched.object(at: index)
             index += 1
@@ -229,7 +233,7 @@ enum PhoneLibrary {
     /// OPEN ONE RESOURCE AND STREAM IT THROUGH THE STAGE DOOR (#1080 ruling 6): `source =
     /// OS_LIBRARY` with the ref as `os_ref`, and nothing copied. An original only in iCloud is
     /// downloaded only when Rust allowed it (`allow_network`).
-    static func stage(_ asked: Centraid_Core_V1_LibraryStage, core: any ScreenCore) async -> LibraryStageOutcome {
+    static func stage(_ asked: Centraid_Core_V1_LibraryStage, core: any ScreenCore, ownerVaultID: String = "") async -> LibraryStageOutcome {
         var staged = LibraryStageOutcome()
         guard let resource = resource(for: asked.ref) else {
             staged.outcome = .gone
@@ -252,9 +256,9 @@ enum PhoneLibrary {
             break
         }
         var begin = StageDoor.Begin(mediaType: mediaType, byteSize: asked.byteSize)
-        // NOT MARKED EDITED (R-1127-5): an edit's ref names the `modificationDate` it was read
-        // at, which is the delete guard's witness, and the camera's file is a resource of its own.
         begin.osRef = asked.ref
+        begin.osEdited = LibraryRefs.witness(of: asked.ref) != nil
+        begin.ownerVaultID = ownerVaultID
         let stageOutcome = await withTaskCancellationHandler {
             await StageDoor.stage(core, begin, read: { max in
                 try Task.checkCancellation()
@@ -282,6 +286,35 @@ enum PhoneLibrary {
     /// Hash one current PhotoKit resource through the non-mutating StageDoor path. This deliberately
     /// avoids the OS-library source, which can update the backup ledger while a delete is still
     /// being preflighted.
+    static func deletionResourcesMatch(_ asset: PHAsset, requested: Set<String>) -> Bool {
+        requiredDeletionRefs(
+            identifier: asset.localIdentifier,
+            edited: asset.hasAdjustments,
+            video: asset.mediaType == .video,
+            live: asset.mediaSubtypes.contains(.photoLive),
+            resources: PHAssetResource.assetResources(for: asset).map(\.type)
+        ) == requested
+    }
+
+    static func requiredDeletionRefs(
+        identifier: String,
+        edited: Bool,
+        video: Bool,
+        live: Bool,
+        resources: [PHAssetResourceType]
+    ) -> Set<String>? {
+        guard !edited else { return nil }
+        let primary: PHAssetResourceType = video ? .video : .photo
+        guard resources.filter({ $0 == primary }).count == 1,
+              resources.allSatisfy({ $0 == primary || $0 == .pairedVideo }) else { return nil }
+        var required: Set<String> = [identifier]
+        if live {
+            guard resources.filter({ $0 == .pairedVideo }).count == 1 else { return nil }
+            required.insert(LibraryRefs.pairedVideo(identifier))
+        } else if resources.contains(.pairedVideo) { return nil }
+        return required
+    }
+
     static func hashOnly(ref: String, core: any ScreenCore) async -> LibraryHashOutcome {
         var result = LibraryHashOutcome()
         guard LibraryRefs.isKnown(ref) else { return result }

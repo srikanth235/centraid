@@ -18,17 +18,16 @@ struct CameraRollCursor: Codable, Equatable {
     var v = 2
     var scan: String
     var deferred: [String]
+    var rescan: Bool? = nil
 
     static let prefix = "ios2:"
     static let deferredLimit = 32
     static let encodedLimit = 4096
-    static let perAssetStageLimit = UInt64(448 * 1024 * 1024)
     static let pageStageLimit = UInt64(128 * 1024 * 1024)
 
     static func stagedPageTotal(current: UInt64, incoming: UInt64) -> UInt64? {
-        guard incoming <= perAssetStageLimit else { return nil }
         let (total, overflow) = current.addingReportingOverflow(incoming)
-        guard !overflow, total <= pageStageLimit else { return nil }
+        guard !overflow, current == 0 || total <= pageStageLimit else { return nil }
         return total
     }
 
@@ -60,12 +59,18 @@ struct CameraRollCursor: Codable, Equatable {
 
     mutating func rememberFailure(_ identifier: String, advancingTo nextScan: String) -> Bool {
         if !deferred.contains(identifier) {
-            guard deferred.count < Self.deferredLimit else { return false }
+            guard deferred.count < Self.deferredLimit else {
+                rescan = true
+                scan = nextScan
+                return true
+            }
             deferred.append(identifier)
             deferred.sort()
             guard encoded != nil else {
                 deferred.removeAll { $0 == identifier }
-                return false
+                rescan = true
+                scan = nextScan
+                return true
             }
         }
         scan = nextScan
@@ -789,7 +794,7 @@ final class RoomStore: ObservableObject {
             } else {
                 switch effect.kind {
                 case .ownerCheck?: cancelOwnerCheck()
-                case .clipboardCopy(let copy)?: Self.clearOwnedClipboard(vaultID: copy.ownerVaultID)
+                case .clipboardCopy(let copy)?: LockerClipboardLeaseStore.clearOwnedClipboard(vaultID: copy.ownerVaultID)
                 default: break
                 }
             }
@@ -1060,8 +1065,10 @@ final class RoomStore: ObservableObject {
 
         let candidates = deferredAssets.map { (asset: $0, isDeferred: true) }
             + page.assets.map { (asset: $0, isDeferred: false) }
+        var visitedAssets = Set<String>()
         for candidate in candidates {
             let asset = candidate.asset
+            guard visitedAssets.insert(asset.localIdentifier).inserted else { continue }
             guard let original = asset.resources.first(where: { if case .original = $0.role { return true }; return false }) else {
                 if !candidate.isDeferred {
                     guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
@@ -1071,6 +1078,7 @@ final class RoomStore: ObservableObject {
                 }
                 continue
             }
+            let assetStartsPage = records.isEmpty
             let primary = await stageRollResource(original.ref)
             guard case .ready = primary.outcome, let handle = primary.handle else {
                 if !candidate.isDeferred {
@@ -1108,16 +1116,36 @@ final class RoomStore: ObservableObject {
 
             if let motion = asset.resources.first(where: { if case .pairedVideo = $0.role { return true }; return false }) {
                 let staged = await stageRollResource(motion.ref)
-                let combinedBytes = CameraRollCursor.stagedPageTotal(current: primary.byteSize, incoming: staged.byteSize)
-                let pageBytes = CameraRollCursor.stagedPageTotal(current: stagedBytes, incoming: staged.byteSize)
+                let (total, overflow) = stagedBytes.addingReportingOverflow(staged.byteSize)
                 if case .ready = staged.outcome, let motionHandle = staged.handle,
-                   let combinedBytes, let pageBytes,
-                   combinedBytes <= CameraRollCursor.pageStageLimit,
-                   pageBytes <= CameraRollCursor.pageStageLimit {
+                   !overflow, assetStartsPage || total <= CameraRollCursor.pageStageLimit {
                     fields["motion_blob"] = staged.contentHash
                     fields["motion_size"] = motionHandle.byteSize
-                    stagedBytes = pageBytes
+                    stagedBytes = total
+                } else {
+                    if !candidate.isDeferred {
+                        guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
+                            stoppedAtCursorBound = true
+                            break
+                        }
+                    }
+                    continue
                 }
+            }
+            if let camera = asset.resources.first(where: { if case .cameraOriginal = $0.role { return true }; return false }) {
+                let staged = await stageRollResource(camera.ref)
+                guard case .ready = staged.outcome, let cameraHandle = staged.handle else {
+                    if !candidate.isDeferred {
+                        _ = cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after)
+                    }
+                    continue
+                }
+                var cameraFields = fields
+                cameraFields["blob"] = staged.contentHash
+                cameraFields["media_type"] = staged.mediaType
+                cameraFields.removeValue(forKey: "motion_blob")
+                cameraFields.removeValue(forKey: "motion_size")
+                records.append(["external_id": camera.ref, "size": cameraHandle.byteSize, "fields": cameraFields])
             }
             records.append([
                 "external_id": asset.localIdentifier,
@@ -1130,9 +1158,14 @@ final class RoomStore: ObservableObject {
         if !stoppedAtCursorBound {
             cursor.scan = page.nextCursor
         }
+        let needsRescan = page.exhausted && cursor.rescan == true
+        if needsRescan {
+            cursor.scan = ""
+            cursor.rescan = nil
+        }
         guard let nextCursor = cursor.encoded else { return (.unavailable, "") }
         let hasMore = !page.exhausted && !stoppedAtCursorBound
-        let complete = page.exhausted && cursor.deferred.isEmpty && !stoppedAtCursorBound
+        let complete = page.exhausted && cursor.deferred.isEmpty && !stoppedAtCursorBound && !needsRescan
         // The deletion signal is believed under full access only: a limited selection that loses an
         // asset has not deleted it. The report is taken now and dropped with the pass; a photograph
         // whose report is lost is simply not marked.
@@ -2004,7 +2037,7 @@ final class RoomStore: ObservableObject {
             }
         case .clipboardCopy(let copy)?:
             if copy.clearOwned_p {
-                Self.clearOwnedClipboard(vaultID: copy.ownerVaultID)
+                LockerClipboardLeaseStore.clearOwnedClipboard(vaultID: copy.ownerVaultID)
                 answer(effect, instance: instance, done: true)
                 return
             }
@@ -2754,7 +2787,10 @@ final class RoomStore: ObservableObject {
             current.enumerateObjects { asset, _, _ in currentByID[asset.localIdentifier] = asset }
             for (identifier, witness) in verified {
                 guard let asset = currentByID[identifier],
-                      PhoneLibrary.modifiedMillis(of: asset) == witness.modifiedMillis
+                      PhoneLibrary.modifiedMillis(of: asset) == witness.modifiedMillis,
+                      PhoneLibrary.deletionResourcesMatch(asset, requested: Set(byRef.keys.filter {
+                          $0.split(separator: "#", maxSplits: 1).first.map(String.init) == identifier
+                      }))
                 else {
                     return photoDeleteFailure(EffectReason.unreadable)
                 }
@@ -2874,22 +2910,6 @@ final class RoomStore: ObservableObject {
         while let next = controller?.presentedViewController { controller = next }
         return controller
     }
-
-    #if os(iOS)
-    private static func clearOwnedClipboard(vaultID: String) {
-        let pasteboard = UIPasteboard.general
-        _ = LockerClipboardLeaseStore.clearOwned(
-            vaultID: vaultID,
-            markerPresent: { pasteboard.contains(pasteboardTypes: [LockerClipboardLeaseStore.markerType]) },
-            readMarkerToken: {
-                pasteboard.data(forPasteboardType: LockerClipboardLeaseStore.markerType)
-                    .flatMap { String(data: $0, encoding: .utf8) }
-            },
-            readContentDigest: { pasteboard.string.map(LockerClipboardLeaseStore.digest) },
-            clearPasteboard: { pasteboard.items = [] }
-        )
-    }
-    #endif
 
     func apply(_ shown: Centraid_Core_V1_RoomShown) {
         guard !shown.room.secure || shown.secureEpoch >= secureEpochFloor else { return }

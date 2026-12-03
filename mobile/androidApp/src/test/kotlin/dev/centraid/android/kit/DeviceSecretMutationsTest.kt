@@ -12,14 +12,13 @@ import org.junit.Test
 
 class DeviceSecretMutationsTest {
     @Test
-    fun competingSetDeleteAndLegacyAdoptionNeverLoseASuccessfullyWrittenName() {
-        for (firstKind in listOf("set", "delete", "adopt")) {
+    fun competingSetsAndDeletesNeverLoseASuccessfullyWrittenName() {
+        for (firstKind in listOf("set", "delete")) {
             val mutations = DeviceSecretMutations()
             val initial = if (firstKind == "delete") setOf("remove") else emptySet()
             val names = AtomicReference(initial)
             val values = ConcurrentHashMap<String, String>()
             if (firstKind == "delete") values["remove"] = "old public value"
-            if (firstKind == "adopt") values["legacy"] = "legacy public value"
             val reads = AtomicInteger()
             val indexWrites = AtomicInteger()
             val firstRead = CountDownLatch(1)
@@ -41,20 +40,15 @@ class DeviceSecretMutationsTest {
             }
             val first = Thread {
                 firstOK.set(
-                    when (firstKind) {
-                        "adopt" -> mutations.exclusive {
-                            writeNames(readNames() + "legacy")
-                        }
-                        else -> mutations.change(
-                            key = if (firstKind == "delete") "remove" else "first",
-                            present = firstKind != "delete",
-                            readNames = readNames,
-                            commit = { next ->
-                                if (firstKind == "delete") values.remove("remove") else values["first"] = "first public value"
-                                writeNames(next)
-                            },
-                        )
-                    },
+                    mutations.change(
+                        key = if (firstKind == "delete") "remove" else "first",
+                        present = firstKind != "delete",
+                        readNames = readNames,
+                        commit = { next ->
+                            if (firstKind == "delete") values.remove("remove") else values["first"] = "first public value"
+                            writeNames(next)
+                        },
+                    ),
                 )
             }
             val second = Thread {

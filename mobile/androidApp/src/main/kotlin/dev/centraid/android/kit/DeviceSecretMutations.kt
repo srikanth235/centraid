@@ -14,6 +14,6 @@ internal class DeviceSecretMutations {
         commit(names)
     }
 
-    // Reentrant for listing/adoption's reads; this coordinator never calls a suspending provider.
+    // Reentrant for listing's reads; this coordinator never calls a suspending provider.
     fun <T> exclusive(operation: () -> T): T = synchronized(lock) { operation() }
 }

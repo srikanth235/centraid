@@ -21,11 +21,9 @@ struct NotificationOutboxStore: Sendable {
 
     func read() -> [NotificationOutbox.Press] {
         guard let data = try? Data(contentsOf: fileURL) else { return [] }
-        if let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
-           envelope.v == Self.supportedVersion {
-            return envelope.items
-        }
-        return (try? JSONDecoder().decode([NotificationOutbox.Press].self, from: data)) ?? []
+        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
+              envelope.v == Self.supportedVersion else { return [] }
+        return envelope.items
     }
 
     @discardableResult
@@ -103,24 +101,6 @@ enum NotificationOutbox {
             self.ownerVaultId = ownerVaultId
         }
 
-        init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            let decodedVerb = try container.decodeIfPresent(Int.self, forKey: .verb) ?? 0
-            let decodedAction = try container.decodeIfPresent(String.self, forKey: .action) ?? Self.actionName(for: decodedVerb)
-            let decodedID = try container.decode(String.self, forKey: .pressID)
-            self.pressID = decodedID
-            self.action = decodedAction
-            self.notificationID = try container.decodeIfPresent(String.self, forKey: .notificationID) ?? ""
-            self.verb = decodedVerb != 0 ? decodedVerb : Self.verbRawValue(for: decodedAction)
-            self.entityID = try container.decodeIfPresent(String.self, forKey: .entityID) ?? ""
-            self.dateID = try container.decodeIfPresent(String.self, forKey: .dateID) ?? ""
-            self.fieldID = try container.decodeIfPresent(String.self, forKey: .fieldID) ?? ""
-            self.atMs = try container.decodeIfPresent(Int64.self, forKey: .atMs) ?? 0
-            let decodedKey = try container.decodeIfPresent(String.self, forKey: .key) ?? ""
-            self.key = decodedKey.isEmpty ? decodedID : decodedKey
-            self.ownerVaultId = try container.decodeIfPresent(String.self, forKey: .ownerVaultId) ?? ""
-        }
-
         func proto() -> Centraid_Core_V1_NotifyPress? {
             guard let protoVerb = Centraid_Core_V1_NotificationVerb(rawValue: verb) else { return nil }
             var press = Centraid_Core_V1_NotifyPress()
@@ -146,16 +126,6 @@ enum NotificationOutbox {
             }
         }
 
-        static func verbRawValue(for action: String) -> Int {
-            switch action {
-            case "done": return Centraid_Core_V1_NotificationVerb.done.rawValue
-            case "snooze": return Centraid_Core_V1_NotificationVerb.snoozeHour.rawValue
-            case "open": return Centraid_Core_V1_NotificationVerb.open.rawValue
-            case "tomorrow": return Centraid_Core_V1_NotificationVerb.tomorrow.rawValue
-            case "undo": return Centraid_Core_V1_NotificationVerb.undo.rawValue
-            default: return Int(action) ?? 0
-            }
-        }
     }
 
     private static let lock = NSLock()

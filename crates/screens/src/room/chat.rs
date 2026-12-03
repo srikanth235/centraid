@@ -89,17 +89,14 @@ pub(crate) fn assist_route_to_room_key(route: &str) -> Option<String> {
         Some((h, t)) => (h, Some(t)),
         None => (rest, None),
     };
-    let normalized = match head {
-        "tasks" | "reminders" => "reminders",
-        "agenda" | "calendar" => "calendar",
-        "files" | "docs" => "docs",
-        "locker" | "people" | "notes" | "photos" | "health" | "money" | "backup" | "settings"
-        | "home" | "chat" => head,
-        _ => return None,
-    };
+    if !centraid_vault::roster::is_app(head)
+        && !matches!(head, "backup" | "settings" | "home" | "chat")
+    {
+        return None;
+    }
     Some(match tail {
-        Some(t) if !t.is_empty() => format!("{normalized}/{t}"),
-        _ => normalized.to_owned(),
+        Some(t) if !t.is_empty() => format!("{head}/{t}"),
+        _ => head.to_owned(),
     })
 }
 
@@ -1263,11 +1260,11 @@ mod scope_tests {
             Some("locker".into())
         );
         assert_eq!(
-            assist_route_to_room_key("@screen.tasks"),
+            assist_route_to_room_key("@screen.reminders"),
             Some("reminders".into())
         );
         assert_eq!(
-            assist_route_to_room_key("@screen.agenda"),
+            assist_route_to_room_key("@screen.calendar"),
             Some("calendar".into())
         );
         assert_eq!(

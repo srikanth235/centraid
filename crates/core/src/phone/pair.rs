@@ -208,22 +208,6 @@ pub(crate) fn resolve_payload(
     Ok(payload)
 }
 
-/// [`parse`], and refuse a payload whose day has passed: its secret is spent
-/// by a pairing, and the gateway refuses an expired one.
-///
-/// # Errors
-/// As [`parse`], and [`CoreError::InvalidRequest`] for an expired payload.
-pub fn payload_of(text: &str) -> Result<PairPayload> {
-    let payload = parse(text)?;
-    if payload.is_expired(i64::try_from(now_ms()).unwrap_or(i64::MAX)) {
-        return Err(CoreError::InvalidRequest {
-            detail: "that pairing code has expired; show a new one with `centraid-gateway pair`"
-                .to_owned(),
-        });
-    }
-    Ok(payload)
-}
-
 /// What a client failure is to a pairing or a restore: a gateway that did not
 /// answer wants waking; one that answered and refused wants a new code; and
 /// a machine that answered as another EndpointId is not the gateway the code
@@ -735,6 +719,7 @@ pub fn pair(
                     &root_name,
                 ) {
                     Ok(restore) => {
+                        restore.entries().map_err(plane_error)?;
                         for node_name in
                             centraid_vault::backup::tree::nodes_of(&restore, &restore.root_ref)
                                 .unwrap_or_default()
@@ -747,10 +732,11 @@ pub fn pair(
                                 let _ = ledger.put_node(&node_name, &plain);
                             }
                         }
-                        let _ = centraid_vault::backup::snapshot::hydrate_blob_chunks_from_root(
+                        centraid_vault::backup::snapshot::hydrate_blob_chunks_from_root(
                             &ledger,
                             &restore.root_ref,
-                        );
+                        )
+                        .map_err(plane_error)?;
                     }
                     Err(error) => {
                         tracing::warn!(

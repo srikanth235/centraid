@@ -9,9 +9,7 @@
 //! | Recovery key | where the key is ([`crate::backup::key`]) and the page that shows it |
 //! | About | the version |
 //!
-//! **The appearance has one store.** Home's key `appearance` holds `""`, `"light"` or `"dark"`;
-//! Settings writes the same three values to the same key and, once the Keychain says it stuck,
-//! wakes Home, which draws the scheme it names. There is no second copy to drift.
+//! Settings stores the appearance choice under `appearance` in the Keychain.
 //!
 //! **No refused save is silent.** Every row that writes is a [`Row`], and each names its own
 //! "Couldn't save your <thing>. Try again." sentence; [`Settings::refuse`] shows it on the status
@@ -36,7 +34,7 @@ use crate::strings::{home as home_words, settings as words};
 /// The id of the row that opens the download settings sheet.
 const DOWNLOAD_ROW: &str = "download-settings";
 
-/// The Keychain key the appearance is kept under: Home's, the same three values.
+/// The Keychain key for the appearance choice.
 /// The units choice that stores nothing, so the phone's region decides.
 const PHONE_UNITS: &str = "phone";
 /// The ids of the notifications row's two choices.
@@ -100,7 +98,7 @@ pub enum Row {
     Rule,
     /// The units: every other open screen draws again when it stuck.
     Units,
-    /// The appearance: kept in the Keychain, then Home draws the scheme it names.
+    /// The appearance choice kept in the Keychain.
     Appearance,
     /// Show details: the notification service speaks again, in the words it now says.
     Details,
@@ -201,8 +199,6 @@ impl Settings {
             .any(|(id, _)| *id == Some(effect_id))
     }
 
-    /// The Keychain answered the appearance write numbered `effect_id`. A choice that stuck is
-    /// shown and Home is woken to draw it; one that did not changes nothing.
     fn appearance_kept(&mut self, effect_id: u64, stuck: bool, ctx: &Ctx) {
         let Some(at) = self
             .keeping_appearance
@@ -219,19 +215,6 @@ impl Settings {
             return;
         }
         self.appearance = Some(chosen);
-        // HOME OWNS THE SCHEME: it reads the choice from the one key, which now holds it.
-        ctx.post(
-            super::HOME,
-            wire::ScreenEvent {
-                kind: Some(E::Home(wire::HomeEvent {
-                    kind: Some(wire::home_event::Kind::AppearanceChosen(
-                        wire::home_event::AppearanceChosen {
-                            stored: chosen.stored().to_owned(),
-                        },
-                    )),
-                })),
-            },
-        );
     }
 
     /// The units row: the STORED choice, or Phone's setting when none is stored (the effective
@@ -405,7 +388,7 @@ impl Settings {
                             words::settings_export(locale),
                             String::new(),
                             "Upload",
-                            Some(crate::kit::export::entry(locale, super::EXPORT).route),
+                            Some(super::routes::export()),
                             "neutral",
                             String::new(),
                         ),

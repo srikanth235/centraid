@@ -825,19 +825,6 @@ impl Client {
         self.retrying(|| self.stat_once(vault, name)).await
     }
 
-    /// Alias for [`Self::stat`].
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::stat`].
-    pub async fn head_object(
-        &self,
-        vault: &VaultId,
-        name: &Name,
-    ) -> Result<ObjectStat, ClientError> {
-        self.stat(vault, name).await
-    }
-
     async fn stat_once(&self, vault: &VaultId, name: &Name) -> Result<ObjectStat, ClientError> {
         let token = self.require_token()?;
         let (mut send, mut recv) = self.open_stream().await?;

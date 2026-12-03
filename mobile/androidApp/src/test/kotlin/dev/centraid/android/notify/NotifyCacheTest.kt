@@ -61,7 +61,6 @@ class NotifyCacheTest {
                     owner_vault_id = "vault-a",
                 ),
             ),
-            retain_delivered = true,
             cancel_delivered_ids = listOf("task|old"),
             owner_vault_id = "vault-a",
         )

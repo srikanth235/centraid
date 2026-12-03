@@ -1,11 +1,12 @@
 {
-  "about": "ONE FIXTURE FOR BOTH SHELLS (#1188, A2/A8): what a shell does when Rust sends a ScheduleNotifications. `wanted` is the set's `all` (id, fire_at_ms, immediate); `live` its `live_ids`; `pending` the ids the OS holds scheduled; `showing` the ids the OS is showing. The plan lists are sorted for removePending and removeShowing, and in the set's order for schedule and post. THE RULE: pending ones leave when not scheduled again; a showing one leaves only when its id is in neither `wanted` nor `live`, so time passing never removes a delivered reminder and resolving the item does. Read by NotifyPlanTest (Android) and NotificationPlanTests (iOS).",
+  "about": "Both shells reconcile pending alarms against wanted and withdraw only the delivered ids Rust names in cancel. Android also uses live to preserve late alarms.",
   "now_ms": 10000,
   "cases": [
     {
       "name": "a future one is scheduled and nothing else happens",
       "wanted": [{ "id": "a", "fire_at_ms": 20000 }],
       "live": [],
+      "cancel": [],
       "pending": [],
       "showing": [],
       "plan": {
@@ -19,6 +20,7 @@
       "name": "an id no longer wanted leaves pending and showing",
       "wanted": [{ "id": "b", "fire_at_ms": 20000 }],
       "live": [],
+      "cancel": ["a"],
       "pending": ["a", "b"],
       "showing": ["a"],
       "plan": {
@@ -32,6 +34,7 @@
       "name": "a delivered reminder whose time has passed stays while the item is live",
       "wanted": [],
       "live": ["fired"],
+      "cancel": [],
       "pending": [],
       "showing": ["fired"],
       "plan": {
@@ -45,6 +48,7 @@
       "name": "a delivered reminder whose item was resolved goes",
       "wanted": [],
       "live": [],
+      "cancel": ["fired"],
       "pending": [],
       "showing": ["fired"],
       "plan": {
@@ -58,6 +62,7 @@
       "name": "a wanted one already past is not scheduled and a banner for it stays",
       "wanted": [{ "id": "p", "fire_at_ms": 5000 }],
       "live": [],
+      "cancel": [],
       "pending": ["p"],
       "showing": ["p"],
       "plan": {
@@ -71,6 +76,7 @@
       "name": "an immediate receipt is posted once",
       "wanted": [{ "id": "r", "fire_at_ms": 0, "immediate": true }],
       "live": [],
+      "cancel": [],
       "pending": [],
       "showing": [],
       "plan": {
@@ -84,6 +90,7 @@
       "name": "an immediate receipt already showing is not posted again",
       "wanted": [{ "id": "r", "fire_at_ms": 0, "immediate": true }],
       "live": [],
+      "cancel": [],
       "pending": [],
       "showing": ["r"],
       "plan": {
@@ -100,6 +107,7 @@
         { "id": "a", "fire_at_ms": 30000 }
       ],
       "live": [],
+      "cancel": [],
       "pending": [],
       "showing": [],
       "plan": {
@@ -110,9 +118,10 @@
       }
     },
     {
-      "name": "an empty set cancels everything pending and everything showing that is not live",
+      "name": "an empty future cancels pending alarms and withdraws only the named cards",
       "wanted": [],
       "live": ["keep"],
+      "cancel": ["z", "y"],
       "pending": ["b", "a"],
       "showing": ["z", "keep", "y"],
       "plan": {
@@ -123,14 +132,15 @@
       }
     },
     {
-      "name": "a delivered banner past the live bound is not named and goes, though its item is open",
+      "name": "a delivered banner past the live bound stays while its item is open",
       "wanted": [],
       "live": ["newest"],
+      "cancel": [],
       "pending": [],
       "showing": ["newest", "older"],
       "plan": {
         "removePending": [],
-        "removeShowing": ["older"],
+        "removeShowing": [],
         "schedule": [],
         "post": []
       }
@@ -142,6 +152,7 @@
         { "id": "paused|v", "fire_at_ms": 30000 }
       ],
       "live": [],
+      "cancel": [],
       "pending": ["last", "paused|v", "old-last"],
       "showing": [],
       "plan": {

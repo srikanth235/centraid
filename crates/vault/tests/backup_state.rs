@@ -41,7 +41,7 @@ fn refused(connection: &Connection, sql: &str, params: impl rusqlite::Params) ->
 }
 
 #[test]
-fn the_device_ladder_keeps_pending_discovery_removals() {
+fn the_device_state_keeps_pending_discovery_removals() {
     let (_dir, state) = open();
     let connection = state.connection();
     let mut tables: Vec<String> = connection
@@ -61,8 +61,10 @@ fn the_device_ladder_keeps_pending_discovery_removals() {
             "discovery_removal",
             "gateway",
             "local_bytes",
+            "media_receipt",
             "node",
             "pinned_checkpoint",
+            "record_attempt",
             "sqlite_sequence",
             "staged",
             "undone"
@@ -78,7 +80,7 @@ fn the_device_ladder_keeps_pending_discovery_removals() {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("version"),
     );
-    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 2));
+    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 3));
     assert_eq!(STATE_APPLICATION_ID, 0x4342_5332);
 }
 
@@ -377,25 +379,43 @@ fn a_regressed_head_is_kept_until_a_new_head_is_confirmed_there() {
 }
 
 #[test]
-fn a_file_that_is_not_ours_or_is_newer_is_refused() {
+fn reopening_current_state_can_read_during_a_backup_write() {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let other = dir.path().join("other.db");
-    Connection::open(&other)
-        .expect("opens")
-        .execute_batch("PRAGMA application_id = 1234; CREATE TABLE t (a)")
-        .expect("founds");
-    assert!(matches!(
-        DeviceState::open(&other),
-        Err(PlaneError::Invariant { .. })
-    ));
+    let path = dir.path().join("state.db");
+    drop(DeviceState::open(&path).expect("founds"));
+    let writer = Connection::open(&path).expect("writer");
+    writer
+        .execute_batch("BEGIN IMMEDIATE")
+        .expect("writer holds the transaction");
+    let reader = DeviceState::open(&path).expect("a reader needs no writer lock");
+    assert_eq!(reader.node_count().expect("reads"), 0);
+}
 
-    let newer = dir.path().join("newer.db");
-    drop(DeviceState::open(&newer).expect("founds"));
-    Connection::open(&newer)
-        .expect("opens")
-        .pragma_update(None, "user_version", 3)
-        .expect("a later rung");
-    assert!(DeviceState::open(&newer).is_err());
+#[test]
+fn unsupported_files_are_refused_without_rewriting_them() {
+    for (id, version) in [
+        (0, 0),
+        (1234, 3),
+        (STATE_APPLICATION_ID, 2),
+        (STATE_APPLICATION_ID, 4),
+    ] {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let path = dir.path().join("state.db");
+        let db = Connection::open(&path).expect("opens");
+        db.execute_batch("CREATE TABLE sentinel (a); INSERT INTO sentinel VALUES (42)")
+            .expect("founds");
+        db.pragma_update(None, "application_id", id)
+            .expect("file id");
+        db.pragma_update(None, "user_version", version)
+            .expect("version");
+        drop(db);
+        let before = std::fs::read(&path).expect("original bytes");
+        assert!(matches!(
+            DeviceState::open(&path),
+            Err(PlaneError::Invariant { .. })
+        ));
+        assert_eq!(std::fs::read(&path).expect("refused file"), before);
+    }
 }
 
 #[test]
@@ -654,13 +674,16 @@ fn gateway_notes_blob_chunks_and_dirty_ranges_round_trip() {
         .put_blob_chunks(&hash, Class::Thumbnails, &[thumb_ref])
         .expect("puts thumb");
     state
-        .put_os_chunks(&hash, &[orig_ref])
+        .put_blob_chunks(&hash, Class::Originals, &[orig_ref])
         .expect("puts os orig");
     assert_eq!(
         state.blob_chunks(&hash, Class::Thumbnails).expect("thumbs"),
         vec![thumb_ref]
     );
-    assert_eq!(state.os_chunks(&hash).expect("os"), vec![orig_ref]);
+    assert_eq!(
+        state.blob_chunks(&hash, Class::Originals).expect("os"),
+        vec![orig_ref]
+    );
     state.remove_blob_chunks(&hash).expect("removes");
     assert!(
         state

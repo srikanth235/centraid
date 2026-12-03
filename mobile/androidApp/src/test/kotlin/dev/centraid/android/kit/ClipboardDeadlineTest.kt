@@ -24,92 +24,23 @@ class ClipboardDeadlineTest {
     private val clipboard get() = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
     @Before
-    fun clearPriorState() {
-        ClipboardDeadline.spent(context, OLD_CLIP)
-        ClipboardDeadline.spent(context, NEW_CLIP)
-        prefs.edit().clear().commit()
-        clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
-    }
-
     @After
     fun clearState() {
-        ClipboardDeadline.spent(context, OLD_CLIP)
-        ClipboardDeadline.spent(context, NEW_CLIP)
-        ClipboardDeadline.spent(context, LOCKER_CLIP)
         prefs.edit().clear().commit()
         clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
     }
 
     @Test
-    fun aClearForAnOlderClipPreservesTheNewClipAndItsPersistedDeadline() {
-        clipboard.setPrimaryClip(ClipData.newPlainText("", OLD_CLIP))
-        ClipboardDeadline.armed(context, OLD_CLIP, AFTER_MS)
-        clipboard.setPrimaryClip(ClipData.newPlainText("", NEW_CLIP))
-        ClipboardDeadline.armed(context, NEW_CLIP, AFTER_MS)
-        val savedNewDeadline = prefs.getLong("deadline_ms", 0L)
-
-        ClipboardDeadline.clearIfMatches(context, OLD_CLIP)
-
-        assertEquals(NEW_CLIP, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-        assertEquals(sha256(NEW_CLIP), prefs.getString("digest", null))
-        assertTrue(savedNewDeadline > 0L)
-        assertEquals(savedNewDeadline, prefs.getLong("deadline_ms", 0L))
-        assertFalse(prefs.all.values.contains(NEW_CLIP))
-    }
-
-    @Test
-    fun aMatchingClearSpendsOnlyItsOwnDeadline() {
-        clipboard.setPrimaryClip(ClipData.newPlainText("", OLD_CLIP))
-        ClipboardDeadline.armed(context, OLD_CLIP, AFTER_MS)
-
-        ClipboardDeadline.clearIfMatches(context, OLD_CLIP)
-
-        assertEquals("", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-        assertFalse(prefs.contains("deadline_ms"))
-        assertFalse(prefs.contains("digest"))
-    }
-
-    @Test
-    fun anUnobservableClipboardPreservesExpiredCleanupUntilAFocusedSweepCanSeeIt() {
-        clipboard.setPrimaryClip(ClipData.newPlainText("", OLD_CLIP))
-        prefs.edit().putLong("deadline_ms", NEW_DEADLINE).putString("digest", sha256(OLD_CLIP)).commit()
-
-        ClipboardDeadline.clearIfMatches(
-            context,
-            OLD_CLIP,
-            nowMs = NOW,
-            readPrimaryText = { null },
-            clearPrimaryClip = { clipboard.setPrimaryClip(ClipData.newPlainText("", "")) },
+    fun expiryChecksTheLeaseEvenWhenAReplacementHasIdenticalText() {
+        armOwned(LOCKER_CLIP, VAULT_A)
+        clipboard.setPrimaryClip(ClipData.newPlainText("", LOCKER_CLIP))
+        ClipboardDeadline.sweep(
+            context, Long.MAX_VALUE,
+            readOwnership = { ClipboardDeadline.currentOwnership(clipboard) },
+            readPrimaryDigest = { error("a different clip must not be read") },
         )
-        ClipboardDeadline.sweep(context, NOW) { null }
-
-        assertEquals(NOW, prefs.getLong("deadline_ms", 0L))
-        assertEquals(sha256(OLD_CLIP), prefs.getString("digest", null))
-        assertEquals(OLD_CLIP, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-
-        ClipboardDeadline.sweep(context, NOW) {
-            clipboard.primaryClip?.getItemAt(0)?.text?.toString()
-        }
-
-        assertEquals("", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertEquals(LOCKER_CLIP, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
         assertFalse(prefs.contains("deadline_ms"))
-        assertFalse(prefs.contains("digest"))
-    }
-
-    @Test
-    fun anUnobservableStaleClearDoesNotAdvanceANewerClipDeadline() {
-        prefs.edit().putLong("deadline_ms", NEW_DEADLINE).putString("digest", sha256(NEW_CLIP)).commit()
-
-        ClipboardDeadline.clearIfMatches(
-            context,
-            OLD_CLIP,
-            nowMs = NOW,
-            readPrimaryText = { null },
-            clearPrimaryClip = { clipboard.setPrimaryClip(ClipData.newPlainText("", "")) },
-        )
-
-        assertEquals(NEW_DEADLINE, prefs.getLong("deadline_ms", 0L))
-        assertEquals(sha256(NEW_CLIP), prefs.getString("digest", null))
     }
 
     @Test
@@ -178,25 +109,6 @@ class ClipboardDeadlineTest {
     }
 
     @Test
-    fun aTextOnlyTimerCannotClearTheSameTextWhenItsVaultIsUnknown() {
-        armOwned(LOCKER_CLIP, VAULT_B)
-        val originalDeadline = prefs.getLong("deadline_ms", 0L)
-
-        ClipboardDeadline.clearIfMatches(
-            context,
-            LOCKER_CLIP,
-            nowMs = NOW,
-            readPrimaryText = { error("a vault-less timer must not inspect an owner-bound clipboard") },
-            clearPrimaryClip = { error("a vault-less timer must not clear an owner-bound clipboard") },
-        )
-
-        assertEquals(LOCKER_CLIP, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-        assertEquals(VAULT_B, prefs.getString("owner_vault_id", null))
-        assertEquals(sha256(LOCKER_CLIP), prefs.getString("digest", null))
-        assertEquals(originalDeadline, prefs.getLong("deadline_ms", 0L))
-    }
-
-    @Test
     fun aLockClearsTheLatestSensitiveCopyButLeavesAnUnrelatedReplacementAlone() {
         armOwned(OLD_CLIP, VAULT_A)
         armOwned(NEW_CLIP, VAULT_A)
@@ -252,7 +164,6 @@ class ClipboardDeadlineTest {
         ClipboardDeadline.sweep(
             context,
             NOW,
-            readPrimaryText = { error("owned clipboard cleanup must not read its plaintext") },
             readOwnership = { null },
             readPrimaryDigest = { error("an unobservable owned clipboard must not be read") },
         )
@@ -262,7 +173,6 @@ class ClipboardDeadlineTest {
         ClipboardDeadline.sweep(
             context,
             NOW,
-            readPrimaryText = { error("owned clipboard cleanup must not read its plaintext") },
             readOwnership = { ClipboardDeadline.currentOwnership(clipboard) },
             readPrimaryDigest = { clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.let(::sha256) },
         )
@@ -323,7 +233,6 @@ class ClipboardDeadlineTest {
         ClipboardDeadline.sweep(
             context,
             NOW,
-            readPrimaryText = { error("owned clipboard cleanup must not read through the legacy path") },
             readOwnership = { ClipboardDeadline.currentOwnership(clipboard) },
             readPrimaryDigest = { null },
         )
@@ -334,7 +243,6 @@ class ClipboardDeadlineTest {
         ClipboardDeadline.sweep(
             context,
             NOW,
-            readPrimaryText = { error("owned clipboard cleanup must not read through the legacy path") },
             readOwnership = { ClipboardDeadline.currentOwnership(clipboard) },
             readPrimaryDigest = { clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.let(::sha256) },
         )
