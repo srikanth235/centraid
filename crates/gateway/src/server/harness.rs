@@ -414,6 +414,11 @@ impl Spawned {
         self.shared.store().knobs().exists_asked()
     }
 
+    #[must_use]
+    pub fn bundle_calls(&self) -> u64 {
+        self.shared.store().knobs().bundle_calls()
+    }
+
     /// Commit order counter for multi-gateway tests.
     #[must_use]
     pub fn commit_order(&self) -> Vec<u64> {

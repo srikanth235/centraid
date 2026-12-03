@@ -732,6 +732,8 @@ async fn handle_bundle(
     content_length: u64,
     recv: &mut RecvStream,
 ) -> RpcResponse {
+    #[cfg(feature = "test-harness")]
+    shared.store().knobs().note_bundle();
     let outcome: Result<BundleAnswer, Fault> = async {
         let token = require_token(token)?;
         // A stranger is answered before a byte of the body is read.

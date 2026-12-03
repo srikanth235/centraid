@@ -1411,6 +1411,7 @@ impl HandleState {
     /// somebody else already did.
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        self.plane.finish_library_reads();
         // A chat door may outlive this handle through a parked native session.
         // Clear the shared session before teardown so retaining that door cannot
         // retain the Locker key after close.
@@ -1453,6 +1454,7 @@ impl HandleState {
     /// [`Self::with_vault`] answers that for a core holding no file, which is
     /// the state this leaves behind.
     pub fn close_file(&self) -> Result<()> {
+        self.plane.finish_library_reads();
         let taken = self
             .vault
             .lock()
@@ -2907,35 +2909,26 @@ impl HandleState {
         } else {
             None
         };
-        let seal = if export.is_some() {
-            None
-        } else {
-            let plane = &self.plane;
-            let paired = !plane
-                .state()?
-                .gateways()
-                .map_err(crate::phone::plane_error)?
-                .is_empty();
-            match (&self.keys, paired) {
-                (Some(keys), true) => Some(crate::stage::SealInto {
+        let seal = if wire::StageSource::try_from(begin.source) == Ok(wire::StageSource::OsLibrary)
+            && let Some(keys) = &self.keys
+        {
+            let gateways = self.plane.library_state(|state| state.gateways())?;
+            if gateways.is_empty() {
+                None
+            } else {
+                Some(crate::stage::SealInto {
                     keys: keys.backup.clone(),
-                    area: plane.staging()?,
-                    upload: if begin.stream_backup
-                        && wire::StageSource::try_from(begin.source)
-                            == Ok(wire::StageSource::OsLibrary)
-                    {
-                        crate::phone::stream::open(self.me.clone(), &begin.media_type)
+                    area: self.plane.staging()?,
+                    upload: if begin.stream_backup {
+                        crate::phone::stream::open(self.me.clone(), &begin.media_type, &gateways)
                     } else {
                         None
                     },
-                    planned: if begin.os_ref.is_empty() {
-                        None
-                    } else {
-                        self.take_planned(&begin.os_ref)
-                    },
-                }),
-                _ => None,
+                    planned: self.take_planned(&begin.os_ref),
+                })
             }
+        } else {
+            None
         };
         Ok(crate::stage::Doors {
             store,
@@ -3044,17 +3037,13 @@ impl HandleState {
                 sealed,
             } => {
                 let plane = &self.plane;
-                let ledger = plane.state()?;
                 let in_store = self.bytes().is_some_and(|door| {
                     door.store()
                         .is_complete(centraid_blobs::ContentHash::from_bytes(*h.as_bytes()))
                         .unwrap_or(false)
                 });
-                let already_held = in_store
-                    || ledger
-                        .local(&h)
-                        .map_err(crate::phone::plane_error)?
-                        .is_some();
+                let already_held =
+                    in_store || plane.library_state(|ledger| ledger.local(&h))?.is_some();
                 let local = centraid_vault::backup::state::LocalBytes {
                     hash: h,
                     source: centraid_vault::backup::state::LocalSource::Os,
@@ -3073,15 +3062,15 @@ impl HandleState {
                             )
                         })
                         .collect::<Vec<_>>();
-                    ledger
-                        .stage_library(&local, &sealed.refs, &staged)
-                        .map_err(crate::phone::plane_error)?;
+                    plane.library_state(|ledger| {
+                        ledger.stage_library(&local, &sealed.refs, &staged)
+                    })?;
+                    if sealed.batch && !staged.is_empty() {
+                        crate::phone::stream::queued(plane, &media_type, &sealed);
+                    }
                 } else {
-                    ledger
-                        .put_local(&local)
-                        .map_err(crate::phone::plane_error)?;
+                    plane.library_state(|ledger| ledger.put_local(&local))?;
                 }
-                let _ = &media_type;
                 let hash = h.to_hex();
                 let derivatives = self.with_vault(|vault| Ok(vault.derivatives_of(&hash)?))?;
                 Ok(wire::StageHandle {

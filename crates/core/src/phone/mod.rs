@@ -196,6 +196,7 @@ pub struct Plane {
     /// The gateway tokens the shell handed over (#1191, E12), in memory only.
     tokens: std::sync::Mutex<link::Tokens>,
     stream: std::sync::Mutex<Option<stream::Connection>>,
+    library_ledger: std::sync::Mutex<Option<DeviceState>>,
     coverage: std::sync::Mutex<Option<status::Coverage>>,
     /// What the last drain request told this core, kept for the status read, which carries no
     /// request of its own: the member's rule and the link as that pass saw them. In memory
@@ -227,6 +228,7 @@ impl Plane {
             pretend_free: std::sync::atomic::AtomicU64::new(u64::MAX),
             tokens: std::sync::Mutex::new(link::Tokens::new()),
             stream: std::sync::Mutex::new(None),
+            library_ledger: std::sync::Mutex::new(None),
             coverage: std::sync::Mutex::new(None),
             conditions: std::sync::Mutex::new(None),
             snapshot_owed: std::sync::atomic::AtomicBool::new(false),
@@ -263,6 +265,7 @@ impl Plane {
 
     /// Stop opportunistic transfers until the next pass supplies current link and rule facts.
     pub fn pause_streams(&self) {
+        self.finish_library_reads();
         self.conditions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -379,6 +382,7 @@ impl Plane {
 
     /// Replace the gateway tokens held in memory (#1191, E12).
     pub fn set_tokens(&self, tokens: link::Tokens) {
+        self.finish_library_reads();
         self.stream
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -464,6 +468,28 @@ impl Plane {
         {
             tracing::warn!(%error, "the scratch directory could not be removed");
         }
+    }
+
+    pub(crate) fn library_state<T>(
+        &self,
+        f: impl FnOnce(&DeviceState) -> centraid_vault::backup::Result<T>,
+    ) -> Result<T> {
+        let mut slot = self
+            .library_ledger
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = match slot.as_ref() {
+            Some(state) => state,
+            None => slot.insert(self.state()?),
+        };
+        f(state).map_err(plane_error)
+    }
+
+    pub(crate) fn finish_library_reads(&self) {
+        self.library_ledger
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
     }
 
     /// Open the device state, creating it when absent.

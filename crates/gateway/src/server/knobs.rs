@@ -32,6 +32,7 @@ pub struct Knobs {
     full: AtomicBool,
     too_large: AtomicBool,
     lying: AtomicBool,
+    bundle_calls: AtomicU64,
     exists_calls: AtomicU64,
     exists_names: AtomicU64,
     commits: Mutex<Vec<u64>>,
@@ -152,6 +153,14 @@ impl Knobs {
     /// Whether `exists` lies.
     pub(crate) fn lies(&self) -> bool {
         self.lying.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn note_bundle(&self) {
+        self.bundle_calls.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn bundle_calls(&self) -> u64 {
+        self.bundle_calls.load(Ordering::Relaxed)
     }
 
     /// Note one `exists` call about `names` names.

@@ -241,6 +241,7 @@ pub struct Staged {
 }
 
 /// The device state database.
+#[derive(Debug)]
 pub struct DeviceState {
     connection: Connection,
     path: PathBuf,
@@ -1086,6 +1087,21 @@ impl DeviceState {
             "DELETE FROM staged WHERE name = ?1",
             [name.as_bytes().as_slice()],
         )?;
+        Ok(())
+    }
+
+    pub fn unstage_many(&self, names: &[Name]) -> Result<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let tx = self.connection.unchecked_transaction()?;
+        {
+            let mut delete = tx.prepare("DELETE FROM staged WHERE name = ?1")?;
+            for name in names {
+                delete.execute([name.as_bytes().as_slice()])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 

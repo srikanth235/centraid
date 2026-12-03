@@ -25,18 +25,22 @@ Keep the compatibility test at the published recovery boundary. Chunk geometry, 
 
 ### Measuring first setup
 
-Run `cargo test --release -p centraid-core --test backup_volume -- --ignored --nocapture --test-threads=1`. The fixture groups up to 64 source records per import. Times are observations only. The transfer interval includes discovery when the phone is paired first. For a previously discovered library, add the initial walk to get the combined work. Restore includes the replacement phone's work and byte checks.
+Run `cargo test --release -p centraid-core --test backup_volume -- --ignored --nocapture --test-threads=1`. The fixture groups up to 64 source records per import. Pairing itself is outside the timer. With pairing first, the timer starts after the initial records checkpoint and includes discovery. For an existing library, add the earlier walk to the paired work to get the combined time. The replacement interval ends after restoring records and fetching media. The test then checks every restored length and hash separately.
 
-One development-machine run with other builds active gave the following elapsed seconds. The gateway ran locally. Synthetic byte generation and hashing are included. The numbers are unsuitable for a mobile ETA.
+The table shows seconds for one optimized run per version on the same development machine with a local gateway, without the workspace suite running. The serial version was `cb67d50f7`. Both include synthetic byte generation and independent hashing. Phone speed and run-to-run variation are unmeasured.
 
-| 1 GiB input | Prior discovery | Work while paired | Replacement |
-| --- | ---: | ---: | ---: |
-| One video, paired first | — | 22.1 | 15.3 |
-| 1,024 photos, paired first | — | 43.2 | 34.0 |
-| One video, discovered first | 1.7 | 29.5 | 18.1 |
-| 1,024 photos, discovered first | 21.4 | 75.5 | 34.2 |
+| 1 GiB input | Serial paired work | Grouped paired work | Grouped prior discovery | Grouped replacement |
+| --- | ---: | ---: | ---: | ---: |
+| One video, paired first | 11.7 | 11.1 | — | 9.4 |
+| 1,024 photos, paired first | 24.2 | 21.1 | — | 20.9 |
+| One video, discovered first | 11.7 | 11.1 | 1.6 | 9.4 |
+| 1,024 photos, discovered first | 24.2 | 21.0 | 2.2 | 21.1 |
 
-For the next experiment (target), count holdings calls, bundle calls, bytes resent after interruption and time until a note and the first original are independently recoverable. Compare a bounded group of names and frames against today's serial stream on the same link. With all chunks missing, two sequential calls per chunk add roughly 41 seconds for 1,024 photos at 20 ms round-trip latency, or 10 seconds for 256 video chunks. Those are illustrative latency costs before transfer and other requests. Preserve the byte ceiling, transfer rules, confirmed publication and restart behavior. Record phone energy, memory, foreground responsiveness and thermals alongside throughput.
+Discovery before pairing took 1.6 seconds for the video and 3.1 seconds for photos in the serial run. With the workspace suite active the same serial executable took 31.8 and 100.2 seconds for the paired-first inputs. Keep timings diagnostic.
+
+Each large grouped case measured 128 holdings checks and 128 bundles during library reads. This excludes calls during ordinary drains, publication and restore. The serial loop issued one check and one upload per missing chunk, implying 512 calls for the video and 2,048 for photos. At an illustrative 20 ms per sequential round trip, the reduction would save about 5 and 36 seconds of waiting respectively. Actual savings depend on the link and device. The tests bound calls and check reuse, refused groups, restart, transfer policy changes and a tiny staging budget.
+
+The next experiment (target) is to measure time to the first independently recoverable note and original on phones, then compare overlapping sealing and transmission under a memory ceiling. Record retransmission, gateway calls across the whole pass, energy, foreground responsiveness and thermals alongside throughput. Preserve transfer rules, confirmed publication and restart behavior.
 
 ## Existing durability checks
 

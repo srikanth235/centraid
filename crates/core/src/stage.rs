@@ -71,9 +71,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::phone::stream::{Outcome, Upload};
 use centraid_api_proto::core_v1 as wire;
 use centraid_media::sealed::{self, BackupKeys, CHUNK_BYTES, Class, Name, PlaintextHash, Ref};
 use centraid_vault::backup::staging::Staging as StagingArea;
+use centraid_vault::backup::store::Outgoing;
 
 use crate::error::{CoreError, Result};
 
@@ -120,14 +122,12 @@ pub struct ExportArchiveInto {
     pub cancelled: std::sync::Arc<AtomicBool>,
 }
 
-pub(crate) type Upload = Box<dyn FnMut(&centraid_vault::backup::store::Outgoing) -> bool + Send>;
-
 /// The staging area a library item is sealed into.
 pub struct SealInto {
     pub keys: BackupKeys,
     pub area: std::sync::Arc<StagingArea>,
     /// What the last pass planned for this item, when it asked for it. An item no pass asked
-    /// for is only hashed.
+    /// for can also stream during eligible discovery.
     pub planned: Option<Planned>,
     pub(crate) upload: Option<Upload>,
 }
@@ -157,6 +157,7 @@ pub struct StagedChunk {
 /// chunks that were staged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OsChunks {
+    pub(crate) batch: bool,
     pub refs: Vec<Ref>,
     pub staged: Vec<StagedChunk>,
 }
@@ -164,13 +165,14 @@ pub struct OsChunks {
 /// The chunks of a library original, sealed as the item streams past (spec §6.4).
 ///
 /// A chunk is sealed once, its ref is kept whatever happens next, and its object is staged only if
-/// a gateway is owed it and the budget has room. **Dropped before [`Self::finish`] accepted it, it
+/// a gateway may need it and the budget has room. **Dropped before [`Self::finish`] accepted it, it
 /// removes the files it made**: a stream that broke or did not hash to its item leaves nothing.
 pub struct ChunkSealer {
     keys: BackupKeys,
     area: std::sync::Arc<StagingArea>,
     plan: Option<Planned>,
     upload: Option<Upload>,
+    pending: Vec<Outgoing>,
     buffer: Vec<u8>,
     refs: Vec<Ref>,
     staged: Vec<StagedChunk>,
@@ -185,6 +187,7 @@ impl ChunkSealer {
             area: into.area,
             plan: into.planned,
             upload: into.upload,
+            pending: Vec::new(),
             buffer: Vec::new(),
             refs: Vec::new(),
             staged: Vec::new(),
@@ -216,24 +219,47 @@ impl ChunkSealer {
         {
             return;
         }
-        let frame = centraid_vault::backup::store::Outgoing {
+        let frame = Outgoing {
             name: sealed.name,
             digest: sealed.reference().digest,
             bytes: sealed.object,
         };
-        if let Some(send) = self.upload.as_mut() {
-            if send(&frame) {
-                return;
+        if self.upload.is_some() {
+            self.pending.push(frame);
+            if self.pending.len() == 2 {
+                self.flush();
             }
-            self.upload = None;
+        } else {
+            self.stage(frame);
         }
+    }
+
+    fn flush(&mut self) {
+        let Some(upload) = &self.upload else { return };
+        if self.pending.is_empty() {
+            return;
+        }
+        let frames = std::mem::take(&mut self.pending);
+        match upload.send(frames, &self.area, self.refs.len() == 1) {
+            Outcome::Sent => {}
+            Outcome::Stage(frame) => self.stage(frame),
+            Outcome::Failed(remaining) => {
+                self.upload = None;
+                for frame in remaining {
+                    self.stage(frame);
+                }
+            }
+        }
+    }
+
+    fn stage(&mut self, frame: Outgoing) {
         if self.full {
             return;
         }
-        let fresh = !self.area.path_of(&sealed.name).exists();
-        match self.area.put(&sealed.name, &frame.bytes) {
+        let fresh = !self.area.path_of(&frame.name).exists();
+        match self.area.put(&frame.name, &frame.bytes) {
             Ok(path) => self.staged.push(StagedChunk {
-                name: sealed.name,
+                name: frame.name,
                 path,
                 size: frame.bytes.len() as u64,
                 fresh,
@@ -264,8 +290,10 @@ impl ChunkSealer {
         {
             return None;
         }
+        self.flush();
         self.kept = true;
         Some(OsChunks {
+            batch: self.upload.is_some(),
             refs: std::mem::take(&mut self.refs),
             staged: std::mem::take(&mut self.staged),
         })

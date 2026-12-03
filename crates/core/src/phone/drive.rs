@@ -372,6 +372,7 @@ pub(crate) fn run_cancellable(
     let plane = handle.plane();
     let conditions = Conditions::of(request);
     plane.remember(conditions);
+    plane.finish_library_reads();
     let state = plane.state()?;
     let staging = plane.staging()?;
     if let Some(epoch) = super::superseded_everywhere(&state)? {
