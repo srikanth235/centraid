@@ -254,6 +254,9 @@ pub(crate) const RESOLVE_WAITING_SQL: &str = "UPDATE mention SET to_id = ?1
             AND EXISTS (SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind
                          WHERE e.id = ?1 AND k.linkable = 1 AND e.deleted_at IS NULL)";
 
+/// A compiled row: `(to_id, pin_id)`.
+type Row = (Option<Vec<u8>>, Option<Vec<u8>>);
+
 /// Compile one text again: all its rows, from the words and the pins alone.
 fn rebuild(
     connection: &Connection,
@@ -291,7 +294,7 @@ fn rebuild(
             }
             _ => None,
         };
-        let rows: Vec<(Option<Vec<u8>>, Option<Vec<u8>>)> = if let Some(target) = pinned {
+        let rows: Vec<Row> = if let Some(target) = pinned {
             vec![(Some(target.clone()), Some(target))]
         } else {
             let targets = named
@@ -816,7 +819,7 @@ mod year_three {
                     "mentions": [{ "title": "Person 8", "id": twin }] }),
         );
         assert!(pinned <= b + 6, "{pinned} against {b}");
-        let held: Vec<(Option<Vec<u8>>, Option<Vec<u8>>)> = big
+        let held: Vec<super::Row> = big
             .vault
             .read(|c| {
                 Ok(
@@ -868,12 +871,11 @@ mod year_three {
                     let mut plan = connection.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
                     let rows = plan
                         .query_map(
-                            rusqlite::params![vec![0_u8; 16], "", vec![0_u8; 16]]
-                                [..sql.matches('?').count()]
-                                .iter()
-                                .copied()
-                                .collect::<Vec<_>>()
-                                .as_slice(),
+                            rusqlite::params_from_iter(
+                                [vec![0_u8; 16], vec![0_u8; 16]]
+                                    .into_iter()
+                                    .take(sql.matches('?').count()),
+                            ),
                             |row| row.get::<_, String>(3),
                         )?
                         .collect::<rusqlite::Result<Vec<_>>>()?;
