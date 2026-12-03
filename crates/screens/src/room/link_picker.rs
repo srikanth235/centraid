@@ -328,7 +328,7 @@ fn kind_word(kind: &str) -> String {
         "event" => shared::link_kind_event(EN),
         "photo" => shared::link_kind_photo(EN),
         "task" => shared::link_kind_task(EN),
-        "transaction" => shared::link_kind_transaction(EN),
+        "transaction" | "txn" => shared::link_kind_transaction(EN),
         "workout" => shared::link_kind_workout(EN),
         "locker_item" => shared::link_kind_locker_item(EN),
         _ => shared::link_kind_item(EN),

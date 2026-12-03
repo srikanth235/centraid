@@ -48,3 +48,14 @@ room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
               item "Scan" sym="Camera" #attach/add/scan
         linked
           add "Add link" #footer/linked/add
+        mentioned_in "Around this"
+          row #around/01900000-0000-7000-8000-000000003070 "Sunset Picnic" meta="Event · Same place" menu_key
+            menu #around/01900000-0000-7000-8000-000000003070/menu
+              section
+                item "Link" #around/01900000-0000-7000-8000-000000003070/link
+                item "Hide" #around/01900000-0000-7000-8000-000000003070/hide
+          row #around/01900000-0000-7000-8000-000000003030 "Homed Whiteboard Snap" meta="Photo · Around the same time" menu_key
+            menu #around/01900000-0000-7000-8000-000000003030/menu
+              section
+                item "Link" #around/01900000-0000-7000-8000-000000003030/link
+                item "Hide" #around/01900000-0000-7000-8000-000000003030/hide
