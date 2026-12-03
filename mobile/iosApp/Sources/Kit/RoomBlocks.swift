@@ -866,23 +866,101 @@ private struct RoomContextMenuModifier: ViewModifier {
     }
 }
 
+/// A TRAILING SWIPE REVEALS ITS KEY AND NEVER PERFORMS IT: no full swipe, so a slip never trashes a
+/// row, the same rule as Android's `KitSwipeRow`. The key's tap commits.
+enum RoomSwipeMath {
+    static let keyWidth: CGFloat = 76
+
+    /// How far the row has slid toward its leading edge, between shut and the key's width.
+    static func reach(translation: CGFloat, wasOpen: Bool) -> CGFloat {
+        min(keyWidth, max(0, (wasOpen ? keyWidth : 0) - translation))
+    }
+
+    /// Whether the row rests open on its key when the finger lifts: past half the key.
+    static func restsOpen(translation: CGFloat, wasOpen: Bool) -> Bool {
+        reach(translation: translation, wasOpen: wasOpen) > keyWidth / 2
+    }
+}
+
+/// A TRAILING SWIPE DRAWN BY HAND: `.swipeActions` acts only inside a `List`, and a room lays its
+/// rows in a lazy stack, so there the system swipe was silently dropped.
 private struct RoomSwipeModifier: ViewModifier {
     let swipe: Centraid_Core_V1_RoomSwipe?
     let onTap: (String) -> Void
 
     func body(content: Content) -> some View {
         if let swipe, !swipe.selectorID.isEmpty {
-            content.swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                Button(role: .destructive) {
-                    onTap(swipe.selectorID)
-                } label: {
-                    Text(swipe.label.isEmpty ? KitWords.DELETE : swipe.label)
-                }
-                .accessibilityIdentifier(swipe.selectorID)
-            }
+            content.modifier(RoomTrailingSwipe(swipe: swipe, onTap: onTap))
         } else {
             content
         }
+    }
+}
+
+private struct RoomTrailingSwipe: ViewModifier {
+    let swipe: Centraid_Core_V1_RoomSwipe
+    let onTap: (String) -> Void
+
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.rowInCard) private var inCard
+    @State private var reach: CGFloat = 0
+    @State private var isOpen = false
+
+    private var label: String { swipe.label.isEmpty ? KitWords.DELETE : swipe.label }
+    /// A trailing swipe runs toward the leading edge, which is the right in right-to-left.
+    private var toward: CGFloat { direction == .rightToLeft ? -1 : 1 }
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if isOpen {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { setOpen(false) }
+                }
+            }
+            .background(reach > 0 ? (inCard == .no ? Surface.page : Surface.card) : .clear)
+            .offset(x: -reach * toward)
+            .background(alignment: .trailing) {
+                if reach > 0 {
+                    Button(action: commit) {
+                        Text(label)
+                            .kitType(.meta)
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 12)
+                            .frame(width: reach)
+                            .frame(maxHeight: .infinity)
+                            .clipped()
+                    }
+                    .buttonStyle(.plain)
+                    .background(StateColor.red.fill)
+                    .accessibilityIdentifier(swipe.selectorID)
+                }
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 16)
+                    .onChanged { value in
+                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                        reach = RoomSwipeMath.reach(translation: value.translation.width * toward, wasOpen: isOpen)
+                    }
+                    .onEnded { value in
+                        guard reach > 0 || isOpen else { return }
+                        setOpen(RoomSwipeMath.restsOpen(translation: value.translation.width * toward, wasOpen: isOpen))
+                    }
+            )
+            .accessibilityAction(named: Text(label)) { onTap(swipe.selectorID) }
+    }
+
+    private func setOpen(_ open: Bool) {
+        withAnimation(.snappy) {
+            reach = open ? RoomSwipeMath.keyWidth : 0
+            isOpen = open
+        }
+    }
+
+    private func commit() {
+        setOpen(false)
+        onTap(swipe.selectorID)
     }
 }
 
