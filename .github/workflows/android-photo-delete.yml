@@ -42,8 +42,10 @@ jobs:
           rust: "true"
           rust-targets: x86_64-linux-android
           cargo-cache: android-photo-delete
-      - name: Accept the Android SDK licences
-        run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Accept the Android SDK licences and install the NDK the core build needs
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" > /dev/null
       - name: Build the x86_64 core the emulator loads
         run: mobile/scripts/android-core.sh x86_64
       - name: Let the emulator use KVM
@@ -59,7 +61,11 @@ jobs:
           echo no | "$sdk/avdmanager" create avd -n photo -k "system-images;android-34;google_apis;x86_64" --force
           nohup "${ANDROID_HOME}/emulator/emulator" -avd photo -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > emulator.log 2>&1 &
           "${ANDROID_HOME}/platform-tools/adb" wait-for-device
-          until [ "$("${ANDROID_HOME}/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; do sleep 5; done
+          for _ in $(seq 1 120); do
+            [ "$("${ANDROID_HOME}/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && exit 0
+            sleep 5
+          done
+          echo "::error::the emulator did not finish booting"; exit 1
       - name: Run the instrumented photo-delete test
         working-directory: mobile
         run: ./gradlew -Pcentraid.android=true :androidApp:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.centraid.android.session.RollDeletionsEmulatorTest --no-daemon --stacktrace
