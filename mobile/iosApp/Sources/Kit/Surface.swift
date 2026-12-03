@@ -265,6 +265,7 @@ extension View {
     /// every figure a member reads in a row do not hold: they stay whole by wrapping or shrinking.
     func kitHeld() -> some View {
         dynamicTypeSize(...Theme.reflowSize)
+            .accessibilityIdentifier("kit-held")
     }
 }
 

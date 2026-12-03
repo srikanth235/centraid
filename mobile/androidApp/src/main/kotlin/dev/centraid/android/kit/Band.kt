@@ -115,7 +115,7 @@ public fun HomeBand(
                 // both are Rust's words.
                 spoken = place.spoken,
                 selected = place.selected,
-                testTag = "home-band-${place.tab}",
+                testTag = place.tab,
                 onPress = { onSelect(place.tab) },
                 modifier = Modifier.weight(1f),
             )
