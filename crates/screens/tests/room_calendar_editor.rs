@@ -465,7 +465,7 @@ fn a_phone_calendar_says_why_it_has_no_trash_until_its_follow_stops() {
         .find_map(|store| store.fills)
         .expect("the phone calendar fills a calendar");
     let page = render(&open(&handle, &format!("calendar/calendar/{home}/edit")));
-    assert!(page.contains("Read from your phone"), "{page}");
+    assert!(page.contains("Connected from your phone"), "{page}");
     assert!(!page.contains("Move to trash"), "{page}");
 
     let stopped = handle

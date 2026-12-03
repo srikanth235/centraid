@@ -138,7 +138,7 @@ fn every_more_sheet_is_titled_tiled_and_in_board_order() {
         "health",
         "Health",
         &[
-            "Follow Health",
+            "Connect Health | Changes on your phone come in. Nothing here is written back.",
             "Vitals | Weight, blood pressure, glucose",
             "Workout kinds | Names for your workouts",
             "Export | Daily totals and workouts as a spreadsheet",
@@ -150,8 +150,8 @@ fn every_more_sheet_is_titled_tiled_and_in_board_order() {
         "docs",
         "Docs",
         &[
-            "Follow a folder",
-            "Followed folders | Folders read from Files",
+            "Connect a folder | Changes on your phone come in. Nothing here is written back.",
+            "Connected folders | Folders read from Files",
             "Export | Your files as one archive",
             "Trash | 30 days, then erased",
         ],
@@ -161,7 +161,7 @@ fn every_more_sheet_is_titled_tiled_and_in_board_order() {
         "calendar",
         "Calendar",
         &[
-            "Follow Calendars",
+            "Connect Calendar | Changes on your phone come in. Nothing here is written back.",
             "Import .ics | Events from a calendar file",
             "Export",
             "Trash | 30 days, then erased",
@@ -169,7 +169,7 @@ fn every_more_sheet_is_titled_tiled_and_in_board_order() {
     );
 }
 
-/// Stop following is the one confirm the boards draw with Cancel beside a filled red button
+/// Disconnect is the one confirm the boards draw with Cancel beside a filled red button
 /// (CalendarStopPhone, PeopleStopContacts; W-11); a delete keeps the stacked outline.
 #[test]
 fn stop_following_confirms_side_by_side_filled() {

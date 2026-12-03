@@ -13,7 +13,6 @@ catalog! {
     plain tab_library = ("Library", "Library");
     plain tab_collections = ("Collections", "Collections");
 
-    plain more_camera_roll = ("Camera roll", "Camera roll");
     plain more_export = ("Export", "Export");
 
     plain search_placeholder = ("Search photos", "Search photos");
@@ -61,7 +60,7 @@ catalog! {
     plain section_details = ("Details", "Details");
 
     plain empty_library_title = ("No photos yet", "No photos yet");
-    plain empty_library_body = ("Follow the camera roll or add a photo.", "Follow the camera roll or add a photo.");
+    plain empty_library_body = ("Connect Photos or add a photo.", "Connect Photos or add a photo.");
     plain empty_albums_title = ("No albums yet", "No albums yet");
     plain empty_albums_body = ("Group photos into albums without moving them.", "Group photos into albums without moving them.");
     plain empty_album_title = ("Album is empty", "Album is empty");
@@ -154,7 +153,6 @@ catalog! {
     plain edited_copy_body = ("Choose the edited image. A new photo links to this one and keeps its date and place. The original stays unchanged.", "Choose the edited image. A new photo links to this one and keeps its date and place. The original stays unchanged.");
     plain edited_copy_choose = ("Choose edited photo", "Choose edited photo");
     plain edited_copy_source_invalid = ("Choose a photo to add an edited copy.", "Choose a photo to add an edited copy.");
-    plain camera_roll_note = ("Camera roll following runs on this phone.", "Camera roll following runs on this phone.");
 
     plain free_up_space_title = ("Free up space", "Free up space");
     plain free_up_space_eligibility = ("Only backed-up photos not kept in an album are eligible.", "Only backed-up photos not kept in an album are eligible.");

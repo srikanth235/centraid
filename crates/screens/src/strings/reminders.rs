@@ -38,9 +38,7 @@ catalog! {
     plain add_subtask = ("Add subtask", "Add subtask");
     plain add_list = ("New list", "New list");
     plain edit_task = ("Edit reminder", "Edit reminder");
-    plain more_following = ("Phone reminders", "Phone reminders");
     plain more_export = ("Export", "Export");
-    plain follow_note = ("Reminders follows your phone reminders on the next pass.", "Reminders follows your phone reminders on the next pass.");
     plain empty_title = ("Nothing here", "Nothing here");
     plain empty_body = ("Add a reminder or pick another list.", "Add a reminder or pick another list.");
     plain empty_completed_body = ("Finished reminders appear here.", "Finished reminders appear here.");

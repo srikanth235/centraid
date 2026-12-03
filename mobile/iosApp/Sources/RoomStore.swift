@@ -1152,7 +1152,7 @@ final class RoomStore: ObservableObject {
             return true
         }) else { return nil }
         let payload: [String: Any] = [
-            "origin": ["ref": "camera-roll", "label": "Camera roll", "cursor": cursor],
+            "origin": ["ref": "camera-roll", "label": "Photos", "cursor": cursor],
             "records": records,
             "complete": complete,
             "has_more": hasMore,
