@@ -151,7 +151,9 @@ pub const TABLES: &[(&str, Role)] = &[
     ),
     (
         "around_hidden",
-        Role::Outside("D3: a hidden pair names two items and belongs to neither; it has its own verbs and Undo"),
+        Role::Outside(
+            "D3: a hidden pair names two items and belongs to neither; it has its own verbs and Undo",
+        ),
     ),
     (
         "txn_match_dismissal",

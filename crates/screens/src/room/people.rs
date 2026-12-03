@@ -451,7 +451,7 @@ fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) 
         .int("now", now)
         .text(
             "now_text",
-            &now_text.get(..16).unwrap_or(&now_text).replace(' ', "T"),
+            now_text.get(..16).unwrap_or(&now_text).replace(' ', "T"),
         )
         .day("today", &today);
     let Ok(answer) = b.run(&reads::DERIVED_CONTACTS, &args) else {
