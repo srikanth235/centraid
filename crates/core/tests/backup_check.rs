@@ -284,6 +284,16 @@ fn removal_reopens_the_reviewed_original_even_after_a_successful_check() {
     assert_eq!(shown.items.len(), 1);
     assert!(!shown.verified);
     assert!(review(shown.items.clone()).verified);
+    let ledger = phone.plane().state().unwrap();
+    ledger
+        .defer_assets(
+            0,
+            &[("photo".to_owned(), "motion.inCloud".to_owned())].into(),
+        )
+        .unwrap();
+    assert!(review(Vec::new()).items.is_empty());
+    assert!(!review(shown.items.clone()).verified);
+    ledger.resolve_assets(&["photo".to_owned()]).unwrap();
     let mut changed = shown.items.clone();
     changed[0].os_ref = "another".to_owned();
     assert!(!review(changed).verified);
@@ -378,4 +388,51 @@ fn reading_yesterdays_notes_preserves_todays_vault_and_writer() {
     assert_eq!(after["note"].len(), before["note"].len() + 1);
     assert!(before["note"].iter().all(|row| after["note"].contains(row)));
     assert_eq!(gateway.writer(&vault_id()), writer);
+}
+
+#[test]
+fn an_edited_library_group_is_never_offered_even_without_a_stage_flag() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    for id in ["plain", "edited#r1700000000000", "edited#camera"] {
+        let bytes = id.as_bytes();
+        let staged = stage(&phone, library("image/jpeg", id, bytes, false), bytes);
+        command(
+            &phone,
+            "follow.camera_roll",
+            &serde_json::json!({
+                "origin":{"ref":"camera-roll","label":"Camera roll","device_id":"this-phone"},
+                "records":[{"external_id":id,"device_id":"this-phone","size":bytes.len(),
+                "fields":{"blob":staged.content_hash,"media_type":"image/jpeg","taken_at":"2000-01-01T00:00:00Z"}}],
+                "complete":false
+            }),
+            id,
+        );
+    }
+    drain(&phone, at_home());
+    for id in ["plain", "edited#r1700000000000", "edited#camera"] {
+        stage(
+            &phone,
+            library("image/jpeg", id, id.as_bytes(), false),
+            id.as_bytes(),
+        );
+    }
+    drain(&phone, at_home());
+    assert_eq!(
+        only(&check(&phone, at_home_check())).verdict,
+        Verdict::Opens as i32
+    );
+    let wire::response::Kind::Releasable(batch) = ask(
+        &phone,
+        wire::request::Kind::Releasable(wire::ReleasableRequest {
+            limit: 10,
+            verify: Vec::new(),
+        }),
+    ) else {
+        panic!("release")
+    };
+    assert_eq!(batch.items.len(), 1);
+    assert_eq!(batch.items[0].os_ref, "plain");
 }

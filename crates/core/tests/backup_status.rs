@@ -319,3 +319,55 @@ fn read_back_damage_drives_repairing_until_repaired() {
         "clean repair must clear DestinationReach::Repairing: {after_repair:?}"
     );
 }
+
+#[test]
+fn complete_library_items_group_source_resources_and_exclude_waiting_assets() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    followed_library_photo(&phone, "edited", "image/jpeg", b"render");
+    followed_library_photo(&phone, "edited#camera", "image/jpeg", b"camera");
+    followed_library_photo(&phone, "duplicate", "image/jpeg", b"render");
+    let first = drain(&phone, at_home());
+    assert_eq!(status(&phone).library_confirmed, Some(0));
+    for item in first.need_bytes {
+        let bytes = if item.os_ref == "edited#camera" {
+            b"camera"
+        } else {
+            b"render"
+        };
+        stage(
+            &phone,
+            library("image/jpeg", &item.os_ref, bytes, false),
+            bytes,
+        );
+    }
+    drain(&phone, at_home());
+    let status_before = status(&phone);
+    assert_eq!(
+        (status_before.library_total, status_before.library_confirmed),
+        (2, Some(2))
+    );
+    let ledger = phone.plane().state().unwrap();
+    ledger
+        .defer_assets(
+            0,
+            &[
+                ("edited".into(), "motion.inCloud".into()),
+                ("unseen".into(), "access".into()),
+            ]
+            .into(),
+        )
+        .unwrap();
+    let waiting = status(&phone);
+    assert_eq!(waiting.library_waiting, 2);
+    assert_eq!(
+        (waiting.library_total, waiting.library_confirmed),
+        (3, Some(1))
+    );
+    ledger
+        .resolve_assets(&["edited".into(), "unseen".into()])
+        .unwrap();
+    assert_eq!(status(&phone).library_confirmed, Some(2));
+}

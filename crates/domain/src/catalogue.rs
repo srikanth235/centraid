@@ -1305,6 +1305,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "create",
         "note.create",
         &[
+            opt("assets", Ty::List),
             opt("body", Ty::Text),
             opt("format", Ty::OneOf(&["markdown", "plain"])),
             mint("id"),

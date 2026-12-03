@@ -66,6 +66,7 @@ fn the_device_state_keeps_pending_discovery_removals() {
             "local_bytes",
             "media_receipt",
             "node",
+            "partial_receipt",
             "pending_content",
             "pinned_checkpoint",
             "record_attempt",
@@ -86,7 +87,7 @@ fn the_device_state_keeps_pending_discovery_removals() {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("version"),
     );
-    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 5));
+    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 6));
     assert_eq!(STATE_APPLICATION_ID, 0x4342_5332);
 }
 

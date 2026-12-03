@@ -252,7 +252,6 @@ enum PhoneLibrary {
         }
         var begin = StageDoor.Begin(mediaType: mediaType, byteSize: asked.byteSize)
         begin.osRef = asked.ref
-        begin.osEdited = LibraryRefs.witness(of: asked.ref) != nil
         begin.ownerVaultID = ownerVaultID
         let stageOutcome = await withTaskCancellationHandler {
             await StageDoor.stage(core, begin, read: { max in

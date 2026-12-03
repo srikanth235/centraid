@@ -34,7 +34,6 @@ enum StageDoor {
         /// A PhotoKit local identifier with its role suffix, for bytes the
         /// operating system's library holds: no second copy is kept.
         var osRef = ""
-        var osEdited = false
         /// A derivative: the original's content hash (64 hex) and the tier.
         var forHash = ""
         var tier = ""
@@ -57,7 +56,6 @@ enum StageDoor {
         frame.source = !begin.exportJobID.isEmpty ? .exportArchive : (begin.hashOnly ? .hashOnly : (begin.osRef.isEmpty ? .owned : .osLibrary))
         frame.streamBackup = frame.source == .osLibrary
         frame.osRef = begin.osRef
-        frame.osEdited = begin.osEdited
         frame.forHash = raw(begin.forHash)
         frame.tier = begin.tier
         frame.exportJobID = begin.exportJobID

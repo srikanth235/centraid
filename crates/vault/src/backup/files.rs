@@ -32,21 +32,25 @@ pub mod measurements {
     pub static CHUNK_QUERIES: AtomicUsize = AtomicUsize::new(0);
 
     pub fn missing_photos(vault: &crate::Vault, count: usize) -> crate::error::Result<()> {
+        photo_rows(vault, count, 1_048_576)
+    }
+
+    pub fn photo_rows(vault: &crate::Vault, count: usize, size: i64) -> crate::error::Result<()> {
         let now = vault.clock().now_text();
         let ms = vault.clock().now_ms();
         vault.commit(|tx| {
             let mut insert = tx
                 .connection()
-                .prepare("INSERT INTO blob(hash,size) VALUES (?1,1048576)")?;
+                .prepare("INSERT INTO blob(hash,size) VALUES (?1,?2)")?;
             let mut photo = tx.connection().prepare(
                 "INSERT INTO photo(id,blob,media_type,form,effective_at)
                  VALUES (?1,?2,'image/jpeg','photo',?3)",
             )?;
-            for _ in 0..count {
+            for index in 0..count {
                 let id = vault.ids().next();
-                let h = blake3::hash(id.as_bytes());
+                let h = blake3::hash(&(index as u64).to_le_bytes());
                 tx.insert_entity(&id, crate::model::Kind::Photo, "", &now)?;
-                insert.execute([h.as_bytes().as_slice()])?;
+                insert.execute(rusqlite::params![h.as_bytes().as_slice(), size])?;
                 photo.execute(rusqlite::params![
                     crate::id::parse_id_bytes(&id)?,
                     h.as_bytes().as_slice(),
@@ -89,23 +93,43 @@ pub fn library_coverage(
     mut held: impl FnMut(&PlaintextHash) -> bool,
     waiting: &std::collections::BTreeSet<String>,
 ) -> Result<(u64, u64)> {
-    let rows=vault.read(|db|{
-        let mut q=db.prepare("SELECT s.device_id,s.external_id,p.blob,p.motion_blob FROM source s JOIN photo p ON p.id=s.entity_id WHERE s.system='camera_roll'")?;
-        let mut assets=std::collections::BTreeMap::new();
-        for row in q.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,[u8;32]>(2)?,r.get::<_,Option<[u8;32]>>(3)?)))? {
-            let (device,id,original,motion)=row?;
-            let asset=id.split_once('#').map_or(id.as_str(),|(prefix,_)|prefix);
-            let whole=held(&PlaintextHash::from_bytes(original)) && motion.is_none_or(|m|held(&PlaintextHash::from_bytes(m)));
-            let entry=assets.entry((device,asset.to_owned())).or_insert((false,true));
-            entry.0 |= asset==id;
-            entry.1 &= whole && !waiting.contains(asset);
+    let counts = vault.read(|db| {
+        let mut query = db.prepare(
+            "SELECT s.device_id, s.external_id, p.blob, p.motion_blob
+             FROM source s JOIN photo p ON p.id = s.entity_id
+             WHERE s.system = 'camera_roll'",
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, [u8; 32]>(2)?,
+                row.get::<_, Option<[u8; 32]>>(3)?,
+            ))
+        })?;
+        let mut assets = std::collections::BTreeMap::new();
+        let mut unseen = waiting.clone();
+        for row in rows {
+            #[cfg(feature = "backup-measurements")]
+            measurements::INVENTORY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let (device, id, original, motion) = row?;
+            let asset = id.split_once('#').map_or(id.as_str(), |(prefix, _)| prefix);
+            unseen.remove(asset);
+            let (primary, whole) = assets
+                .entry((device, asset.to_owned()))
+                .or_insert((false, true));
+            *primary |= asset == id;
+            *whole &= !waiting.contains(asset)
+                && held(&PlaintextHash::from_bytes(original))
+                && motion.is_none_or(|m| held(&PlaintextHash::from_bytes(m)));
         }
-        let mut unseen=waiting.clone();
-        for (_,asset) in assets.keys(){unseen.remove(asset);}
-        let pending_only=unseen.len();
-        Ok(((assets.len()+pending_only) as u64,assets.values().filter(|(primary,whole)|*primary && *whole).count() as u64))
+        let complete = assets
+            .values()
+            .filter(|(primary, whole)| *primary && *whole)
+            .count();
+        Ok(((assets.len() + unseen.len()) as u64, complete as u64))
     })?;
-    Ok(rows)
+    Ok(counts)
 }
 
 impl ContentFile {

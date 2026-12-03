@@ -183,6 +183,17 @@ fn overdue_trash_shared_attachment_and_committed_purge_restore_exactly() {
     let store = MemoryStore::new("desk");
     store.set_clock_ms(T0 * 2);
     rig.pair(&store);
+    let mut history = Vec::new();
+    let mut retain = || {
+        let head = store.head().unwrap().unwrap();
+        rig.state
+            .pin_checkpoint(store.gateway_id(), &head.name, T0 as i64)
+            .unwrap();
+        history.push((head.name, drill::dump(rig.vault()).unwrap()));
+    };
+    rig.snapshot(T0 - 1000);
+    finish(&rig.env(T0 - 1000), &store);
+    retain();
     act("entity.trash", &ids[0]);
     act("entity.trash", &ids[1]);
     rig.scratch.clock.advance_ms(31 * 86_400_000);
@@ -192,6 +203,7 @@ fn overdue_trash_shared_attachment_and_committed_purge_restore_exactly() {
         recovered(&rig, &store).get(&hash).map(Vec::as_slice),
         Some(body.as_slice())
     );
+    retain();
     act("entity.restore", &ids[1]);
     act("entity.purge", &ids[0]);
     rig.vault().collect_blobs().expect("collect");
@@ -201,6 +213,7 @@ fn overdue_trash_shared_attachment_and_committed_purge_restore_exactly() {
         recovered(&rig, &store).contains_key(&hash),
         "live renter protects the shared bytes"
     );
+    retain();
     act("entity.trash", &ids[1]);
     act("entity.purge", &ids[1]);
     rig.vault().collect_blobs().expect("last renter collected");
@@ -210,6 +223,42 @@ fn overdue_trash_shared_attachment_and_committed_purge_restore_exactly() {
         !recovered(&rig, &store).contains_key(&hash),
         "committed purge drops the last reference"
     );
+    let env = rig.env(T0 + 3000);
+    let mut outcome = None;
+    for _ in 0..256 {
+        outcome = centraid_vault::backup::retention::collect_window(&env, &store, 1).unwrap();
+        if outcome.is_some() {
+            break;
+        }
+    }
+    assert!(matches!(
+        outcome,
+        Some(centraid_vault::backup::retention::Collected::Done { .. })
+    ));
+    assert_eq!(history.len(), 3);
+    for (head, expected) in history {
+        let fresh = tempfile::tempdir().unwrap();
+        let restore = Restore::open(&rig.keys, &[&store], &head).unwrap();
+        let mut opened = false;
+        restore
+            .restore_all(
+                &fresh.path().join("vault.db"),
+                &mut |path| {
+                    let vault = Vault::open(path).unwrap();
+                    assert_eq!(drill::dump(&vault).unwrap(), expected);
+                    Ok(())
+                },
+                &mut |entry, bytes| {
+                    if entry.h == hash {
+                        assert_eq!(bytes, body);
+                        opened = true;
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert!(opened);
+    }
 }
 
 #[test]

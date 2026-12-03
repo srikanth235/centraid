@@ -160,11 +160,9 @@ message StageBegin {
   bytes for_hash = 5;
   // `thumb`, `preview` or `poster` (a video's still), set with `for_hash`.
   string tier = 6;
-  // THE MEMBER EDITED THIS ITEM IN THE LIBRARY (#1080, the root's ruling
-  // A20): `PHAsset.hasAdjustments` on iOS, and false on Android. The bytes
-  // streamed are the current rendition, not the camera's original, so the
-  // core never offers the item for deletion from the library
-  // (`ReleasableRequest`). Set only with `STAGE_SOURCE_OS_LIBRARY`.
+  // Older callers can additionally identify an edited library item here.
+  // Release checks also protect items with a rendition or camera-original ref.
+  // Set only with STAGE_SOURCE_OS_LIBRARY.
   bool os_edited = 7;
   // `STAGE_SOURCE_EXPORT_ARCHIVE` only. Rust minted `export_job_id` and
   // captured this `export_photo_id` + hash + size in the snapshot; the shell

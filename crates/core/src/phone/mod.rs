@@ -1454,7 +1454,11 @@ pub fn releasable(
         }
     }
     let mut items: Vec<(String, Vec<wire::Releasable>)> = Vec::new();
+    let waiting = state.waiting_ids().map_err(plane_error)?;
     for (item, locals) in by_ref {
+        if waiting.contains(&item) {
+            continue;
+        }
         let mut group = Vec::with_capacity(locals.len());
         let mut created = String::new();
         let whole = locals.iter().all(|local| {
@@ -1465,7 +1469,13 @@ pub fn releasable(
             // BACKED UP, ROW AND BYTES: an original whose chunks and row are in no gateway's
             // confirmed tree would, deleted from the library and lost with the phone, come back
             // nowhere. `oroot` is only ever confirmed at a root whose records were.
+            let rendition = local
+                .os_ref
+                .as_deref()
+                .and_then(|r| r.split_once('#'))
+                .is_some_and(|(_, part)| part == "camera" || part.starts_with('r'));
             let safe = !local.edited
+                && !rendition
                 && !is_recent(&file.created_at, now)
                 && !kept.contains(&local.hash.to_hex())
                 && fed > 0

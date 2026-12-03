@@ -25,7 +25,7 @@ use super::{Result, invariant};
 /// `CBS2`: this file is a backup device state.
 pub const STATE_APPLICATION_ID: i64 = 0x4342_5332;
 
-const STATE_VERSION: i64 = 5;
+const STATE_VERSION: i64 = 6;
 
 pub(super) mod walk;
 mod work;
@@ -305,7 +305,7 @@ fn has_state_header(connection: &Connection) -> Result<bool> {
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     match header {
-        (STATE_APPLICATION_ID, 3 | 4 | STATE_VERSION) => Ok(true),
+        (STATE_APPLICATION_ID, 3 | 4 | 5 | STATE_VERSION) => Ok(true),
         (0, 0) => Ok(false),
         _ => Err(invariant("unsupported backup device state format")),
     }
@@ -346,6 +346,10 @@ impl DeviceState {
             }
             if tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 4 {
                 tx.execute_batch(include_str!("state_ladder/005_work.sql"))?;
+                tx.pragma_update(None, "user_version", 5)?;
+            }
+            if tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 5 {
+                tx.execute_batch(include_str!("state_ladder/006_partial.sql"))?;
                 tx.pragma_update(None, "user_version", STATE_VERSION)?;
             }
             tx.commit()?;
@@ -610,10 +614,17 @@ impl DeviceState {
             if previous.is_some() && previous == current.as_ref() {
                 let mut remove =
                     tx.prepare("DELETE FROM media_receipt WHERE gateway_id=?1 AND hash=?2")?;
+                let mut partial =
+                    tx.prepare("DELETE FROM partial_receipt WHERE gateway_id=?1 AND hash=?2")?;
                 for hash in changed {
+                    partial.execute(params![gateway_id, hash.as_bytes().as_slice()])?;
                     remove.execute(params![gateway_id, hash.as_bytes().as_slice()])?;
                 }
             } else {
+                tx.execute(
+                    "DELETE FROM partial_receipt WHERE gateway_id=?1",
+                    [gateway_id],
+                )?;
                 tx.execute(
                     "DELETE FROM media_receipt WHERE gateway_id=?1",
                     [gateway_id],
@@ -1289,17 +1300,66 @@ impl DeviceState {
         Ok(previous)
     }
 
-    pub fn confirm_media_item(
+    pub(crate) fn partial_media(
         &self,
         gateway: &str,
         root: &Name,
-        hash: &PlaintextHash,
         class: Class,
-    ) -> Result<()> {
-        self.connection.execute(
-            "INSERT OR IGNORE INTO media_receipt(gateway_id, hash, class) SELECT gateway_id, ?3, ?4 FROM gateway WHERE gateway_id=?1 AND conf=?2",
-            params![gateway, root.as_bytes().as_slice(), hash.as_bytes().as_slice(), i64::from(class.byte())],
+    ) -> Result<BTreeSet<(PlaintextHash, Name)>> {
+        let mut q = self.connection.prepare(
+            "SELECT hash,name FROM partial_receipt JOIN gateway USING(gateway_id)
+             WHERE gateway_id=?1 AND conf=?2 AND class=?3",
         )?;
+        let rows = q.query_map(params![gateway, root.as_bytes(), class.byte()], |row| {
+            Ok((
+                PlaintextHash::from_bytes(row.get(0)?),
+                Name::from_bytes(row.get(1)?),
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn confirm_media_page(
+        &self,
+        gateway: &str,
+        root: &Name,
+        class: Class,
+        partial: &[(PlaintextHash, Name)],
+        whole: &BTreeSet<PlaintextHash>,
+    ) -> Result<()> {
+        if partial.is_empty() && whole.is_empty() {
+            return Ok(());
+        }
+        let tx = self.connection.unchecked_transaction()?;
+        if self.gateway(gateway)?.and_then(|g| g.conf.map(|p| p.0)) != Some(*root) {
+            return Ok(());
+        }
+        {
+            let mut part =
+                tx.prepare("INSERT OR IGNORE INTO partial_receipt VALUES(?1,?2,?3,?4)")?;
+            for (hash, name) in partial {
+                if !whole.contains(hash) {
+                    part.execute(params![
+                        gateway,
+                        hash.as_bytes(),
+                        class.byte(),
+                        name.as_bytes()
+                    ])?;
+                }
+            }
+            let mut complete = tx.prepare(
+                "INSERT OR IGNORE INTO media_receipt(gateway_id,hash,class) VALUES(?1,?2,?3)",
+            )?;
+            let mut clear = tx.prepare(
+                "DELETE FROM partial_receipt WHERE gateway_id=?1 AND hash=?2 AND class=?3",
+            )?;
+            for hash in whole {
+                let args = params![gateway, hash.as_bytes(), class.byte()];
+                complete.execute(args)?;
+                clear.execute(args)?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 

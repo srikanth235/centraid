@@ -1,4 +1,5 @@
 use super::reading::Destination;
+use crate::kit::read::Page;
 use crate::strings::{Locale, backup, backup_home as words, fill};
 use centraid_api_proto::core_v1 as wire;
 use centraid_vault::time::FireZone;
@@ -8,23 +9,23 @@ use wire::{CheckpointNotesRequest as Request, CheckpointNotesResponse as Answer}
 #[derive(Default)]
 pub(super) struct History {
     revision: u32,
-    page: Page,
+    page: Option<Page<Step>>,
     request: Request,
     answer: Answer,
     when: String,
 }
 
-#[derive(Default)]
-enum Page {
-    #[default]
-    Closed,
+#[derive(Clone, Copy)]
+enum Step {
     Devices,
-    Loading,
     Backups,
     Notes,
     Preview(usize),
     Saved,
-    Failed,
+}
+
+fn ready(data: Step) -> Page<Step> {
+    Page::Ready { data, note: None }
 }
 
 enum Action {
@@ -79,14 +80,16 @@ impl History {
                 action: (u64::from(self.revision) << 32) | actions.len() as u64,
             });
         };
-        if matches!(self.page, Page::Closed) {
+        let Some(page) = &self.page else {
             add(words::history_title(l), Action::Open);
             return (view, actions);
-        }
+        };
         view.title = words::history_title(l);
-        match self.page {
-            Page::Closed => unreachable!(),
-            Page::Devices => {
+        match page {
+            Page::Ready {
+                data: Step::Devices,
+                ..
+            } => {
                 view.message = words::history_pick(l);
                 for d in devices {
                     add(
@@ -106,7 +109,10 @@ impl History {
                     words::history_saving(l)
                 }
             }
-            Page::Backups => {
+            Page::Ready {
+                data: Step::Backups,
+                ..
+            } => {
                 view.message = if self.answer.checkpoints.is_empty() {
                     words::history_empty_backups(l)
                 } else {
@@ -130,7 +136,9 @@ impl History {
                     add(label.clone(), Action::Pick(i, label));
                 }
             }
-            Page::Notes => {
+            Page::Ready {
+                data: Step::Notes, ..
+            } => {
                 view.message = self.when.clone();
                 if self.answer.notes.is_empty() {
                     view.message
@@ -143,22 +151,31 @@ impl History {
                     add(words::history_more(l), Action::More);
                 }
             }
-            Page::Preview(i) => {
-                let note = &self.answer.notes[i];
+            Page::Ready {
+                data: Step::Preview(i),
+                ..
+            } => {
+                let note = &self.answer.notes[*i];
                 view.message = format!("{}\n\n{}\n\n{}", self.when, title(l, note), note.body);
-                add(words::history_save(l), Action::Save(i));
+                add(words::history_save(l), Action::Save(*i));
                 add(words::history_notes(l), Action::Notes);
             }
-            Page::Saved => view.message = words::history_saved(l),
-            Page::Failed => view.message = words::history_error(l),
+            Page::Ready {
+                data: Step::Saved, ..
+            } => view.message = words::history_saved(l),
+            Page::Failed | Page::Refused(_) | Page::Empty => view.message = words::history_error(l),
         }
-        if matches!(
-            self.page,
-            Page::Notes | Page::Preview(_) | Page::Saved | Page::Failed
+        if !matches!(
+            page,
+            Page::Loading
+                | Page::Ready {
+                    data: Step::Devices | Step::Backups,
+                    ..
+                }
         ) {
             add(words::history_back(l), Action::Backups);
         }
-        if !matches!(self.page, Page::Loading) || self.request.save_note_id.is_empty() {
+        if !matches!(page, Page::Loading) || self.request.save_note_id.is_empty() {
             add(words::history_close(l), Action::Close);
         }
         (view, actions)
@@ -188,7 +205,7 @@ impl History {
                 return None;
             }
             Action::Open if devices.len() != 1 => {
-                self.page = Page::Devices;
+                self.page = Some(ready(Step::Devices));
                 return None;
             }
             Action::Open => self.request.gateway_id.clone_from(&devices[0].gateway_id),
@@ -210,11 +227,11 @@ impl History {
                 .after_note_id
                 .clone_from(&self.answer.next_after_note_id),
             Action::Preview(i) => {
-                self.page = Page::Preview(i);
+                self.page = Some(ready(Step::Preview(i)));
                 return None;
             }
             Action::Notes => {
-                self.page = Page::Notes;
+                self.page = Some(ready(Step::Notes));
                 return None;
             }
             Action::Save(i) => self
@@ -223,16 +240,16 @@ impl History {
                 .clone_from(&self.answer.notes[i].id),
         }
         self.answer = Answer::default();
-        self.page = Page::Loading;
+        self.page = Some(Page::loading());
         Some((self.tag(), self.request.clone()))
     }
 
     pub fn finish(&mut self, done: &wire::OffThreadDone) {
-        if !matches!(self.page, Page::Loading) || done.tag != self.tag() {
+        if !matches!(self.page, Some(Page::Loading)) || done.tag != self.tag() {
             return;
         }
         self.revision = self.revision.wrapping_add(1);
-        self.page = Page::Failed;
+        self.page = Some(Page::Failed);
         let Some(wire::response::Kind::CheckpointNotes(answer)) =
             wire::VaultCalled::decode(done.bytes.as_slice())
                 .ok()
@@ -242,17 +259,17 @@ impl History {
         else {
             return;
         };
-        self.page = if !self.request.save_note_id.is_empty() {
+        let step = if !self.request.save_note_id.is_empty() {
             if answer.saved_note_id.is_empty() {
-                Page::Failed
-            } else {
-                Page::Saved
+                return;
             }
+            Step::Saved
         } else if self.request.checkpoint.is_empty() {
-            Page::Backups
+            Step::Backups
         } else {
-            Page::Notes
+            Step::Notes
         };
+        self.page = Some(ready(step));
         self.answer = answer;
     }
 }
@@ -338,7 +355,13 @@ mod tests {
                 ..Default::default()
             },
         ));
-        assert!(matches!(history.page, Page::Saved));
+        assert!(matches!(
+            history.page,
+            Some(Page::Ready {
+                data: Step::Saved,
+                ..
+            })
+        ));
         history.close();
         history.finish(&notes);
         assert!(history.answer.notes.is_empty());

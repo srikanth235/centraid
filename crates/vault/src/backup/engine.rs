@@ -489,7 +489,8 @@ struct MediaPhase {
     items: Vec<MediaItem>,
     cursor: usize,
     lookup: BTreeMap<Name, (PlaintextHash, u64)>,
-    held: BTreeSet<Name>,
+    owners: BTreeMap<Name, Vec<PlaintextHash>>,
+    remaining: BTreeMap<PlaintextHash, usize>,
     ready: VecDeque<Ref>,
     skipped: u64,
 }
@@ -1170,50 +1171,88 @@ impl<'e, 's> GatewayPass<'e, 's> {
         ordered.sort_by_key(|entry| (std::cmp::Reverse(entry.taken_at_ms), entry.h));
         let mut items = Vec::new();
         let mut lookup = BTreeMap::new();
+        let confirmed = self
+            .env
+            .state
+            .confirmed_media(&self.id, &self.target.name, class)?;
+        let partial = self
+            .env
+            .state
+            .partial_media(&self.id, &self.target.name, class)?;
+        let mut owners = BTreeMap::<Name, Vec<PlaintextHash>>::new();
+        let mut remaining = BTreeMap::new();
+        let mut complete = BTreeSet::new();
         for entry in ordered {
+            if entry.refs(class).is_empty() || confirmed.contains(&entry.h) {
+                continue;
+            }
+            let mut missing = 0;
             for (index, reference) in entry.refs(class).iter().enumerate() {
-                lookup.insert(reference.name, (entry.h, index as u64));
-                items.push(MediaItem {
-                    reference: *reference,
-                    video: video_of(entry),
-                });
+                if held.contains(&reference.name) || partial.contains(&(entry.h, reference.name)) {
+                    continue;
+                }
+                owners.entry(reference.name).or_default().push(entry.h);
+                missing += 1;
+                if lookup
+                    .insert(reference.name, (entry.h, index as u64))
+                    .is_none()
+                {
+                    items.push(MediaItem {
+                        reference: *reference,
+                        video: video_of(entry),
+                    });
+                }
+            }
+            if missing == 0 {
+                complete.insert(entry.h);
+            } else {
+                remaining.insert(entry.h, missing);
             }
         }
+        self.env
+            .state
+            .confirm_media_page(&self.id, &self.target.name, class, &[], &complete)?;
         self.stats.waiting += unheld;
         self.stage = Stage::Media(Box::new(MediaPhase {
             class,
             items,
             cursor: 0,
             lookup,
-            held,
+            owners,
+            remaining,
             ready: VecDeque::new(),
             skipped: unheld,
         }));
         Ok(Step::Worked)
     }
 
-    fn confirm_media_items(&self, phase: &MediaPhase, names: &[Name]) -> Result<()> {
-        let root = tree::root_of(self.env.state, &self.target)?;
-        let hashes: BTreeSet<PlaintextHash> = names
-            .iter()
-            .filter_map(|name| phase.lookup.get(name).map(|(hash, _)| *hash))
-            .collect();
-        for hash in hashes {
-            if let Some(entry) = tree::lookup_entry(self.env.state, &root.blobs, &hash)?
-                && entry.has_bytes()
-                && entry.refs(phase.class).iter().all(|reference| {
-                    phase.held.contains(&reference.name) || self.acked.contains(&reference.name)
-                })
-            {
-                self.env.state.confirm_media_item(
-                    &self.id,
-                    &self.target.name,
-                    &hash,
-                    phase.class,
-                )?;
+    fn confirm_media_items(&self, phase: &mut MediaPhase, names: &[Name]) -> Result<()> {
+        let mut complete = BTreeSet::new();
+        let mut partial = Vec::new();
+        for name in names {
+            if !self.acked.contains(name) {
+                continue;
+            }
+            for hash in phase.owners.remove(name).unwrap_or_default() {
+                let left = phase
+                    .remaining
+                    .get_mut(&hash)
+                    .ok_or_else(|| invariant("missing media owner"))?;
+                *left -= 1;
+                if *left == 0 {
+                    complete.insert(hash);
+                } else {
+                    partial.push((hash, *name));
+                }
             }
         }
-        Ok(())
+        self.env.state.confirm_media_page(
+            &self.id,
+            &self.target.name,
+            phase.class,
+            &partial,
+            &complete,
+        )
     }
 
     fn media_step(&mut self, mut phase: MediaPhase) -> Result<Step> {
@@ -1224,9 +1263,6 @@ impl<'e, 's> GatewayPass<'e, 's> {
             while phase.cursor < phase.items.len() && page.len() < NAMES_PER_CALL {
                 let item = &phase.items[phase.cursor];
                 phase.cursor += 1;
-                if phase.held.contains(&item.reference.name) {
-                    continue;
-                }
                 if let Some(reason) =
                     self.env
                         .policy
@@ -1263,7 +1299,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
                         self.acked.insert(reference.name);
                     }
                 }
-                self.confirm_media_items(&phase, &names)?;
+                self.confirm_media_items(&mut phase, &names)?;
             }
             if phase.ready.is_empty() {
                 self.stage = Stage::Media(Box::new(phase));
@@ -1301,10 +1337,11 @@ impl<'e, 's> GatewayPass<'e, 's> {
             self.stage = Stage::Media(Box::new(phase));
             return Ok(Step::Worked);
         }
-        match self.send(&frames, &sent, true) {
+        let result = self.send(&frames, &sent, true);
+        let names: Vec<Name> = sent.iter().map(|reference| reference.name).collect();
+        self.confirm_media_items(&mut phase, &names)?;
+        match result {
             Ok(Sent::Done(retry)) => {
-                let names: Vec<Name> = sent.iter().map(|reference| reference.name).collect();
-                self.confirm_media_items(&phase, &names)?;
                 for reference in retry.into_iter().rev() {
                     phase.ready.push_front(reference);
                 }

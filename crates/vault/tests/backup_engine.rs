@@ -236,6 +236,11 @@ impl Store for Observed {
         self.inner.gateway_id()
     }
     fn exists(&self, names: &[Name]) -> Result<Vec<Name>, StoreError> {
+        self.events.borrow_mut().extend(
+            names
+                .iter()
+                .map(|name| (self.gateway_id().to_owned(), "exists", Some(*name))),
+        );
         self.inner.exists(names)
     }
     fn bundle(&self, parts: &[Outgoing]) -> Result<Vec<(Name, FrameAnswer)>, StoreError> {
@@ -423,6 +428,54 @@ fn thumbnails_go_newest_first() {
         .find(|name| wanted.contains(name))
         .expect("a thumbnail bundle");
     assert_eq!(thumbs_first, wanted[0], "the newest thumbnail leads");
+}
+
+#[test]
+fn interrupted_original_skips_acknowledged_chunks_after_a_records_edit() {
+    let rig = Rig::new("partial-original");
+    let mut bytes = vec![0; 6 * centraid_media::sealed::CHUNK_BYTES];
+    blake3::Hasher::new()
+        .update(b"video")
+        .finalize_xof()
+        .fill(&mut bytes);
+    let hash = rig.add_original(&bytes);
+    let (store, root) = front(&rig);
+    let names = tree::media_of(&rig.state, &root, Class::Originals).unwrap();
+    let env = rig.env(T0);
+    let mut pass = GatewayPass::new(&env, &store).unwrap();
+    while !names.keys().any(|n| store.has_bytes(n)) {
+        assert!(matches!(
+            pass.step().unwrap(),
+            Step::Worked | Step::Restarted
+        ));
+    }
+    drop(pass);
+    let accepted: BTreeSet<_> = names
+        .keys()
+        .copied()
+        .filter(|n| store.has_bytes(n))
+        .collect();
+    assert!(!accepted.is_empty() && accepted.len() < names.len());
+    assert!(!engine::held_whole(&env, store.gateway_id(), &hash).unwrap());
+    rig.grow(1, "later edit");
+    rig.snapshot(T0 + 1);
+    let reopened = centraid_vault::backup::state::DeviceState::open(rig.state.path()).unwrap();
+    let mut env = rig.env(T0 + 1);
+    env.state = &reopened;
+    let observed = Observed {
+        inner: store,
+        events: Rc::default(),
+    };
+    let mut pass = GatewayPass::new(&env, &observed).unwrap();
+    while matches!(pass.step().unwrap(), Step::Worked | Step::Restarted) {}
+    assert!(engine::held_whole(&env, observed.gateway_id(), &hash).unwrap());
+    assert!(
+        observed
+            .events
+            .borrow()
+            .iter()
+            .all(|(_, _, name)| name.is_none_or(|n| !accepted.contains(&n)))
+    );
 }
 
 #[test]
