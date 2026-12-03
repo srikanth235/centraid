@@ -1490,6 +1490,7 @@ impl RoomScreen for PhotoViewer {
             details_blocks.extend(connected.linked);
             details_blocks.extend(connected.mentioned);
             details_blocks.extend(connected.unlinked);
+            details_blocks.extend(connected.around);
         }
 
         if let Ok(rev) = b.run(

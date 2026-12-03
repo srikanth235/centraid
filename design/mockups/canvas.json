@@ -385,6 +385,22 @@
       "x": 1410,
       "y": 30680
     },
+    "AroundThis.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Item · Around this",
+      "w": 390,
+      "x": 8460,
+      "y": 11400
+    },
+    "AroundThisDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Item · Around this · dark",
+      "w": 390,
+      "x": 8460,
+      "y": 11400
+    },
     "Backup.dc.html": {
       "h": 844,
       "page": "archive",

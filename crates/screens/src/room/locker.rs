@@ -1150,6 +1150,7 @@ impl RoomScreen for LockerDetailRoom {
             blocks_out.extend(connected.linked);
             blocks_out.extend(connected.mentioned);
             blocks_out.extend(connected.unlinked);
+            blocks_out.extend(connected.around);
         }
 
         if let Some(head) = revisions.first().filter(|head| head.count > 0) {

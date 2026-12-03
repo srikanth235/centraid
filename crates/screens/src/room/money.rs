@@ -2443,6 +2443,7 @@ impl RoomScreen for TxnDetailRoom {
             blocks_out.extend(connected.linked);
             blocks_out.extend(connected.mentioned);
             blocks_out.extend(connected.unlinked);
+            blocks_out.extend(connected.around);
         }
 
         if rev_count > 0 {

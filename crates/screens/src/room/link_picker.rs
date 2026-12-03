@@ -22,7 +22,12 @@ pub struct Connected {
     pub mentioned: Option<wire::RoomBlock>,
     /// Words that write this item's exact name without linking it: a suggestion, one tap to link.
     pub unlinked: Option<wire::RoomBlock>,
+    /// "Around this": what else is dated the same day, read-only.
+    pub around: Option<wire::RoomBlock>,
 }
+
+/// How many items "Around this" shows.
+const AROUND_SHOWN: usize = 8;
 
 /// # Errors
 /// The sentence of the read that failed.
@@ -90,11 +95,117 @@ pub fn connected(b: &mut super::screen::Build<'_>, id: &str) -> Result<Connected
         blocks::mentioned_in(&shared::footer_mentioned(EN), rows)
     });
     let unlinked = unlinked_mentions(b, id);
+    let around = around(b, id)?;
     Ok(Connected {
         linked,
         mentioned,
         unlinked,
+        around,
     })
+}
+
+/// A civil day's start and end in the vault's zone, in milliseconds.
+fn day_bounds(b: &Build<'_>, day: &str) -> Option<(i64, i64)> {
+    use centraid_vault::time::zone::parse_wall_iso;
+    let zone = b
+        .door
+        .time_zone()
+        .or_else(|| centraid_vault::time::FireZone::named("UTC").ok())?;
+    let start = |day: &str| -> Option<i64> {
+        let wall = parse_wall_iso(&format!("{day}T00:00"))?;
+        centraid_vault::time::recurrence::parse_instant_ms(
+            &zone.resolve_wall_time_forward(wall).instant,
+        )
+    };
+    let next = crate::kit::civil::plus_days(day, 1)?;
+    Some((start(day)?, start(&next)?))
+}
+
+/// "Around this": what else is dated on the page's own day (the same day only), read-only: a tap
+/// opens the item and nothing links by itself. Capped by the read's own bound and by [`AROUND_SHOWN`].
+fn around(b: &mut Build<'_>, id: &str) -> Result<Option<wire::RoomBlock>, String> {
+    let page = Args::new().text("id", id);
+    let Some(meta) = b
+        .run(&entity_reads::META_BY_ID, &page)
+        .map_err(|refused| refused.0)?
+        .rows
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    // A Locker item is never suggested and has no suggestions: what it holds stays where it is.
+    if meta.kind == "locker_item" {
+        return Ok(None);
+    }
+    let anchor = b
+        .run(&entity_reads::AROUND_ANCHOR, &page)
+        .map_err(|refused| refused.0)?
+        .rows
+        .into_iter()
+        .next();
+    let local = |b: &Build<'_>, iso: &str| {
+        let wall = b.door.wall_time(iso).unwrap_or_else(|| iso.to_owned());
+        wall.get(..10).map(str::to_owned)
+    };
+    let day = match anchor {
+        Some(entity_reads::AroundAnchor {
+            text: Some(text), ..
+        }) => text.get(..10).map(str::to_owned),
+        Some(entity_reads::AroundAnchor { ms: Some(ms), .. }) => {
+            local(b, &centraid_vault::clock::format_iso_ms(ms))
+        }
+        _ => local(b, &meta.created_at),
+    };
+    let Some(day) = day else {
+        return Ok(None);
+    };
+    let (Some((from, to)), Some(prev), Some(next)) = (
+        day_bounds(b, &day),
+        crate::kit::civil::plus_days(&day, -1),
+        crate::kit::civil::plus_days(&day, 1),
+    ) else {
+        return Ok(None);
+    };
+    let found = b
+        .run(
+            &entity_reads::AROUND_DAY,
+            &Args::new()
+                .text("id", id)
+                .day("prev", &prev)
+                .day("day", &day)
+                .day("next", &next)
+                .int("from_ms", from)
+                .int("to_ms", to),
+        )
+        .map_err(|refused| refused.0)?
+        .rows;
+    let mut rows = Vec::new();
+    for candidate in found.into_iter().take(AROUND_SHOWN) {
+        let Some(target) = b
+            .run(
+                &entity_reads::META_BY_ID,
+                &Args::new().text("id", &candidate.id),
+            )
+            .map_err(|refused| refused.0)?
+            .rows
+            .into_iter()
+            .next()
+        else {
+            continue;
+        };
+        rows.push(
+            blocks::row(
+                &mut b.sel,
+                &format!("around/{}", target.id),
+                &target.title,
+                Handler::Open(super::home::route_for_entity(&target.kind, &target.id)),
+            )
+            .meta(&kind_word(&target.kind))
+            .build(),
+        );
+    }
+    Ok((!rows.is_empty()).then(|| blocks::mentioned_in(&shared::around_heading(EN), rows)))
 }
 
 fn kind_word(kind: &str) -> String {
@@ -105,7 +216,7 @@ fn kind_word(kind: &str) -> String {
         "event" => shared::link_kind_event(EN),
         "photo" => shared::link_kind_photo(EN),
         "task" => shared::link_kind_task(EN),
-        "transaction" => shared::link_kind_transaction(EN),
+        "transaction" | "txn" => shared::link_kind_transaction(EN),
         "workout" => shared::link_kind_workout(EN),
         "locker_item" => shared::link_kind_locker_item(EN),
         _ => shared::link_kind_item(EN),

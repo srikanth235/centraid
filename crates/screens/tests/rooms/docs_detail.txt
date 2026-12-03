@@ -18,6 +18,15 @@ room pushed_page key="docs/doc/01900000-0000-7000-8000-000000002030"
       facts
         fact "Format" "Text document" kind=text
     attachments
+    mentioned_in "Around this"
+      row #around/01900000-0000-7000-8000-000000003070 "Sunset Picnic" meta="Event"
+      row #around/01900000-0000-7000-8000-000000003030 "Homed Whiteboard Snap" meta="Photo"
+      row #around/01900000-0000-7000-8000-000000003010 "Golden Gate Fog" meta="Photo"
+      row #around/01900000-0000-7000-8000-000000001020 "Trip Plan" meta="Note"
+      row #around/01900000-0000-7000-8000-000000001030 "Reading List" meta="Note"
+      row #around/01900000-0000-7000-8000-000000001040 "Morning Walk" meta="Note"
+      row #around/01900000-0000-7000-8000-000000002040 "W-2 Form.pdf" meta="Document"
+      row #around/01900000-0000-7000-8000-000000002050 "Homed Receipt Capture.pdf" meta="Document"
     earlier_versions "1 earlier version" count=1 #earlier
   action_bar
     key #bar/share "Share" sym="Share"

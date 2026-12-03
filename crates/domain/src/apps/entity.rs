@@ -410,6 +410,95 @@ pub const LINKED: Read<String> = read(
     |row| id(row, "id"),
 );
 
+/// When an item is dated, for "Around this" (D3, #1219): its own day or instant. Only the kinds
+/// that have a date of their own answer; any other item is dated by when it was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AroundAnchor {
+    /// An event's start or a payment's day, as written.
+    pub text: Option<String>,
+    /// A photograph's, workout's or catch-up's instant, in milliseconds.
+    pub ms: Option<i64>,
+}
+
+pub const AROUND_ANCHOR: Read<AroundAnchor> = read(
+    ReadDecl {
+        name: "entity.around_anchor",
+        shape: Shape::BoundedChild,
+        sql: "SELECT t_text, t_ms FROM (SELECT v.starts AS t_text, NULL AS t_ms FROM event v WHERE v.id = :id \
+              UNION ALL SELECT t.posted_on, NULL FROM txn t WHERE t.id = :id \
+              UNION ALL SELECT NULL, p.effective_at FROM photo p WHERE p.id = :id \
+              UNION ALL SELECT NULL, w.starts FROM workout w WHERE w.id = :id \
+              UNION ALL SELECT NULL, u.starts FROM touch u WHERE u.id = :id) LIMIT 2",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["event", "txn", "photo", "workout", "touch"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(AroundAnchor {
+            text: row.get("t_text")?,
+            ms: row.get("t_ms")?,
+        })
+    },
+);
+
+/// One item dated on the day: what it is, so the page can open it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SameDay {
+    pub id: String,
+}
+
+/// What else is dated on one civil day (the same day only, owner 2026-12-03): events (one that
+/// runs past midnight counts on each day it touches), payments, photographs, workouts, catch-ups,
+/// notes, documents and tasks scheduled for it. Read-only and never stored: live items other than
+/// the page's own, not a Locker item and not already linked to it. `:from_ms`/`:to_ms` are the
+/// day's start and end in the vault's zone; `:prev`, `:day`, `:next` are three civil days.
+pub const AROUND_DAY: Read<SameDay> = read(
+    ReadDecl {
+        name: "entity.around_day",
+        shape: Shape::BoundedChild,
+        sql: "SELECT c.id AS id FROM ( \
+                SELECT * FROM (SELECT o.id AS id FROM task o INDEXED BY task_by_scheduled \
+                                WHERE o.scheduled_on = :day LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM event o INDEXED BY event_by_start \
+                                WHERE o.starts >= :day AND o.starts < :next LIMIT 12) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM event o INDEXED BY event_by_start \
+                                WHERE o.starts >= :prev AND o.starts < :day AND o.ends >= :day LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM event o INDEXED BY event_long \
+                                WHERE o.long = 1 AND o.starts < :prev AND o.ends >= :day LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM txn o INDEXED BY txn_by_day \
+                                WHERE o.posted_on >= :day AND o.posted_on < :next LIMIT 12) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM photo o INDEXED BY photo_by_effective \
+                                WHERE o.effective_at >= :from_ms AND o.effective_at < :to_ms LIMIT 12) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM workout o INDEXED BY workout_by_start \
+                                WHERE o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM touch o INDEXED BY touch_by_start \
+                                WHERE o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM entity o INDEXED BY entity_by_created \
+                                WHERE o.kind = 'note' AND o.created_at >= :from_ms AND o.created_at < :to_ms LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM entity o INDEXED BY entity_by_created \
+                                WHERE o.kind = 'document' AND o.created_at >= :from_ms AND o.created_at < :to_ms LIMIT 6) \
+              ) c JOIN entity ce ON ce.id = c.id \
+              WHERE ce.deleted_at IS NULL AND ce.kind <> 'locker_item' AND c.id <> :id \
+                AND NOT EXISTS (SELECT 1 FROM edge l WHERE l.from_id = :id AND l.rel = 'linked' AND l.to_id = c.id) \
+              LIMIT 61",
+        params: &[
+            param("id", ParamTy::Id),
+            param("prev", ParamTy::Day),
+            param("day", ParamTy::Day),
+            param("next", ParamTy::Day),
+            param("from_ms", ParamTy::Int),
+            param("to_ms", ParamTy::Int),
+        ],
+        reads: &["task", "event", "txn", "photo", "workout", "touch", "edge"],
+        across: &["entity"],
+        bound: 60,
+        cursor: &[],
+    },
+    |row| Ok(SameDay { id: id(row, "id")? }),
+);
+
 pub const MENTIONED_IN: Read<Titled> = read(
     ReadDecl {
         name: "entity.mentioned_in",
@@ -851,6 +940,8 @@ pub const READS: &[ReadDecl] = &[
     LINKED.decl,
     MENTIONED_IN.decl,
     NAMES_PLAINLY.decl,
+    AROUND_ANCHOR.decl,
+    AROUND_DAY.decl,
     BY_KIND_RECENT.decl,
     CONTAINERS_BY_KIND.decl,
     CONTAINERS_BY_KIND_PAGE.decl,
