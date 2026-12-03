@@ -6,6 +6,12 @@ catalog! {
     plain more_lists = ("Lists", "Lists");
     plain filter_overdue = ("Overdue", "Overdue");
     plain overdue_chip = ("Overdue", "Overdue");
+    plain last_contact_today = ("last contact today", "last contact today");
+    plain last_contact_yesterday = ("last contact yesterday", "last contact yesterday");
+    counted last_contact_days = ("last contact 1 day ago", "last contact {n} days ago");
+    plain contact_via_event = ("an event", "an event");
+    plain contact_via_payment = ("a payment", "a payment");
+    plain contact_via_photo = ("a photo", "a photo");
     plain last_touch_never = ("No touch logged yet", "No touch logged yet");
     plain last_touch_today = ("last touch today", "last touch today");
     plain last_touch_yesterday = ("last touch yesterday", "last touch yesterday");

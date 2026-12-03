@@ -437,13 +437,57 @@ fn counted_people(b: &mut Build<'_>, circle: &Circle) -> usize {
     })
 }
 
+/// Fold each person's newer contact into the roster: a past event they were a guest at, a payment
+/// with them or a photograph they are in beats an older logged touch (R6, #1219), and the row
+/// names which. A failed read leaves the logged touches as they were.
+fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) {
+    let now = b.door.now_ms();
+    let today = b.door.today();
+    let now_text = b
+        .door
+        .wall_time(&centraid_vault::clock::format_iso_ms(now))
+        .unwrap_or_default();
+    let args = Args::new()
+        .int("now", now)
+        .text(
+            "now_text",
+            &now_text.get(..16).unwrap_or(&now_text).replace(' ', "T"),
+        )
+        .day("today", &today);
+    let Ok(answer) = b.run(&reads::DERIVED_CONTACTS, &args) else {
+        return;
+    };
+    let derived: BTreeMap<String, reads::DerivedContact> = answer
+        .rows
+        .into_iter()
+        .map(|row| (row.id.clone(), row))
+        .collect();
+    for person in people {
+        let Some(found) = derived.get(&person.id) else {
+            continue;
+        };
+        for (via, at) in [
+            ("event", &found.event),
+            ("payment", &found.payment),
+            ("photo", &found.photo),
+        ] {
+            if let Some(at) = at
+                && person.last_touch.as_ref().is_none_or(|held| at > held)
+            {
+                person.last_touch = Some(at.clone());
+                person.contact_via = Some(via);
+            }
+        }
+    }
+}
+
 /// How many people are past their cadence today: Home's People tile says "3 reconnect".
 pub(super) fn reconnect_count(b: &mut Build<'_>) -> Option<usize> {
-    let roster = b.run(&reads::ROSTER, &Args::new()).ok()?;
+    let mut roster = b.run(&reads::ROSTER, &Args::new()).ok()?.rows;
+    with_derived_contacts(b, &mut roster);
     let today = b.door.today();
     Some(
         roster
-            .rows
             .iter()
             .filter(|person| {
                 let at = person.last_touch.as_deref().unwrap_or(&person.created_at);
@@ -623,7 +667,25 @@ fn when_words(days: i64) -> String {
 
 /// "last touch 12 days ago", or "No touch logged yet".
 fn last_touch_words(person: &Folded) -> String {
-    last_touch_line(person.touched, person.since)
+    match person.person.contact_via {
+        Some(via) => last_contact_line(via, person.since),
+        None => last_touch_line(person.touched, person.since),
+    }
+}
+
+/// "last contact 3 days ago · an event": a contact the member did not log, and what it was.
+fn last_contact_line(via: &str, since: i64) -> String {
+    let when = match since {
+        0 => words::last_contact_today(EN),
+        1 => words::last_contact_yesterday(EN),
+        n => words::last_contact_days(EN, n.unsigned_abs()),
+    };
+    let what = match via {
+        "event" => words::contact_via_event(EN),
+        "payment" => words::contact_via_payment(EN),
+        _ => words::contact_via_photo(EN),
+    };
+    format!("{when} · {what}")
 }
 
 fn last_touch_line(touched: bool, since: i64) -> String {
@@ -782,7 +844,7 @@ impl RoomScreen for TouchPage {
             let recent = b.run(&reads::RECENT_TOUCHES, &Args::new())?;
             Ok((roster.rows, recent.rows))
         });
-        let (window, recent) = match read {
+        let (mut window, recent) = match read {
             Ok(read) => read,
             Err(refused) => {
                 return frame
@@ -793,6 +855,7 @@ impl RoomScreen for TouchPage {
         if window.is_empty() {
             return frame.ready(vec![people_first_card(b)]).build();
         }
+        with_derived_contacts(b, &mut window);
         let today = b.door.today();
         let circle = Circle::fold(b, window, &today);
         let due = circle.overdue();
@@ -1242,7 +1305,8 @@ impl RoomScreen for PeopleList {
             }
         };
         let today = b.door.today();
-        let window = answer.rows;
+        let mut window = answer.rows;
+        with_derived_contacts(b, &mut window);
         let circle = Circle::fold(b, window, &today);
         let mut visible: Vec<&Folded> = if term.is_empty() {
             circle
@@ -1661,11 +1725,27 @@ impl RoomScreen for PersonDetail {
         if let Some(nick) = person.nickname.as_deref().filter(|s| !s.is_empty()) {
             hero = hero.line(nick);
         }
-        let touch = match person.last_touch.as_deref() {
+        let mut contact = [reads::RosterPerson {
+            id: person.id.clone(),
+            title: person.title.clone(),
+            role: None,
+            starred_at: None,
+            cadence_days: None,
+            created_at: person.updated_at.clone(),
+            last_touch: person.last_touch.clone(),
+            contact_via: None,
+        }];
+        with_derived_contacts(b, &mut contact);
+        let [contact] = contact;
+        let touch = match contact.last_touch.as_deref() {
             Some(at) => {
                 let local = b.door.wall_time(at).unwrap_or_else(|| at.to_owned());
-                days_between(local.get(..10).unwrap_or(&local), &b.door.today())
-                    .map(|since| last_touch_line(true, since.max(0)))
+                days_between(local.get(..10).unwrap_or(&local), &b.door.today()).map(|since| {
+                    match contact.contact_via {
+                        Some(via) => last_contact_line(via, since.max(0)),
+                        None => last_touch_line(true, since.max(0)),
+                    }
+                })
             }
             None => None,
         };
