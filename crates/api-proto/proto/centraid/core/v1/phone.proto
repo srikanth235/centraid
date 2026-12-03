@@ -1007,6 +1007,22 @@ message LibraryRefsResponse {
   repeated Releasable items = 1;
 }
 
+// THE LIBRARY REFS THIS PHONE KNOWS (#1219), a page at a time, in order. A shell that cannot be
+// told which asset the platform deleted (Android's MediaStore) re-asks the library about these and
+// reports as `gone` only the ones it POSITIVELY finds absent, under full access, never on an error.
+message RollRefsRequest {
+  // The last ref of the previous page; empty for the first.
+  string after = 1;
+  // At most this many; 0 is read as the bound `MAX_ROLL_REFS`.
+  uint32 limit = 2;
+}
+
+message RollRefsResponse {
+  repeated string os_refs = 1;
+  // The `after` of the next page; empty when this was the last.
+  string next = 2;
+}
+
 // THE LIBRARY ITEMS THE MEMBER DELETED, after the operating system's own
 // confirmation. The core records that their bytes are no longer on this phone
 // and announces the ordinary `RowsChanged`, so a grid draws them as fetchable.

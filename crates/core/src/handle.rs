@@ -1980,6 +1980,9 @@ impl HandleState {
             K::LibraryRefs(request) => Ok(response(wire::response::Kind::LibraryRefs(
                 self.with_vault(|vault| crate::phone::library_refs(&self.plane, vault, request))?,
             ))),
+            K::RollRefs(request) => Ok(response(wire::response::Kind::RollRefs(
+                crate::phone::roll_refs(&self.plane, request)?,
+            ))),
             K::LibraryAssets(request) => Ok(response(wire::response::Kind::LibraryAssets(
                 self.with_vault(|vault| crate::phone::library_assets(&self.plane, vault, request))?,
             ))),
@@ -3208,6 +3211,7 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             | K::RefreshDestination(_)
             | K::Releasable(_)
             | K::LibraryRefs(_)
+            | K::RollRefs(_)
             | K::Released(_)
             // `library_assets` IS ONE READ OF THE LEDGER and one of the vault,
             // for at most a hundred refs (#1127).
@@ -4899,6 +4903,62 @@ mod tests {
         }))
         .expect_err("contradictory hash-only metadata is refused");
         assert_eq!(refused.code(), wire::ErrorCode::InvalidRequest);
+    }
+
+    #[test]
+    fn roll_refs_pages_the_known_library_refs_in_order_and_ends() {
+        let scratch = unlocked();
+        for (n, os_ref) in ["lib-b", "lib-a", "lib-c"].iter().enumerate() {
+            let bytes = format!("original {n}");
+            let stage = |request: wire::stage_request::Kind| {
+                ask(
+                    &scratch,
+                    wire::request::Kind::Stage(wire::StageRequest {
+                        kind: Some(request),
+                    }),
+                )
+            };
+            let Ok(wire::response::Kind::Stage(wire::StageResponse {
+                kind: Some(wire::stage_response::Kind::Begun(begun)),
+            })) = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
+                media_type: "image/jpeg".to_owned(),
+                source: wire::StageSource::OsLibrary as i32,
+                os_ref: (*os_ref).to_owned(),
+                ..wire::StageBegin::default()
+            }))
+            else {
+                panic!("a library stage begins");
+            };
+            stage(wire::stage_request::Kind::Chunk(wire::StageChunk {
+                staging_id: begun.staging_id.clone(),
+                seq: 0,
+                payload: bytes.into_bytes(),
+            }))
+            .expect("chunk");
+            stage(wire::stage_request::Kind::End(wire::StageEnd {
+                staging_id: begun.staging_id,
+            }))
+            .expect("end");
+        }
+        let page = |after: &str, limit: u32| {
+            let wire::response::Kind::RollRefs(page) = ask(
+                &scratch,
+                wire::request::Kind::RollRefs(wire::RollRefsRequest {
+                    after: after.to_owned(),
+                    limit,
+                }),
+            )
+            .expect("roll refs") else {
+                panic!("roll refs response");
+            };
+            page
+        };
+        let first = page("", 2);
+        assert_eq!(first.os_refs, ["lib-a", "lib-b"]);
+        assert_eq!(first.next, "lib-b");
+        let second = page(&first.next, 2);
+        assert_eq!(second.os_refs, ["lib-c"]);
+        assert!(second.next.is_empty(), "the last page ends");
     }
 
     #[test]

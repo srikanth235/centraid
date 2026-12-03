@@ -93,6 +93,9 @@ internal class ShellEffects(
     @Volatile var ui: UiHost? = null
     private val watches = ConcurrentHashMap<String, List<android.database.ContentObserver>>()
     private val pendingWatchTriggers = ConcurrentHashMap.newKeySet<String>()
+
+    /** The photo library changed since the last pass that checked it for deletions. */
+    private val rollChanged = java.util.concurrent.atomic.AtomicBoolean(true)
     private val roomShellEffectPerformer = RoomShellEffectPerformer(::performShellVariant)
 
     private val browsing = GatewayBrowsing(this.context, scope)
@@ -195,7 +198,14 @@ internal class ShellEffects(
                 }
                 read.system == "files" -> withContext(Dispatchers.IO) { FollowReaders.files(context, core, read, folderRefs) }
                 read.system == "camera_roll" -> withContext(Dispatchers.IO) {
-                    CameraRollFollowReader.read(context, core, read.cursor)
+                    // The deletion check runs only after the library changed, and a check that
+                    // could not finish leaves the flag up for the next pass.
+                    val gone = if (rollChanged.getAndSet(false)) {
+                        RollDeletions.absent(context, core)
+                    } else {
+                        emptyList()
+                    }
+                    CameraRollFollowReader.read(context, core, read.cursor, gone)
                 }
                 read.system == "health" -> withContext(Dispatchers.IO) {
                     HealthFollowReader.read(context, read, requireNotNull(healthGranted)).also { answerGrant = it.grant }.inputJson
@@ -388,6 +398,7 @@ internal class ShellEffects(
             val observers = uris.map { uri ->
                 object : android.database.ContentObserver(null) {
                     override fun onChange(selfChange: Boolean) {
+                        if (system == "camera_roll") rollChanged.set(true)
                         if (!pendingWatchTriggers.add(system)) return
                         scope.launch {
                             try {

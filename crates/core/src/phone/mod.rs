@@ -1493,6 +1493,43 @@ pub fn releasable(
     })
 }
 
+/// The most refs one `roll_refs` page answers.
+pub const MAX_ROLL_REFS: usize = 200;
+
+/// **THE LIBRARY REFS THIS PHONE KNOWS** (`roll_refs`, #1219): every library ref the ledger holds,
+/// in order, a bounded page at a time, for a shell that re-checks them against the library.
+///
+/// # Errors
+/// The ledger's refusal.
+pub fn roll_refs(plane: &Plane, request: &wire::RollRefsRequest) -> Result<wire::RollRefsResponse> {
+    let limit = match usize::try_from(request.limit) {
+        Ok(0) | Err(_) => MAX_ROLL_REFS,
+        Ok(limit) => limit.min(MAX_ROLL_REFS),
+    };
+    let state = plane.state()?;
+    let mut refs: Vec<String> = state
+        .locals()
+        .map_err(plane_error)?
+        .into_iter()
+        .filter(|local| local.source == LocalSource::Os)
+        .filter_map(|local| local.os_ref)
+        .filter(|os_ref| request.after.is_empty() || os_ref.as_str() > request.after.as_str())
+        .collect();
+    refs.sort();
+    refs.dedup();
+    let more = refs.len() > limit;
+    refs.truncate(limit);
+    let next = if more {
+        refs.last().cloned().unwrap_or_default()
+    } else {
+        String::new()
+    };
+    Ok(wire::RollRefsResponse {
+        os_refs: refs,
+        next,
+    })
+}
+
 /// The most hashes one `library_refs` request may name.
 pub const MAX_LIBRARY_REFS: usize = 200;
 
