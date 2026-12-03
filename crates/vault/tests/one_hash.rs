@@ -132,6 +132,50 @@ const SHA256_ALLOWED: &[(&str, &str)] = &[
         "reads Subresource Integrity markers (`sha512-`, `sha256-`) out of \
          `bun.lock`. SRI's spelling is the W3C's",
     ),
+    (
+        "assist/src/bundle.rs",
+        "the bundle manifest pins each model file by the SHA-256 its publisher states for it (`AssetPin.sha256`), and the adapter lineage carries that base digest; same reason as `core/src/assist/asset.rs`. It hashes nothing inside a vault",
+    ),
+    (
+        "assist-llama/src/adapter.rs",
+        "reads and checks the `centraid.base_sha256` and `centraid.dataset_sha256` keys of an adapter's GGUF metadata, where the trainer recorded the base model's published SHA-256; same reason as `assist/src/bundle.rs`",
+    ),
+    (
+        "assist-llama/src/cartridge.rs",
+        "keys a saved prompt snapshot by the base and adapter model files' published SHA-256 (`base_sha256`, `adapter_sha256`), so a snapshot never outlives the files it was made with; same reason as `assist/src/bundle.rs`",
+    ),
+    (
+        "assist-llama/src/engine.rs",
+        "finds the loaded model files in the bundle by their published SHA-256 file names and builds the cartridge key from them; same reason as `assist/src/bundle.rs`",
+    ),
+    (
+        "assist-llama/src/generate.rs",
+        "its tests build a cartridge key whose digests are model files' published SHA-256; same reason as `assist-llama/src/cartridge.rs`",
+    ),
+    (
+        "assist/src/ground.rs",
+        "reads the base model's published SHA-256 off the cartridge key to tell which model produced a grounding; same reason as `assist-llama/src/cartridge.rs`",
+    ),
+    (
+        "assist/src/model.rs",
+        "declares the cartridge key's `base_sha256` and `adapter_sha256` fields, the model files' published SHA-256; same reason as `assist-llama/src/cartridge.rs`",
+    ),
+    (
+        "assist/tests/multiturn_sets.rs",
+        "its fixtures fill the cartridge key's SHA-256 fields with placeholders; same reason as `assist-llama/src/cartridge.rs`",
+    ),
+    (
+        "core/src/assist/mod.rs",
+        "checks a downloaded model file's name against the published SHA-256 with `is_sha256_hex` before trusting it; same reason as `core/src/assist/asset.rs`",
+    ),
+    (
+        "screens/src/room/chat_live.rs",
+        "hands the shell the model file's published SHA-256 (`AssistFile.sha256`) it verifies the download against; same reason as `core/src/assist/files.rs`",
+    ),
+    (
+        "xtask/src/assist_drift.rs",
+        "`cargo xtask assist-drift` compares an adapter's recorded base SHA-256 with the one the model manifest pins, both the publisher's digest; same reason as `assist/src/bundle.rs`",
+    ),
 ];
 
 /// `sha256` survives in exactly the places that wrote down why.
