@@ -3,6 +3,8 @@
 //! them does not use is dead in that binary and live in another.
 #![allow(dead_code)]
 
+pub mod chat_shapes;
+
 use std::sync::Arc;
 
 use centraid_domain::read::Reader;

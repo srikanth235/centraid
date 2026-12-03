@@ -264,6 +264,20 @@ impl CalendarRow {
 
 pub const TRASH: Read<Trashed> = trash!("calendar.trash", "'event', 'calendar'");
 
+pub const EVENT_START: Read<String> = read(
+    ReadDecl {
+        name: "calendar.event_start",
+        shape: Shape::ByKey,
+        sql: "SELECT starts FROM event WHERE id = :id",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["event"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("starts"),
+);
+
 pub const TODAY_SHORT: Read<Item> = read(
     ReadDecl {
         name: "calendar.today_short",
@@ -613,6 +627,7 @@ pub const CALENDAR_BY_ID: Read<CalendarRow> = read(
 );
 
 pub const READS: &[ReadDecl] = &[
+    EVENT_START.decl,
     TRASH.decl,
     TODAY_SHORT.decl,
     TODAY_LONG.decl,

@@ -289,6 +289,9 @@ CREATE INDEX rule_by_account ON rule(account_id) WHERE account_id IS NOT NULL;
 -- index rule_by_category on rule
 CREATE INDEX rule_by_category ON rule(category_id);
 
+-- index rule_by_created on rule
+CREATE INDEX rule_by_created  ON rule(created_at, id);
+
 -- index source_by_entity on source
 CREATE INDEX source_by_entity ON source(entity_id) WHERE entity_id IS NOT NULL;
 

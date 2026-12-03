@@ -686,8 +686,16 @@ impl VaultDoor for CoreDoor {
         tz: &str,
     ) -> Result<QueryResult, String> {
         self.with(|v| {
-            v.read(|conn| Ok(super::query::run(conn, query, state, tz)))
-                .map_err(|e| e.to_string())?
+            v.read(|conn| {
+                Ok(super::query::run(
+                    conn,
+                    query,
+                    state,
+                    tz,
+                    v.clock().now_ms(),
+                ))
+            })
+            .map_err(|e| e.to_string())?
         })
     }
 
