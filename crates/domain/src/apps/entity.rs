@@ -340,28 +340,25 @@ pub const LINKED: Read<String> = read(
     |row| id(row, "id"),
 );
 
-/// Where an item sits in time and place, for "Around this" (D3, #1219): the one fact the
-/// suggestions are asked from. Only the kinds that have a time or a place answer.
+/// When an item is dated, for "Around this" (D3, #1219): its own day or instant. Only the kinds
+/// that have a date of their own answer; any other item is dated by when it was made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AroundAnchor {
-    pub kind: String,
     /// An event's start or a payment's day, as written.
     pub text: Option<String>,
     /// A photograph's, workout's or catch-up's instant, in milliseconds.
     pub ms: Option<i64>,
-    pub place: Option<String>,
 }
 
 pub const AROUND_ANCHOR: Read<AroundAnchor> = read(
     ReadDecl {
         name: "entity.around_anchor",
         shape: Shape::BoundedChild,
-        sql: "SELECT kind, t_text, t_ms, place FROM (SELECT 'event' AS kind, v.starts AS t_text, \
-                     NULL AS t_ms, v.place_id AS place FROM event v WHERE v.id = :id \
-              UNION ALL SELECT 'txn', t.posted_on, NULL, NULL FROM txn t WHERE t.id = :id \
-              UNION ALL SELECT 'photo', NULL, p.effective_at, p.place_id FROM photo p WHERE p.id = :id \
-              UNION ALL SELECT 'workout', NULL, w.starts, w.place_id FROM workout w WHERE w.id = :id \
-              UNION ALL SELECT 'touch', NULL, u.starts, u.place_id FROM touch u WHERE u.id = :id) LIMIT 2",
+        sql: "SELECT t_text, t_ms FROM (SELECT v.starts AS t_text, NULL AS t_ms FROM event v WHERE v.id = :id \
+              UNION ALL SELECT t.posted_on, NULL FROM txn t WHERE t.id = :id \
+              UNION ALL SELECT NULL, p.effective_at FROM photo p WHERE p.id = :id \
+              UNION ALL SELECT NULL, w.starts FROM workout w WHERE w.id = :id \
+              UNION ALL SELECT NULL, u.starts FROM touch u WHERE u.id = :id) LIMIT 2",
         params: &[param("id", ParamTy::Id)],
         reads: &["event", "txn", "photo", "workout", "touch"],
         across: &[],
@@ -370,186 +367,66 @@ pub const AROUND_ANCHOR: Read<AroundAnchor> = read(
     },
     |row| {
         Ok(AroundAnchor {
-            kind: row.get("kind")?,
             text: row.get("t_text")?,
             ms: row.get("t_ms")?,
-            place: opt_id(row, "place")?,
         })
     },
 );
 
-/// One suggestion: an item and why it is around the page's item.
+/// One item dated on the day: what it is, so the page can open it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AroundCandidate {
+pub struct SameDay {
     pub id: String,
-    /// `person`, `place` or `time`.
-    pub why: &'static str,
 }
 
-/// The wrapper every "Around this" read ends in: live items that are not the page's item, not a
-/// Locker item, not already linked to it and not a pair the member hid. Each is a seek of a primary
-/// key, so the candidates (at most a dozen per branch) are the whole cost.
-macro_rules! around_filter {
-    ($why:literal, $limit:literal, $inner:literal) => {
-        concat!(
-            "SELECT c.id AS id, '",
-            $why,
-            "' AS why FROM (",
-            $inner,
-            ") c JOIN entity ce ON ce.id = c.id \
+/// What else is dated on one civil day (the same day only, owner 2026-12-03): events (one that
+/// runs past midnight counts on each day it touches), payments, photographs, workouts, catch-ups,
+/// notes, documents and tasks scheduled for it. Read-only and never stored: live items other than
+/// the page's own, not a Locker item and not already linked to it. `:from_ms`/`:to_ms` are the
+/// day's start and end in the vault's zone; `:prev`, `:day`, `:next` are three civil days.
+pub const AROUND_DAY: Read<SameDay> = read(
+    ReadDecl {
+        name: "entity.around_day",
+        shape: Shape::BoundedChild,
+        sql: "SELECT c.id AS id FROM ( \
+                SELECT * FROM (SELECT o.id AS id FROM task o INDEXED BY task_by_scheduled \
+                                WHERE o.scheduled_on = :day LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM event o INDEXED BY event_by_start \
+                                WHERE o.starts >= :day AND o.starts < :next LIMIT 12) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM event o INDEXED BY event_by_start \
+                                WHERE o.starts >= :prev AND o.starts < :day AND o.ends >= :day LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM event o INDEXED BY event_long \
+                                WHERE o.long = 1 AND o.starts < :prev AND o.ends >= :day LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM txn o INDEXED BY txn_by_day \
+                                WHERE o.posted_on >= :day AND o.posted_on < :next LIMIT 12) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM photo o INDEXED BY photo_by_effective \
+                                WHERE o.effective_at >= :from_ms AND o.effective_at < :to_ms LIMIT 12) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM workout o INDEXED BY workout_by_start \
+                                WHERE o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM touch o INDEXED BY touch_by_start \
+                                WHERE o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM entity o INDEXED BY entity_by_created \
+                                WHERE o.kind = 'note' AND o.created_at >= :from_ms AND o.created_at < :to_ms LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM entity o INDEXED BY entity_by_created \
+                                WHERE o.kind = 'document' AND o.created_at >= :from_ms AND o.created_at < :to_ms LIMIT 6) \
+              ) c JOIN entity ce ON ce.id = c.id \
               WHERE ce.deleted_at IS NULL AND ce.kind <> 'locker_item' AND c.id <> :id \
                 AND NOT EXISTS (SELECT 1 FROM edge l WHERE l.from_id = :id AND l.rel = 'linked' AND l.to_id = c.id) \
-                AND NOT EXISTS (SELECT 1 FROM around_hidden h \
-                                 WHERE h.a_id = CASE WHEN c.id < :id THEN c.id ELSE :id END \
-                                   AND h.b_id = CASE WHEN c.id < :id THEN :id ELSE c.id END) LIMIT ",
-            $limit
-        )
-    };
-}
-
-pub const AROUND_PEOPLE: Read<AroundCandidate> = read(
-    ReadDecl {
-        name: "entity.around_people",
-        shape: Shape::BoundedChild,
-        sql: around_filter!(
-            "person",
-            "49",
-            "SELECT * FROM (SELECT y.from_id AS id FROM edge x JOIN edge y ON y.to_id = x.to_id \
-                              AND y.rel IN ('with', 'depicts') \
-                            WHERE x.from_id = :id AND x.rel IN ('with', 'depicts') LIMIT 12) \
-             UNION ALL SELECT * FROM (SELECT g.event_id FROM edge x \
-                            JOIN event_guest g INDEXED BY event_guest_by_person ON g.person_id = x.to_id \
-                            WHERE x.from_id = :id AND x.rel IN ('with', 'depicts') LIMIT 12) \
-             UNION ALL SELECT * FROM (SELECT g2.event_id FROM event_guest g1 \
-                            JOIN event_guest g2 INDEXED BY event_guest_by_person \
-                              ON g2.person_id = g1.person_id \
-                            WHERE g1.event_id = :id AND g1.person_id IS NOT NULL LIMIT 12) \
-             UNION ALL SELECT * FROM (SELECT y.from_id FROM event_guest g1 \
-                            JOIN edge y ON y.to_id = g1.person_id AND y.rel IN ('with', 'depicts') \
-                            WHERE g1.event_id = :id AND g1.person_id IS NOT NULL LIMIT 12)"
-        ),
-        params: &[param("id", ParamTy::Id)],
-        reads: &["edge", "event_guest", "around_hidden"],
-        across: &["entity"],
-        bound: 48,
-        cursor: &[],
-    },
-    |row| {
-        Ok(AroundCandidate {
-            id: id(row, "id")?,
-            why: "person",
-        })
-    },
-);
-
-pub const AROUND_PLACE: Read<AroundCandidate> = read(
-    ReadDecl {
-        name: "entity.around_place",
-        shape: Shape::BoundedChild,
-        sql: around_filter!(
-            "place",
-            "25",
-            "SELECT * FROM (SELECT o.id AS id FROM event o INDEXED BY event_by_place \
-                            WHERE o.place_id = :place ORDER BY o.starts DESC LIMIT 6) \
-             UNION ALL SELECT * FROM (SELECT o.id FROM workout o INDEXED BY workout_by_place \
-                            WHERE o.place_id = :place ORDER BY o.starts DESC LIMIT 6) \
-             UNION ALL SELECT * FROM (SELECT o.id FROM touch o INDEXED BY touch_by_place \
-                            WHERE o.place_id = :place ORDER BY o.starts DESC LIMIT 6) \
-             UNION ALL SELECT * FROM (SELECT o.id FROM photo o INDEXED BY photo_by_place \
-                            WHERE o.place_id = :place ORDER BY o.effective_at DESC LIMIT 6)"
-        ),
-        params: &[param("id", ParamTy::Id), param("place", ParamTy::Id)],
-        reads: &[
-            "event",
-            "workout",
-            "touch",
-            "photo",
-            "edge",
-            "around_hidden",
-        ],
-        across: &["entity"],
-        bound: 24,
-        cursor: &[],
-    },
-    |row| {
-        Ok(AroundCandidate {
-            id: id(row, "id")?,
-            why: "place",
-        })
-    },
-);
-
-pub const AROUND_TIME: Read<AroundCandidate> = read(
-    ReadDecl {
-        name: "entity.around_time",
-        shape: Shape::BoundedChild,
-        sql: around_filter!(
-            "time",
-            "31",
-            "SELECT * FROM (SELECT a.id AS id FROM entity a WHERE a.id = :id AND a.id <> :id) \
-             UNION ALL SELECT * FROM (SELECT o.id FROM event o INDEXED BY event_by_start \
-                            WHERE o.starts >= :from_text AND o.starts < :to_text LIMIT 6) \
-             UNION ALL SELECT * FROM (SELECT o.id FROM txn o INDEXED BY txn_by_day \
-                            WHERE o.posted_on >= :from_day AND o.posted_on <= :to_day LIMIT 6) \
-             UNION ALL SELECT * FROM (SELECT o.id FROM photo o INDEXED BY photo_by_effective \
-                            WHERE o.effective_at >= :from_ms AND o.effective_at < :to_ms LIMIT 6) \
-             UNION ALL SELECT * FROM (SELECT o.id FROM workout o INDEXED BY workout_by_start \
-                            WHERE o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6) \
-             UNION ALL SELECT * FROM (SELECT o.id FROM touch o INDEXED BY touch_by_start \
-                            WHERE o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6)"
-        ),
+              LIMIT 61",
         params: &[
             param("id", ParamTy::Id),
-            param("from_text", ParamTy::Text),
-            param("to_text", ParamTy::Text),
-            param("from_day", ParamTy::Day),
-            param("to_day", ParamTy::Day),
+            param("prev", ParamTy::Day),
+            param("day", ParamTy::Day),
+            param("next", ParamTy::Day),
             param("from_ms", ParamTy::Int),
             param("to_ms", ParamTy::Int),
         ],
-        reads: &[
-            "event",
-            "txn",
-            "photo",
-            "workout",
-            "touch",
-            "edge",
-            "around_hidden",
-        ],
+        reads: &["task", "event", "txn", "photo", "workout", "touch", "edge"],
         across: &["entity"],
-        bound: 30,
+        bound: 60,
         cursor: &[],
     },
-    |row| {
-        Ok(AroundCandidate {
-            id: id(row, "id")?,
-            why: "time",
-        })
-    },
-);
-
-/// The items the member hid from this page's "Around this": the other end of each hidden pair,
-/// for the page that undoes it.
-pub const AROUND_HIDDEN: Read<Titled> = read(
-    ReadDecl {
-        name: "entity.around_hidden",
-        shape: Shape::BoundedChild,
-        sql: "SELECT e.id AS id, e.title AS title FROM ( \
-                SELECT h.b_id AS other FROM around_hidden h WHERE h.a_id = :id \
-                UNION ALL SELECT h.a_id FROM around_hidden h INDEXED BY around_hidden_by_b WHERE h.b_id = :id) o \
-              JOIN entity e ON e.id = o.other WHERE e.deleted_at IS NULL LIMIT 51",
-        params: &[param("id", ParamTy::Id)],
-        reads: &["around_hidden"],
-        across: &["entity"],
-        bound: 50,
-        cursor: &[],
-    },
-    |row| {
-        Ok(Titled {
-            id: id(row, "id")?,
-            title: row.get("title")?,
-        })
-    },
+    |row| Ok(SameDay { id: id(row, "id")? }),
 );
 
 pub const MENTIONED_IN: Read<Titled> = read(
@@ -926,10 +803,7 @@ pub const READS: &[ReadDecl] = &[
     LINKED.decl,
     MENTIONED_IN.decl,
     AROUND_ANCHOR.decl,
-    AROUND_PEOPLE.decl,
-    AROUND_PLACE.decl,
-    AROUND_TIME.decl,
-    AROUND_HIDDEN.decl,
+    AROUND_DAY.decl,
     BY_KIND_RECENT.decl,
     CONTAINERS_BY_KIND.decl,
     CONTAINERS_BY_KIND_PAGE.decl,

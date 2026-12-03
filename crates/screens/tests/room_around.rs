@@ -1,5 +1,5 @@
-//! "Around this": derived suggestions on an item's page, never stored, capped, and the one fact the
-//! member keeps about them (a hidden pair). State tests with a fixed clock; they assert rows, never time.
+//! "Around this": what else is dated the same day, read-only, on an item's page. State tests with a
+//! fixed clock; they assert rows, never time.
 
 use std::sync::Arc;
 
@@ -14,12 +14,12 @@ const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon aba
                      abandon abandon abandon abandon abandon abandon abandon art";
 const NOW: i64 = 1_795_687_200_000;
 
-const ANA: &str = "01900000-0000-7000-8000-0000000000a1";
 const CALENDAR: &str = "01900000-0000-7000-8000-0000000000b1";
 const DINNER: &str = "01900000-0000-7000-8000-0000000000b2";
 const NIGHTCAP: &str = "01900000-0000-7000-8000-0000000000b3";
 const BRUNCH: &str = "01900000-0000-7000-8000-0000000000b4";
-const FAR_AWAY: &str = "01900000-0000-7000-8000-0000000000b5";
+const OVERNIGHT: &str = "01900000-0000-7000-8000-0000000000b5";
+const OTHER_DAY: &str = "01900000-0000-7000-8000-0000000000c3";
 const ACCOUNT: &str = "01900000-0000-7000-8000-0000000000c1";
 const LUNCH: &str = "01900000-0000-7000-8000-0000000000c2";
 const SECRET: &str = "01900000-0000-7000-8000-0000000000d1";
@@ -82,54 +82,28 @@ fn world(dir: &std::path::Path) -> Handle {
     centraid_screens::attach(&handle);
     cmd(
         &handle,
-        "person.add",
-        json!({ "id": ANA, "title": "Ana" }),
-        "ana",
-    );
-    cmd(
-        &handle,
         "container.create",
         json!({ "id": CALENDAR, "kind": "calendar", "title": "Home" }),
         "calendar",
     );
-    let event = |id: &str, title: &str, starts: &str, ends: &str, guests: serde_json::Value| {
+    let event = |id: &str, title: &str, starts: &str, ends: &str| {
         cmd(
             &handle,
             "event.propose",
             json!({ "id": id, "title": title, "starts": starts, "ends": ends,
-                    "timing": "floating", "calendar_id": CALENDAR, "guests": guests }),
+                    "timing": "floating", "calendar_id": CALENDAR }),
             &format!("ev-{id}"),
         );
     };
-    let ana = json!([{ "person_id": ANA, "status": "accepted" }]);
+    event(DINNER, "Dinner", "2026-11-20T19:00", "2026-11-20T21:00");
+    event(NIGHTCAP, "Nightcap", "2026-11-20T22:00", "2026-11-20T23:00");
     event(
-        DINNER,
-        "Dinner",
-        "2026-11-20T19:00",
-        "2026-11-20T21:00",
-        ana.clone(),
+        OVERNIGHT,
+        "Night train",
+        "2026-11-19T23:00",
+        "2026-11-20T01:00",
     );
-    event(
-        NIGHTCAP,
-        "Nightcap",
-        "2026-11-20T22:00",
-        "2026-11-20T23:00",
-        json!([]),
-    );
-    event(
-        BRUNCH,
-        "Brunch",
-        "2026-11-02T11:00",
-        "2026-11-02T12:00",
-        ana,
-    );
-    event(
-        FAR_AWAY,
-        "Conference",
-        "2026-09-01T09:00",
-        "2026-09-01T10:00",
-        json!([]),
-    );
+    event(BRUNCH, "Brunch", "2026-11-02T11:00", "2026-11-02T12:00");
     cmd(
         &handle,
         "account.add",
@@ -137,109 +111,74 @@ fn world(dir: &std::path::Path) -> Handle {
                 "opening_minor": 0, "opening_on": "2026-01-01", "on_budget": true }),
         "account",
     );
-    cmd(
-        &handle,
-        "txn.add",
-        json!({ "id": LUNCH, "account_id": ACCOUNT, "posted_on": "2026-07-04",
-                "amount_minor": -900, "title": "Lunch with Ana" }),
-        "lunch",
-    );
-    cmd(
-        &handle,
-        "edge.add",
-        json!({ "from": LUNCH, "rel": "with", "to": ANA }),
-        "lunch-ana",
-    );
+    for (id, day, title) in [
+        (LUNCH, "2026-11-20", "Lunch"),
+        (OTHER_DAY, "2026-11-21", "Taxi"),
+    ] {
+        cmd(
+            &handle,
+            "txn.add",
+            json!({ "id": id, "account_id": ACCOUNT, "posted_on": day,
+                    "amount_minor": -900, "title": title }),
+            &format!("txn-{id}"),
+        );
+    }
     cmd(
         &handle,
         "locker.add_item",
         json!({ "item_id": SECRET, "type": "login", "title": "Ana's bank", "fields": [] }),
         "secret",
     );
-    cmd(
-        &handle,
-        "edge.add",
-        json!({ "from": SECRET, "rel": "with", "to": ANA }),
-        "secret-ana",
-    );
     handle
 }
 
+fn group(shown: &str) -> &str {
+    shown
+        .split("mentioned_in \"Around this\"")
+        .nth(1)
+        .unwrap_or("")
+}
+
 #[test]
-fn a_page_suggests_what_shares_a_person_or_a_time_and_never_a_locker_item() {
+fn a_page_lists_what_else_is_dated_its_day_including_an_event_that_crossed_midnight() {
     let dir = tempfile::tempdir().unwrap();
     let handle = world(dir.path());
     let shown = text(&page(&handle, &format!("calendar/event/{DINNER}")));
-    assert!(shown.contains("Around this"), "{shown}");
-    assert!(
-        shown.contains("\"Brunch\"") && shown.contains("Same person"),
-        "{shown}"
-    );
-    assert!(
-        shown.contains("\"Nightcap\"") && shown.contains("Around the same time"),
-        "{shown}"
-    );
-    assert!(
-        shown.contains("\"Lunch with Ana\""),
-        "a payment with a guest: {shown}"
-    );
-    assert!(
-        !shown.contains("Ana's bank"),
-        "a Locker item is never suggested: {shown}"
-    );
-    assert!(!shown.contains("Conference"), "{shown}");
+    let around = group(&shown);
+    for title in ["Nightcap", "Night train", "Lunch"] {
+        assert!(around.contains(&format!("\"{title}\"")), "{title}: {shown}");
+    }
+    for title in ["Brunch", "Taxi", "Ana's bank"] {
+        assert!(
+            !around.contains(title),
+            "{title} is another day or a Locker item: {shown}"
+        );
+    }
+    let rows = around
+        .lines()
+        .filter(|line| line.trim_start().starts_with("row #around/"))
+        .count();
+    assert_eq!(rows, 3, "{shown}");
 }
 
 #[test]
-fn hide_is_permanent_for_the_pair_from_either_end_and_show_again_brings_it_back() {
+fn the_group_is_read_only_and_a_linked_item_is_left_out_of_it() {
     let dir = tempfile::tempdir().unwrap();
     let handle = world(dir.path());
-    let dinner = format!("calendar/event/{DINNER}");
-    cmd(
-        &handle,
-        "link.hide_around",
-        json!({ "a": DINNER, "b": NIGHTCAP }),
-        "hide",
-    );
-    let shown = text(&page(&handle, &dinner));
-    assert!(!shown.contains("\"Nightcap\""), "{shown}");
-    assert!(shown.contains("Hidden suggestions"), "{shown}");
-    let other_end = text(&page(&handle, &format!("calendar/event/{NIGHTCAP}")));
+    let shown = text(&page(&handle, &format!("calendar/event/{DINNER}")));
+    let around = group(&shown);
     assert!(
-        !other_end.contains("\"Dinner\""),
-        "the pair is one fact: {other_end}"
+        !around.contains("menu"),
+        "nothing links or hides from here: {shown}"
     );
-    let hidden = text(&page(&handle, &format!("around/hidden/{DINNER}")));
-    assert!(hidden.contains("Nightcap"), "{hidden}");
 
-    cmd(
-        &handle,
-        "link.unhide_around",
-        json!({ "a": NIGHTCAP, "b": DINNER }),
-        "unhide",
-    );
-    assert!(text(&page(&handle, &dinner)).contains("\"Nightcap\""));
-}
-
-#[test]
-fn a_linked_item_is_no_longer_a_suggestion_and_the_suggestions_are_capped() {
-    let dir = tempfile::tempdir().unwrap();
-    let handle = world(dir.path());
     cmd(
         &handle,
         "link.add",
-        json!({ "a": DINNER, "b": BRUNCH }),
+        json!({ "a": DINNER, "b": NIGHTCAP }),
         "link",
     );
     let shown = text(&page(&handle, &format!("calendar/event/{DINNER}")));
-    let around = shown.split("Around this").nth(1).unwrap_or("");
-    assert!(
-        !around.contains("\"Brunch\""),
-        "a hand link promotes it out of the suggestions: {shown}"
-    );
-    let rows = around
-        .lines()
-        .filter(|line| line.trim_start().starts_with("row #around/0"))
-        .count();
-    assert!(rows <= 6, "capped by construction: {rows}");
+    assert!(!group(&shown).contains("Nightcap"), "{shown}");
+    assert!(group(&shown).contains("Lunch"), "{shown}");
 }
