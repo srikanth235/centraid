@@ -2977,6 +2977,22 @@
       "x": 2740,
       "y": 10440
     },
+    "MoneyNewTransaction.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Money · New transaction",
+      "w": 390,
+      "x": 8460,
+      "y": 10440
+    },
+    "MoneyNewTransactionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Money · New transaction · dark",
+      "w": 390,
+      "x": 8460,
+      "y": 10440
+    },
     "MoneyRecurring.dc.html": {
       "h": 844,
       "page": "light",

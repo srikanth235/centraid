@@ -406,3 +406,33 @@ fn set_a_category_rename_and_set_who_write_through_their_sheets() {
         .rows;
     assert!(paid.iter().any(|row| row.id == UNSORTED), "{paid:?}");
 }
+
+#[test]
+fn the_header_plus_opens_new_transaction_with_import_statement_as_its_first_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed(&handle);
+
+    let activity = open(&handle, "money");
+    let shown = text(&activity);
+    assert!(shown.contains("key add"), "{shown}");
+    assert!(shown.contains("Add transaction"), "{shown}");
+
+    let adding = send(&handle, activity.instance, tap("key/add")).remove(0);
+    let form = text(&adding);
+    assert!(form.contains("New transaction"), "{form}");
+    let amount = form.find("#field/amount").expect("the amount field");
+    assert!(
+        form[..amount].contains("focused")
+            || form[amount..]
+                .lines()
+                .next()
+                .unwrap_or("")
+                .contains("focused"),
+        "{form}"
+    );
+    let import = form
+        .find("Import statement")
+        .expect("an Import statement row");
+    assert!(import < amount, "Import statement comes first: {form}");
+}
