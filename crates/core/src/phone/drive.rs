@@ -741,7 +741,7 @@ pub(crate) fn run_cancellable(
                     || last_sample == 0
                     || now_ms.saturating_sub(last_sample) >= COLLECT_EVERY_MS)
                 && !stopped_gateways.contains(gateway_id)
-                && let Ok(report) = engine::read_back(&env, &reached.store)
+                && let Ok(Some(report)) = engine::read_back_window(&env, &reached.store, 64)
             {
                 if report.damaged.is_empty() {
                     state.sampled(gateway_id, now_ms).map_err(plane_error)?;
@@ -756,20 +756,24 @@ pub(crate) fn run_cancellable(
             // link, and not on the first sight of a gateway.
             let last = plane.notes(gateway_id).collected_ms;
             let pressure = full_gateways.contains(gateway_id) && row.conf.is_some();
-            if last == 0 && !pressure {
+            let collecting = state.collecting(gateway_id).map_err(plane_error)?;
+            if last == 0 && !pressure && !collecting {
                 plane.note(gateway_id, |notes| notes.collected_ms = now_ms);
             }
             if conditions.metered
-                || (!pressure && (last == 0 || now_ms.saturating_sub(last) < COLLECT_EVERY_MS))
+                || (!collecting
+                    && !pressure
+                    && (last == 0 || now_ms.saturating_sub(last) < COLLECT_EVERY_MS))
             {
                 continue;
             }
-            match retention::collect(&env, &reached.store) {
-                Ok(Collected::Done { .. }) => plane.note(gateway_id, |notes| {
+            match retention::collect_window(&env, &reached.store, 64) {
+                Ok(None) => continue,
+                Ok(Some(Collected::Done { .. })) => plane.note(gateway_id, |notes| {
                     notes.collected_ms = now_ms;
                     notes.manifest_unreadable = false;
                 }),
-                Ok(Collected::Doubt(why)) => {
+                Ok(Some(Collected::Doubt(why))) => {
                     tracing::debug!(gateway = %gateway_id, %why, "collection was left alone");
                     plane.note(gateway_id, |notes| notes.manifest_unreadable = true);
                     continue;

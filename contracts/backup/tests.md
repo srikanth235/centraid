@@ -21,7 +21,22 @@ Run the following matrix through the installed app on both platforms, with one g
 | Fill the gateway and interrupt collection | Retained checkpoints and pending publications survive. Resume collection in bounded batches. Explain whether more space or another pass is needed. |
 | Compare live, overdue Trash and purged revisions | Undo the overdue item and open its bytes. After purge, the shared PDF still opens through its surviving reference. Recover selected older content without replacing today's vault. |
 
-Keep the compatibility test at the published recovery boundary. Chunk geometry, scheduling policy, staging limits and local ledger layout can evolve if the reader continues to decode retained data. A separate versioned media catalog, per-resource retry reasons and progress for complete native assets remain (target). The current counters describe content hashes and do not cover assets the OS has yet to supply.
+Keep the compatibility test at the published recovery boundary. Chunk geometry, scheduling policy, staging limits and local ledger layout can evolve if the reader continues to decode retained data. The phone reports known waiting assets and complete library items separately from content hashes. A separate versioned media encoding remains an option (target) if a future writer changes the format.
+
+### Measuring first setup
+
+Run `cargo test --release -p centraid-core --test backup_volume -- --ignored --nocapture --test-threads=1`. The fixture groups up to 64 source records per import. Times are observations only. The transfer interval includes discovery when the phone is paired first. For a previously discovered library, add the initial walk to get the combined work. Restore includes the replacement phone's work and byte checks.
+
+One development-machine run with other builds active gave the following elapsed seconds. The gateway ran locally. Synthetic byte generation and hashing are included. The numbers are unsuitable for a mobile ETA.
+
+| 1 GiB input | Prior discovery | Work while paired | Replacement |
+| --- | ---: | ---: | ---: |
+| One video, paired first | — | 22.1 | 15.3 |
+| 1,024 photos, paired first | — | 43.2 | 34.0 |
+| One video, discovered first | 1.7 | 29.5 | 18.1 |
+| 1,024 photos, discovered first | 21.4 | 75.5 | 34.2 |
+
+For the next experiment (target), count holdings calls, bundle calls, bytes resent after interruption and time until a note and the first original are independently recoverable. Compare a bounded group of names and frames against today's serial stream on the same link. With all chunks missing, two sequential calls per chunk add roughly 41 seconds for 1,024 photos at 20 ms round-trip latency, or 10 seconds for 256 video chunks. Those are illustrative latency costs before transfer and other requests. Preserve the byte ceiling, transfer rules, confirmed publication and restart behavior. Record phone energy, memory, foreground responsiveness and thermals alongside throughput.
 
 ## Existing durability checks
 

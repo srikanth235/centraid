@@ -129,6 +129,12 @@ fn mood_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 }
 
 fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let input: CreateInput = ctx.parse_input()?;
+    for file in input.assets {
+        if let Some(reason) = bytes_refusal(ctx, &file.blob)? {
+            return Ok(Some(reason));
+        }
+    }
     if let Some(sentence) = body_refusal(ctx) {
         return Ok(Some(sentence));
     }
@@ -261,7 +267,16 @@ pub fn found(ctx: &CommandCtx<'_, '_>, new: &Founding<'_>) -> Result<String> {
 }
 
 #[derive(serde::Deserialize)]
+struct NewAsset {
+    blob: String,
+    name: String,
+    media_type: String,
+}
+
+#[derive(serde::Deserialize)]
 struct CreateInput {
+    #[serde(default)]
+    assets: Vec<NewAsset>,
     id: Option<String>,
     title: String,
     body: Option<String>,
@@ -285,6 +300,9 @@ fn create(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             mood: input.mood.as_deref(),
         },
     )?;
+    for file in input.assets {
+        add_asset(ctx, &id, &file.blob, &file.name, &file.media_type)?;
+    }
     Ok(serde_json::json!({ "id": id }))
 }
 
@@ -1145,6 +1163,11 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
                 "title": { "type": "string", "maxLength": 1000 },
+                "assets": { "type": "array", "items": {
+                  "type": "object", "additionalProperties": false,
+                  "required": ["blob", "name", "media_type"],
+                  "properties": { "blob": { "type": "string" }, "name": { "type": "string" }, "media_type": { "type": "string" } }
+                } },
                 "body": { "type": "string" },
                 "#,
                 crate::commands::mention::pins_property!(),

@@ -206,7 +206,7 @@ internal class ShellEffects(
                     } else {
                         emptyList()
                     }
-                    CameraRollFollowReader.read(context, core, read.cursor, gone)
+                    CameraRollFollowReader.read(context, core, read.cursor, gone, read.retry_assets)
                 }
                 read.system == "health" -> withContext(Dispatchers.IO) {
                     HealthFollowReader.read(context, read, requireNotNull(healthGranted)).also { answerGrant = it.grant }.inputJson

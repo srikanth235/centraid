@@ -5,6 +5,7 @@ use centraid_vault::bytes::BlobStore;
 use common::*;
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 const MIB: u64 = 1 << 20;
 
@@ -65,20 +66,28 @@ fn first_backup(count: usize, size: u64, ty: &str, already_discovered: bool) {
         drain(&p, at_home());
         assert!(home.writer(&vault_id()).1.is_some());
     }
+    let start = Instant::now();
+    let mut streaming = Duration::ZERO;
+    let mut importing = Duration::ZERO;
+    let mut page = Vec::new();
     for i in 0..count {
         let id = format!("resource-{i}");
+        let t = Instant::now();
         let hash = stream(&p, &id, size, ty);
+        streaming += t.elapsed();
+        let t = Instant::now();
 
-        command(
-            &p,
-            "follow.camera_roll",
-            &json!({
-            "origin":{"ref":"camera-roll","label":"Camera roll","device_id":"this-phone"},
-            "records":[{"external_id":id,"device_id":"this-phone","size":size,
-                "fields":{"blob":hash,"media_type":ty}}],"complete":i+1==count
-            }),
-            &format!("follow-{id}"),
-        );
+        page.push(json!({"external_id":id,"device_id":"this-phone","size":size,"fields":{"blob":hash,"media_type":ty}}));
+        if page.len() == 64 || i + 1 == count {
+            command(
+                &p,
+                "follow.camera_roll",
+                &json!({"origin":{"ref":"camera-roll","label":"Camera roll","device_id":"this-phone"},"records":page,"complete":false}),
+                &format!("follow-{id}"),
+            );
+            page.clear();
+        }
+        importing += t.elapsed();
         inventory.insert(id, hash);
         if !already_discovered && ((i + 1) % 64 == 0 || i + 1 == count) {
             let pass = drain(&p, at_home());
@@ -89,8 +98,12 @@ fn first_backup(count: usize, size: u64, ty: &str, already_discovered: bool) {
             assert_eq!(status(&p).content_confirmed, (i + 1) as u64);
         }
     }
+    let discovery = start.elapsed();
+    let mut backup_start = start;
+    let mut rereading = Duration::ZERO;
     if already_discovered {
         pair(&p, &home);
+        backup_start = Instant::now();
         let mut unread = inventory.clone();
         loop {
             let pass = drain(&p, at_home());
@@ -102,24 +115,37 @@ fn first_backup(count: usize, size: u64, ty: &str, already_discovered: bool) {
                 let expected = unread
                     .remove(&item.os_ref)
                     .expect("only one extra source read");
+                let t = Instant::now();
                 assert_eq!(stream(&p, &item.os_ref, size, ty), expected);
+                rereading += t.elapsed();
             }
             assert!(status(&p).spool_bytes <= 8 * MIB);
         }
         assert!(unread.is_empty());
         assert_eq!(status(&p).content_confirmed, count as u64);
     }
+    let backup = backup_start.elapsed();
+    let coverage = status(&p);
+    assert_eq!(coverage.library_total, count as u64);
+    assert_eq!(coverage.library_confirmed, Some(count as u64));
+    let mib = count as f64 * size as f64 / MIB as f64;
+    eprintln!(
+        "first backup {count} resources, {mib} MiB, discovered before pairing {already_discovered}, first walk {discovery:?}, initial streams {streaming:?}, imports {importing:?}, repeat streams {rereading:?}, paired work {backup:?}, {:.2} MiB/s",
+        mib / backup.as_secs_f64()
+    );
     let records = rows(&dir.path().join("vault.db"));
     p.close();
     drop(p);
     dir.close().unwrap();
 
     let fresh = tempfile::tempdir().unwrap();
+    let recovery = Instant::now();
     let restored = restore(fresh.path(), &home);
     let path = std::path::Path::new(&restored.vaults[0].path);
     assert_eq!(rows(path), records);
     let replacement = reopen(path);
     drain(&replacement, at_home());
+    eprintln!("replacement records and media {:?}", recovery.elapsed());
     let store = replacement.bytes().unwrap();
     for hash in inventory.values() {
         let file = store.path_of(hash).unwrap().unwrap();

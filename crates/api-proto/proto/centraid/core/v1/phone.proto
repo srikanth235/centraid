@@ -632,6 +632,10 @@ message BackupStatusResponse {
   // WHAT A RESTORE STILL HAS TO BRING BACK (#1209, R3), present only from a restore until every
   // preview and original it owes is on this phone: the vault is open and the screens say so.
   optional RestoreProgress restoring = 20;
+  uint64 library_waiting = 21;
+  uint64 library_total = 22;
+  // Present when all paired records are current. Counts whole source assets.
+  optional uint64 library_confirmed = 23;
 }
 
 // One reason things wait, and how many (`BackupStatusResponse.waiting`).
@@ -1287,18 +1291,20 @@ message DeviceCheck {
   }
 }
 
-// Read-only history. Omit checkpoint to list available revisions, then pass
-// one opaque identifier to read its notes. Never changes writer authority.
+// Omit checkpoint to list revisions. A save copies one note into the current vault.
+// No request changes the checkpoint or claims writer authority.
 message CheckpointNotesRequest {
   string gateway_id = 1;
   bytes checkpoint = 2;
   string after_note_id = 3;
+  string save_note_id = 4;
 }
 
 message CheckpointNotesResponse {
   repeated RetainedCheckpoint checkpoints = 1;
   repeated RetainedNote notes = 2;
   string next_after_note_id = 3;
+  string saved_note_id = 4;
 }
 
 message RetainedCheckpoint {

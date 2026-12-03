@@ -1873,6 +1873,7 @@ message ShellStoreRead {
   repeated string folder_refs = 9;
   // Files: per-origin continuation and bounded prior source-ID page for this vault only.
   repeated ShellFolderCursor folder_cursors = 10;
+  repeated string retry_assets = 11;
 }
 
 message ShellFolderCursor {

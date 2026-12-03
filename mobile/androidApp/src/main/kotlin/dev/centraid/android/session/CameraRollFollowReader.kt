@@ -16,28 +16,37 @@ internal object CameraRollFollowReader {
         core: CentraidCore,
         cursor: String,
         gone: List<String> = emptyList(),
+        retryRefs: List<String> = emptyList(),
     ): String {
         val state = decodeCursor(cursor)
         val records = ArrayList<Pair<RollAssetRecord, LibraryStageOutcome>>()
-        val deferred = LinkedHashSet(state.deferredRefs)
+        val retry = state.deferredRefs.associateWith { "pending" }.toMutableMap()
         var pageBytes = 0L
-        var needsRescan = state.rescan
+        val needsRescan = state.rescan
         val page = LibraryRoll.page(context, state.scanCursor, PAGE_SIZE)
-        val retryAssets = if (page.exhausted) LibraryRoll.assetsForRefs(context, state.deferredRefs) else emptyList()
+        val retryAssets = if (page.exhausted) LibraryRoll.assetsForRefs(context, retryRefs) else emptyList()
+        if (page.exhausted) {
+            val found = retryAssets.map { it.ref }.toSet()
+            retryRefs.filterNot(found::contains).forEach { retry[it] = "access" }
+        }
         var pageFull = false
         for (asset in retryAssets) {
             if (records.isNotEmpty() && asset.byteSize > MAX_PAGE_BYTES - pageBytes) {
                 pageFull = true
                 break
             }
-            val stage = stageIfUsable(context, core, asset) ?: continue
+            val stage = stageIfUsable(context, core, asset)
+            if (stage == null) {
+                retry[asset.ref] = "original.unavailable"
+                continue
+            }
             if (records.isNotEmpty() && stage.byteSize > MAX_PAGE_BYTES - pageBytes) {
                 pageFull = true
                 break
             }
             records += asset to stage
             pageBytes += stage.byteSize
-            deferred.remove(asset.ref)
+            retry.remove(asset.ref)
         }
 
         var scanCursor = state.scanCursor
@@ -60,22 +69,19 @@ internal object CameraRollFollowReader {
             if (stage != null) {
                 records += asset to stage
                 pageBytes += stage.byteSize
-                deferred.remove(asset.ref)
+                retry.remove(asset.ref)
                 scanCursor = asset.after
                 continue
             }
-            val nextDeferred = LinkedHashSet(deferred).apply { add(asset.ref) }
-            if (nextDeferred.size > MAX_DEFERRED_ASSETS || encodeCursor(scanCursor, nextDeferred) == null) {
-                needsRescan = true
-                scanCursor = asset.after
-                continue
-            }
-            deferred += asset.ref
+            retry[asset.ref] = "original.unavailable"
             scanCursor = asset.after
         }
-        val progress = finishPage(scanCursor, page.nextCursor, page.exhausted, pageFull, deferred, needsRescan)
+        val progress = finishPage(scanCursor, page.nextCursor, page.exhausted, pageFull, emptyList(), needsRescan)
         val output = page.copy(nextCursor = progress.cursor, exhausted = progress.complete)
-        return snapshotJson(output, records.map { it.second }, records.map { it.first }, progress.hasMore, gone)
+        return JSONObject(snapshotJson(output, records.map { it.second }, records.map { it.first }, progress.hasMore, gone))
+            .put("retry", JSONObject(retry))
+            .put("retry_scanned", page.exhausted)
+            .toString()
     }
 
     internal data class PageEnd(val cursor: String, val hasMore: Boolean, val complete: Boolean)

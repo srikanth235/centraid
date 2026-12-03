@@ -3,8 +3,8 @@
 //!
 //! **Retention** is 7 daily, 4 weekly and 6 monthly snapshots, plus the
 //! newest. **Collection** lists a gateway's names, works out the union of what
-//! the kept trees reach, and deletes the rest with one head-bound signed
-//! delete: the keep set is computed at the head it names, so a gateway whose
+//! the kept trees reach, and deletes the rest in head-bound signed
+//! batches: the keep set is computed at the head it names, so a gateway whose
 //! head is any other (rolled back, or moved by another writer) refuses it.
 //!
 //! The union is the head, `conf`, `troot`, `oroot`, every kept snapshot, the
@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use centraid_media::sealed::{self, Class, Name, Ref};
 
 use super::engine::{Env, UNDO_KEEP_MS};
-use super::store::{SnapshotEntry, Store, StoreError, delete_all, list_all};
+use super::store::{SnapshotEntry, Store, StoreError, delete_all};
 use super::tree::{self, Node, NodeSource};
 use super::{Result, invariant};
 
@@ -140,17 +140,39 @@ fn looks_like_directory(plaintext: &[u8]) -> bool {
 /// # Errors
 /// The state's refusal, or a store error that is not an answer about this delete.
 pub fn collect(env: &Env<'_>, store: &dyn Store) -> Result<Collected> {
+    loop {
+        if let Some(result) = collect_window(env, store, 64)? {
+            return Ok(result);
+        }
+    }
+}
+
+/// Resume the listing, tree walk and sweep. A unit is one page or one tree node.
+///
+/// # Errors
+/// A refused state write or gateway request.
+pub fn collect_window(
+    env: &Env<'_>,
+    store: &dyn Store,
+    mut budget: usize,
+) -> Result<Option<Collected>> {
     let id = store.gateway_id().to_owned();
     let Some(gateway) = env.state.gateway(&id)? else {
         return Err(invariant("collecting an unpaired gateway"));
     };
     // The head the keep set is computed at, and the only head the delete is bound to.
     let Some(head) = store.head()? else {
-        return Ok(Collected::Doubt("the gateway has no head".to_owned()));
+        return Ok(Some(Collected::Doubt("the gateway has no head".to_owned())));
     };
     let snapshots = store.snapshots()?;
     let kept = keep_at(&snapshots, env.now_ms);
-    let listing = list_all(store)?;
+    let walk = env.state.walk(&id, "collect", b"")?;
+    while budget > 0 && walk.list_page(store)? {
+        budget -= 1;
+    }
+    if budget == 0 {
+        return Ok(None);
+    }
 
     let source = Fetching { env, store };
     let mut roots: BTreeSet<Name> = kept;
@@ -172,54 +194,63 @@ pub fn collect(env: &Env<'_>, store: &dyn Store) -> Result<Collected> {
     for pinned in env.state.pinned_checkpoints(&id)? {
         roots.insert(pinned);
     }
-    let mut keep_names: BTreeSet<Name> = env.state.undone_names(&id, env.now_ms)?;
-    let mut visited_nodes: BTreeSet<Name> = BTreeSet::new();
-    for name in &roots {
-        // The root's own ref: from the cache, or resealed from what the gateway holds.
-        let reference = match env.state.get_node(name)? {
-            Some(plaintext) => sealed::records_ref(env.keys, name, &plaintext)?,
-            None => match source.plaintext(name)? {
-                Some(plaintext) => sealed::records_ref(env.keys, name, &plaintext)?,
-                None => {
-                    return Ok(Collected::Doubt(format!(
-                        "the kept root {name} will not open"
-                    )));
-                }
-            },
+    let undone = env.state.undone_names(&id, env.now_ms)?;
+    // A new head or pin adds protection even mid-sweep. Earlier marks can only
+    // defer reclamation to the next collection.
+    for name in roots {
+        let Some(plaintext) = source.plaintext(&name)? else {
+            return Ok(Some(Collected::Doubt(format!(
+                "the kept root {name} will not open"
+            ))));
         };
-        if let Err(error) =
-            tree::collect_everything_into(&source, &reference, &mut visited_nodes, &mut keep_names)
-        {
-            return Ok(Collected::Doubt(format!(
-                "the kept root {name} will not open: {error}"
-            )));
-        }
+        walk.seed(sealed::records_ref(env.keys, &name, &plaintext)?)?;
     }
-    let garbage: Vec<Name> = listing
-        .iter()
-        .map(|entry| entry.name)
-        .filter(|name| !keep_names.contains(name))
-        .collect();
-    let bound = if env.bugs.unbound_delete() {
-        // THE PLANTED BUG: bound to whatever head stands when the delete is sent.
-        store.head()?.map(|head| head.name)
-    } else {
-        Some(head.name)
-    };
-    let deleted = match delete_all(store, &garbage, bound.as_ref()) {
-        Ok(deleted) => deleted,
-        Err(StoreError::HeadConflict { .. }) => {
-            return Ok(Collected::Doubt(
-                "the head moved while the keep set was computed".to_owned(),
-            ));
+    while budget > 0 {
+        match walk.expand(&source, |_| true) {
+            Ok(true) => {
+                budget -= 1;
+                continue;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                return Ok(Some(Collected::Doubt(format!(
+                    "a kept tree will not open: {error}"
+                ))));
+            }
         }
-        Err(error) => return Err(error.into()),
-    };
-    Ok(Collected::Done {
-        listed: listing.len(),
-        kept: keep_names.len(),
-        deleted: deleted.deleted.len() + deleted.freed.len(),
-    })
+        let page = walk.candidates(&undone)?;
+        let Some(&(through, _)) = page.last() else {
+            let (listed, deleted) = walk.totals()?;
+            let kept = walk.count()?;
+            walk.finish()?;
+            return Ok(Some(Collected::Done {
+                listed,
+                kept,
+                deleted,
+            }));
+        };
+        let garbage: Vec<_> = page
+            .into_iter()
+            .filter_map(|(name, unused)| unused.then_some(name))
+            .collect();
+        let bound = if env.bugs.unbound_delete() {
+            store.head()?.map(|head| head.name)
+        } else {
+            Some(head.name)
+        };
+        let deleted = match delete_all(store, &garbage, bound.as_ref()) {
+            Ok(deleted) => deleted,
+            Err(StoreError::HeadConflict { .. }) => {
+                return Ok(Some(Collected::Doubt(
+                    "the head moved while the keep set was computed".to_owned(),
+                )));
+            }
+            Err(error) => return Err(error.into()),
+        };
+        walk.swept(through, deleted.deleted.len() + deleted.freed.len())?;
+        budget -= 1;
+    }
+    Ok(None)
 }
 
 /// Names an Undo lifted: kept from collection for a week.

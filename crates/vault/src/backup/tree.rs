@@ -1851,35 +1851,73 @@ pub fn media_of(
     Ok(out)
 }
 
-fn collect_chunks_everything(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Edge {
+    Data,
+    Root,
+    Leaf,
+    Blobs,
+    Originals,
+    Thumbnails,
+}
+
+pub(crate) fn children(
     source: &dyn NodeSource,
-    class: Class,
-    chunks: &ChunksRef,
-    visited_nodes: &mut BTreeSet<Name>,
-    keep_names: &mut BTreeSet<Name>,
-) -> Result<()> {
-    match chunks {
-        ChunksRef::Inline(refs) => {
-            for chunk in refs {
-                keep_names.insert(chunk.name);
-            }
+    reference: &Ref,
+    kind: Edge,
+) -> Result<Vec<(Ref, Edge)>> {
+    let mut out = Vec::new();
+    match kind {
+        Edge::Data => {}
+        Edge::Root => {
+            let root = root_of(source, reference)?;
+            out.push((root.directory, Edge::Data));
+            out.extend(root.range_leaves.into_iter().map(|r| (r, Edge::Leaf)));
+            out.push((root.blobs, Edge::Blobs));
         }
-        ChunksRef::Indirect(first) => {
-            let mut current = Some(*first);
-            while let Some(reference) = current {
-                keep_names.insert(reference.name);
-                if !visited_nodes.insert(reference.name) {
-                    break;
+        Edge::Leaf => {
+            let Node::Leaf(leaf) = node_of(source, reference)? else {
+                return Err(invariant("a range leaf's ref names something else"));
+            };
+            out.extend(leaf.ranges.into_iter().map(|r| (r, Edge::Data)));
+        }
+        Edge::Blobs => match blobs_node_of(source, reference)?.body {
+            BlobsBody::Children(nodes) => {
+                out.extend(nodes.into_iter().map(|(_, r)| (r, Edge::Blobs)))
+            }
+            BlobsBody::Entries(entries) => {
+                for entry in entries {
+                    for (chunks, next) in [
+                        (entry.original, Edge::Originals),
+                        (entry.thumbnail, Edge::Thumbnails),
+                    ] {
+                        match chunks {
+                            ChunksRef::Inline(refs) => {
+                                out.extend(refs.into_iter().map(|r| (r, Edge::Data)))
+                            }
+                            ChunksRef::Indirect(r) => out.push((r, next)),
+                        }
+                    }
                 }
-                let node = chunks_node_of(source, &reference, class)?;
-                for chunk in &node.chunks {
-                    keep_names.insert(chunk.name);
-                }
-                current = node.next;
+            }
+        },
+        Edge::Originals | Edge::Thumbnails => {
+            let node = chunks_node_of(
+                source,
+                reference,
+                if kind == Edge::Originals {
+                    Class::Originals
+                } else {
+                    Class::Thumbnails
+                },
+            )?;
+            out.extend(node.chunks.into_iter().map(|r| (r, Edge::Data)));
+            if let Some(next) = node.next {
+                out.push((next, kind));
             }
         }
     }
-    Ok(())
+    Ok(out)
 }
 
 /// Memoized collection of every reachable object name (records, thumbnails, originals)
@@ -1893,65 +1931,11 @@ pub fn collect_everything_into(
     visited_nodes: &mut BTreeSet<Name>,
     keep_names: &mut BTreeSet<Name>,
 ) -> Result<()> {
-    keep_names.insert(root_ref.name);
-    if !visited_nodes.insert(root_ref.name) {
-        return Ok(());
-    }
-    let root = root_of(source, root_ref)?;
-    keep_names.insert(root.directory.name);
-    for leaf_ref in &root.range_leaves {
-        keep_names.insert(leaf_ref.name);
-        if !visited_nodes.insert(leaf_ref.name) {
-            continue;
-        }
-        match node_of(source, leaf_ref)? {
-            Node::Leaf(leaf) => {
-                for range in leaf.ranges {
-                    keep_names.insert(range.name);
-                }
-            }
-            _ => return Err(invariant("a range leaf's ref names something else")),
-        }
-    }
-    keep_names.insert(root.blobs.name);
-    let mut stack = Vec::new();
-    if visited_nodes.insert(root.blobs.name) {
-        stack.push(root.blobs);
-    }
-    while let Some(reference) = stack.pop() {
-        match blobs_node_of(source, &reference)? {
-            BlobsNode {
-                body: BlobsBody::Children(children),
-                ..
-            } => {
-                for (_, child) in children {
-                    keep_names.insert(child.name);
-                    if visited_nodes.insert(child.name) {
-                        stack.push(child);
-                    }
-                }
-            }
-            BlobsNode {
-                body: BlobsBody::Entries(entries),
-                ..
-            } => {
-                for entry in &entries {
-                    collect_chunks_everything(
-                        source,
-                        Class::Originals,
-                        &entry.original,
-                        visited_nodes,
-                        keep_names,
-                    )?;
-                    collect_chunks_everything(
-                        source,
-                        Class::Thumbnails,
-                        &entry.thumbnail,
-                        visited_nodes,
-                        keep_names,
-                    )?;
-                }
-            }
+    let mut stack = vec![(*root_ref, Edge::Root)];
+    while let Some((reference, kind)) = stack.pop() {
+        keep_names.insert(reference.name);
+        if kind != Edge::Data && visited_nodes.insert(reference.name) {
+            stack.extend(children(source, &reference, kind)?);
         }
     }
     Ok(())

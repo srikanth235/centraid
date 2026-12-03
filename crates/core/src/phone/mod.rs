@@ -1101,6 +1101,7 @@ pub fn forget_destination(
     state
         .forget_gateway(&request.gateway_id)
         .map_err(plane_error)?;
+    check::resume::clear(plane, &request.gateway_id);
     plane
         .notes
         .lock()

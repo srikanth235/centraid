@@ -143,6 +143,7 @@ fn plain_error(error: ClientError) -> StoreError {
 /// the vault's identity key** (E1) and believing a `MOVED` only with a claim
 /// that verifies and is above the epoch held (E4).
 pub struct GatewayStore {
+    pub(super) check_reads: Option<super::check::resume::Reads>,
     client: Client,
     vault: VaultId,
     gateway_id: String,
@@ -209,6 +210,7 @@ impl GatewayStore {
             epoch,
             generation: AtomicU64::new(generation),
             runtime: runtime.clone(),
+            check_reads: None,
             cancellation: None,
         })
     }
@@ -465,11 +467,22 @@ impl Store for GatewayStore {
 
     fn get(&self, name: &Name, sink: &mut dyn Write) -> std::result::Result<u64, StoreError> {
         self.check_transfer()?;
+        if let Some(bytes) = self
+            .check_reads
+            .as_ref()
+            .and_then(|cache| cache.read(self, name))
+        {
+            sink.write_all(&bytes)?;
+            return Ok(bytes.len() as u64);
+        }
         let bytes = self
             .runtime
             .block_on(self.client.get(&self.vault, &wire_name(name), None))
             .map_err(|error| self.missing_or(name, error))?;
         self.check_transfer()?;
+        if let Some(cache) = &self.check_reads {
+            cache.keep(name, &bytes);
+        }
         sink.write_all(&bytes)?;
         Ok(bytes.len() as u64)
     }

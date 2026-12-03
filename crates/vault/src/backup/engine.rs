@@ -1650,50 +1650,75 @@ pub fn draw(keys: &BackupKeys, counter: u64, n: u64, k: usize) -> Vec<u64> {
 /// # Errors
 /// The state's refusal. A store error that is not an answer about an object is returned.
 pub fn read_back(env: &Env<'_>, store: &dyn Store) -> Result<ReadBack> {
+    loop {
+        if let Some(report) = read_back_window(env, store, 64)? {
+            return Ok(report);
+        }
+    }
+}
+
+/// Index up to `budget` tree nodes before drawing the bounded sample.
+///
+/// # Errors
+/// An unreadable tree, state error or gateway refusal.
+pub fn read_back_window(
+    env: &Env<'_>,
+    store: &dyn Store,
+    budget: usize,
+) -> Result<Option<ReadBack>> {
     let id = store.gateway_id().to_owned();
     let Some(gateway) = env.state.gateway(&id)? else {
-        return Ok(ReadBack::default());
+        return Ok(Some(ReadBack::default()));
     };
     let Some((conf, _)) = gateway.conf else {
-        return Ok(ReadBack::default());
+        return Ok(Some(ReadBack::default()));
     };
     let Some(reference) = env.node_ref(&conf)? else {
-        return Ok(ReadBack::default());
+        return Ok(Some(ReadBack::default()));
     };
-    let mut population: BTreeMap<Name, Ref> = tree::records_of(env.state, &reference)?;
-    if gateway.troot.map(|(name, _)| name) == Some(conf) {
-        population.extend(tree::media_of(env.state, &reference, Class::Thumbnails)?);
+    let thumbs = gateway.troot.is_some_and(|(name, _)| name == conf);
+    let originals = gateway.oroot.is_some_and(|(name, _)| name == conf);
+    let mut target = conf.as_bytes().to_vec();
+    target.extend([u8::from(thumbs), u8::from(originals)]);
+    let walk = env.state.walk(&id, "sample", &target)?;
+    walk.seed(reference)?;
+    let mut remaining = budget;
+    loop {
+        if remaining == 0 {
+            return Ok(None);
+        }
+        if !walk.expand(env.state, |class| match class {
+            Class::Records => true,
+            Class::Thumbnails => thumbs,
+            Class::Originals => originals,
+        })? {
+            break;
+        }
+        remaining -= 1;
     }
-    if gateway.oroot.map(|(name, _)| name) == Some(conf) {
-        population.extend(tree::media_of(env.state, &reference, Class::Originals)?);
-    }
-    let all: Vec<Ref> = population.values().copied().collect();
+    let population = walk.count()?;
     let k = match env.policy.link {
         Link::Unmetered => SAMPLE_CHUNKS,
         Link::Metered => SAMPLE_CHUNKS_METERED,
     };
-    let mut chosen: BTreeSet<usize> = draw(env.keys, gateway.sample_counter, all.len() as u64, k)
-        .into_iter()
-        .map(|index| usize::try_from(index).unwrap_or(0))
-        .collect();
-    let drawn = chosen.len() as u64;
-    // The scrub walk: the next names after the cursor, wrapping.
-    let start = gateway
-        .scrub_cursor
-        .map_or(0, |cursor| all.partition_point(|r| r.name <= cursor));
-    let mut last = gateway.scrub_cursor;
-    for offset in 0..SCRUB_NAMES.min(all.len()) {
-        let index = (start + offset) % all.len();
-        chosen.insert(index);
-        last = Some(all[index].name);
+    let mut chosen = BTreeMap::new();
+    for index in draw(env.keys, gateway.sample_counter, population as u64, k) {
+        let r = walk.at(usize::try_from(index).map_err(|_| invariant("sample index overflow"))?)?;
+        chosen.insert(r.name, r);
     }
+    let drawn = chosen.len() as u64;
+    let mut ordered = walk.following(gateway.scrub_cursor, SCRUB_NAMES)?;
+    if ordered.len() < SCRUB_NAMES.min(population) {
+        ordered.extend(walk.following(None, SCRUB_NAMES.min(population) - ordered.len())?);
+    }
+    let last = ordered.last().map(|r| r.name);
+    chosen.extend(ordered.into_iter().map(|r| (r.name, r)));
     let mut report = ReadBack {
-        population: all.len() as u64,
+        population: population as u64,
         drawn,
         ..ReadBack::default()
     };
-    for index in chosen {
-        let chunk = &all[index];
+    for chunk in chosen.values() {
         let mut object = Vec::new();
         let opened = match store.get(&chunk.name, &mut object) {
             Ok(_) => sealed::open(env.keys, chunk, &object).is_ok(),
@@ -1720,7 +1745,7 @@ pub fn read_back(env: &Env<'_>, store: &dyn Store) -> Result<ReadBack> {
         }
         env.state.withdraw(&id)?;
     }
-    Ok(report)
+    Ok(Some(report))
 }
 
 // ─── staging and node housekeeping ──────────────────────────────────────────

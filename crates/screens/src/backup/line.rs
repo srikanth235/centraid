@@ -191,7 +191,23 @@ pub fn line(
             ..Default::default()
         });
     }
-    let detail = detail(locale, reading);
+    let mut detail = detail(locale, reading);
+    if let Some(held) = reading.library_confirmed
+        && reading.library_total > 0
+    {
+        let whole = fill(
+            &words_home::library_whole(locale),
+            &[
+                ("held", &grouped(held)),
+                ("total", &grouped(reading.library_total)),
+            ],
+        );
+        detail = if detail.is_empty() {
+            whole
+        } else {
+            format!("{}. {whole}", detail.trim_end_matches('.'))
+        };
+    }
     let Some(acked) = reading.last_ack_ms else {
         return finish(wire::BackupLine {
             confirmed: reading.content_confirmed,
@@ -218,7 +234,11 @@ pub fn line(
             &words::backup_line_backlog(locale, reading.unconfirmed()),
             &[("count", &count), ("when", &oldest)],
         )
-    } else if running || reading.unconfirmed() == 0 || !reading.records_held() {
+    } else if reading.library_waiting > 0
+        || running
+        || reading.unconfirmed() == 0
+        || !reading.records_held()
+    {
         fill(&words::backup_line_records(locale), &[("when", &when)])
     } else {
         // RECORDS ARE BACKED UP and photos wait: said as it is, the waiting rows under it say
@@ -236,7 +256,7 @@ pub fn line(
             &words::backup_status_catching_up(locale),
             &[("when", &short_ago(locale, acked, now_ms))],
         )
-    } else if waiting.is_empty() || !reading.records_held() {
+    } else if reading.library_waiting > 0 || waiting.is_empty() || !reading.records_held() {
         // NOTHING NAMED WAITS or the records are not held yet: only the records are claimed.
         fill(
             &words::backup_status_records(locale),
@@ -529,7 +549,7 @@ pub fn grouped(value: u64) -> String {
 /// One row per reason that holds items, in the order of [`REASONS`].
 #[must_use]
 pub fn waiting_rows(locale: Locale, reading: &Reading) -> Vec<wire::BackupWaitingRow> {
-    REASONS
+    let mut rows: Vec<_> = REASONS
         .iter()
         .filter_map(|reason| {
             let count = reading.waiting_for(*reason);
@@ -542,7 +562,21 @@ pub fn waiting_rows(locale: Locale, reading: &Reading) -> Vec<wire::BackupWaitin
                 ),
             })
         })
-        .collect()
+        .collect();
+    if reading.library_waiting > 0 {
+        let count = reading.library_waiting;
+        let words = if count == 1 {
+            words_home::library_one(locale)
+        } else {
+            words_home::library_many(locale)
+        };
+        rows.push(wire::BackupWaitingRow {
+            reason: wire::backup_waiting_row::Reason::Bytes as i32,
+            count,
+            sentence: fill(&words, &[("count", &grouped(count))]),
+        });
+    }
+    rows
 }
 
 fn waiting_words(locale: Locale, reason: wire::WaitReason, count: u64) -> String {

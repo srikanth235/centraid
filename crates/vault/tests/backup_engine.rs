@@ -1739,3 +1739,34 @@ fn a_read_back_says_how_many_it_drew_at_random_apart_from_the_walk() {
         assert_eq!(report.drawn, drawn as u64, "turn {turn}");
     }
 }
+
+#[test]
+fn maintenance_finishes_one_unit_at_a_time_across_reopens() {
+    let rig = Rig::new("maintenance");
+    photos(&rig, 3);
+    let (store, _) = front(&rig);
+    run(&rig, &[&store], Policy::WIFI, T0);
+    let mut collected = false;
+    let mut sampled = false;
+    for turn in 0..128 {
+        let state = centraid_vault::backup::state::DeviceState::open(rig.state.path()).unwrap();
+        let mut env = rig.env(T0 + 99);
+        env.state = &state;
+        if !collected && let Some(done) = retention::collect_window(&env, &store, 1).unwrap() {
+            assert!(matches!(done, Collected::Done { deleted: 0, .. }));
+            collected = true;
+        }
+        if !sampled && let Some(report) = engine::read_back_window(&env, &store, 1).unwrap() {
+            assert!(report.population > 0 && report.read > 0 && report.damaged.is_empty());
+            sampled = true;
+        }
+        if turn == 0 {
+            assert!(!collected && !sampled && state.collecting(store.gateway_id()).unwrap());
+        }
+        if collected && sampled {
+            assert!(!state.collecting(store.gateway_id()).unwrap());
+            return;
+        }
+    }
+    panic!("maintenance never completed");
+}

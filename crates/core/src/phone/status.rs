@@ -355,10 +355,12 @@ struct Counted {
     left_out_bytes: u64,
     waiting: BTreeMap<i32, u64>,
     oldest_waiting_ms: Option<i64>,
+    library: (u64, u64),
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct CoverageKey {
+    generation: u64,
     blobs: Name,
     revision: i64,
     gateway: String,
@@ -429,6 +431,7 @@ pub fn backup_status(
             {
                 let blobs = |pointer| root_blobs_of(&state, &keys.backup, pointer).map(|r| r.name);
                 Some(std::sync::Arc::new(CoverageKey {
+                    generation: centraid_vault::backup::files::library_generation(vault),
                     blobs: root.blobs.name,
                     revision: state.coverage_revision().map_err(plane_error)?,
                     gateway: g.gateway_id.clone(),
@@ -576,6 +579,12 @@ pub fn backup_status(
             };
             *class.entry(reason as i32).or_default() += 1;
         }
+        counted.library = centraid_vault::backup::files::library_coverage(
+            vault,
+            |h| !fed.is_empty() && fed.iter().all(|i| replicas[*i].originals.contains(h)),
+            &state.waiting_ids().map_err(plane_error)?,
+        )
+        .map_err(plane_error)?;
         counted.oldest_waiting_ms = counted
             .oldest_waiting_ms
             .map(|made| made.max(earliest_pairing.unwrap_or(0)));
@@ -673,6 +682,10 @@ pub fn backup_status(
         first_item_ms: vault.and_then(first_item_ms),
         classes,
         restoring: None,
+        library_total: counted.library.0,
+        library_confirmed: (!fed.is_empty() && fed.iter().all(|i| replicas[*i].current))
+            .then_some(counted.library.1),
+        library_waiting: state.library_waiting().map_err(plane_error)?,
     })
 }
 

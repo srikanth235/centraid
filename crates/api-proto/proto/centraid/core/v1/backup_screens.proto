@@ -326,6 +326,17 @@ message BackupHomeData {
   // (BackupChecked). The key's own words and links sit lower, under `key_heading`
   // (BackupSettingsEnd). Empty on a moved vault.
   string recovery_heading = 56;
+  BackupHistory history = 57;
+}
+
+message BackupHistory {
+  string title = 1;
+  string message = 2;
+  repeated Choice choices = 3;
+  message Choice {
+    string label = 1;
+    uint64 action = 2;
+  }
 }
 
 // "Not backed up yet", what it means, and how to pair.
@@ -413,6 +424,7 @@ message BackupHomeEvent {
     UndoHeld undo_held = 12;
     KeyMoveConfirmed key_move_confirmed = 13;
     KeyMoveCancelled key_move_cancelled = 14;
+    uint64 history_action = 15;
   }
 
   message KeyMoveConfirmed {}

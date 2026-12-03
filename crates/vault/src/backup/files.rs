@@ -80,6 +80,34 @@ pub struct ContentFile {
     pub sealed: bool,
 }
 
+pub fn library_generation(vault: &Vault) -> u64 {
+    vault.blob_track.get().generation
+}
+
+pub fn library_coverage(
+    vault: &Vault,
+    mut held: impl FnMut(&PlaintextHash) -> bool,
+    waiting: &std::collections::BTreeSet<String>,
+) -> Result<(u64, u64)> {
+    let rows=vault.read(|db|{
+        let mut q=db.prepare("SELECT s.device_id,s.external_id,p.blob,p.motion_blob FROM source s JOIN photo p ON p.id=s.entity_id WHERE s.system='camera_roll'")?;
+        let mut assets=std::collections::BTreeMap::new();
+        for row in q.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,[u8;32]>(2)?,r.get::<_,Option<[u8;32]>>(3)?)))? {
+            let (device,id,original,motion)=row?;
+            let asset=id.split_once('#').map_or(id.as_str(),|(prefix,_)|prefix);
+            let whole=held(&PlaintextHash::from_bytes(original)) && motion.is_none_or(|m|held(&PlaintextHash::from_bytes(m)));
+            let entry=assets.entry((device,asset.to_owned())).or_insert((false,true));
+            entry.0 |= asset==id;
+            entry.1 &= whole && !waiting.contains(asset);
+        }
+        let mut unseen=waiting.clone();
+        for (_,asset) in assets.keys(){unseen.remove(asset);}
+        let pending_only=unseen.len();
+        Ok(((assets.len()+pending_only) as u64,assets.values().filter(|(primary,whole)|*primary && *whole).count() as u64))
+    })?;
+    Ok(rows)
+}
+
 impl ContentFile {
     /// An original: the bytes a member took, made or received.
     #[must_use]

@@ -95,6 +95,7 @@ enum Notice {
 }
 
 struct Backup {
+    history: super::history::History,
     secrets: VaultSecrets,
     /// The latest reading, kept across a refresh that fails.
     standing: Option<Standing>,
@@ -136,6 +137,7 @@ struct Backup {
 impl Backup {
     fn new(secrets: VaultSecrets) -> Self {
         Self {
+            history: Default::default(),
             secrets,
             standing: None,
             failed: false,
@@ -164,6 +166,15 @@ impl Backup {
         self.run_over(ctx);
         match reading::load(ctx) {
             Reading::Data(standing) => {
+                if standing.reading.frozen
+                    || !self
+                        .destinations()
+                        .iter()
+                        .map(|d| &d.gateway_id)
+                        .eq(standing.reading.destinations.iter().map(|d| &d.gateway_id))
+                {
+                    self.history.close();
+                }
                 self.standing = Some(standing);
                 self.failed = false;
                 self.refresh_failed = false;
@@ -477,6 +488,20 @@ impl Backup {
     fn on_event(&mut self, event: wire::BackupHomeEvent, ctx: &Ctx) -> Vec<wire::Effect> {
         use wire::backup_home_event::Kind as B;
         match event.kind {
+            Some(B::HistoryAction(id)) => {
+                if self.foreground && !self.frozen() && !self.destinations().is_empty() {
+                    let devices = self.destinations().to_vec();
+                    if let Some((tag, request)) =
+                        self.history.press(id, ctx.locale(), ctx.zone(), &devices)
+                    {
+                        ctx.vault_async(
+                            &tag,
+                            centraid_core::screens::VaultRequest::CheckpointNotes(request),
+                        );
+                    }
+                }
+                Vec::new()
+            }
             Some(B::BackUpNow(_)) => self.back_up_now(ctx),
             Some(B::SetIncludeVideos(set)) => {
                 self.include_videos = set.include;
@@ -545,6 +570,7 @@ impl Backup {
 
     /// An off-thread job came back.
     fn job_done(&mut self, done: &wire::OffThreadDone, ctx: &Ctx) -> Vec<wire::Effect> {
+        self.history.finish(done);
         let Some(done) = doors::done(&done.tag, &done.bytes) else {
             return Vec::new();
         };
@@ -965,6 +991,8 @@ impl Backup {
             words::backup_key_summary_phone(locale)
         };
         wire::BackupHomeData {
+            history: (self.foreground && !self.frozen() && !self.destinations().is_empty())
+                .then(|| self.history.view(locale, ctx.zone(), self.destinations())),
             title: words::backup_title(locale),
             apps_heading: if class_rows.is_empty() {
                 String::new()
@@ -1246,10 +1274,14 @@ impl Screen for Backup {
             Some(E::Lifecycle(lifecycle)) if lifecycle.foreground => self.open(ctx),
             // A BROWSE IS FOREGROUND WORK: it ends with the app's front, and with this page.
             Some(E::Lifecycle(_)) => {
+                self.history.close();
                 self.foreground = false;
                 self.rediscovery.stop()
             }
-            Some(E::Left(_)) => self.rediscovery.stop(),
+            Some(E::Left(_)) => {
+                self.history.close();
+                self.rediscovery.stop()
+            }
             Some(E::EffectResult(result)) => self.on_result(result, ctx),
             Some(E::OffThreadDone(done)) => {
                 // THE CORE'S ANSWER TO AN OFFERED ADDRESS: a kept one ends the browse (the next

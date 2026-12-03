@@ -25,7 +25,10 @@ use super::{Result, invariant};
 /// `CBS2`: this file is a backup device state.
 pub const STATE_APPLICATION_ID: i64 = 0x4342_5332;
 
-const STATE_VERSION: i64 = 4;
+const STATE_VERSION: i64 = 5;
+
+pub(super) mod walk;
+mod work;
 
 /// Whether a gateway can be reached, as the last pass found it (spec §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,7 +305,7 @@ fn has_state_header(connection: &Connection) -> Result<bool> {
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     match header {
-        (STATE_APPLICATION_ID, 3 | STATE_VERSION) => Ok(true),
+        (STATE_APPLICATION_ID, 3 | 4 | STATE_VERSION) => Ok(true),
         (0, 0) => Ok(false),
         _ => Err(invariant("unsupported backup device state format")),
     }
@@ -332,11 +335,17 @@ impl DeviceState {
             }
             tx.commit()?;
         }
-        if connection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 3 {
+        if connection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?
+            < STATE_VERSION
+        {
             let tx =
                 connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 3 {
                 tx.execute_batch(include_str!("state_ladder/004_progress.sql"))?;
+                tx.pragma_update(None, "user_version", 4)?;
+            }
+            if tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 4 {
+                tx.execute_batch(include_str!("state_ladder/005_work.sql"))?;
                 tx.pragma_update(None, "user_version", STATE_VERSION)?;
             }
             tx.commit()?;

@@ -57,10 +57,12 @@ fn the_device_state_keeps_pending_discovery_removals() {
         [
             "blob_chunk",
             "changed_content",
+            "collect_candidate",
             "device",
             "dirty_range",
             "discovery_removal",
             "gateway",
+            "library_retry",
             "local_bytes",
             "media_receipt",
             "node",
@@ -69,7 +71,9 @@ fn the_device_state_keeps_pending_discovery_removals() {
             "record_attempt",
             "sqlite_sequence",
             "staged",
-            "undone"
+            "undone",
+            "walk",
+            "walk_object"
         ],
         "pairings, what each confirmed, the node cache, pinned checkpoints, staging, the device row, folded dirty ranges, undone names, local bytes and blob chunk refs"
     );
@@ -82,7 +86,7 @@ fn the_device_state_keeps_pending_discovery_removals() {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("version"),
     );
-    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 4));
+    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 5));
     assert_eq!(STATE_APPLICATION_ID, 0x4342_5332);
 }
 
@@ -399,7 +403,7 @@ fn unsupported_files_are_refused_without_rewriting_them() {
         (0, 0),
         (1234, 3),
         (STATE_APPLICATION_ID, 2),
-        (STATE_APPLICATION_ID, 5),
+        (STATE_APPLICATION_ID, 6),
     ] {
         let dir = tempfile::tempdir().expect("a temp dir");
         let path = dir.path().join("state.db");
@@ -759,4 +763,26 @@ fn upgrading_v3_keeps_pending_work_and_requires_a_fresh_inventory() {
         assert_eq!(staged.len(), 1);
         assert_eq!(staged[0].size, 17);
     }
+}
+
+#[test]
+fn library_failures_outlive_a_page_and_back_off_independently() {
+    let (dir, state) = open();
+    let failures = (0..97)
+        .map(|i| (format!("asset-{i:03}"), "motion.unavailable".to_owned()))
+        .collect();
+    state.defer_assets(10, &failures).unwrap();
+    drop(state);
+    let state = DeviceState::open(dir.path().join("v.state.db")).unwrap();
+    assert_eq!(state.library_waiting().unwrap(), 97);
+    assert!(state.retry_assets(60_009, 32).unwrap().is_empty());
+    let due = state.retry_assets(60_010, 32).unwrap();
+    assert_eq!(due.len(), 32);
+    state
+        .defer_assets(60_010, &[(due[0].clone(), "access".to_owned())].into())
+        .unwrap();
+    state.resolve_assets(&due[1..]).unwrap();
+    assert_eq!(state.library_waiting().unwrap(), 66);
+    assert_eq!(state.retry_assets(180_009, 100).unwrap().len(), 65);
+    assert_eq!(state.retry_assets(180_010, 100).unwrap().len(), 66);
 }

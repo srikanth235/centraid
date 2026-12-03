@@ -504,6 +504,25 @@ private fun BackupPage(
                         )
                     }
                 }
+                model.history?.let { history ->
+                    Column(Modifier.fillMaxWidth().padding(12.dp).testTag("backup-history")) {
+                        if (history.title.isNotEmpty()) {
+                            Text(history.title, style = centraidType("body"), color = Surface.ink)
+                        }
+                        if (history.message.isNotEmpty()) {
+                            Text(history.message, style = centraidType("body"), color = Surface.ink)
+                        }
+                        history.choices.forEach { choice ->
+                            Box(
+                                Modifier.fillMaxWidth().heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
+                                    .clickable(role = Role.Button) { onEvent(BackupHomeEvent(history_action = choice.action)) },
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Text(choice.label, style = centraidType("body"), color = appAccent("").text)
+                            }
+                        }
+                    }
+                }
                 if (model.check_label.isNotEmpty()) {
                     Row(
                         Modifier

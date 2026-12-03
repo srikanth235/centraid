@@ -318,7 +318,21 @@ fn reading_yesterdays_notes_preserves_todays_vault_and_writer() {
             title,
         )
     };
-    add("yesterday");
+    let old = add("yesterday");
+    let data = b"earlier attachment";
+    let staged = stage(&phone, owned("application/pdf", data), data);
+    command(
+        &phone,
+        "note.asset_add",
+        &serde_json::json!({"id":old["id"],"blob":staged.content_hash,"name":"plan.pdf","media_type":"application/pdf"}),
+        "attach",
+    );
+    command(
+        &phone,
+        "entity.trash",
+        &serde_json::json!({"id":old["id"]}),
+        "trash",
+    );
     drain(&phone, at_home());
     let id = status(&phone).destinations[0].gateway_id.clone();
     let read = |checkpoint| {
@@ -339,9 +353,29 @@ fn reading_yesterdays_notes_preserves_todays_vault_and_writer() {
     drain(&phone, at_home());
     let before = rows(&dir.path().join("vault.db"));
     let writer = gateway.writer(&vault_id());
-    let notes = read(yesterday).notes;
+    let notes = read(yesterday.clone()).notes;
     assert!(notes.iter().any(|n| n.body == "yesterday"));
     assert!(!notes.iter().any(|n| n.body == "today"));
     assert_eq!(gateway.writer(&vault_id()), writer);
     assert_eq!(rows(&dir.path().join("vault.db")), before);
+    let original = notes.iter().find(|n| n.body == "yesterday").unwrap();
+    assert!(original.trashed);
+    let wire::response::Kind::CheckpointNotes(saved) = ask(
+        &phone,
+        wire::request::Kind::CheckpointNotes(wire::CheckpointNotesRequest {
+            gateway_id: id,
+            checkpoint: yesterday,
+            save_note_id: original.id.clone(),
+            ..Default::default()
+        }),
+    ) else {
+        panic!("save")
+    };
+    assert!(!saved.saved_note_id.is_empty());
+    assert_ne!(saved.saved_note_id, original.id);
+    let after = rows(&dir.path().join("vault.db"));
+    assert_eq!(after["note_asset"].len(), before["note_asset"].len() + 1);
+    assert_eq!(after["note"].len(), before["note"].len() + 1);
+    assert!(before["note"].iter().all(|row| after["note"].contains(row)));
+    assert_eq!(gateway.writer(&vault_id()), writer);
 }

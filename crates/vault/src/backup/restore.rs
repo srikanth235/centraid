@@ -37,6 +37,28 @@ pub struct RetainedNote {
     pub trashed: bool,
 }
 
+pub fn retained_note_copy(
+    vault: &crate::Vault,
+    id: &str,
+) -> crate::error::Result<serde_json::Value> {
+    let id = crate::id::parse_id_bytes(id)?;
+    vault.read(|connection| {
+        let mut note = connection.query_row(
+            "SELECT e.title,n.body,n.format,n.journal_on,n.mood FROM note n JOIN entity e ON e.id=n.id WHERE n.id=?1",
+            [id.as_slice()], |r| Ok(serde_json::json!({
+                "title": r.get::<_,String>(0)?, "body": r.get::<_,String>(1)?, "format":r.get::<_,String>(2)?,
+                "journal_on":r.get::<_,Option<String>>(3)?, "mood":r.get::<_,Option<String>>(4)?
+            })))?;
+        let mut files = connection.prepare("SELECT blob,name,media_type FROM note_asset WHERE note_id=?1 ORDER BY position,id")?;
+        let assets = files.query_map([id.as_slice()], |row| Ok(serde_json::json!({
+            "blob":crate::blob::encode_hash(&row.get::<_,Vec<u8>>(0)?), "name":row.get::<_,String>(1)?,
+            "media_type":row.get::<_,String>(2)?
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        note["assets"] = serde_json::Value::Array(assets);
+        Ok(note)
+    })
+}
+
 pub fn retained_notes(
     vault: &crate::Vault,
     after: &str,

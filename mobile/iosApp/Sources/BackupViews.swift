@@ -750,6 +750,29 @@ struct BackupHomeView: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-check")
                 }
+                if model.hasHistory {
+                    hairline()
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !model.history.title.isEmpty {
+                            Text(verbatim: model.history.title).kitType(.row)
+                        }
+                        if !model.history.message.isEmpty {
+                            Text(verbatim: model.history.message).kitType(.row)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        ForEach(model.history.choices, id: \.action) { choice in
+                            Button {
+                                send(event { $0.historyAction = choice.action })
+                            } label: {
+                                Text(verbatim: choice.label).kitType(.row)
+                                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .accessibilityIdentifier("backup-history")
+                }
             }
             if !model.checkRate.isEmpty {
                 sentence(model.checkRate, id: "backup-check-rate")

@@ -305,18 +305,14 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertTrue((payload["records"] as? [Any] ?? []).isEmpty)
     }
 
-    func testCameraRollCursorDefersFailedAssetWhileAdvancingToLaterItemsThenRetries() throws {
-        var cursor = CameraRollCursor(scan: "scan-start", deferred: [])
-        XCTAssertTrue(cursor.rememberFailure("cloud-only", advancingTo: "after-cloud"))
-        cursor.scan = "after-good-photo"
+    func testCameraRollMigratesLegacyFailuresWithoutLosingPosition() throws {
+        let cursor = CameraRollCursor(scan: "after-good-photo", deferred: ["cloud-only"])
         let encoded = try XCTUnwrap(cursor.encoded)
         XCTAssertLessThanOrEqual(encoded.utf8.count, CameraRollCursor.encodedLimit)
-
         var resumed = try XCTUnwrap(CameraRollCursor.decode(encoded))
+        XCTAssertEqual(resumed.migrateDeferred(), ["cloud-only": "pending"])
         XCTAssertEqual(resumed.scan, "after-good-photo")
-        XCTAssertEqual(resumed.deferred, ["cloud-only"])
-        resumed.resolved("cloud-only")
-        XCTAssertEqual(resumed.deferred, [])
+        XCTAssertTrue(resumed.deferred.isEmpty)
     }
 
     func testCameraRollByteLimitContinuesInsideTheLastPage() {
@@ -342,15 +338,17 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(CameraRollCursor.stagedPageTotal(current: 0, incoming: 2 * 1024 * 1024), 2 * 1024 * 1024)
     }
 
-    func testCameraRollDeferredCursorKeepsItsBoundAndSchedulesARescan() {
-        var cursor = CameraRollCursor(
-            scan: "before-33rd-failure",
-            deferred: (0..<CameraRollCursor.deferredLimit).map { "asset-\($0)" }
-        )
-        XCTAssertTrue(cursor.rememberFailure("asset-overflow", advancingTo: "after-overflow"))
-        XCTAssertEqual(cursor.scan, "after-overflow")
-        XCTAssertEqual(cursor.rescan, true)
-        XCTAssertEqual(cursor.deferred.count, CameraRollCursor.deferredLimit)
+    func testCameraRollKeepsFailuresOutsideTheBoundedCursor() throws {
+        let failures = Dictionary(uniqueKeysWithValues: (0..<64).map { ("asset-\($0)", "motion.inCloud") })
+        let cursor = try XCTUnwrap(CameraRollCursor(scan: "last", deferred: []).encoded)
+        let json = try XCTUnwrap(RoomStore.cameraRollInputJSON(
+            cursor: cursor, records: [], complete: true, retry: failures, retryGone: ["deleted"], retryScanned: true
+        ))
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual(payload["retry"] as? [String: String], failures)
+        XCTAssertEqual(payload["retry_gone"] as? [String], ["deleted"])
+        XCTAssertEqual(payload["retry_scanned"] as? Bool, true)
+        XCTAssertEqual((payload["origin"] as? [String: String])?["cursor"], cursor)
     }
 
     func testCameraRollPageRejectsUnstagedOrMalformedRecords() {

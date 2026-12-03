@@ -24,6 +24,8 @@
 //! A device that does not answer, a rule that says wait, too little space and a stop are *not
 //! run*: none of them is a pass, and none is a failure of the backup.
 
+pub(super) mod resume;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -210,7 +212,12 @@ pub(crate) fn run(
         );
         progress.end();
         match checked {
-            Ok(device) => devices.push(device),
+            Ok(device) => {
+                if device.verdict != Verdict::NotRun as i32 {
+                    resume::clear(plane, &destination.gateway_id);
+                }
+                devices.push(device);
+            }
             Err(CoreError::Cancelled { .. }) => {
                 stopped = true;
                 devices.push(not_run(destination, NotRun::Stopped));
@@ -298,6 +305,12 @@ fn one(
     if plane.free_bytes() < scratch_budget(vault_len) {
         return Ok(not_run(destination, NotRun::NeedsSpace));
     }
+    store.check_reads = resume::Reads::resume(
+        plane,
+        &store,
+        &head.name,
+        plane.free_bytes().saturating_sub(scratch_budget(vault_len)),
+    );
     let scratch = Scratch::make(plane, &destination.gateway_id)?;
     progress.halt(cancellation)?;
 
@@ -422,6 +435,11 @@ pub(crate) fn checkpoint_notes(
     store.set_cancellation(Some(cancellation.clone()));
     let mut snapshots = store.snapshots().map_err(super::store_error)?;
     snapshots.sort_by_key(|s| std::cmp::Reverse((s.epoch, s.generation, s.taken_at_ms)));
+    if request.checkpoint.is_empty() && !request.save_note_id.is_empty() {
+        return Err(CoreError::InvalidRequest {
+            detail: "choose a retained checkpoint".to_owned(),
+        });
+    }
     if request.checkpoint.is_empty() {
         return Ok(wire::CheckpointNotesResponse {
             checkpoints: snapshots
@@ -453,10 +471,61 @@ pub(crate) fn checkpoint_notes(
     )?;
     let opened = open_copy(&store, &keys.backup, &selected.name, &scratch.file());
     cancellation.check()?;
-    let _copy = opened.map_err(|_| CoreError::Unavailable {
+    let copy = opened.map_err(|_| CoreError::Unavailable {
         reason: "the retained records could not be opened".to_owned(),
     })?;
     let vault = Vault::open(scratch.file())?;
+    if !request.save_note_id.is_empty() {
+        let note =
+            centraid_vault::backup::restore::retained_note_copy(&vault, &request.save_note_id)?;
+        vault.close()?;
+        let unavailable = || CoreError::Unavailable {
+            reason: "an earlier note attachment is unavailable".to_owned(),
+        };
+        for asset in note["assets"].as_array().ok_or_else(unavailable)? {
+            cancellation.check()?;
+            let hash = PlaintextHash::from_hex(asset["blob"].as_str().ok_or_else(unavailable)?)
+                .map_err(|_| unavailable())?;
+            let entry = tree::lookup_entry(&copy, &copy.root.blobs, &hash)
+                .map_err(plane_error)?
+                .ok_or_else(unavailable)?;
+            let bytes = handle.bytes().ok_or_else(unavailable)?;
+            if !matches!(
+                super::fetch::assemble_into(
+                    &store,
+                    &keys.backup,
+                    &hash,
+                    &entry.original,
+                    bytes.store()
+                )?,
+                super::fetch::Assembled::Landed(_)
+            ) {
+                return Err(unavailable());
+            }
+        }
+        cancellation.check()?;
+        let outcome = handle.command(
+            "note.create",
+            &note,
+            &format!(
+                "history:{}:{}",
+                selected.name.to_hex(),
+                request.save_note_id
+            ),
+        )?;
+        if outcome.status != centraid_vault::CommandStatus::Executed {
+            return Err(CoreError::InvalidRequest {
+                detail: outcome.reason.unwrap_or_default(),
+            });
+        }
+        return Ok(wire::CheckpointNotesResponse {
+            saved_note_id: outcome.output["id"]
+                .as_str()
+                .ok_or_else(unavailable)?
+                .to_owned(),
+            ..Default::default()
+        });
+    }
     let mut notes =
         centraid_vault::backup::restore::retained_notes(&vault, &request.after_note_id, PAGE + 1)?;
     vault.close()?;
@@ -746,6 +815,7 @@ fn files_of(
     progress.halt(cancellation)?;
     let mut absent: BTreeSet<Name> = BTreeSet::new();
     for batch in all.chunks(NAMES_PER_CALL) {
+        progress.halt(cancellation)?;
         match store.exists(batch) {
             Ok(missing) => absent.extend(missing),
             Err(error) if unreachable(&error) => {
@@ -866,6 +936,10 @@ fn files_of(
     } else if missing_files > 0 {
         Verdict::MissingFiles
     } else {
+        progress.halt(cancellation)?;
+        if !matches!(store.head(),Ok(Some(head)) if head.name==*head_name) {
+            return Ok(not_run(destination, NotRun::DidNotAnswer));
+        }
         let checked_at = i64::try_from(super::now_ms()).unwrap_or(0);
         ledger
             .set_checked(

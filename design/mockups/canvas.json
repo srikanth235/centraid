@@ -601,6 +601,22 @@
       "x": 7520,
       "y": 22560
     },
+    "BackupHistory.dc.html": {
+      "h": 1040,
+      "page": "light",
+      "title": "Backup, waiting items and earlier notes",
+      "w": 390,
+      "x": 11420,
+      "y": 0
+    },
+    "BackupHistoryDark.dc.html": {
+      "h": 1040,
+      "page": "dark",
+      "title": "Backup, waiting items and earlier notes · dark",
+      "w": 390,
+      "x": 11420,
+      "y": 0
+    },
     "BackupKeyMove.dc.html": {
       "h": 844,
       "page": "light",
@@ -6623,6 +6639,7 @@
     "BackupVaultDamaged.dc.html",
     "BackupVaultDamagedOpen.dc.html",
     "BackupChecked.dc.html",
+    "BackupHistory.dc.html",
     "RestoreAsk.dc.html",
     "HomeRemindersEmpty.dc.html",
     "NoteEditorConflict.dc.html",

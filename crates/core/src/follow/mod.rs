@@ -324,7 +324,14 @@ impl crate::handle::HandleState {
                 read.cursor = self.follow_cursor(store);
                 read.ask_background = ask_permission;
             }
-            Store::CameraRoll => read.cursor = self.follow_cursor(store),
+            Store::CameraRoll => {
+                read.cursor = self.follow_cursor(store);
+                read.retry_assets = self
+                    .plane()
+                    .state()?
+                    .retry_assets(crate::rooms::RoomCtx::now_ms(self), 32)
+                    .map_err(crate::phone::plane_error)?;
+            }
             Store::Files => {
                 let (refs, cursors) = match self.follow_files_read(id, ask_permission) {
                     Ok(result) => result,
@@ -1063,6 +1070,19 @@ impl crate::handle::HandleState {
         };
         let previous_camera_cursor =
             (store == Store::CameraRoll).then(|| self.follow_cursor(Store::CameraRoll));
+        let due = || -> Result<Option<String>> {
+            Ok(self
+                .plane()
+                .state()?
+                .retry_assets(crate::rooms::RoomCtx::now_ms(self), 1)
+                .map_err(crate::phone::plane_error)?
+                .pop())
+        };
+        let previous_due = if store == Store::CameraRoll {
+            due()?
+        } else {
+            None
+        };
         let mut camera_roll_has_more = false;
         let mut files_has_more = false;
         match grant {
@@ -1148,12 +1168,17 @@ impl crate::handle::HandleState {
                         report.camera_roll_pages = None;
                     }
                 } else if store == Store::CameraRoll {
-                    camera_roll_has_more = camera_roll_page_has_more(&request.input_json)
-                        && camera_roll_cursor_owned(&request.input_json)
-                            .as_deref()
-                            .is_some_and(|cursor| {
-                                Some(cursor) != previous_camera_cursor.as_deref()
-                            });
+                    let page = camera_roll_snapshot(&request.input_json).unwrap_or_default();
+                    let advanced = camera_roll_cursor_owned(&request.input_json)
+                        .as_deref()
+                        .is_some_and(|cursor| Some(cursor) != previous_camera_cursor.as_deref());
+                    let next_due = due()?;
+                    let retried = page.get("retry_scanned").and_then(Value::as_bool) == Some(true)
+                        && previous_due != next_due;
+                    camera_roll_has_more = !response.declined
+                        && ((camera_roll_page_has_more(&request.input_json)
+                            && (advanced || retried))
+                            || (retried && next_due.is_some()));
                 }
                 if store == Store::Files && !response.declined {
                     let mut inner = self.follower.lock();
@@ -1162,6 +1187,10 @@ impl crate::handle::HandleState {
                     report.incomplete = files_incomplete || has_plans || report.doubted > 0;
                 }
             }
+        }
+        if store == Store::CameraRoll {
+            crate::events::ChangeFeed::new(self.events())
+                .tables_changed(&[crate::phone::backup_reads::TABLE.to_owned()]);
         }
         // A Files enrol/read may have added new folder origins. Refresh the shell watch with the
         // exact current-vault refs after the merge has committed them.
@@ -1242,12 +1271,49 @@ impl crate::handle::HandleState {
             (0u32, 0u32, grant == wire::FollowGrant::Limited);
         let mut outputs = Vec::new();
         for (index, (command, mut input)) in passes.into_iter().enumerate() {
+            let mut resolved = Vec::new();
             if store == Store::CameraRoll {
+                // Persist failures before the cursor can commit. Only a successful merge
+                // may clear debt, so either crash boundary can at worst replay an asset.
+                let failed = input
+                    .get_mut("retry")
+                    .map(Value::take)
+                    .map(serde_json::from_value::<BTreeMap<String, String>>)
+                    .transpose()
+                    .map_err(|_| refused("invalid retry page".to_owned()))?
+                    .unwrap_or_default();
+                let ledger = self.plane().state()?;
+                ledger
+                    .defer_assets(crate::rooms::RoomCtx::now_ms(self), &failed)
+                    .map_err(crate::phone::plane_error)?;
+                for key in ["gone", "retry_gone"] {
+                    resolved.extend(
+                        input
+                            .get(key)
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned),
+                    );
+                }
+                resolved.extend(
+                    input
+                        .get("records")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|r| r.get("external_id")?.as_str())
+                        .map(str::to_owned),
+                );
                 incomplete |= input.get("complete").and_then(Value::as_bool) == Some(false);
                 // `has_more` is native page-envelope metadata, not part of the vault command's
                 // strict input schema.
                 if let Some(object) = input.as_object_mut() {
                     object.remove("has_more");
+                    object.remove("retry");
+                    object.remove("retry_scanned");
+                    object.remove("retry_gone");
                 }
                 // A page cannot prove that assets beyond its cursor disappeared. Deletions are
                 // supplied explicitly through `gone`; never settle an entire origin per page.
@@ -1292,6 +1358,16 @@ impl crate::handle::HandleState {
                 response.declined = true;
                 response.sentence = outcome.reason.unwrap_or_default();
                 break;
+            }
+            if store == Store::CameraRoll {
+                let ledger = self.plane().state()?;
+                ledger
+                    .resolve_assets(&resolved)
+                    .map_err(crate::phone::plane_error)?;
+                incomplete |= ledger
+                    .library_waiting()
+                    .map_err(crate::phone::plane_error)?
+                    > 0;
             }
             doubted += u32::try_from(
                 outcome

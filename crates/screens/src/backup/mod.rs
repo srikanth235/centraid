@@ -33,6 +33,7 @@ pub mod claim;
 pub mod classes;
 mod doors;
 pub mod freeze;
+mod history;
 pub mod home;
 pub mod key;
 pub mod line;

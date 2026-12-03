@@ -706,8 +706,9 @@ fn camera_roll_deferred_cursor_keeps_good_assets_moving_without_a_hot_loop() {
     let dir = tempfile::tempdir().expect("a vault directory");
     let handle = open(&dir.path().join("vault.sqlite3"));
     let ask = enrol_store(&handle, "camera_roll");
-    let deferred_cursor = "ios2:scan-after-good;deferred=oversize-asset";
+    let deferred_cursor = "ios2:scan-after-good";
     let page_with_good_asset = json!({
+        "retry":{"oversize-asset":"motion.inCloud"},
         "origin": {"ref": "camera-roll", "label": "Camera roll", "cursor": deferred_cursor},
         "records": [{
             "external_id": "good-after-oversize",
@@ -748,13 +749,12 @@ fn camera_roll_deferred_cursor_keeps_good_assets_moving_without_a_hot_loop() {
     };
     assert_eq!(read.cursor, deferred_cursor);
 
-    // The native page has reached the end of the current scan but still carries an oversize
-    // asset in its bounded deferred-ID set. It makes no cursor progress and must wait for a later
-    // foreground retry instead of spinning on the same item.
+    assert!(read.retry_assets.is_empty());
     let retry_later = json!({
+        "retry_scanned":true,
         "origin": {"ref": "camera-roll", "label": "Camera roll", "cursor": deferred_cursor},
         "records": [],
-        "complete": false,
+        "complete": true,
         "has_more": false
     });
     let response = call(

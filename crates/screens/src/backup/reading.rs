@@ -162,6 +162,9 @@ pub struct Reading {
     pub last_ack_ms: Option<i64>,
     /// Content hashes the vault knows, originals and derivatives.
     pub content_total: u64,
+    pub library_waiting: u64,
+    pub library_total: u64,
+    pub library_confirmed: Option<u64>,
     pub content_confirmed: u64,
     /// Sealed bytes waiting to move.
     pub pending_bytes: u64,
@@ -204,6 +207,7 @@ impl Reading {
         self.content_total
             .saturating_sub(self.content_confirmed)
             .saturating_sub(self.left_out_items)
+            .saturating_add(self.library_waiting)
     }
 
     /// Whether every paired device holds the vault's records as of the newest snapshot. A core
@@ -277,6 +281,9 @@ impl Reading {
             // `acked_at_ms` IS THE HEAD'S ACKNOWLEDGEMENT, on the gateway's clock.
             last_ack_ms: status.acked_at_ms,
             content_total: status.content_total,
+            library_waiting: status.library_waiting,
+            library_total: status.library_total,
+            library_confirmed: status.library_confirmed,
             content_confirmed: status.content_confirmed,
             pending_bytes: status.pending_bytes,
             spool_bytes: status.spool_bytes,

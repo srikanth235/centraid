@@ -57,24 +57,9 @@ struct CameraRollCursor: Codable, Equatable {
         return token.utf8.count <= Self.encodedLimit ? token : nil
     }
 
-    mutating func rememberFailure(_ identifier: String, advancingTo nextScan: String) -> Bool {
-        if !deferred.contains(identifier) {
-            guard deferred.count < Self.deferredLimit else {
-                rescan = true
-                scan = nextScan
-                return true
-            }
-            deferred.append(identifier)
-            deferred.sort()
-            guard encoded != nil else {
-                deferred.removeAll { $0 == identifier }
-                rescan = true
-                scan = nextScan
-                return true
-            }
-        }
-        scan = nextScan
-        return true
+    mutating func migrateDeferred() -> [String: String] {
+        defer { deferred.removeAll() }
+        return Dictionary(deferred.map { ($0, "pending") }, uniquingKeysWith: { first, _ in first })
     }
 
     mutating func finishPage(next: String, exhausted: Bool, full: Bool) -> (hasMore: Bool, complete: Bool) {
@@ -89,9 +74,6 @@ struct CameraRollCursor: Codable, Equatable {
         return (false, deferred.isEmpty)
     }
 
-    mutating func resolved(_ identifier: String) {
-        deferred.removeAll { $0 == identifier }
-    }
 }
 
 private final class RoomDirectoryEnumerationStatus: @unchecked Sendable {
@@ -1064,12 +1046,15 @@ final class RoomStore: ObservableObject {
 
         guard var cursor = CameraRollCursor.decode(read.cursor) else { return (.unavailable, "") }
         let page = await PhoneLibrary.page(cursor: cursor.scan, limit: 64)
+        var retry = cursor.migrateDeferred()
+        var gone: [String] = []
         var deferredAssets: [RollAssetRecord] = []
         if page.exhausted {
-            deferredAssets = await PhoneLibrary.assets(localIdentifiers: cursor.deferred)
-            if status == .authorized {
-                let found = Set(deferredAssets.map(\.localIdentifier))
-                cursor.deferred.removeAll { !found.contains($0) }
+            deferredAssets = await PhoneLibrary.assets(localIdentifiers: read.retryAssets)
+            let found = Set(deferredAssets.map(\.localIdentifier))
+            for id in read.retryAssets where !found.contains(id) {
+                if status == .authorized { gone.append(id) }
+                else { retry[id] = "access" }
             }
         }
         var stagedBytes: UInt64 = 0
@@ -1090,23 +1075,17 @@ final class RoomStore: ObservableObject {
                 pageFull = true
                 break
             }
+            func deferAsset(_ reason: String) {
+                retry[asset.localIdentifier] = reason
+                if !candidate.isDeferred { cursor.scan = asset.after }
+            }
             guard let original = asset.resources.first(where: { if case .original = $0.role { return true }; return false }) else {
-                if !candidate.isDeferred {
-                    guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
-                        pageFull = true
-                        break
-                    }
-                }
+                deferAsset("original.missing")
                 continue
             }
             let primary = await stageRollResource(original.ref)
             guard case .ready = primary.outcome, let handle = primary.handle else {
-                if !candidate.isDeferred {
-                    guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
-                        pageFull = true
-                        break
-                    }
-                }
+                deferAsset("original.\(primary.outcome)")
                 continue
             }
             var assetBytes = handle.byteSize
@@ -1138,21 +1117,14 @@ final class RoomStore: ObservableObject {
                     fields["motion_size"] = motionHandle.byteSize
                     assetBytes = total
                 } else {
-                    if !candidate.isDeferred {
-                        guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
-                            pageFull = true
-                            break
-                        }
-                    }
+                    deferAsset("motion.\(staged.outcome)")
                     continue
                 }
             }
             if let camera = asset.resources.first(where: { if case .cameraOriginal = $0.role { return true }; return false }) {
                 let staged = await stageRollResource(camera.ref)
                 guard case .ready = staged.outcome, let cameraHandle = staged.handle else {
-                    if !candidate.isDeferred {
-                        _ = cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after)
-                    }
+                    deferAsset("camera.\(staged.outcome)")
                     continue
                 }
                 let (total, overflow) = assetBytes.addingReportingOverflow(cameraHandle.byteSize)
@@ -1179,7 +1151,7 @@ final class RoomStore: ObservableObject {
                 "size": handle.byteSize,
                 "fields": fields,
             ])
-            cursor.resolved(asset.localIdentifier)
+            retry.removeValue(forKey: asset.localIdentifier)
             if !candidate.isDeferred { cursor.scan = asset.after }
         }
         let progress = cursor.finishPage(next: page.nextCursor, exhausted: page.exhausted, full: pageFull)
@@ -1196,7 +1168,7 @@ final class RoomStore: ObservableObject {
             records: records,
             complete: complete,
             hasMore: hasMore,
-            gone: removed
+            gone: removed, retry: retry, retryGone: gone, retryScanned: page.exhausted
         ) else { return (.unavailable, "") }
         return (grant, inputJSON)
     }
@@ -1214,7 +1186,8 @@ final class RoomStore: ObservableObject {
         records: [[String: Any]],
         complete: Bool,
         hasMore: Bool = false,
-        gone: [String] = []
+        gone: [String] = [],
+        retry: [String: String] = [:], retryGone: [String] = [], retryScanned: Bool = false
     ) -> String? {
         guard records.allSatisfy({
             guard let externalID = $0["external_id"] as? String, !externalID.isEmpty,
@@ -1232,6 +1205,9 @@ final class RoomStore: ObservableObject {
             "has_more": hasMore,
         ]
         if !gone.isEmpty { payload["gone"] = gone }
+        if !retry.isEmpty { payload["retry"] = retry }
+        if !retryGone.isEmpty { payload["retry_gone"] = retryGone }
+        if retryScanned { payload["retry_scanned"] = true }
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         else { return nil }

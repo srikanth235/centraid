@@ -5,6 +5,25 @@
 //! `strings::backup`.
 
 catalog! {
+    plain library_whole = ("Library items with every original backed up, {held} of {total}.", "Library items with every original backed up, {held} of {total}.");
+    plain library_one = ("One library item is waiting. We’ll try again.", "One library item is waiting. We’ll try again.");
+    plain library_many = ("{count} library items are waiting. We’ll try again.", "{count} library items are waiting. We’ll try again.");
+    plain history_title = ("Earlier notes", "Earlier notes");
+    plain history_help = ("Choose a backup to read notes, including those in Trash. Saving a copy leaves your current notes unchanged.", "Choose a backup to read notes, including those in Trash. Saving a copy leaves your current notes unchanged.");
+    plain history_close = ("Close", "Close");
+    plain history_back = ("Other backups", "Other backups");
+    plain history_notes = ("Other notes", "Other notes");
+    plain history_save = ("Save as a new note", "Save as a new note");
+    plain history_more = ("More notes", "More notes");
+    plain history_loading = ("Opening backup…", "Opening backup…");
+    plain history_saving = ("Saving a copy…", "Saving a copy…");
+    plain history_saved = ("Saved a new note in Notes.", "Saved a new note in Notes.");
+    plain history_error = ("Couldn’t open or copy this backup. Check Wi-Fi, the backup device and available space, then try again.", "Couldn’t open or copy this backup. Check Wi-Fi, the backup device and available space, then try again.");
+    plain history_empty = ("No notes here.", "No notes here.");
+    plain history_empty_backups = ("No earlier backups are available.", "No earlier backups are available.");
+    plain history_untitled = ("Untitled note", "Untitled note");
+    plain history_trash = ("{title} (Trash)", "{title} (Trash)");
+    plain history_pick = ("Choose a backup device.", "Choose a backup device.");
     // THE TRANSFER RULE (`TransferRule.sentence`): plain sentences and never a
     // label plus a footnote, because a member choosing how their phone spends
     // money is owed a sentence they can act on.
