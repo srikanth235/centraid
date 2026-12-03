@@ -146,6 +146,8 @@ message Request {
     DeviceRequest device = 52;
     FollowRequest follow = 53;
     ShareInRequest share_in = 54;
+    // WHICH LIBRARY ITEMS HOLD THESE ORIGINALS ON THIS PHONE (#1219): the delete sheet's read.
+    LibraryRefsRequest library_refs = 55;
   }
 }
 
@@ -194,6 +196,7 @@ message Response {
     DeviceResponse device = 52;
     FollowResponse follow = 53;
     ShareInResponse share_in = 54;
+    LibraryRefsResponse library_refs = 55;
   }
 }
 

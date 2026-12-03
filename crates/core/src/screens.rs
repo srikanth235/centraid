@@ -153,6 +153,7 @@ pub enum VaultRequest {
     /// delete warning asks it. Nothing is dialled, so it is a quick door.
     HeldWhole(wire::HeldWholeRequest),
     Released(wire::ReleasedRequest),
+    LibraryRefs(wire::LibraryRefsRequest),
     LibraryAssets(wire::LibraryAssetsRequest),
     Export(wire::VaultExportRequest),
 }
@@ -177,6 +178,7 @@ impl VaultRequest {
             Self::Releasable(r) => K::Releasable(r),
             Self::HeldWhole(r) => K::HeldWhole(r),
             Self::Released(r) => K::Released(r),
+            Self::LibraryRefs(r) => K::LibraryRefs(r),
             Self::LibraryAssets(r) => K::LibraryAssets(r),
             Self::Export(r) => K::VaultExport(r),
         };

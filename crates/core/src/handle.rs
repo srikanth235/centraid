@@ -1977,6 +1977,9 @@ impl HandleState {
                     })?,
                 )))
             }
+            K::LibraryRefs(request) => Ok(response(wire::response::Kind::LibraryRefs(
+                self.with_vault(|vault| crate::phone::library_refs(&self.plane, vault, request))?,
+            ))),
             K::LibraryAssets(request) => Ok(response(wire::response::Kind::LibraryAssets(
                 self.with_vault(|vault| crate::phone::library_assets(&self.plane, vault, request))?,
             ))),
@@ -3204,6 +3207,7 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             // at most three seconds, and writes one row (Q-1080-D3).
             | K::RefreshDestination(_)
             | K::Releasable(_)
+            | K::LibraryRefs(_)
             | K::Released(_)
             // `library_assets` IS ONE READ OF THE LEDGER and one of the vault,
             // for at most a hundred refs (#1127).
@@ -4889,6 +4893,65 @@ mod tests {
             ..wire::StageBegin::default()
         }))
         .expect_err("contradictory hash-only metadata is refused");
+        assert_eq!(refused.code(), wire::ErrorCode::InvalidRequest);
+    }
+
+    #[test]
+    fn library_refs_names_the_library_item_that_holds_an_original_and_nothing_else() {
+        let scratch = unlocked();
+        let bytes = b"a camera roll original";
+        let stage = |request: wire::stage_request::Kind| {
+            ask(
+                &scratch,
+                wire::request::Kind::Stage(wire::StageRequest {
+                    kind: Some(request),
+                }),
+            )
+        };
+        let Ok(wire::response::Kind::Stage(wire::StageResponse {
+            kind: Some(wire::stage_response::Kind::Begun(begun)),
+        })) = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
+            media_type: "image/jpeg".to_owned(),
+            byte_size: 0,
+            source: wire::StageSource::OsLibrary as i32,
+            os_ref: "library-item-1".to_owned(),
+            ..wire::StageBegin::default()
+        }))
+        else {
+            panic!("a library stage begins");
+        };
+        stage(wire::stage_request::Kind::Chunk(wire::StageChunk {
+            staging_id: begun.staging_id.clone(),
+            seq: 0,
+            payload: bytes.to_vec(),
+        }))
+        .expect("chunk");
+        stage(wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: begun.staging_id,
+        }))
+        .expect("end");
+        let held = centraid_blobs::ContentHash::of(bytes);
+        let other = centraid_blobs::ContentHash::of(b"somewhere else");
+        let wire::response::Kind::LibraryRefs(refs) = ask(
+            &scratch,
+            wire::request::Kind::LibraryRefs(wire::LibraryRefsRequest {
+                content_hashes: vec![held.as_bytes().to_vec(), other.as_bytes().to_vec()],
+            }),
+        )
+        .expect("library refs") else {
+            panic!("library refs response");
+        };
+        assert_eq!(refs.items.len(), 1, "{refs:?}");
+        assert_eq!(refs.items[0].os_ref, "library-item-1");
+        assert_eq!(refs.items[0].content_hash, held.as_bytes().to_vec());
+
+        let refused = ask(
+            &scratch,
+            wire::request::Kind::LibraryRefs(wire::LibraryRefsRequest {
+                content_hashes: vec![vec![0; 32]; crate::phone::MAX_LIBRARY_REFS + 1],
+            }),
+        )
+        .expect_err("more than the bound is refused");
         assert_eq!(refused.code(), wire::ErrorCode::InvalidRequest);
     }
 

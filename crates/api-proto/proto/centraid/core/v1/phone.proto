@@ -925,7 +925,8 @@ message FetchOriginalResponse {
 // the library's copy is no longer the only one, and a member short of space may
 // delete it. This answers which: originals whose bytes live only in the
 // library, every part of which some gateway acknowledged, not in an album the
-// member keeps on this phone, and never one the member edited in the library
+// member keeps on this phone, not one made in the last 30 days (the full photo opens from a backup
+// device only while one is reachable), and never one the member edited in the library
 // (the backup holds the rendition, not the camera original) — oldest first. A
 // library item is offered whole or not at all: a Live Photo is two content
 // hashes under one identifier, and both must be safe. **The core never deletes
@@ -989,6 +990,21 @@ message LibraryAsset {
   string asset_id = 2;
   // 32 raw bytes: the BLAKE3 of the bytes that asset wraps.
   bytes content_hash = 3;
+}
+
+// WHICH LIBRARY ITEMS HOLD THESE ORIGINALS ON THIS PHONE (#1219). A photograph taken from the
+// camera roll is deleted from the phone too only when the member says so, so the delete sheet asks
+// whether the library still holds the original. Read from the device state; nothing is dialled and
+// no gateway is asked: whether a backup holds it is `HeldWholeRequest`'s question.
+message LibraryRefsRequest {
+  // Each 32 raw bytes: the BLAKE3 of the whole plaintext. At most `MAX_LIBRARY_REFS` of them.
+  repeated bytes content_hashes = 1;
+}
+
+message LibraryRefsResponse {
+  // One item per library part that holds one of those hashes, in the order asked: a Live Photo's
+  // still and its film are two items under one library identifier.
+  repeated Releasable items = 1;
 }
 
 // THE LIBRARY ITEMS THE MEMBER DELETED, after the operating system's own

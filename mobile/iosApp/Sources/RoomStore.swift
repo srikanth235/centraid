@@ -133,15 +133,24 @@ private final class RoomFileWatch: NSObject, NSFilePresenter {
 }
 
 private final class RoomPhotoLibraryWatch: NSObject, PHPhotoLibraryChangeObserver {
-    private let onChange: () -> Void
+    private let onChange: ([String]) -> Void
+    /// Every asset the library lists, tracked so a change names what it REMOVED: the platform's own
+    /// deletion signal, the only thing the camera roll's "Deleted on your phone" believes.
+    private var tracked: PHFetchResult<PHAsset>
 
-    init(onChange: @escaping () -> Void) {
+    init(onChange: @escaping ([String]) -> Void) {
         self.onChange = onChange
+        self.tracked = PHAsset.fetchAssets(with: nil)
         super.init()
     }
 
     func photoLibraryDidChange(_ changeInstance: PHChange) {
-        onChange()
+        var removed: [String] = []
+        if let details = changeInstance.changeDetails(for: tracked) {
+            removed = details.removedObjects.map(\.localIdentifier)
+            tracked = details.fetchResultAfterChanges
+        }
+        onChange(removed)
     }
 }
 #endif
@@ -227,6 +236,8 @@ final class RoomStore: ObservableObject {
     private var roomFilesWalks: [String: FileFollowWalk] = [:]
     private var fileTriggerScheduled = false
     private var cameraRollTriggerScheduled = false
+    /// What PhotoKit said was deleted since the last pass that carried it (full access only).
+    private var cameraRollRemoved: Set<String> = []
     private var shareInDrainInFlight = false
 
     init(core: any ScreenCore, shellEffectPerformer: ShellEffectPerformer? = nil, nativeFollowReader: NativeFollowReader? = nil) {
@@ -853,8 +864,11 @@ final class RoomStore: ObservableObject {
                 return true
             }
             guard cameraRollWatcher == nil else { return true }
-            let watcher = RoomPhotoLibraryWatch { [weak self] in
-                Task { @MainActor in _ = self?.scheduleCameraRollTrigger() }
+            let watcher = RoomPhotoLibraryWatch { [weak self] removed in
+                Task { @MainActor in
+                    self?.cameraRollRemoved.formUnion(removed)
+                    _ = self?.scheduleCameraRollTrigger()
+                }
             }
             cameraRollWatcher = watcher
             PHPhotoLibrary.shared().register(watcher)
@@ -1119,11 +1133,17 @@ final class RoomStore: ObservableObject {
         guard let nextCursor = cursor.encoded else { return (.unavailable, "") }
         let hasMore = !page.exhausted && !stoppedAtCursorBound
         let complete = page.exhausted && cursor.deferred.isEmpty && !stoppedAtCursorBound
+        // The deletion signal is believed under full access only: a limited selection that loses an
+        // asset has not deleted it. The report is taken now and dropped with the pass; a photograph
+        // whose report is lost is simply not marked.
+        let removed = status == .limited ? [] : cameraRollRemoved.sorted()
+        if status != .limited { cameraRollRemoved.removeAll() }
         guard let inputJSON = Self.cameraRollInputJSON(
             cursor: nextCursor,
             records: records,
             complete: complete,
-            hasMore: hasMore
+            hasMore: hasMore,
+            gone: removed
         ) else { return (.unavailable, "") }
         return (grant, inputJSON)
     }
@@ -1140,7 +1160,8 @@ final class RoomStore: ObservableObject {
         cursor: String,
         records: [[String: Any]],
         complete: Bool,
-        hasMore: Bool = false
+        hasMore: Bool = false,
+        gone: [String] = []
     ) -> String? {
         guard records.allSatisfy({
             guard let externalID = $0["external_id"] as? String, !externalID.isEmpty,
@@ -1151,12 +1172,13 @@ final class RoomStore: ObservableObject {
             else { return false }
             return true
         }) else { return nil }
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "origin": ["ref": "camera-roll", "label": "Photos", "cursor": cursor],
             "records": records,
             "complete": complete,
             "has_more": hasMore,
         ]
+        if !gone.isEmpty { payload["gone"] = gone }
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         else { return nil }

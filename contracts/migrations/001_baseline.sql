@@ -446,6 +446,7 @@ CREATE TABLE source (
 CREATE UNIQUE INDEX source_key    ON source(origin_id, external_id, ifnull(device_id, ''));
 CREATE INDEX source_by_entity ON source(entity_id) WHERE entity_id IS NOT NULL;
 CREATE INDEX source_by_seen ON source(system, seen_at, id);
+CREATE INDEX source_gone ON source(gone_at, id) WHERE gone_at IS NOT NULL;
 CREATE TRIGGER source_tombstone_is_final BEFORE UPDATE OF entity_id ON source
   WHEN old.entity_id IS NULL AND new.entity_id IS NOT NULL
   BEGIN SELECT RAISE(ABORT, 'a purged row''s source never takes a row again'); END;
