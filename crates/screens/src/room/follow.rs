@@ -413,6 +413,7 @@ impl RoomScreen for StopConfirm {
                     ),
                     undo: false,
                     refused: false,
+                    seq: 0,
                 }),
                 ..Outcome::default()
             },

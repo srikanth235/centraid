@@ -17,8 +17,8 @@ button{font:inherit;color:inherit}
 </helmet>
 <div style="width: 390px; box-sizing: border-box; position: relative; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink); padding: 56px 0 28px;">
   <div style="padding: 0 16px 4px; font-size: 20px; font-weight: 700;">Status line</div>
-  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">One line, never a toast: what happened, with Undo, or a refusal with Try again.</div>
-  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ACTED, WITH UNDO</div>
+  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">One line, never a toast: what happened, with Undo, or a refusal with Try again. A done line with Undo fades a few seconds after it appears (behaviour, not drawn: held while a screen reader is on it, no animation under Reduce Motion); a refusal, a failure and progress stay.</div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ACTED, WITH UNDO · FADES</div>
   <div>
     <!-- variant:acted -->
     <div role="status" aria-live="polite" style="position: absolute; left: 16px; right: 16px; bottom: 88px; height: 44px; border-radius: 22px; background: var(--surface-card); border: 1px solid var(--surface-border); display: flex; align-items: center; gap: 10px; padding: 0 6px 0 16px; box-sizing: border-box;">
@@ -28,7 +28,7 @@ button{font:inherit;color:inherit}
     </div>
     <!-- /variant -->
   </div>
-  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">REFUSED</div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">REFUSED · STAYS</div>
   <div>
     <!-- variant:refused -->
     <div role="status" style="position: absolute; left: 20px; right: 20px; bottom: 150px; min-height: 44px; border-radius: 12px; background: var(--surface-fill); border: 1px solid var(--surface-border); display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; box-sizing: border-box;">

@@ -775,6 +775,8 @@ private struct RoomStatusLineView: View {
         kitStatus.sentence = status.sentence
         kitStatus.actionLabel = status.actionLabel
         kitStatus.refused = status.refused
+        kitStatus.kind = status.kind
+        kitStatus.seq = status.seq
         return StatusLineView(
             status: kitStatus,
             identifier: status.actionSelectorID.isEmpty ? "status-action" : status.actionSelectorID,

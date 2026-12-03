@@ -1,6 +1,18 @@
 package dev.centraid.android.kit
 
 import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.delay
+import dev.centraid.design.CentraidGeometry
+import centraid.core.v1.StatusKind
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.AnimatedVisibility
+import android.view.accessibility.AccessibilityManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -788,6 +800,32 @@ public fun Modifier.kitStatusPill(): Modifier {
 public val LocalStatusActed: ProvidableCompositionLocal<() -> Unit> = compositionLocalOf { {} }
 
 /**
+ * WHEN A DONE-LINE GOES (ruling R4): Rust says which lines are done-lines ([StatusKind]); only
+ * those fade, after `CentraidGeometry.STATUS_FADE_SECONDS`, and not while a screen reader is on,
+ * since TalkBack's focus on the line cannot be read from Compose. A refusal, a failure and
+ * progress never fade.
+ */
+public fun statusLineFades(kind: StatusKind, screenReaderOn: Boolean): Boolean =
+    kind == StatusKind.STATUS_KIND_DONE && !screenReaderOn
+
+@Composable
+internal fun rememberStatusLineShown(sentence: String, action: String, kind: StatusKind, seq: Long): Boolean {
+    val context = LocalContext.current
+    val screenReaderOn = remember(context) {
+        (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager)?.isTouchExplorationEnabled == true
+    }
+    var shown by remember(sentence, action, kind, seq) { mutableStateOf(true) }
+    LaunchedEffect(sentence, action, kind, seq, screenReaderOn) {
+        shown = true
+        if (statusLineFades(kind, screenReaderOn)) {
+            delay(CentraidGeometry.STATUS_FADE_SECONDS * 1000L)
+            shown = false
+        }
+    }
+    return shown
+}
+
+/**
  * THE KIT `StatusLine` MESSAGE: one clause and at most one verb ("Undo"). A
  * refusal is `net` ink and the core's sentence; [onAct] is the screen's own
  * `StatusActed` event when it passes one, else the kit's ([LocalStatusActed]), and
@@ -802,6 +840,8 @@ public fun StatusLine(
 ) {
     if (line == null || line.sentence.isEmpty()) return
     val kitActed = LocalStatusActed.current
+    val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
+    AnimatedVisibility(visible = shown, exit = fadeOut()) {
     Row(
         modifier
             .fillMaxWidth()
@@ -829,6 +869,7 @@ public fun StatusLine(
                     .semantics { role = Role.Button },
             )
         }
+    }
     }
 }
 

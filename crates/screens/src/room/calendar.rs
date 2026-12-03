@@ -2177,6 +2177,7 @@ impl RoomScreen for NewCalendarForm {
                                 sentence: words::status_calendar_created(EN),
                                 undo: true,
                                 refused: false,
+                                seq: 0,
                             }),
                             ..Outcome::default()
                         }
@@ -2223,6 +2224,7 @@ fn save_calendar(
                 sentence: done.sentence,
                 undo: done.undo,
                 refused: false,
+                seq: 0,
             }),
             ..Outcome::default()
         },
@@ -2291,6 +2293,7 @@ impl RoomScreen for TrashCalendarConfirm {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -2415,6 +2418,7 @@ impl RoomScreen for EventCancelConfirm {
                     sentence: done.sentence,
                     undo: done.undo,
                     refused: false,
+                    seq: 0,
                 }),
                 ..Outcome::default()
             },
@@ -3139,6 +3143,7 @@ impl RoomScreen for EventDetailRoom {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -3736,6 +3741,7 @@ impl RoomScreen for OccurrenceTimeForm {
                             sentence: words::status_event_saved(EN),
                             undo: done.undo,
                             refused: false,
+                            seq: 0,
                         }),
                         ..Outcome::default()
                     },
@@ -5217,6 +5223,7 @@ impl RoomScreen for EventForm {
                                 sentence: success_sentence,
                                 undo: done.undo,
                                 refused: false,
+                                seq: 0,
                             }),
                             ..Outcome::default()
                         }
@@ -5362,6 +5369,7 @@ impl RoomScreen for ImportIcsRoom {
                         sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 }
@@ -5487,6 +5495,7 @@ impl RoomScreen for EmptyTrashConfirm {
                         sentence: done.sentence,
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -5536,6 +5545,7 @@ impl RoomScreen for PurgeConfirm {
                         sentence: done.sentence,
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },

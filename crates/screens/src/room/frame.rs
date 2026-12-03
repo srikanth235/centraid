@@ -206,6 +206,12 @@ impl Frame {
                 sel.on("status/undo", Handler::Undo)
             },
             refused,
+            seq: 0,
+            kind: if refused || undo_label.is_empty() {
+                wire::StatusKind::Unspecified.into()
+            } else {
+                wire::StatusKind::Done.into()
+            },
         });
         self
     }
@@ -343,5 +349,28 @@ fn active_labels(items: &[wire::RoomMenuItem], ui: &Ui, labels: &mut Vec<String>
             labels.push(item.label.clone());
         }
         active_labels(&item.submenu, ui, labels);
+    }
+}
+
+#[cfg(test)]
+mod status_kind_tests {
+    use super::*;
+    use crate::room::selector::Sel;
+
+    fn kind(sentence: &str, undo: &str, refused: bool) -> wire::StatusKind {
+        let mut sel = Sel::new();
+        let frame = room(wire::RoomKind::PushedPage, "k").status(&mut sel, sentence, undo, refused);
+        frame.0.status_line.expect("a line").kind()
+    }
+
+    #[test]
+    fn a_done_line_with_undo_is_done_and_every_other_line_stays() {
+        assert_eq!(kind("Note pinned", "Undo", false), wire::StatusKind::Done);
+        assert_eq!(kind("Saved", "", false), wire::StatusKind::Unspecified);
+        assert_eq!(kind("Not allowed", "", true), wire::StatusKind::Unspecified);
+        assert_eq!(
+            kind("Not allowed", "Undo", true),
+            wire::StatusKind::Unspecified
+        );
     }
 }

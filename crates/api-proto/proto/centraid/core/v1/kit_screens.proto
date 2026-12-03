@@ -107,6 +107,18 @@ message StatusLine {
   string action_label = 2;
   // The vault refused a write: the sentence is the core's.
   bool refused = 3;
+  // Which kind of line this is; the shell fades a done-line and decides nothing else.
+  StatusKind kind = 4;
+  // Rises with every line the core makes, so two lines with the same words are two lines to a view.
+  uint64 seq = 5;
+}
+
+// What a status line is, said by Rust so a view judges nothing. A done-line (an outcome with Undo)
+// fades a few seconds after it appears; any other line (a refusal, a failure, progress, or an outcome
+// with no Undo) stays until the member deals with it or leaves the page. UNSPECIFIED is the second.
+enum StatusKind {
+  STATUS_KIND_UNSPECIFIED = 0;
+  STATUS_KIND_DONE = 1;
 }
 
 // The status line's verb is tapped. One event for every screen: the screen runs the inverse it

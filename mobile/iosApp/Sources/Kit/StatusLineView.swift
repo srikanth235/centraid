@@ -13,9 +13,46 @@ struct StatusLineView: View {
     @Environment(\.appAccent) private var accent
     @Environment(\.statusActed) private var statusActed
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var faded = false
+    @AccessibilityFocusState private var sentenceFocused: Bool
+    @AccessibilityFocusState private var verbFocused: Bool
+
+    /// WHEN A DONE-LINE GOES (ruling R4): Rust says which lines are done-lines (`kind`); the line
+    /// fades after the token's seconds unless VoiceOver is on it, and starts the wait again when
+    /// focus leaves. A refusal, a failure and progress never fade.
+    private struct FadeKey: Equatable {
+        let sentence: String
+        let action: String
+        let kind: Centraid_Core_V1_StatusKind
+        let seq: UInt64
+        let held: Bool
+    }
 
     var body: some View {
-        if !status.sentence.isEmpty {
+        content
+            .task(id: FadeKey(
+                sentence: status.sentence,
+                action: status.actionLabel,
+                kind: status.kind,
+                seq: status.seq,
+                held: sentenceFocused || verbFocused
+            )) {
+                faded = false
+                guard status.kind == .done, !(sentenceFocused || verbFocused) else { return }
+                try? await Task.sleep(nanoseconds: UInt64(CentraidGeometry.statusFadeSeconds * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                if reduceMotion {
+                    faded = true
+                } else {
+                    withAnimation(.easeOut(duration: 0.25)) { faded = true }
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if !status.sentence.isEmpty && !faded {
             // AT ACCESSIBILITY SIZES THE VERB DROPS UNDER THE SENTENCE (#1202), and a line taller
             // than a third of the screen scrolls inside its pill, so it never covers the page:
             // it had grown to three lines over a card, with the page unreachable behind it.
@@ -28,6 +65,7 @@ struct StatusLineView: View {
                     .foregroundStyle(status.refused ? StateColor.red.text : Surface.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 8 : 0)
+                    .accessibilityFocused($sentenceFocused)
                 if !status.actionLabel.isEmpty {
                     Button(action: { (onAct ?? statusActed)() }) {
                         Text(status.actionLabel)
@@ -39,6 +77,7 @@ struct StatusLineView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(identifier)
+                    .accessibilityFocused($verbFocused)
                 }
             }
             // NO IDENTIFIER ON THE CONTAINER: one set here replaces the verb's.
@@ -54,6 +93,7 @@ struct StatusLineView: View {
             }
             .modifier(KitStatusPill())
             .padding(.horizontal, CentraidGeometry.pageMargin)
+            .transition(.opacity)
         }
     }
 }

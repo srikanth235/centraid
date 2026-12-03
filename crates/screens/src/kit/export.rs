@@ -308,6 +308,7 @@ impl Export {
             sentence,
             action_label: String::new(),
             refused,
+            ..Default::default()
         });
     }
 

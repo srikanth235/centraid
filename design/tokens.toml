@@ -512,6 +512,8 @@ iconChipTintLight = 0.13
 pageMargin = 18
 # Wide screens (ruling 27): page content and the floating band stand in one column this wide (dp / pt), centred.
 readableWidth = 720
+# How long a done-line with Undo stays before it fades (seconds, ruling R4); refusals, failures and progress never fade.
+statusFadeSeconds = 6
 targetMinCoarse = 44
 targetMinFine = 34
 # Home's widget grid (the Home board): four columns, a floor each row never drops below, and the gap and
