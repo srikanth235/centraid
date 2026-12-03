@@ -427,6 +427,36 @@ pub const MENTIONED_IN: Read<Titled> = read(
     Titled::of,
 );
 
+/// The one live item `id` when its own words write `title` out plain, in a text that takes
+/// mentions, and no mention of `target` is there yet: what an unlinked mention is.
+pub const NAMES_PLAINLY: Read<Titled> = read(
+    ReadDecl {
+        name: "entity.names_plainly",
+        shape: Shape::BoundedChild,
+        sql: "SELECT e.id AS id, e.title AS title FROM entity e \
+              WHERE e.id = :id AND e.deleted_at IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM mention m WHERE m.source_id = e.id AND m.to_id = :target) \
+                AND (EXISTS (SELECT 1 FROM note x WHERE x.id = e.id AND instr(x.body, :title) > 0) \
+                  OR EXISTS (SELECT 1 FROM event x WHERE x.id = e.id AND instr(x.description, :title) > 0) \
+                  OR EXISTS (SELECT 1 FROM task x WHERE x.id = e.id AND instr(x.description, :title) > 0) \
+                  OR EXISTS (SELECT 1 FROM touch x WHERE x.id = e.id AND instr(x.notes, :title) > 0) \
+                  OR EXISTS (SELECT 1 FROM workout x WHERE x.id = e.id AND instr(x.notes, :title) > 0) \
+                  OR EXISTS (SELECT 1 FROM txn x WHERE x.id = e.id AND instr(x.memo, :title) > 0)) LIMIT 2",
+        params: &[
+            param("id", ParamTy::Id),
+            param("title", ParamTy::Text),
+            param("target", ParamTy::Id),
+        ],
+        reads: &["entity"],
+        across: &[
+            "mention", "note", "event", "task", "touch", "workout", "txn",
+        ],
+        bound: 1,
+        cursor: &[],
+    },
+    Titled::of,
+);
+
 pub const BY_KIND_RECENT: Read<EntitySearchRow> = read(
     ReadDecl {
         name: "entity.by_kind_recent",
@@ -820,6 +850,7 @@ pub const READS: &[ReadDecl] = &[
     ATTACHMENTS.decl,
     LINKED.decl,
     MENTIONED_IN.decl,
+    NAMES_PLAINLY.decl,
     BY_KIND_RECENT.decl,
     CONTAINERS_BY_KIND.decl,
     CONTAINERS_BY_KIND_PAGE.decl,

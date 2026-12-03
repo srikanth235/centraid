@@ -2904,6 +2904,7 @@ impl RoomScreen for EventDetailRoom {
             Ok(connected) => {
                 content.extend(connected.linked);
                 content.extend(connected.mentioned);
+                content.extend(connected.unlinked);
             }
             Err(sentence) => return event_detail_failed(b, &self.key(), &sentence),
         }

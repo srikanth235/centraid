@@ -59,6 +59,7 @@ history.restore_many
 history.restore_version
 history.undo
 link.add
+link.add_mention
 link.remove
 link.remove_mention
 locker.add_item

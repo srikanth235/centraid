@@ -7,9 +7,10 @@ use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::blocks;
-use super::screen::{Event, Outcome};
+use super::screen::{Build, Event, Outcome};
 use super::selector::{Act, Handler};
 use crate::strings::{Locale, fill, shared};
+use centraid_search::{Answer as SearchAnswer, SearchRequest};
 
 const EN: Locale = Locale::En;
 
@@ -19,6 +20,8 @@ const EN: Locale = Locale::En;
 pub struct Connected {
     pub linked: Option<wire::RoomBlock>,
     pub mentioned: Option<wire::RoomBlock>,
+    /// Words that write this item's exact name without linking it: a suggestion, one tap to link.
+    pub unlinked: Option<wire::RoomBlock>,
 }
 
 /// # Errors
@@ -86,7 +89,12 @@ pub fn connected(b: &mut super::screen::Build<'_>, id: &str) -> Result<Connected
             .collect();
         blocks::mentioned_in(&shared::footer_mentioned(EN), rows)
     });
-    Ok(Connected { linked, mentioned })
+    let unlinked = unlinked_mentions(b, id);
+    Ok(Connected {
+        linked,
+        mentioned,
+        unlinked,
+    })
 }
 
 fn kind_word(kind: &str) -> String {
@@ -105,7 +113,12 @@ fn kind_word(kind: &str) -> String {
 }
 
 pub fn handle_unlink(e: &mut Event<'_>, tag: &str, source: &str) -> Option<Outcome> {
-    let act = if let Some(target) = tag.strip_prefix("link:remove:") {
+    let act = if let Some(note) = tag.strip_prefix("mention:add:") {
+        Act::new(
+            "link.add_mention",
+            json!({"source": note, "target": source}),
+        )
+    } else if let Some(target) = tag.strip_prefix("link:remove:") {
         Act::new("link.remove", json!({"a": source, "b": target}))
     } else {
         let note = tag.strip_prefix("mention:remove:")?;
@@ -118,4 +131,55 @@ pub fn handle_unlink(e: &mut Event<'_>, tag: &str, source: &str) -> Option<Outco
         Ok(done) => Outcome::done(&done.sentence, done.undo),
         Err(_) => Outcome::refuse(&shared::link_unavailable(EN)),
     })
+}
+
+const UNLINKED_SEARCH: usize = 12;
+const UNLINKED_SHOWN: usize = 5;
+
+/// Items whose own words write this item's exact title plain: the vault's search finds the
+/// candidates, and the words themselves say whether the name is there (`entity.names_plainly`).
+fn unlinked_mentions(b: &mut Build<'_>, id: &str) -> Option<wire::RoomBlock> {
+    let title = b
+        .run(&entity_reads::META_BY_ID, &Args::new().text("id", id))
+        .ok()?
+        .rows
+        .into_iter()
+        .next()?
+        .title;
+    if title.trim().is_empty() {
+        return None;
+    }
+    let request = SearchRequest::across(Vec::<String>::new(), title.clone(), UNLINKED_SEARCH)
+        .excluding(vec![id.to_owned()]);
+    let SearchAnswer::Data { page, .. } = b.door.search_page(&request).ok()? else {
+        return None;
+    };
+    let mut rows = Vec::new();
+    for hit in page.rows {
+        if rows.len() >= UNLINKED_SHOWN {
+            break;
+        }
+        let names = b.run(
+            &entity_reads::NAMES_PLAINLY,
+            &Args::new()
+                .text("id", &hit.id)
+                .text("title", &title)
+                .text("target", id),
+        );
+        let Some(source) = names.ok().and_then(|answer| answer.rows.into_iter().next()) else {
+            continue;
+        };
+        rows.push(
+            blocks::row(
+                &mut b.sel,
+                &format!("unlinked/{}", source.id),
+                &source.title,
+                Handler::Tag(format!("mention:add:{}", source.id)),
+            )
+            .meta(&kind_word(&hit.entity))
+            .trailing(&shared::link_it(EN), wire::RoomTone::Accent)
+            .build(),
+        );
+    }
+    (!rows.is_empty()).then(|| blocks::mentioned_in(&shared::footer_unlinked(EN), rows))
 }

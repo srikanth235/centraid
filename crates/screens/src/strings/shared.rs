@@ -230,6 +230,8 @@ catalog! {
     plain link_kind_locker_item = ("Locker item", "Locker item");
     plain link_kind_item = ("Item", "Item");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
+    plain footer_unlinked = ("Unlinked mentions", "Unlinked mentions");
+    plain link_it = ("Link it", "Link it");
     plain link_unavailable = ("This link could not be added.", "This link could not be added.");
     plain export_headline = ("Choose what to export", "Choose what to export");
     plain share_entry = ("Share", "Share");

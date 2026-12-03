@@ -2572,6 +2572,7 @@ impl RoomScreen for TaskDetailRoom {
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             content.extend(connected.linked);
             content.extend(connected.mentioned);
+            content.extend(connected.unlinked);
         }
 
         if let Some(head) = rev_head

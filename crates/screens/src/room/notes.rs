@@ -2241,6 +2241,7 @@ impl RoomScreen for NoteLinkedSheet {
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             content.extend(connected.linked);
             content.extend(connected.mentioned);
+            content.extend(connected.unlinked);
         }
         room(wire::RoomKind::Sheet, &self.key())
             .title(&title)

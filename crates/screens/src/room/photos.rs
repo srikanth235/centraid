@@ -1489,6 +1489,7 @@ impl RoomScreen for PhotoViewer {
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             details_blocks.extend(connected.linked);
             details_blocks.extend(connected.mentioned);
+            details_blocks.extend(connected.unlinked);
         }
 
         if let Ok(rev) = b.run(

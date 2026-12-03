@@ -198,6 +198,30 @@ fn unwikilink(body: &str, titles: &HashSet<String>) -> String {
     out
 }
 
+/// Every text of an entity, by slot, whether or not it holds a `[[`.
+fn words_all(connection: &Connection, id: &[u8]) -> Result<(BTreeMap<String, String>, bool)> {
+    let (mut found, held) = words(connection, id)?;
+    let text: Option<String> = connection
+        .prepare_cached(
+            "SELECT COALESCE(n.body, ev.description, t.description, tc.notes, w.notes, x.memo)
+               FROM entity e
+               LEFT JOIN note n ON n.id = e.id
+               LEFT JOIN event ev ON ev.id = e.id
+               LEFT JOIN task t ON t.id = e.id
+               LEFT JOIN touch tc ON tc.id = e.id
+               LEFT JOIN workout w ON w.id = e.id
+               LEFT JOIN txn x ON x.id = e.id
+              WHERE e.id = ?1",
+        )?
+        .query_row([id], |row| row.get(0))
+        .optional()?
+        .flatten();
+    if let Some(text) = text {
+        found.insert(String::new(), text);
+    }
+    Ok((found, held))
+}
+
 /// What an entity's words are now, by slot: only a text with a `[[` in it can compile to a row.
 /// Also whether the entity holds mention rows already.
 fn words(connection: &Connection, id: &[u8]) -> Result<(BTreeMap<String, String>, bool)> {
@@ -483,6 +507,101 @@ pub(crate) fn unlink_purged(ctx: &CommandCtx<'_, '_>, target: &[u8]) -> Result<(
     Ok(())
 }
 
+/// `text` with every plain occurrence of `title` written as `[[title]]`: exact (the same letters),
+/// on word boundaries, and never inside a `[[…]]` that is already there.
+fn wikify(text: &str, title: &str) -> String {
+    if title.trim().is_empty() {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len() + 4);
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(open) = rest.find("[[")
+            && let Some(close) = rest[open..].find("]]")
+            && rest.find(title).is_none_or(|at| at > open)
+        {
+            let end = open + close + 2;
+            out.push_str(&rest[..end]);
+            rest = &rest[end..];
+            continue;
+        }
+        let Some(at) = rest.find(title) else {
+            out.push_str(rest);
+            break;
+        };
+        let before = rest[..at].chars().next_back();
+        let after = rest[at + title.len()..].chars().next();
+        let bounded =
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric);
+        out.push_str(&rest[..at]);
+        if bounded {
+            out.push_str("[[");
+            out.push_str(title);
+            out.push_str("]]");
+        } else {
+            out.push_str(title);
+        }
+        rest = &rest[at + title.len()..];
+    }
+    out
+}
+
+/// `link.add_mention`: link the plain name of `target` in `source`'s words: each exact, whole-word
+/// occurrence becomes `[[Title]]` pinned to the target, in whichever text holds it. It only ever
+/// follows a member's tap on a suggestion; nothing links by itself.
+fn add_mention(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    let input: RemoveMentionInput = ctx.parse_input()?;
+    let source = crate::id::parse_id_bytes(&input.source)?;
+    let title: String = ctx.connection().query_row(
+        "SELECT title FROM entity WHERE id = ?1",
+        [crate::id::parse_id_bytes(&input.target)?],
+        |row| row.get(0),
+    )?;
+    let (now, _) = words_all(ctx.connection(), &source)?;
+    let mut changed = false;
+    for (slot, text) in &now {
+        let linked = wikify(text, &title);
+        if linked != *text && set_words(ctx, &input.source, &source, slot, &linked)? {
+            changed = true;
+            stage_pin_for(ctx, &input.source, slot, &title, &input.target);
+        }
+    }
+    if changed {
+        ctx.touch(&input.source)?;
+    }
+    with_rev(
+        ctx,
+        &input.source,
+        serde_json::json!({ "id": input.source, "linked": changed }),
+    )
+}
+
+fn stage_pin_for(ctx: &CommandCtx<'_, '_>, source: &str, slot: &str, title: &str, target: &str) {
+    ctx.tx.stage_pin(StagedPin {
+        source: source.to_owned(),
+        slot: slot.to_owned(),
+        title: title.to_owned(),
+        target: target.to_owned(),
+    });
+}
+
+fn pre_add_mention(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if let Some(sentence) = pre_remove_mention(ctx)? {
+        return Ok(Some(sentence));
+    }
+    let title: String = ctx.connection().query_row(
+        "SELECT title FROM entity WHERE id = ?1",
+        [crate::id::parse_id_bytes(ctx.required_str("target")?)?],
+        |row| row.get(0),
+    )?;
+    let source = crate::id::parse_id_bytes(ctx.required_str("source")?)?;
+    let (found, _) = words_all(ctx.connection(), &source)?;
+    let names = found
+        .values()
+        .any(|text| !title.is_empty() && wikify(text, &title) != *text);
+    Ok((!names).then(|| format!("“{title}” is not written out in its words.")))
+}
+
 fn set_words(
     ctx: &CommandCtx<'_, '_>,
     id: &str,
@@ -520,10 +639,15 @@ pub fn definitions() -> Vec<CommandDefinition> {
         predicate: "source_is_live_with_words_and_target_is_an_item",
         check: pre_remove_mention,
     }];
-    vec![CommandDefinition::plain(
-        "link.remove_mention",
-        "link",
-        r#"{
+    const ADD_MENTION: &[CommandCondition] = &[CommandCondition {
+        predicate: "source_is_live_and_writes_the_targets_name_out",
+        check: pre_add_mention,
+    }];
+    vec![
+        CommandDefinition::plain(
+            "link.add_mention",
+            "link",
+            r#"{
           "type": "object",
           "required": ["source", "target"],
           "additionalProperties": false,
@@ -532,15 +656,44 @@ pub fn definitions() -> Vec<CommandDefinition> {
             "target": { "type": "string", "minLength": 1 }
           }
         }"#,
-        Idempotency::Idempotent,
-        REMOVE_MENTION,
-        remove_mention,
-    )]
+            Idempotency::Idempotent,
+            ADD_MENTION,
+            add_mention,
+        ),
+        CommandDefinition::plain(
+            "link.remove_mention",
+            "link",
+            r#"{
+          "type": "object",
+          "required": ["source", "target"],
+          "additionalProperties": false,
+          "properties": {
+            "source": { "type": "string", "minLength": 1 },
+            "target": { "type": "string", "minLength": 1 }
+          }
+        }"#,
+            Idempotency::Idempotent,
+            REMOVE_MENTION,
+            remove_mention,
+        ),
+    ]
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{NAMED_BY, RESOLVE_WAITING_SQL, wikilinks};
+    use super::{NAMED_BY, RESOLVE_WAITING_SQL, wikify, wikilinks};
+
+    #[test]
+    fn a_plain_name_is_linked_whole_word_exact_and_never_inside_a_link() {
+        assert_eq!(wikify("Ask Ana and ana", "Ana"), "Ask [[Ana]] and ana");
+        assert_eq!(wikify("Banana, Ana.", "Ana"), "Banana, [[Ana]].");
+        assert_eq!(wikify("[[Ana]] and Ana", "Ana"), "[[Ana]] and [[Ana]]");
+        assert_eq!(
+            wikify("see [[Ana Diaz]] then Ana", "Ana"),
+            "see [[Ana Diaz]] then [[Ana]]"
+        );
+        assert_eq!(wikify("nothing", ""), "nothing");
+    }
 
     #[test]
     fn a_wikilink_is_two_brackets_on_one_line_with_something_between() {

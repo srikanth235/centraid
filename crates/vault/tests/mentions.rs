@@ -311,3 +311,42 @@ fn a_purged_target_leaves_plain_text_and_a_rename_leaves_the_pin() {
     );
     assert!(rows(&w, &task).is_empty());
 }
+
+#[test]
+fn an_unlinked_name_is_linked_on_a_tap_pinned_and_exact() {
+    let w = World::new("mention_add");
+    let first = person(&w, "Ana");
+    let second = person(&w, "Ana");
+    let list = w.made(Kind::TaskList, "Home");
+    let task = id_of(
+        &w.ok(
+            "task.add",
+            json!({ "title": "Call", "parent_id": list,
+                    "description": "Ask Ana, not ana or Banana; Ana again" }),
+        ),
+        "id",
+    );
+    assert!(rows(&w, &task).is_empty(), "nothing links by itself");
+    let out = w.ok(
+        "link.add_mention",
+        json!({ "source": &task, "target": &second }),
+    );
+    assert_eq!(out["linked"], json!(true));
+    assert_eq!(
+        w.one::<String>("SELECT description FROM task WHERE id = ?1", &[&task]),
+        "Ask [[Ana]], not ana or Banana; [[Ana]] again"
+    );
+    let held = rows(&w, &task);
+    assert_eq!(held.len(), 2);
+    assert!(
+        held.iter()
+            .all(|row| row.2.as_deref() == Some(second.as_str())
+                && row.3.as_deref() == Some(second.as_str()))
+    );
+    let _ = first;
+    let sentence = w.refused(
+        "link.add_mention",
+        json!({ "source": &task, "target": &second }),
+    );
+    assert!(sentence.contains("not written out"), "{sentence}");
+}

@@ -91,31 +91,6 @@ fn tap(handle: &Handle, instance: u64, selector_id: &str) -> wire::RoomShown {
     .expect("tap rebuilds a room")
 }
 
-fn change_text(
-    handle: &Handle,
-    instance: u64,
-    selector_id: &str,
-    seq: u64,
-    value: &str,
-) -> wire::RoomShown {
-    room_call(
-        handle,
-        wire::room_request::Kind::Send(wire::RoomSend {
-            instance,
-            event: Some(wire::RoomEvent {
-                kind: Some(wire::room_event::Kind::Change(wire::RoomChange {
-                    selector_id: selector_id.to_owned(),
-                    seq,
-                    value: Some(wire::room_change::Value::Text(value.to_owned())),
-                })),
-            }),
-        }),
-    )
-    .into_iter()
-    .next()
-    .expect("text change rebuilds room")
-}
-
 fn active_notes(handle: &Handle) -> usize {
     let reader = Reader::open(handle.path()).expect("the reader opens");
     let mut after = None;

@@ -2442,6 +2442,7 @@ impl RoomScreen for TxnDetailRoom {
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             blocks_out.extend(connected.linked);
             blocks_out.extend(connected.mentioned);
+            blocks_out.extend(connected.unlinked);
         }
 
         if rev_count > 0 {
