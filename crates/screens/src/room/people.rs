@@ -74,6 +74,9 @@ fn read_person_pages<R: 'static>(
     }
 }
 const PREVIEW_LIMIT: usize = 3;
+/// How many of each source the person page's timeline draws from, and how many rows it shows.
+const TIMELINE_PER_SOURCE: usize = 4;
+const TIMELINE_SHOWN: usize = 12;
 const MAX_NAME_CHARS: usize = 200;
 const MAX_META_CHARS: usize = 200;
 const MAX_VALUE_CHARS: usize = 300;
@@ -470,6 +473,7 @@ fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) 
             ("event", &found.event),
             ("payment", &found.payment),
             ("photo", &found.photo),
+            ("note", &found.note),
         ] {
             if let Some(at) = at
                 && person.last_touch.as_ref().is_none_or(|held| at > held)
@@ -683,6 +687,7 @@ fn last_contact_line(via: &str, since: i64) -> String {
     let what = match via {
         "event" => words::contact_via_event(EN),
         "payment" => words::contact_via_payment(EN),
+        "note" => words::contact_via_note(EN),
         _ => words::contact_via_photo(EN),
     };
     format!("{when} · {what}")
@@ -1549,45 +1554,48 @@ struct PersonDetail {
 }
 
 impl PersonDetail {
-    /// One source's first rows in "In your vault", each "Event · Sat 7 Nov" under its title, and a
-    /// row that opens the whole source when there is more.
-    fn vault_rows(
-        b: &mut Build<'_>,
-        out: &mut Vec<wire::RoomBlock>,
-        person_id: &str,
-        source: &str,
-        kind: &str,
-        items: &[(String, String, String)],
-        has_more: bool,
-    ) {
-        let kind_word = if kind == "touch" {
-            words::touch_kind(EN)
-        } else {
-            super::home::kind_label(kind)
-        };
-        for (item_id, title, when) in items.iter().take(PREVIEW_LIMIT) {
-            let meta = if when.is_empty() {
-                kind_word.clone()
-            } else {
-                format!("{kind_word} · {when}")
-            };
-            out.push(
-                blocks::still_row(&mut b.sel, &format!("with/{source}/{item_id}"), title)
-                    .meta(&meta)
-                    .into_block(),
-            );
-        }
-        if items.len() > PREVIEW_LIMIT || has_more {
-            out.push(
-                blocks::row(
-                    &mut b.sel,
-                    &format!("with/{source}/all"),
-                    &with_heading(source),
-                    Handler::Open(format!("person/{person_id}/with/{source}")),
-                )
-                .trailing(&words::show_all(EN), wire::RoomTone::Accent)
-                .into_block(),
-            );
+    /// The row that opens a whole source when the timeline shows only its first items.
+    fn more_row(b: &mut Build<'_>, out: &mut Vec<wire::RoomBlock>, person_id: &str, source: &str) {
+        out.push(
+            blocks::row(
+                &mut b.sel,
+                &format!("with/{source}/all"),
+                &with_heading(source),
+                Handler::Open(format!("person/{person_id}/with/{source}")),
+            )
+            .trailing(&words::show_all(EN), wire::RoomTone::Accent)
+            .into_block(),
+        );
+    }
+
+    /// When an item is dated, as a sortable local `YYYY-MM-DDTHH:MM`: its own date where its kind
+    /// has one, else when it was made.
+    fn dated(b: &mut Build<'_>, id: &str) -> Option<String> {
+        let anchor = b
+            .run(&entity_reads::AROUND_ANCHOR, &Args::new().text("id", id))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next());
+        let wall = |b: &Build<'_>, iso: &str| b.door.wall_time(iso);
+        match anchor {
+            Some(entity_reads::AroundAnchor {
+                text: Some(text), ..
+            }) => Some(match text.get(..16) {
+                Some(minute) => minute.to_owned(),
+                None => format!("{}T00:00", text.get(..10)?),
+            }),
+            Some(entity_reads::AroundAnchor { ms: Some(ms), .. }) => {
+                wall(b, &centraid_vault::clock::format_iso_ms(ms))
+            }
+            _ => {
+                let made = b
+                    .run(&entity_reads::META_BY_ID, &Args::new().text("id", id))
+                    .ok()?
+                    .rows
+                    .into_iter()
+                    .next()?
+                    .created_at;
+                wall(b, &made)
+            }
         }
     }
 }
@@ -1903,25 +1911,24 @@ impl RoomScreen for PersonDetail {
             );
         }
 
-        let mut vault_rows = Vec::new();
+        // EVERYTHING LINKED TO THEM, as one timeline by date, newest first: the events they are a guest
+        // at, photographs, payments, workouts, catch-ups and documents, each from the read that
+        // already answers it, each dated by its own kind. A source with more than the first few
+        // keeps its row that opens all of it.
+        let mut timeline: Vec<(String, String, String, String)> = Vec::new();
+        let mut more_sources: Vec<&str> = Vec::new();
         if let Ok(events) = b.run(&reads::EVENTS, &person_arg) {
-            let items: Vec<(String, String, String)> = events
-                .rows
-                .into_iter()
-                .map(|ev| {
-                    let when = day_words(&ev.starts);
-                    (ev.id, ev.title, when)
-                })
-                .collect();
-            Self::vault_rows(
-                b,
-                &mut vault_rows,
-                &self.id,
-                "events",
-                "event",
-                &items,
-                events.next.is_some(),
-            );
+            if events.rows.len() > TIMELINE_PER_SOURCE || events.next.is_some() {
+                more_sources.push("events");
+            }
+            for ev in events.rows.into_iter().take(TIMELINE_PER_SOURCE) {
+                timeline.push((
+                    ev.starts.chars().take(16).collect(),
+                    "event".to_owned(),
+                    ev.id,
+                    ev.title,
+                ));
+            }
         }
         for (source, kind, read) in [
             ("photos", "photo", &reads::PHOTOS),
@@ -1930,15 +1937,38 @@ impl RoomScreen for PersonDetail {
             ("catch_ups", "touch", &reads::CATCH_UPS),
             ("docs", "document", &reads::DOCS),
         ] {
-            if let Ok(answer) = b.run(read, &person_arg) {
-                let more = answer.next.is_some();
-                let items: Vec<(String, String, String)> = answer
-                    .rows
-                    .into_iter()
-                    .map(|r| (r.id, r.title, String::new()))
-                    .collect();
-                Self::vault_rows(b, &mut vault_rows, &self.id, source, kind, &items, more);
+            let Ok(answer) = b.run(read, &person_arg) else {
+                continue;
+            };
+            if answer.rows.len() > TIMELINE_PER_SOURCE || answer.next.is_some() {
+                more_sources.push(source);
             }
+            for row in answer.rows.into_iter().take(TIMELINE_PER_SOURCE) {
+                let at = Self::dated(b, &row.id).unwrap_or_default();
+                timeline.push((at, kind.to_owned(), row.id, row.title));
+            }
+        }
+        timeline.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
+        let mut vault_rows = Vec::new();
+        for (at, kind, item_id, title) in timeline.iter().take(TIMELINE_SHOWN) {
+            let kind_word = if kind == "touch" {
+                words::touch_kind(EN)
+            } else {
+                super::home::kind_label(kind)
+            };
+            let meta = if at.is_empty() {
+                kind_word
+            } else {
+                format!("{kind_word} · {}", day_words(at))
+            };
+            vault_rows.push(
+                blocks::still_row(&mut b.sel, &format!("with/{item_id}"), title)
+                    .meta(&meta)
+                    .into_block(),
+            );
+        }
+        for source in more_sources {
+            Self::more_row(b, &mut vault_rows, &self.id, source);
         }
         if !vault_rows.is_empty() {
             blocks_out.push(
