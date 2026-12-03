@@ -1,0 +1,46 @@
+{
+  "architecture": "Turbo-v3.1 Fixed-CRS Multi-Secret Hintless Outer-RLWE (INT4 W + plain int16 P_e [int14] + 21-bit 3-limb TritonNTT2048 + 8-expert pre-NTT sum)",
+  "security_core_svp": {
+    "inner_lwe": "n=960, dense ternary, q=2^26, sigma=128 -> ~133c / ~121q bits",
+    "outer_rlwe": "N_R=2048, ternary, Q=1769473*1376257 (~2^41.15, Q==1 mod 16384), sigma=3.2 -> 144.2c / 130.9q bits"
+  },
+  "check1_ntt2048_bit_exact": {
+    "p1_diff": 0,
+    "p1_rt": 0,
+    "p2_diff": 0,
+    "p2_rt": 0
+  },
+  "check2_e2e_crypto": {
+    "gate_up_cos": 0.995765,
+    "gate_up_max_i14": 459,
+    "down_sum8_cos": 0.952144,
+    "down_sum8_max_i14": 325,
+    "adversarial_x_eq_W_cos": 0.998679,
+    "adversarial_max_i14": 4673
+  },
+  "server_vram_40L_gib": 71.28,
+  "peak_vram_gib": 72.35,
+  "benchmarks_40L_h100": {
+    "B=1": {
+      "total_40L_ms": 75.13,
+      "gate_up_40L_ms": 40.31,
+      "down_40L_ms": 34.8,
+      "ms_per_candidate": 75.13,
+      "speedup_vs_v2_2184ms": null
+    },
+    "B=8": {
+      "total_40L_ms": 158.25,
+      "gate_up_40L_ms": 104.02,
+      "down_40L_ms": 54.14,
+      "ms_per_candidate": 19.78,
+      "speedup_vs_v2_2184ms": 13.8
+    },
+    "B=12": {
+      "total_40L_ms": 203.36,
+      "gate_up_40L_ms": 136.99,
+      "down_40L_ms": 66.35,
+      "ms_per_candidate": 16.95,
+      "speedup_vs_v2_2184ms": null
+    }
+  }
+}

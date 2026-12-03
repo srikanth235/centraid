@@ -1,0 +1,67 @@
+✓ Initialized. View run at 
+https://modal.com/apps/srikanth-30226/main/ap-1KSp8duRwWKMzUZuJURmBU
+✓ Created objects.
+├── ✓ Uploaded 
+│   /home/antigravity/fhe-qwen35-bench/path_b/turbo_v3/modal_h100_turbo_v3_bench
+│   .py
+├── ✓ Uploaded /home/antigravity/fhe-qwen35-bench/path_b/turbo_v3
+└── ✓ Created Function run_turbo_v31_h100_bench.
+/usr/local/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+[Check 1] 21-bit 3-limb TritonNTT2048 bit-exact: P1_diff=0, P1_rt=0, P2_diff=0, P2_rt=0
+[Check 2] E2E Crypto (int14): gate_up cos=0.995765 (max=459/8191) | down_sum8 cos=0.952144 (max=325/8191) | adv x=W cos=0.998679 (max=4673/8191)
+[Bench 3] Allocated FULL 40L 35B MoE (INT4 W + plain int16 P_e) in 0.1s | VRAM = 71.28 GiB / 79.19 GiB!
+  [Turbo-v3.1 40L | B= 1] TOTAL=  75.13 ms (gate_up= 40.31 ms, down= 34.80 ms) |  75.13 ms/cand
+  [Turbo-v3.1 40L | B= 8] TOTAL= 158.25 ms (gate_up=104.02 ms, down= 54.14 ms) |  19.78 ms/cand
+
+=== SAVED /home/antigravity/fhe-qwen35-bench/path_b/turbo_v3/turbo_v31_stage1_results.json ===
+{
+  "architecture": "Turbo-v3.1 Fixed-CRS Multi-Secret Hintless Outer-RLWE (INT4 W + plain int16 P_e [int14] + 21-bit 3-limb TritonNTT2048 + 8-expert pre-NTT sum)",
+  "security_core_svp": {
+    "inner_lwe": "n=960, dense ternary, q=2^26, sigma=128 -> ~133c / ~121q bits",
+    "outer_rlwe": "N_R=2048, ternary, Q=1769473*1376257 (~2^41.15, Q==1 mod 16384), sigma=3.2 -> 144.2c / 130.9q bits"
+  },
+  "check1_ntt2048_bit_exact": {
+    "p1_diff": 0,
+    "p1_rt": 0,
+    "p2_diff": 0,
+    "p2_rt": 0
+  },
+  "check2_e2e_crypto": {
+    "gate_up_cos": 0.995765,
+    "gate_up_max_i14": 459,
+    "down_sum8_cos": 0.952144,
+    "down_sum8_max_i14": 325,
+    "adversarial_x_eq_W_cos": 0.998679,
+    "adversarial_max_i14": 4673
+  },
+  "server_vram_40L_gib": 71.28,
+  "peak_vram_gib": 72.35,
+  "benchmarks_40L_h100": {
+    "B=1": {
+      "total_40L_ms": 75.13,
+      "gate_up_40L_ms": 40.31,
+      "down_40L_ms": 34.8,
+      "ms_per_candidate": 75.13,
+      "speedup_vs_v2_2184ms": null
+    },
+    "B=8": {
+      "total_40L_ms": 158.25,
+      "gate_up_40L_ms": 104.02,
+      "down_40L_ms": 54.14,
+      "ms_per_candidate": 19.78,
+      "speedup_vs_v2_2184ms": 13.8
+    },
+    "B=12": {
+      "total_40L_ms": 203.36,
+      "gate_up_40L_ms": 136.99,
+      "down_40L_ms": 66.35,
+      "ms_per_candidate": 16.95,
+      "speedup_vs_v2_2184ms": null
+    }
+  }
+}
+Stopping app - local entrypoint completed.
+  [Turbo-v3.1 40L | B=12] TOTAL= 203.36 ms (gate_up=136.99 ms, down= 66.35 ms) |  16.95 ms/cand
+✓ App completed. View run at 
+https://modal.com/apps/srikanth-30226/main/ap-1KSp8duRwWKMzUZuJURmBU
