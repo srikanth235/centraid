@@ -27,6 +27,18 @@ const BACKUP_TABLES: [&str; 2] = ["backup", "blob"];
 pub const APPEARANCE_KEY: &str = "settings.appearance";
 pub const UNITS_KEY: &str = "settings.units";
 pub const DETAILS_KEY: &str = "settings.details";
+pub const LOCKER_LOCK_KEY: &str = "settings.locker-lock";
+
+/// How long Locker keeps its key after Centraid goes to the background, in milliseconds: nothing
+/// by default, a minute when the member chose it.
+#[must_use]
+pub fn locker_lock_delay_ms(door: &dyn super::door::Door) -> i64 {
+    if stored_door(door, LOCKER_LOCK_KEY, "now") == "minute" {
+        60_000
+    } else {
+        0
+    }
+}
 
 #[must_use]
 pub fn registry() -> Registry {
@@ -133,6 +145,7 @@ impl RoomScreen for Settings {
         let appearance = stored(b, APPEARANCE_KEY, "system");
         let units = stored(b, UNITS_KEY, "phone");
         let details = stored(b, DETAILS_KEY, "on");
+        let locker_lock = stored(b, LOCKER_LOCK_KEY, "now");
 
         let appearance_block = choice_row(
             b,
@@ -153,6 +166,15 @@ impl RoomScreen for Settings {
                 ("imperial", settings_words::settings_units_imperial(EN)),
             ],
             &units,
+        );
+        let locker_lock_block = choice_row(
+            b,
+            "locker-lock",
+            &[
+                ("now", settings_words::settings_locker_lock_now(EN)),
+                ("minute", settings_words::settings_locker_lock_minute(EN)),
+            ],
+            &locker_lock,
         );
         let details_value = if details == "off" {
             settings_words::settings_details_off(EN)
@@ -238,6 +260,17 @@ impl RoomScreen for Settings {
             .into_block(),
             blocks::section(
                 &mut b.sel,
+                "section/locker",
+                &settings_words::settings_locker_lock(EN),
+            )
+            .style(wire::RoomSectionStyle::Eyebrow)
+            .block(locker_lock_block)
+            .block(blocks::prose(&settings_words::settings_locker_lock_note(
+                EN,
+            )))
+            .into_block(),
+            blocks::section(
+                &mut b.sel,
                 "section/notifications",
                 &settings_words::settings_notifications(EN),
             )
@@ -299,6 +332,10 @@ impl RoomScreen for Settings {
                 settings_words::settings_appearance_refused(EN),
             ),
             "units" => (UNITS_KEY, settings_words::settings_units_refused(EN)),
+            "locker-lock" => (
+                LOCKER_LOCK_KEY,
+                settings_words::settings_locker_lock_refused(EN),
+            ),
             _ => return Outcome::default(),
         };
         keep(e, key, choice, &refused)

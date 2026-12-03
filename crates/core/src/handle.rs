@@ -341,6 +341,12 @@ pub struct HandleState {
     pub(crate) keys: Option<crate::phone::Keyring>,
     pub(crate) locker_session: Arc<Mutex<Option<LockerSession>>>,
     pub(crate) locker_epoch: AtomicU64,
+    /// THE LAST REUSE COMPARISON, held in memory only: the sealed password cells it was made from
+    /// (ciphertext, so a changed, added, trashed or purged password changes them) and the item ids
+    /// that share a password. Dropped when Locker relocks.
+    pub(crate) locker_shared_cache: Mutex<Option<crate::screens::SharedPasswordCache>>,
+    /// How many password fields the reuse comparison has opened, for a test that counts them.
+    pub(crate) locker_password_opens: AtomicU64,
     pub(crate) locker_command_nonce: u64,
     /// THE BACKUP PLANE'S FILES BESIDE THE VAULT (#1080), with the spool
     /// opened once for the life of the core (see [`crate::phone::Plane`]).
@@ -505,6 +511,8 @@ impl Core {
             keys,
             locker_session: Arc::new(Mutex::new(None)),
             locker_epoch: AtomicU64::new(next_locker_epoch()),
+            locker_shared_cache: Mutex::new(None),
+            locker_password_opens: AtomicU64::new(0),
             locker_command_nonce: rand::random(),
             vault: Arc::new(Mutex::new(vault)),
             registry,

@@ -441,6 +441,12 @@ impl Door for CtxDoor<'_> {
         self.ctx.locker_unlocked()
     }
 
+    fn locker_shared_password_items(&self) -> std::result::Result<Vec<String>, Refused> {
+        self.ctx
+            .locker_shared_password_items()
+            .map_err(|error| Refused(error.to_string()))
+    }
+
     fn locker_unlock(&self) -> std::result::Result<(u32, Option<String>), Refused> {
         self.ctx
             .locker_unlock()
@@ -1175,9 +1181,11 @@ impl RoomHost for RoomRuntime {
             Some(K::Lifecycle(lifecycle)) => {
                 match wire::room_lifecycle::Phase::try_from(lifecycle.phase).ok() {
                     Some(wire::room_lifecycle::Phase::Background) => {
-                        rooms.background_lock_locker(&door, || ctx.locker_lock())
+                        rooms.background(&door, || ctx.locker_lock())
                     }
-                    Some(wire::room_lifecycle::Phase::Foreground) => rooms.foreground(&door),
+                    Some(wire::room_lifecycle::Phase::Foreground) => {
+                        rooms.returned(&door, || ctx.locker_lock())
+                    }
                     _ => Vec::new(),
                 }
             }

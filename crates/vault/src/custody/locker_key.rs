@@ -434,6 +434,35 @@ impl crate::file::Vault {
         })
     }
 
+    /// The item id, field id and ciphertext of every live item's sealed password, for the core's reuse
+    /// comparison and to tell whether any of them changed. Ciphertext only: the core opens each cell under the live session and compares in memory.
+    ///
+    /// # Errors
+    /// A failed read.
+    pub fn locker_password_fields(&self) -> crate::error::Result<Vec<(String, String, String)>> {
+        self.read(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT f.item_id, f.id, f.value_sealed
+                   FROM locker_item_field f
+                   JOIN entity i ON i.id = f.item_id
+                  WHERE f.field_key = 'password' AND f.single = 1
+                    AND f.value_sealed IS NOT NULL AND f.value_sealed != ''
+                    AND i.deleted_at IS NULL
+                  ORDER BY f.item_id",
+            )?;
+            let ids = statement
+                .query_map([], |row| {
+                    Ok((
+                        crate::id::get_id(row, 0)?,
+                        crate::id::get_id(row, 1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            Ok(ids)
+        })
+    }
+
     /// One sealed secret's value, for a reveal behind the owner check. `None` when no field
     /// `field_id` of a LIVE item `item_id` exists or it is not a `sealed` field: the same `None`
     /// for each, so a reveal adds no existence oracle beside the item's own. A one-time-code
