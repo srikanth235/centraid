@@ -150,6 +150,10 @@ pub const TABLES: &[(&str, Role)] = &[
         Role::Outside("B1: a transfer pairs two lines and belongs to neither"),
     ),
     (
+        "around_hidden",
+        Role::Outside("D3: a hidden pair names two items and belongs to neither; it has its own verbs and Undo"),
+    ),
+    (
         "txn_match_dismissal",
         Role::Outside("B1: a dismissed match names two lines and belongs to neither"),
     ),

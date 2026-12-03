@@ -59,8 +59,10 @@ history.restore_many
 history.restore_version
 history.undo
 link.add
+link.hide_around
 link.remove
 link.remove_mention
+link.unhide_around
 locker.add_item
 locker.counts
 locker.duplicate_item

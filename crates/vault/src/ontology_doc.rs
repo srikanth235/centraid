@@ -217,6 +217,11 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     ),
     (
         "kinds",
+        "around_hidden",
+        "A pair of items the member said are not around each other: Around this never suggests it again, and the pair goes with either item. The suggestions themselves are derived and never stored.",
+    ),
+    (
+        "kinds",
         "txn_match_dismissal",
         "A hand line and a statement line the member said are not the same money: a dismissed pair is never proposed again, and goes with either line.",
     ),

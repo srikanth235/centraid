@@ -329,6 +329,7 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
             | ("transfer", "outflow_id" | "inflow_id")
             | ("txn_split", "txn_id" | "category_id")
             | ("txn_match_dismissal", "hand_id" | "statement_id")
+            | ("around_hidden", "a_id" | "b_id")
             | ("budget", "category_id")
             | ("checkpoint", "account_id")
             | ("rule", "id" | "category_id")
