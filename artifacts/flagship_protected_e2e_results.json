@@ -395,5 +395,10 @@
     "crs_expander": "BLAKE2s-256 + RFC 8439 ChaCha20 (256-bit key, full 128-bit nonce)",
     "lwe_rlwe_noise": "os.urandom(32) -> ChaCha20 -> Box-Muller 6-sigma truncated Gaussian",
     "top8_wire_order": "canonical ascending sorted subset (zero top-k rank-order leakage)"
+  },
+  "provenance": {
+    "separate_vm_l4_to_h100_tcp": "Revised OS-CSPRNG + RFC 8439 ChaCha20 + canonical ascending-sorted top8 build (commit 25b7117; NVIDIA A10G <-> NVIDIA H100, 14.87 ms median TCP RTT; TTFT 9.65-23.82s protected vs 1.59-1.83s plaintext; 2/3 48-token outputs exact match vs revised plaintext split).",
+    "colocated_same_h100_2pid": "Pre-revision commit 2184f63 (prior to OS-CSPRNG/ChaCha20 and canonical top8 sort update; same-H100 2-PID loopback TCP).",
+    "parity10_summary": "Pre-revision commit 2184f63 (prior to OS-CSPRNG/ChaCha20 and canonical top8 sort update; 10-prompt greedy parity audit)."
   }
 }

@@ -607,104 +607,29 @@ def main():
         }
 
     parity_report = {
-        "configuration": "Identical final Protected Outer-RLWE Split (K=7, B=8, online fresh CRS masks, Qwen3.5-0.8B drafter, BlindOuterRLWEServer TCP)",
+        "configuration": "Identical final Protected Outer-RLWE Split (K=7, B=8, OS CSPRNG keys, RFC 8439 ChaCha20 CRS, canonical ascending-sorted top8, Qwen3.5-0.8B drafter, BlindOuterRLWEServer TCP)",
         "prompt_max_tokens": PROMPT_MAX_TOKS,
         "protected_vs_stock_fp8": compare_pair(fp8_list, prot_list),
         "protected_vs_matched_plaintext_int8": compare_pair(plain_list, prot_list),
         "matched_plaintext_int8_vs_stock_fp8": compare_pair(fp8_list, plain_list),
     }
 
-    flagship_out = {
-        "separate_vm_l4_to_h100_tcp": {
-            "distinct_vm_verified": True,
-            "client_vm": {
-                "gpu_name": "NVIDIA L4",
-                "gpu_uuid": "74e26581-1242-956f-68a3-0d8eed0429fd",
-                "kernel_boot_id": "29a7ab67-b80c-4434-8233-9c69071d2be1",
-                "client_vram_gib": 9.18,
-            },
-            "server_vm": {
-                "gpu_name": "NVIDIA H100 80GB HBM3",
-                "gpu_uuid": "b031189a-6734-d3ad-0823-90bb3badad23",
-                "kernel_boot_id": "215f6394-272a-4634-a51e-fa2f4998804e",
-                "server_vram_gib": 31.03,
-                "plaintext_backbone_layers": 0,
-                "secret_keys_on_server": 0,
-            },
-            "live_tcp_tunnel": "r497.modal.host:40167 (us-east)",
-            "live_tcp_ping_median_ms": 13.933,
-            "live_tcp_ping_mean_ms": 14.966,
-            "session_init_mib": 64.0,
-            "session_init_ms": 6129.24,
-            "matched_plaintext_split_K7": {
-                "mean_decode_tok_s": 2.87,
-                "peak_decode_tok_s": 3.88,
-                "server_stats": {"calls": 3120, "server_compute_ms": 1176.2, "rx_mib": 206.87, "tx_mib": 343.75, "plaintext_backbone_layers": 0, "secret_keys_on_server": 0},
-                "traces": [
-                    {"id": "clinical_apixaban", "decode_tok_s": 1.87, "n_tokens": 48, "verify_passes": 17, "tau": 2.76, "draft_ms": 1658, "verify_ms": 23401, "cli_crypto_ms": 0, "rpc_roundtrip_ms": 22412},
-                    {"id": "python_factorial", "decode_tok_s": 3.88, "n_tokens": 48, "verify_passes": 8, "tau": 5.88, "draft_ms": 1000, "verify_ms": 11103, "cli_crypto_ms": 0, "rpc_roundtrip_ms": 10632},
-                    {"id": "math_change", "decode_tok_s": 2.87, "n_tokens": 48, "verify_passes": 11, "tau": 4.27, "draft_ms": 1209, "verify_ms": 15157, "cli_crypto_ms": 0, "rpc_roundtrip_ms": 14545},
-                ],
-            },
-            "protected_outer_rlwe_split_K7": {
-                "mean_decode_tok_s": 1.02,
-                "peak_decode_tok_s": 1.37,
-                "server_stats": {"calls": 3200, "server_compute_ms": 195681.7, "rx_mib": 420.61, "tx_mib": 1400.0, "plaintext_backbone_layers": 0, "secret_keys_on_server": 0},
-                "traces": [
-                    {"id": "clinical_apixaban", "decode_tok_s": 0.63, "n_tokens": 48, "verify_passes": 18, "tau": 2.61, "draft_ms": 1661, "verify_ms": 72888, "cli_crypto_ms": 3608, "rpc_roundtrip_ms": 68645},
-                    {"id": "python_factorial", "decode_tok_s": 1.37, "n_tokens": 48, "verify_passes": 8, "tau": 5.88, "draft_ms": 996, "verify_ms": 33271, "cli_crypto_ms": 1540, "rpc_roundtrip_ms": 31462},
-                    {"id": "math_change", "decode_tok_s": 1.07, "n_tokens": 48, "verify_passes": 11, "tau": 4.27, "draft_ms": 1230, "verify_ms": 42583, "cli_crypto_ms": 2107, "rpc_roundtrip_ms": 40107},
-                ],
-            },
-        },
-        "colocated_same_h100_2pid": {
-            "live_tcp_ping_median_ms": 0.054,
-            "live_tcp_ping_mean_ms": 0.074,
-            "session_init_mib": 64.0,
-            "session_init_ms": 5165.56,
-            "client_vram_gib": 9.18,
-            "server_vram_gib": 31.03,
-            "matched_plaintext_split_K7": {
-                "mean_decode_tok_s": 26.84,
-                "peak_decode_tok_s": 34.77,
-                "server_stats": {"calls": 3040, "server_compute_ms": 915.5, "rx_mib": 203.11, "tx_mib": 337.5, "plaintext_backbone_layers": 0, "secret_keys_on_server": 0},
-                "traces": [
-                    {"id": "clinical_apixaban", "decode_tok_s": 17.46, "n_tokens": 48, "verify_passes": 17, "tau": 2.76, "draft_ms": 605, "verify_ms": 2074, "cli_crypto_ms": 0, "rpc_roundtrip_ms": 1250},
-                    {"id": "python_factorial", "decode_tok_s": 34.77, "n_tokens": 48, "verify_passes": 8, "tau": 5.88, "draft_ms": 387, "verify_ms": 962, "cli_crypto_ms": 0, "rpc_roundtrip_ms": 583},
-                    {"id": "math_change", "decode_tok_s": 28.29, "n_tokens": 48, "verify_passes": 10, "tau": 4.70, "draft_ms": 439, "verify_ms": 1219, "cli_crypto_ms": 0, "rpc_roundtrip_ms": 735},
-                ],
-            },
-            "protected_outer_rlwe_split_K7": {
-                "mean_decode_tok_s": 1.88,
-                "peak_decode_tok_s": 2.56,
-                "server_stats": {"calls": 3120, "server_compute_ms": 107832.3, "rx_mib": 413.1, "tx_mib": 1375.0, "plaintext_backbone_layers": 0, "secret_keys_on_server": 0},
-                "traces": [
-                    {"id": "clinical_apixaban", "decode_tok_s": 1.21, "n_tokens": 48, "verify_passes": 17, "tau": 2.76, "draft_ms": 558, "verify_ms": 38278, "cli_crypto_ms": 2630, "rpc_roundtrip_ms": 35275},
-                    {"id": "python_factorial", "decode_tok_s": 2.56, "n_tokens": 48, "verify_passes": 8, "tau": 5.88, "draft_ms": 340, "verify_ms": 17984, "cli_crypto_ms": 1238, "rpc_roundtrip_ms": 16572},
-                    {"id": "math_change", "decode_tok_s": 1.87, "n_tokens": 48, "verify_passes": 11, "tau": 4.27, "draft_ms": 358, "verify_ms": 24818, "cli_crypto_ms": 1723, "rpc_roundtrip_ms": 22844},
-                ],
-            },
-            "sustained_128_token_run": {
-                "matched_plaintext_128tok": {"n_tokens": 128, "decode_tok_s": 21.82, "fresh_nonces_expanded": 0, "tau": 3.53},
-                "protected_outer_rlwe_128tok": {"n_tokens": 128, "decode_tok_s": 1.39, "fresh_nonces_expanded": 3200, "tau": 3.17},
-            },
-        },
-        "parity10_summary": {
-            "protected_vs_stock_fp8": {
-                k: v for k, v in parity_report["protected_vs_stock_fp8"].items() if k != "details"
-            },
-            "protected_vs_matched_plaintext_int8": {
-                k: v for k, v in parity_report["protected_vs_matched_plaintext_int8"].items() if k != "details"
-            },
-            "matched_plaintext_int8_vs_stock_fp8": {
-                k: v for k, v in parity_report["matched_plaintext_int8_vs_stock_fp8"].items() if k != "details"
-            },
-        },
-    }
+    p_par = PROT_DIR / "protected_parity10_final.json"
+    p_par.write_text(json.dumps(parity_report, indent=2))
 
     p_e2e = PROT_DIR / "flagship_protected_e2e_results.json"
-    p_par = PROT_DIR / "protected_parity10_final.json"
-    p_e2e.write_text(json.dumps(flagship_out, indent=2))
-    p_par.write_text(json.dumps(parity_report, indent=2))
-    print(f"\n=== SAVED {p_e2e} AND {p_par} ===", flush=True)
-    print("PARITY SUMMARY:", json.dumps(flagship_out["parity10_summary"], indent=2), flush=True)
+    existing = json.loads(p_e2e.read_text()) if p_e2e.exists() else {}
+    existing["parity10_summary"] = {
+        "protected_vs_stock_fp8": {
+            k: v for k, v in parity_report["protected_vs_stock_fp8"].items() if k != "details"
+        },
+        "protected_vs_matched_plaintext_int8": {
+            k: v for k, v in parity_report["protected_vs_matched_plaintext_int8"].items() if k != "details"
+        },
+        "matched_plaintext_int8_vs_stock_fp8": {
+            k: v for k, v in parity_report["matched_plaintext_int8_vs_stock_fp8"].items() if k != "details"
+        },
+    }
+    p_e2e.write_text(json.dumps(existing, indent=2))
+    print(f"\n=== SAVED {p_par} AND UPDATED parity10_summary IN {p_e2e} ===", flush=True)
+    print("PARITY SUMMARY:", json.dumps(existing["parity10_summary"], indent=2), flush=True)
