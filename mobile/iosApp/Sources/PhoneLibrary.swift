@@ -134,7 +134,7 @@ enum PhoneLibrary {
             let asset = fetched.object(at: index)
             index += 1
             let cursor = KeysetCursor(epochMillis: epochMillis(of: asset), localID: asset.localIdentifier)
-            let after = token.map { "\(keysetWalk)\(field)\($0)\(field)\(cursor.encoded)" } ?? cursor.encoded
+            let after = "\(keysetWalk)\(field)\(token ?? "")\(field)\(cursor.encoded)"
             assets.append(await describe(asset, cursor: cursor, after: after))
         }
         var paged = RollPageResult()
