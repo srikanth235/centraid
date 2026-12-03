@@ -171,6 +171,9 @@ message RoomSearch {
   RoomRow ask = 8;
   // Highest shell text-change seq Rust has accepted for this search input.
   uint64 accepted_seq = 9;
+  string feedback = 10;
+  string scope_label = 11;
+  repeated RoomRow recent = 12;
 }
 
 message RoomSelection {
@@ -608,6 +611,11 @@ message RoomSwipe {
   string label = 2;
 }
 
+message RoomHighlight {
+  uint32 start = 1;
+  uint32 length = 2;
+}
+
 message RoomRow {
   string selector_id = 1;
   string title = 2;
@@ -645,6 +653,8 @@ message RoomRow {
   // is `remove_selector_id`, and `remove_label` is what a screen reader says ("Remove link").
   string remove_selector_id = 66;
   string remove_label = 67;
+  repeated RoomHighlight title_highlights = 68;
+  repeated RoomHighlight snippet_highlights = 69;
 }
 
 message RoomSection {
@@ -1515,6 +1525,7 @@ message RoomNoteMentionSuggest {
   string trigger = 1;
   string query = 2;
   repeated RoomNoteMentionCandidate candidates = 3;
+  string unavailable = 4;
 }
 
 message RoomNoteEditor {

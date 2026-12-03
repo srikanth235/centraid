@@ -24,19 +24,20 @@ pub fn dump_file(path: &Path) -> Dump {
         .expect("the index file opens");
     raw.execute_batch(
         "CREATE VIRTUAL TABLE temp.si USING fts5vocab(main, search, instance);
-         CREATE VIRTUAL TABLE temp.pi USING fts5vocab(main, search_past, instance);",
+         CREATE VIRTUAL TABLE temp.pi USING fts5vocab(main, search_past, instance);
+         CREATE VIRTUAL TABLE temp.gi USING fts5vocab(main, search_gram, instance);",
     )
     .expect("the vocab views");
     let mut out = Dump::new();
     let mut search_stmt = raw
-        .prepare("SELECT term, doc, col, \"offset\" FROM temp.si")
+        .prepare("SELECT si.term, CASE WHEN si.doc>0 THEN cast(si.doc AS TEXT) ELSE 'part:'||p.entity_n||':'||p.ordinal END, si.col, si.\"offset\" FROM temp.si si LEFT JOIN search_part p ON p.rowid=-si.doc")
         .expect("prepares");
     for row in search_stmt
         .query_map([], |row| {
             Ok(format!(
                 "search|{}|{}|{}|{}",
                 row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
+                row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, i64>(3)?
             ))
@@ -44,6 +45,21 @@ pub fn dump_file(path: &Path) -> Dump {
         .expect("queries")
     {
         out.insert(row.expect("a row"));
+    }
+    let mut gram_stmt=raw.prepare("SELECT g.term,CASE WHEN g.doc>0 THEN cast(g.doc AS TEXT) ELSE l.term END,g.col,g.offset FROM temp.gi g LEFT JOIN search_lexicon l ON l.rowid=-g.doc").expect("gram postings");
+    for row in gram_stmt
+        .query_map([], |r| {
+            Ok(format!(
+                "gram|{}|{}|{}|{}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?
+            ))
+        })
+        .expect("gram query")
+    {
+        out.insert(row.expect("gram row"));
     }
     let mut past_stmt = raw
         .prepare(
@@ -68,7 +84,7 @@ pub fn dump_file(path: &Path) -> Dump {
         out.insert(row.expect("a row"));
     }
     let mut doc_stmt = raw
-        .prepare("SELECT rowid, title, body FROM search_doc")
+        .prepare("SELECT rowid, display_title, body_text||char(10)||facets||char(10)||context_text||char(10)||summary_json||char(10)||scope FROM search_entry")
         .expect("prepares");
     for row in doc_stmt
         .query_map([], |row| {
@@ -84,7 +100,7 @@ pub fn dump_file(path: &Path) -> Dump {
         out.insert(row.expect("a row"));
     }
     let mut past_doc_stmt = raw
-        .prepare("SELECT entity_n, revision_seq, title, body FROM search_past_doc")
+        .prepare("SELECT entity_n, revision_seq, title, facets||char(10)||body||char(10)||scope FROM search_past_doc")
         .expect("prepares");
     for row in past_doc_stmt
         .query_map([], |row| {
@@ -99,6 +115,47 @@ pub fn dump_file(path: &Path) -> Dump {
         .expect("queries")
     {
         out.insert(row.expect("a row"));
+    }
+    for (name, sql) in [
+        (
+            "lexicon_kind",
+            "SELECT term,cast(kind_mask AS TEXT),cast(docs AS TEXT) FROM search_lexicon_kind",
+        ),
+        (
+            "lexicon",
+            "SELECT term,cast(kind_mask AS TEXT),cast(docs AS TEXT) FROM search_lexicon",
+        ),
+        (
+            "word",
+            "SELECT cast(entity_n AS TEXT),term,cast(kind_mask AS TEXT) FROM search_word",
+        ),
+        (
+            "part",
+            "SELECT cast(entity_n AS TEXT)||':'||ordinal,title,body||char(10)||page FROM search_part",
+        ),
+        (
+            "history_word",
+            "SELECT cast(entity_n AS TEXT),term,'' FROM search_history_word",
+        ),
+        (
+            "history_state",
+            "SELECT cast(entity_n AS TEXT),cast(revision_seq AS TEXT),'' FROM search_history_state",
+        ),
+    ] {
+        let mut statement = raw.prepare(sql).expect("projection prepares");
+        for row in statement
+            .query_map([], |r| {
+                Ok(format!(
+                    "{name}|{}|{}|{}",
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?
+                ))
+            })
+            .expect("projection queries")
+        {
+            out.insert(row.expect("projection row"));
+        }
     }
     let mut geo = raw
         .prepare("SELECT n, min_lon, max_lon, min_lat, max_lat FROM geo")

@@ -321,7 +321,7 @@ internal fun NoteEditorCanvas(
         }
 
         val suggest = editor.suggest
-        if (!editor.read_only && suggest != null && suggest.candidates.isNotEmpty()) {
+        if (!editor.read_only && suggest != null && (suggest.candidates.isNotEmpty() || suggest.unavailable.isNotEmpty())) {
             NoteSuggestStrip(suggest = suggest, onTap = onTap)
         }
 
@@ -403,6 +403,7 @@ private fun NoteSuggestStrip(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
+        if (suggest.unavailable.isNotEmpty()) KitText(suggest.unavailable, KitType.Meta, Surface.meta, Modifier.padding(12.dp))
         suggest.candidates.forEachIndexed { idx, candidate ->
             Row(
                 Modifier

@@ -202,7 +202,7 @@ internal fun RoomTextField(
             }
         }
         val suggest = text.suggest
-        if (suggest != null && suggest.candidates.isNotEmpty()) {
+        if (suggest != null && (suggest.candidates.isNotEmpty() || suggest.unavailable.isNotEmpty())) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -210,6 +210,7 @@ internal fun RoomTextField(
                     .background(Surface.card)
                     .border(KitGeometry.HAIRLINE, Surface.border, shape),
             ) {
+                if (suggest.unavailable.isNotEmpty()) KitText(suggest.unavailable, KitType.Meta, Surface.meta, Modifier.padding(12.dp))
                 suggest.candidates.forEach { candidate ->
                     androidx.compose.foundation.layout.Row(
                         modifier = Modifier

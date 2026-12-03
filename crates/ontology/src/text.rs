@@ -249,6 +249,62 @@ pub fn index_words(text: &str) -> impl Iterator<Item = String> + '_ {
     })
 }
 
+#[must_use]
+pub fn segmented(letter: char) -> bool {
+    matches!(u32::from(letter), 0x0e00..=0x0e7f | 0x3040..=0x30ff | 0x3400..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff | 0x20000..=0x3134f)
+}
+
+#[must_use]
+pub fn search_words(text: &str) -> Vec<String> {
+    let letters: Vec<char> = text.chars().collect();
+    let mut prepared = String::new();
+    let mut run = Vec::new();
+    let flush = |run: &mut Vec<char>, out: &mut String| {
+        for ch in run.iter() {
+            out.push(*ch);
+            out.push(' ');
+        }
+        for pair in run.windows(2) {
+            out.extend(pair);
+            out.push(' ');
+        }
+        run.clear();
+    };
+    for (at, &letter) in letters.iter().enumerate() {
+        if segmented(letter) {
+            if run.is_empty() {
+                prepared.push(' ');
+            }
+            run.push(letter);
+            continue;
+        }
+        flush(&mut run, &mut prepared);
+        if letter == ','
+            && at > 0
+            && letters[at - 1].is_ascii_digit()
+            && letters.get(at + 1).is_some_and(char::is_ascii_digit)
+        {
+            continue;
+        }
+        if at > 0
+            && letter.is_uppercase()
+            && (letters[at - 1].is_lowercase()
+                || (letters[at - 1].is_uppercase()
+                    && letters.get(at + 1).is_some_and(|c| c.is_lowercase())))
+        {
+            prepared.push(' ');
+        }
+        prepared.push(letter);
+    }
+    flush(&mut run, &mut prepared);
+    index_words(&prepared).collect()
+}
+
+#[must_use]
+pub fn search_text(text: &str) -> String {
+    search_words(text).join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

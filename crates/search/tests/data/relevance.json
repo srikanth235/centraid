@@ -1,0 +1,802 @@
+[
+  {
+    "n": 1,
+    "kind": "note",
+    "title": "Lisbon",
+    "body": "Old travel plan, trams and cafés",
+    "facets": "Portugal",
+    "context": "Trips",
+    "queries": [
+      "lisbon",
+      "lisb",
+      "trams",
+      "portugal",
+      "cafes"
+    ],
+    "home_query": "Lisbon"
+  },
+  {
+    "n": 2,
+    "kind": "note",
+    "title": "Café recipes",
+    "body": "Espresso grinder and croissant measurements",
+    "facets": "Kitchen",
+    "context": "",
+    "queries": [
+      "cafe",
+      "café",
+      "espresso",
+      "grinder",
+      "croissant"
+    ],
+    "home_query": "Café recipes"
+  },
+  {
+    "n": 3,
+    "kind": "note",
+    "title": "Accommodation checklist",
+    "body": "Hotel booking confirmation and passports",
+    "facets": "",
+    "context": "Travel",
+    "queries": [
+      "accommodation",
+      "checklist",
+      "booking",
+      "passports",
+      "commodation"
+    ],
+    "home_query": "Accommodation checklist"
+  },
+  {
+    "n": 4,
+    "kind": "note",
+    "title": "Tokyo workshop",
+    "body": "我们在东京开会，讨论产品设计",
+    "facets": "",
+    "context": "",
+    "queries": [
+      "东京",
+      "开会",
+      "产品",
+      "设计",
+      "tokyo"
+    ],
+    "home_query": "Tokyo workshop"
+  },
+  {
+    "n": 5,
+    "kind": "note",
+    "title": "京都の日程",
+    "body": "明日は京都で庭園を訪ねます",
+    "facets": "",
+    "context": "",
+    "queries": [
+      "京都",
+      "庭園",
+      "日程",
+      "明日",
+      "訪ね"
+    ],
+    "home_query": "京都の日程"
+  },
+  {
+    "n": 6,
+    "kind": "note",
+    "title": "Bangkok reunion",
+    "body": "ประชุมที่กรุงเทพและอาหารไทย",
+    "facets": "",
+    "context": "",
+    "queries": [
+      "กรุงเทพ",
+      "ประชุม",
+      "อาหาร",
+      "ไทย",
+      "bangkok"
+    ],
+    "home_query": "Bangkok reunion"
+  },
+  {
+    "n": 7,
+    "kind": "note",
+    "title": "Seoul ideas",
+    "body": "서울에서회의와저녁식사",
+    "facets": "",
+    "context": "",
+    "queries": [
+      "서울",
+      "회의",
+      "저녁",
+      "식사",
+      "seoul"
+    ],
+    "home_query": "Seoul ideas"
+  },
+  {
+    "n": 8,
+    "kind": "person",
+    "title": "Priya Shah",
+    "body": "Met at the Lisbon design lunch",
+    "facets": "Acme architect priya@example.com",
+    "context": "",
+    "queries": [
+      "priya",
+      "shah",
+      "architect",
+      "acme",
+      "design lunch"
+    ],
+    "home_query": "Priya Shah"
+  },
+  {
+    "n": 9,
+    "kind": "person",
+    "title": "Ana Díaz",
+    "body": "Museum volunteer in Madrid",
+    "facets": "Curator ana@museum.es",
+    "context": "",
+    "queries": [
+      "ana",
+      "diaz",
+      "díaz",
+      "curator",
+      "madrid"
+    ],
+    "home_query": "Ana Díaz"
+  },
+  {
+    "n": 10,
+    "kind": "person",
+    "title": "José Álvarez",
+    "body": "Cycling partner",
+    "facets": "Physiotherapist Valencia",
+    "context": "",
+    "queries": [
+      "jose",
+      "josé",
+      "alvarez",
+      "physiotherapist",
+      "valencia"
+    ],
+    "home_query": "José Álvarez"
+  },
+  {
+    "n": 11,
+    "kind": "person",
+    "title": "Mei Chen",
+    "body": "Research collaborator",
+    "facets": "Robotics Tsinghua",
+    "context": "",
+    "queries": [
+      "mei",
+      "chen",
+      "robotics",
+      "tsinghua",
+      "collaborator"
+    ],
+    "home_query": "Mei Chen"
+  },
+  {
+    "n": 12,
+    "kind": "person",
+    "title": "Somchai Suriya",
+    "body": "Bangkok cooking teacher",
+    "facets": "somchai@school.th",
+    "context": "",
+    "queries": [
+      "somchai",
+      "suriya",
+      "cooking teacher",
+      "school",
+      "bangkok"
+    ],
+    "home_query": "Somchai Suriya"
+  },
+  {
+    "n": 13,
+    "kind": "event",
+    "title": "Lisbon lunch",
+    "body": "Meet Priya by the riverside",
+    "facets": "March 2024 Belém",
+    "context": "",
+    "queries": [
+      "lisbon lunch",
+      "riverside",
+      "belem",
+      "march 2024",
+      "meet priya"
+    ],
+    "home_query": "Lisbon lunch"
+  },
+  {
+    "n": 14,
+    "kind": "event",
+    "title": "Dentist appointment",
+    "body": "Annual dental cleaning",
+    "facets": "November 2026 Health",
+    "context": "",
+    "queries": [
+      "dentist",
+      "dental",
+      "cleaning",
+      "november",
+      "appointment"
+    ],
+    "home_query": "Dentist appointment"
+  },
+  {
+    "n": 15,
+    "kind": "event",
+    "title": "Kyoto garden walk",
+    "body": "Explore the moss garden",
+    "facets": "Japan October 2025",
+    "context": "",
+    "queries": [
+      "kyoto",
+      "moss",
+      "garden walk",
+      "october",
+      "japan"
+    ],
+    "home_query": "Kyoto garden walk"
+  },
+  {
+    "n": 16,
+    "kind": "event",
+    "title": "Board review",
+    "body": "Quarterly financial report",
+    "facets": "Acme December 2026",
+    "context": "",
+    "queries": [
+      "board",
+      "quarterly",
+      "financial",
+      "report",
+      "december"
+    ],
+    "home_query": "Board review"
+  },
+  {
+    "n": 17,
+    "kind": "task",
+    "title": "Renew passport",
+    "body": "Bring photographs and signed application",
+    "facets": "July 2027",
+    "context": "",
+    "queries": [
+      "renew",
+      "passport",
+      "photographs",
+      "signed",
+      "july"
+    ],
+    "home_query": "Renew passport"
+  },
+  {
+    "n": 18,
+    "kind": "task",
+    "title": "Book Lisbon hotel",
+    "body": "Ask for an accessible room",
+    "facets": "Portugal March 2024",
+    "context": "",
+    "queries": [
+      "book lisbon",
+      "hotel",
+      "accessible",
+      "room",
+      "portugal march"
+    ],
+    "home_query": "Book Lisbon hotel"
+  },
+  {
+    "n": 19,
+    "kind": "task",
+    "title": "Buy birthday present",
+    "body": "Find a ceramic teapot",
+    "facets": "April 2026",
+    "context": "",
+    "queries": [
+      "birthday",
+      "present",
+      "ceramic",
+      "teapot",
+      "april"
+    ],
+    "home_query": "Buy birthday present"
+  },
+  {
+    "n": 20,
+    "kind": "task",
+    "title": "Repair bicycle",
+    "body": "Replace the punctured tyre",
+    "facets": "Weekend",
+    "context": "",
+    "queries": [
+      "repair",
+      "bicycle",
+      "punctured",
+      "tyre",
+      "weekend"
+    ],
+    "home_query": "Repair bicycle"
+  },
+  {
+    "n": 21,
+    "kind": "txn",
+    "title": "SWIGGY BLR 8841",
+    "body": "Lunch delivery",
+    "facets": "HDFCBank food 486 486.00 March 2024",
+    "context": "",
+    "queries": [
+      "swiggy",
+      "8841",
+      "hdfc bank",
+      "486",
+      "food march"
+    ],
+    "home_query": "SWIGGY BLR 8841"
+  },
+  {
+    "n": 22,
+    "kind": "txn",
+    "title": "Coffee at Café Central",
+    "body": "Morning espresso",
+    "facets": "Travel card dining 1212 1212.00 May 2025",
+    "context": "",
+    "queries": [
+      "cafe central",
+      "espresso",
+      "1212",
+      "travel card",
+      "dining may"
+    ],
+    "home_query": "Coffee at Café Central"
+  },
+  {
+    "n": 23,
+    "kind": "txn",
+    "title": "Electricity bill",
+    "body": "Monthly power payment",
+    "facets": "Household utilities 2580 June 2026",
+    "context": "",
+    "queries": [
+      "electricity",
+      "power",
+      "utilities",
+      "2580",
+      "june"
+    ],
+    "home_query": "Electricity bill"
+  },
+  {
+    "n": 24,
+    "kind": "txn",
+    "title": "Bookshop purchase",
+    "body": "Japanese poetry anthology",
+    "facets": "Leisure books 980 September 2025",
+    "context": "",
+    "queries": [
+      "bookshop",
+      "poetry",
+      "anthology",
+      "980",
+      "september"
+    ],
+    "home_query": "Bookshop purchase"
+  },
+  {
+    "n": 25,
+    "kind": "photo",
+    "title": "Lisbon tram",
+    "body": "Yellow tram turning into the square",
+    "facets": "Priya Portugal March 2024",
+    "context": "Trip plan",
+    "queries": [
+      "lisbon tram",
+      "yellow",
+      "priya march",
+      "portugal",
+      "trip plan"
+    ],
+    "home_query": "Lisbon tram"
+  },
+  {
+    "n": 26,
+    "kind": "photo",
+    "title": "Kyoto blossoms",
+    "body": "Cherry petals above the canal",
+    "facets": "Mei Japan April 2025",
+    "context": "Japan album",
+    "queries": [
+      "kyoto blossoms",
+      "petals",
+      "mei april",
+      "canal",
+      "japan album"
+    ],
+    "home_query": "Kyoto blossoms"
+  },
+  {
+    "n": 27,
+    "kind": "photo",
+    "title": "Bangkok market",
+    "body": "Street food and a green umbrella",
+    "facets": "Somchai Thailand February 2026",
+    "context": "Family",
+    "queries": [
+      "bangkok market",
+      "umbrella",
+      "somchai",
+      "thailand",
+      "february"
+    ],
+    "home_query": "Bangkok market"
+  },
+  {
+    "n": 28,
+    "kind": "photo",
+    "title": "Birthday candles",
+    "body": "Chocolate cake at home",
+    "facets": "Ana July 2026",
+    "context": "Celebrations",
+    "queries": [
+      "birthday candles",
+      "chocolate",
+      "cake",
+      "ana july",
+      "celebrations"
+    ],
+    "home_query": "Birthday candles"
+  },
+  {
+    "n": 29,
+    "kind": "document",
+    "title": "Passport scan",
+    "body": "Identity page with renewal instructions",
+    "facets": "Citizenship",
+    "context": "Travel folder",
+    "queries": [
+      "passport scan",
+      "identity page",
+      "renewal",
+      "citizenship",
+      "travel folder"
+    ],
+    "home_query": "Passport scan"
+  },
+  {
+    "n": 30,
+    "kind": "document",
+    "title": "Lisbon hotel invoice",
+    "body": "Accommodation and breakfast reservation",
+    "facets": "Receipt March 2024",
+    "context": "Trip plan",
+    "queries": [
+      "hotel invoice",
+      "breakfast",
+      "reservation",
+      "receipt march",
+      "trip plan"
+    ],
+    "home_query": "Lisbon hotel invoice"
+  },
+  {
+    "n": 31,
+    "kind": "document",
+    "title": "Robotics paper",
+    "body": "Motion planning with collision avoidance",
+    "facets": "Mei research",
+    "context": "Papers",
+    "queries": [
+      "robotics paper",
+      "motion",
+      "planning",
+      "collision",
+      "papers"
+    ],
+    "home_query": "Robotics paper"
+  },
+  {
+    "n": 32,
+    "kind": "document",
+    "title": "料理の手引き",
+    "body": "和食の献立と調理方法",
+    "facets": "",
+    "context": "Kitchen",
+    "queries": [
+      "料理",
+      "和食",
+      "献立",
+      "調理",
+      "方法"
+    ],
+    "home_query": "料理の手引き"
+  },
+  {
+    "n": 33,
+    "kind": "thread",
+    "title": "Japan travel chat",
+    "body": "The garden tickets are booked for Kyoto",
+    "facets": "",
+    "context": "",
+    "queries": [
+      "japan travel",
+      "tickets",
+      "booked",
+      "kyoto",
+      "garden"
+    ],
+    "home_query": "Japan travel chat"
+  },
+  {
+    "n": 34,
+    "kind": "thread",
+    "title": "Dinner ideas",
+    "body": "We could make aubergine curry tonight",
+    "facets": "",
+    "context": "",
+    "queries": [
+      "dinner ideas",
+      "aubergine",
+      "curry",
+      "tonight",
+      "make"
+    ],
+    "home_query": "Dinner ideas"
+  },
+  {
+    "n": 35,
+    "kind": "thread",
+    "title": "Moving checklist",
+    "body": "The removal company confirmed Friday pickup",
+    "facets": "",
+    "context": "",
+    "queries": [
+      "moving",
+      "removal",
+      "company",
+      "friday",
+      "pickup"
+    ],
+    "home_query": "Moving checklist"
+  },
+  {
+    "n": 36,
+    "kind": "workout",
+    "title": "River run",
+    "body": "Gentle recovery beside the river",
+    "facets": "Running Lisbon March 2024",
+    "context": "",
+    "queries": [
+      "river run",
+      "recovery",
+      "running",
+      "lisbon march",
+      "gentle"
+    ],
+    "home_query": "River run"
+  },
+  {
+    "n": 37,
+    "kind": "workout",
+    "title": "Hill cycling",
+    "body": "Climbed the northern ridge",
+    "facets": "Bicycle June 2026",
+    "context": "",
+    "queries": [
+      "hill cycling",
+      "climbed",
+      "northern",
+      "ridge",
+      "bicycle"
+    ],
+    "home_query": "Hill cycling"
+  },
+  {
+    "n": 38,
+    "kind": "workout",
+    "title": "Evening swim",
+    "body": "Practised breathing and turns",
+    "facets": "Swimming pool August 2026",
+    "context": "",
+    "queries": [
+      "evening swim",
+      "breathing",
+      "turns",
+      "swimming",
+      "august"
+    ],
+    "home_query": "Evening swim"
+  },
+  {
+    "n": 39,
+    "kind": "locker_item",
+    "title": "Travel passport",
+    "body": "Passport number and expiry",
+    "facets": "Citizenship",
+    "context": "",
+    "queries": [
+      "travel passport",
+      "number",
+      "expiry",
+      "citizenship",
+      "passport"
+    ],
+    "home_query": "Travel passport"
+  },
+  {
+    "n": 40,
+    "kind": "locker_item",
+    "title": "Home WiFi",
+    "body": "Router name and network settings",
+    "facets": "Wireless",
+    "context": "",
+    "queries": [
+      "home wifi",
+      "router",
+      "network",
+      "settings",
+      "wireless"
+    ],
+    "home_query": "Home WiFi"
+  },
+  {
+    "n": 41,
+    "kind": "notebook",
+    "title": "Travel journal",
+    "body": "",
+    "facets": "Portugal memories",
+    "context": "",
+    "queries": [
+      "travel journal",
+      "journal",
+      "portugal",
+      "memories",
+      "travel"
+    ],
+    "home_query": "Travel journal"
+  },
+  {
+    "n": 42,
+    "kind": "folder",
+    "title": "Medical records",
+    "body": "",
+    "facets": "Vaccinations insurance",
+    "context": "",
+    "queries": [
+      "medical",
+      "records",
+      "vaccinations",
+      "insurance",
+      "medical records"
+    ],
+    "home_query": "Medical records"
+  },
+  {
+    "n": 43,
+    "kind": "album",
+    "title": "Family celebrations",
+    "body": "",
+    "facets": "Birthdays anniversaries",
+    "context": "",
+    "queries": [
+      "family",
+      "celebrations",
+      "birthdays",
+      "anniversaries",
+      "family celebrations"
+    ],
+    "home_query": "Family celebrations"
+  },
+  {
+    "n": 44,
+    "kind": "account",
+    "title": "HDFC travel card",
+    "body": "",
+    "facets": "INR debit Visa",
+    "context": "",
+    "queries": [
+      "hdfc",
+      "travel card",
+      "inr",
+      "debit",
+      "visa"
+    ],
+    "home_query": "HDFC travel card"
+  },
+  {
+    "n": 45,
+    "kind": "calendar",
+    "title": "Family calendar",
+    "body": "",
+    "facets": "Shared birthdays holidays",
+    "context": "",
+    "queries": [
+      "family calendar",
+      "calendar",
+      "shared",
+      "birthdays",
+      "holidays"
+    ],
+    "home_query": "Family calendar"
+  },
+  {
+    "n": 46,
+    "kind": "list",
+    "title": "Book club",
+    "body": "",
+    "facets": "Readers neighbourhood",
+    "context": "",
+    "queries": [
+      "book club",
+      "club",
+      "readers",
+      "neighbourhood",
+      "book"
+    ],
+    "home_query": "Book club"
+  },
+  {
+    "n": 47,
+    "kind": "task_list",
+    "title": "Household repairs",
+    "body": "",
+    "facets": "Kitchen bathroom",
+    "context": "",
+    "queries": [
+      "household",
+      "repairs",
+      "kitchen",
+      "bathroom",
+      "household repairs"
+    ],
+    "home_query": "Household repairs"
+  },
+  {
+    "n": 48,
+    "kind": "touch",
+    "title": "Lunch with Priya",
+    "body": "Discussed the Lisbon exhibition",
+    "facets": "March 2024",
+    "context": "",
+    "queries": [
+      "lunch with priya",
+      "discussed",
+      "lisbon",
+      "exhibition",
+      "march"
+    ],
+    "home_query": "Lunch with Priya"
+  },
+  {
+    "n": 49,
+    "kind": "place",
+    "title": "Belém café",
+    "body": "Near the riverside monastery",
+    "facets": "Lisbon Portugal",
+    "context": "",
+    "queries": [
+      "belem",
+      "cafe",
+      "riverside",
+      "monastery",
+      "portugal"
+    ],
+    "home_query": "Belém café"
+  },
+  {
+    "n": 50,
+    "kind": "note",
+    "title": "Architecture",
+    "body": "",
+    "facets": "Buildings design",
+    "context": "",
+    "queries": [
+      "architecture",
+      "buildings",
+      "design",
+      "arch",
+      "tecture"
+    ],
+    "home_query": "Architecture"
+  }
+]

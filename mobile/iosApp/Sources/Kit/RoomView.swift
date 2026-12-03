@@ -798,6 +798,14 @@ private struct RoomSearchResultsHeader: View {
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                     .accessibilityIdentifier("search-corrected")
             }
+            if !search.feedback.isEmpty {
+                Text(search.feedback).kitType(.meta).foregroundStyle(Surface.meta)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .accessibilityIdentifier("search-feedback")
+            }
+            ForEach(Array(search.recent.enumerated()), id: \.offset) { _, row in
+                RoomRowBlock(row: row, onTap: onTap)
+            }
             ForEach(Array(search.containers.enumerated()), id: \.offset) { _, row in
                 RoomRowBlock(row: row, onTap: onTap)
             }
@@ -834,6 +842,10 @@ private struct RoomSearchBar: View {
                     .foregroundStyle(Surface.ink)
                     .submitLabel(.search)
                     .accessibilityIdentifier(search.selectorID)
+                if !search.scopeLabel.isEmpty {
+                    Text(search.scopeLabel).kitType(.meta).foregroundStyle(Surface.meta)
+                        .accessibilityIdentifier("search-scope")
+                }
             }
             .padding(.horizontal, 12)
             .frame(height: BandMetrics.searchHeight)

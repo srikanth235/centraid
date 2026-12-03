@@ -11,7 +11,6 @@ use centraid_domain::apps::{
 use centraid_domain::read::door::Bound;
 use centraid_domain::read::{Args, Read, ReadDecl, Reader, Shape};
 use common::{World, Year3Shape};
-use rusqlite::functions::FunctionFlags;
 use rusqlite::types::Value;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::json;
@@ -789,24 +788,6 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .expect("independent read-only reference connection");
-    connection
-        .create_scalar_function(
-            "centraid_title_matches",
-            2,
-            FunctionFlags::SQLITE_DETERMINISTIC,
-            |context| {
-                let title = context.get::<String>(0)?;
-                let query = context.get::<String>(1)?;
-                let words = centraid_domain::spelling::words(&query);
-                let title = centraid_domain::spelling::fold_like_index(&title);
-                Ok(!words.is_empty()
-                    && words.iter().all(|word| {
-                        title.contains(&centraid_domain::spelling::fold_like_index(word))
-                    }))
-            },
-        )
-        .expect("register the same deterministic search predicate on the independent reader");
-
     let mut checked = 0;
     let mut empty_reads = Vec::new();
     let mut crossed_reads = Vec::new();
@@ -834,7 +815,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         );
     }
     assert_eq!(
-        checked, 104,
+        checked, 102,
         "all registered PagedList declarations were visited"
     );
     assert!(
@@ -856,7 +837,6 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "entity.in_home",
                 "entity.by_kind_recent",
                 "entity.titles_by_kind_page",
-                "entity.title_matches_by_kind_page",
                 "health.workouts",
                 "health.workouts_in_range",
                 "health.readings_by_metric",
@@ -881,7 +861,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "reminders.inbox",
                 "reminders.in_list",
             ],
-        "expected the known 36 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
+        "expected the known 35 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );
 }
 

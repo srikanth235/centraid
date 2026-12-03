@@ -407,8 +407,43 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     ),
     (
         "index",
-        "search_doc",
-        "Compact copy of each live entity's indexed plain text, keyed by `entity.n`, for snippet rendering.",
+        "search_entry",
+        "Live search metadata, display titles, card facts and own prose, keyed by entity number. Parts and short labels supply snippets without per-result vault reads.",
+    ),
+    (
+        "index",
+        "search_part",
+        "User messages, document chunks and occurrence overrides, grouped to their entity when read.",
+    ),
+    (
+        "index",
+        "search_lexicon",
+        "Distinct live search terms with kind masks and document counts, maintained by the writer.",
+    ),
+    (
+        "index",
+        "search_lexicon_kind",
+        "Per-kind counts for each lexicon term, so a correction uses only its search scope.",
+    ),
+    (
+        "index",
+        "search_word",
+        "The distinct terms held by each entity, used to update scoped lexicon counts on edits and purge.",
+    ),
+    (
+        "index",
+        "search_gram",
+        "Contentless title and lexicon trigrams for bounded in-word and typo candidate lookup.",
+    ),
+    (
+        "index",
+        "search_history_word",
+        "Body words already retained for an entity, so each later revision stores only newly introduced words.",
+    ),
+    (
+        "index",
+        "search_history_state",
+        "The last revision indexed for each entity, including revisions with no searchable text.",
     ),
     (
         "index",
@@ -446,6 +481,10 @@ fn is_shadow(name: &str) -> bool {
         "search_past_data",
         "search_past_docsize",
         "search_past_idx",
+        "search_gram_config",
+        "search_gram_data",
+        "search_gram_docsize",
+        "search_gram_idx",
     ]
     .contains(&name)
 }

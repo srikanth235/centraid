@@ -1,5 +1,5 @@
-//! Photos as its boards draw it (#1214, P18a): Library, viewer, Details, Collections, picker,
-//! search and the Archived shelf.
+#[path = "support/search.rs"]
+mod search_support;
 
 use std::sync::Arc;
 
@@ -98,7 +98,11 @@ fn room_call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomS
         })
         .expect("room request answers");
     match response.kind.expect("response kind") {
-        wire::response::Kind::Room(response) => response.shown,
+        wire::response::Kind::Room(response) => response
+            .shown
+            .into_iter()
+            .map(|s| search_support::settle(handle, s))
+            .collect(),
         _ => panic!("expected a room response"),
     }
 }
@@ -361,7 +365,7 @@ fn removing_a_place_clears_it_from_the_photo() {
 }
 
 #[test]
-fn library_search_shows_matched_photos_as_a_grid() {
+fn library_search_shows_matched_photos_with_thumbnail_and_highlights() {
     let dir = tempfile::tempdir().expect("temporary vault dir");
     let handle = phone(dir.path());
     let library = open(&handle, "photos");
@@ -380,14 +384,35 @@ fn library_search_shows_matched_photos_as_a_grid() {
             value: Some(wire::room_change::Value::Text("Morning".to_owned())),
         }),
     );
-    let grid = grid(&found).expect("matched photos are a grid");
-    assert_eq!(
-        grid.sections
-            .first()
-            .map(|section| section.heading.as_str()),
-        Some("Matched Morning")
-    );
-    assert_eq!(tile_ids(grid), [PHOTO_A.to_owned()]);
+    assert!(grid(&found).is_none());
+    let ready = match room(&found).state.as_ref() {
+        Some(wire::room::State::Ready(ready)) => ready,
+        other => panic!("ready search: {other:?}"),
+    };
+    let hit = ready
+        .blocks
+        .iter()
+        .filter_map(|b| match b.kind.as_ref() {
+            Some(wire::room_block::Kind::Section(s)) => Some(s),
+            _ => None,
+        })
+        .flat_map(|s| s.blocks.iter())
+        .find_map(|b| match b.kind.as_ref() {
+            Some(wire::room_block::Kind::Row(r))
+                if r.selector_id == format!("search/hit/{PHOTO_A}") =>
+            {
+                Some(r)
+            }
+            _ => None,
+        })
+        .expect("photo result row");
+    assert!(!hit.title_highlights.is_empty());
+    assert!(matches!(
+        hit.mark.as_ref().and_then(|m| m.kind.as_ref()),
+        Some(wire::room_mark::Kind::Thumb(_))
+    ));
+    let opened = tap(&handle, found.instance, &hit.selector_id);
+    assert_eq!(room(&opened).key, format!("photos/photo/{PHOTO_A}"));
 }
 
 #[test]

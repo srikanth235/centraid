@@ -1,3 +1,5 @@
+#[path = "support/search.rs"]
+mod search_support;
 use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
@@ -43,7 +45,14 @@ fn room_call(handle: &Handle, kind: wire::room_request::Kind) -> wire::RoomRespo
         .kind
         .expect("response kind");
     match answer {
-        wire::response::Kind::Room(response) => response,
+        wire::response::Kind::Room(mut response) => {
+            response.shown = response
+                .shown
+                .into_iter()
+                .map(|s| search_support::settle(handle, s))
+                .collect();
+            response
+        }
         other => panic!("unexpected response: {other:?}"),
     }
 }
@@ -1061,6 +1070,8 @@ fn starred_items_and_lock_now_sit_on_lockers_home() {
         .search
         .as_ref()
         .expect("search slot");
+    assert!(search.ask.is_none());
+    assert!(search.recent.is_empty());
     let searched = change_text(&handle, search_room.instance, &search.selector_id, "Bank");
     let searched_room = searched
         .shown

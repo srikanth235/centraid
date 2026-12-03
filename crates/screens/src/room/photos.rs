@@ -717,111 +717,8 @@ fn build_photo_sections(
         .collect()
 }
 
-/// One grid tile for a photo read by id.
-fn detail_tile(
-    sel: &mut Sel,
-    photo: &reads::PhotoDetail,
-    handler: Handler,
-    selected: bool,
-) -> wire::RoomPhotoTile {
-    let label = if photo.title.is_empty() {
-        civil::long_day(
-            EN,
-            short_day(photo.taken_at.as_deref().unwrap_or(&photo.created_at)),
-        )
-    } else {
-        photo.title.clone()
-    };
-    wire::RoomPhotoTile {
-        selector_id: sel.on(format!("tile/{}", photo.id), handler),
-        kind: tile_kind(&photo.form) as i32,
-        thumb: Some(wire::RoomThumb {
-            r#ref: photo.id.clone(),
-            alt: label.clone(),
-            hue_key: "photos".to_owned(),
-        }),
-        aspect_milli: aspect_milli(photo.width, photo.height),
-        duration_label: format_duration(photo.duration_s),
-        starred: photo.starred,
-        selected,
-        a11y_label: label,
-    }
-}
-
-/// Library search as its board draws it: the photos that match now as one grid under
-/// "Matched {term}", then each photo found only in an earlier version, album and place as a row.
-fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::RoomBlock> {
-    let hits: Vec<_> = b.ui.search_hits().to_vec();
-    let mut tiles = Vec::new();
-    let mut rows = Vec::new();
-    for hit in &hits {
-        if hit.entity == "photo" && !hit.in_earlier_version {
-            let Ok(answer) = b.run(&reads::BY_ID, &Args::new().text("id", &hit.id)) else {
-                continue;
-            };
-            let Some(photo) = answer.rows.into_iter().next() else {
-                continue;
-            };
-            let handler = if selecting {
-                Handler::Pick(photo.id.clone())
-            } else {
-                Handler::Open(format!("photos/photo/{}", photo.id))
-            };
-            let picked = selecting && b.ui.is_picked(&photo.id);
-            tiles.push(detail_tile(&mut b.sel, &photo, handler, picked));
-            continue;
-        }
-        let route = if hit.in_earlier_version {
-            super::home::route_for_versions(&hit.entity, &hit.id)
-        } else {
-            super::home::route_for_entity(&hit.entity, &hit.id)
-        };
-        let mut row = blocks::row(
-            &mut b.sel,
-            &format!("search/hit/{}", hit.id),
-            &hit.title,
-            Handler::Open(route),
-        );
-        if hit.in_earlier_version {
-            row = row.meta(&shared::search_in_earlier_version(EN));
-        }
-        row = match hit.entity.as_str() {
-            "photo" => row.mark(blocks::thumb_mark(&hit.id, &hit.title, "photos")),
-            "place" => row.mark(blocks::glyph_mark("MapPin", "photos")),
-            _ => row.mark(blocks::glyph_mark("Layers", "photos")),
-        };
-        rows.push(row.into_block());
-    }
-    let has_more = b.ui.search_next().is_some();
-    let mut content = Vec::new();
-    if !tiles.is_empty() {
-        let next_page_selector_id = if has_more && rows.is_empty() {
-            b.sel.on(
-                "search/more",
-                Handler::NextPage("search/section/photo".to_owned()),
-            )
-        } else {
-            String::new()
-        };
-        content.push(blocks::photo_grid(wire::RoomPhotoGrid {
-            zoom: wire::RoomPhotoZoom::Unspecified as i32,
-            sections: vec![wire::RoomPhotoSection {
-                heading: fill(&words::search_matched(EN), &[("term", term)]),
-                tiles,
-                day: String::new(),
-            }],
-            next_page_selector_id,
-            viewer: None,
-        }));
-    }
-    if !rows.is_empty() {
-        let mut section = blocks::section(&mut b.sel, "search/section/rows", "").blocks(rows);
-        if has_more {
-            section = section.next_page(&mut b.sel, "search/more");
-        }
-        content.push(section.into_block());
-    }
-    content
+fn search_content(b: &mut Build<'_>, _term: &str, selecting: bool) -> Vec<wire::RoomBlock> {
+    search_view::rows(&mut b.sel, b.ui, selecting)
 }
 
 fn photos_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
@@ -1130,7 +1027,7 @@ impl RoomScreen for LibraryPage {
             .ready(content)
             .build();
         if let Some(search) = built.search.as_mut() {
-            search_view::decorate(&mut b.sel, search, b.ui);
+            search_view::decorate(&mut b.sel, search, b.ui, b.door);
         }
         built
     }

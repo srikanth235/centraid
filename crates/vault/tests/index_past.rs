@@ -146,7 +146,7 @@ fn what_a_locker_item_said_before_is_found_in_the_past_and_a_trashed_item_has_no
     );
     assert_eq!(
         hits(vault, "search_past", "passkeysite"),
-        1,
+        2,
         "a passkey's site, in a version"
     );
     assert_eq!(

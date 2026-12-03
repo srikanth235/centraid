@@ -243,7 +243,7 @@ fn a_snippet_of_an_earlier_hit_is_the_words_it_said() {
     let found = world.ask(&["note"], "falcon");
     assert_eq!(found.len(), 1);
     assert!(
-        found[0].snippet.contains("⟦falcon⟧"),
+        found[0].snippet.contains("falcon") && !found[0].snippet_highlights.is_empty(),
         "the snippet marks the earlier words: {:?}",
         found[0].snippet
     );

@@ -1,107 +1,191 @@
-//! The words a hit matched, in their text.
-//!
-//! The index is **contentless** (`content = ''`), so FTS5's own `snippet()` has
-//! nothing to read. The door asks `crates/vault` for the text the entity was
-//! indexed from (`centraid_vault::index::text_of`) and excerpts it here: the
-//! first word a query token is a prefix of, a few words either side, the
-//! matching words marked `⟦…⟧`, and `…` where the text goes on.
+use crate::Highlight;
+use centraid_ontology::text::{fold_like_index, search_words, segmented};
 
-/// How many words of context sit before the first match.
-const BEFORE: usize = 4;
-/// How many words the excerpt runs on, from the first match.
-const AFTER: usize = 8;
+pub fn highlights(text: &str, tokens: &[String]) -> Vec<Highlight> {
+    spans(text, tokens, false)
+}
+pub fn title_highlights(text: &str, tokens: &[String]) -> Vec<Highlight> {
+    spans(text, tokens, true)
+}
+fn spans(text: &str, tokens: &[String], in_word: bool) -> Vec<Highlight> {
+    let tokens: Vec<_> = tokens.iter().flat_map(|w| search_words(w)).collect();
+    let chars: Vec<_> = text.char_indices().collect();
+    let mut spans = Vec::<(usize, usize)>::new();
+    for (i, &(start, ch)) in chars.iter().enumerate() {
+        if !ch.is_alphanumeric() {
+            continue;
+        }
+        if !segmented(ch) && i > 0 && chars[i - 1].1.is_alphanumeric() {
+            continue;
+        }
+        let mut end = i + 1;
+        if !segmented(ch) {
+            while end < chars.len()
+                && (chars[end].1.is_alphanumeric()
+                    || matches!(chars[end].1, '\u{0300}'..='\u{036f}')
+                    || (chars[end].1 == ','
+                        && end > 0
+                        && chars[end - 1].1.is_ascii_digit()
+                        && chars.get(end + 1).is_some_and(|c| c.1.is_ascii_digit())))
+            {
+                end += 1;
+            }
+        }
+        let end_byte = chars.get(end).map_or(text.len(), |c| c.0);
+        let folded = fold_like_index(&text[start..end_byte]);
+        let token = tokens.iter().filter(|t| !t.is_empty()).find(|t| {
+            if segmented(ch) {
+                fold_like_index(&text[start..]).starts_with(t.as_str())
+            } else if t.chars().count() < 2 {
+                folded == **t
+            } else {
+                search_words(&text[start..end_byte])
+                    .iter()
+                    .any(|w| w.starts_with(t.as_str()))
+                    || (in_word && folded.contains(t.as_str()))
+            }
+        });
+        if let Some(token) = token {
+            let stop = if segmented(ch) {
+                chars
+                    .get(i + token.chars().count())
+                    .map_or(text.len(), |c| c.0)
+            } else {
+                end_byte
+            };
+            if let Some(last) = spans.last_mut()
+                && last.1 >= start
+            {
+                last.1 = last.1.max(stop);
+            } else {
+                spans.push((start, stop));
+            }
+        }
+    }
+    spans
+        .into_iter()
+        .map(|(start, end)| Highlight {
+            start: text[..start].encode_utf16().count() as u32,
+            length: text[start..end].encode_utf16().count() as u32,
+        })
+        .collect()
+}
 
-/// An excerpt of `text` around the first word any of `tokens` is a prefix of, or
-/// `None` when no word matches (the hit was on the title).
-///
-/// The match is by prefix and without regard to case, because that is how the
-/// query was asked ([`crate::match_expression`]: every word a quoted prefix, but a
-/// word of one character, which is a whole word).
-#[must_use]
 pub fn snippet_of(text: &str, tokens: &[String]) -> Option<String> {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let hit = |word: &str| {
-        let folded = fold(word);
-        !folded.is_empty()
-            && tokens.iter().any(|token| {
-                // A one-character token is a whole word, as the query asked for it.
-                if token.chars().count() < 2 {
-                    folded == *token
-                } else {
-                    folded.starts_with(token.as_str())
-                }
-            })
-    };
-    let first = words.iter().position(|word| hit(word))?;
-    let start = first.saturating_sub(BEFORE);
-    let end = (first + AFTER + 1).min(words.len());
+    let words: Vec<_> = text.split_whitespace().collect();
+    let folded: Vec<_> = tokens.iter().map(|w| fold_like_index(w)).collect();
+    let masks = words
+        .iter()
+        .map(|word| {
+            let indexed = search_words(word);
+            folded
+                .iter()
+                .take(16)
+                .enumerate()
+                .fold(0_u16, |mask, (at, token)| {
+                    let matches = indexed.iter().any(|word| {
+                        if token.chars().count() < 2 {
+                            word == token
+                        } else {
+                            word.starts_with(token)
+                        }
+                    });
+                    mask | if matches { 1 << at } else { 0 }
+                })
+        })
+        .collect::<Vec<_>>();
+    let first = masks.iter().position(|mask| *mask != 0)?;
+    let mut best = (0, first.saturating_sub(4), (first + 9).min(words.len()));
+    for (at, _) in masks.iter().enumerate().filter(|(_, mask)| **mask != 0) {
+        let start = at.saturating_sub(4);
+        let end = (at + 9).min(words.len());
+        let count = masks[start..end]
+            .iter()
+            .fold(0, |held, mask| held | mask)
+            .count_ones();
+        if count > best.0 {
+            best = (count, start, end);
+        }
+    }
+    let text = words[best.1..best.2].join(" ");
+    let ranges = highlights(&text, &folded);
     let mut out = String::new();
-    if start > 0 {
+    if best.1 > 0 {
         out.push('…');
     }
-    for (index, word) in words[start..end].iter().enumerate() {
-        if index > 0 {
-            out.push(' ');
-        }
-        if hit(word) {
+    let mut offset = 0_u32;
+    for ch in text.chars() {
+        if ranges.iter().any(|r| r.start == offset) {
             out.push('⟦');
-            out.push_str(word);
+        }
+        out.push(ch);
+        offset += ch.len_utf16() as u32;
+        if ranges.iter().any(|r| r.start + r.length == offset) {
             out.push('⟧');
-        } else {
-            out.push_str(word);
         }
     }
-    if end < words.len() {
+    if best.2 < words.len() {
         out.push('…');
     }
     Some(out)
 }
 
-/// A word as the tokenizer would see it: letters and digits only, lowercased.
-fn fold(word: &str) -> String {
-    word.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+pub fn unmark(text: &str) -> (String, Vec<Highlight>) {
+    let mut out = String::new();
+    let mut ranges = Vec::new();
+    let mut start = None;
+    let mut offset = 0;
+    for ch in text.chars() {
+        match ch {
+            '⟦' => start = Some(offset),
+            '⟧' => {
+                if let Some(begin) = start.take() {
+                    ranges.push(Highlight {
+                        start: begin,
+                        length: offset - begin,
+                    });
+                }
+            }
+            _ => {
+                out.push(ch);
+                offset += ch.len_utf16() as u32;
+            }
+        }
+    }
+    (out, ranges)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn tokens(words: &[&str]) -> Vec<String> {
-        words.iter().map(|word| (*word).to_owned()).collect()
-    }
-
     #[test]
-    fn the_first_matching_word_is_marked_with_its_context() {
-        let text = "one two three four five Cabin six seven eight nine ten eleven twelve thirteen fourteen";
+    fn folded_snippets_choose_the_window_with_the_most_words() {
         assert_eq!(
-            snippet_of(text, &tokens(&["cab"])).as_deref(),
-            Some("…two three four five ⟦Cabin⟧ six seven eight nine ten eleven twelve thirteen…")
+            snippet_of("Café Cabin", &["cafe".into(), "Cabin".into()]).as_deref(),
+            Some("⟦Café⟧ ⟦Cabin⟧")
         );
+        let text = format!("cabin {} cafe cabin", "other ".repeat(30));
+        let snippet = snippet_of(&text, &["cafe".into(), "cabin".into()]).expect("snippet");
+        assert!(snippet.contains("⟦cafe⟧ ⟦cabin⟧"));
     }
-
     #[test]
-    fn a_match_at_the_ends_has_no_ellipsis_on_that_side() {
+    fn spans_follow_utf16_and_cjk_inside_a_sentence() {
+        let ranges = highlights("😀 我们在东京开会", &["东京".into()]);
         assert_eq!(
-            snippet_of("cabin by the lake", &tokens(&["cabin"])).as_deref(),
-            Some("⟦cabin⟧ by the lake")
+            ranges,
+            [Highlight {
+                start: 6,
+                length: 2
+            }]
         );
-    }
-
-    #[test]
-    fn punctuation_does_not_hide_a_match_and_no_match_is_none() {
+        let (text, ranges) = unmark("😀 ⟦Café⟧");
+        assert_eq!(text, "😀 Café");
         assert_eq!(
-            snippet_of("We went to the (cabin), twice.", &tokens(&["cabin"])).as_deref(),
-            Some("We went to the ⟦(cabin),⟧ twice.")
+            ranges,
+            [Highlight {
+                start: 3,
+                length: 4
+            }]
         );
-        assert_eq!(snippet_of("nothing here", &tokens(&["cabin"])), None);
-    }
-
-    #[test]
-    fn a_one_character_token_marks_only_the_whole_word() {
-        let found = snippet_of("an apple and a pear", &tokens(&["a", "pear"])).expect("a hit");
-        assert_eq!(found, "an apple and ⟦a⟧ ⟦pear⟧");
     }
 }

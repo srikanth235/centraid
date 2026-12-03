@@ -14,46 +14,21 @@
 //!   there is no statement to run, and "nothing matched" would be a different
 //!   claim about the vault than the one the caller is owed.
 
-use centraid_domain::spelling::{MAX_WORDS, words};
+use centraid_domain::spelling::MAX_WORDS;
+use centraid_ontology::text::{search_words, segmented};
 
 use crate::SearchError;
 
-/// At most this many words reach the index. v0's slice
-/// (`search.ts:34`), kept: a hundred-word paste is a question about the
-/// tokenizer's cost, not about the member's notes. The number is the kit's
-/// ([`MAX_WORDS`]), because the words a query is read as are the kit's too.
 pub const MAX_MATCH_TOKENS: usize = MAX_WORDS;
 
-/// The fewest characters a query's longest word must have to be a search.
-///
-/// A one-letter prefix has no index of its own (the index keeps two- and
-/// three-letter prefixes, `prefix = '2 3'`), so `a*` merges every term that begins with `a`:
-/// seconds in a vault of years, to answer a question nobody has asked yet. A
-/// query whose words are ALL one character is therefore answered as the empty
-/// query is, [`SearchError::NoSearchableWords`], which every surface already
-/// draws as its empty-term answer.
+// One-letter prefixes merge too many postings; segmented scripts retain exact unigrams.
 pub const MIN_WORD_LETTERS: usize = 2;
 
-/// Owner-typed words → an FTS5 MATCH expression.
-///
-/// A word of [`MIN_WORD_LETTERS`] or more is a quoted prefix phrase; a word of one
-/// character beside such words is a quoted whole word, so typing `a b` after
-/// `report` narrows to the documents with the word `a` and not to every word that
-/// starts with it.
-///
-/// The words are [`centraid_domain::spelling::words`] — **one tokenization**,
-/// shared with the correction (`Search::correct`), so the word a member sees
-/// corrected is the word the index was asked for.
-///
-/// # Errors
-///
-/// [`SearchError::NoSearchableWords`] when nothing searchable survives: no word
-/// at all, or every word one character ([`MIN_WORD_LETTERS`]).
 pub fn match_expression(query: &str) -> Result<String, SearchError> {
-    let tokens: Vec<String> = words(query);
+    let tokens: Vec<String> = search_words(query).into_iter().take(MAX_WORDS).collect();
     if !tokens
         .iter()
-        .any(|token| token.chars().count() >= MIN_WORD_LETTERS)
+        .any(|token| token.chars().count() >= MIN_WORD_LETTERS || token.chars().any(segmented))
     {
         return Err(SearchError::NoSearchableWords {
             query: query.to_owned(),
@@ -78,6 +53,16 @@ pub fn match_expression(query: &str) -> Result<String, SearchError> {
         Some(digits) => format!("({expression}) OR \"{digits}\"*"),
         None => expression,
     })
+}
+
+pub fn disjunctive_expression(query: &str) -> Result<String, SearchError> {
+    match_expression(query)?;
+    Ok(search_words(query)
+        .into_iter()
+        .take(MAX_WORDS)
+        .map(|t| format!("\"{t}\"*"))
+        .collect::<Vec<_>>()
+        .join(" OR "))
 }
 
 /// The digits of a query that reads as a telephone number: only digits and the
@@ -124,11 +109,11 @@ mod tests {
     fn fts_operators_in_member_text_stay_literals() {
         assert_eq!(
             match_expression("dinner OR password").unwrap(),
-            "\"dinner\"* \"OR\"* \"password\"*"
+            "\"dinner\"* \"or\"* \"password\"*"
         );
-        assert_eq!(match_expression("-secret").unwrap(), "\"-secret\"*");
+        assert_eq!(match_expression("-secret").unwrap(), "\"secret\"*");
         // An embedded quote cannot close the phrase, because it is removed.
-        assert_eq!(match_expression("a\"b").unwrap(), "\"ab\"*");
+        assert_eq!(match_expression("a\"bc").unwrap(), "\"a\" \"bc\"*");
     }
 
     #[test]
@@ -156,7 +141,7 @@ mod tests {
         );
         assert_eq!(
             match_expression("+1 (555) 123-4567").unwrap(),
-            "(\"+1\"* \"(555)\"* \"123-4567\"*) OR \"15551234567\"*"
+            "(\"1\" \"555\"* \"123\"* \"4567\"*) OR \"15551234567\"*"
         );
         // One group is one word already; a date or small numbers are not numbers.
         assert_eq!(match_expression("5551234").unwrap(), "\"5551234\"*");
@@ -204,6 +189,6 @@ mod tests {
     /// same property v0's `\p{L}\p{N}` class has.
     #[test]
     fn a_non_ascii_word_survives() {
-        assert_eq!(match_expression("café Ω").unwrap(), "\"café\"* \"Ω\"");
+        assert_eq!(match_expression("café Ω").unwrap(), "\"cafe\"* \"ω\"");
     }
 }

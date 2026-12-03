@@ -265,6 +265,7 @@ enum Then {
     RebuildAfterCommit,
     Nothing,
     Go(Nav),
+    PushSearch(String, String),
 }
 
 impl Rooms {
@@ -692,6 +693,9 @@ impl Rooms {
         }
         match then {
             Then::Nothing => Ok(None),
+            Then::PushSearch(app, term) => self
+                .open_with_question(door, &app, &tab, false, Some(&term), None)
+                .map(Some),
             Then::RebuildAfterCommit => {
                 let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
                 // The committing action owns the new Undo status it just produced.
@@ -883,6 +887,10 @@ impl Rooms {
         tables: impl IntoIterator<Item = &'a str>,
     ) -> Vec<Shown> {
         let written: Vec<&str> = tables.into_iter().collect();
+        let search_completion = written
+            .iter()
+            .find_map(|s| s.strip_prefix("search_complete:"))
+            .and_then(|s| s.parse::<u64>().ok());
         let mut shown = Vec::new();
         let tabs: Vec<String> = self.stacks.keys().cloned().collect();
         for tab in tabs {
@@ -899,9 +907,20 @@ impl Rooms {
                 if secret_source_changed {
                     clear_chat_entry(entry, Some(door));
                 }
+                if let Some(channel) = search_completion {
+                    if entry.ui.search_pending
+                        && channel == entry.ui.search_channel
+                        && door.search_ready_channel() == Some(channel)
+                    {
+                        top_changed |= index == last;
+                    }
+                    continue;
+                }
                 if entry.reads.intersects(written.iter().copied())
                     || entry.watched.iter().any(|table| written.contains(table))
                     || secret_source_changed
+                    || entry.ui.search_pending
+                    || (written.contains(&"search_index") && entry.ui.search_open())
                 {
                     // A covered screen keeps its UI cache. Invalidate it too so returning
                     // to an open search cannot resurrect a row that another room changed.
@@ -1479,7 +1498,12 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
             );
             Then::Rebuild
         }
-        Handler::Open(key) => Then::Go(Nav::Push(key)),
+        Handler::Open(key) => {
+            if entry.ui.search_open() && !entry.screen.key().starts_with("locker") {
+                let _ = super::search_view::remember(door, &entry.ui);
+            }
+            Then::Go(Nav::Push(key))
+        }
         Handler::Ask(question) => Then::Go(Nav::Ask(question)),
         Handler::Back => Then::Go(Nav::Pop),
         Handler::Pick(id) => {
@@ -1525,11 +1549,15 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
             Then::Rebuild
         }
         Handler::SearchClose => {
+            door.search_invalidate();
             entry.ui.close_search();
             Then::Rebuild
         }
         Handler::SearchTerm => {
             if let Input::Text(term) = input {
+                if term.is_empty() {
+                    door.search_invalidate();
+                }
                 entry.ui.set_term(term);
             }
             Then::Rebuild
@@ -1547,6 +1575,28 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
             Then::Rebuild
         }
         Handler::Field(name) => own(entry, &name, input, door),
+        Handler::Tag(tag) if tag == "search:clear-recent" => {
+            if let Err(sentence) = super::search_view::clear_recent(door) {
+                entry.status = Some(Status {
+                    sentence,
+                    undo: false,
+                    refused: true,
+                    seq: 0,
+                });
+            }
+            Then::Rebuild
+        }
+        Handler::Tag(tag) if tag.starts_with("search:recent:") => {
+            entry.ui.set_term(tag.trim_start_matches("search:recent:"));
+            Then::Rebuild
+        }
+        Handler::Tag(tag) if tag.starts_with("search:app:") => {
+            let app = tag.trim_start_matches("search:app:");
+            let term = centraid_search::runner::home_scope(entry.ui.search_term())
+                .filter(|(scoped, _)| *scoped == app)
+                .map_or_else(|| entry.ui.search_term().to_owned(), |(_, term)| term);
+            Then::PushSearch(app.to_owned(), term)
+        }
         Handler::Tag(tag) if tag == "system:read-retry" => Then::Rebuild,
         Handler::Tag(tag) => own(entry, &tag, input, door),
         Handler::NextPage(section) if is_search_section(&section) => {
@@ -1607,6 +1657,13 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         room.hue_key.clone_from(&entry.hue_key);
     }
     let (mut sel, reads, watched, read_failed) = build.into_parts();
+    if (entry.ui.search_pending || entry.ui.search_indexing)
+        && let Some(wire::room::State::Ready(ready)) = room.state.as_mut()
+    {
+        ready
+            .blocks
+            .retain(|block| !matches!(block.kind, Some(wire::room_block::Kind::Empty(_))));
+    }
     let preserve_status_on_read_failure =
         std::mem::take(&mut entry.preserve_status_on_read_failure);
     if read_failed {
@@ -1689,6 +1746,14 @@ fn hue_key_for_room(key: &str, inherited: &str) -> String {
     app_hue_for_room_key(key).unwrap_or(inherited).to_owned()
 }
 
+static STATUS_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The next status-line sequence number: it only rises, so a view can tell two lines with the same
+/// words apart.
+pub(crate) fn next_status_seq() -> u64 {
+    STATUS_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
 #[cfg(test)]
 mod hue_tests {
     use super::{Rooms, hue_key_for_room};
@@ -1738,9 +1803,16 @@ mod hue_tests {
         }
     }
 
-    struct TestDoor;
+    #[derive(Default)]
+    struct TestDoor {
+        ready: Option<u64>,
+    }
 
     impl Door for TestDoor {
+        fn search_ready_channel(&self) -> Option<u64> {
+            self.ready
+        }
+
         fn undo_generation(&self) -> u64 {
             0
         }
@@ -1756,6 +1828,100 @@ mod hue_tests {
         fn now_ms(&self) -> i64 {
             0
         }
+
+        fn search_latest(
+            &self,
+            _: &centraid_search::runner::Job,
+        ) -> Option<centraid_search::runner::Status> {
+            Some(centraid_search::runner::Status::Pending)
+        }
+    }
+
+    struct PendingSearch;
+
+    impl RoomScreen for PendingSearch {
+        fn key(&self) -> String {
+            "pending-search".to_owned()
+        }
+
+        fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+            b.ui.set_term("lisbon");
+            crate::room::search_view::load(b.ui, b.door, &["note"], "lisbon")
+                .expect("the search is pending");
+            let mut room = crate::room::frame::room(wire::RoomKind::AppPlace, &self.key())
+                .search(&mut b.sel, b.ui, "Search")
+                .ready(Vec::new())
+                .build();
+            crate::room::search_view::decorate(
+                &mut b.sel,
+                room.search.as_mut().expect("search slot"),
+                b.ui,
+                b.door,
+            );
+            room
+        }
+    }
+
+    #[test]
+    fn a_completion_reaches_only_its_search_and_ignores_an_obsolete_notification() {
+        let registry = Registry::new().exact("pending-search", || Box::new(PendingSearch));
+        let mut rooms = Rooms::new(registry);
+        let door = TestDoor::default();
+        let first = rooms
+            .open(&door, "pending-search", "first", true)
+            .expect("first tab");
+        let second = rooms
+            .open(&door, "pending-search", "second", true)
+            .expect("second tab");
+        let a = rooms.stacks["first"][0].ui.search_channel;
+        let b = rooms.stacks["second"][0].ui.search_channel;
+        assert_ne!(a, b);
+        assert!(
+            rooms
+                .changed(
+                    &TestDoor { ready: Some(a) },
+                    [&*format!("search_complete:{b}")]
+                )
+                .is_empty()
+        );
+        let updated = rooms.changed(
+            &TestDoor { ready: Some(b) },
+            [&*format!("search_complete:{b}")],
+        );
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].instance, second.instance);
+        assert_eq!(
+            rooms.stacks["first"][0]
+                .revision
+                .load(std::sync::atomic::Ordering::Relaxed),
+            first.revision
+        );
+        assert!(
+            rooms
+                .changed(
+                    &TestDoor { ready: Some(b) },
+                    [&*format!("search_complete:{a}")]
+                )
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_unrelated_write_restarts_a_pending_search_after_worker_invalidation() {
+        let registry = Registry::new().exact("pending-search", || Box::new(PendingSearch));
+        let mut rooms = Rooms::new(registry);
+        let first = rooms
+            .open(&TestDoor::default(), "pending-search", "main", true)
+            .expect("room");
+        assert_eq!(first.room.search.unwrap().feedback, "Searching…");
+        let updated = rooms.changed(&TestDoor::default(), ["txn"]);
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].instance, first.instance);
+        assert_eq!(
+            updated[0].room.search.as_ref().unwrap().feedback,
+            "Searching…"
+        );
+        assert!(updated[0].revision > first.revision);
     }
 
     #[test]
@@ -1773,7 +1939,7 @@ mod hue_tests {
                     push_after_result: false,
                 })
             });
-        let door = TestDoor;
+        let door = TestDoor::default();
         let mut rooms = Rooms::new(registry);
         let parent = rooms
             .open(&door, "effect", "main", true)
@@ -1859,7 +2025,7 @@ mod hue_tests {
                     push_after_result: false,
                 })
             });
-        let door = TestDoor;
+        let door = TestDoor::default();
         let mut rooms = Rooms::new(registry);
         rooms.open(&door, "effect", "main", true).unwrap();
         let child = rooms.open(&door, "child", "main", false).unwrap();
@@ -1894,7 +2060,7 @@ mod hue_tests {
                     push_after_result: false,
                 })
             });
-        let door = TestDoor;
+        let door = TestDoor::default();
         let mut rooms = Rooms::new(registry);
         let parent = rooms.open(&door, "effect", "main", true).unwrap();
         let asked = rooms
@@ -1978,12 +2144,4 @@ mod hue_tests {
         assert_eq!(hue_key_for_room("organize/picker", "people"), "people");
         assert_eq!(hue_key_for_room("home", ""), "");
     }
-}
-
-static STATUS_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// The next status-line sequence number: it only rises, so a view can tell two lines with the same
-/// words apart.
-pub(crate) fn next_status_seq() -> u64 {
-    STATUS_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }

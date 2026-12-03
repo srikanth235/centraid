@@ -102,11 +102,7 @@ fn home(w: &World, id: &str) -> Option<String> {
 }
 
 fn hits(w: &World, term: &str, id: &str) -> i64 {
-    w.one(
-        "SELECT count(DISTINCT e.id) FROM search s JOIN entity e ON e.n = s.rowid
-          WHERE search MATCH ?1 AND e.id = ?2",
-        &[term, id],
-    )
+    w.one::<i64>("WITH hits AS (SELECT CASE WHEN s.rowid<0 THEN p.entity_n ELSE s.rowid END n FROM search s LEFT JOIN search_part p ON p.rowid=-s.rowid WHERE search MATCH ?1) SELECT count(DISTINCT e.id) FROM hits h JOIN search_entry s ON s.rowid=h.n JOIN entity e ON e.n=s.rowid OR EXISTS(SELECT 1 FROM edge l WHERE l.from_id=s.id AND l.to_id=e.id AND l.rel IN ('about','with')) WHERE e.id=?2", &[&format!("\"{term}\""), id])
 }
 
 fn plan(w: &World, sql: &str) -> String {

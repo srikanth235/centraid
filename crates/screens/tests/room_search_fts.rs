@@ -1,3 +1,5 @@
+#[path = "support/search.rs"]
+mod search_support;
 use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
@@ -41,7 +43,11 @@ fn call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomShown>
         .expect("the room call answers")
         .kind
     {
-        Some(wire::response::Kind::Room(response)) => response.shown,
+        Some(wire::response::Kind::Room(response)) => response
+            .shown
+            .into_iter()
+            .map(|s| search_support::settle(handle, s))
+            .collect(),
         other => panic!("unexpected response {other:?}"),
     }
 }
@@ -77,6 +83,7 @@ fn send(handle: &Handle, instance: u64, event: wire::room_event::Kind) -> wire::
             response
                 .shown
                 .into_iter()
+                .map(|s| search_support::settle(handle, s))
                 .next()
                 .unwrap_or_else(|| panic!("send {event_detail} returned no shown room: {detail}"))
         }
@@ -193,7 +200,8 @@ fn home_search_uses_fts_across_pages_non_ascii_and_note_bodies() {
         !rendered.contains("Zzz Archive target"),
         "the old target fit in page one: {rendered}"
     );
-    let instance = first.instance;
+    let app = send(&handle, first.instance, tap("search/all/notes"));
+    let instance = app.instance;
     for _ in 0..20 {
         let shown = send(&handle, instance, tap("search/more"));
         rendered = snapshot::render(shown.room.as_ref().expect("Home is shown"));
@@ -436,6 +444,24 @@ fn home_search_finds_only_plain_locker_text_while_locked_and_opens_the_wall() {
 
     let secret = search(&handle, "neverindexedsecretword");
     assert!(!secret.contains("Public Locker Target"), "{secret}");
+
+    let scoped = search_start(&handle, "locker plainlockerneedle");
+    assert!(
+        scoped
+            .room
+            .as_ref()
+            .unwrap()
+            .search
+            .as_ref()
+            .unwrap()
+            .ask
+            .is_none()
+    );
+    send(&handle, scoped.instance, tap(&format!("search/hit/{item}")));
+    let empty = search_start(&handle, "");
+    let recent = &empty.room.as_ref().unwrap().search.as_ref().unwrap().recent;
+    assert!(recent.iter().any(|r| r.title == "plainlockerneedle"));
+    assert!(!recent.iter().any(|r| r.title == "locker plainlockerneedle"));
 }
 
 #[test]
@@ -496,7 +522,7 @@ fn a_commit_refreshes_an_open_fts_query_so_purged_rows_disappear() {
 }
 
 #[test]
-fn search_reads_as_the_board_app_sections_with_counts_and_tiles() {
+fn search_reads_as_top_hits_then_bounded_app_groups_with_see_all() {
     let dir = tempfile::tempdir().expect("a scratch directory");
     let handle = phone(dir.path());
     command(&handle, "Lisbon restaurants", "Tascas", "lisbon-1");
@@ -518,12 +544,17 @@ fn search_reads_as_the_board_app_sections_with_counts_and_tiles() {
         .blocks
         .iter()
         .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::Section(section)) => Some(section),
+            Some(wire::room_block::Kind::Section(section)) if section.heading == "Notes" => {
+                Some(section)
+            }
             _ => None,
         })
         .expect("an app section");
     assert_eq!(section.heading, "Notes");
-    assert_eq!(section.count_label, "2");
+    assert!(section.blocks.len() <= 5);
+    assert!(section.blocks.iter().any(
+        |b| matches!(b.kind.as_ref(),Some(wire::room_block::Kind::Row(r)) if r.title=="See all")
+    ));
     assert_eq!(section.hue_key, "notes");
     let row = section
         .blocks
@@ -538,4 +569,103 @@ fn search_reads_as_the_board_app_sections_with_counts_and_tiles() {
         row.mark.as_ref().and_then(|mark| mark.kind.as_ref()),
         Some(wire::room_mark::Kind::Glyph(glyph)) if glyph.hue_key == "notes"
     ));
+}
+
+#[test]
+fn home_scoped_see_all_opens_the_app_with_the_searchable_words() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let handle = phone(dir.path());
+    command(&handle, "Lisbon restaurants", "Tascas", "scoped-lisbon");
+    let shown = search_start(&handle, "notes lisbon");
+    assert_eq!(
+        shown
+            .room
+            .as_ref()
+            .unwrap()
+            .search
+            .as_ref()
+            .unwrap()
+            .scope_label,
+        "Notes"
+    );
+    let app = send(&handle, shown.instance, tap("search/all/notes"));
+    let room = app.room.expect("Notes opens");
+    assert_eq!(room.search.as_ref().unwrap().term, "lisbon");
+    assert!(snapshot::render(&room).contains("Lisbon restaurants"));
+}
+
+#[test]
+fn recent_searches_keep_ten_opened_terms_and_can_be_cleared() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let handle = phone(dir.path());
+    let body = (0..12)
+        .map(|n| format!("recollection{n}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let made = handle
+        .command(
+            "note.create",
+            &json!({"title":"Travel log","body":body}),
+            "recent-log",
+        )
+        .expect("the note is created");
+    let id = made.output["id"].as_str().expect("note id");
+    for n in 0..12 {
+        let found = search_start(&handle, &format!("recollection{n}"));
+        send(&handle, found.instance, tap(&format!("search/hit/{id}")));
+    }
+    let empty = search_start(&handle, "");
+    let recent = &empty.room.as_ref().unwrap().search.as_ref().unwrap().recent;
+    assert_eq!(recent.len(), 11);
+    assert_eq!(recent[1].title, "recollection11");
+    assert_eq!(recent.last().unwrap().title, "recollection2");
+    let cleared = send(&handle, empty.instance, tap("search/recent/clear"));
+    assert!(cleared.room.unwrap().search.unwrap().recent.is_empty());
+}
+
+#[test]
+fn corrected_search_keeps_its_query_identity_after_the_second_page() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let handle = phone(dir.path());
+    for n in 0..25 {
+        command(
+            &handle,
+            &format!("Accommodation {n:02}"),
+            "Travel",
+            &format!("stay-{n}"),
+        );
+    }
+    let home = search_start(&handle, "notes accomodation");
+    let first = send(&handle, home.instance, tap("search/all/notes"));
+    let first_text = snapshot::render(first.room.as_ref().unwrap());
+    assert!(
+        first_text.contains("search/more"),
+        "first page: {first_text}"
+    );
+    let second = send(&handle, first.instance, tap("search/more"));
+    let second_text = snapshot::render(second.room.as_ref().unwrap());
+    assert!(
+        second_text.contains("search/more"),
+        "second page: {second_text}"
+    );
+    let third = send(&handle, second.instance, tap("search/more"));
+    let room = third.room.expect("Notes remains open");
+    let Some(wire::room::State::Ready(ready)) = room.state.as_ref() else {
+        panic!("the third page remains available: {:?}", room.state);
+    };
+    let rows = ready
+        .blocks
+        .iter()
+        .filter_map(|b| match b.kind.as_ref() {
+            Some(wire::room_block::Kind::Section(section)) => Some(section.blocks.iter()),
+            _ => None,
+        })
+        .flatten()
+        .filter(|b| matches!(b.kind, Some(wire::room_block::Kind::Row(_))))
+        .count();
+    assert_eq!(rows, 25);
+    assert_eq!(
+        room.search.as_ref().unwrap().corrected,
+        "Including results for “accommodation”"
+    );
 }

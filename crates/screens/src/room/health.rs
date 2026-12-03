@@ -475,72 +475,11 @@ fn summary_failed(b: &mut Build<'_>, refused: &str) -> wire::Room {
 
 /// Summary's in-place search: the metrics whose names match, then the matching workouts.
 fn summary_search(b: &mut Build<'_>, query: &str) -> wire::Room {
-    if let Err(sentence) = search_view::load(b.ui, b.door, &["workout"], query) {
+    if let Err(sentence) = search_view::load(b.ui, b.door, &["workout", "metric"], query) {
         return summary_failed(b, &sentence);
     }
-    let needle = query.to_lowercase();
-    let mut rows: Vec<wire::RoomBlock> = SUMMARY_METRICS
-        .iter()
-        .filter(|metric| metric_label(metric).to_lowercase().contains(&needle))
-        .map(|metric| {
-            blocks::row(
-                &mut b.sel,
-                &format!("search/metric/{metric}"),
-                &metric_label(metric),
-                Handler::Open(format!("health/metric/{metric}")),
-            )
-            .mark(blocks::glyph_mark(metric_icon(metric), "app.health"))
-            .trailing(&words::search_kind_metric(EN), wire::RoomTone::Neutral)
-            .chevron()
-            .into_block()
-        })
-        .collect();
-    let workout_word = super::home::kind_label("workout");
-    for target in b.ui.search_hits().to_vec() {
-        let (meta, open) = if target.in_earlier_version {
-            (
-                shared::search_in_earlier_version(EN),
-                super::home::route_for_versions(&target.entity, &target.id),
-            )
-        } else {
-            (
-                String::new(),
-                super::home::route_for_entity(&target.entity, &target.id),
-            )
-        };
-        let workout = b
-            .run(&reads::WORKOUT_BY_ID, &Args::new().text("id", &target.id))
-            .ok()
-            .and_then(|answer| answer.rows.into_iter().next());
-        let title = match workout {
-            Some(workout) => {
-                let kind = b
-                    .run(
-                        &entity_reads::META_BY_ID,
-                        &Args::new().text("id", &workout.type_id),
-                    )
-                    .ok()
-                    .and_then(|answer| answer.rows.into_iter().next())
-                    .map_or_else(|| target.title.clone(), |meta| meta.title);
-                workout_name(b.door, &workout.title, &kind, &workout.starts)
-            }
-            None => target.title.clone(),
-        };
-        rows.push(
-            blocks::row(
-                &mut b.sel,
-                &format!("search/hit/{}", target.id),
-                &title,
-                Handler::Open(open),
-            )
-            .meta(&meta)
-            .mark(blocks::glyph_mark("Gym", "app.health"))
-            .trailing(&workout_word, wire::RoomTone::Neutral)
-            .chevron()
-            .into_block(),
-        );
-    }
-    let content = if rows.is_empty() {
+    let rows = search_view::rows(&mut b.sel, b.ui, false);
+    let content = if rows.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
         vec![blocks::empty(
             glyph("Search", "app.health"),
             &words::empty_search_title(EN),
@@ -561,7 +500,7 @@ fn summary_search(b: &mut Build<'_>, query: &str) -> wire::Room {
         .ready(content)
         .build();
     if let Some(search) = built.search.as_mut() {
-        search_view::decorate(&mut b.sel, search, b.ui);
+        search_view::decorate(&mut b.sel, search, b.ui, b.door);
     }
     built
 }
@@ -2004,7 +1943,7 @@ impl RoomScreen for WorkoutsRoom {
                 .ready(content)
                 .build();
             if let Some(search) = built.search.as_mut() {
-                search_view::decorate(&mut b.sel, search, b.ui);
+                search_view::decorate(&mut b.sel, search, b.ui, b.door);
             }
             return built;
         }

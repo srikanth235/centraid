@@ -293,7 +293,7 @@ struct NoteEditorCanvasView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !editor.readOnly {
                 VStack(spacing: 0) {
-                    if editor.hasSuggest, !editor.suggest.candidates.isEmpty {
+                    if editor.hasSuggest, (!editor.suggest.candidates.isEmpty || !editor.suggest.unavailable.isEmpty) {
                         suggestionStrip(editor.suggest)
                     }
                     formattingBar
@@ -410,7 +410,8 @@ struct NoteEditorCanvasView: View {
     private func suggestionStrip(_ suggest: Centraid_Core_V1_RoomNoteMentionSuggest) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(suggest.candidates, id: \.selectorID) { candidate in
+                if !suggest.unavailable.isEmpty { Text(suggest.unavailable).kitType(.meta).foregroundStyle(Surface.meta).padding(12) }
+            ForEach(suggest.candidates, id: \.selectorID) { candidate in
                     Button { onTap(candidate.selectorID) } label: {
                         HStack(spacing: 6) {
                             Text(candidate.title)

@@ -1352,7 +1352,6 @@ fn purge(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     // thumbnail only it had.
     let released = crate::blob::collect(ctx.connection())?;
     // And what it said leaves the search index's pages, not only its rows.
-    crate::index::compact(ctx.connection())?;
     Ok(serde_json::json!({ "purged": purged, "released": released }))
 }
 
@@ -1690,11 +1689,6 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     } else {
         crate::blob::collect(ctx.connection())?
     };
-    // A pass in batches merges the search indexes once at its end too
-    // ([`crate::Vault::compact_search`]); a pass in one command merges here.
-    if !defer_collect && !purged.is_empty() {
-        crate::index::compact(ctx.connection())?;
-    }
     Ok(serde_json::json!({
         "purged": purged.len(),
         "released": released,

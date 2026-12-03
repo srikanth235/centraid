@@ -1027,6 +1027,21 @@ impl Door for CtxDoor<'_> {
             .map_err(|error| Refused(error.to_string()))
     }
 
+    fn search_invalidate(&self) {
+        self.ctx.search_invalidate();
+    }
+
+    fn search_ready_channel(&self) -> Option<u64> {
+        self.ctx.search_ready_channel()
+    }
+
+    fn search_latest(
+        &self,
+        job: &centraid_search::runner::Job,
+    ) -> Option<centraid_search::runner::Status> {
+        self.ctx.search_latest(job)
+    }
+
     fn search_page(
         &self,
         request: &centraid_search::SearchRequest,
@@ -1207,6 +1222,9 @@ impl RoomHost for RoomRuntime {
     }
 
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
+        if tables.iter().any(|s| !s.starts_with("search_complete:")) {
+            ctx.search_invalidate();
+        }
         let door = CtxDoor { ctx, runtime: self };
         let (shown, effects) = {
             let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);

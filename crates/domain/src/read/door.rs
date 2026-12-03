@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use rusqlite::functions::FunctionFlags;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 
@@ -159,21 +158,6 @@ impl Reader {
         connection
             .set_prepared_statement_cache_capacity(crate::READS.len().saturating_add(32).max(128));
         connection.pragma_update(None, "query_only", "ON")?;
-        connection.create_scalar_function(
-            "centraid_title_matches",
-            2,
-            FunctionFlags::SQLITE_DETERMINISTIC,
-            |context| {
-                let title = context.get::<String>(0)?;
-                let query = context.get::<String>(1)?;
-                let words = crate::spelling::words(&query);
-                let title = crate::spelling::fold_like_index(&title);
-                Ok(!words.is_empty()
-                    && words
-                        .iter()
-                        .all(|word| title.contains(&crate::spelling::fold_like_index(word))))
-            },
-        )?;
         let active: Arc<Mutex<Option<Mode>>> = Arc::default();
         let hook = Arc::clone(&active);
         connection.authorizer(Some(move |context: rusqlite::hooks::AuthContext<'_>| {

@@ -711,7 +711,9 @@ impl RoomScreen for LockerItemsRoom {
             .ready(blocks_out)
             .build();
         if let Some(search) = built.search.as_mut() {
-            super::search_view::decorate(&mut b.sel, search, b.ui);
+            super::search_view::decorate(&mut b.sel, search, b.ui, b.door);
+            search.ask = None;
+            search.recent.clear();
         }
         built
     }

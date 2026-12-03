@@ -145,8 +145,8 @@ fn a_note_is_found_by_the_words_it_said_before() {
     assert_eq!(w.past_rows(), 2);
     assert_eq!(
         w.count("SELECT doc FROM search_past_vocab WHERE term = 'plan'"),
-        1,
-        "a title that did not change is not indexed again"
+        2,
+        "each revision snapshots short fields so title and new body words combine"
     );
 }
 

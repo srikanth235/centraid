@@ -49,6 +49,11 @@ impl Place {
 pub struct Ui {
     pub(super) chat_origin: ChatOrigin,
     search_open: bool,
+    pub search_pending: bool,
+    pub search_indexing: bool,
+    pub search_scope: String,
+    pub search_private: bool,
+    pub search_channel: u64,
     search_generation: u64,
     term: String,
     search_query: String,
@@ -176,7 +181,13 @@ impl Ui {
 
     pub fn set_term(&mut self, term: &str) {
         if self.term != term {
+            let previous = if term.trim().is_empty() {
+                Vec::new()
+            } else {
+                std::mem::take(&mut self.search_hits)
+            };
             self.clear_search_results();
+            self.search_hits = previous;
         }
         self.search_open = true;
         term.clone_into(&mut self.term);
@@ -212,7 +223,9 @@ impl Ui {
 
     pub fn begin_search(&mut self, query: &str) {
         if self.search_query != query {
+            let previous = std::mem::take(&mut self.search_hits);
             self.clear_search_results();
+            self.search_hits = previous;
             self.search_query = query.to_owned();
             self.search_applied = query.to_owned();
         }
@@ -227,8 +240,26 @@ impl Ui {
         self.search_hits.clear();
     }
 
+    pub fn accept_search(&mut self, batch: centraid_search::runner::Batch) {
+        if self.search_after.is_none() {
+            self.search_hits.clear();
+        }
+        self.search_pending = false;
+        self.search_indexing = batch.indexing;
+        self.search_scope = batch.scope;
+        self.search_corrected = batch.corrected.clone();
+        if !batch.corrected.is_empty() {
+            self.search_applied = batch.corrected;
+        }
+        self.append_search_page(batch.page.rows, batch.page.next);
+    }
+
     pub fn append_search_page(&mut self, hits: Vec<Target>, next: Option<PageCursor>) {
-        self.search_hits.extend(hits);
+        for hit in hits {
+            if !self.search_hits.iter().any(|old| old.id == hit.id) {
+                self.search_hits.push(hit);
+            }
+        }
         self.search_next = next;
         self.search_page_loaded = true;
     }
@@ -263,6 +294,10 @@ impl Ui {
         self.search_page_loaded = false;
         self.search_hits.clear();
         self.search_corrected.clear();
+        self.search_pending = false;
+        self.search_indexing = false;
+        self.search_scope.clear();
+        self.search_private = false;
     }
 
     pub fn close_search(&mut self) {

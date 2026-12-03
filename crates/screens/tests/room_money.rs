@@ -1,3 +1,5 @@
+#[path = "support/search.rs"]
+mod search_support;
 use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
@@ -69,7 +71,14 @@ fn room_response(handle: &Handle, kind: wire::room_request::Kind) -> wire::RoomR
         .kind
         .expect("an answer");
     match answer {
-        wire::response::Kind::Room(resp) => resp,
+        wire::response::Kind::Room(mut resp) => {
+            resp.shown = resp
+                .shown
+                .into_iter()
+                .map(|s| search_support::settle(handle, s))
+                .collect();
+            resp
+        }
         other => panic!("not a room response: {other:?}"),
     }
 }

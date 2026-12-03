@@ -30,7 +30,7 @@
     <div class="hero-kv">
       <div><b data-count="kinds">25</b>kinds</div>
       <div><b data-count="relations">8</b>edge relations</div>
-      <div><b data-count="tables">71</b>tables</div>
+      <div><b data-count="tables">79</b>tables</div>
       <div><b>1</b>file, on the phone</div>
       <div><b>0</b>silos</div>
     </div>
@@ -762,8 +762,11 @@
 <div class="schemahdr" data-group="index"><span class="sid">index</span><h3>the index file</h3><p class="sdesc">Derived data kept in an attached file beside the vault: the search indexes, the spatial index and the alerts. Nothing in it was made by a member; a rebuild rewrites every table from the vault, and it is never part of a snapshot.</p></div>
 <div class="tbl rv in" data-group="index" data-table="search"><header><h4>search</h4><p class="tp">The one contentless full-text index, keyed by `entity.n` and kept by the writer. In the attached index file.</p></header>
 <div class="colscroll"><div class="colhead"><span>column</span><span>type</span><span>constraints</span><span>references</span><span class="cnote">note</span></div>
+<div class="colrow"><span class="cn">scope</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">title</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">facets</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">body</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">context</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">search</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">rank</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
 </div></div>
@@ -775,8 +778,11 @@
 </div></div>
 <div class="tbl rv in" data-group="index" data-table="search_past"><header><h4>search_past</h4><p class="tp">What a live item said in an earlier version: one contentless row per kept version, keyed by the entity's `n` and the version's number, so a search finds the item by words it has since replaced.</p></header>
 <div class="colscroll"><div class="colhead"><span>column</span><span>type</span><span>constraints</span><span>references</span><span class="cnote">note</span></div>
+<div class="colrow"><span class="cn">scope</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">title</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">facets</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">body</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">context</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">search_past</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">rank</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
 </div></div>
@@ -786,18 +792,74 @@
 <div class="colrow"><span class="cn">doc</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">cnt</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
 </div></div>
-<div class="tbl rv in" data-group="index" data-table="search_doc"><header><h4>search_doc</h4><p class="tp">Compact copy of each live entity's indexed plain text, keyed by `entity.n`, for snippet rendering.</p></header>
+<div class="tbl rv in" data-group="index" data-table="search_entry"><header><h4>search_entry</h4><p class="tp">Live search metadata, display titles, card facts and own prose, keyed by entity number. Parts and short labels supply snippets without per-result vault reads.</p></header>
 <div class="colscroll"><div class="colhead"><span>column</span><span>type</span><span>constraints</span><span>references</span><span class="cnote">note</span></div>
 <div class="colrow"><span class="cn">rowid</span><span class="ct">integer</span><span><span class="badge b-PK">PK</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">id</span><span class="ct">blob</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">kind</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">app</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">flags</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">sort_at</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">display_title</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">summary_json</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">body_text</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">context_text</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">facets</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">scope</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+</div></div>
+<div class="tbl rv in" data-group="index" data-table="search_part"><header><h4>search_part</h4><p class="tp">User messages, document chunks and occurrence overrides, grouped to their entity when read.</p></header>
+<div class="colscroll"><div class="colhead"><span>column</span><span>type</span><span>constraints</span><span>references</span><span class="cnote">note</span></div>
+<div class="colrow"><span class="cn">rowid</span><span class="ct">integer</span><span><span class="badge b-PK">PK</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">entity_n</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">ordinal</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">page</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote">default 0</span></div>
 <div class="colrow"><span class="cn">title</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">body</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+</div></div>
+<div class="tbl rv in" data-group="index" data-table="search_lexicon"><header><h4>search_lexicon</h4><p class="tp">Distinct live search terms with kind masks and document counts, maintained by the writer.</p></header>
+<div class="colscroll"><div class="colhead"><span>column</span><span>type</span><span>constraints</span><span>references</span><span class="cnote">note</span></div>
+<div class="colrow"><span class="cn">rowid</span><span class="ct">integer</span><span><span class="badge b-PK">PK</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">term</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">kind_mask</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">docs</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+</div></div>
+<div class="tbl rv in" data-group="index" data-table="search_lexicon_kind"><header><h4>search_lexicon_kind</h4><p class="tp">Per-kind counts for each lexicon term, so a correction uses only its search scope.</p></header>
+<div class="colscroll"><div class="colhead"><span>column</span><span>type</span><span>constraints</span><span>references</span><span class="cnote">note</span></div>
+<div class="colrow"><span class="cn">term</span><span class="ct">text</span><span><span class="badge b-PK">PK</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">kind_mask</span><span class="ct">integer</span><span><span class="badge b-PK">PK</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">docs</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+</div></div>
+<div class="tbl rv in" data-group="index" data-table="search_word"><header><h4>search_word</h4><p class="tp">The distinct terms held by each entity, used to update scoped lexicon counts on edits and purge.</p></header>
+<div class="colscroll"><div class="colhead"><span>column</span><span>type</span><span>constraints</span><span>references</span><span class="cnote">note</span></div>
+<div class="colrow"><span class="cn">entity_n</span><span class="ct">integer</span><span><span class="badge b-PK">PK</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">term</span><span class="ct">text</span><span><span class="badge b-PK">PK</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">kind_mask</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+</div></div>
+<div class="tbl rv in" data-group="index" data-table="search_gram"><header><h4>search_gram</h4><p class="tp">Contentless title and lexicon trigrams for bounded in-word and typo candidate lookup.</p></header>
+<div class="colscroll"><div class="colhead"><span>column</span><span>type</span><span>constraints</span><span>references</span><span class="cnote">note</span></div>
+<div class="colrow"><span class="cn">text</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">kind</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">search_gram</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">rank</span><span class="ct"></span><span></span><span class="cref"></span><span class="cnote"></span></div>
+</div></div>
+<div class="tbl rv in" data-group="index" data-table="search_history_word"><header><h4>search_history_word</h4><p class="tp">Body words already retained for an entity, so each later revision stores only newly introduced words.</p></header>
+<div class="colscroll"><div class="colhead"><span>column</span><span>type</span><span>constraints</span><span>references</span><span class="cnote">note</span></div>
+<div class="colrow"><span class="cn">entity_n</span><span class="ct">integer</span><span><span class="badge b-PK">PK</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">term</span><span class="ct">text</span><span><span class="badge b-PK">PK</span></span><span class="cref"></span><span class="cnote"></span></div>
+</div></div>
+<div class="tbl rv in" data-group="index" data-table="search_history_state"><header><h4>search_history_state</h4><p class="tp">The last revision indexed for each entity, including revisions with no searchable text.</p></header>
+<div class="colscroll"><div class="colhead"><span>column</span><span>type</span><span>constraints</span><span>references</span><span class="cnote">note</span></div>
+<div class="colrow"><span class="cn">entity_n</span><span class="ct">integer</span><span><span class="badge b-PK">PK</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">revision_seq</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
 </div></div>
 <div class="tbl rv in" data-group="index" data-table="search_past_doc"><header><h4>search_past_doc</h4><p class="tp">Mapping from each `search_past` rowid to `(entity_n, revision_seq)` and its indexed plain text for snippet rendering.</p></header>
 <div class="colscroll"><div class="colhead"><span>column</span><span>type</span><span>constraints</span><span>references</span><span class="cnote">note</span></div>
 <div class="colrow"><span class="cn">rowid</span><span class="ct">integer</span><span><span class="badge b-PK">PK</span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">entity_n</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">revision_seq</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">scope</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">title</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
+<div class="colrow"><span class="cn">facets</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">body</span><span class="ct">text</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote"></span></div>
 </div></div>
 <div class="tbl rv in" data-group="index" data-table="alert"><header><h4>alert</h4><p class="tp">When each reminder fires next, one row per reminder, kept by the writer so the notification service reads the next few at any vault size.</p></header>
@@ -825,7 +887,7 @@
 <div class="colrow"><span class="cn">ready</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote">default 0</span></div>
 <div class="colrow"><span class="cn">built_through_n</span><span class="ct">integer</span><span><span class="badge b-NN">NN</span></span><span class="cref"></span><span class="cnote">default 0</span></div>
 </div></div>
-<p class="note" data-tables="72" data-columns="489">72 tables and 489 columns, read off a vault this build founded.</p>
+<p class="note" data-tables="79" data-columns="530">79 tables and 530 columns, read off a vault this build founded.</p>
 <!-- schema:end -->
     </div>
     <div class="physcard rv">

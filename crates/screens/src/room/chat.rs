@@ -329,7 +329,7 @@ impl RoomScreen for ThreadsListRoom {
                 .ready(content)
                 .build();
             if let Some(search) = built.search.as_mut() {
-                search_view::decorate(&mut b.sel, search, b.ui);
+                search_view::decorate(&mut b.sel, search, b.ui, b.door);
             }
             return built;
         }
@@ -343,12 +343,7 @@ impl RoomScreen for ThreadsListRoom {
                     .build();
             }
         };
-        let term = b.ui.search_term().trim().to_lowercase();
-        let filtered: Vec<&reads::ThreadSummary> = page
-            .rows
-            .iter()
-            .filter(|t| term.is_empty() || t.title.to_lowercase().contains(&term))
-            .collect();
+        let filtered: Vec<&reads::ThreadSummary> = page.rows.iter().collect();
 
         let blocks_out = if filtered.is_empty() {
             vec![blocks::empty(
@@ -380,7 +375,7 @@ impl RoomScreen for ThreadsListRoom {
                 })
                 .collect();
             let mut section = blocks::section(&mut b.sel, "section/threads", "").blocks(rows);
-            if page.next.is_some() && term.is_empty() {
+            if page.next.is_some() {
                 section = section.next_page(&mut b.sel, "section/threads/next");
             }
             vec![section.into_block()]

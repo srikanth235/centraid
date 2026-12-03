@@ -262,6 +262,11 @@ private fun RoomStandardLayout(
                             .testTag("room-scroll-content")
                             .then(LocalBandHazeState.current?.let { Modifier.hazeSource(it) } ?: Modifier),
                     ) {
+                        if (search != null && search.open_ && search.recent.isNotEmpty()) {
+                            itemsIndexed(search.recent, key = { _, row -> row.selector_id }) { _, row ->
+                                RoomRowBlock(row, onTap, hairline = false)
+                            }
+                        }
                         if (search != null && search.open_ && search.containers.isNotEmpty()) {
                             itemsIndexed(
                                 search.containers,
@@ -767,6 +772,9 @@ internal fun RoomSearchSlot(
             .testTag("room-search"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (search.feedback.isNotEmpty()) {
+            KitText(search.feedback, KitType.Meta, Surface.meta, Modifier.padding(start = 12.dp).testTag("search-feedback"))
+        }
         if (search.corrected.isNotEmpty()) {
             KitText(
                 search.corrected,
@@ -791,6 +799,9 @@ internal fun RoomSearchSlot(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CentraidIcon("Search", tint = Surface.meta, size = 16.dp)
+                if (search.scope_label.isNotEmpty()) {
+                    KitText(search.scope_label, KitType.Meta, Surface.meta, Modifier.testTag("search-scope"))
+                }
                 Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     if (term.isEmpty() && search.placeholder.isNotEmpty()) {
                         KitText(search.placeholder, KitType.Row, Surface.meta, maxLines = 1)

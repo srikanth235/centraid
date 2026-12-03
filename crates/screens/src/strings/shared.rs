@@ -5,6 +5,16 @@
 //! sentence adds it here in its own block.
 
 catalog! {
+    plain search_unavailable = ("Search is unavailable right now. Try again.", "Search is unavailable right now. Try again.");
+    plain search_indexing = ("Still indexing. Some items may not show yet.", "Still indexing. Some items may not show yet.");
+    plain search_searching = ("Searching…", "Searching…");
+    plain search_top_hit = ("Top hit", "Top hit");
+    plain search_see_all = ("See all", "See all");
+    plain search_recent = ("Recent searches", "Recent searches");
+    plain search_clear_recent = ("Clear", "Clear");
+    plain search_page = ("Page {page}", "Page {page}");
+    plain search_source = ("in “{title}”", "in “{title}”");
+
     counted selected_count = ("1 selected", "{n} selected");
     plain selection_limit = ("Select no more than 500 items at once.", "Select no more than 500 items at once.");
     plain menu_select = ("Select", "Select");

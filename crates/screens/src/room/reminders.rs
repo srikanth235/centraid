@@ -591,7 +591,7 @@ impl RoomScreen for RemindersRoot {
                 .ready(content)
                 .build();
             if let Some(search) = built.search.as_mut() {
-                search_view::decorate(&mut b.sel, search, b.ui);
+                search_view::decorate(&mut b.sel, search, b.ui, b.door);
             }
             return built;
         }

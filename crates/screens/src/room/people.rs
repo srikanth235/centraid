@@ -1284,24 +1284,12 @@ impl RoomScreen for PeopleList {
 
         let term = b.ui.search_term().trim().to_owned();
         if !term.is_empty()
-            && let Err(sentence) = search_view::load(b.ui, b.door, &["person"], &term)
+            && let Err(sentence) = search_view::load(b.ui, b.door, &["person", "list"], &term)
         {
             return frame
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }
-        let extra_search_rows = if term.is_empty() {
-            Vec::new()
-        } else {
-            match search_view::unindexed_title_rows(b, &["list"], &term) {
-                Ok(rows) => rows,
-                Err(sentence) => {
-                    return frame
-                        .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
-                        .build();
-                }
-            }
-        };
         let today = b.door.today();
         let mut window = answer.rows;
         with_derived_contacts(b, &mut window);
@@ -1363,7 +1351,11 @@ impl RoomScreen for PeopleList {
 
         let blocks_out = if !term.is_empty() {
             let results = search_view::rows(&mut b.sel, b.ui, b.ui.selecting());
-            if results.is_empty() && extra_search_rows.is_empty() {
+            if results.is_empty()
+                && b.ui.search_hits().is_empty()
+                && !b.ui.search_pending
+                && !b.ui.search_indexing
+            {
                 vec![blocks::empty(
                     glyph("Users", ""),
                     &words::empty_search_title(EN),
@@ -1448,8 +1440,7 @@ impl RoomScreen for PeopleList {
         }
         let mut built = frame.ready(blocks_out).build();
         if let Some(search) = built.search.as_mut() {
-            search_view::decorate(&mut b.sel, search, b.ui);
-            search.containers.extend(extra_search_rows);
+            search_view::decorate(&mut b.sel, search, b.ui, b.door);
         }
         built
     }

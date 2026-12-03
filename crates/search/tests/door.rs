@@ -307,9 +307,15 @@ fn a_snippet_marks_the_words_that_matched() {
     };
     assert_eq!(
         page.rows[0].snippet,
-        "we drive to the ⟦cabin⟧ by the lake on friday"
+        "we drive to the cabin by the lake on friday"
     );
-    assert_eq!(page.rows[0].subtitle, "note");
+    assert_eq!(
+        page.rows[0].snippet_highlights,
+        [centraid_search::Highlight {
+            start: 16,
+            length: 5
+        }]
+    );
     // A hit on the title alone has no body words to mark.
     let Answer::Data { page, .. } = world.answer(&request(&["note"], "plans", 5)) else {
         panic!("data");
@@ -320,7 +326,7 @@ fn a_snippet_marks_the_words_that_matched() {
 #[test]
 fn every_kind_nobody_searches_is_refused_by_name() {
     let world = World::new();
-    for kind in ["locker.item", "flag", "account", "calendar"] {
+    for kind in ["locker.item", "flag", "reading", "category"] {
         let refused = world
             .vault
             .read(|connection| {
@@ -337,13 +343,14 @@ fn every_kind_nobody_searches_is_refused_by_name() {
     let rows: i64 = world
         .vault
         .read(|connection| {
-            Ok(connection.query_row("SELECT COUNT(*) FROM search", [], |row| row.get(0))?)
+            Ok(connection.query_row(
+                "SELECT COUNT(*) FROM search_entry WHERE kind='locker_item'",
+                [],
+                |row| row.get(0),
+            )?)
         })
         .expect("counts");
-    assert_eq!(
-        rows, 1,
-        "only the self person is indexed in a founded vault"
-    );
+    assert_eq!(rows, 0, "a founded vault has no Locker entries");
 }
 
 #[test]
@@ -875,7 +882,7 @@ fn a_locker_item_is_found_by_its_plain_text_whether_or_not_its_kind_is_named() {
 }
 
 #[test]
-fn a_locker_word_is_a_word_of_the_one_list_and_leaves_it_with_its_item() {
+fn a_locker_word_corrects_only_inside_its_scope_and_leaves_with_its_item() {
     let world = World::new();
     world.locker_item("lk", "Bank", "quokkaname");
     world.note("n1", "Plans", "the spring budget");
@@ -887,6 +894,18 @@ fn a_locker_word_is_a_word_of_the_one_list_and_leaves_it_with_its_item() {
                     .and_then(|door| door.correct(&Principal::Owner, &["note"], "quokkanme"))
                     .expect("corrects"))
             })
+            .expect("reads")
+            .as_deref(),
+        None
+    );
+    assert_eq!(
+        world
+            .vault
+            .read(
+                |connection| Ok(SqliteDoor::open(connection, world.vault.words())
+                    .and_then(|door| door.correct(&Principal::Owner, &["locker_item"], "quokkanme"))
+                    .expect("corrects"))
+            )
             .expect("reads")
             .as_deref(),
         Some("quokkaname")
@@ -1075,4 +1094,114 @@ fn missing_attached_index_is_a_sqlite_error_not_an_empty_or_unusable_index() {
         SqliteDoor::open(&connection, world.vault.words()),
         Err(SearchError::Sqlite(_))
     ));
+}
+
+#[test]
+fn money_facets_and_card_facts_include_amounts_dates_names_and_stated_text() {
+    let world = World::new();
+    let account = world.run(
+        "account.add",
+        serde_json::json!({"title":"HDFCBank","type":"checking","currency":"INR"}),
+    )["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let txn=world.run("txn.add",serde_json::json!({"account_id":account,"posted_on":"2024-03-12","amount_minor":-121200,"memo":"lunch"}))["id"].as_str().expect("id").to_owned();
+    let origin = world.vault.ids().next();
+    let source = world.vault.ids().next();
+    world.vault.commit(|tx|{
+        let origin=centraid_vault::id::parse_id_bytes(&origin)?;
+        let account=centraid_vault::id::parse_id_bytes(&account)?;
+        tx.connection().execute("INSERT INTO origin(id,system,ref,label,fills,fills_kind,created_at) VALUES(?1,'statement','bank','Bank',?2,'account',1)",rusqlite::params![origin,account])?;
+        tx.connection().execute("INSERT INTO source(id,origin_id,system,external_id,entity_id,entity_kind,stated,stated_title,seen_at) VALUES(?1,?2,'statement','line',?3,'txn','{}','SWIGGY*BLR 8841',1)",rusqlite::params![centraid_vault::id::parse_id_bytes(&source)?,origin,centraid_vault::id::parse_id_bytes(&txn)?])?;
+        Ok(())
+    }).expect("bank text");
+    for query in [
+        "₹1,212",
+        "1212.00",
+        "march 2024",
+        "hdfc bank",
+        "swiggy",
+        "8841",
+    ] {
+        let answer = world.answer(&request(&["txn"], query, 10));
+        let target = answer
+            .targets()
+            .expect("data")
+            .iter()
+            .find(|t| t.id == txn)
+            .unwrap_or_else(|| panic!("{query}: {answer:?}"));
+        assert!(!target.title.is_empty());
+        let summary: serde_json::Value = serde_json::from_str(&target.summary).expect("facts");
+        assert_eq!(summary["amount_minor"], -121200);
+        assert_eq!(summary["account"], "HDFCBank");
+        assert_eq!(summary["stated_title"], "SWIGGY*BLR 8841");
+    }
+    world
+        .vault
+        .commit(|tx| {
+            tx.connection().execute(
+                "UPDATE source SET stated_title='Zomato delivery' WHERE id=?1",
+                [centraid_vault::id::parse_id_bytes(&source)?],
+            )?;
+            Ok(())
+        })
+        .expect("change bank text only");
+    assert!(world.ask(&["txn"], "swiggy").is_empty());
+    assert!(
+        world
+            .answer(&request(&["txn"], "zomato", 10))
+            .targets()
+            .expect("data")
+            .iter()
+            .any(|t| t.id == txn)
+    );
+    world.run(
+        "txn.edit",
+        serde_json::json!({"id":txn,"amount_minor":-33300,"posted_on":"2026-07-22"}),
+    );
+    let old = world.answer(&request(&["txn"], "1212 march 2024", 10));
+    let old = old.targets().expect("earlier amount");
+    assert_eq!(old.len(), 1);
+    assert_eq!(old[0].id, txn);
+    assert!(old[0].in_earlier_version);
+    world.vault.rebuild_index().expect("rebuild");
+    assert_eq!(
+        world
+            .answer(&request(&["txn"], "1212 march 2024", 10))
+            .targets()
+            .expect("after rebuild")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_titled_photo_matches_people_and_dates_and_refreshes_after_a_person_rename() {
+    let world = World::new();
+    world.photo("p", "Yellow tram", "2024-03-12T10:30:00.000Z");
+    world.person("priya", "Priya Shah", None);
+    world
+        .vault
+        .commit(|tx| {
+            let photo = centraid_vault::id::parse_id_bytes(&common::map("p"))?;
+            let person = centraid_vault::id::parse_id_bytes(&common::map("priya"))?;
+            tx.connection().execute(
+                "INSERT INTO edge(from_id,rel,to_id,created_at) VALUES(?1,'depicts',?2,1)",
+                rusqlite::params![photo, person],
+            )?;
+            tx.mark_for_index(&common::map("p"));
+            Ok(())
+        })
+        .expect("depicts");
+    let answer = world.answer(&request(&["photo"], "priya march 2024", 10));
+    let target = &answer.targets().expect("data")[0];
+    let summary: serde_json::Value = serde_json::from_str(&target.summary).expect("facts");
+    assert_eq!(summary["people"], "Priya Shah");
+    world.run(
+        "entity.retitle",
+        serde_json::json!({"id":common::map("priya"),"title":"Meera Shah"}),
+    );
+    assert!(world.ask(&["photo"], "priya").is_empty());
+    assert_eq!(ids(&world.ask(&["photo"], "meera march")), ["p"]);
 }

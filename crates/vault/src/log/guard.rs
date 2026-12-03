@@ -662,7 +662,17 @@ const FTS_SHADOW_SUFFIXES: [&str; 5] = ["_content", "_data", "_docsize", "_idx",
 /// not rows a member made.
 pub(crate) fn is_index(table: &str) -> bool {
     table == "search"
-        || table == "search_doc"
+        || matches!(
+            table,
+            "search_entry"
+                | "search_part"
+                | "search_word"
+                | "search_lexicon"
+                | "search_lexicon_kind"
+                | "search_gram"
+                | "search_history_word"
+                | "search_history_state"
+        )
         || table == "search_past"
         || table == "search_past_doc"
         || table == "search_owed"
@@ -951,7 +961,14 @@ mod tests {
             "search_docsize",
             "search_idx",
             "search_config",
-            "search_doc",
+            "search_entry",
+            "search_part",
+            "search_word",
+            "search_lexicon",
+            "search_lexicon_kind",
+            "search_gram",
+            "search_history_word",
+            "search_history_state",
             "search_past_doc",
             "search_owed",
             "alert",

@@ -1,3 +1,5 @@
+#[path = "support/search.rs"]
+mod search_support;
 use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
@@ -57,7 +59,11 @@ fn room_call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomS
         .kind
         .expect("an answer");
     match answer {
-        wire::response::Kind::Room(resp) => resp.shown,
+        wire::response::Kind::Room(resp) => resp
+            .shown
+            .into_iter()
+            .map(|s| search_support::settle(handle, s))
+            .collect(),
         other => panic!("not a room response: {other:?}"),
     }
 }
@@ -97,7 +103,14 @@ fn send_response(
         .kind
         .expect("an answer");
     match answer {
-        wire::response::Kind::Room(response) => response,
+        wire::response::Kind::Room(mut response) => {
+            response.shown = response
+                .shown
+                .into_iter()
+                .map(|s| search_support::settle(handle, s))
+                .collect();
+            response
+        }
         other => panic!("not a room response: {other:?}"),
     }
 }
@@ -781,7 +794,7 @@ fn home_springboard_and_vault_wide_search_with_correction_and_containers() {
     assert!(search_slot.ask.is_some());
     assert!(snapshot::render(room_of(&searched)).contains("Morning standup"));
 
-    // Search for a container ("Work") populates RoomSearch.containers.
+    // Containers appear with the app that owns them.
     let container_search = send(
         &handle,
         searched.instance,
@@ -793,7 +806,7 @@ fn home_springboard_and_vault_wide_search_with_correction_and_containers() {
         .as_ref()
         .expect("search slot");
     assert!(
-        cslot.containers.iter().any(|c| c.title == "Work"),
+        snapshot::render(room_of(&container_search)).contains(&format!("search/hit/{LIST_WORK}")),
         "{:?}",
         cslot.containers
     );

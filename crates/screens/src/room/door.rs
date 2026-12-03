@@ -330,6 +330,19 @@ pub trait Door {
         Err(Refused("search is unavailable".to_owned()))
     }
 
+    fn search_invalidate(&self) {}
+
+    fn search_ready_channel(&self) -> Option<u64> {
+        None
+    }
+
+    fn search_latest(
+        &self,
+        _job: &centraid_search::runner::Job,
+    ) -> Option<centraid_search::runner::Status> {
+        None
+    }
+
     fn search_page(
         &self,
         request: &centraid_search::SearchRequest,

@@ -375,24 +375,24 @@ pub(crate) fn resolve_touched(
                 }
             }
             "source" => {
-                type SourceRow = (Option<String>, Option<i64>, Option<String>);
+                type SourceRow = (Option<String>, Option<i64>, Option<String>, Option<String>);
                 let query = |conn: &Connection| -> Result<Option<SourceRow>> {
                     Ok(conn
                         .prepare_cached(
-                            "SELECT stated, gone_at, entity_id FROM source WHERE rowid = ?1",
+                            "SELECT stated, gone_at, entity_id, stated_title FROM source WHERE rowid = ?1",
                         )?
                         .query_row([rowid], |row| {
-                            Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?))
+                            Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?,row.get(3)?))
                         })
                         .optional()?)
                 };
                 if events.inserted
-                    && let Some((_, _, Some(eid))) = query(writer)?
+                    && let Some((_, _, Some(eid), _)) = query(writer)?
                 {
                     out.reindex.insert(eid);
                 }
                 if events.deleted
-                    && let Some((_, _, Some(eid))) = query(snapshot)?
+                    && let Some((_, _, Some(eid), _)) = query(snapshot)?
                 {
                     out.reindex.insert(eid);
                 }

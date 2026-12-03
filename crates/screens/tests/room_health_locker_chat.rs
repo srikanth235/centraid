@@ -1844,12 +1844,15 @@ fn reminders_common_date_words_do_not_block_save_or_clear_explicit_due() {
         let persisted = Reader::open(door.vault.path())
             .expect("typed reader opens")
             .run(
-                &centraid_domain::apps::entity::TITLE_MATCHES_BY_KIND_PAGE,
-                &Args::new().text("kind", "task").text("query", query),
+                &centraid_domain::apps::entity::TITLES_BY_KIND_PAGE,
+                &Args::new().text("kind", "task"),
             )
             .expect("typed task lookup after refused save");
         assert!(
-            persisted.rows.is_empty(),
+            !persisted
+                .rows
+                .iter()
+                .any(|r| r.title.to_lowercase().contains(query)),
             "refused ambiguity leaves no task in Vault: {persisted:?}"
         );
     }
