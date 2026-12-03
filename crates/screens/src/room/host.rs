@@ -386,6 +386,14 @@ impl Door for CtxDoor<'_> {
             .and_then(|name| centraid_vault::time::FireZone::named(name).ok())
     }
 
+    fn platform(&self) -> String {
+        self.runtime
+            .platform
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     fn reminders_source(&self) -> bool {
         let platform = self
             .runtime
@@ -431,6 +439,12 @@ impl Door for CtxDoor<'_> {
 
     fn locker_unlocked(&self) -> bool {
         self.ctx.locker_unlocked()
+    }
+
+    fn locker_shared_password_items(&self) -> std::result::Result<Vec<String>, Refused> {
+        self.ctx
+            .locker_shared_password_items()
+            .map_err(|error| Refused(error.to_string()))
     }
 
     fn locker_unlock(&self) -> std::result::Result<(u32, Option<String>), Refused> {
@@ -1167,9 +1181,11 @@ impl RoomHost for RoomRuntime {
             Some(K::Lifecycle(lifecycle)) => {
                 match wire::room_lifecycle::Phase::try_from(lifecycle.phase).ok() {
                     Some(wire::room_lifecycle::Phase::Background) => {
-                        rooms.background_lock_locker(&door, || ctx.locker_lock())
+                        rooms.background(&door, || ctx.locker_lock())
                     }
-                    Some(wire::room_lifecycle::Phase::Foreground) => rooms.foreground(&door),
+                    Some(wire::room_lifecycle::Phase::Foreground) => {
+                        rooms.returned(&door, || ctx.locker_lock())
+                    }
                     _ => Vec::new(),
                 }
             }

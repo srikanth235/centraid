@@ -1,6 +1,6 @@
 catalog! {
     plain title = ("Docs", "Docs");
-    plain followed_title = ("Followed folders", "Followed folders");
+    plain followed_title = ("Connected folders", "Connected folders");
     plain new_folder_title = ("New folder", "New folder");
     plain new_text_title = ("New text document", "New text document");
     plain edit_text_title = ("Edit", "Edit");
@@ -15,7 +15,7 @@ catalog! {
     plain folder_subtitle = ("{path} · {count}", "{path} · {count}");
     counted recents_count = ("Changed lately · 1 document in Docs", "Changed lately · {n} documents in Docs");
 
-    plain more_followed = ("Followed folders", "Followed folders");
+    plain more_followed = ("Connected folders", "Connected folders");
     plain more_followed_meta = ("Folders read from Files", "Folders read from Files");
     plain more_export_meta = ("Your files as one archive", "Your files as one archive");
     plain more_export = ("Export", "Export");
@@ -61,8 +61,8 @@ catalog! {
     plain empty_starred_body = ("Star a document to keep it here.", "Star a document to keep it here.");
     plain empty_filtered_title = ("Nothing matches", "Nothing matches");
     plain empty_filtered_body = ("No document matches these filters.", "No document matches these filters.");
-    plain empty_followed_title = ("No followed folders", "No followed folders");
-    plain empty_followed_body = ("Follow a folder on this phone to keep its files here.", "Follow a folder on this phone to keep its files here.");
+    plain empty_followed_title = ("No connected folders", "No connected folders");
+    plain empty_followed_body = ("Connect a folder on this phone to keep its files here.", "Connect a folder on this phone to keep its files here.");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No document matches “{term}”.", "No document matches “{term}”.");
 
@@ -117,9 +117,9 @@ catalog! {
     plain doc_created = ("Document saved", "Document saved");
     plain doc_saved = ("Document saved", "Document saved");
     plain shared = ("Ready to share", "Ready to share");
-    plain followed_stop_row = ("Stop following {name}", "Stop following {name}");
+    plain followed_stop_row = ("Disconnect {name}", "Disconnect {name}");
     counted followed_stays = ("1 document stays in Docs", "{n} documents stay in Docs");
-    plain followed_body = ("Files added, changed or removed in these folders reach Docs. Stopping keeps every document.", "Files added, changed or removed in these folders reach Docs. Stopping keeps every document.");
+    plain followed_body = ("Files added, changed or removed in these folders reach Docs. Disconnecting keeps every document.", "Files added, changed or removed in these folders reach Docs. Disconnecting keeps every document.");
 
     plain trash_folder_title = ("Move folder to trash?", "Move folder to trash?");
     counted trash_folder_body = ("“{title}” and its 1 item move to trash. Restore brings them back.", "“{title}” and its {n} items move to trash. Restore brings them back.");

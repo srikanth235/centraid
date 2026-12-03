@@ -146,7 +146,7 @@ An action lists the scopes it accepts; a scope it does not accept is ignored, ne
 
 | Inverse | Applies to | How |
 | --- | --- | --- |
-| `Pair(action)` | `trash`↔`restore`; `set`/`clear` of star, pin, archive (`flag.*`); `tag.add`↔`remove`; `edge`/`link` `add`↔`remove`; `complete`↔`reopen`; `add`, `create`, `log`, `import*` (inverse: `trash` over the ids the commit made) | The paired action over the same `ids[]` |
+| `Pair(action)` | `trash`↔`restore`; `set`/`clear` of star, archive (`flag.*`); `tag.add`↔`remove`; `edge`/`link` `add`↔`remove`; `complete`↔`reopen`; `add`, `create`, `log`, `import*` (inverse: `trash` over the ids the commit made) | The paired action over the same `ids[]` |
 | `Restore` | `edit`, `retitle`, `move`, `categorize`, `set_*`, `respond`, `cancel` of an event, `snooze` | `history.restore_many` over the `(entity_id, seq)` pairs the commit wrote, returned in the action's output. Where a verb writes no revision (trash, restore, star, pin, archive, tag) the inverse is a `Pair`, never `Restore` |
 | `None` | `purge`, `empty_trash`, `merge`, every `export*`, `totp_code` | Not undoable; `purge`, `empty_trash` and `merge` are `outlined` |
 
@@ -168,7 +168,7 @@ A `Room` is one of seven kinds (`RoomKind`, as named in [behaviour](../design/be
 
 | Room | Holds | Slots it draws |
 | --- | --- | --- |
-| `HOME` | The vault lockup (`header.lockup`: mark, name, one status line with its one verb), round Search and Settings keys, one `widgets` block | `band` (Home, Chat, Backup), `search` |
+| `HOME` | The vault lockup (`header.lockup`: mark, name, one status line with its one verb), one round Settings key, one `widgets` block | `band` (Home, Chat, Backup), `search` |
 | `APP_PLACE` | An app root: title, `subtitle`, at most two `keys` (the funnel via `header.filter`, a filled `+` or Select), blocks or a canvas | `band` (two to four tabs, then More), `search`, `selection` |
 | `PUSHED_PAGE` | A drilled page: `back` to the named parent, at most one trailing key (a "…" `menu` counts) | `search` in a list page |
 | `EDITOR` | Full screen, `form` or `note_editor`; band hidden | `status_line` hosted inside |
@@ -215,7 +215,7 @@ Twenty-nine blocks sit in `RoomBlock`; with `filter`, `search` and `selection` t
 | `widgets` | Home's board: `widgets[]` in board order and `rows[]` (the widgets that share a row). A widget has `widget_key`, `app_key`, `name`, `size` (small, medium, large), `tall`, `state` (loading, unknown, empty, content), `holds`, `invite`, `count_label`, `glyph` (drawn on a small glance only; a medium or large header is the name alone), `a11y_label`, `selector_id`, and one `face`: `day` (weekday, date, up to two `events` with a finished `span` and a calendar `hue_key`, `foot`), `checklist` (up to three `titles`, `caption`), `mosaic` (up to four `thumbs`, `caption`, `absent_line`), `glance` (`figure`, `caption`) or `line` (`title`, `meta`) |
 | `intro` | A whole first page (Welcome, `PartIntro`): `title`, `body`, `points[]` (`glyph`, `title`, `body`), `primary` (the ink pill) and `secondary` (the quiet verb), pinned to the foot; the room has no header title |
 | `photo_shelves` | Photos Collections' strip of shelf cards that scrolls sideways (`PartPhotoShelves`): `shelves[]` (`title`, `count_label` ("48", "Empty"), `cover` thumb or `glyph`, `a11y_label`, `selector_id`); it stacks at the largest text |
-| `trash` | `heading` ("Trash · 4"), `rows[]` (`mark` the app's tile or a photo's thumbnail, `title`, `meta` "Deleted … · Erased …", `restore_selector_id`, `purge_selector_id`), `empty_trash`; drawn as one card with Restore in the app's colour, a red bin and a red text Empty trash. `retention` is no longer filled |
+| `trash` | `heading` ("Trash · 4"), `rows[]` (`mark` the app's tile or a photo's thumbnail, `title`, `meta` "Deleted … · Erased …", `restore_selector_id`, `purge_selector_id`), `empty_trash`; drawn as one card with Restore in ink, a red bin and a red text Empty trash. `retention` is no longer filled |
 | `confirm` | `class` (outlined, owner), `title`, `body`, `warning` (one amber line), `confirm_label`, `cancel_label` |
 | `menu` | `sections[]` of items (`label`, `secondary`, `icon`, `destructive`, `checked`, `enabled`, `submenu[]`): the More sheet, a "…" menu, a long-press menu |
 | `attachments` | Footer: `heading` ("Attachments · 2", empty when there are none), `items[]` (rows: kind and size "PDF · 212 KB" over a thumbnail or file tile, `room::attachments::item`), `add` (a `menu`: its first section, Add photo and Add file, is also drawn as pills; Scan stays in the + menu) |
@@ -281,7 +281,7 @@ A canvas is a `RoomBlock` arm that owns the room's scrolling area. At most one p
 | Gesture | Meaning | Mechanics |
 | --- | --- | --- |
 | Tap | Open (or toggle, in Select mode) | `RoomTap` on the row |
-| Long-press | The row's `menu` | Platform menu; items per kind: **Open**, **Star** (or Unstar), **Pin** (Notes), **Move to…**, **Tag…**, **Share** (visible, unsealed kinds), **Select**, **Move to trash**; plus the kind's own verbs (**Done**, **Snooze**, **Merge**, **Archive**). Rust supplies the rows; a verb the kind lacks is absent, never disabled |
+| Long-press | The row's `menu` | Platform menu; items per kind: **Open**, **Star** (or Unstar), **Move to…**, **Tag…**, **Share** (visible, unsealed kinds), **Select**, **Move to trash**; plus the kind's own verbs (**Done**, **Snooze**, **Merge**, **Archive**). Rust supplies the rows; a verb the kind lacks is absent, never disabled |
 | Trailing swipe | Move to trash, **no confirm** | `row.swipe`; the status line says "{title} moved to trash" with Undo |
 | Select | Many at once | A key (or a menu row) sets `selection.on`; a tap toggles; **one** `selection` bar holds the valid verbs for the whole set; one commit and one Undo for the set |
 
@@ -397,7 +397,7 @@ Import runs `txn.add` with qualifier `csv` over the lines in one commit (`arrive
 
 ## 12. Vault facts this plane relies on
 
-- **Stars, pins and archives are columns** of `entity` (`starred_at`, `pinned_at`, `archived_at`), never edges. Setting one stamps neither `updated_at` nor a revision. Star is the one mark of importance (Notes keeps Pin, which is about position).
+- **Stars and archives are columns** of `entity` (`starred_at`, `archived_at`), never edges. Setting one stamps neither `updated_at` nor a revision. Star is the one mark of importance, in Notes too.
 - **One home column:** `entity.parent_id`, with `home_shape` saying which kind may sit in which. Albums and lists are edges (`contains`), because an item can be in several.
 - **A capture is homed in its item.** A photo or document captured inside a payment, event, workout, note, task or person takes it as its `parent_id`; never inside a Locker item (its capture is a sealed field) or a reading. It goes to the trash with the item and comes back with it.
 - **Library reads filter `parent_id IS NULL`:** every Photos read (library, videos, scans, places, search scopes) and Docs' top level. Attaching an existing library photo stays an `attached` edge. Moving a capture to the top level or into a folder promotes it.
@@ -434,7 +434,7 @@ Where the plan left a choice, the safest was taken. Reverse by editing this page
 | Backup | Not a room: the band's Backup tab, Home's status line and Settings' Backup row open the native `backup.home` screen (`shell::open_backup`, `backup::routes::home()`), main's Backup page; "Add backup device" there opens `pair.laptop` |
 | Share-in `.ics` and Money `.csv` | `.ics` drains into `event.propose` (`inbox.rs`); Money `.csv` stays in the inbox because Money's column mapping needs its account and column layout |
 | Chat kinds | Two tables: `KINDS` says what a vault entity kind owes a member (section 8), and `chat::KINDS` says what the model may call things and which fields a question can name (18 kinds, the nine apps'). A `Say` names chat kinds, so `budget`, `rule` and `daily figure`, which are tables and not entities, are sayable |
-| Qualifiers | `flag.set` and `flag.clear` are three actions each (`starred`, `pinned`, `archived`); `account.edit/currency`, `txn.add/csv`, `event.propose/ics`, `edge.add/contains`, `edge.remove/contains`, `task.edit/reschedule` and `person.edit/cadence` tell a second intent of one command apart |
+| Qualifiers | `flag.set` and `flag.clear` are two actions each (`starred`, `archived`); `account.edit/currency`, `txn.add/csv`, `event.propose/ics`, `edge.add/contains`, `edge.remove/contains`, `task.edit/reschedule` and `person.edit/cadence` tell a second intent of one command apart |
 | `Restore` | `history.restore_many` is a system command, not an action. The core uses it to restore the `(entity_id, seq)` pairs returned by an action's `Restore` inverse; `history.restore_version` is the member action for restoring one earlier version |
 | `follow.stop`, `thread.clear` | `outlined`: no Undo exists (a stopped follow is the follow service's to resume) |
 
@@ -463,12 +463,12 @@ The member turns a phone store on from the More of the app that owns it; the cor
 
 | Store (`system`) | Owner and row in its More | The shell reads | May ask the OS |
 | --- | --- | --- | --- |
-| `contacts` | People: "Follow Contacts" | the address book | on the member's tap |
-| `calendar` | Calendar: "Follow phone calendars" | the calendars, over a window | on the member's tap |
-| `reminders` | Reminders: "Follow phone reminders"; Android answers `UNAVAILABLE` and the row says so | iOS Reminders | on the member's tap |
-| `files` | Docs: "Follow a folder" | a folder the member picks (the picker is the ask) | the picker, on the member's tap |
-| `health` | Health: "Follow Health" | the health store, read permission only; windows and a cursor | on the member's tap |
-| `camera_roll` | Photos: "Follow camera roll" | the grant only (the camera-roll walk stays the pass service's) | on the member's tap |
+| `contacts` | People: "Connect Contacts" | the address book | on the member's tap |
+| `calendar` | Calendar: "Connect Calendar" | the calendars, over a window | on the member's tap |
+| `reminders` | Reminders: "Connect Reminders"; Android answers `UNAVAILABLE` and the row says so | iOS Reminders | on the member's tap |
+| `files` | Docs: "Connect a folder" | a folder the member picks (the picker is the ask) | the picker, on the member's tap |
+| `health` | Health: "Connect Health" ("Connect health data" on Android) | the health store, read permission only; windows and a cursor | on the member's tap |
+| `camera_roll` | Photos: "Connect Photos" | the grant only (the camera-roll walk stays the pass service's) | on the member's tap |
 
 The iOS and Android follow adapters are implemented. They request and read their supported stores only when asked, turn changes into `TRIGGER`s, and send results to the core; Android Reminders deliberately remains `UNAVAILABLE`. Physical permission prompts, OS store contents, background refresh, and real picker/grant behavior are still unverified on devices. Source code and fixture tests do not establish those OS flows.
 
@@ -489,7 +489,7 @@ The iOS and Android follow adapters are implemented. They request and read their
 3. **One ask in flight per store.** Triggers during it set one `queued` bit; the answer sends one more ask. A tap supersedes whatever is in flight. There is no clock: the machine is driven by triggers and answers, and tests count asks.
 4. **The cursor is the origin's.** For Health and camera-roll asks, Core reads the enrolled store origins with `entity.followed_stores`, then takes the cursor from the non-retired origin for this install (`device_id`). If there is no matching origin, the ask is complete. The answer's command input carries the new one in `origin.cursor` with this install's `device_id`, which Core sets itself, so it moves in the same commit as the records. A shell keeps none.
 5. **A stop never erases.** `follow.stop` per origin, then the habit goes; the rows the follow filled stay. Following again revives the same origin.
-6. **State is words from core.** The rows say "Following Contacts", "Contacts is off", "Only part of your phone's contacts was readable" from the same report the pass left (`Follower::report`); the room reloads when it changes (the `follow` watch, as the backup ledger's).
+6. **State is words from core.** The rows say "Contacts connected", "Contacts is off", "Only part of your phone's contacts was readable" from the same report the pass left (`Follower::report`); the room reloads when it changes (the `follow` watch, as the backup ledger's).
 
 **D13: the enrolment key.** `follow.<store>` (`contacts`, `calendar`, `reminders`, `files`, `health`, `camera_roll`): `{"v":1,"on":true,"chosen":[…]}` (`chosen` is Health's types), core-owned, in the device store beside the vault.
 
@@ -506,7 +506,7 @@ The native performers are implemented in iOS `ScreenPlatform.swift`, `LockerClip
 | `store_read` (a `FollowRequest{PASS}`) | `CNContactStore`, `EKEventStore` events and reminders, `HKHealthStore` read-only, the document picker with a security-scoped bookmark, `PHPhotoLibrary` authorization | `ContactsContract`, `CalendarContract`, Health Connect `HealthConnectClient`, `ACTION_OPEN_DOCUMENT_TREE`, `READ_MEDIA_IMAGES`; Reminders answers `UNAVAILABLE` | Following adapters are implemented for supported stores. Permission and read flows need physical-device verification. |
 | `phone_watch` (none) | `EKEventStoreChanged`, `CNContactStoreDidChange` and photo-library changes | Content observers, including MediaStore and followed-folder references | Implemented; change delivery and background behavior remain device checks. |
 | `open_settings` (`ShellDone`) | `UIApplication.openSettingsURLString` | `Settings.ACTION_APPLICATION_DETAILS_SETTINGS`, or the notification channel page for `notifications` | Implemented; verify the destination on each OS. |
-| `open_url` (`ShellDone`) | `UIApplication.open` for `https`, `http` and `mailto` only (Locker's "Change password on website", Calendar's "Reply in Mail") | Not drawn yet | iOS implemented; Android is a follow-up. |
+| `open_url` (`ShellDone`) | `UIApplication.open` for `https`, `http`, `mailto` and `calshow` only (Locker's "Change password on website", Calendar's "Reply in Mail" and "Reply in Calendar") | `ACTION_VIEW` for `https`, `http`, `mailto` and `content://com.android.calendar/` only; a `?uid=` address is resolved to the event's row with a `CalendarContract` query at tap time (`ShellEffects.kt`) | Implemented on both; the phone's Calendar opening on a device is a device check. |
 | `release_grant` (none) | Drop the folder's bookmark | Release the persisted tree URI permission | Implemented; physical grant lifecycle remains unverified. |
 | `owner_check` (`ShellOwner`) | `LAContext` `deviceOwnerAuthentication` | `BiometricPrompt` with device credential (`OwnerPrompt.kt`) | Implemented; physical owner authentication and prompt cancellation remain device checks. |
 | `share` (`ShellDone`) | `UIActivityViewController` | `Intent.ACTION_SEND` through a `FileProvider` | Implemented; native share-sheet completion is unverified. The incoming share-extension host-app flow remains unverified. |

@@ -197,6 +197,41 @@ pub const MESSAGES: Read<MessageRow> = read(
     MessageRow::of,
 );
 
+/// A turn of a live thread as a proposal's snapshot keeps it: its outcome, its instant and its words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalTurn {
+    pub outcome: String,
+    pub created_at: i64,
+    pub text: String,
+}
+
+impl ProposalTurn {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            outcome: row.get("outcome")?,
+            created_at: row.get("created_at")?,
+            text: row.get("text")?,
+        })
+    }
+}
+
+pub const PROPOSAL_TURN: Read<ProposalTurn> = read(
+    ReadDecl {
+        name: "chat.proposal_turn",
+        shape: Shape::ByKey,
+        sql: "SELECT message.outcome, message.created_at, message.text \
+              FROM message JOIN entity ON entity.id = message.thread_id \
+                                      AND entity.kind = 'thread' AND entity.deleted_at IS NULL \
+              WHERE message.thread_id = :thread AND message.ordinal = :ordinal",
+        params: &[param("thread", ParamTy::Id), param("ordinal", ParamTy::Int)],
+        reads: &["message"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    ProposalTurn::of,
+);
+
 pub const MESSAGE_CARDS: Read<MessageCardRow> = read(
     ReadDecl {
         name: "chat.message_cards",
@@ -254,6 +289,7 @@ pub const READS: &[ReadDecl] = &[
     THREADS.decl,
     THREAD_BY_ID.decl,
     MESSAGES.decl,
+    PROPOSAL_TURN.decl,
     MESSAGE_CARDS.decl,
     MESSAGE_ATTACHMENTS.decl,
     CONCEPTS_BY_KIND.decl,

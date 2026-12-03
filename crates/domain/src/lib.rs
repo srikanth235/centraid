@@ -41,6 +41,7 @@ pub mod apps;
 pub mod catalogue;
 pub mod census;
 pub mod chat;
+pub mod chat_query;
 pub mod civil;
 pub mod denial;
 pub mod error;

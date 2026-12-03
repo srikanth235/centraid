@@ -688,7 +688,7 @@ fn send(
             detached,
         ));
     }
-    let _running = Running(&slot.running);
+    let running = Running(&slot.running);
     let cancel = CancelFlag::new();
     *locked(&slot.cancel) = cancel.clone();
 
@@ -711,6 +711,7 @@ fn send(
     *locked(&slot.last_tz) = tz.clone();
 
     let Some(model) = hub.engine() else {
+        drop(running);
         return Ok(refusal_response(
             handle,
             session_id,
@@ -726,6 +727,7 @@ fn send(
         attach::ResolvedAttachments::default()
     } else {
         if attach::carries_image(&asked.attachments) && !model.has_vision() {
+            drop(running);
             return Ok(refusal_response(
                 handle,
                 session_id,
@@ -750,6 +752,7 @@ fn send(
                         wire::AssistRefusalReason::AttachmentTooLarge
                     }
                 };
+                drop(running);
                 return Ok(refusal_response(
                     handle,
                     session_id,
@@ -902,6 +905,8 @@ fn send(
                 guide: guide.as_ref().map(guide_to_wire),
                 found_nothing,
             };
+            // The turn is over before its answer is seen: a follow-up sent at once is not "busy".
+            drop(running);
             emit(
                 handle,
                 session_id,
@@ -926,6 +931,7 @@ fn send(
                 "query_failed" => wire::AssistRefusalReason::QueryFailed,
                 _ => wire::AssistRefusalReason::NoToolFits,
             };
+            drop(running);
             Ok(refusal_response(
                 handle,
                 session_id,
@@ -948,6 +954,7 @@ fn send(
                 }
                 ModelError::Engine(msg) => (wire::AssistRefusalReason::ModelFailed, msg),
             };
+            drop(running);
             Ok(refusal_response(
                 handle, session_id, turn_id, reason, detail, None, true,
             ))
@@ -974,7 +981,7 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         ));
     }
 
-    let _running = Running(&slot.running);
+    let running = Running(&slot.running);
     let chip = locked(&slot.last_chips)
         .iter()
         .find(|c| c.id == asked.chip_id)
@@ -1002,6 +1009,7 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         let TurnOutcome::Refused { detail, .. } = outcome else {
             unreachable!()
         };
+        drop(running);
         return Ok(refusal_response(
             handle,
             session_id,
@@ -1085,6 +1093,8 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         guide: guide.as_ref().map(guide_to_wire),
         ..Default::default()
     };
+    // The turn is over before its answer is seen: a follow-up sent at once is not "busy".
+    drop(running);
     emit(
         handle,
         session_id,

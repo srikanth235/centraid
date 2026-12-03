@@ -85,13 +85,7 @@ fn confirm(s: &Sample, session_id: u64, pending: &wire::AssistPending) -> wire::
 fn title_count(s: &Sample, title: &str) -> i64 {
     s.handle
         .with_vault(|v| {
-            Ok(v.read(|conn| {
-                Ok(conn.query_row(
-                    "SELECT count(*) FROM entity WHERE title=?1 AND deleted_at IS NULL",
-                    [title],
-                    |r| r.get(0),
-                )?)
-            })?)
+            Ok(v.read(|conn| Ok(centraid_vault::testdoor::live_entities_titled(conn, title)))?)
         })
         .unwrap()
 }
@@ -253,7 +247,7 @@ fn totals_and_means_keep_account_currencies_separate() {
     install(
         &s,
         &[
-            r#"query [transaction(title="Perfume")]"#,
+            r#"query [transaction(title="Perfume", posted="2026-03-02")]"#,
             "query [aggregate(set=@s1, op=sum, field=amount)]",
             "query [aggregate(set=@s1, op=avg, field=amount)]",
         ],
@@ -277,6 +271,48 @@ fn totals_and_means_keep_account_currencies_separate() {
         }
         assert!(!answer(&result).found_nothing);
     }
+}
+
+#[test]
+fn a_money_total_that_names_no_date_is_for_this_month_and_says_so() {
+    let s = common::chat::sample();
+    let today = centraid_vault::clock::format_iso_ms({
+        use centraid_vault::clock::Clock as _;
+        centraid_vault::clock::SystemClock.now_ms()
+    });
+    let account = s
+        .handle
+        .command(
+            "account.add",
+            &serde_json::json!({"title":"Cash","type":"checking","currency":"USD"}),
+            "account-window",
+        )
+        .unwrap();
+    let id = &account.output["id"];
+    for (day, amount) in [(&today[..10], 500), ("2026-03-02", 300)] {
+        let row = s
+            .handle
+            .command(
+                "txn.add",
+                &serde_json::json!({"account_id":id,"posted_on":day,"amount_minor":amount,"title":"Window receipt"}),
+                &format!("txn-window-{day}"),
+            )
+            .unwrap();
+        assert_eq!(row.status, centraid_core::CommandStatus::Executed);
+    }
+    install(
+        &s,
+        &[
+            r#"query [transaction(title="Window")]"#,
+            "query [aggregate(set=@s1, op=sum, field=amount)]",
+        ],
+    );
+    let id = s.start("money");
+    s.send(id, 1, "Find the Window receipts");
+    let total = answer(&s.send(id, 2, "Total them")).text.clone();
+    assert!(total.contains("$5.00"), "{total}");
+    assert!(!total.contains("$8.00"), "{total}");
+    assert!(total.ends_with("this month"), "{total}");
 }
 
 #[test]
@@ -310,7 +346,15 @@ fn true_count_exceeds_cached_id_limit_and_history_is_recorded_once() {
             "query [aggregate(set=@s1, op=count)]",
         ],
     );
-    s.handle.with_vault(|v|{v.commit(|tx|{tx.connection().execute_batch("WITH RECURSIVE i(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM i WHERE x<1001) INSERT INTO entity(id,kind,title,created_at,updated_at) SELECT unhex(printf('%032x',x)),'note',printf('Compass %d',x),1,1 FROM i; INSERT INTO note(id) SELECT id FROM entity WHERE kind='note' AND title LIKE 'Compass %';")?;Ok(())})?;Ok(())}).unwrap();
+    s.handle
+        .with_vault(|v| {
+            v.commit(|tx| {
+                centraid_vault::testdoor::add_numbered_notes(tx.connection(), "Compass", 1001)?;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
     let id = s.start("notes");
     let first = s.send(
         id,
@@ -319,7 +363,10 @@ fn true_count_exceeds_cached_id_limit_and_history_is_recorded_once() {
     );
     assert_eq!(answer(&first).cards.len(), 6);
     let count = s.send(id, 2, "Count that same set of notes");
-    assert!(answer(&count).text.contains("1001 notes"), "{count:?}");
+    assert!(
+        answer(&count).text.contains("more than 1000 notes"),
+        "{count:?}"
+    );
     assert_eq!(
         model.prompts.lock().unwrap()[1]
             .matches("PineMarker")

@@ -1194,9 +1194,17 @@ fn merge_record(
         // record's return, if the member has not touched the row since. The trash
         // the member made stands, and the statement is left where it was so a
         // restore finds a row that still compares as untouched.
-        if gone_at.map(crate::clock::format_iso_ms) != held.deleted_at
+        if map.gone == Gone::Mark
+            || gone_at.map(crate::clock::format_iso_ms) != held.deleted_at
             || edited(connection, map, &entity_id, &stated)?
         {
+            if map.gone == Gone::Mark && gone_at.is_some() {
+                let source_id_bytes = crate::id::parse_id_bytes(&source_id)?;
+                connection.execute(
+                    "UPDATE source SET gone_at = NULL WHERE id = ?1",
+                    [source_id_bytes.as_slice()],
+                )?;
+            }
             spoke_of(ctx, map, &source_id)?;
             tally.unchanged += 1;
             return Ok(());
@@ -1502,6 +1510,21 @@ fn forget_gone(
             tally,
         );
     }
+    if map.gone == Gone::Mark {
+        for id in ids.into_iter().flatten().filter_map(Json::as_str) {
+            tally.forgotten += ctx.connection().execute(
+                "UPDATE source SET gone_at = ?4 WHERE origin_id = ?1 AND external_id = ?2
+                    AND ifnull(device_id, '') = ?3 AND entity_id IS NOT NULL AND gone_at IS NULL",
+                rusqlite::params![
+                    origin_id_bytes.as_slice(),
+                    id,
+                    origin.device.as_deref().unwrap_or_default(),
+                    ctx.now_ms
+                ],
+            )?;
+        }
+        return Ok(());
+    }
     for id in ids.into_iter().flatten().filter_map(Json::as_str) {
         tally.forgotten += ctx.connection().execute(
             "DELETE FROM source WHERE origin_id = ?1 AND external_id = ?2
@@ -1630,7 +1653,9 @@ pub fn apply_input_with_home(
         .get("complete")
         .and_then(Json::as_bool)
         .unwrap_or(false);
-    if complete && map.gone != Gone::Keep {
+    // `Gone::Mark` believes only the platform's own deletion signal (`gone`): a camera-roll pass is
+    // a cursor walk whose last page is not the library, so its records say nothing of absence.
+    if complete && !matches!(map.gone, Gone::Keep | Gone::Mark) {
         settle_absent(
             ctx,
             map,

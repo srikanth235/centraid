@@ -46,7 +46,7 @@ struct HomeBand: View {
                     // SPEAK WHAT IS PAINTED, and which place is the current one.
                     spoken: place.spoken,
                     selected: place.selected,
-                    identifier: "home-band-\(place.id)",
+                    identifier: place.id,
                     onPress: { onSelect(place.id) }
                 )
             }

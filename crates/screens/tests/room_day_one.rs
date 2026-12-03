@@ -202,7 +202,7 @@ fn a_refused_permission_changes_only_its_widget() {
         text.contains("Photo access is off · Open Settings"),
         "{text}"
     );
-    assert!(text.contains("Import your calendar"), "{text}");
+    assert!(text.contains("Connect your calendar"), "{text}");
     assert!(
         first.status_line.is_none(),
         "a refusal is never the status line"

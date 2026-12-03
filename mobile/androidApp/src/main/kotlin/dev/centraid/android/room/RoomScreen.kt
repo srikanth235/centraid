@@ -76,6 +76,9 @@ import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomSearch
 import centraid.core.v1.RoomSelection
 import centraid.core.v1.RoomStatusLine
+import dev.centraid.android.kit.rememberStatusLineShown
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.AnimatedVisibility
 import dev.centraid.android.kit.AppBand
 import dev.centraid.android.kit.AppBandTab
 import dev.centraid.android.kit.BandPolicy
@@ -557,7 +560,7 @@ internal fun RoomFilterSlot(
     modifier: Modifier = Modifier,
 ) {
     var open by remember { mutableStateOf(false) }
-    val accent = appAccent()
+    val accent = appAccent("")
     Box(modifier) {
         Box(
             Modifier
@@ -579,7 +582,7 @@ internal fun RoomFilterSlot(
             Box(Modifier.size(38.dp).then(plate), contentAlignment = Alignment.Center) {
                 CentraidIcon(
                     iconKey = "Filter",
-                    tint = if (filter.filtering) Color.White else Surface.ink,
+                    tint = if (filter.filtering) accent.onFill else Surface.ink,
                     size = 18.dp,
                     solid = filter.filtering,
                 )
@@ -641,7 +644,7 @@ internal fun RoomBandSlot(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (band.home_selector_id.isEmpty() && band.more == null && band.more_selector_id.isEmpty() && band.search_selector_id.isEmpty()) {
+    if (band.home_selector_id.isEmpty() && band.more == null && band.more_selector_id.isEmpty()) {
         dev.centraid.android.kit.HomeBand(
             tabs = band.tabs.map { tab ->
                 centraid.core.v1.ShellBandTab(
@@ -654,6 +657,9 @@ internal fun RoomBandSlot(
             },
             onSelect = { selectorId -> onTap(selectorId) },
             modifier = modifier,
+            searchKey = band.search_selector_id.takeIf { it.isNotEmpty() }?.let { id ->
+                BandSearchKey(KitWords.SEARCH) { onTap(id) }
+            },
         )
         return
     }
@@ -704,6 +710,8 @@ internal fun RoomStatusLineSlot(
     modifier: Modifier = Modifier,
 ) {
     if (line.sentence.isEmpty()) return
+    val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
+    AnimatedVisibility(visible = shown, exit = fadeOut()) {
     Row(
         modifier
             .fillMaxWidth()
@@ -722,7 +730,7 @@ internal fun RoomStatusLineSlot(
             Text(
                 line.action_label,
                 style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                color = appAccent().text,
+                color = Surface.ink,
                 modifier = Modifier
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .clickable { onTap(line.action_selector_id) }
@@ -731,6 +739,7 @@ internal fun RoomStatusLineSlot(
                     .semantics { role = Role.Button },
             )
         }
+    }
     }
 }
 

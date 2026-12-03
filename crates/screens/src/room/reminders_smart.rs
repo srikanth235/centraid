@@ -75,7 +75,7 @@ pub fn smart_lists(sel: &mut Sel, locale: Locale, counts: SmartCounts) -> wire::
             locale,
             "scheduled",
             Some(counts.scheduled),
-            ("Clock", "raspberry"),
+            ("Clock", "violet"),
         ),
         tile(sel, locale, "all", Some(counts.all), ("Inbox", "graphite")),
         tile(
@@ -83,7 +83,7 @@ pub fn smart_lists(sel: &mut Sel, locale: Locale, counts: SmartCounts) -> wire::
             locale,
             "starred",
             Some(counts.starred),
-            ("Star", "app.reminders"),
+            ("Star", "mustard"),
         ),
     ];
     let mut completed = tile(sel, locale, "completed", None, ("Check", "graphite"));
@@ -93,7 +93,6 @@ pub fn smart_lists(sel: &mut Sel, locale: Locale, counts: SmartCounts) -> wire::
             wire::RoomCategoryGrid {
                 tiles: lists,
                 bar: Some(completed),
-                card: false,
             },
         )),
     }
@@ -135,5 +134,35 @@ mod tests {
         assert_eq!(part_of("12:00"), 2);
         assert_eq!(part_of("17:59"), 2);
         assert_eq!(part_of("18:00"), 3);
+    }
+
+    #[test]
+    fn smart_tiles_carry_no_app_or_state_hue() {
+        let mut sel = Sel::new();
+        let block = smart_lists(
+            &mut sel,
+            Locale::En,
+            SmartCounts {
+                today: 1,
+                scheduled: 2,
+                all: 3,
+                starred: 4,
+            },
+        );
+        let Some(wire::room_block::Kind::CategoryGrid(grid)) = block.kind else {
+            panic!("the smart lists are a category grid");
+        };
+        for tile in grid.tiles.iter().chain(grid.bar.as_ref()) {
+            let hue = tile
+                .glyph
+                .as_ref()
+                .map_or("", |glyph| glyph.hue_key.as_str());
+            assert!(!hue.is_empty(), "{} has a list colour", tile.label);
+            assert!(
+                !hue.starts_with("app.") && !matches!(hue, "red" | "amber" | "green" | "raspberry"),
+                "{} wears {hue}, a colour that means an app or a state",
+                tile.label
+            );
+        }
     }
 }

@@ -261,13 +261,6 @@ pub const KINDS: &[ChatKind] = &[
                 values: &[],
             },
             ChatField {
-                name: "pinned",
-                kind: "bool",
-                source: ("entity", "pinned_at"),
-                unit: None,
-                values: &[],
-            },
-            ChatField {
                 name: "starred",
                 kind: "bool",
                 source: ("entity", "starred_at"),
@@ -899,10 +892,6 @@ pub const ENUM_CUES: &[(&str, &str, &[EnumCue])] = &[
             EnumCue {
                 value: "starred",
                 cues: &["star", "favorite"],
-            },
-            EnumCue {
-                value: "pinned",
-                cues: &["pin", "top"],
             },
             EnumCue {
                 value: "archived",

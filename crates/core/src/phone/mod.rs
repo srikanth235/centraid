@@ -1359,6 +1359,18 @@ fn item_of(os_ref: &str) -> &str {
     os_ref.split('#').next().unwrap_or(os_ref)
 }
 
+/// How long a photograph stays on the phone whatever the backup holds: the full photo opens from a
+/// backup device only while one is reachable, so the newest month is not offered.
+pub const RECENT_PHOTO_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+
+/// Whether a file made at `created_at` (as the vault stores it) is inside [`RECENT_PHOTO_MS`] of
+/// `now`. A date that cannot be read is not recent.
+fn is_recent(created_at: &str, now: u64) -> bool {
+    centraid_vault::clock::parse_iso_ms(created_at)
+        .and_then(|made| u64::try_from(made).ok())
+        .is_some_and(|made| now.saturating_sub(made) < RECENT_PHOTO_MS)
+}
+
 /// **The originals a member may delete from the library** (`releasable`, the
 /// root's rulings A19 and A20). See `ReleasableRequest` for the rule; the
 /// kept albums are `<stem>.keep-originals.json` (`crate::originals`).
@@ -1404,6 +1416,7 @@ pub fn releasable(
             *holders.entry(h).or_default() += 1;
         }
     }
+    let now = now_ms();
     let kept_albums = crate::originals::KeptAlbums::read(vault_file)?.album_ids;
     let kept = centraid_vault::originals::kept_hashes(vault, &kept_albums)?;
     let files: BTreeMap<PlaintextHash, ContentFile> = content_files(vault)
@@ -1439,6 +1452,7 @@ pub fn releasable(
             // confirmed tree would, deleted from the library and lost with the phone, come back
             // nowhere. `oroot` is only ever confirmed at a root whose records were.
             let safe = !local.edited
+                && !is_recent(&file.created_at, now)
                 && !kept.contains(&local.hash.to_hex())
                 && fed > 0
                 && holders.get(&file.h).copied().unwrap_or(0) == fed;
@@ -1477,6 +1491,92 @@ pub fn releasable(
         items: answered,
         total_bytes,
     })
+}
+
+/// The most refs one `roll_refs` page answers.
+pub const MAX_ROLL_REFS: usize = 200;
+
+/// **THE LIBRARY REFS THIS PHONE KNOWS** (`roll_refs`, #1219): every library ref the ledger holds,
+/// in order, a bounded page at a time, for a shell that re-checks them against the library.
+///
+/// # Errors
+/// The ledger's refusal.
+pub fn roll_refs(plane: &Plane, request: &wire::RollRefsRequest) -> Result<wire::RollRefsResponse> {
+    let limit = match usize::try_from(request.limit) {
+        Ok(0) | Err(_) => MAX_ROLL_REFS,
+        Ok(limit) => limit.min(MAX_ROLL_REFS),
+    };
+    let state = plane.state()?;
+    let mut refs: Vec<String> = state
+        .locals()
+        .map_err(plane_error)?
+        .into_iter()
+        .filter(|local| local.source == LocalSource::Os)
+        .filter_map(|local| local.os_ref)
+        .filter(|os_ref| request.after.is_empty() || os_ref.as_str() > request.after.as_str())
+        .collect();
+    refs.sort();
+    refs.dedup();
+    let more = refs.len() > limit;
+    refs.truncate(limit);
+    let next = if more {
+        refs.last().cloned().unwrap_or_default()
+    } else {
+        String::new()
+    };
+    Ok(wire::RollRefsResponse {
+        os_refs: refs,
+        next,
+    })
+}
+
+/// The most hashes one `library_refs` request may name.
+pub const MAX_LIBRARY_REFS: usize = 200;
+
+/// **WHICH LIBRARY ITEMS HOLD THESE ORIGINALS** (`library_refs`, #1219). Every ledger row whose
+/// bytes live in the operating system's library under one of the hashes asked, whole library
+/// parts and nothing else: a read of the device state, no gateway.
+///
+/// # Errors
+/// [`CoreError::InvalidRequest`] for more than [`MAX_LIBRARY_REFS`] hashes or one that is not 32
+/// bytes; the ledger's refusal, or a vault that will not read.
+pub fn library_refs(
+    plane: &Plane,
+    vault: &Vault,
+    request: &wire::LibraryRefsRequest,
+) -> Result<wire::LibraryRefsResponse> {
+    if request.content_hashes.len() > MAX_LIBRARY_REFS {
+        return Err(CoreError::InvalidRequest {
+            detail: format!("a library refs request names at most {MAX_LIBRARY_REFS} hashes"),
+        });
+    }
+    let state = plane.state()?;
+    let files: BTreeMap<PlaintextHash, ContentFile> = content_files(vault)
+        .map_err(plane_error)?
+        .into_iter()
+        .filter(ContentFile::is_original)
+        .map(|file| (file.h, file))
+        .collect();
+    let mut items = Vec::new();
+    for raw in &request.content_hashes {
+        let hash = hash_of(raw)?;
+        for local in state.local_all(&hash).map_err(plane_error)? {
+            if local.source != LocalSource::Os {
+                continue;
+            }
+            let Some(os_ref) = local.os_ref.clone() else {
+                continue;
+            };
+            let file = files.get(&hash);
+            items.push(wire::Releasable {
+                content_hash: raw.clone(),
+                os_ref,
+                size: file.map_or(0, |file| file.len),
+                media_type: file.map(|file| file.media_type.clone()).unwrap_or_default(),
+            });
+        }
+    }
+    Ok(wire::LibraryRefsResponse { items })
 }
 
 /// **The library items the member deleted** (`released`). Their bytes are no
@@ -1845,5 +1945,26 @@ mod refresh_tests {
                 .count(),
             super::ADDRESS_CAP - 2
         );
+    }
+}
+
+#[cfg(test)]
+mod recent_photo_tests {
+    use super::{RECENT_PHOTO_MS, is_recent};
+
+    const NOW: u64 = 1_800_000_000_000;
+
+    fn iso(ms: u64) -> String {
+        centraid_vault::clock::format_iso_ms(i64::try_from(ms).unwrap())
+    }
+
+    #[test]
+    fn a_photo_inside_thirty_days_is_recent_and_older_or_undated_ones_are_not() {
+        assert!(is_recent(&iso(NOW - 1), NOW));
+        assert!(is_recent(&iso(NOW - RECENT_PHOTO_MS + 1), NOW));
+        assert!(!is_recent(&iso(NOW - RECENT_PHOTO_MS), NOW));
+        assert!(!is_recent(&iso(NOW - 2 * RECENT_PHOTO_MS), NOW));
+        assert!(!is_recent("", NOW));
+        assert!(!is_recent("not a date", NOW));
     }
 }

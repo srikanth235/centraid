@@ -3095,6 +3095,7 @@ impl RoomScreen for WorkoutForm {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 }

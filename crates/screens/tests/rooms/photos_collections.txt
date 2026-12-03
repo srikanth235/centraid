@@ -5,7 +5,7 @@ room app_place key="photos/collections"
     tab "Collections" sym="Layers" selected #tab/collections
     menu title="Photos" sheet #band/more/menu
       section
-        item "Follow Camera roll" sym="Refresh" chevron #more/follow-camera-roll
+        item "Connect Photos" secondary="Changes on your phone come in. Nothing here is written back." sym="Refresh" chevron #more/follow-camera-roll
         item "Export" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready

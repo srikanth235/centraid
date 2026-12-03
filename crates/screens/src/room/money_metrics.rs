@@ -716,6 +716,7 @@ impl RoomScreen for MatchConfirmRoom {
                     sentence,
                     undo: done.undo,
                     refused: false,
+                    seq: 0,
                 }),
                 ..Outcome::default()
             },

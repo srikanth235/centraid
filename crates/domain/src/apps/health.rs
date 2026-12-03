@@ -444,7 +444,84 @@ pub const WORKOUT_COUNT_BY_TYPE: Read<i64> = read(
 
 pub const TRASH: Read<Trashed> = trash!("health.trash", "'workout', 'reading'");
 
+/// One day's figure of one metric as an assistant preview keeps it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeasurementState {
+    pub value: Option<f64>,
+    pub manual_value: Option<f64>,
+    pub stated_value: Option<f64>,
+    pub origin_id: Option<String>,
+}
+
+impl MeasurementState {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            value: row.get("value")?,
+            manual_value: row.get("manual_value")?,
+            stated_value: row.get("stated_value")?,
+            origin_id: opt_id(row, "origin_id")?,
+        })
+    }
+}
+
+pub const MEASUREMENT_STATE: Read<MeasurementState> = read(
+    ReadDecl {
+        name: "health.measurement_state",
+        shape: Shape::ByKey,
+        sql: "SELECT value, manual_value, stated_value, origin_id FROM measurement \
+              WHERE person_id = :person AND day = :day AND metric = :metric",
+        params: &[
+            param("person", ParamTy::Id),
+            param("day", ParamTy::Day),
+            param("metric", ParamTy::Text),
+        ],
+        reads: &["measurement"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    MeasurementState::of,
+);
+
+/// Where a figure the phone's health store stated came from: the name of that source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatedSource {
+    pub label: String,
+}
+
+impl StatedSource {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            label: row.get("label")?,
+        })
+    }
+}
+
+pub const STATED_SOURCE: Read<StatedSource> = read(
+    ReadDecl {
+        name: "health.stated_source",
+        shape: Shape::ByKey,
+        sql: "SELECT coalesce((SELECT label FROM origin WHERE id = measurement.origin_id), \
+                              'the health store') AS label \
+              FROM measurement \
+              WHERE person_id = :person AND day = :day AND metric = :metric \
+                AND stated_value IS NOT NULL",
+        params: &[
+            param("person", ParamTy::Id),
+            param("day", ParamTy::Day),
+            param("metric", ParamTy::Text),
+        ],
+        reads: &["measurement"],
+        across: &["origin"],
+        bound: 1,
+        cursor: &[],
+    },
+    StatedSource::of,
+);
+
 pub const READS: &[ReadDecl] = &[
+    MEASUREMENT_STATE.decl,
+    STATED_SOURCE.decl,
     DAY_TOTALS.decl,
     METRIC_TREND.decl,
     METRIC_SPAN.decl,

@@ -13,7 +13,7 @@ const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon aba
 const NOW: i64 = 1_795_687_200_000;
 
 const BOOK_ID: &str = "01900000-0000-7000-8000-000000001010";
-const NOTE_PINNED_ID: &str = "01900000-0000-7000-8000-000000001020";
+const NOTE_STARRED_ID: &str = "01900000-0000-7000-8000-000000001020";
 const NOTE_PLAIN_ID: &str = "01900000-0000-7000-8000-000000001030";
 const NOTE_JOURNAL_ID: &str = "01900000-0000-7000-8000-000000001040";
 const PERSON_ID: &str = "01900000-0000-7000-8000-000000001050";
@@ -204,7 +204,7 @@ fn seed_all(handle: &Handle) -> String {
         handle,
         "note.create",
         json!({
-            "id": NOTE_PINNED_ID,
+            "id": NOTE_STARRED_ID,
             "title": "Trip Plan",
             "body": "Pack boots and call [[Priya Nair]].",
             "notebook_id": BOOK_ID
@@ -214,14 +214,14 @@ fn seed_all(handle: &Handle) -> String {
     cmd(
         handle,
         "flag.set",
-        json!({ "flag": "pinned", "ids": [NOTE_PINNED_ID] }),
+        json!({ "flag": "starred", "ids": [NOTE_STARRED_ID] }),
         "seed-pin-1",
     );
     cmd(
         handle,
         "note.edit",
         json!({
-            "id": NOTE_PINNED_ID,
+            "id": NOTE_STARRED_ID,
             "body": "Pack boots, map, and call [[Priya Nair]]."
         }),
         "seed-note-1-v2",
@@ -251,7 +251,7 @@ fn seed_all(handle: &Handle) -> String {
     cmd(
         handle,
         "tag.add",
-        json!({ "ids": [NOTE_PINNED_ID], "label": "Travel" }),
+        json!({ "ids": [NOTE_STARRED_ID], "label": "Travel" }),
         "seed-tag-1",
     );
     cmd(
@@ -326,7 +326,7 @@ fn seed_all(handle: &Handle) -> String {
             "blob": blob_b.content_hash.as_str(),
             "size": blob_b.byte_size,
             "media_type": "application/pdf",
-            "home": NOTE_PINNED_ID
+            "home": NOTE_STARRED_ID
         }),
         "seed-doc-homed",
     );
@@ -401,7 +401,7 @@ fn seed_all(handle: &Handle) -> String {
             "size": photo_c.byte_size,
             "media_type": "image/jpeg",
             "form": "photo",
-            "home": NOTE_PINNED_ID
+            "home": NOTE_STARRED_ID
         }),
         "seed-photo-homed",
     );
@@ -462,7 +462,7 @@ fn notes_list_editor_notebooks_journal_and_tag_merge() {
 
     let editor_shown = open(
         &handle,
-        &format!("notes/note/{NOTE_PINNED_ID}"),
+        &format!("notes/note/{NOTE_STARRED_ID}"),
         "home",
         false,
     );
@@ -1056,7 +1056,7 @@ fn note_menu_carries_attachments_and_links_as_counted_sheets() {
 
     let editor = open(
         &handle,
-        &format!("notes/note/{NOTE_PINNED_ID}"),
+        &format!("notes/note/{NOTE_STARRED_ID}"),
         "home",
         false,
     );
@@ -1074,13 +1074,17 @@ fn note_menu_carries_attachments_and_links_as_counted_sheets() {
         "the menu counts earlier versions:\n{text}"
     );
     assert!(
-        !text.contains("attachments \"Attachments") && !text.contains("earlier_versions"),
-        "the editor body is the note alone; the rest lives behind the menu:\n{text}"
+        !text.contains("attachments \"Attachments"),
+        "attachments and links live behind the menu, not in the editor body:\n{text}"
+    );
+    assert!(
+        text.contains(r#"earlier_versions "1 earlier version" count=1"#),
+        "the page carries the shared Earlier versions block, as every app's item page does:\n{text}"
     );
 
     let sheet = open(
         &handle,
-        &format!("notes/note/{NOTE_PINNED_ID}/attachments"),
+        &format!("notes/note/{NOTE_STARRED_ID}/attachments"),
         "home",
         false,
     );
@@ -1091,7 +1095,7 @@ fn note_menu_carries_attachments_and_links_as_counted_sheets() {
 
     let linked = open(
         &handle,
-        &format!("notes/note/{NOTE_PINNED_ID}/linked"),
+        &format!("notes/note/{NOTE_STARRED_ID}/linked"),
         "home",
         false,
     );
@@ -1148,7 +1152,7 @@ fn autosave_says_saved_without_a_status_line() {
     seed_all(&handle);
     let editor = open(
         &handle,
-        &format!("notes/note/{NOTE_PINNED_ID}"),
+        &format!("notes/note/{NOTE_STARRED_ID}"),
         "home",
         false,
     );

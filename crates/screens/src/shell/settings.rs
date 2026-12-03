@@ -594,6 +594,7 @@ impl Screen for Settings {
                     sentence,
                     action_label: String::new(),
                     refused: true,
+                    ..Default::default()
                 }),
             })),
             ..wire::ViewState::default()

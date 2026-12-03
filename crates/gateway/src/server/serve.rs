@@ -421,15 +421,17 @@ pub async fn run(
     let endpoint = gateway.endpoint;
     let cable = gateway.cable;
     tokio::pin!(shutdown);
+    let mut connections = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
             () = &mut shutdown => {
                 endpoint.close().await;
-                return Ok(());
+                break;
             }
+            Some(_) = connections.join_next(), if !connections.is_empty() => {}
             incoming = endpoint.accept() => {
                 let Some(incoming) = incoming else {
-                    return Ok(());
+                    break;
                 };
                 if cable.is_cut() {
                     incoming.refuse();
@@ -437,7 +439,7 @@ pub async fn run(
                 }
                 let shared = Arc::clone(&shared);
                 let cable = Arc::clone(&cable);
-                tokio::spawn(async move {
+                connections.spawn(async move {
                     let conn = match incoming.await {
                         Ok(conn) => conn,
                         Err(error) => {
@@ -451,17 +453,29 @@ pub async fn run(
                     }
                     cable.connections.fetch_add(1, Ordering::SeqCst);
                     cable.track(&conn);
-                    while let Ok((send, recv)) = conn.accept_bi().await {
-                        let shared = Arc::clone(&shared);
-                        let cable = Arc::clone(&cable);
-                        tokio::spawn(async move {
-                            crate::server::rpc::handle_stream(shared, cable, send, recv).await;
-                        });
+                    let mut streams = tokio::task::JoinSet::new();
+                    loop {
+                        tokio::select! {
+                            Some(_) = streams.join_next(), if !streams.is_empty() => {}
+                            accepted = conn.accept_bi() => {
+                                let Ok((send, recv)) = accepted else { break };
+                                let shared = Arc::clone(&shared);
+                                let cable = Arc::clone(&cable);
+                                streams.spawn(async move {
+                                    crate::server::rpc::handle_stream(shared, cable, send, recv).await;
+                                });
+                            }
+                        }
                     }
+                    while streams.join_next().await.is_some() {}
                 });
             }
         }
     }
+    // A stopped gateway has finished every request it took: nothing of its own is still
+    // writing or deleting in its data directory when this returns.
+    while connections.join_next().await.is_some() {}
+    Ok(())
 }
 
 /// Serve a custom stream handler on `gateway` until `shutdown` resolves: how a

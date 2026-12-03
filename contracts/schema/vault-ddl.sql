@@ -91,9 +91,6 @@ CREATE INDEX entity_by_updated ON entity(kind, deleted_at, updated_at, id);
 -- index entity_live_kind on entity
 CREATE INDEX entity_live_kind  ON entity(kind, parent_id) WHERE deleted_at IS NULL;
 
--- index entity_pinned on entity
-CREATE INDEX entity_pinned     ON entity(kind, pinned_at, id)   WHERE pinned_at IS NOT NULL;
-
 -- index entity_purge on entity
 CREATE INDEX entity_purge      ON entity(purge_at) WHERE purge_at IS NOT NULL;
 
@@ -174,6 +171,9 @@ CREATE INDEX measurement_by_metric ON measurement(metric, person_id, day);
 
 -- index measurement_by_origin on measurement
 CREATE INDEX measurement_by_origin ON measurement(origin_id) WHERE origin_id IS NOT NULL;
+
+-- index mention_by_pin on mention
+CREATE INDEX mention_by_pin    ON mention(pin_id) WHERE pin_id IS NOT NULL;
 
 -- index mention_by_target on mention
 CREATE INDEX mention_by_target ON mention(to_id, source_id) WHERE to_id IS NOT NULL;
@@ -292,6 +292,9 @@ CREATE INDEX rule_by_account ON rule(account_id) WHERE account_id IS NOT NULL;
 -- index rule_by_category on rule
 CREATE INDEX rule_by_category ON rule(category_id);
 
+-- index rule_by_created on rule
+CREATE INDEX rule_by_created  ON rule(created_at, id);
+
 -- index source_by_entity on source
 CREATE INDEX source_by_entity ON source(entity_id) WHERE entity_id IS NOT NULL;
 
@@ -300,6 +303,9 @@ CREATE INDEX source_by_seen ON source(system, seen_at, id);
 
 -- index source_fingerprint_by_fp on source_fingerprint
 CREATE INDEX source_fingerprint_by_fp ON source_fingerprint(fingerprint, source_id);
+
+-- index source_gone on source
+CREATE INDEX source_gone ON source(gone_at, id) WHERE gone_at IS NOT NULL;
 
 -- index source_key on source
 CREATE UNIQUE INDEX source_key    ON source(origin_id, external_id, ifnull(device_id, ''));
@@ -550,7 +556,6 @@ CREATE TABLE entity (
   -- of the holder brings back exactly the rows naming it, and no timestamp is compared.
   trashed_by BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (trashed_by IS NULL OR length(trashed_by) = 16),
   starred_at  INTEGER CHECK (starred_at IS NULL OR starred_at >= 0),
-  pinned_at   INTEGER CHECK (pinned_at IS NULL OR pinned_at >= 0),
   archived_at INTEGER CHECK (archived_at IS NULL OR archived_at >= 0),
   arrived_via   TEXT,
   arrived_label TEXT CHECK (arrived_label IS NULL OR length(trim(arrived_label)) > 0),

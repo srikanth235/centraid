@@ -33,8 +33,8 @@ room app_place key="docs"
     tab "Starred" sym="Star" #tab/starred
     menu title="Docs" sheet #band/more/menu
       section
-        item "Follow a folder" sym="Refresh" chevron #more/follow-files
-        item "Followed folders" secondary="Folders read from Files" sym="Folder" chevron #more/followed
+        item "Connect a folder" secondary="Changes on your phone come in. Nothing here is written back." sym="Refresh" chevron #more/follow-files
+        item "Connected folders" secondary="Folders read from Files" sym="Folder" chevron #more/followed
         item "Export" secondary="Your files as one archive" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready

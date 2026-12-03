@@ -1087,7 +1087,7 @@ fn the_home_reminders_widget_counts_what_today_counts() {
         .and_then(|rest| rest.split('"').next())
         .expect("the Today tile has a count");
     assert!(
-        home.contains(&format!("hue=\"reminders\" count=\"{today}\"")),
+        home.contains(&format!("hue=\"reminders\" count=\"{today} today\"")),
         "Home's Reminders widget counts Today's {today}: {home}"
     );
 }

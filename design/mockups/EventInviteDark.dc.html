@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Event invite, reply in Calendar (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}button{font:inherit;color:inherit}</style>
+</helmet>
+<div data-theme="dark" style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--chip-stone);font-family:Geist,system-ui,sans-serif;color:var(--text-ink);">
+  <div style="position:absolute;left:0;right:0;top:40px;bottom:0;background:var(--surface-page);border-radius:28px 28px 0 0;padding:10px 16px 0;box-sizing:border-box;overflow:hidden;">
+    <div style="display:flex;align-items:center;justify-content:space-between;height:48px;">
+      <button aria-label="Back to Calendar" style="width:44px;height:44px;border-radius:22px;border:1px solid var(--surface-border);background:var(--surface-card);display:flex;align-items:center;justify-content:center;color:var(--app-calendar);font-size:22px;">‹</button>
+      <span style="font-size:17px;font-weight:600;">Calendar</span>
+      <button aria-label="Event details" style="width:44px;height:44px;border:0;border-radius:22px;background:transparent;font-size:22px;">···</button>
+    </div>
+    <div style="margin:16px 4px 0;padding:18px;border-radius:18px;background:var(--surface-card);border:1px solid var(--surface-line);">
+      <div style="font-size:13px;color:var(--app-calendar);font-weight:600;">EVENT</div>
+      <div style="font-size:24px;font-weight:700;margin-top:8px;">Design review</div>
+      <div style="font-size:15px;color:var(--text-meta);margin-top:6px;">Monday, June 15 · 14:00–15:00</div>
+      <div style="height:1px;background:var(--surface-line);margin:18px 0 14px;"></div>
+      <div style="font-size:14px;color:var(--text-meta);">Calendar</div>
+      <div style="font-size:16px;margin-top:4px;">Work</div>
+      <div style="font-size:14px;color:var(--text-meta);margin-top:14px;">Invited by</div>
+      <div style="font-size:16px;margin-top:4px;">Alex Rao</div>
+    </div>
+    <div style="font-size:13px;font-weight:600;color:var(--text-meta);text-transform:uppercase;letter-spacing:0.4px;margin:18px 8px 6px;">Guests</div>
+    <div style="margin:0 4px;border-radius:16px;background:var(--surface-card);">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--surface-line);"><span style="font-size:16px;">Alex Rao</span><span style="font-size:15px;color:var(--text-meta);">Accepted</span></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;"><span style="font-size:16px;">Priya Nair</span><span style="font-size:15px;color:var(--text-meta);">Invited</span></div>
+    </div>
+    <div style="margin:16px 8px 0;">
+      <button data-selector="reply" style="min-height:44px;padding:0 20px;border-radius:22px;border:1.5px solid var(--surface-border);background:transparent;color:var(--text-ink);font-size:15px;font-weight:600;">Reply in Calendar</button>
+    </div>
+  </div>
+  <div aria-hidden="true" style="position:absolute;left:141px;bottom:6px;width:108px;height:4px;border-radius:2px;background:var(--chip-ink);"></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic { renderVals(){return{};} }
+</script>
+</body>
+</html>

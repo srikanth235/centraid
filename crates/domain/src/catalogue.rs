@@ -502,7 +502,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "set",
         "flag.set",
         &[
-            req("flag", Ty::OneOf(&["starred", "pinned", "archived"])),
+            req("flag", Ty::OneOf(&["starred", "archived"])),
             opt("id", Ty::Text),
             opt("ids", Ty::List),
         ],
@@ -520,22 +520,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "set",
         "flag.set",
         &[
-            req("flag", Ty::OneOf(&["starred", "pinned", "archived"])),
-            opt("id", Ty::Text),
-            opt("ids", Ty::List),
-        ],
-    )
-    .q("pinned")
-    .set()
-    .pair("flag.clear/pinned")
-    .say_q("edit", &["note"], "pinned")
-    .fixed(&[("flag", "\"pinned\"")]),
-    act(
-        "flag",
-        "set",
-        "flag.set",
-        &[
-            req("flag", Ty::OneOf(&["starred", "pinned", "archived"])),
+            req("flag", Ty::OneOf(&["starred", "archived"])),
             opt("id", Ty::Text),
             opt("ids", Ty::List),
         ],
@@ -550,7 +535,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "clear",
         "flag.clear",
         &[
-            req("flag", Ty::OneOf(&["starred", "pinned", "archived"])),
+            req("flag", Ty::OneOf(&["starred", "archived"])),
             opt("id", Ty::Text),
             opt("ids", Ty::List),
         ],
@@ -568,22 +553,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "clear",
         "flag.clear",
         &[
-            req("flag", Ty::OneOf(&["starred", "pinned", "archived"])),
-            opt("id", Ty::Text),
-            opt("ids", Ty::List),
-        ],
-    )
-    .q("pinned")
-    .set()
-    .pair("flag.set/pinned")
-    .say_q("edit", &["note"], "unpinned")
-    .fixed(&[("flag", "\"pinned\"")]),
-    act(
-        "flag",
-        "clear",
-        "flag.clear",
-        &[
-            req("flag", Ty::OneOf(&["starred", "pinned", "archived"])),
+            req("flag", Ty::OneOf(&["starred", "archived"])),
             opt("id", Ty::Text),
             opt("ids", Ty::List),
         ],
@@ -828,6 +798,20 @@ pub const ACTIONS: &[ActionDecl] = &[
         "remove_mention",
         "link.remove_mention",
         &[req("source", Ty::Text), req("target", Ty::Text)],
+    )
+    .hand(Handoff::Open),
+    act(
+        "photo",
+        "mark_gone",
+        "photo.mark_gone",
+        &[req("ids", Ty::List)],
+    )
+    .hand(Handoff::Open),
+    act(
+        "photo",
+        "keep_here",
+        "photo.keep_here",
+        &[req("ids", Ty::List)],
     )
     .hand(Handoff::Open),
     act(

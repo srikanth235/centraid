@@ -48,11 +48,9 @@ catalog! {
     plain save_occurrence_day = ("Save this day", "Save this day");
     plain occurrence_not_found = ("That event day is no longer available.", "That event day is no longer available.");
     plain recurring_time_edit_blocked = ("Choose an event day to change its time.", "Choose an event day to change its time.");
-    plain more_following = ("Phone calendar", "Phone calendar");
     plain more_import_ics = ("Import .ics", "Import .ics");
     plain more_import_ics_meta = ("Events from a calendar file", "Events from a calendar file");
     plain more_export = ("Export", "Export");
-    plain follow_note = ("Calendar follows your phone calendar on the next pass.", "Calendar follows your phone calendar on the next pass.");
     plain empty_title = ("Nothing scheduled", "Nothing scheduled");
     plain empty_body = ("Add an event or import an .ics file.", "Add an event or import an .ics file.");
     plain empty_calendars_title = ("No calendars yet", "No calendars yet");
@@ -133,6 +131,8 @@ catalog! {
     plain section_guests = ("Guests", "Guests");
     plain reply_in_mail = ("Reply in Mail", "Reply in Mail");
     plain reply_in_mail_failed = ("Mail could not be opened.", "Mail could not be opened.");
+    plain reply_in_calendar = ("Reply in Calendar", "Reply in Calendar");
+    plain reply_in_calendar_failed = ("Calendar could not be opened.", "Calendar could not be opened.");
     plain guest_fallback = ("Guest", "Guest");
     plain guest_invited = ("Invited", "Invited");
     plain guest_accepted = ("Accepted", "Accepted");
@@ -191,7 +191,7 @@ catalog! {
     plain field_icon = ("Icon", "Icon");
     plain icon_none = ("No icon", "No icon");
     plain calendar_create = ("Create", "Create");
-    plain calendar_phone_note = ("Read from your phone. To delete it, stop reading Phone calendars first.", "Read from your phone. To delete it, stop reading Phone calendars first.");
+    plain calendar_phone_note = ("Connected from your phone. To delete it, disconnect Calendar first.", "Connected from your phone. To delete it, disconnect Calendar first.");
     plain field_repeats = ("Repeats", "Repeats");
     plain repeats_chip = ("Repeats {rule}", "Repeats {rule}");
     plain field_reminder = ("Reminder", "Reminder");

@@ -39,9 +39,9 @@ struct KitHeader: View {
     }
 }
 
-/// THE HEADER'S FILLED KEY (#1173): the app's create verb as a `+` in the app's accent (ink in the
-/// shell), the one filled element in the bar. The glass tool key beside it is the system's own.
-/// On iOS 26 the bar draws it as tinted glass; before it, a prominent circle.
+/// THE HEADER'S FILLED KEY (#1173): the app's create verb as a `+` in ink in every app, the one
+/// filled element in the bar. The glass tool key beside it is the system's own. On iOS 26 the bar
+/// draws it as glass tinted in ink; before it, a prominent circle.
 struct KitAccentKey: View {
     let iconKey: String
     let label: String
@@ -49,7 +49,7 @@ struct KitAccentKey: View {
     var enabled: Bool = true
     let action: () -> Void
 
-    @Environment(\.appAccent) private var accent
+    private let accent = AppAccent.shell
 
     var body: some View {
         Button(action: action) {

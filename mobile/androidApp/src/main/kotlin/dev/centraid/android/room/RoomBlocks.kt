@@ -165,6 +165,10 @@ internal fun RoomBlockView(
         block.locker_code != null -> RoomLockerCodeBlock(block.locker_code!!, onTap, modifier)
         block.actions != null -> RoomActionsBlock(block.actions!!, onTap, modifier)
         block.chat_thread != null -> RoomChatThreadBlock(block.chat_thread!!, onTap, onChange, modifier)
+        block.tags != null -> RoomTagsBlock(block.tags!!, onTap, modifier)
+        block.notice != null -> RoomNoticeBlock(block.notice!!, modifier)
+        block.doc_cards != null -> RoomDocCardsBlock(block.doc_cards!!, onTap, modifier)
+        block.photo_crop != null -> PhotoCropCanvas(block.photo_crop!!, onCanvas, modifier)
     }
 }
 
@@ -262,7 +266,8 @@ private fun RoomCheckView(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val accent = appAccent().fill
+    val ink = appAccent("")
+    val accent = ink.fill
     val shape = CircleShape
     Box(
         modifier
@@ -278,7 +283,7 @@ private fun RoomCheckView(
                 Modifier.size(22.dp).clip(shape).background(accent),
                 contentAlignment = Alignment.Center,
             ) {
-                CentraidIcon("Check", tint = Color.White, size = 14.dp)
+                CentraidIcon("Check", tint = ink.onFill, size = 14.dp)
             }
             RoomCheckState.ROOM_CHECK_STATE_MIXED -> Box(
                 Modifier.size(22.dp).clip(shape).background(Surface.fill).border(1.5.dp, Surface.border, shape),
@@ -557,7 +562,7 @@ internal fun RoomRowBlock(
                 RoomPickBox(row.selected, Modifier.padding(start = 12.dp))
             } else if (row.selected) {
                 Box(Modifier.padding(start = 12.dp)) {
-                    CentraidIcon("Check", tint = appAccent().text, size = 16.dp)
+                    CentraidIcon("Check", tint = Surface.ink, size = 16.dp)
                 }
             }
             row.mark?.let { mark ->
@@ -616,7 +621,7 @@ internal fun RoomRowBlock(
     }
 }
 
-/** The round box that leads a row while its room is selecting: the app's fill with a tick when picked. */
+/** The round box that leads a row while its room is selecting: ink with a tick when picked. */
 @Composable
 private fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
     Box(
@@ -625,7 +630,7 @@ private fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
             .clip(CircleShape)
             .then(
                 if (on) {
-                    Modifier.background(appAccent().fill)
+                    Modifier.background(appAccent("").fill)
                 } else {
                     Modifier.border(1.5.dp, Surface.border, CircleShape)
                 },
@@ -633,7 +638,7 @@ private fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
             .clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
-        if (on) CentraidIcon("Check", tint = Color.White, size = 14.dp)
+        if (on) CentraidIcon("Check", tint = appAccent("").onFill, size = 14.dp)
     }
 }
 
@@ -710,7 +715,7 @@ internal fun RoomFactsBlock(
                         style = kitTextStyle(KitType.Row).copy(
                             fontFamily = if (mono) FontFamily.Monospace else kitTextStyle(KitType.Row).fontFamily,
                         ),
-                        color = if (fact.kind == RoomFactKind.ROOM_FACT_KIND_LINK) appAccent().text else Surface.ink,
+                        color = Surface.ink,
                     )
                 }
                 if (fact.reveal_selector_id.isNotEmpty()) {
@@ -837,9 +842,9 @@ internal fun RoomChoiceBlock(
                         Text(
                             current,
                             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                            color = appAccent().text,
+                            color = Surface.ink,
                         )
-                        CentraidIcon("ChevronDown", tint = appAccent().text, size = 12.dp)
+                        CentraidIcon("ChevronDown", tint = Surface.ink, size = 12.dp)
                     }
                     DropdownMenu(
                         expanded = expanded,
@@ -852,7 +857,7 @@ internal fun RoomChoiceBlock(
                                 text = { Text(option.label, color = Surface.ink) },
                                 leadingIcon = {
                                     if (option.selected) {
-                                        CentraidIcon("Check", tint = appAccent().text, size = 16.dp)
+                                        CentraidIcon("Check", tint = Surface.ink, size = 16.dp)
                                     } else {
                                         Spacer(Modifier.size(16.dp))
                                     }
@@ -898,7 +903,7 @@ internal fun RoomChoiceBlock(
                                 text = { Text(option.label, color = Surface.ink) },
                                 leadingIcon = {
                                     if (option.selected) {
-                                        CentraidIcon("Check", tint = appAccent().text, size = 16.dp)
+                                        CentraidIcon("Check", tint = Surface.ink, size = 16.dp)
                                     } else {
                                         Spacer(Modifier.size(16.dp))
                                     }
@@ -1080,7 +1085,7 @@ internal fun RoomProseBlock(
     modifier: Modifier = Modifier,
     card: Boolean = false,
 ) {
-    val linkColor = appAccent().text
+    val linkColor = Surface.ink
     val annotated = remember(prose.text, prose.spans, linkColor) {
         buildAnnotatedString {
             append(prose.text)
@@ -1627,7 +1632,7 @@ private fun RoomDropdownItem(
             }
         },
         leadingIcon = when {
-            item.checked -> ({ CentraidIcon("Check", tint = appAccent().text, size = 16.dp) })
+            item.checked -> ({ CentraidIcon("Check", tint = Surface.ink, size = 16.dp) })
             item.icon.isNotEmpty() -> ({ CentraidIcon(item.icon, tint = if (item.destructive) StateColor.Red.text else Surface.ink, size = 16.dp) })
             else -> null
         },

@@ -1681,7 +1681,6 @@ const INTERNAL_COLUMNS: &[&str] = &[
     "archived",
     "position",
     "starred",
-    "pinned",
     "deleted",
     "deleted at",
     "created at",

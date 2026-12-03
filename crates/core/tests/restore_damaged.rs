@@ -97,7 +97,12 @@ fn a_damaged_vault_is_restored_over_through_a_handle_that_holds_no_vault() {
     );
 
     // THE HANDLE THAT HOLDS NO VAULT: it opened nothing and read nothing.
-    let door = Core::open(CoreConfig::new(&path).without_vault()).expect("a handle with no vault");
+    let door = Core::open(
+        CoreConfig::new(&path)
+            .without_vault()
+            .with_pkarr_relays(Vec::new()),
+    )
+    .expect("a handle with no vault");
     assert!(!door.holds_a_replica());
     assert_eq!(hash_of(&path), damaged_bytes, "the file was not touched");
 

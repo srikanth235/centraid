@@ -473,11 +473,7 @@ fn widgets_of(out: &mut Out, depth: usize, board: &wire::RoomWidgets) {
                 out.line(
                     depth + 2,
                     "day",
-                    &[
-                        ("", q(&day.weekday)),
-                        ("date", q(&day.day_of_month)),
-                        ("foot", q(&day.foot)),
-                    ],
+                    &[("foot", q(&day.foot)), ("nothing", q(&day.nothing))],
                 );
                 for event in &day.events {
                     out.line(
@@ -492,7 +488,7 @@ fn widgets_of(out: &mut Out, depth: usize, board: &wire::RoomWidgets) {
                 }
             }
             Some(wire::room_widget::Face::Checklist(list)) => {
-                out.line(depth + 2, "checklist", &[("caption", q(&list.caption))]);
+                out.line(depth + 2, "checklist", &[]);
                 for title in &list.titles {
                     out.line(depth + 3, "item", &[("", q(title))]);
                 }
@@ -1330,7 +1326,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::CategoryGrid(smart) => {
-            out.line(depth, "category_grid", &[("card", flag(smart.card))]);
+            out.line(depth, "category_grid", &[]);
             for list in smart.tiles.iter().chain(smart.bar.as_ref()) {
                 let glyph = list.glyph.clone().unwrap_or_default();
                 out.line(

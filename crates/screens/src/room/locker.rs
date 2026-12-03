@@ -542,6 +542,7 @@ impl RoomScreen for LockerItemsRoom {
         }
 
         let page = match &self.filter_type {
+            Some(shared) if shared == "shared" => b.reload(&reads::ITEMS, &Args::new(), 500),
             Some(every) if every == "codes" || every == "all" => {
                 b.reload(&reads::ITEMS, &Args::new(), self.page_size())
             }
@@ -577,12 +578,25 @@ impl RoomScreen for LockerItemsRoom {
                 .build();
         }
         let searching = !term.is_empty();
+        // REUSE IS COMPUTED HERE AND NOWHERE ELSE: the core compares the opened passwords in memory
+        // while Locker is open, and what comes back is item ids. Nothing is indexed or stored, and
+        // when none share a password nothing is said.
+        let shared_ids: Vec<String> = if searching
+            || self.filter_type.is_some() && self.filter_type.as_deref() != Some("shared")
+        {
+            Vec::new()
+        } else {
+            b.door.locker_shared_password_items().unwrap_or_default()
+        };
         let filtered: Vec<&reads::LockerItemSummary> = if searching {
             Vec::new()
         } else {
             page.rows
                 .iter()
                 .filter(|item| self.filter_type.as_deref() != Some("codes") || item.has_code)
+                .filter(|item| {
+                    self.filter_type.as_deref() != Some("shared") || shared_ids.contains(&item.id)
+                })
                 .collect()
         };
 
@@ -617,6 +631,22 @@ impl RoomScreen for LockerItemsRoom {
             {
                 out.push(super::locker_tiles::grid(&mut b.sel, EN, counts, TRASH));
             }
+            if self.filter_type.is_none() && !shared_ids.is_empty() {
+                out.push(
+                    blocks::row(
+                        &mut b.sel,
+                        "row/shared",
+                        &fill(
+                            &words::shared_passwords(EN),
+                            &[("n", &shared_ids.len().to_string())],
+                        ),
+                        Handler::Tag("type:shared".to_owned()),
+                    )
+                    .mark(blocks::glyph_mark("Key", "app.locker"))
+                    .chevron()
+                    .into_block(),
+                );
+            }
             if self.filter_type.is_none() {
                 // Home is the tiles and Starred; every item is one tap away under All.
                 let starred_rows = b
@@ -640,9 +670,13 @@ impl RoomScreen for LockerItemsRoom {
                     .iter()
                     .map(|item| item_row(&mut b.sel, item, selecting, b.ui.is_picked(&item.id)))
                     .collect();
+                let heading = if self.filter_type.as_deref() == Some("shared") {
+                    words::shared_passwords_title(EN)
+                } else {
+                    words::tab_items(EN)
+                };
                 let mut section =
-                    blocks::section(&mut b.sel, "section/items", &words::tab_items(EN))
-                        .blocks(rows);
+                    blocks::section(&mut b.sel, "section/items", &heading).blocks(rows);
                 if page.next.is_some() {
                     section = section.next_page(&mut b.sel, "section/items/next");
                 }
@@ -1372,6 +1406,11 @@ struct LockerItemForm {
     /// The item's first address: its row id and value.
     address: Option<(String, String)>,
     tags: Vec<String>,
+    /// The generator's length and symbol choice, and the password it last drew: held only in this
+    /// room, so a relock or leaving drops it with the rest of the editor.
+    gen_length: u32,
+    gen_symbols: bool,
+    generated: Option<Zeroizing<String>>,
 }
 
 struct PasskeyRenameForm {
@@ -1522,7 +1561,88 @@ impl LockerItemForm {
             stored: std::collections::BTreeSet::new(),
             address: None,
             tags: Vec::new(),
+            gen_length: crate::kit::password::DEFAULT_LENGTH,
+            gen_symbols: true,
+            generated: None,
         }
+    }
+
+    /// Draw a password and put it in the password field.
+    fn draw(&mut self, e: &mut Event<'_>) {
+        let value = crate::kit::password::generate_secure(self.gen_length, self.gen_symbols);
+        e.ui.fields.get_or("password", "");
+        if let Some(field) = e.ui.fields.get_mut("password") {
+            field.set(value.as_str());
+        }
+        self.generated = Some(value);
+        self.dirty = true;
+    }
+
+    /// A changed length or symbol choice redraws a password already drawn, so what is shown is
+    /// what the field holds.
+    fn redraw(&mut self, e: &mut Event<'_>) {
+        if self.generated.is_some() {
+            self.draw(e);
+        }
+    }
+
+    fn generator_blocks(&mut self, b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
+        let mut out = vec![
+            blocks::row(
+                &mut b.sel,
+                "gen/make",
+                &if self.generated.is_some() {
+                    words::gen_again(EN)
+                } else {
+                    words::gen_make(EN)
+                },
+                Handler::Tag("gen:make".to_owned()),
+            )
+            .meta(&words::gen_meta(EN))
+            .mark(blocks::glyph_mark("Key", "app.locker"))
+            .into_block(),
+        ];
+        if let Some(value) = &self.generated {
+            let mut fact = blocks::fact(
+                &words::gen_value(EN),
+                value.as_str(),
+                wire::RoomFactKind::Secret,
+            );
+            fact.sealed = false;
+            out.push(blocks::facts(vec![fact]));
+        }
+        let lengths = crate::kit::password::LENGTHS
+            .iter()
+            .map(|length| {
+                blocks::option(
+                    &length.to_string(),
+                    &length.to_string(),
+                    *length == self.gen_length,
+                )
+            })
+            .collect();
+        out.push(blocks::choice_block(blocks::choice(
+            &mut b.sel,
+            "gen/length",
+            &words::gen_length(EN),
+            wire::RoomChoiceStyle::Segmented,
+            false,
+            lengths,
+            "gen:length",
+        )));
+        out.push(blocks::choice_block(blocks::choice(
+            &mut b.sel,
+            "gen/symbols",
+            &words::gen_symbols(EN),
+            wire::RoomChoiceStyle::Segmented,
+            false,
+            vec![
+                blocks::option("on", &words::gen_symbols_on(EN), self.gen_symbols),
+                blocks::option("off", &words::gen_symbols_off(EN), !self.gen_symbols),
+            ],
+            "gen:symbols",
+        )));
+        out
     }
 
     fn load(&mut self, b: &mut Build<'_>, id: &str) {
@@ -1805,6 +1925,10 @@ impl RoomScreen for LockerItemForm {
             },
         );
         blocks_out.push(form::form(entries, Vec::new(), Save::Explicit(save)));
+        if centraid_vault::commands::locker::schema::built_in(&self.item_type, "password").is_some()
+        {
+            blocks_out.extend(self.generator_blocks(b));
+        }
 
         let title = if self.id.is_some() {
             words::item_edit(EN)
@@ -1836,6 +1960,27 @@ impl RoomScreen for LockerItemForm {
         if matches!(input, Input::Text(_)) {
             self.dirty = true;
             return Outcome::default();
+        }
+        match (tag, input) {
+            ("gen:length", Input::Option(choice)) => {
+                if let Ok(length) = choice.parse::<u32>()
+                    && crate::kit::password::LENGTHS.contains(&length)
+                {
+                    self.gen_length = length;
+                    self.redraw(e);
+                }
+                return Outcome::default();
+            }
+            ("gen:symbols", Input::Option(choice)) => {
+                self.gen_symbols = choice == "on";
+                self.redraw(e);
+                return Outcome::default();
+            }
+            ("gen:make", _) => {
+                self.draw(e);
+                return Outcome::default();
+            }
+            _ => {}
         }
         if tag != "item:save" {
             return Outcome::default();

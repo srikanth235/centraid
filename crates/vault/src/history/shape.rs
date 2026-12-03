@@ -260,11 +260,6 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
     ),
     (
         "entity",
-        "pinned_at",
-        "A14: a pin is not an edit; it stamps no revision",
-    ),
-    (
-        "entity",
         "archived_at",
         "A14: an archive is not an edit; it stamps no revision",
     ),
