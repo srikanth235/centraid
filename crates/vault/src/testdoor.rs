@@ -82,6 +82,93 @@ pub fn note_titles(connection: &Connection) -> Vec<String> {
     .collect()
 }
 
+/// How many live (not trashed) entities carry this title.
+#[must_use]
+pub fn live_entities_titled(connection: &Connection, title: &str) -> i64 {
+    connection
+        .query_row(
+            "SELECT COUNT(*) FROM entity WHERE title = ?1 AND deleted_at IS NULL",
+            [title],
+            |row| row.get(0),
+        )
+        .unwrap_or(0)
+}
+
+/// Add `count` notes titled `"{prefix} 1"` … `"{prefix} {count}"` in one stroke, for a test of a
+/// result set larger than a page.
+///
+/// # Errors
+/// SQLite's refusal to write.
+pub fn add_numbered_notes(
+    connection: &Connection,
+    prefix: &str,
+    count: usize,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "WITH RECURSIVE i(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM i WHERE x < ?2) \
+         INSERT INTO entity(id,kind,title,created_at,updated_at) \
+         SELECT unhex(printf('%032x',x)),'note',printf('%s %d',?1,x),1,1 FROM i",
+        rusqlite::params![prefix, count as i64],
+    )?;
+    connection.execute(
+        "INSERT INTO note(id) SELECT id FROM entity WHERE kind = 'note' AND title LIKE ?1 || ' %'",
+        [prefix],
+    )?;
+    Ok(())
+}
+
+/// How many rows a table holds. `table` is a name from the schema, never a member's word.
+#[must_use]
+pub fn table_rows(connection: &Connection, table: &str) -> usize {
+    connection
+        .query_row(&format!("SELECT COUNT(*) FROM \"{table}\""), [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map_or(0, |n| usize::try_from(n).unwrap_or(0))
+}
+
+/// The name of every live person with no birthday, in name order.
+#[must_use]
+pub fn people_without_birthday(connection: &Connection) -> Vec<String> {
+    pairs(
+        connection,
+        "SELECT e.title, e.id FROM person p JOIN entity e ON e.id = p.id \
+         WHERE e.deleted_at IS NULL \
+           AND NOT EXISTS (SELECT 1 FROM person_date d WHERE d.person_id = p.id AND d.kind = 'birthday') \
+         ORDER BY 1",
+    )
+    .into_iter()
+    .map(|(title, _)| title)
+    .collect()
+}
+
+/// When every event starts, as stored.
+#[must_use]
+pub fn event_starts(connection: &Connection) -> Vec<String> {
+    pairs(connection, "SELECT starts, id FROM event")
+        .into_iter()
+        .map(|(starts, _)| starts)
+        .collect()
+}
+
+/// Every Locker password field as `(field id, sealed value)`.
+#[must_use]
+pub fn sealed_passwords(connection: &Connection) -> Vec<(String, String)> {
+    pairs(
+        connection,
+        "SELECT id, value_sealed FROM locker_item_field WHERE field_key = 'password'",
+    )
+}
+
+/// The id of every photo.
+#[must_use]
+pub fn photo_ids(connection: &Connection) -> Vec<String> {
+    pairs(connection, "SELECT id, id FROM photo")
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect()
+}
+
 /// The calendar a founded vault starts with, as `(id, name)`.
 #[must_use]
 pub fn the_founded_calendar(connection: &Connection) -> Option<(String, String)> {

@@ -738,6 +738,7 @@ name = "centraid-demo"
 version = "1.0.0-alpha.0"
 dependencies = [
  "centraid-blobs",
+ "centraid-domain",
  "centraid-identity",
  "centraid-vault",
  "hex",

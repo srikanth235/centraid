@@ -1,8 +1,21 @@
-use centraid_vault::{
-    VaultError,
-    rusqlite::{Connection, OptionalExtension},
-};
+use centraid_domain::apps::{chat, entity, health, money};
+use centraid_domain::read::{Args, Read, ReadError, door::run_on};
+use centraid_vault::{VaultError, rusqlite::Connection};
 use serde_json::{Value, json};
+
+/// The one row a by-key read finds on `conn`, if any: the connection may be a commit's own, so a
+/// preview sees what the commit wrote.
+fn one<R: 'static>(
+    conn: &Connection,
+    read: &Read<R>,
+    args: &Args,
+) -> centraid_vault::Result<Option<R>> {
+    run_on(conn, read, args)
+        .map(|answer| answer.rows.into_iter().next())
+        .map_err(|error: ReadError| VaultError::Invariant {
+            context: error.to_string(),
+        })
+}
 
 pub(super) fn snapshot(conn: &Connection, id: &str) -> centraid_vault::Result<Value> {
     if let Some(key) = id.strip_prefix("aux:") {
@@ -13,25 +26,23 @@ pub(super) fn snapshot(conn: &Connection, id: &str) -> centraid_vault::Result<Va
         return key.state(conn);
     }
     if let Some((thread, ordinal)) = id.strip_prefix("proposal/").and_then(|v| v.split_once('/')) {
-        let thread = centraid_vault::id::parse_id_bytes(thread)?;
         let ordinal: i64 = ordinal.parse().map_err(|_| VaultError::InvalidInput {
             name: "assist.confirm".into(),
             detail: "Invalid originating turn".into(),
         })?;
-        return Ok(conn.query_row("SELECT m.outcome,m.created_at,m.text FROM message m JOIN entity e ON e.id=m.thread_id AND e.deleted_at IS NULL WHERE m.thread_id=?1 AND m.ordinal=?2",centraid_vault::rusqlite::params![thread,ordinal],|r|Ok(json!([r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?]))).optional()?.unwrap_or(Value::Null));
+        let turn = one(
+            conn,
+            &chat::PROPOSAL_TURN,
+            &Args::new().text("thread", thread).int("ordinal", ordinal),
+        )?;
+        return Ok(turn.map_or(Value::Null, |turn| {
+            json!([turn.outcome, turn.created_at, turn.text])
+        }));
     }
-    let bytes = centraid_vault::id::parse_id_bytes(id)?;
-    let flags: Option<EntityFlags> = conn
-        .prepare_cached(
-            "SELECT kind,edit_version,deleted_at,starred_at,archived_at FROM entity WHERE id=?1",
-        )?
-        .query_row([bytes], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })
-        .optional()?;
-    let Some((kind, version, deleted, starred, archived)) = flags else {
+    let Some(marks) = one(conn, &entity::MARKS, &Args::new().text("id", id))? else {
         return Ok(Value::Null);
     };
+    let (kind, version) = (marks.kind, marks.version);
     if kind == "locker_item" || kind == "locker" {
         return Err(VaultError::InvalidInput {
             name: "assist.preview".into(),
@@ -52,9 +63,9 @@ pub(super) fn snapshot(conn: &Connection, id: &str) -> centraid_vault::Result<Va
     let mut state = centraid_vault::history::current_state(conn, id)?.unwrap_or_else(|| json!({}));
     state["kind"] = kind.into();
     state["version"] = version.into();
-    state["trashed"] = deleted.is_some().into();
-    state["starred"] = starred.is_some().into();
-    state["archived"] = archived.is_some().into();
+    state["trashed"] = marks.trashed.into();
+    state["starred"] = marks.starred.into();
+    state["archived"] = marks.archived.into();
     Ok(state)
 }
 
@@ -164,25 +175,37 @@ impl Auxiliary {
                 person,
                 day,
                 metric,
-            } => {
-                let id = centraid_vault::id::parse_id_bytes(person)?;
-                Ok(conn.query_row("SELECT value,manual_value,stated_value,origin_id FROM measurement WHERE person_id=?1 AND day=?2 AND metric=?3",centraid_vault::rusqlite::params![id,day,metric],|r|Ok(json!({"value":r.get::<_,Option<f64>>(0)?,"manual_value":r.get::<_,Option<f64>>(1)?,"stated":r.get::<_,Option<f64>>(2)?,"origin_id":centraid_vault::id::get_opt_id(r,3)?}))).optional()?.unwrap_or(Value::Null))
-            }
-            Self::Budget { category, month } => {
-                let id = centraid_vault::id::parse_id_bytes(category)?;
-                Ok(conn.query_row("SELECT amount_minor,carry FROM budget WHERE category_id=?1 AND month=?2",centraid_vault::rusqlite::params![id,month],|r|Ok(json!({"amount_minor":r.get::<_,i64>(0)?,"carry":r.get::<_,bool>(1)?}))).optional()?.unwrap_or(Value::Null))
-            }
-            Self::Checkpoint { account, day } => {
-                let id = centraid_vault::id::parse_id_bytes(account)?;
-                Ok(conn
-                    .query_row(
-                        "SELECT balance_minor FROM checkpoint WHERE account_id=?1 AND day=?2",
-                        centraid_vault::rusqlite::params![id, day],
-                        |r| r.get::<_, i64>(0),
-                    )
-                    .optional()?
-                    .into())
-            }
+            } => Ok(one(
+                conn,
+                &health::MEASUREMENT_STATE,
+                &Args::new()
+                    .text("person", person)
+                    .day("day", day)
+                    .text("metric", metric),
+            )?
+            .map_or(Value::Null, |row| {
+                json!({
+                    "value": row.value,
+                    "manual_value": row.manual_value,
+                    "stated": row.stated_value,
+                    "origin_id": row.origin_id,
+                })
+            })),
+            Self::Budget { category, month } => Ok(one(
+                conn,
+                &money::BUDGET_STATE,
+                &Args::new().text("category", category).text("month", month),
+            )?
+            .map_or(
+                Value::Null,
+                |row| json!({ "amount_minor": row.amount_minor, "carry": row.carry }),
+            )),
+            Self::Checkpoint { account, day } => Ok(one(
+                conn,
+                &money::CHECKPOINT_BALANCE,
+                &Args::new().text("account", account).day("day", day),
+            )?
+            .map_or(Value::Null, |row| Value::from(row.balance_minor))),
         }
     }
 }
@@ -197,8 +220,21 @@ pub(super) fn protect_measurement(
         detail,
     };
     let check = |person: Option<&str>, day: &str, metric: &str| -> centraid_vault::Result<()> {
-        let person = person.map(centraid_vault::id::parse_id_bytes).transpose()?;
-        let source:Option<String>=conn.query_row("SELECT coalesce(o.label,'the health store') FROM measurement m LEFT JOIN origin o ON o.id=m.origin_id WHERE m.person_id=coalesce(?1,(SELECT self_id FROM vault WHERE id=1)) AND m.day=?2 AND m.metric=?3 AND m.stated_value IS NOT NULL",centraid_vault::rusqlite::params![person,day,metric],|r|r.get(0)).optional()?;
+        let person = match person {
+            Some(person) => person.to_owned(),
+            None => one(conn, &entity::VAULT_INFO, &Args::new())?
+                .map(|vault| vault.self_id)
+                .unwrap_or_default(),
+        };
+        let source = one(
+            conn,
+            &health::STATED_SOURCE,
+            &Args::new()
+                .text("person", person)
+                .day("day", day)
+                .text("metric", metric),
+        )?
+        .map(|row| row.label);
         if let Some(store) = source {
             return Err(reject(format!(
                 "This figure comes from {store}. Change it in {store}."
@@ -338,5 +374,3 @@ pub(super) fn describe(before: &Value, after: &Value) -> String {
     walk(&mut lines, "item", before, after);
     lines.join("\n")
 }
-/// An entity's kind, edit version and its deleted, starred and archived stamps.
-type EntityFlags = (String, i64, Option<i64>, Option<i64>, Option<i64>);
