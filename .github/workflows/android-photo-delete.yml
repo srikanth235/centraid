@@ -57,7 +57,7 @@ jobs:
         run: |
           set -euo pipefail
           sdk="${ANDROID_HOME}/cmdline-tools/latest/bin"
-          yes | "$sdk/sdkmanager" "system-images;android-34;google_apis;x86_64" "emulator" "platform-tools" > /dev/null
+          (yes || true) | "$sdk/sdkmanager" "system-images;android-34;google_apis;x86_64" "emulator" "platform-tools" > /dev/null
           echo no | "$sdk/avdmanager" create avd -n photo -k "system-images;android-34;google_apis;x86_64" --force
           nohup "${ANDROID_HOME}/emulator/emulator" -avd photo -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > emulator.log 2>&1 &
           "${ANDROID_HOME}/platform-tools/adb" wait-for-device
