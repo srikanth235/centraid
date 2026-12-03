@@ -754,7 +754,7 @@ struct RoomRowBlock: View {
                     isOn: Binding(get: { row.toggle.on }, set: { _ in onTap(row.selectorID) })
                 )
                 .labelsHidden()
-                .tint(accent.fill)
+                .tint(AppAccent.shell.fill)
                 .accessibilityIdentifier("\(row.selectorID)-toggle")
             }
             if row.selected, !row.picking {
@@ -798,13 +798,11 @@ extension EnvironmentValues {
 private struct RoomPickBox: View {
     let on: Bool
 
-    @Environment(\.appAccent) private var accent
-
     var body: some View {
         ZStack {
             if on {
-                Circle().fill(accent.fill)
-                CentraidIconView(iconKey: "Check", tint: .white, size: 14)
+                Circle().fill(AppAccent.shell.fill)
+                CentraidIconView(iconKey: "Check", tint: AppAccent.shell.onFill, size: 14)
             } else {
                 Circle().strokeBorder(Surface.border, lineWidth: 1.5)
             }
@@ -949,10 +947,10 @@ struct RoomFactsBlock: View {
         if fact.value.isEmpty, !fact.openSelectorID.isEmpty {
             Button { onTap(fact.openSelectorID) } label: {
                 HStack(spacing: 10) {
-                    CentraidIconView(iconKey: "OpenExternal", tint: accent.text, size: 18)
+                    CentraidIconView(iconKey: "OpenExternal", tint: Surface.ink, size: 18)
                     Text(fact.label)
                         .kitType(.row)
-                        .foregroundStyle(accent.text)
+                        .foregroundStyle(Surface.ink)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 14)
@@ -1078,9 +1076,9 @@ struct RoomChoiceBlock: View {
                         Text(current)
                             .kitType(.row)
                             .fontWeight(.semibold)
-                        CentraidIconView(iconKey: "ChevronDown", tint: accent.text, size: 12)
+                        CentraidIconView(iconKey: "ChevronDown", tint: Surface.ink, size: 12)
                     }
-                    .foregroundStyle(accent.text)
+                    .foregroundStyle(Surface.ink)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                     .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
                     .contentShape(Rectangle())
@@ -1191,8 +1189,6 @@ private struct RoomGlyphTile: View {
     let identifier: String
     let action: () -> Void
 
-    @Environment(\.appAccent) private var accent
-
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Button(action: action) {
@@ -1202,13 +1198,13 @@ private struct RoomGlyphTile: View {
                         .kitType(.meta)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                        .foregroundStyle(option.selected ? accent.onFill : Surface.ink)
+                        .foregroundStyle(option.selected ? AppAccent.shell.onFill : Surface.ink)
                 } else {
-                    CentraidIconView(iconKey: option.id, tint: option.selected ? accent.onFill : Surface.ink, size: 20)
+                    CentraidIconView(iconKey: option.id, tint: option.selected ? AppAccent.shell.onFill : Surface.ink, size: 20)
                 }
             }
             .frame(width: 44, height: 44)
-            .background(option.selected ? accent.fill : Surface.fill, in: shape)
+            .background(option.selected ? AppAccent.shell.fill : Surface.fill, in: shape)
             .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -1780,7 +1776,7 @@ struct RoomTrashBlock: View {
             if !trash.rows.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(trash.rows.enumerated()), id: \.offset) { index, row in
-                        TrashRowView(row: row, accent: accent.text, onTap: onTap)
+                        TrashRowView(row: row, accent: Surface.ink, onTap: onTap)
                             .overlay(alignment: .bottom) {
                                 if index + 1 < trash.rows.count { KitHairline() }
                             }

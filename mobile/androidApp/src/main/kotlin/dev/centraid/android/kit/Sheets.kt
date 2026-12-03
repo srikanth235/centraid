@@ -62,7 +62,7 @@ public fun ConfirmSheet(
         // THE WAY OUT IS A TEXT KEY UNDER THE VERB (the Trash and Cancel-event boards): bold page
         // ink, no outline, the same 50 tall.
         outlines = listOf(
-            SheetOutline(label = cancelLabel, testTag = "confirm-cancel", link = true, pageInk = true, onPress = onDismiss),
+            SheetOutline(label = cancelLabel, testTag = "confirm-cancel", link = true, onPress = onDismiss),
         ),
     ) {
         // R4 (#1209): one amber line above the body, for a photograph no backup device holds

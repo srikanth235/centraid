@@ -43,10 +43,10 @@ struct RoomSheetHeader: View {
                         Text(save.saveLabel)
                             .kitType(.row)
                             .fontWeight(.semibold)
-                            .foregroundStyle(save.saveEnabled ? accent.onFill : Surface.meta)
+                            .foregroundStyle(save.saveEnabled ? AppAccent.shell.onFill : Surface.meta)
                             .padding(.horizontal, 18)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                            .background(save.saveEnabled ? accent.fill : Surface.border, in: Capsule())
+                            .background(save.saveEnabled ? AppAccent.shell.fill : Surface.border, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(!save.saveEnabled)

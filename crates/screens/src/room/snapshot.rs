@@ -1322,7 +1322,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::CategoryGrid(smart) => {
-            out.line(depth, "category_grid", &[("card", flag(smart.card))]);
+            out.line(depth, "category_grid", &[]);
             for list in smart.tiles.iter().chain(smart.bar.as_ref()) {
                 let glyph = list.glyph.clone().unwrap_or_default();
                 out.line(

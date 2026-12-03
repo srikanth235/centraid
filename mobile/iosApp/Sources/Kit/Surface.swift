@@ -202,7 +202,7 @@ struct KitPillButton: View {
     var iconKey: String = ""
     let action: () -> Void
 
-    @Environment(\.appAccent) private var accent
+    private let accent = AppAccent.shell
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {

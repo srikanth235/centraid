@@ -31,40 +31,28 @@ button{font:inherit;color:inherit}
     <button aria-label="Filter and sort" style="width: 48px; height: 48px; border-radius: 24px; border: none; background: none; display: flex; align-items: center; justify-content: center;">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 5h16l-6.5 7.5V19l-3 1.5v-8z" stroke-linejoin="round"></path></svg>
     </button>
-    <button aria-label="New reminder" style="width: 48px; height: 48px; border-radius: 16px; border: none; background: var(--app-reminders-fill); display: flex; align-items: center; justify-content: center;">
+    <button aria-label="New reminder" style="width: 48px; height: 48px; border-radius: 16px; border: none; background: var(--accent); display: flex; align-items: center; justify-content: center;">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
     </button>
   </div>
 
   <!-- part:CategoryGrid variant="android" t0="5" t1="14" t2="31" t3="3" -->
-  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 8px 16px 0;">
-    <a href="TodayDark.dc.html" style="text-decoration: none; color: var(--on-fill); background: var(--list-blue); border-radius: 24px; padding: 16px; height: 96px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
-      <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M3 10h18"></path></svg>
-        <span data-slot="t0" style="font-size: 28px; font-weight: 500; line-height: 32px;">5</span>
-      </div>
-      <span style="font-size: 16px; font-weight: 500;">Today</span>
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 16px;">
+    <a href="TodayDark.dc.html" style="text-decoration: none; color: var(--text-ink); background: var(--surface-card); border-radius: 16px; padding: 12px; height: 76px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
+      <div style="display: flex; justify-content: space-between;"><span style="width: 30px; height: 30px; border-radius: 15px; background: var(--list-blue); display: flex; align-items: center; justify-content: center;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M3 10h18"></path></svg></span><span data-slot="t0" style="font-size: 22px; font-weight: 700;">5</span></div>
+      <span style="font-size: 15px; font-weight: 500;">Today</span>
     </a>
-    <div style="color: var(--on-fill); background: var(--list-raspberry); border-radius: 24px; padding: 16px; height: 96px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
-      <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01"></path></svg>
-        <span data-slot="t1" style="font-size: 28px; font-weight: 500; line-height: 32px;">14</span>
-      </div>
-      <span style="font-size: 16px; font-weight: 500;">Scheduled</span>
+    <div style=" background: var(--surface-card); border-radius: 16px; padding: 12px; height: 76px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
+      <div style="display: flex; justify-content: space-between;"><span style="width: 30px; height: 30px; border-radius: 15px; background: var(--list-violet); display: flex; align-items: center; justify-content: center;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01"></path></svg></span><span data-slot="t1" style="font-size: 22px; font-weight: 700;">14</span></div>
+      <span style="font-size: 15px; font-weight: 500;">Scheduled</span>
     </div>
-    <div style="color: var(--on-fill); background: var(--chip-graphite); border-radius: 24px; padding: 16px; height: 96px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
-      <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" aria-hidden="true"><path d="M3 13l3-8h12l3 8v6H3z"></path><path d="M3 13h5l1 2h6l1-2h5"></path></svg>
-        <span data-slot="t2" style="font-size: 28px; font-weight: 500; line-height: 32px;">31</span>
-      </div>
-      <span style="font-size: 16px; font-weight: 500;">All</span>
+    <div style=" background: var(--surface-card); border-radius: 16px; padding: 12px; height: 76px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
+      <div style="display: flex; justify-content: space-between;"><span style="width: 30px; height: 30px; border-radius: 15px; background: var(--list-graphite); display: flex; align-items: center; justify-content: center;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l3-8h12l3 8v6H3z"></path><path d="M3 13h5l1 2h6l1-2h5"></path></svg></span><span data-slot="t2" style="font-size: 22px; font-weight: 700;">31</span></div>
+      <span style="font-size: 15px; font-weight: 500;">All</span>
     </div>
-    <div style="color: var(--on-fill); background: var(--state-amber-fill); border-radius: 24px; padding: 16px; height: 96px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
-      <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" aria-hidden="true"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.4 6.5 20.3l1-6.2L3 9.7l6.2-.9z"></path></svg>
-        <span data-slot="t3" style="font-size: 28px; font-weight: 500; line-height: 32px;">3</span>
-      </div>
-      <span style="font-size: 16px; font-weight: 500;">Starred</span>
+    <div style=" background: var(--surface-card); border-radius: 16px; padding: 12px; height: 76px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
+      <div style="display: flex; justify-content: space-between;"><span style="width: 30px; height: 30px; border-radius: 15px; background: var(--list-mustard); display: flex; align-items: center; justify-content: center;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.4 6.5 20.3l1-6.2L3 9.7l6.2-.9z"></path></svg></span><span data-slot="t3" style="font-size: 22px; font-weight: 700;">3</span></div>
+      <span style="font-size: 15px; font-weight: 500;">Starred</span>
     </div>
     <div style="grid-column: span 2; color: var(--on-fill); background: var(--chip-slate); border-radius: 24px; padding: 0 16px; height: 64px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between;">
       <div style="display: flex; align-items: center; gap: 12px;">
@@ -76,7 +64,7 @@ button{font:inherit;color:inherit}
   </div>
   <!-- /part -->
 
-  <h2 style="margin: 24px 32px 8px; font-size: 14px; font-weight: 600; letter-spacing: 0.1px; color: var(--app-reminders);">My Lists</h2>
+  <h2 style="margin: 24px 32px 8px; font-size: 14px; font-weight: 600; letter-spacing: 0.1px; color: var(--text-ink);">My Lists</h2>
   <div style="margin: 0 16px; display: flex; flex-direction: column; gap: 2px;">
     <a href="ListDark.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 16px; min-height: 56px; padding: 0 16px; background: var(--surface-fill); border-radius: 20px 20px 4px 4px;">
       <span style="width: 40px; height: 40px; border-radius: 20px; background: var(--app-reminders-fill); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 12h.01M4 6h.01M4 18h.01M9 6h11M9 12h11M9 18h11"></path></svg></span>
@@ -103,8 +91,8 @@ button{font:inherit;color:inherit}
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-body)" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
     </a>
   </div>
-  <button style="margin: 12px 16px 0; height: 40px; padding: 0 16px 0 12px; border: none; border-radius: 20px; background: none; color: var(--app-reminders); font-size: 14px; font-weight: 500; display: flex; align-items: center; gap: 8px;">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--app-reminders)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Add List
+  <button style="margin: 12px 16px 0; height: 40px; padding: 0 16px 0 12px; border: none; border-radius: 20px; background: none; color: var(--text-ink); font-size: 14px; font-weight: 500; display: flex; align-items: center; gap: 8px;">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Add List
   </button>
 
   <div style="position: absolute; left: 18px; right: 18px; bottom: 21px; height: 54px; display: flex; align-items: center; gap: 8px;">
@@ -123,7 +111,7 @@ button{font:inherit;color:inherit}
   <div role="group" aria-label="Quick add" style="position: absolute; left: 16px; right: 16px; bottom: 80px; min-height: 52px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 4px 14px; border: 1px solid var(--surface-border); border-radius: 26px; background: var(--surface-plain-page);">
     <span aria-hidden="true" style="font-size: 20px; color: var(--text-meta);">+</span>
     <input id="reminders-quick-add" type="text" role="textbox" aria-label="Add to Inbox" value="Water the plants" style="flex: 1; min-width: 0; border: none; outline: none; background: transparent; color: var(--text-ink); font: 16px 'Roboto Flex', Roboto, system-ui, sans-serif;">
-    <button aria-label="Add reminder" style="height: 40px; padding: 0 14px; border: none; border-radius: 20px; background: var(--app-reminders-fill); color: var(--on-fill); font: 600 14px 'Roboto Flex', Roboto, system-ui, sans-serif;">Add</button>
+    <button aria-label="Add reminder" style="height: 40px; padding: 0 14px; border: none; border-radius: 20px; background: var(--accent); color: var(--on-accent); font: 600 14px 'Roboto Flex', Roboto, system-ui, sans-serif;">Add</button>
   </div>
   <div aria-hidden="true" style="position: absolute; left: 152px; bottom: 6px; width: 108px; height: 4px; border-radius: 2px; background: var(--chip-ink);"></div>
 </div>
