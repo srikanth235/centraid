@@ -348,6 +348,11 @@ pub trait Door {
         true
     }
 
+    /// The shell's platform, `ios` or `android`; empty until a room is opened with it.
+    fn platform(&self) -> String {
+        String::new()
+    }
+
     /// What the phone last said of itself (`RoomRequest.facts`); `None` before it has.
     fn device_facts(&self) -> Option<wire::RoomDeviceFacts> {
         None

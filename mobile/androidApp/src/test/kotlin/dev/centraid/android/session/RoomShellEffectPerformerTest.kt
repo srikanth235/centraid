@@ -41,6 +41,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RoomShellEffectPerformerTest {
@@ -101,6 +103,17 @@ class RoomShellEffectPerformerTest {
         assertEquals(listOf(6L, 13L), results.filter { it.failed?.reason == EffectReason.FAILED }.map { it.effect_id }.sorted())
         assertEquals(listOf(1L), follow.map { it.ask_id })
         assertEquals(1, follow.size)
+    }
+
+    @Test
+    fun aRoomMayOpenTheWebMailAndCalendarEventsOnly() {
+        assertTrue(phoneOpenable("https://example.org/pay"))
+        assertTrue(phoneOpenable("mailto:ada@example.org"))
+        assertTrue(phoneOpenable("content://com.android.calendar/events/42"))
+        assertFalse(phoneOpenable("content://com.android.contacts/contacts/1"))
+        assertFalse(phoneOpenable("file:///data/data/dev.centraid/vault.db"))
+        assertFalse(phoneOpenable("calshow:0"))
+        assertFalse(phoneOpenable("not an address"))
     }
 
     @Test

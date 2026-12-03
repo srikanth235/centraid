@@ -76,7 +76,7 @@ class FollowReadersTest {
                     addRow(
                         arrayOf<Any?>(
                             19L, "Standup", start, null, "PT1H", "UTC", 0,
-                            "", "", "FREQ=WEEKLY", CalendarContract.Events.AVAILABILITY_BUSY, "event-19",
+                            "", "", "FREQ=WEEKLY", CalendarContract.Events.AVAILABILITY_BUSY, "event-19", 0, null,
                         ),
                     )
                 }
@@ -96,6 +96,57 @@ class FollowReadersTest {
             .atZone(ZoneId.of("UTC")).toLocalDateTime().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
 
         assertEquals(expectedEnd, fields.getString("ends"))
+    }
+
+    @Test
+    fun aUidResolvesToItsCalendarRowOrToNothing() {
+        val found: PhoneStoreQuery = { _, projection, _, args, _ ->
+            MatrixCursor(projection).apply { if (args?.firstOrNull() == "event-7") addRow(arrayOf<Any?>(7L)) }
+        }
+        assertEquals(7L, calendarRowOf(found, "event-7"))
+        assertEquals(null, calendarRowOf(found, "gone"))
+        assertEquals(null, calendarRowOf({ _, _, _, _, _ -> throw SecurityException("no READ_CALENDAR") }, "event-7"))
+    }
+
+    @Test
+    fun anInvitedEventStatesItsGuestsAndMarksTheOrganizer() {
+        val start = System.currentTimeMillis()
+        val query: PhoneStoreQuery = { uri, projection, _, _, _ ->
+            when (uri) {
+                CalendarContract.Calendars.CONTENT_URI -> MatrixCursor(projection).apply {
+                    addRow(arrayOf<Any?>(3L, "Work", "local", "member", "work-calendar"))
+                }
+                CalendarContract.Events.CONTENT_URI -> MatrixCursor(projection).apply {
+                    addRow(
+                        arrayOf<Any?>(
+                            7L, "Review", start, start + 3_600_000L, null, "UTC", 0,
+                            "", "", null, CalendarContract.Events.AVAILABILITY_BUSY, "event-7", 1, "alex@example.com",
+                        ),
+                    )
+                }
+                CalendarContract.Attendees.CONTENT_URI -> MatrixCursor(projection).apply {
+                    addRow(arrayOf<Any?>("Alex", "alex@example.com", CalendarContract.Attendees.ATTENDEE_STATUS_ACCEPTED, CalendarContract.Attendees.RELATIONSHIP_NONE))
+                    addRow(arrayOf<Any?>("Me", "me@example.com", CalendarContract.Attendees.ATTENDEE_STATUS_INVITED, CalendarContract.Attendees.RELATIONSHIP_ATTENDEE))
+                }
+                else -> error("Unexpected Calendar provider URI: $uri")
+            }
+        }
+        val snapshot = JSONObject(
+            FollowReaders.calendar(
+                RuntimeEnvironment.getApplication(),
+                ShellStoreRead(days_back = 30, days_on = 60),
+                ZoneId.of("UTC"),
+                query,
+            ),
+        ).getJSONArray("snapshots").getJSONObject(0)
+        val guests = snapshot.getJSONArray("records").getJSONObject(0)
+            .getJSONObject("fields").getJSONArray("attendees")
+
+        assertEquals(2, guests.length())
+        assertEquals("accepted", guests.getJSONObject(0).getString("state"))
+        assertEquals(true, guests.getJSONObject(0).optBoolean("organizer"))
+        assertEquals("needs-action", guests.getJSONObject(1).getString("state"))
+        assertEquals(false, guests.getJSONObject(1).has("organizer"))
     }
 
     @Test

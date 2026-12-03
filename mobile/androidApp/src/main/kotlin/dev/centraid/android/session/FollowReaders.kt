@@ -500,6 +500,8 @@ internal object FollowReaders {
                         CalendarContract.Events.RRULE,
                         CalendarContract.Events.AVAILABILITY,
                         CalendarContract.Events.UID_2445,
+                        CalendarContract.Events.HAS_ATTENDEE_DATA,
+                        CalendarContract.Events.ORGANIZER,
                     ),
                     selection,
                     args,
@@ -527,6 +529,9 @@ internal object FollowReaders {
                             .put("location", events.string(8).jsonValue())
                             .put("busy", if (events.getInt(10) == CalendarContract.Events.AVAILABILITY_FREE) 0 else 1)
                         val uid = events.string(11)
+                        if (events.getInt(12) != 0) {
+                            fields.put("attendees", calendarAttendees(query, eventId, events.string(13)))
+                        }
                         records.put(JSONObject()
                             .put("external_id", PhoneOrigins.eventId(uid, eventId))
                             .put("fields", fields))
@@ -541,6 +546,46 @@ internal object FollowReaders {
             }
         }
         return JSONObject().put("snapshots", snapshots).toString()
+    }
+
+    private fun calendarAttendees(query: PhoneStoreQuery, eventId: Long, organizerEmail: String?): JSONArray {
+        val guests = JSONArray()
+        var organizerSeen = false
+        readQuery(
+            query,
+            CalendarContract.Attendees.CONTENT_URI,
+            arrayOf(
+                CalendarContract.Attendees.ATTENDEE_NAME,
+                CalendarContract.Attendees.ATTENDEE_EMAIL,
+                CalendarContract.Attendees.ATTENDEE_STATUS,
+                CalendarContract.Attendees.ATTENDEE_RELATIONSHIP,
+            ),
+            "${CalendarContract.Attendees.EVENT_ID} = ?",
+            arrayOf(eventId.toString()),
+            null,
+        ).use { attendees ->
+            while (attendees.moveToNext()) {
+                val email = attendees.string(1)?.trim().orEmpty()
+                if (email.isEmpty()) continue
+                val guest = JSONObject().put("email", email).put("state", attendeeState(attendees.getInt(2)))
+                attendees.string(0)?.takeIf(String::isNotBlank)?.let { guest.put("name", it) }
+                val organizes = attendees.getInt(3) == CalendarContract.Attendees.RELATIONSHIP_ORGANIZER ||
+                    email.equals(organizerEmail?.trim(), ignoreCase = true)
+                if (organizes && !organizerSeen) {
+                    organizerSeen = true
+                    guest.put("organizer", true)
+                }
+                guests.put(guest)
+            }
+        }
+        return guests
+    }
+
+    private fun attendeeState(status: Int): String = when (status) {
+        CalendarContract.Attendees.ATTENDEE_STATUS_ACCEPTED -> "accepted"
+        CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED -> "declined"
+        CalendarContract.Attendees.ATTENDEE_STATUS_TENTATIVE -> "tentative"
+        else -> "needs-action"
     }
 
     private fun eventTime(milliseconds: Long, timeZone: String?, allDay: Boolean, fallback: ZoneId): String {

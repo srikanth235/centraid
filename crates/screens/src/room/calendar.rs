@@ -86,6 +86,7 @@ pub fn registry() -> Registry {
                         occurrence: Some(occurrence.to_owned()),
                         expected_rev: None,
                         reply_to: None,
+                        reply_failed: String::new(),
                     }));
                 }
                 if let Some(id) = rest.strip_suffix("/link") {
@@ -108,6 +109,7 @@ pub fn registry() -> Registry {
                     occurrence: None,
                     expected_rev: None,
                     reply_to: None,
+                    reply_failed: String::new(),
                 }));
             }
             None
@@ -2425,8 +2427,11 @@ struct EventDetailRoom {
     id: String,
     occurrence: Option<String>,
     expected_rev: Option<i64>,
-    /// The organizer's `mailto:` for an invite, which "Reply in Mail" opens.
+    /// What "Reply in Calendar" opens for an invite from the phone's calendar, or "Reply in Mail"
+    /// opens (the organizer's `mailto:`) for any other invite.
     reply_to: Option<String>,
+    /// What the status line says when the phone cannot open it.
+    reply_failed: String,
 }
 
 impl RoomScreen for EventDetailRoom {
@@ -2822,22 +2827,51 @@ impl RoomScreen for EventDetailRoom {
                 .blocks(guest_rows);
             content.push(sec.into_block());
         }
-        self.reply_to = guests
-            .iter()
-            .find(|g| g.organizer)
-            .and_then(|g| g.address.as_deref())
-            .and_then(|address| mailto(address, &event.title));
-        if self.reply_to.is_some() {
-            content.push(
-                blocks::row(
-                    &mut b.sel,
-                    "reply",
-                    &words::reply_in_mail(EN),
-                    Handler::Tag("event:reply".to_owned()),
+        let differences = match b.run(
+            &entity_reads::PHONE_DIFFERENCES,
+            &Args::new().text("id", &event.id),
+        ) {
+            Ok(answer) => answer,
+            Err(error) => return event_detail_failed(b, &self.key(), &error.0),
+        };
+        let owner = super::health::owner_id(b).unwrap_or_default();
+        let organizer = guests.iter().find(|g| g.organizer);
+        let phone_source = differences.rows.iter().find(|s| s.system == "calendar");
+        let (reply_to, reply_label, reply_failed) = match (organizer, phone_source) {
+            (Some(organizer), Some(source))
+                if organizer.person_id.as_deref().is_none_or(|id| id != owner) =>
+            {
+                let url = occurrence_start_ms(b.door, &event).and_then(|start| {
+                    phone_calendar_url(&b.door.platform(), &source.external_id, start)
+                });
+                (
+                    url,
+                    words::reply_in_calendar(EN),
+                    words::reply_in_calendar_failed(EN),
                 )
-                .into_block(),
+            }
+            (Some(organizer), None) => (
+                organizer
+                    .address
+                    .as_deref()
+                    .and_then(|address| mailto(address, &event.title)),
+                words::reply_in_mail(EN),
+                words::reply_in_mail_failed(EN),
+            ),
+            _ => (None, String::new(), String::new()),
+        };
+        self.reply_to = reply_to;
+        if self.reply_to.is_some() {
+            let reply = blocks::action(
+                &mut b.sel,
+                "reply",
+                &reply_label,
+                "Calendar",
+                Handler::Tag("event:reply".to_owned()),
             );
+            content.push(blocks::action_pills(vec![reply]));
         }
+        self.reply_failed = reply_failed;
 
         if !alerts.is_empty() {
             let alert_rows: Vec<wire::RoomBlock> = alerts
@@ -2944,13 +2978,6 @@ impl RoomScreen for EventDetailRoom {
             content.push(blocks::origin(&mut b.sel, &line, None));
         }
 
-        let differences = match b.run(
-            &entity_reads::PHONE_DIFFERENCES,
-            &Args::new().text("id", &event.id),
-        ) {
-            Ok(answer) => answer,
-            Err(error) => return event_detail_failed(b, &self.key(), &error.0),
-        };
         for source in differences
             .rows
             .iter()
@@ -3098,7 +3125,7 @@ impl RoomScreen for EventDetailRoom {
                         Some(wire::shell_effect_result::Outcome::Done(_))
                     ) =>
                 {
-                    Outcome::refuse(&words::reply_in_mail_failed(EN))
+                    Outcome::refuse(&self.reply_failed)
                 }
                 _ => Outcome::default(),
             };
@@ -5536,19 +5563,66 @@ fn mailto(address: &str, title: &str) -> Option<String> {
     {
         return None;
     }
-    let mut subject = String::new();
-    for byte in title.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            subject.push(char::from(byte));
-        } else {
-            subject.push_str(&format!("%{byte:02X}"));
-        }
-    }
+    let subject = percent_encode(title);
     Some(if subject.is_empty() {
         format!("mailto:{address}")
     } else {
         format!("mailto:{address}?subject={subject}")
     })
+}
+
+/// Seconds between 1970-01-01 and 2001-01-01, the epoch of iOS's `calshow:` addresses.
+const CALSHOW_EPOCH_UNIX_SECONDS: i64 = 978_307_200;
+
+/// The instant the event, or the occurrence being shown, starts at. `None` when the start does
+/// not resolve.
+fn occurrence_start_ms(door: &dyn Door, event: &reads::EventDetail) -> Option<i64> {
+    use centraid_vault::time::recurrence::parse_instant_ms;
+    match event.timing.as_str() {
+        "zoned" => parse_instant_ms(&event.starts),
+        "all-day" => parse_instant_ms(&door.day_start(event.starts.get(..10)?)),
+        _ => parse_instant_ms(&door.resolve_wall_time(&event.starts).ok()?.instant),
+    }
+}
+
+/// Where the phone's own Calendar opens an event the phone stated. iOS cannot open one event, so
+/// it opens the day the occurrence starts on. Android opens the event by its row id, which a
+/// `local:` source id carries; for a `uid:` one the address names the event's iCalendar UID and
+/// the shell finds the row. `None` for any other platform or source id.
+fn phone_calendar_url(platform: &str, external_id: &str, start_ms: i64) -> Option<String> {
+    match platform {
+        "ios" => Some(format!(
+            "calshow:{}",
+            start_ms.div_euclid(1000) - CALSHOW_EPOCH_UNIX_SECONDS
+        )),
+        "android" => {
+            if let Some(row) = external_id.strip_prefix("local:") {
+                (!row.is_empty() && row.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| format!("content://com.android.calendar/events/{row}"))
+            } else {
+                let uid = external_id
+                    .strip_prefix("uid:")
+                    .filter(|uid| !uid.is_empty())?;
+                Some(format!(
+                    "content://com.android.calendar/events?uid={}",
+                    percent_encode(uid)
+                ))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn percent_encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -5662,5 +5736,51 @@ mod day_alert_tests {
         assert_eq!(day_alert_label(0, true), "On the day, 09:00");
         assert_eq!(day_alert_label(0, false), "At time");
         assert_eq!(EventForm::new_event(None).alert, "10");
+    }
+}
+
+#[cfg(test)]
+mod phone_calendar_url_tests {
+    use super::phone_calendar_url;
+
+    #[test]
+    fn ios_opens_the_day_by_seconds_since_2001() {
+        assert_eq!(
+            phone_calendar_url("ios", "ABC#1", 978_307_200_000).as_deref(),
+            Some("calshow:0")
+        );
+        assert_eq!(
+            phone_calendar_url("ios", "ABC", 1_781_532_000_000).as_deref(),
+            Some("calshow:803224800")
+        );
+        assert_eq!(
+            phone_calendar_url("ios", "ABC", 978_307_199_000).as_deref(),
+            Some("calshow:-1")
+        );
+    }
+
+    #[test]
+    fn android_opens_the_event_by_its_row_id() {
+        assert_eq!(
+            phone_calendar_url("android", "local:42", 0).as_deref(),
+            Some("content://com.android.calendar/events/42")
+        );
+        assert_eq!(phone_calendar_url("android", "local:", 0), None);
+        assert_eq!(phone_calendar_url("android", "local:4/../x", 0), None);
+        assert_eq!(phone_calendar_url("android", "other:abc", 0), None);
+        assert_eq!(phone_calendar_url("android", "uid:", 0), None);
+    }
+
+    #[test]
+    fn android_names_a_uid_event_for_the_shell_to_find() {
+        assert_eq!(
+            phone_calendar_url("android", "uid:a b&c@x.org", 0).as_deref(),
+            Some("content://com.android.calendar/events?uid=a%20b%26c%40x.org")
+        );
+    }
+
+    #[test]
+    fn an_unknown_platform_has_no_address() {
+        assert_eq!(phone_calendar_url("", "local:42", 0), None);
     }
 }

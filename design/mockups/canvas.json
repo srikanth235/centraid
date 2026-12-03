@@ -1857,6 +1857,22 @@
       "x": 5170,
       "y": 3480
     },
+    "EventInvite.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "14 · Event invite, Reply in Calendar",
+      "w": 390,
+      "x": 7990,
+      "y": 3480
+    },
+    "EventInviteDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "14 · Event invite, Reply in Calendar · dark",
+      "w": 390,
+      "x": 7990,
+      "y": 3480
+    },
     "EventOccurrenceEdit.dc.html": {
       "h": 844,
       "page": "light",
@@ -6162,6 +6178,7 @@
     "EventEditorRows.dc.html",
     "EventOccurrenceEdit.dc.html",
     "EventCancelConfirm.dc.html",
+    "EventInvite.dc.html",
     "ImportReminders.dc.html",
     "Locker.dc.html",
     "LockerItem.dc.html",
