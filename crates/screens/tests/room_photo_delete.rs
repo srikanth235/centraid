@@ -457,7 +457,7 @@ fn review(handle: &Handle) -> String {
 }
 
 #[test]
-fn the_review_lists_only_what_a_complete_read_lost_and_delete_here_or_keep_settles_it() {
+fn the_review_lists_only_what_the_platform_said_was_deleted_and_delete_here_or_keep_settles_it() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     let refs: Vec<String> = (0..12).map(|n| format!("lib-{n}")).collect();
@@ -465,13 +465,30 @@ fn the_review_lists_only_what_a_complete_read_lost_and_delete_here_or_keep_settl
     follow_pass(&handle, true, &all);
     assert!(review(&handle).contains("Nothing was deleted on your phone"));
 
-    // A partial read, or one that lost most of what the vault follows, marks nothing.
+    // A walk that lists only some photographs, complete or not, says nothing about the rest.
     follow_pass(&handle, false, &all[..1]);
-    follow_pass(&handle, true, &all[..1]);
+    follow_pass(&handle, true, &all[..10]);
     assert!(review(&handle).contains("Nothing was deleted on your phone"));
 
-    // A complete read that lost two is believed.
-    follow_pass(&handle, true, &all[..10]);
+    // The platform's deletion signal marks the two it names.
+    let done = handle
+        .command(
+            "follow.camera_roll",
+            &json!({
+                "origin": {"ref": "camera-roll", "label": "Camera roll", "device_id": "this-phone"},
+                "records": [],
+                "gone": ["lib-10", "lib-11"],
+                "complete": false
+            }),
+            "gone-signal",
+        )
+        .expect("follow.camera_roll");
+    assert_eq!(
+        done.status,
+        centraid_vault::CommandStatus::Executed,
+        "{:?}",
+        done.reason
+    );
     let listed = review(&handle);
     assert_eq!(listed.matches("row #roll/").count(), 2, "{listed}");
 

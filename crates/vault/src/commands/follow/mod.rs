@@ -183,8 +183,9 @@ pub enum Gone {
     Forget,
     /// Keep the row and its source and mark the source gone (`gone_at`): the phone no longer holds
     /// the record, which the vault says rather than forgets (the camera roll's "Deleted on your
-    /// phone"). A complete read that lists the record again clears the mark; a doubted read marks
-    /// nothing.
+    /// phone"). Only the platform's deletion signal (`gone`) marks: a camera-roll pass is a cursor walk, so a
+    /// `complete` page proves nothing about what it did not list. A read that lists the record again
+    /// clears the mark.
     Mark,
     /// Nothing: a record's absence says nothing (a statement line is never
     /// removed, a month later's statement does not hold this month's).

@@ -541,11 +541,18 @@ fn a_trashed_photograph_stays_trashed_and_a_purged_one_is_never_added_again() {
     );
     assert_eq!(rescan["added"], json!(0));
     assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM photo", &[]), 1);
-    // The phone deleting its photograph is the vault's to keep (a complete read finds it absent).
+    // The phone deleting its photograph is the vault's to keep: a complete page that does not list it
+    // says nothing, the platform's deletion signal marks it and nothing is trashed.
     let w2 = world("dpf_kept");
     roll(&w2, None, true, vec![shot("L1", "one", json!({}))]);
     let kept = entity_of(&w2, "L1");
-    let gone = roll(&w2, None, true, vec![]);
+    let page = roll(&w2, None, true, vec![]);
+    assert_eq!(
+        page["forgotten"],
+        json!(0),
+        "a complete page proves no absence"
+    );
+    let gone = gone_list(&w2, &["L1"]);
     assert_eq!(gone["forgotten"], json!(1));
     assert!(!trashed(&w2, &kept), "the vault outlives the phone's roll");
     assert_eq!(
@@ -555,12 +562,25 @@ fn a_trashed_photograph_stays_trashed_and_a_purged_one_is_never_added_again() {
     );
 }
 
+fn gone_list(w: &World, ids: &[&str]) -> Value {
+    w.ok(
+        "follow.camera_roll",
+        json!({
+            "origin": { "ref": "camera-roll", "label": "Camera roll", "device_id": "phone-a" },
+            "records": [],
+            "gone": ids,
+            "complete": false
+        }),
+    )
+}
+
 fn marked(w: &World) -> i64 {
     w.one::<i64>("SELECT COUNT(*) FROM source WHERE gone_at IS NOT NULL", &[])
 }
 
 #[test]
-fn a_photo_gone_from_a_complete_read_is_marked_and_a_read_that_lists_it_again_clears_the_mark() {
+fn a_photo_the_platform_says_was_deleted_is_marked_once_and_a_read_that_lists_it_again_clears_the_mark()
+ {
     let w = world("dpf_mark_clear");
     roll(
         &w,
@@ -568,42 +588,31 @@ fn a_photo_gone_from_a_complete_read_is_marked_and_a_read_that_lists_it_again_cl
         true,
         vec![shot("L1", "one", json!({})), shot("L2", "two", json!({}))],
     );
-    let gone = roll(&w, None, true, vec![shot("L2", "two", json!({}))]);
+    let gone = gone_list(&w, &["L1"]);
     assert_eq!(gone["forgotten"], json!(1), "{gone}");
     assert_eq!(marked(&w), 1);
     let one = entity_of(&w, "L1");
     assert!(!trashed(&w, &one), "marking trashes nothing");
 
-    let again = roll(&w, None, true, vec![shot("L2", "two", json!({}))]);
+    let again = gone_list(&w, &["L1"]);
     assert_eq!(again["forgotten"], json!(0), "a mark is written once");
     assert_eq!(marked(&w), 1);
 
-    roll(
-        &w,
-        None,
-        true,
-        vec![shot("L1", "one", json!({})), shot("L2", "two", json!({}))],
-    );
+    roll(&w, None, false, vec![shot("L1", "one", json!({}))]);
     assert_eq!(marked(&w), 0, "the photo is in the roll again");
 }
 
 #[test]
-fn an_incomplete_or_doubted_read_marks_nothing() {
-    let w = world("dpf_mark_doubted");
+fn a_walk_that_does_not_list_a_photo_marks_nothing_however_complete_it_calls_itself() {
+    let w = world("dpf_mark_walk");
     let many: Vec<Value> = (0..12)
         .map(|n| shot(&format!("L{n}"), &format!("seed{n}"), json!({})))
         .collect();
     roll(&w, None, true, many.clone());
-    // A read that is not complete (limited access, a refused or partial read) says nothing.
     roll(&w, None, false, vec![many[0].clone()]);
-    assert_eq!(marked(&w), 0, "absent is not deleted");
-    // A complete read that lost most of what the vault follows is doubted: nothing is marked.
-    let doubted = roll(&w, None, true, vec![many[0].clone()]);
-    assert!(doubted["doubted"].as_u64().unwrap_or(0) > 0, "{doubted}");
-    assert_eq!(marked(&w), 0);
-    // A complete read that lost only a few is believed.
+    roll(&w, None, true, vec![many[0].clone()]);
     roll(&w, None, true, many[..10].to_vec());
-    assert_eq!(marked(&w), 2);
+    assert_eq!(marked(&w), 0, "absent from a cursor walk is not deleted");
 }
 
 #[test]

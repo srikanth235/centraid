@@ -1279,7 +1279,6 @@ struct Followed {
     device_id: Option<String>,
     entity_id: Option<String>,
     stated: Json,
-    gone_at: Option<i64>,
 }
 
 /// Whether a row is dated before the read began, so the read could not have held
@@ -1344,7 +1343,7 @@ fn settle_absent(
     let origin_id_bytes = crate::id::parse_id_bytes(&origin.id)?;
     let rows: Vec<Followed> = connection
         .prepare(
-            "SELECT id, external_id, device_id, entity_id, stated, gone_at FROM source
+            "SELECT id, external_id, device_id, entity_id, stated FROM source
               WHERE origin_id = ?1",
         )?
         .query_map([origin_id_bytes.as_slice()], |row| {
@@ -1358,7 +1357,6 @@ fn settle_absent(
                     .as_deref()
                     .and_then(|value| serde_json::from_str(value).ok())
                     .unwrap_or(Json::Null),
-                gone_at: row.get(5)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1376,14 +1374,13 @@ fn settle_absent(
     let other_phone = |row: &Followed| row.device_id.is_some() && row.device_id != origin.device;
 
     // THE ONE GUARD: how much of what this read could have held did it lose?
-    if matches!(map.gone, Gone::Trash | Gone::Mark) {
+    if map.gone == Gone::Trash {
         let (mut followed, mut lost) = (0usize, 0usize);
         for row in &rows {
             let Some(entity_id) = &row.entity_id else {
                 continue;
             };
             if other_phone(row)
-                || (map.gone == Gone::Mark && row.gone_at.is_some())
                 || before_window(connection, map, entity_id, since)?
                 || entity::require(connection, entity_id)?.deleted_at.is_some()
             {
@@ -1445,18 +1442,6 @@ fn settle_absent(
                 [row_id_bytes.as_slice()],
             )?;
             tally.forgotten += 1;
-            continue;
-        }
-        if map.gone == Gone::Mark {
-            // The vault keeps the photograph and says the phone no longer holds it: the source
-            // stays, marked, and a later read that lists it again clears the mark.
-            if row.gone_at.is_none() {
-                connection.execute(
-                    "UPDATE source SET gone_at = ?2 WHERE id = ?1",
-                    rusqlite::params![row_id_bytes.as_slice(), ctx.now_ms],
-                )?;
-                tally.forgotten += 1;
-            }
             continue;
         }
         let held = entity::require(connection, entity_id)?;
@@ -1668,7 +1653,9 @@ pub fn apply_input_with_home(
         .get("complete")
         .and_then(Json::as_bool)
         .unwrap_or(false);
-    if complete && map.gone != Gone::Keep {
+    // `Gone::Mark` believes only the platform's own deletion signal (`gone`): a camera-roll pass is
+    // a cursor walk whose last page is not the library, so its records say nothing of absence.
+    if complete && !matches!(map.gone, Gone::Keep | Gone::Mark) {
         settle_absent(
             ctx,
             map,
