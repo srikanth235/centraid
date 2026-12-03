@@ -97,6 +97,8 @@ pub struct Pending {
     actor: crate::history::Actor,
     /// Entities whose newest version was unwound by an undo, so settling skips them.
     unwound: BTreeSet<String>,
+    /// The `@` picks this commit's commands carried: compiled into pinned mention rows at the door.
+    pins: Vec<crate::commands::mention::StagedPin>,
 }
 
 impl Pending {
@@ -317,6 +319,11 @@ impl<'conn> CommitTx<'conn> {
     pub fn mark_for_index(&self, id: &str) {
         self.pending.borrow_mut().reindex.insert(id.to_owned());
     }
+
+    /// An `@` pick the commit's words carry: the mention it compiles to is pinned to the item.
+    pub(crate) fn stage_pin(&self, pin: crate::commands::mention::StagedPin) {
+        self.pending.borrow_mut().pins.push(pin);
+    }
 }
 
 /// WHICH TABLES A COMMIT TOUCHED, AND HOW MANY ROWS IT MOVED (#1029 §1).
@@ -488,6 +495,11 @@ impl Vault {
             // (`index::after_commit`), because no transaction spans the two files.
             let mut owed = std::mem::take(&mut self.pending.borrow_mut().reindex);
             owed.extend(auto.reindex);
+            let pins = std::mem::take(&mut self.pending.borrow_mut().pins);
+            if !owed.is_empty() || !pins.is_empty() {
+                let snapshot = self.snapshot_connection()?;
+                crate::commands::mention::derive(&connection, &snapshot, &owed, &pins)?;
+            }
             crate::index::reindex(&connection, &owed)?;
             // A line's parts add up to its amount (E3): the one place that rule is held, for every
             // line this commit touched, whatever wrote it.

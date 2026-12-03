@@ -693,6 +693,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             section: input.section_id.as_deref(),
         },
     )?;
+    crate::commands::mention::stage_pins(ctx, &id, "")?;
     let series_id: Option<String> = ctx.connection().query_row(
         "SELECT series_id FROM task WHERE id = ?1",
         [crate::id::parse_id_bytes(&id)?],
@@ -755,6 +756,7 @@ impl Sets {
 
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditTaskInput = ctx.parse_input()?;
+    crate::commands::mention::stage_pins(ctx, &input.id, "")?;
     let connection = ctx.connection();
     let was = held(connection, &input.id)?.ok_or_else(|| VaultError::Invariant {
         context: format!(
@@ -1138,12 +1140,16 @@ fn cancel(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 // The catalogue
 // ---------------------------------------------------------------------------
 
-const ADD_SCHEMA: &str = r#"{
+const ADD_SCHEMA: &str = concat!(
+    r#"{
   "type": "object", "required": ["title"], "additionalProperties": false,
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "title": { "type": "string", "maxLength": 1000 },
     "description": { "type": ["string", "null"] },
+                "#,
+    crate::commands::mention::pins_property!(),
+    r#",
     "due": { "type": ["string", "null"], "description": "A day, a wall clock to the minute or an instant." },
     "zone": { "type": ["string", "null"], "description": "The zone a moment is read in (an IANA name)." },
     "scheduled_on": { "type": ["string", "null"], "description": "The day the member plans to do it." },
@@ -1158,14 +1164,19 @@ const ADD_SCHEMA: &str = r#"{
     "section_id": { "type": ["string", "null"], "description": "A section of the list it is made in." },
     "done_at": { "type": ["string", "null"], "description": "Founds the task already done, at this instant (an import of a completed item)." }
   }
-}"#;
+}"#
+);
 
-const EDIT_SCHEMA: &str = r#"{
+const EDIT_SCHEMA: &str = concat!(
+    r#"{
   "type": "object", "required": ["id"], "additionalProperties": false,
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "title": { "type": "string", "maxLength": 1000 },
     "description": { "type": ["string", "null"] },
+                "#,
+    crate::commands::mention::pins_property!(),
+    r#",
     "due": { "type": ["string", "null"] },
     "zone": { "type": ["string", "null"] },
     "scheduled_on": { "type": ["string", "null"] },
@@ -1177,7 +1188,8 @@ const EDIT_SCHEMA: &str = r#"{
     "section_id": { "type": ["string", "null"], "description": "A section of the list it sits in; null: none." },
     "expected_rev": { "type": "integer", "minimum": 0 }
   }
-}"#;
+}"#
+);
 
 const ORGANIZE_SCHEMA: &str = r#"{
   "type": "object", "required": ["id"], "additionalProperties": false,

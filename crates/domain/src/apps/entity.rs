@@ -344,10 +344,10 @@ pub const MENTIONED_IN: Read<Titled> = read(
     ReadDecl {
         name: "entity.mentioned_in",
         shape: Shape::BoundedChild,
-        sql: "SELECT m.note_id AS id, e.title AS title \
-              FROM mention m JOIN entity e ON e.id = m.note_id \
+        sql: "SELECT m.source_id AS id, e.title AS title \
+              FROM mention m JOIN entity e ON e.id = m.source_id \
               WHERE m.to_id = :id AND e.deleted_at IS NULL \
-              ORDER BY m.note_id DESC LIMIT 21",
+              ORDER BY m.source_id DESC LIMIT 21",
         params: &[param("id", ParamTy::Id)],
         reads: &["mention"],
         across: &["entity"],

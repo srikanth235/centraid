@@ -347,7 +347,7 @@ fn a_chat_is_no_link_end_no_title_target_and_takes_no_tag() {
         .to_owned();
     assert_eq!(
         w.one::<i64>(
-            "SELECT count(*) FROM mention WHERE note_id = ?1 AND to_id IS NOT NULL",
+            "SELECT count(*) FROM mention WHERE source_id = ?1 AND to_id IS NOT NULL",
             &[&note]
         ),
         0,

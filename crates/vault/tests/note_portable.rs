@@ -122,7 +122,7 @@ fn a_preview_writes_nothing_and_the_import_makes_notes_mentions_tags_and_noteboo
     assert_eq!(
         w.strings(
             "SELECT m.wikilink || '>' || t.title FROM mention m JOIN entity t ON t.id = m.to_id
-              WHERE m.note_id = ?1 ORDER BY m.ordinal",
+              WHERE m.source_id = ?1 ORDER BY m.ordinal",
             &[&paris]
         ),
         ["Hotel>Hotel", "Later>Later"]
@@ -253,7 +253,7 @@ fn an_archive_imported_into_another_vault_gives_the_notes_back_with_their_links_
     let mention_rows = |w: &World| {
         w.strings(
             "SELECT s.title || '>' || m.wikilink || '>' || ifnull(t.title, '-')
-               FROM mention m JOIN entity s ON s.id = m.note_id LEFT JOIN entity t ON t.id = m.to_id
+               FROM mention m JOIN entity s ON s.id = m.source_id LEFT JOIN entity t ON t.id = m.to_id
               ORDER BY s.title, m.ordinal",
             &[],
         )

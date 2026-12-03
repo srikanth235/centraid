@@ -292,7 +292,7 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
         ("vault", "self_id")
             | ("entity", "id" | "parent_id" | "trashed_by")
             | ("edge", "from_id" | "to_id")
-            | ("mention", "note_id" | "to_id")
+            | ("mention", "source_id" | "to_id" | "pin_id")
             | (
                 "concept"
                     | "person"

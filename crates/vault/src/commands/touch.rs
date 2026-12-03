@@ -145,6 +145,7 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         None => ctx.insert_entity(Kind::Touch, &title)?,
     };
     let id_bytes = crate::id::parse_id_bytes(&id)?;
+    crate::commands::mention::stage_pins(ctx, &id, "")?;
     let place_bytes = crate::id::parse_opt_id_bytes(ctx.optional_str("place_id"))?;
     let starts_ms = crate::clock::parse_iso_ms(&starts_of(ctx)).unwrap_or(ctx.now_ms);
     let ends_ms = ctx
@@ -275,6 +276,7 @@ struct EditInput {
 
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditInput = ctx.parse_input()?;
+    crate::commands::mention::stage_pins(ctx, &input.id, "")?;
     let (connection, id) = (ctx.connection(), input.id.as_str());
     let id_bytes = crate::id::parse_id_bytes(id)?;
     if let Some(label) = input.kind.as_deref() {
@@ -538,7 +540,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "touch.log",
             "touch",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["people", "kind"],
               "additionalProperties": false,
@@ -550,9 +553,13 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "starts": { "type": "string" },
                 "ends": { "type": "string" },
                 "place_id": { "type": "string", "minLength": 1 },
-                "notes": { "type": "string" }
+                "notes": { "type": "string" },
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#"
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Once,
             &[CommandCondition {
                 predicate: "touch_is_with_live_people",
@@ -563,7 +570,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "touch.edit",
             "touch",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["id"],
               "additionalProperties": false,
@@ -574,11 +582,15 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "ends": { "type": ["string", "null"] },
                 "place_id": { "type": ["string", "null"] },
                 "notes": { "type": ["string", "null"] },
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#",
                 "people": { "type": "array", "maxItems": 100,
                             "items": { "type": "string", "minLength": 1 } },
                 "expected_rev": { "type": "integer", "minimum": 0 }
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Idempotent,
             &[
                 entity::STALE_GUARD[0],

@@ -176,7 +176,7 @@ CREATE INDEX measurement_by_metric ON measurement(metric, person_id, day);
 CREATE INDEX measurement_by_origin ON measurement(origin_id) WHERE origin_id IS NOT NULL;
 
 -- index mention_by_target on mention
-CREATE INDEX mention_by_target ON mention(to_id, note_id) WHERE to_id IS NOT NULL;
+CREATE INDEX mention_by_target ON mention(to_id, source_id) WHERE to_id IS NOT NULL;
 
 -- index mention_by_words on mention
 CREATE INDEX mention_by_words  ON mention(wikilink COLLATE NOCASE) WHERE to_id IS NULL;
@@ -738,12 +738,14 @@ CREATE TABLE measurement (
 
 -- table mention on mention
 CREATE TABLE mention (
-  note_id  BLOB NOT NULL CHECK (length(note_id) = 16),
-  ordinal  INTEGER NOT NULL CHECK (ordinal >= 0),
-  wikilink TEXT NOT NULL CHECK (length(trim(wikilink)) > 0),
-  to_id    BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (to_id IS NULL OR length(to_id) = 16),
-  PRIMARY KEY (note_id, ordinal),
-  FOREIGN KEY (note_id) REFERENCES note(id) ON DELETE CASCADE
+  source_id BLOB NOT NULL CHECK (length(source_id) = 16),
+  slot      TEXT NOT NULL DEFAULT '',
+  ordinal   INTEGER NOT NULL CHECK (ordinal >= 0),
+  wikilink  TEXT NOT NULL CHECK (length(trim(wikilink)) > 0),
+  to_id     BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (to_id IS NULL OR length(to_id) = 16),
+  pin_id    BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (pin_id IS NULL OR length(pin_id) = 16),
+  PRIMARY KEY (source_id, slot, ordinal),
+  FOREIGN KEY (source_id) REFERENCES entity(id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 
 -- table message on message
@@ -1428,13 +1430,13 @@ CREATE TRIGGER locker_item_field_matches_builtin_on_update BEFORE UPDATE OF item
 CREATE TRIGGER mention_target_is_linkable BEFORE INSERT ON mention
   WHEN new.to_id IS NOT NULL AND EXISTS (
     SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind WHERE e.id = new.to_id AND k.linkable = 0)
-  BEGIN SELECT RAISE(ABORT, 'a note cannot mention this kind of item'); END;
+  BEGIN SELECT RAISE(ABORT, 'an item cannot mention this kind of item'); END;
 
 -- trigger mention_target_is_linkable_on_resolve on mention
 CREATE TRIGGER mention_target_is_linkable_on_resolve BEFORE UPDATE OF to_id ON mention
   WHEN new.to_id IS NOT NULL AND EXISTS (
     SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind WHERE e.id = new.to_id AND k.linkable = 0)
-  BEGIN SELECT RAISE(ABORT, 'a note cannot mention this kind of item'); END;
+  BEGIN SELECT RAISE(ABORT, 'an item cannot mention this kind of item'); END;
 
 -- trigger message_is_not_born_settled on message
 CREATE TRIGGER message_is_not_born_settled BEFORE INSERT ON message

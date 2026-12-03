@@ -213,12 +213,12 @@ pub fn linked(connection: &Connection, id: &str) -> Result<Vec<Linked>> {
         (
             "SELECT e.id, e.kind, e.title, e.id = (SELECT self_id FROM vault)
                FROM mention m JOIN entity e ON e.id = m.to_id
-              WHERE m.note_id = ?1 AND e.deleted_at IS NULL LIMIT ?2",
+              WHERE m.source_id = ?1 AND e.deleted_at IS NULL LIMIT ?2",
             true,
         ),
         (
             "SELECT e.id, e.kind, e.title, e.id = (SELECT self_id FROM vault)
-               FROM mention m JOIN entity e ON e.id = m.note_id
+               FROM mention m JOIN entity e ON e.id = m.source_id
               WHERE m.to_id = ?1 AND e.deleted_at IS NULL LIMIT ?2",
             true,
         ),
@@ -343,7 +343,8 @@ pub fn repoint(connection: &Connection, from: &str, into: &str) -> Result<Repoin
         [from_bytes],
     )?;
     let mentions = connection.execute(
-        "UPDATE mention SET to_id = ?2 WHERE to_id = ?1",
+        "UPDATE mention SET to_id = ?2, pin_id = CASE WHEN pin_id IS NULL THEN NULL ELSE ?2 END
+          WHERE to_id = ?1",
         [from_bytes, into_bytes],
     )?;
     Ok(Repointed {

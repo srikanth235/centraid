@@ -63,6 +63,7 @@ pub mod history;
 pub mod ical;
 pub mod locker;
 pub mod measurement;
+pub mod mention;
 pub mod money;
 pub mod note;
 pub mod note_portable;
@@ -315,7 +316,7 @@ impl<'conn> CommandCtx<'_, 'conn> {
             !self.teaching_starter,
         )?;
         // A new item may be the title a note's `[[link]]` has been waiting for.
-        note::resolve_waiting(self, id)
+        mention::resolve_waiting(self, id)
     }
 
     /// [`Self::insert_entity`] born in a home.
@@ -546,6 +547,7 @@ impl Registry {
             locker::definitions,
             money::definitions,
             note::definitions,
+            mention::definitions,
             person::definitions,
             reading::definitions,
             person_date::definitions,

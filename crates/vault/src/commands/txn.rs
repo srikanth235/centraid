@@ -360,6 +360,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
         None => ctx.insert_entity_under(Kind::Txn, &title, None)?,
     };
+    crate::commands::mention::stage_pins(ctx, &id, "")?;
     connection.execute(
         "INSERT INTO txn (id, account_id, posted_on, amount_minor, status, entered, memo,
                           original_amount_minor, original_currency)
@@ -452,6 +453,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 /// `txn.edit`: change a line. The answer carries the revision the next save names.
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditInput = ctx.parse_input()?;
+    crate::commands::mention::stage_pins(ctx, &input.id, "")?;
     let connection = ctx.connection();
     let id = input.id.as_str();
     let id_bytes = crate::id::parse_id_bytes(id)?;
@@ -1109,6 +1111,9 @@ const ADD_SCHEMA: &str = concat!(
         "amount_minor": { "type": "integer" },
         "title": { "type": "string", "maxLength": 200 },
         "memo": { "type": "string", "maxLength": 2000 },
+                "#,
+    crate::commands::mention::pins_property!(),
+    r#",
         "status": { "enum": ["pending", "posted"] },
         "category_id": { "type": "string", "minLength": 1 },
         "splits": { "type": "array", "maxItems": 50, "items": "#,
@@ -1135,6 +1140,9 @@ const EDIT_SCHEMA: &str = concat!(
         "account_id": { "type": "string", "minLength": 1 },
         "status": { "enum": ["pending", "posted"] },
         "memo": { "type": ["string", "null"], "maxLength": 2000 },
+                "#,
+    crate::commands::mention::pins_property!(),
+    r#",
         "original_amount_minor": { "type": ["integer", "null"] },
         "original_currency": { "type": ["string", "null"], "minLength": 3, "maxLength": 3 },
         "splits": { "type": "array", "maxItems": 50, "items": "#,

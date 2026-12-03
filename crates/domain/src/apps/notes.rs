@@ -360,7 +360,7 @@ pub const MENTIONS: Read<MentionRow> = read(
         sql: "SELECT m.ordinal, m.wikilink, m.to_id, \
                      e.title AS target_title, e.kind AS target_kind \
               FROM mention m LEFT JOIN entity e ON e.id = m.to_id AND e.deleted_at IS NULL \
-              WHERE m.note_id = :id \
+              WHERE m.source_id = :id \
               ORDER BY m.ordinal ASC LIMIT 101",
         params: &[param("id", ParamTy::Id)],
         reads: &["mention"],

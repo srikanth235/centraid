@@ -301,30 +301,37 @@ CREATE TRIGGER edge_ends_are_fixed BEFORE UPDATE OF from_id, rel, to_id, label_i
 CREATE TRIGGER edge_label_cascade_delete AFTER DELETE ON entity
   BEGIN DELETE FROM edge WHERE label_id = old.id AND label_id <> x''; END;
 
--- A5, K6 (amended): the `[[title]]` links of a note, and nothing else. The note owns this table and
--- rebuilds it on every save, so it must not hold what the member set by hand: every `about`, anchored or
--- not, is an `edge` (an anchored one wears `edge.anchor`). `wikilink` holds the words; `to_id` is the item
--- it resolves to, or NULL while nothing carries the title (creating or renaming an item resolves the
--- waiting mentions; purging a target turns its mentions back into unresolved ones, as the note's text reads).
--- Key `(note_id, ordinal)`: `[[Alex]]` twice, or two items sharing a title, keep both.
+-- A5, K6 (amended), D1: the `[[title]]` links of an item's own words, and nothing else. The item owns its
+-- rows and rebuilds them whenever its words change, so the table must not hold what the member set by hand:
+-- every `about`, anchored or not, is an `edge` (an anchored one wears `edge.anchor`). The words live in a note's
+-- body, an event's or an occurrence's description, a task's description, a touch's or a workout's notes and a
+-- transaction's memo; `source_id` is that item, `slot` is '' for its own words and the occurrence's
+-- `original_start` for an occurrence's. `wikilink` holds the words; `to_id` is the item it resolves to, or NULL
+-- while nothing carries the title (creating or renaming an item resolves the waiting mentions; purging a target
+-- turns its mentions back into unresolved ones, as the text reads). `pin_id` is set when the member picked the
+-- item from the `@` sheet: the row then means that item, whatever else carries the title, and survives the
+-- target's rename; a typed `[[X]]` has none and means every live item titled X.
+-- Key `(source_id, slot, ordinal)`: `[[Alex]]` twice, or two items sharing a title, keep both.
 CREATE TABLE mention (
-  note_id  BLOB NOT NULL CHECK (length(note_id) = 16),
-  ordinal  INTEGER NOT NULL CHECK (ordinal >= 0),
-  wikilink TEXT NOT NULL CHECK (length(trim(wikilink)) > 0),
-  to_id    BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (to_id IS NULL OR length(to_id) = 16),
-  PRIMARY KEY (note_id, ordinal),
-  FOREIGN KEY (note_id) REFERENCES note(id) ON DELETE CASCADE
+  source_id BLOB NOT NULL CHECK (length(source_id) = 16),
+  slot      TEXT NOT NULL DEFAULT '',
+  ordinal   INTEGER NOT NULL CHECK (ordinal >= 0),
+  wikilink  TEXT NOT NULL CHECK (length(trim(wikilink)) > 0),
+  to_id     BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (to_id IS NULL OR length(to_id) = 16),
+  pin_id    BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (pin_id IS NULL OR length(pin_id) = 16),
+  PRIMARY KEY (source_id, slot, ordinal),
+  FOREIGN KEY (source_id) REFERENCES entity(id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
-CREATE INDEX mention_by_target ON mention(to_id, note_id) WHERE to_id IS NOT NULL;
+CREATE INDEX mention_by_target ON mention(to_id, source_id) WHERE to_id IS NOT NULL;
 CREATE INDEX mention_by_words  ON mention(wikilink COLLATE NOCASE) WHERE to_id IS NULL;
 CREATE TRIGGER mention_target_is_linkable BEFORE INSERT ON mention
   WHEN new.to_id IS NOT NULL AND EXISTS (
     SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind WHERE e.id = new.to_id AND k.linkable = 0)
-  BEGIN SELECT RAISE(ABORT, 'a note cannot mention this kind of item'); END;
+  BEGIN SELECT RAISE(ABORT, 'an item cannot mention this kind of item'); END;
 CREATE TRIGGER mention_target_is_linkable_on_resolve BEFORE UPDATE OF to_id ON mention
   WHEN new.to_id IS NOT NULL AND EXISTS (
     SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind WHERE e.id = new.to_id AND k.linkable = 0)
-  BEGIN SELECT RAISE(ABORT, 'a note cannot mention this kind of item'); END;
+  BEGIN SELECT RAISE(ABORT, 'an item cannot mention this kind of item'); END;
 
 CREATE TABLE concept (
   id      BLOB PRIMARY KEY CHECK (length(id) = 16),

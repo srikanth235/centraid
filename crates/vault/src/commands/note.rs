@@ -20,16 +20,9 @@
 //!
 //! ## The words are the source; `mention` is their compilation
 //!
-//! A `[[title]]` in a body is one `mention` row, `(note, ordinal, words, target)`, rebuilt from the
-//! words on every save and nothing else lives in the table: every `about` the member made is an
-//! `edge` (it may carry an anchor), a hand link is a `link`. `[[Alex]]` twice keeps two rows; two
-//! live items titled Alex keep one row each. A title nothing carries keeps its row with no
-//! target, and **creating or renaming any linkable item** ([`resolve_waiting`], called from
-//! [`crate::commands::CommandCtx::insert_entity_in`] and [`crate::commands::entity::rename`])
-//! points the rows waiting for that title at it. A purge turns a target's rows back to waiting
-//! (the foreign key's `ON DELETE SET NULL`). What may be a target is the lookup's attribute
-//! (`entity_kind.linkable`), read by the query, never a list here. A rename never rewrites a
-//! note's text: the row keeps the target it has, whatever the target is now called.
+//! A note's `[[title]]` links are compiled at the commit door ([`crate::commands::mention`]), from every
+//! kind's words alike; this file only names the pins an `@` pick brings (`mentions` on `note.create`
+//! and `note.edit`).
 //!
 //! ## A journal entry is a note with a day
 //!
@@ -45,6 +38,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use crate::commands::mention::{NAMED_BY, wikilinks};
+
 use rusqlite::OptionalExtension;
 
 use crate::commands::entity::{self, STALE_GUARD, home_refusal, lookup_live, with_rev};
@@ -58,10 +53,6 @@ use crate::model::Kind;
 /// The most a note's words may weigh. The body is a column of a row that is read whole to index,
 /// to preview and to snapshot, so a note this long is refused rather than bloating the file.
 pub const BODY_BUDGET_BYTES: usize = 64 * 1024;
-
-/// The most mentions one note's words compile to: one pathological body cannot write thousands of
-/// rows.
-pub const MAX_MENTIONS: i64 = 200;
 
 /// The most asset bytes one `note.export` archive holds (it is built in memory); a notebook with
 /// more is exported by the whole-vault export, which streams.
@@ -181,19 +172,6 @@ fn pre_restore_version(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok((held == 0).then(|| "That version is not in this note's history.".to_owned()))
 }
 
-fn pre_remove_mention(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    if let Err(sentence) = live_note(ctx, "source")? {
-        return Ok(Some(sentence));
-    }
-    let target = crate::id::parse_id_bytes(ctx.required_str("target")?)?;
-    let there: i64 = ctx.connection().query_row(
-        "SELECT COUNT(*) FROM entity WHERE id = ?1",
-        [target],
-        |row| row.get(0),
-    )?;
-    Ok((there == 0).then(|| "That item is not in the vault.".to_owned()))
-}
-
 // ---------------------------------------------------------------------------
 // Create, edit, restore a version
 // ---------------------------------------------------------------------------
@@ -278,7 +256,7 @@ pub fn found(ctx: &CommandCtx<'_, '_>, new: &Founding<'_>) -> Result<String> {
             new.mood.map(str::trim),
         ],
     )?;
-    rebuild_mentions(ctx, &id, new.body)?;
+    crate::commands::mention::stage_pins(ctx, &id, "")?;
     Ok(id)
 }
 
@@ -310,7 +288,7 @@ fn create(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     Ok(serde_json::json!({ "id": id }))
 }
 
-/// Set a note's words: the one path an edit takes (a restore rebuilds through [`relink`]).
+/// Set a note's words: the one path an edit takes.
 /// Returns whether the words changed.
 fn set_body(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result<bool> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
@@ -320,7 +298,6 @@ fn set_body(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result<bool> {
     )?;
     if changed > 0 {
         sync_sort_title(ctx.connection(), id)?;
-        rebuild_mentions(ctx, id, body)?;
     }
     Ok(changed > 0)
 }
@@ -361,6 +338,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let mut changed = false;
     if let Some(body) = input.body.as_deref() {
         changed |= set_body(ctx, &input.id, body)?;
+        crate::commands::mention::stage_pins(ctx, &input.id, "")?;
     }
     if let Some(format) = input.format.as_deref() {
         changed |= ctx.connection().execute(
@@ -392,76 +370,6 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 }
 
 #[derive(serde::Deserialize)]
-struct RemoveMentionInput {
-    source: String,
-    target: String,
-}
-
-/// `link.remove_mention`: turn the `[[title]]` of one note that names `target` back into the plain
-/// title. Only the occurrences whose mention row points at the target are rewritten; the words
-/// are the source, so the mention rows follow. A title two live items carry is one occurrence in
-/// the words, so it stops naming both.
-fn remove_mention(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
-    let input: RemoveMentionInput = ctx.parse_input()?;
-    let source = crate::id::parse_id_bytes(&input.source)?;
-    let target = crate::id::parse_id_bytes(&input.target)?;
-    let connection = ctx.connection();
-    let titles: HashSet<String> = connection
-        .prepare_cached("SELECT DISTINCT wikilink FROM mention WHERE note_id = ?1 AND to_id = ?2")?
-        .query_map(rusqlite::params![source, target], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let body: String =
-        connection.query_row("SELECT body FROM note WHERE id = ?1", [source], |row| {
-            row.get(0)
-        })?;
-    let rewritten = unwikilink(&body, &titles);
-    let changed = rewritten != body && set_body(ctx, &input.source, &rewritten)?;
-    if changed {
-        clear_teaching_starter(ctx, &input.source)?;
-    }
-    with_rev(
-        ctx,
-        &input.source,
-        serde_json::json!({ "id": input.source, "unlinked": changed }),
-    )
-}
-
-/// `body` with every `[[title]]` whose trimmed title is in `titles` written as the plain title.
-/// The scan is [`wikilinks`]'s, so what it unlinks is exactly what a mention row was made from.
-fn unwikilink(body: &str, titles: &HashSet<String>) -> String {
-    let mut out = String::with_capacity(body.len());
-    for line in body.split_inclusive('\n') {
-        let mut rest = line;
-        loop {
-            let Some(open) = rest.find("[[") else {
-                out.push_str(rest);
-                break;
-            };
-            let after = &rest[open + 2..];
-            let Some(close) = after.find("]]") else {
-                out.push_str(rest);
-                break;
-            };
-            let inner = &after[..close];
-            if let Some(reopened) = inner.rfind("[[") {
-                out.push_str(&rest[..open + 2 + reopened]);
-                rest = &rest[open + 2 + reopened..];
-                continue;
-            }
-            let title = inner.trim();
-            if !title.is_empty() && titles.contains(title) {
-                out.push_str(&rest[..open]);
-                out.push_str(title);
-            } else {
-                out.push_str(&rest[..open + 2 + close + 2]);
-            }
-            rest = &after[close + 2..];
-        }
-    }
-    out
-}
-
-#[derive(serde::Deserialize)]
 struct RestoreVersionInput {
     id: String,
     seq: Option<i64>,
@@ -480,110 +388,6 @@ fn restore_version(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     )?
     .is_some_and(|restored| restored.restored);
     Ok(serde_json::json!({ "id": input.id, "restored": restored }))
-}
-
-// ---------------------------------------------------------------------------
-// Mentions
-// ---------------------------------------------------------------------------
-
-/// Every `[[title]]` a body names, in the order they appear, each occurrence once.
-///
-/// A wikilink is `[[` … `]]` on ONE line with something between. Anything else is text: an
-/// unclosed `[[` is skipped rather than swallowing what follows it, and when a second `[[` opens
-/// before the first closes the second is the link. Titles are trimmed; `[[Plan]]` and `[[ plan ]]`
-/// are two occurrences of one title, and both are kept (a note may name a thing twice).
-#[must_use]
-pub fn wikilinks(body: &str) -> Vec<String> {
-    let mut titles: Vec<String> = Vec::new();
-    for line in body.lines() {
-        let mut rest = line;
-        while let Some(open) = rest.find("[[") {
-            let after = &rest[open + 2..];
-            let Some(close) = after.find("]]") else {
-                break;
-            };
-            let inner = &after[..close];
-            if let Some(reopened) = inner.rfind("[[") {
-                // The second `[[` opened before the first closed: it is the link.
-                rest = &rest[open + 2 + reopened..];
-                continue;
-            }
-            let title = inner.trim();
-            if !title.is_empty() {
-                titles.push(title.to_owned());
-            }
-            rest = &after[close + 2..];
-        }
-    }
-    titles
-}
-
-/// The live items a title names: every linkable kind's, by the title folded as SQLite's `NOCASE`
-/// does, through `entity_by_title_nocase`. `CROSS JOIN` keeps the few linkable kinds as the
-/// outer loop: left to itself the planner scans every entity. A note never names itself.
-const NAMED_BY: &str = "SELECT e.id FROM entity_kind k
-       CROSS JOIN entity e ON e.kind = k.code
-      WHERE k.linkable = 1 AND e.title = ?2 COLLATE NOCASE AND e.deleted_at IS NULL AND e.id <> ?1
-      ORDER BY e.created_at, e.id";
-const RESOLVE_WAITING_SQL: &str = "UPDATE mention SET to_id = ?1
-          WHERE to_id IS NULL AND note_id <> ?1
-            AND wikilink = (SELECT title FROM entity WHERE id = ?1) COLLATE NOCASE
-            AND EXISTS (SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind
-                         WHERE e.id = ?1 AND k.linkable = 1 AND e.deleted_at IS NULL)";
-
-/// Rebuild the mentions a note's words compile to: all of them, from the words alone.
-fn rebuild_mentions(ctx: &CommandCtx<'_, '_>, note: &str, body: &str) -> Result<()> {
-    let note_bytes = crate::id::parse_id_bytes(note)?;
-    let connection = ctx.connection();
-    connection.execute("DELETE FROM mention WHERE note_id = ?1", [note_bytes])?;
-    let mut named = connection.prepare_cached(NAMED_BY)?;
-    let mut insert = connection.prepare_cached(
-        "INSERT INTO mention (note_id, ordinal, wikilink, to_id) VALUES (?1, ?2, ?3, ?4)",
-    )?;
-    let mut ordinal: i64 = 0;
-    'words: for title in wikilinks(body) {
-        let targets = named
-            .query_map(rusqlite::params![note_bytes, title], |row| {
-                row.get::<_, Vec<u8>>(0)
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        // A title nothing carries keeps its row, waiting.
-        let rows: Vec<Option<Vec<u8>>> = if targets.is_empty() {
-            vec![None]
-        } else {
-            targets.into_iter().map(Some).collect()
-        };
-        for target in rows {
-            if ordinal >= MAX_MENTIONS {
-                break 'words;
-            }
-            insert.execute(rusqlite::params![note_bytes, ordinal, title, target])?;
-            ordinal += 1;
-        }
-    }
-    Ok(())
-}
-
-/// Rebuild the mentions of a note whose words something other than an edit set (a restored
-/// version).
-pub(crate) fn relink(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
-    let id_bytes = crate::id::parse_id_bytes(id)?;
-    let body: String =
-        ctx.connection()
-            .query_row("SELECT body FROM note WHERE id = ?1", [id_bytes], |row| {
-                row.get(0)
-            })?;
-    rebuild_mentions(ctx, id, &body)
-}
-
-/// THE HOOK the kernel calls when an item is made or renamed: point every mention waiting for
-/// this item's title at it, if it is a live linkable item. A trashed item, a reading, a chat, a
-/// container or a label is never a target (`entity_kind.linkable`). Reads `mention_by_words`,
-/// the waiting rows by their words, and nothing else of the vault's notes.
-pub(crate) fn resolve_waiting(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
-    let id_bytes = crate::id::parse_id_bytes(id)?;
-    ctx.connection().execute(RESOLVE_WAITING_SQL, [id_bytes])?;
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1278,10 +1082,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
             check: pre_edit,
         },
     ];
-    const REMOVE_MENTION: &[CommandCondition] = &[CommandCondition {
-        predicate: "note_is_live_and_target_is_an_item",
-        check: pre_remove_mention,
-    }];
     const RESTORE: &[CommandCondition] = &[CommandCondition {
         predicate: "note_is_live_and_version_is_its_own",
         check: pre_restore_version,
@@ -1337,7 +1137,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "note.create",
             "note",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["title"],
               "additionalProperties": false,
@@ -1345,12 +1146,16 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "id": { "type": "string", "minLength": 1 },
                 "title": { "type": "string", "maxLength": 1000 },
                 "body": { "type": "string" },
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#",
                 "format": { "type": "string", "enum": ["markdown", "plain"] },
                 "notebook_id": { "type": ["string", "null"] },
                 "journal_on": { "type": ["string", "null"] },
                 "mood": { "type": ["string", "null"], "maxLength": 100 }
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Once,
             CREATE,
             create,
@@ -1358,7 +1163,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "note.edit",
             "note",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["id"],
               "additionalProperties": false,
@@ -1366,31 +1172,19 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "id": { "type": "string", "minLength": 1 },
                 "title": { "type": "string", "maxLength": 1000 },
                 "body": { "type": "string" },
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#",
                 "format": { "type": "string", "enum": ["markdown", "plain"] },
                 "journal_on": { "type": ["string", "null"] },
                 "mood": { "type": ["string", "null"], "maxLength": 100 },
                 "expected_rev": { "type": "integer", "minimum": 0 }
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Idempotent,
             EDIT,
             edit,
-        ),
-        CommandDefinition::plain(
-            "link.remove_mention",
-            "link",
-            r#"{
-              "type": "object",
-              "required": ["source", "target"],
-              "additionalProperties": false,
-              "properties": {
-                "source": { "type": "string", "minLength": 1 },
-                "target": { "type": "string", "minLength": 1 }
-              }
-            }"#,
-            Idempotency::Idempotent,
-            REMOVE_MENTION,
-            remove_mention,
         ),
         CommandDefinition::plain(
             "note.restore_version",
@@ -1459,62 +1253,4 @@ pub fn definitions() -> Vec<CommandDefinition> {
             asset_reorder,
         ),
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{NAMED_BY, RESOLVE_WAITING_SQL, wikilinks};
-
-    #[test]
-    fn a_wikilink_is_two_brackets_on_one_line_with_something_between() {
-        assert_eq!(
-            wikilinks("see [[Plan]] and [[ plan ]] and [[Mum]]"),
-            ["Plan", "plan", "Mum"]
-        );
-        assert!(wikilinks("[[]] [[   ]] [[unclosed").is_empty());
-        assert!(wikilinks("[[one\ntwo]]").is_empty());
-        assert_eq!(wikilinks("[[a [[b]]"), ["b"]);
-    }
-
-    #[test]
-    fn mention_resolution_plans_the_production_title_lookup() {
-        let directory = tempfile::tempdir().expect("a directory");
-        let vault =
-            crate::Vault::create(directory.path().join("vault.db")).expect("a founded schema");
-        let plan = vault
-            .read(|connection| {
-                let mut statement =
-                    connection.prepare(&format!("EXPLAIN QUERY PLAN {NAMED_BY}"))?;
-                let rows = statement
-                    .query_map(rusqlite::params!["note:source", "Target"], |row| {
-                        row.get::<_, String>(3)
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(rows.join("\n"))
-            })
-            .expect("the production query has a plan");
-        assert!(plan.contains("entity_by_title_nocase"), "{plan}");
-        assert!(!plan.contains("SCAN e"), "{plan}");
-    }
-
-    #[test]
-    fn waiting_mentions_use_the_production_word_indexed_update() {
-        let directory = tempfile::tempdir().expect("a directory");
-        let vault =
-            crate::Vault::create(directory.path().join("vault.db")).expect("a founded schema");
-        let plan = vault
-            .read(|connection| {
-                let mut statement =
-                    connection.prepare(&format!("EXPLAIN QUERY PLAN {RESOLVE_WAITING_SQL}"))?;
-                let rows = statement
-                    .query_map(rusqlite::params!["person:target"], |row| {
-                        row.get::<_, String>(3)
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(rows.join("\n"))
-            })
-            .expect("the production update has a plan");
-        assert!(plan.contains("mention_by_words"), "{plan}");
-        assert!(!plan.contains("SCAN mention"), "{plan}");
-    }
 }

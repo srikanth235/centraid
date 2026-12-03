@@ -298,7 +298,7 @@ fn merging_one_item_into_another_moves_its_edges_keeping_places_and_anchors_with
     // Mentions that named the old item name the survivor.
     w.commit(|tx| {
         tx.connection().execute(
-            "INSERT INTO mention (note_id, ordinal, wikilink, to_id) VALUES (?1, 0, 'Alex', ?2)",
+            "INSERT INTO mention (source_id, ordinal, wikilink, to_id) VALUES (?1, 0, 'Alex', ?2)",
             [common::bind_param(&n1), common::bind_param(&third)],
         )?;
         Ok(())
@@ -306,7 +306,7 @@ fn merging_one_item_into_another_moves_its_edges_keeping_places_and_anchors_with
     let again = w.person("Alexa");
     w.commit(|tx| {
         tx.connection().execute(
-            "UPDATE mention SET to_id = ?1 WHERE note_id = ?2",
+            "UPDATE mention SET to_id = ?1 WHERE source_id = ?2",
             [common::bind_param(&again), common::bind_param(&n1)],
         )?;
         Ok(())
@@ -318,7 +318,7 @@ fn merging_one_item_into_another_moves_its_edges_keeping_places_and_anchors_with
         .value;
     assert_eq!(moved.mentions, 1);
     assert_eq!(
-        w.one::<String>("SELECT to_id FROM mention WHERE note_id = ?1", &[&n1]),
+        w.one::<String>("SELECT to_id FROM mention WHERE source_id = ?1", &[&n1]),
         into
     );
 }

@@ -38,7 +38,7 @@ fn an_item_is_linked_mentioned_tagged_attached_and_listed_on_a_persons_page_like
         .to_owned();
     // A `[[title]]` resolves to the item, and the page of the item lists the note that says it.
     assert_eq!(
-        w.one::<String>("SELECT to_id FROM mention WHERE note_id = ?1", &[&note]),
+        w.one::<String>("SELECT to_id FROM mention WHERE source_id = ?1", &[&note]),
         item
     );
     let linked = |id: &str| w.vault().read(|c| links::linked(c, id)).unwrap();

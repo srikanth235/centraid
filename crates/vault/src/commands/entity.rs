@@ -1116,7 +1116,7 @@ struct ByIdInput {
 }
 
 /// THE ONE PATH THAT RENAMES A ROW: a kind's own edit command that takes a title calls this, so
-/// the mentions waiting for the new title resolve ([`crate::commands::note::resolve_waiting`]).
+/// the mentions waiting for the new title resolve ([`crate::commands::mention::resolve_waiting`]).
 /// Returns whether the title changed.
 pub(crate) fn rename(ctx: &CommandCtx<'_, '_>, id: &str, title: &str) -> Result<bool> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
@@ -1137,7 +1137,7 @@ pub(crate) fn rename(ctx: &CommandCtx<'_, '_>, id: &str, title: &str) -> Result<
         if kind.as_deref() == Some(Kind::Note.as_str()) {
             crate::commands::note::sync_sort_title(ctx.connection(), id)?;
         }
-        crate::commands::note::resolve_waiting(ctx, id)?;
+        crate::commands::mention::resolve_waiting(ctx, id)?;
         let note: bool = ctx.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND teaching_starter = 1)",
             [id_bytes],

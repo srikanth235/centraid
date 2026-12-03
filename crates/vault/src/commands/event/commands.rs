@@ -347,6 +347,7 @@ fn propose(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         },
     )?;
     crate::commands::arrival::record(ctx, &id, Kind::Event)?;
+    crate::commands::mention::stage_pins(ctx, &id, "")?;
     let invited = input.guests.unwrap_or_default();
     guests::set_guests(ctx, &id, &invited)?;
     Ok(json!({ "id": id, "guests": invited.len() }))
@@ -394,6 +395,7 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
     let connection = ctx.connection();
     let id = input.id.as_str();
     let id_bytes = crate::id::parse_id_bytes(id)?;
+    crate::commands::mention::stage_pins(ctx, id, "")?;
     let before = row_of(connection, id)?;
     let rule_after = match &input.rule {
         Some(rule) => rule.as_deref().map(rrule::canonicalize),
@@ -650,6 +652,7 @@ fn edit_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let id = input.id.as_str();
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let key = input.original_start.as_str();
+    crate::commands::mention::stage_pins(ctx, id, key)?;
     let connection = ctx.connection();
     let before = occurrence_state(connection, id, key)?;
     if input.action == "restore" {
@@ -757,6 +760,9 @@ const PROPOSE_SCHEMA: &str = concat!(
     "id": { "type": "string", "minLength": 1 },
     "title": { "type": "string", "maxLength": 1000 },
     "description": { "type": ["string", "null"] },
+    "#,
+    crate::commands::mention::pins_property!(),
+    r#",
     "starts": { "type": "string", "minLength": 1,
       "description": "An instant (...Z), a wall clock in `zone`, a floating wall clock to the minute, or a date for an all-day event." },
     "ends": { "type": ["string", "null"],
@@ -798,6 +804,9 @@ macro_rules! edit_schema {
             r#"
     "title": { "type": "string", "maxLength": 1000 },
     "description": { "type": ["string", "null"] },
+    "#,
+            crate::commands::mention::pins_property!(),
+            r#",
     "starts": { "type": "string", "minLength": 1 },
     "ends": { "type": ["string", "null"] },
     "timing": { "type": "string", "enum": ["zoned", "floating", "all-day"] },
@@ -828,7 +837,8 @@ const SPLIT_SCHEMA: &str = edit_schema!(
       "description": "The series-local wall clock of the first day the change is for." },"#
 );
 
-const OCCURRENCE_SCHEMA: &str = r#"{
+const OCCURRENCE_SCHEMA: &str = concat!(
+    r#"{
   "type": "object", "required": ["id", "original_start", "action"], "additionalProperties": false,
   "properties": {
     "id": { "type": "string", "minLength": 1 },
@@ -839,6 +849,9 @@ const OCCURRENCE_SCHEMA: &str = r#"{
       "description": "Internal guarded history replay: keep stored text byte-for-byte when expected_current matches." },
     "title": { "type": ["string", "null"] },
     "description": { "type": ["string", "null"] },
+    "#,
+    crate::commands::mention::pins_property!(),
+    r#",
     "starts": { "type": ["string", "null"], "minLength": 1 },
     "ends": { "type": ["string", "null"] },
     "timing": { "type": ["string", "null"], "enum": ["zoned", "floating", "all-day", null],
@@ -868,7 +881,8 @@ const OCCURRENCE_SCHEMA: &str = r#"{
       }
     }
   }
-}"#;
+}"#
+);
 
 #[must_use]
 pub fn definitions() -> Vec<CommandDefinition> {

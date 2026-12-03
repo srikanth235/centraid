@@ -89,7 +89,7 @@ SELECT e.id, e.title FROM edge x JOIN entity e ON e.id = x.from_id
  ORDER BY x.from_id DESC LIMIT :n;                          -- edge_to
 
 -- Notes (a note about the person, or one whose [[…]] resolves to them); ids only, the merge needs one column
-SELECT m.note_id AS id FROM mention m
+SELECT m.source_id AS id FROM mention m
  WHERE m.to_id = :person AND m.note_id < :after
    AND EXISTS (SELECT 1 FROM entity e WHERE e.id = m.note_id AND e.deleted_at IS NULL)
 UNION

@@ -669,9 +669,9 @@ pub const NOTES: Read<Id> = read(
     ReadDecl {
         name: "people.with_notes",
         shape: Shape::PagedList,
-        sql: "SELECT m.note_id AS id FROM mention m \
-              WHERE m.to_id = :person AND m.note_id < :after \
-                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = m.note_id AND e.deleted_at IS NULL) \
+        sql: "SELECT m.source_id AS id FROM mention m \
+              WHERE m.to_id = :person AND m.source_id < :after \
+                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = m.source_id AND e.deleted_at IS NULL) \
               UNION \
               SELECT x.from_id FROM edge x \
               WHERE x.to_id = :person AND x.rel = 'about' AND x.from_id < :after \

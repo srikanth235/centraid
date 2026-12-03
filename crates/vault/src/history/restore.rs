@@ -203,12 +203,6 @@ fn restore_state(
     }
     if writer.changed {
         ctx.touch(id)?;
-        // What an ordinary edit of the kind derives from what it wrote: a note's links are read
-        // from its words, so they are compiled again when the words came back different.
-        let words = |state: &Json| state.pointer("/note/body").cloned();
-        if words(wanted).is_some() && words(wanted) != words(now) {
-            crate::commands::note::relink(ctx, id)?;
-        }
     }
     Ok(Restored {
         restored: writer.changed,
