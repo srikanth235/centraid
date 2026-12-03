@@ -67,7 +67,7 @@ pub fn connected(b: &mut super::screen::Build<'_>, id: &str) -> Result<Connected
             .build(),
         );
     }
-    let linked = (!rows.is_empty()).then(|| blocks::linked(rows, None));
+    let linked = (!rows.is_empty()).then(|| blocks::linked(rows));
     let mentions = b
         .run(&entity_reads::MENTIONED_IN, &Args::new().text("id", id))
         .map_err(|refused| refused.0)?;

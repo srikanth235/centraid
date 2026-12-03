@@ -1083,9 +1083,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             for row in &linked.items {
                 row_of(out, depth + 1, row, "row");
             }
-            if let Some(add) = &linked.add {
-                action_of(out, depth + 1, "add", add);
-            }
         }
         B::MentionedIn(mentioned) => {
             out.line(

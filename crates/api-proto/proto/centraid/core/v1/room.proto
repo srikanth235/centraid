@@ -1215,9 +1215,9 @@ message RoomAttachments {
 }
 
 message RoomLinked {
+  reserved 3;
   string heading = 1;
   repeated RoomRow items = 2;
-  RoomAction add = 3;
   string next_page_selector_id = 4;
 }
 

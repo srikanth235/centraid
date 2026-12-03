@@ -116,15 +116,6 @@ internal fun RoomLinkedBlock(
                     Modifier.weight(1f).semantics { heading() },
                 )
             }
-            block.add?.let { action ->
-                KitLink(
-                    label = action.label.ifEmpty { "+" },
-                    onClick = { onTap(action.selector_id) },
-                    dense = true,
-                    enabled = action.enabled,
-                    modifier = Modifier.testTag(action.selector_id.ifEmpty { "linked-add" }),
-                )
-            }
         }
         if (block.items.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().kitCard()) {

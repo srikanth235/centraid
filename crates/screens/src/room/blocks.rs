@@ -953,7 +953,7 @@ pub fn attachments(items: Vec<wire::RoomRow>, add: Option<wire::RoomMenu>) -> wi
 }
 
 #[must_use]
-pub fn linked(items: Vec<wire::RoomRow>, add: Option<wire::RoomAction>) -> wire::RoomBlock {
+pub fn linked(items: Vec<wire::RoomRow>) -> wire::RoomBlock {
     let heading = if items.is_empty() {
         String::new()
     } else {
@@ -962,7 +962,6 @@ pub fn linked(items: Vec<wire::RoomRow>, add: Option<wire::RoomAction>) -> wire:
     block(B::Linked(wire::RoomLinked {
         heading,
         items,
-        add,
         next_page_selector_id: String::new(),
     }))
 }
