@@ -1,118 +1,232 @@
 {
   "separate_vm_l4_to_h100_tcp": {
-    "distinct_vm_verified": true,
-    "client_vm": {
-      "gpu_name": "NVIDIA L4",
-      "gpu_uuid": "74e26581-1242-956f-68a3-0d8eed0429fd",
-      "kernel_boot_id": "29a7ab67-b80c-4434-8233-9c69071d2be1",
-      "client_vram_gib": 9.18
+    "client_identity": {
+      "hostname": "modal",
+      "pid": 23,
+      "kernel_boot_id": "7041926d-166e-4135-b74d-6c269e9b8c0c",
+      "gpu_name": "NVIDIA A10G",
+      "gpu_uuid": "49c31401-bc32-5fc3-ce05-a2b32f400adf",
+      "gpu_vram_gib": 22.08
     },
-    "server_vm": {
-      "gpu_name": "NVIDIA H100 80GB HBM3",
-      "gpu_uuid": "b031189a-6734-d3ad-0823-90bb3badad23",
-      "kernel_boot_id": "215f6394-272a-4634-a51e-fa2f4998804e",
-      "server_vram_gib": 31.03,
-      "plaintext_backbone_layers": 0,
-      "secret_keys_on_server": 0
-    },
-    "live_tcp_tunnel": "r497.modal.host:40167 (us-east)",
-    "live_tcp_ping_median_ms": 13.933,
-    "live_tcp_ping_mean_ms": 14.966,
+    "client_vram_gib": 9.18,
+    "live_tcp_ping_median_ms": 14.867,
+    "live_tcp_ping_mean_ms": 15.982,
+    "session_init_ms": 8251.42,
     "session_init_mib": 64.0,
-    "session_init_ms": 6129.24,
-    "matched_plaintext_split_K7": {
-      "mean_decode_tok_s": 2.87,
-      "peak_decode_tok_s": 3.88,
-      "server_stats": {
-        "calls": 3120,
-        "server_compute_ms": 1176.2,
-        "rx_mib": 206.87,
-        "tx_mib": 343.75,
-        "plaintext_backbone_layers": 0,
-        "secret_keys_on_server": 0
+    "suites": {
+      "matched_plaintext_split_K7": {
+        "mean_decode_tok_s": 2.91,
+        "peak_decode_tok_s": 3.82,
+        "server_stats": {
+          "calls": 3040,
+          "server_compute_ms": 1247.8,
+          "rx_mib": 203.11,
+          "tx_mib": 337.5,
+          "server_vram_gib": 31.03,
+          "plaintext_backbone_layers": 0,
+          "secret_keys_on_server": 0
+        },
+        "traces": [
+          {
+            "prompt_tokens": 68,
+            "n_tokens": 48,
+            "visible_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 1829.3,
+            "decode_tok_s": 1.81,
+            "verify_passes": 17,
+            "tau": 2.76,
+            "draft_ms": 1189.5,
+            "verify_ms": 24801.1,
+            "cli_crypto_ms": 0.0,
+            "rpc_roundtrip_ms": 23862.0,
+            "net_paced_ms": 0.0,
+            "replay_ms": 17.5,
+            "decode_tx_mib": 63.94,
+            "decode_rx_mib": 106.25,
+            "fresh_nonces_expanded": 0,
+            "routing_leakage_audit": {
+              "prefill_routed_tuples_40L": 2720,
+              "decode_verify_passes": 17,
+              "decode_candidate_slots_per_layer": 136,
+              "decode_total_8id_tuples_40L": 5440,
+              "accepted_draft_candidates": 30,
+              "rejected_draft_candidates": 89
+            },
+            "output": "The recommended dose is 2.5 mg twice daily because the patient meets at least two of the three apixaban dose-reduction criteria: age \u226580 years, serum creatinine \u22651.5 mg/dL, and body",
+            "id": "clinical_apixaban"
+          },
+          {
+            "prompt_tokens": 28,
+            "n_tokens": 48,
+            "visible_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 1588.6,
+            "decode_tok_s": 3.82,
+            "verify_passes": 8,
+            "tau": 5.88,
+            "draft_ms": 729.8,
+            "verify_ms": 11566.6,
+            "cli_crypto_ms": 0.0,
+            "rpc_roundtrip_ms": 11145.0,
+            "net_paced_ms": 0.0,
+            "replay_ms": 6.3,
+            "decode_tx_mib": 30.09,
+            "decode_rx_mib": 50.0,
+            "fresh_nonces_expanded": 0,
+            "routing_leakage_audit": {
+              "prefill_routed_tuples_40L": 1120,
+              "decode_verify_passes": 8,
+              "decode_candidate_slots_per_layer": 64,
+              "decode_total_8id_tuples_40L": 2560,
+              "accepted_draft_candidates": 41,
+              "rejected_draft_candidates": 15
+            },
+            "output": "```python\ndef factorial(n: int) -> int:\n    if n < 0:\n        raise ValueError(\"n must be non-negative\")\n    result = 1\n    for i in range(2, n +",
+            "id": "python_factorial"
+          },
+          {
+            "prompt_tokens": 56,
+            "n_tokens": 48,
+            "visible_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 1732.7,
+            "decode_tok_s": 3.1,
+            "verify_passes": 10,
+            "tau": 4.7,
+            "draft_ms": 836.6,
+            "verify_ms": 14323.5,
+            "cli_crypto_ms": 0.0,
+            "rpc_roundtrip_ms": 13793.0,
+            "net_paced_ms": 0.0,
+            "replay_ms": 9.7,
+            "decode_tx_mib": 37.61,
+            "decode_rx_mib": 62.5,
+            "fresh_nonces_expanded": 0,
+            "routing_leakage_audit": {
+              "prefill_routed_tuples_40L": 2240,
+              "decode_verify_passes": 10,
+              "decode_candidate_slots_per_layer": 80,
+              "decode_total_8id_tuples_40L": 3200,
+              "accepted_draft_candidates": 37,
+              "rejected_draft_candidates": 33
+            },
+            "output": "To find the change Maya receives, we first calculate the total cost of her items:\n\n1.  **Cost of notebooks**:\n    $3 \\text{ notebooks} \\times \\$4.00/\\text{notebook}",
+            "id": "math_change"
+          }
+        ]
       },
-      "traces": [
-        {
-          "id": "clinical_apixaban",
-          "decode_tok_s": 1.87,
-          "n_tokens": 48,
-          "verify_passes": 17,
-          "tau": 2.76,
-          "draft_ms": 1658,
-          "verify_ms": 23401,
-          "cli_crypto_ms": 0,
-          "rpc_roundtrip_ms": 22412
+      "protected_outer_rlwe_split_K7": {
+        "mean_decode_tok_s": 0.92,
+        "peak_decode_tok_s": 1.23,
+        "server_stats": {
+          "calls": 3120,
+          "server_compute_ms": 121911.4,
+          "rx_mib": 413.1,
+          "tx_mib": 1375.0,
+          "server_vram_gib": 31.03,
+          "plaintext_backbone_layers": 0,
+          "secret_keys_on_server": 0
         },
-        {
-          "id": "python_factorial",
-          "decode_tok_s": 3.88,
-          "n_tokens": 48,
-          "verify_passes": 8,
-          "tau": 5.88,
-          "draft_ms": 1000,
-          "verify_ms": 11103,
-          "cli_crypto_ms": 0,
-          "rpc_roundtrip_ms": 10632
-        },
-        {
-          "id": "math_change",
-          "decode_tok_s": 2.87,
-          "n_tokens": 48,
-          "verify_passes": 11,
-          "tau": 4.27,
-          "draft_ms": 1209,
-          "verify_ms": 15157,
-          "cli_crypto_ms": 0,
-          "rpc_roundtrip_ms": 14545
-        }
-      ]
+        "traces": [
+          {
+            "prompt_tokens": 68,
+            "n_tokens": 48,
+            "visible_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 23822.8,
+            "decode_tok_s": 0.49,
+            "verify_passes": 18,
+            "tau": 2.61,
+            "draft_ms": 1194.8,
+            "verify_ms": 95280.5,
+            "cli_crypto_ms": 22907.9,
+            "rpc_roundtrip_ms": 71721.7,
+            "net_paced_ms": 0.0,
+            "replay_ms": 17.3,
+            "decode_tx_mib": 135.2,
+            "decode_rx_mib": 450.0,
+            "fresh_nonces_expanded": 1440,
+            "routing_leakage_audit": {
+              "prefill_routed_tuples_40L": 2720,
+              "decode_verify_passes": 18,
+              "decode_candidate_slots_per_layer": 144,
+              "decode_total_8id_tuples_40L": 5760,
+              "accepted_draft_candidates": 29,
+              "rejected_draft_candidates": 97
+            },
+            "output": "The recommended dose is 2.5 mg twice daily because the patient meets at least two of the three dose-reduction criteria (age \u226580 years, weight \u226460 kg, and serum creatinine \u22651.5 mg/d",
+            "id": "clinical_apixaban"
+          },
+          {
+            "prompt_tokens": 28,
+            "n_tokens": 48,
+            "visible_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 9650.8,
+            "decode_tok_s": 1.23,
+            "verify_passes": 8,
+            "tau": 5.88,
+            "draft_ms": 721.6,
+            "verify_ms": 37346.4,
+            "cli_crypto_ms": 7839.0,
+            "rpc_roundtrip_ms": 29221.0,
+            "net_paced_ms": 0.0,
+            "replay_ms": 6.4,
+            "decode_tx_mib": 60.09,
+            "decode_rx_mib": 200.0,
+            "fresh_nonces_expanded": 640,
+            "routing_leakage_audit": {
+              "prefill_routed_tuples_40L": 1120,
+              "decode_verify_passes": 8,
+              "decode_candidate_slots_per_layer": 64,
+              "decode_total_8id_tuples_40L": 2560,
+              "accepted_draft_candidates": 41,
+              "rejected_draft_candidates": 15
+            },
+            "output": "```python\ndef factorial(n: int) -> int:\n    if n < 0:\n        raise ValueError(\"n must be non-negative\")\n    result = 1\n    for i in range(2, n +",
+            "id": "python_factorial"
+          },
+          {
+            "prompt_tokens": 56,
+            "n_tokens": 48,
+            "visible_tokens": 48,
+            "decoded_tokens": 47,
+            "ttft_ms": 17475.2,
+            "decode_tok_s": 1.05,
+            "verify_passes": 10,
+            "tau": 4.7,
+            "draft_ms": 836.5,
+            "verify_ms": 43887.5,
+            "cli_crypto_ms": 8286.8,
+            "rpc_roundtrip_ms": 35246.3,
+            "net_paced_ms": 0.0,
+            "replay_ms": 9.8,
+            "decode_tx_mib": 75.11,
+            "decode_rx_mib": 250.0,
+            "fresh_nonces_expanded": 800,
+            "routing_leakage_audit": {
+              "prefill_routed_tuples_40L": 2240,
+              "decode_verify_passes": 10,
+              "decode_candidate_slots_per_layer": 80,
+              "decode_total_8id_tuples_40L": 3200,
+              "accepted_draft_candidates": 37,
+              "rejected_draft_candidates": 33
+            },
+            "output": "To find the change Maya receives, we first calculate the total cost of her items:\n\n1.  **Cost of notebooks**:\n    $3 \\text{ notebooks} \\times \\$4.00/\\text{notebook}",
+            "id": "math_change"
+          }
+        ]
+      }
     },
-    "protected_outer_rlwe_split_K7": {
-      "mean_decode_tok_s": 1.02,
-      "peak_decode_tok_s": 1.37,
-      "server_stats": {
-        "calls": 3200,
-        "server_compute_ms": 195681.7,
-        "rx_mib": 420.61,
-        "tx_mib": 1400.0,
-        "plaintext_backbone_layers": 0,
-        "secret_keys_on_server": 0
-      },
-      "traces": [
-        {
-          "id": "clinical_apixaban",
-          "decode_tok_s": 0.63,
-          "n_tokens": 48,
-          "verify_passes": 18,
-          "tau": 2.61,
-          "draft_ms": 1661,
-          "verify_ms": 72888,
-          "cli_crypto_ms": 3608,
-          "rpc_roundtrip_ms": 68645
-        },
-        {
-          "id": "python_factorial",
-          "decode_tok_s": 1.37,
-          "n_tokens": 48,
-          "verify_passes": 8,
-          "tau": 5.88,
-          "draft_ms": 996,
-          "verify_ms": 33271,
-          "cli_crypto_ms": 1540,
-          "rpc_roundtrip_ms": 31462
-        },
-        {
-          "id": "math_change",
-          "decode_tok_s": 1.07,
-          "n_tokens": 48,
-          "verify_passes": 11,
-          "tau": 4.27,
-          "draft_ms": 1230,
-          "verify_ms": 42583,
-          "cli_crypto_ms": 2107,
-          "rpc_roundtrip_ms": 40107
-        }
-      ]
+    "distinct_vm_verified": true,
+    "server_identity_observed": {
+      "hostname": "modal",
+      "pid": 2,
+      "kernel_boot_id": "02b569df-44fe-4494-9992-50ff81a6cf6f",
+      "gpu_name": "NVIDIA H100 80GB HBM3",
+      "gpu_uuid": "2487c0c0-be6d-2e57-509b-7b99b70463fb",
+      "gpu_vram_gib": 79.19
     }
   },
   "colocated_same_h100_2pid": {
@@ -259,5 +373,27 @@
       "prefix24_token_match_pct": 77.72,
       "task_checks_passed": "9/10"
     }
+  },
+  "server_identity": {
+    "hostname": "modal",
+    "pid": 2,
+    "kernel_boot_id": "02b569df-44fe-4494-9992-50ff81a6cf6f",
+    "gpu_name": "NVIDIA H100 80GB HBM3",
+    "gpu_uuid": "2487c0c0-be6d-2e57-509b-7b99b70463fb",
+    "gpu_vram_gib": 79.19
+  },
+  "server_vram_gib": 31.03,
+  "separate_vm_server_stats": {
+    "calls": 3120,
+    "compute_s": 121.91136767500115,
+    "rx_bytes": 433166320,
+    "tx_bytes": 1441792000
+  },
+  "crypto_configuration": {
+    "client_key_source": "os_csprng (secrets.SystemRandom + unbiased os.urandom rejection sampling)",
+    "session_seed_c1": "os.urandom(16)",
+    "crs_expander": "BLAKE2s-256 + RFC 8439 ChaCha20 (256-bit key, full 128-bit nonce)",
+    "lwe_rlwe_noise": "os.urandom(32) -> ChaCha20 -> Box-Muller 6-sigma truncated Gaussian",
+    "top8_wire_order": "canonical ascending sorted subset (zero top-k rank-order leakage)"
   }
 }

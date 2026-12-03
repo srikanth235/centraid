@@ -61,7 +61,7 @@ def evaluate_strict_task_check(pid: str, text: str) -> tuple[bool, str]:
     if pid == "python_palindrome":
         return ("is_palindrome" in t and ("[::-1]" in t or "reversed" in t)), "defines callable is_palindrome checking reversal"
     if pid == "math_change":
-        return ("$3" in t or "3 dollars" in t or "3.00" in t), "computes exact final change of $3 ($20 - $17)"
+        return ("change is $3" in t or "$20 - $17 = $3" in t or "20 - 17 = 3" in t or "$3 in change" in t), "states final change of $3 ($20 - $17)"
     if pid == "math_train":
         return ("60" in t), "computes exact average speed of 60 mph (180 / 3)"
     if pid == "systems_decode":
@@ -129,7 +129,8 @@ def main():
     rw_gu = torch.from_numpy(np.frombuffer(meta_blob[off:off+sz], dtype=np.float32).reshape(40, 256).copy()).to(dev); off += sz
     rw_dn = torch.from_numpy(np.frombuffer(meta_blob[off:off+sz], dtype=np.float32).reshape(40, 256).copy()).to(dev)
 
-    crypto = ProtectedClientCrypto(dev, seed=20261202)
+    crypto = ProtectedClientCrypto(dev)
+    assert crypto.key_source == "os_csprng"
     bundle = crypto.build_session_init_bundle()
     _ = rpc(
         sock,
@@ -201,6 +202,8 @@ def main():
         r_probs = F.softmax(F.linear(x_2d.float(), mlp.gate.weight.float()), dim=-1)
         top_w, top_i = torch.topk(r_probs, k=8, dim=-1)
         top_w = top_w / top_w.sum(dim=-1, keepdim=True)
+        top_i, sort_ord = torch.sort(top_i, dim=-1)
+        top_w = torch.gather(top_w, -1, sort_ord)
         s_out = mlp.shared_expert(x_2d).float()
         if hasattr(mlp, "shared_expert_gate") and mlp.shared_expert_gate is not None:
             s_out = s_out * torch.sigmoid(mlp.shared_expert_gate(x_2d).float())
@@ -499,7 +502,7 @@ def run_split_parity10() -> dict:
             off_t8 = 21 + B * 8 * 2
             top8 = torch.from_numpy(np.frombuffer(req[21:off_t8], dtype=np.uint16).reshape(B, 8).copy()).to(dev, dtype=torch.int64)
             b_ct = torch.from_numpy(np.frombuffer(req[off_t8:], dtype=np.int32).reshape(2048, B).copy()).to(dev)
-            o0, o1 = rlwe_srv.eval_gate_up_protected(W_gu[li], nonce, top8, b_ct, flood_sigma=512.0, seed=li + 11)
+            o0, o1 = rlwe_srv.eval_gate_up_protected(W_gu[li], nonce, top8, b_ct, flood_sigma=512.0, seed=int.from_bytes(os.urandom(4), "little"))
             send_frame(conn, torch.stack([o0, o1], dim=0).cpu().numpy().tobytes())
         elif op == OP_PROT_DN:
             _, li, B = struct.unpack("<BHH", req[:5])
@@ -507,7 +510,7 @@ def run_split_parity10() -> dict:
             off_t8 = 21 + B * 8 * 2
             top8 = torch.from_numpy(np.frombuffer(req[21:off_t8], dtype=np.uint16).reshape(B, 8).copy()).to(dev, dtype=torch.int64)
             b_dn = torch.from_numpy(np.frombuffer(req[off_t8:], dtype=np.int32).reshape(4096, B).copy()).to(dev)
-            o0, o1 = rlwe_srv.eval_down_protected(W_dn[li], nonce, top8, b_dn, flood_sigma=512.0, seed=li + 101)
+            o0, o1 = rlwe_srv.eval_down_protected(W_dn[li], nonce, top8, b_dn, flood_sigma=512.0, seed=int.from_bytes(os.urandom(4), "little"))
             send_frame(conn, torch.stack([o0, o1], dim=0).cpu().numpy().tobytes())
         elif op == OP_PLAIN_GU:
             _, li, B = struct.unpack("<BHH", req[:5])

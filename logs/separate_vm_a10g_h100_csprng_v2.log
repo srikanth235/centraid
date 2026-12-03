@@ -1,0 +1,97 @@
+✓ Initialized. View run at 
+https://modal.com/apps/srikanth-30226/main/ap-tD5X6N7iEsIjVJjFoNmLQO
+✓ Created objects.
+├── ✓ Uploaded 
+│   /home/antigravity/fhe-qwen35-bench/path_b/protected/modal_flagship_protected
+│   _e2e.py
+├── ✓ Uploaded /home/antigravity/fhe-qwen35-bench/path_b
+├── ✓ Created Function blind_h100_server.
+└── ✓ Created Function trusted_l4_client.
+
+[1AFetching 28 files:   0%|          | 0/28 [00:00<?, ?it/s]
+[1AFetching 28 files: 100%|██████████| 28/28 [00:00<00:00, 1148.11it/s]
+
+[1AFetching 13 files:   0%|          | 0/13 [00:00<?, ?it/s]
+[1AFetching 13 files: 100%|██████████| 13/13 [00:00<00:00, 613.89it/s]
+[BlindH100Server] Starting on {'hostname': 'modal', 'pid': 2, 'kernel_boot_id': '02b569df-44fe-4494-9992-50ff81a6cf6f', 'gpu_name': 'NVIDIA H100 80GB HBM3', 'gpu_uuid': '2487c0c0-be6d-2e57-509b-7b99b70463fb', 'gpu_vram_gib': 79.19}
+
+[1AFetching 28 files:   0%|          | 0/28 [00:00<?, ?it/s]
+[1AFetching 28 files: 100%|██████████| 28/28 [00:00<00:00, 1096.38it/s]
+
+[1AFetching 13 files:   0%|          | 0/13 [00:00<?, ?it/s]
+[1AFetching 13 files: 100%|██████████| 13/13 [00:00<00:00, 1093.38it/s]
+/usr/local/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+[BlindH100Server] Loaded 40L INT8 experts in 31.9s | VRAM=31.03 GiB | Plaintext backbone=0
+[BlindH100Server] Exposed TCP tunnel r498.modal.host:42631 -> waiting for remote L4 Client VM...
+[TrustedL4Client] Verified DISTINCT VM boundary:
+  Client VM: {'hostname': 'modal', 'pid': 2, 'kernel_boot_id': '7041926d-166e-4135-b74d-6c269e9b8c0c', 'gpu_name': 'NVIDIA A10G', 'gpu_uuid': '49c31401-bc32-5fc3-ce05-a2b32f400adf', 'gpu_vram_gib': 22.08}
+  Server VM: {'hostname': 'modal', 'pid': 2, 'kernel_boot_id': '02b569df-44fe-4494-9992-50ff81a6cf6f', 'gpu_name': 'NVIDIA H100 80GB HBM3', 'gpu_uuid': '2487c0c0-be6d-2e57-509b-7b99b70463fb', 'gpu_vram_gib': 79.19}
+[SeparateVM-L4-to-H100] Connecting to BlindServer r498.modal.host:42631 from NVIDIA A10G (host=modal)...
+[BlindH100Server] Accepted remote Client VM connection from ('172.20.0.1', 57192)!
+[SeparateVM-L4-to-H100] Live TCP RTT: median=14.867 ms, mean=15.982 ms
+/usr/local/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+[SeparateVM-L4-to-H100] RFC-8439 ChaCha20 PASS | key_source=os_csprng | Uploaded Outer-RLWE key (64.00 MiB) in 8251.42 ms
+
+[1AFetching 28 files:   0%|          | 0/28 [00:00<?, ?it/s]
+[1AFetching 28 files: 100%|██████████| 28/28 [00:00<00:00, 1200.04it/s]
+
+[1ALoading weights:   0%|          | 0/320 [00:00<?, ?it/s]
+[1ALoading weights:   0%|          | 1/320 [00:00<01:03,  5.01it/s]
+[1ALoading weights:  11%|█         | 34/320 [00:00<00:02, 133.56it/s]
+[1ALoading weights:  24%|██▍       | 78/320 [00:00<00:01, 240.82it/s]
+[1ALoading weights:  41%|████▏     | 132/320 [00:00<00:00, 341.63it/s]
+[1ALoading weights:  56%|█████▌    | 178/320 [00:00<00:00, 379.18it/s]
+[1ALoading weights:  70%|███████   | 225/320 [00:00<00:00, 404.22it/s]
+[1ALoading weights:  91%|█████████▏| 292/320 [00:00<00:00, 478.51it/s]
+[1ALoading weights: 100%|██████████| 320/320 [00:00<00:00, 377.89it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]
+[1AFetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1140.55it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  37%|███▋      | 124/335 [00:00<00:00, 1227.02it/s]
+[1AFetching 335 files:  78%|███████▊  | 262/335 [00:00<00:00, 1307.27it/s]Fetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1322.99it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]
+[1AFetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1128.50it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  38%|███▊      | 126/335 [00:00<00:00, 1230.93it/s]
+[1AFetching 335 files:  81%|████████  | 271/335 [00:00<00:00, 1305.81it/s]
+[1AFetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1359.43it/s]
+WARNING:kernels._internals._versions:You are using version 5 of 'kernels-community/mamba-ssm', but version 6 is available.
+
+[1AFetching 42 files:   0%|          | 0/42 [00:00<?, ?it/s]Fetching 42 files: 100%|██████████| 42/42 [00:00<00:00, 1188.03it/s]
+WARNING:kernels._internals._versions:You are using version 5 of 'kernels-community/mamba-ssm', but version 6 is available.
+
+[1AFetching 42 files:   0%|          | 0/42 [00:00<?, ?it/s]
+[1AFetching 42 files: 100%|██████████| 42/42 [00:00<00:00, 1308.58it/s]
+
+[1AFetching 20 files:   0%|          | 0/20 [00:00<?, ?it/s]
+[1AFetching 20 files: 100%|██████████| 20/20 [00:00<00:00, 1205.74it/s]
+
+[1AFetching 335 files:   0%|          | 0/335 [00:00<?, ?it/s]
+[1AFetching 335 files:  40%|███▉      | 133/335 [00:00<00:00, 1291.25it/s]
+[1AFetching 335 files:  85%|████████▍ | 284/335 [00:00<00:00, 1415.22it/s]
+[1AFetching 335 files: 100%|██████████| 335/335 [00:00<00:00, 1415.69it/s]
+WARNING:kernels._internals._versions:You are using version 1 of 'kernels-community/activation', but version 2 is available.
+
+[1AFetching 7 files:   0%|          | 0/7 [00:00<?, ?it/s]
+[1AFetching 7 files: 100%|██████████| 7/7 [00:00<00:00, 1076.17it/s]
+[SeparateVM-L4-to-H100] Client runners & CUDA Graphs ready! Client VRAM = 9.18 GiB
+  [SeparateVM-L4-to-H100 | matched_plaintext_split_K7     | clinical_apixaban] dec=  1.81 t/s | n=48 p=17 tau=2.76 | d=1190 v=24801 (cry=   0 rpc=23862) | 'The recommended dose is 2.5 mg t'
+  [SeparateVM-L4-to-H100 | matched_plaintext_split_K7     | python_factorial ] dec=  3.82 t/s | n=48 p= 8 tau=5.88 | d= 730 v=11567 (cry=   0 rpc=11145) | '```python\ndef factorial(n: int) '
+  [SeparateVM-L4-to-H100 | matched_plaintext_split_K7     | math_change      ] dec=  3.10 t/s | n=48 p=10 tau=4.70 | d= 837 v=14324 (cry=   0 rpc=13793) | 'To find the change Maya receives'
+  ==> [SeparateVM-L4-to-H100 | matched_plaintext_split_K7] MEAN=2.91 tok/s | PEAK=3.82 tok/s | srv={'calls': 3040, 'server_compute_ms': 1247.8, 'rx_mib': 203.11, 'tx_mib': 337.5, 'server_vram_gib': 31.03, 'plaintext_backbone_layers': 0, 'secret_keys_on_server': 0}
+  [SeparateVM-L4-to-H100 | protected_outer_rlwe_split_K7  | clinical_apixaban] dec=  0.49 t/s | n=48 p=18 tau=2.61 | d=1195 v=95280 (cry=22908 rpc=71722) | 'The recommended dose is 2.5 mg t'
+  [SeparateVM-L4-to-H100 | protected_outer_rlwe_split_K7  | python_factorial ] dec=  1.23 t/s | n=48 p= 8 tau=5.88 | d= 722 v=37346 (cry=7839 rpc=29221) | '```python\ndef factorial(n: int) '
+  [SeparateVM-L4-to-H100 | protected_outer_rlwe_split_K7  | math_change      ] dec=  1.05 t/s | n=48 p=10 tau=4.70 | d= 836 v=43888 (cry=8287 rpc=35246) | 'To find the change Maya receives'
+  ==> [SeparateVM-L4-to-H100 | protected_outer_rlwe_split_K7] MEAN=0.92 tok/s | PEAK=1.23 tok/s | srv={'calls': 3120, 'server_compute_ms': 121911.4, 'rx_mib': 413.1, 'tx_mib': 1375.0, 'server_vram_gib': 31.03, 'plaintext_backbone_layers': 0, 'secret_keys_on_server': 0}
+
+=== UPDATED /home/antigravity/fhe-qwen35-bench/path_b/protected/flagship_protected_e2e_results.json (CSPRNG + RFC-8439 ChaCha20 Separate-VM L4 <-> H100) ===
+Stopping app - local entrypoint completed.
+Runner terminated.
+✓ App completed. View run at 
+https://modal.com/apps/srikanth-30226/main/ap-tD5X6N7iEsIjVJjFoNmLQO

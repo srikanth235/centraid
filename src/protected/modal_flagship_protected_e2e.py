@@ -256,8 +256,18 @@ def run_client_suite(host: str, port: int, mode_label: str, run_parity10: bool, 
     rw_gu = torch.from_numpy(np.frombuffer(meta_blob[off:off+sz], dtype=np.float32).reshape(40, 256).copy()).to(dev); off += sz
     rw_dn = torch.from_numpy(np.frombuffer(meta_blob[off:off+sz], dtype=np.float32).reshape(40, 256).copy()).to(dev)
 
-    # Initialize Client Crypto & upload Outer-RLWE encrypted session key ONCE
-    crypto = ProtectedClientCrypto(dev, seed=20261202)
+    # Verify RFC 8439 Section 2.3.2 ChaCha20 test vector on GPU Triton before session init
+    from true_hintless_rlwe import chacha20_expand_u32
+    _rfc_out = chacha20_expand_u32(bytes(range(0x20)), bytes.fromhex("000000090000004a00000000"), 16, dev, counter0=1)
+    _rfc_exp = [
+        0xe4e7f110, 0x15593bd1, 0x1fdd0f50, 0xc47120a3, 0xc7f4d1c7, 0x0368c033, 0x9aaa2204, 0x4e6cd4c3,
+        0x466482d2, 0x09aa9f07, 0x05d7c214, 0xa2028bd9, 0xd19c12b5, 0xb94e16de, 0xe883d0cb, 0x4e3c50a2,
+    ]
+    assert [int(v) for v in _rfc_out.cpu().tolist()] == _rfc_exp, "RFC 8439 ChaCha20 GPU self-test failed!"
+
+    # Initialize Client Crypto from OS CSPRNG (no literal seed) & upload Outer-RLWE session key ONCE
+    crypto = ProtectedClientCrypto(dev)
+    assert crypto.key_source == "os_csprng"
     t_si0 = time.perf_counter()
     bundle = crypto.build_session_init_bundle()
     init_payload = (
@@ -269,7 +279,7 @@ def run_client_suite(host: str, port: int, mode_label: str, run_parity10: bool, 
     _ = rpc(sock, init_payload)
     session_init_ms = round((time.perf_counter() - t_si0) * 1000.0, 2)
     session_init_bytes = len(init_payload) - 1
-    print(f"[{mode_label}] Uploaded Outer-RLWE session key ({session_init_bytes / (1024**2):.2f} MiB) in {session_init_ms} ms", flush=True)
+    print(f"[{mode_label}] RFC-8439 ChaCha20 PASS | key_source={crypto.key_source} | Uploaded Outer-RLWE key ({session_init_bytes / (1024**2):.2f} MiB) in {session_init_ms} ms", flush=True)
 
     # Load ONLY 2.45B non-MoE backbone of Qwen3.5-35B-A3B + 0.8B drafter!
     tok = AutoTokenizer.from_pretrained(MODEL_ID)
@@ -346,6 +356,9 @@ def run_client_suite(host: str, port: int, mode_label: str, run_parity10: bool, 
         r_probs = F.softmax(F.linear(x_2d.float(), mlp.gate.weight.float()), dim=-1)
         top_w, top_i = torch.topk(r_probs, k=8, dim=-1)
         top_w = top_w / top_w.sum(dim=-1, keepdim=True)
+        # Canonical ascending sort eliminates top-k rank-order leakage on the wire
+        top_i, sort_ord = torch.sort(top_i, dim=-1)
+        top_w = torch.gather(top_w, -1, sort_ord)
 
         s_out = mlp.shared_expert(x_2d).float()
         if hasattr(mlp, "shared_expert_gate") and mlp.shared_expert_gate is not None:
@@ -698,7 +711,7 @@ if __name__ == "__main__":
     timeout=1200,
     volumes={"/root/.cache/huggingface": hf_vol},
 )
-def blind_h100_server(ep_queue: modal.Queue) -> dict:
+def blind_h100_server(ep_queue: modal.Queue, separate_vm_only: bool = False) -> dict:
     import numpy as np
     import torch
     from huggingface_hub import snapshot_download
@@ -840,7 +853,7 @@ def blind_h100_server(ep_queue: modal.Queue) -> dict:
                 top8 = torch.from_numpy(np.frombuffer(req[21:off_t8], dtype=np.uint16).reshape(B, 8).copy()).to(dev, dtype=torch.int64)
                 b_ct = torch.from_numpy(np.frombuffer(req[off_t8:], dtype=np.int32).reshape(2048, B).copy()).to(dev)
                 tc0 = time.perf_counter()
-                o0, o1 = rlwe_srv.eval_gate_up_protected(W_gu[li], nonce, top8, b_ct, flood_sigma=512.0, seed=li + 11)
+                o0, o1 = rlwe_srv.eval_gate_up_protected(W_gu[li], nonce, top8, b_ct, flood_sigma=512.0, seed=int.from_bytes(os.urandom(4), "little"))
                 torch.cuda.synchronize()
                 stats["compute_s"] += (time.perf_counter() - tc0)
                 resp = torch.stack([o0, o1], dim=0).cpu().numpy().tobytes()
@@ -855,7 +868,7 @@ def blind_h100_server(ep_queue: modal.Queue) -> dict:
                 top8 = torch.from_numpy(np.frombuffer(req[21:off_t8], dtype=np.uint16).reshape(B, 8).copy()).to(dev, dtype=torch.int64)
                 b_dn = torch.from_numpy(np.frombuffer(req[off_t8:], dtype=np.int32).reshape(4096, B).copy()).to(dev)
                 tc0 = time.perf_counter()
-                o0, o1 = rlwe_srv.eval_down_protected(W_dn[li], nonce, top8, b_dn, flood_sigma=512.0, seed=li + 101)
+                o0, o1 = rlwe_srv.eval_down_protected(W_dn[li], nonce, top8, b_dn, flood_sigma=512.0, seed=int.from_bytes(os.urandom(4), "little"))
                 torch.cuda.synchronize()
                 stats["compute_s"] += (time.perf_counter() - tc0)
                 resp = torch.stack([o0, o1], dim=0).cpu().numpy().tobytes()
@@ -914,7 +927,15 @@ def blind_h100_server(ep_queue: modal.Queue) -> dict:
         ep_queue.put({"host": pub_host, "port": pub_port, "server_identity": srv_ident, "server_vram_gib": srv_vram_gib})
         conn_remote, addr_remote = lsock.accept()
         print(f"[BlindH100Server] Accepted remote Client VM connection from {addr_remote}!", flush=True)
-        serve_one_connection(conn_remote, "Remote-L4-VM")
+        remote_stats = serve_one_connection(conn_remote, "Remote-L4-VM")
+
+    if separate_vm_only:
+        lsock.close()
+        return {
+            "server_identity": srv_ident,
+            "server_vram_gib": srv_vram_gib,
+            "remote_server_stats": remote_stats,
+        }
 
     print("[BlindH100Server] Starting Phase B: Colocated 2-PID Same-H100 Client process (+ Sustained-128 + Parity-10)...", flush=True)
     driver_path = Path("/tmp/client_driver.py")
@@ -970,7 +991,7 @@ def blind_h100_server(ep_queue: modal.Queue) -> dict:
 
 @app.function(
     image=image,
-    gpu="L4",
+    gpu="A10G",
     region="us-east",
     timeout=900,
     volumes={"/root/.cache/huggingface": hf_vol},
@@ -1023,11 +1044,29 @@ def trusted_l4_client(ep_queue: modal.Queue) -> dict:
 
 
 @app.local_entrypoint()
-def main():
+def main(separate_vm_only: bool = False):
     with modal.Queue.ephemeral() as q_ep:
-        srv_handle = blind_h100_server.spawn(q_ep)
+        srv_handle = blind_h100_server.spawn(q_ep, separate_vm_only=separate_vm_only)
         l4_res = trusted_l4_client.remote(q_ep)
         srv_res = srv_handle.get()
+
+    if separate_vm_only:
+        p_e2e = PROT_DIR / "flagship_protected_e2e_results.json"
+        existing = json.loads(p_e2e.read_text()) if p_e2e.exists() else {}
+        existing["separate_vm_l4_to_h100_tcp"] = l4_res
+        existing["server_identity"] = srv_res["server_identity"]
+        existing["server_vram_gib"] = srv_res["server_vram_gib"]
+        existing["separate_vm_server_stats"] = srv_res["remote_server_stats"]
+        existing["crypto_configuration"] = {
+            "client_key_source": "os_csprng (secrets.SystemRandom + unbiased os.urandom rejection sampling)",
+            "session_seed_c1": "os.urandom(16)",
+            "crs_expander": "BLAKE2s-256 + RFC 8439 ChaCha20 (256-bit key, full 128-bit nonce)",
+            "lwe_rlwe_noise": "os.urandom(32) -> ChaCha20 -> Box-Muller 6-sigma truncated Gaussian",
+            "top8_wire_order": "canonical ascending sorted subset (zero top-k rank-order leakage)",
+        }
+        p_e2e.write_text(json.dumps(existing, indent=2))
+        print(f"\n=== UPDATED {p_e2e} (CSPRNG + RFC-8439 ChaCha20 Separate-VM L4 <-> H100) ===", flush=True)
+        return
 
     coloc_res = srv_res["colocated_2pid_results"]
     fp8_list = srv_res["fp8_ref_10"]
