@@ -6,7 +6,7 @@ room app_place key="notes"
         section
           item "Select" #filter/select
         section "Show"
-          item "Pinned" #filter/pinned
+          item "Starred" #filter/starred
           item "About people" #filter/about-people
           item "About events" #filter/about-events
         section "Sort"
@@ -23,21 +23,21 @@ room app_place key="notes"
         item "Export" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
-    section #section/pinned "Pinned"
-      row #pinned/01900000-0000-7000-8000-000000001020 "Trip Plan" snippet="Pack boots, map, and call Priya Nair." meta="Edited today · Field Notes" swipe="Move to trash" #pinned/01900000-0000-7000-8000-000000001020/swipe
-        menu #pinned/01900000-0000-7000-8000-000000001020/menu
+    section #section/starred "Starred"
+      row #starred/01900000-0000-7000-8000-000000001020 "Trip Plan" snippet="Pack boots, map, and call Priya Nair." meta="Edited today · Field Notes" swipe="Move to trash" #starred/01900000-0000-7000-8000-000000001020/swipe
+        menu #starred/01900000-0000-7000-8000-000000001020/menu
           section
-            item "Open" #pinned/01900000-0000-7000-8000-000000001020/menu/open
-            item "Unpin" #pinned/01900000-0000-7000-8000-000000001020/menu/pin
-            item "Share" #pinned/01900000-0000-7000-8000-000000001020/menu/share
-            item "Select" #pinned/01900000-0000-7000-8000-000000001020/menu/select
-            item "Move to trash" destructive #pinned/01900000-0000-7000-8000-000000001020/menu/trash
+            item "Open" #starred/01900000-0000-7000-8000-000000001020/menu/open
+            item "Unstar" #starred/01900000-0000-7000-8000-000000001020/menu/star
+            item "Share" #starred/01900000-0000-7000-8000-000000001020/menu/share
+            item "Select" #starred/01900000-0000-7000-8000-000000001020/menu/select
+            item "Move to trash" destructive #starred/01900000-0000-7000-8000-000000001020/menu/trash
     section #section/notes "Notes"
       row #note/01900000-0000-7000-8000-000000001030 "Reading List" snippet="See Trip Plan for travel books." meta="Edited today · Field Notes" swipe="Move to trash" #note/01900000-0000-7000-8000-000000001030/swipe
         menu #note/01900000-0000-7000-8000-000000001030/menu
           section
             item "Open" #note/01900000-0000-7000-8000-000000001030/menu/open
-            item "Pin" #note/01900000-0000-7000-8000-000000001030/menu/pin
+            item "Star" #note/01900000-0000-7000-8000-000000001030/menu/star
             item "Share" #note/01900000-0000-7000-8000-000000001030/menu/share
             item "Select" #note/01900000-0000-7000-8000-000000001030/menu/select
             item "Move to trash" destructive #note/01900000-0000-7000-8000-000000001030/menu/trash

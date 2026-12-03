@@ -46,11 +46,11 @@ pub fn content_size(widget: &str) -> Size {
     }
 }
 
-/// Whether a widget holds a list or a strip, so it is two rows high: the calendar, the reminders and
-/// the photographs.
+/// Whether a widget holds a list, so it is two rows high: the calendar and the reminders. The
+/// photographs are a one-row strip.
 #[must_use]
 pub fn is_tall(widget: &str) -> bool {
-    matches!(widget, "calendar" | REMINDERS | "photos")
+    matches!(widget, "calendar" | REMINDERS)
 }
 
 /// Put the widgets in the board's order, size each and cut them into rows.
@@ -168,7 +168,7 @@ mod tests {
         };
         assert_eq!(shape("calendar"), (Size::Medium, true));
         assert_eq!(shape("reminders"), (Size::Medium, true));
-        assert_eq!(shape("photos"), (Size::Large, true));
+        assert_eq!(shape("photos"), (Size::Large, false));
         for small in ["money", "health", "people", "locker"] {
             assert_eq!(shape(small), (Size::Small, false), "{small}");
         }

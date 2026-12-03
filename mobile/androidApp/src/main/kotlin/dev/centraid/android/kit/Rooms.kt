@@ -1,6 +1,18 @@
 package dev.centraid.android.kit
 
 import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.delay
+import dev.centraid.design.CentraidGeometry
+import centraid.core.v1.StatusKind
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.AnimatedVisibility
+import android.view.accessibility.AccessibilityManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -499,8 +511,6 @@ public data class SheetOutline(
     val ink: String = "text",
     /** Drawn as a centred text key in the link ink, no outline (the style sheets' Cancel). */
     val link: Boolean = false,
-    /** With [link]: the word is the page's ink, not the app's (the confirm's Cancel). */
-    val pageInk: Boolean = false,
     val onPress: () -> Unit,
 )
 
@@ -607,7 +617,7 @@ public fun SheetRoom(
                                 Text(
                                     outline.label,
                                     style = centraidType("sheetKey"),
-                                    color = if (outline.pageInk) Surface.ink else appAccent().text,
+                                    color = Surface.ink,
                                 )
                             }
                         } else {
@@ -788,6 +798,32 @@ public fun Modifier.kitStatusPill(): Modifier {
 public val LocalStatusActed: ProvidableCompositionLocal<() -> Unit> = compositionLocalOf { {} }
 
 /**
+ * WHEN A DONE-LINE GOES (ruling R4): Rust says which lines are done-lines ([StatusKind]); only
+ * those fade, after `CentraidGeometry.STATUS_FADE_SECONDS`, and not while a screen reader is on,
+ * since TalkBack's focus on the line cannot be read from Compose. A refusal, a failure and
+ * progress never fade.
+ */
+public fun statusLineFades(kind: StatusKind, screenReaderOn: Boolean): Boolean =
+    kind == StatusKind.STATUS_KIND_DONE && !screenReaderOn
+
+@Composable
+internal fun rememberStatusLineShown(sentence: String, action: String, kind: StatusKind, seq: Long): Boolean {
+    val context = LocalContext.current
+    val screenReaderOn = remember(context) {
+        (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager)?.isTouchExplorationEnabled == true
+    }
+    var shown by remember(sentence, action, kind, seq) { mutableStateOf(true) }
+    LaunchedEffect(sentence, action, kind, seq, screenReaderOn) {
+        shown = true
+        if (statusLineFades(kind, screenReaderOn)) {
+            delay(CentraidGeometry.STATUS_FADE_SECONDS * 1000L)
+            shown = false
+        }
+    }
+    return shown
+}
+
+/**
  * THE KIT `StatusLine` MESSAGE: one clause and at most one verb ("Undo"). A
  * refusal is `net` ink and the core's sentence; [onAct] is the screen's own
  * `StatusActed` event when it passes one, else the kit's ([LocalStatusActed]), and
@@ -802,6 +838,8 @@ public fun StatusLine(
 ) {
     if (line == null || line.sentence.isEmpty()) return
     val kitActed = LocalStatusActed.current
+    val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
+    AnimatedVisibility(visible = shown, exit = fadeOut()) {
     Row(
         modifier
             .fillMaxWidth()
@@ -820,7 +858,7 @@ public fun StatusLine(
             Text(
                 line.action_label,
                 style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                color = appAccent().text,
+                color = Surface.ink,
                 modifier = Modifier
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .clickable(onClick = onAct ?: kitActed)
@@ -829,6 +867,7 @@ public fun StatusLine(
                     .semantics { role = Role.Button },
             )
         }
+    }
     }
 }
 
@@ -871,7 +910,7 @@ public fun ProgressStatusLine(
                 Text(
                     actionLabel,
                     style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                    color = appAccent().text,
+                    color = Surface.ink,
                     modifier = Modifier
                         .heightIn(min = KitGeometry.ROW_MIN)
                         .clickable(onClick = onAct)
@@ -960,14 +999,14 @@ public fun IconKey(
 }
 
 /**
- * THE HEADER'S VERB (#1173): the app's create verb ("Plus") is a filled key in the app's accent,
- * a white glyph on its fill, the one filled element in the header; any other verb (Photos'
+ * THE HEADER'S VERB (#1173): the app's create verb ("Plus") is a filled key in ink in every app,
+ * the page's words on its fill, the one filled element in the header; any other verb (Photos'
  * Select) is the plain tonal key.
  */
 @Composable
 internal fun HeaderVerb(action: RoomAction) {
     if (action.iconKey == "Plus") {
-        val fill = appAccent().fill
+        val ink = appAccent("")
         Box(
             Modifier
                 .size(KitGeometry.ROW_MIN)
@@ -980,8 +1019,8 @@ internal fun HeaderVerb(action: RoomAction) {
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.size(38.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
-                CentraidIcon(iconKey = action.iconKey, tint = Color.White, size = 18.dp)
+            Box(Modifier.size(38.dp).clip(CircleShape).background(ink.fill), contentAlignment = Alignment.Center) {
+                CentraidIcon(iconKey = action.iconKey, tint = ink.onFill, size = 18.dp)
             }
         }
     } else {

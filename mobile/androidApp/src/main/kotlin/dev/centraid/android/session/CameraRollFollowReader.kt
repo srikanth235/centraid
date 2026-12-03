@@ -15,6 +15,7 @@ internal object CameraRollFollowReader {
         context: Context,
         core: CentraidCore,
         cursor: String,
+        gone: List<String> = emptyList(),
     ): String {
         val state = decodeCursor(cursor)
         val records = ArrayList<Pair<RollAssetRecord, LibraryStageOutcome>>()
@@ -70,7 +71,7 @@ internal object CameraRollFollowReader {
         val nextCursor = encodeCursor(nextScanCursor, deferred)
             ?: error("camera roll deferred cursor exceeded its bound")
         val output = page.copy(nextCursor = nextCursor, exhausted = complete)
-        return snapshotJson(output, records.map { it.second }, records.map { it.first }, hasMore)
+        return snapshotJson(output, records.map { it.second }, records.map { it.first }, hasMore, gone)
     }
 
     private suspend fun stageIfUsable(
@@ -109,6 +110,7 @@ internal object CameraRollFollowReader {
         stages: List<LibraryStageOutcome>,
         assets: List<RollAssetRecord> = page.assets,
         hasMore: Boolean = !page.exhausted,
+        gone: List<String> = emptyList(),
     ): String {
         require(stages.size == assets.size) { "Each camera roll row needs a staged original" }
         val records = JSONArray()
@@ -141,6 +143,7 @@ internal object CameraRollFollowReader {
             .put("records", records)
             .put("complete", page.exhausted)
             .put("has_more", hasMore)
+            .also { if (gone.isNotEmpty()) it.put("gone", JSONArray(gone)) }
             .toString()
     }
 

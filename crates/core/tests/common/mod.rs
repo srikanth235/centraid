@@ -706,9 +706,8 @@ pub fn head_of(path: &Path, id: &str) -> Name {
     conf_of(path, id).expect("a head")
 }
 
-/// Every records object the tree rooted at `root` lists (the root itself, its leaves, its ranges,
-/// its blobs nodes and its directory), read from the phone's own cached nodes.
-pub fn records_at(path: &Path, root: &Name) -> BTreeSet<Name> {
+/// What each records object of the tree at `root` is: `directory`, `leaf`, `blobs` or `range`.
+pub fn record_roles(path: &Path, root: &Name) -> std::collections::BTreeMap<Name, &'static str> {
     use centraid_media::sealed::{self, Class};
     let state = state(path);
     let plaintext = state
@@ -718,8 +717,18 @@ pub fn records_at(path: &Path, root: &Name) -> BTreeSet<Name> {
     let reference = sealed::seal(&keys().backup, Class::Records, &plaintext)
         .expect("seals")
         .reference();
-    centraid_vault::backup::tree::records_of(&state, &reference)
-        .expect("the tree reads")
-        .into_keys()
-        .collect()
+    let tree = centraid_vault::backup::tree::root_of(&state, &reference).expect("the root reads");
+    let mut roles: std::collections::BTreeMap<Name, &'static str> =
+        centraid_vault::backup::tree::records_of(&state, &reference)
+            .expect("the tree reads")
+            .into_keys()
+            .map(|name| (name, "range"))
+            .collect();
+    roles.insert(reference.name, "root");
+    roles.insert(tree.directory.name, "directory");
+    roles.insert(tree.blobs.name, "blobs");
+    for leaf in &tree.range_leaves {
+        roles.insert(leaf.name, "leaf");
+    }
+    roles
 }

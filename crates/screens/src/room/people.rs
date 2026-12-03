@@ -3148,6 +3148,7 @@ impl RoomScreen for PersonForm {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     effect: None,
                 };
@@ -3743,6 +3744,7 @@ impl RoomScreen for NewListForm {
                             sentence: words::list_renamed(EN),
                             undo: done.undo,
                             refused: false,
+                            seq: 0,
                         }),
                         ..Outcome::default()
                     },
@@ -3767,6 +3769,7 @@ impl RoomScreen for NewListForm {
                             sentence: words::list_saved(EN),
                             undo: done.undo,
                             refused: false,
+                            seq: 0,
                         }),
                         ..Outcome::default()
                     }

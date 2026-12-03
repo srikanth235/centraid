@@ -16,14 +16,14 @@ room app_place key="people"
     tab "Touch" sym="Activity" #tab/touch
     menu title="People" sheet #band/more/menu
       section
-        item "Follow Contacts" sym="Refresh" chevron #more/follow-contacts
+        item "Connect Contacts" secondary="Changes on your phone come in. Nothing here is written back." sym="Refresh" chevron #more/follow-contacts
         item "Lists" sym="List" chevron #more/lists
         item "Import" sym="Download" chevron #more/import
         item "Export" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     empty glyph="Users" body="The people you know, and what you write about them. Or tap + to add one."
-      action "Import contacts" #first/people/action
+      action "Connect your contacts" #first/people/action
     row #row/cbbd12a1-7305-7785-8c87-e0b266764281 "Ada" meta="My card" mark=initials:A/slate/round swipe="Move to trash" #row/cbbd12a1-7305-7785-8c87-e0b266764281/trash
       menu #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu
         section

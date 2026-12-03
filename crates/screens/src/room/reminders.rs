@@ -127,6 +127,7 @@ fn snooze_task(e: &mut Event<'_>, id: &str) -> Outcome {
                 sentence: done.sentence,
                 undo: done.undo,
                 refused: false,
+                seq: 0,
             }),
             ..Outcome::default()
         },
@@ -1565,6 +1566,7 @@ impl RoomScreen for TaskListDetail {
                             sentence: done.sentence,
                             undo: done.undo,
                             refused: false,
+                            seq: 0,
                         }),
                         ..Outcome::default()
                     },
@@ -2092,6 +2094,7 @@ impl RoomScreen for ListStyleForm {
                         },
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 }
@@ -2157,6 +2160,7 @@ impl RoomScreen for TrashListConfirm {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -2735,6 +2739,7 @@ impl RoomScreen for TaskDetailRoom {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -3946,6 +3951,7 @@ impl RoomScreen for TaskForm {
                         sentence: success_sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 }
@@ -4086,6 +4092,7 @@ impl RoomScreen for EmptyTrashConfirm {
                         sentence: done.sentence,
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -4135,6 +4142,7 @@ impl RoomScreen for PurgeConfirm {
                         sentence: done.sentence,
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },

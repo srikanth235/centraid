@@ -10,7 +10,7 @@ use centraid_identity::derive::derive_locker_key;
 use centraid_identity::phrase::RecoveryPhrase;
 use centraid_vault::Vault;
 use centraid_vault::custody::locker_key::decrypt_under_locker_key;
-use centraid_vault::id::get_id_by_name;
+use centraid_vault::testdoor;
 use serde_json::Value;
 
 const SEEDER_KEY: &[u8] = b"centraid-demo-seed-harness-key!!";
@@ -31,23 +31,10 @@ fn seeded(dir: &Path, today: &str) -> PathBuf {
     path
 }
 
-fn texts(vault: &Vault, sql: &str) -> Vec<String> {
-    vault
-        .read(|connection| {
-            let mut statement = connection.prepare(sql)?;
-            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
-        })
-        .expect("reads")
-}
-
 fn count(vault: &Vault, table: &str) -> usize {
-    texts(
-        vault,
-        &format!("SELECT CAST(count(*) AS TEXT) FROM {table}"),
-    )[0]
-    .parse()
-    .expect("a count")
+    vault
+        .read(|connection| Ok(testdoor::table_rows(connection, table)))
+        .expect("reads")
 }
 
 #[test]
@@ -82,13 +69,9 @@ fn every_person_but_the_owner_and_the_duplicate_contact_has_a_birthday_and_the_w
     let dir = tempfile::tempdir().expect("tempdir");
     let path = seeded(dir.path(), "2026-11-04");
     let vault = Vault::open(&path).expect("opens");
-    let without = texts(
-        &vault,
-        "SELECT e.title FROM person p JOIN entity e ON e.id = p.id \
-         WHERE e.deleted_at IS NULL \
-           AND NOT EXISTS (SELECT 1 FROM person_date d WHERE d.person_id = p.id AND d.kind = 'birthday') \
-         ORDER BY 1",
-    );
+    let without = vault
+        .read(|connection| Ok(testdoor::people_without_birthday(connection)))
+        .expect("reads");
     assert_eq!(without, ["Ada Lindel", "Sara Reid"]);
 
     let raw = world_text();
@@ -108,7 +91,9 @@ fn the_world_moves_with_the_day_it_is_seeded() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = seeded(dir.path(), "2028-02-29");
     let vault = Vault::open(&path).expect("opens");
-    let starts = texts(&vault, "SELECT starts FROM event");
+    let starts = vault
+        .read(|connection| Ok(testdoor::event_starts(connection)))
+        .expect("reads");
     assert!(
         starts.iter().any(|s| s.starts_with("2028-02-29T")),
         "an event starts on the day it was seeded"
@@ -126,16 +111,8 @@ fn every_locker_secret_opens_under_the_demo_key_and_not_the_seeders() {
         .seed();
     let key = derive_locker_key(&seed, DEMO_VAULT_INDEX).expect("derives");
     let key_id = vault.locker_generation().expect("founded");
-    let sealed: Vec<(String, String)> = vault
-        .read(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT id, value_sealed FROM locker_item_field WHERE field_key = 'password'",
-            )?;
-            let rows = statement.query_map([], |row| {
-                Ok((get_id_by_name(row, "id")?, row.get::<_, String>(1)?))
-            })?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
-        })
+    let sealed = vault
+        .read(|connection| Ok(testdoor::sealed_passwords(connection)))
         .expect("reads");
     assert!(!sealed.is_empty());
     for (id, value) in &sealed {
@@ -166,12 +143,8 @@ fn every_photograph_has_bytes_where_the_apps_own_store_looks() {
     let vault = Vault::open(&path)
         .expect("opens")
         .with_blobs(Box::new(ContentBytes::new(store)));
-    let photos: Vec<String> = vault
-        .read(|connection| {
-            let mut statement = connection.prepare("SELECT id FROM photo")?;
-            let rows = statement.query_map([], |row| get_id_by_name(row, "id"))?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
-        })
+    let photos = vault
+        .read(|connection| Ok(testdoor::photo_ids(connection)))
         .expect("reads");
     assert!(photos.len() >= 30);
     for id in photos {

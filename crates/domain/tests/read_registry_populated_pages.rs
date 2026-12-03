@@ -144,8 +144,8 @@ fn seed_scoped_page_boundaries(
             centraid_vault::clock::parse_iso_ms(&format!("2026-04-01T00:00:{index:02}.000Z"))
                 .expect("iso");
         tx.execute(
-            "INSERT INTO entity (id, kind, title, parent_id, parent_kind, created_at, updated_at, starred_at, pinned_at) \
-             VALUES (?1, 'document', ?2, ?3, 'folder', ?4, ?4, ?4, NULL)",
+            "INSERT INTO entity (id, kind, title, parent_id, parent_kind, created_at, updated_at, starred_at) \
+             VALUES (?1, 'document', ?2, ?3, 'folder', ?4, ?4, ?4)",
             rusqlite::params![id_b.as_slice(), title, folder_b.as_slice(), timestamp],
         )
         .expect("valid scoped document entity");
@@ -561,7 +561,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         }),
     );
     world.ok("tag.add", json!({ "id": body_note, "label": "audit" }));
-    world.ok("flag.set", json!({ "id": body_note, "flag": "pinned" }));
+    world.ok("flag.set", json!({ "id": body_note, "flag": "starred" }));
     world.ok(
         "edge.add",
         json!({ "from": body_note, "rel": "about", "to": person }),
@@ -750,6 +750,36 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
             rusqlite::params![source_b.as_slice(), origin_b.as_slice(), origin_at_ms],
         )
         .expect("seed a valid Files source record with the origin device binding");
+    let roll_origin = centraid_vault::id::parse_id_bytes("origin:audit-roll").expect("origin id");
+    let roll_source = centraid_vault::id::parse_id_bytes("source:audit-roll").expect("source id");
+    let (roll_photo, roll_kind): (Vec<u8>, String) = fixture_db
+        .query_row(
+            "SELECT p.id, 'photo' FROM photo p JOIN entity e ON e.id = p.id \
+              WHERE e.deleted_at IS NULL LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("a live photo to mark gone from the roll");
+    fixture_db
+        .execute(
+            "INSERT INTO origin (id, system, ref, label, device_id, fills, fills_kind, config, created_at) \
+             VALUES (?1, 'camera_roll', 'camera-roll', 'Camera roll', 'review-phone', NULL, NULL, NULL, ?2)",
+            rusqlite::params![roll_origin.as_slice(), origin_at_ms],
+        )
+        .expect("found an enrolled camera roll origin");
+    fixture_db
+        .execute(
+            "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at, gone_at) \
+             VALUES (?1, ?2, 'camera_roll', 'roll-gone-1', 'review-phone', ?3, ?4, '{}', ?5, ?5)",
+            rusqlite::params![
+                roll_source.as_slice(),
+                roll_origin.as_slice(),
+                roll_photo,
+                roll_kind,
+                origin_at_ms
+            ],
+        )
+        .expect("seed a camera roll source the phone no longer holds");
     drop(fixture_db);
     assert!(!timed_event.is_empty());
     let reader = world.reader();
@@ -804,7 +834,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         );
     }
     assert_eq!(
-        checked, 103,
+        checked, 104,
         "all registered PagedList declarations were visited"
     );
     assert!(
@@ -907,7 +937,7 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
         "the special note is beyond the first ordinary page"
     );
     assert_eq!(
-        walk_ids(&reader, &notes::PINNED, Args::new(), 1, |row| row
+        walk_ids(&reader, &notes::STARRED, Args::new(), 1, |row| row
             .id
             .clone())
         .0,

@@ -645,10 +645,7 @@ fn month_bounds(year: i32, month: u32) -> (String, String) {
 
 /// This month's spending in the vault's currency as Home's Money widget words it: the finished
 /// amount and the month's name, or `None` when nothing was spent. Nothing is added across currencies.
-pub(super) fn month_spend(
-    b: &mut Build<'_>,
-    now_ms: i64,
-) -> Result<Option<(String, String)>, String> {
+pub(super) fn month_spend(b: &mut Build<'_>, now_ms: i64) -> Result<Option<String>, String> {
     let (y, m) = current_ym(now_ms);
     let (from_day, to_day) = month_bounds(y, m);
     let currency = try_vault_currency(b).map_err(|_| shared::read_failed(EN))?;
@@ -666,16 +663,13 @@ pub(super) fn month_spend(
     if outflow <= 0 {
         return Ok(None);
     }
-    Ok(Some((
-        crate::kit::money::compact(
-            &crate::kit::money::Amount::new(
-                outflow,
-                &currency,
-                u32::from(fmt_money::minor_units(&currency)),
-            ),
-            LOCALE_TAG,
+    Ok(Some(crate::kit::money::compact(
+        &crate::kit::money::Amount::new(
+            outflow,
+            &currency,
+            u32::from(fmt_money::minor_units(&currency)),
         ),
-        crate::kit::civil::month_name(EN, m),
+        LOCALE_TAG,
     )))
 }
 
@@ -1125,8 +1119,8 @@ impl RoomScreen for ActivityRoom {
                 "key/add",
                 wire::RoomKeyRole::Add,
                 "Plus",
-                &words::empty_action(EN),
-                Handler::Open(IMPORT_CSV.to_owned()),
+                &words::add_txn(EN),
+                Handler::Open(NEW_TXN.to_owned()),
             )
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
 
@@ -3351,9 +3345,23 @@ impl RoomScreen for TxnForm {
             save,
         );
 
+        let mut content = Vec::new();
+        if self.editing_id.is_none() {
+            content.push(
+                blocks::row(
+                    &mut b.sel,
+                    "new/import",
+                    &words::more_import_csv(EN),
+                    Handler::Open(IMPORT_CSV.to_owned()),
+                )
+                .meta(&words::more_import_meta(EN))
+                .into_block(),
+            );
+        }
+        content.push(form_block);
         room(wire::RoomKind::Editor, &self.key())
             .title(&title)
-            .ready(vec![form_block])
+            .ready(content)
             .build()
     }
 
@@ -3606,6 +3614,7 @@ impl TxnForm {
                     sentence: words::txn_saved(EN),
                     undo: done.undo,
                     refused: false,
+                    seq: 0,
                 }),
                 ..Outcome::default()
             }
@@ -3639,6 +3648,7 @@ impl TxnForm {
                             sentence: words::txn_saved(EN),
                             undo: done.undo,
                             refused: false,
+                            seq: 0,
                         }),
                         ..Outcome::default()
                     }
@@ -4388,6 +4398,7 @@ impl RoomScreen for CsvImportRoom {
                                 sentence: summary.unwrap_or(done.sentence),
                                 undo: done.undo,
                                 refused: false,
+                                seq: 0,
                             }),
                             ..Outcome::default()
                         }
@@ -4854,6 +4865,7 @@ impl RoomScreen for NewAccountForm {
                                 sentence: words::account_saved(EN),
                                 undo: done.undo,
                                 refused: false,
+                                seq: 0,
                             }),
                             ..Outcome::default()
                         }
@@ -5245,6 +5257,7 @@ impl RoomScreen for CurrencyRoom {
                             sentence: words::currency_changed(EN),
                             undo: done.undo,
                             refused: false,
+                            seq: 0,
                         }),
                         ..Outcome::default()
                     },
@@ -5451,6 +5464,7 @@ impl RoomScreen for CheckpointForm {
                                 sentence: words::checkpoint_saved(EN),
                                 undo: done.undo,
                                 refused: false,
+                                seq: 0,
                             }),
                             ..Outcome::default()
                         }
@@ -5539,6 +5553,7 @@ impl RoomScreen for TrashAccountConfirm {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -7216,6 +7231,7 @@ impl RoomScreen for CategoryMergeConfirm {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -7488,6 +7504,7 @@ impl RoomScreen for PurgeConfirm {
                         sentence: words::purged(EN),
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -7537,6 +7554,7 @@ impl RoomScreen for EmptyTrashConfirm {
                         sentence: words::trash_emptied(EN),
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },

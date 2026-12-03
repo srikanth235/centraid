@@ -242,10 +242,9 @@ public fun KitLink(
     }
 }
 
-/** The ink of a link: the accent's text colour inside an app, the kit's link ink outside one. */
+/** The ink of a link: ink in every app and in the shell. */
 @Composable
-internal fun linkInk(): Color =
-    if (LocalAppAccentId.current.isEmpty()) centraidColor("link") else appAccent().text
+internal fun linkInk(): Color = Surface.ink
 
 /**
  * A CHECK BOX: a 20dp box (`sm` radius) in a 44dp target. Off is a 1.5dp
@@ -299,8 +298,8 @@ public fun KitCheckBox(
 @Composable
 public fun kitSwitchColors(): SwitchColors = SwitchDefaults.colors(
     checkedThumbColor = centraidColor("onAccent"),
-    checkedTrackColor = appAccent().fill,
-    checkedBorderColor = appAccent().fill,
+    checkedTrackColor = appAccent("").fill,
+    checkedBorderColor = appAccent("").fill,
     uncheckedThumbColor = centraidColor("textSoft"),
     uncheckedTrackColor = centraidColor("bgSunken"),
     uncheckedBorderColor = centraidColor("lineStrong"),

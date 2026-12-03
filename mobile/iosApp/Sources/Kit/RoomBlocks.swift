@@ -162,6 +162,43 @@ struct RoomChipView: View {
     }
 }
 
+/// A person's initials on their ground. The letters and the circle scale with the text size, so the
+/// figure a member reads never holds (design/behaviour.md, Accessibility).
+private struct RoomInitialsMark: View {
+    let initials: Centraid_Core_V1_RoomInitials
+    @ScaledMetric private var side: CGFloat
+
+    @Environment(\.colorScheme) private var scheme
+
+    init(initials: Centraid_Core_V1_RoomInitials, size: CGFloat) {
+        self.initials = initials
+        _side = ScaledMetric(wrappedValue: size, relativeTo: .body)
+    }
+
+    var body: some View {
+        let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
+        let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.tile
+        let letter: Color = hue ?? .white
+        Group {
+            if initials.round {
+                Circle().fill(ground)
+            } else {
+                RoundedRectangle(cornerRadius: side * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
+                    .fill(ground)
+            }
+        }
+        .frame(width: side, height: side)
+        .overlay {
+            Text(initials.text)
+                .font(.system(size: side * 0.42, weight: .bold))
+                .foregroundStyle(letter)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct RoomMarkView: View {
     let mark: Centraid_Core_V1_RoomMark
     let onTap: (String) -> Void
@@ -190,26 +227,7 @@ struct RoomMarkView: View {
                 .frame(width: size, height: size)
                 .accessibilityHidden(true)
         case .initials(let initials)?:
-            let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
-            let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.tile
-            let letter: Color = hue ?? .white
-            Group {
-                if initials.round {
-                    Circle().fill(ground)
-                } else {
-                    RoundedRectangle(cornerRadius: size * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
-                        .fill(ground)
-                }
-            }
-            .frame(width: size, height: size)
-            .overlay {
-                Text(initials.text)
-                    .font(.system(size: size * 0.42, weight: .bold))
-                    .foregroundStyle(letter)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-            .accessibilityHidden(true)
+            RoomInitialsMark(initials: initials, size: size)
         case .check(let check)?:
             KitCheckBox(
                 state: checkState(check.state),
@@ -695,7 +713,7 @@ struct RoomRowBlock: View {
                     Text(row.snippet)
                         .kitType(.meta)
                         .foregroundStyle(Surface.body)
-                        .lineLimit(1)
+                        .kitLineLimit(1, wide: 3)
                 }
                 if !row.meta.isEmpty || !row.metaAccent.isEmpty || row.pending || (row.chipsInline && !row.chips.isEmpty) {
                     let metaText = row.pending
@@ -752,7 +770,7 @@ struct RoomRowBlock: View {
                     isOn: Binding(get: { row.toggle.on }, set: { _ in onTap(row.selectorID) })
                 )
                 .labelsHidden()
-                .tint(accent.fill)
+                .tint(AppAccent.shell.fill)
                 .accessibilityIdentifier("\(row.selectorID)-toggle")
             }
             if row.selected, !row.picking {
@@ -796,13 +814,11 @@ extension EnvironmentValues {
 private struct RoomPickBox: View {
     let on: Bool
 
-    @Environment(\.appAccent) private var accent
-
     var body: some View {
         ZStack {
             if on {
-                Circle().fill(accent.fill)
-                CentraidIconView(iconKey: "Check", tint: .white, size: 14)
+                Circle().fill(AppAccent.shell.fill)
+                CentraidIconView(iconKey: "Check", tint: AppAccent.shell.onFill, size: 14)
             } else {
                 Circle().strokeBorder(Surface.border, lineWidth: 1.5)
             }
@@ -947,10 +963,10 @@ struct RoomFactsBlock: View {
         if fact.value.isEmpty, !fact.openSelectorID.isEmpty {
             Button { onTap(fact.openSelectorID) } label: {
                 HStack(spacing: 10) {
-                    CentraidIconView(iconKey: "OpenExternal", tint: accent.text, size: 18)
+                    CentraidIconView(iconKey: "OpenExternal", tint: Surface.ink, size: 18)
                     Text(fact.label)
                         .kitType(.row)
-                        .foregroundStyle(accent.text)
+                        .foregroundStyle(Surface.ink)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 14)
@@ -1076,9 +1092,9 @@ struct RoomChoiceBlock: View {
                         Text(current)
                             .kitType(.row)
                             .fontWeight(.semibold)
-                        CentraidIconView(iconKey: "ChevronDown", tint: accent.text, size: 12)
+                        CentraidIconView(iconKey: "ChevronDown", tint: Surface.ink, size: 12)
                     }
-                    .foregroundStyle(accent.text)
+                    .foregroundStyle(Surface.ink)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                     .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
                     .contentShape(Rectangle())
@@ -1189,8 +1205,6 @@ private struct RoomGlyphTile: View {
     let identifier: String
     let action: () -> Void
 
-    @Environment(\.appAccent) private var accent
-
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Button(action: action) {
@@ -1200,13 +1214,13 @@ private struct RoomGlyphTile: View {
                         .kitType(.meta)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                        .foregroundStyle(option.selected ? accent.onFill : Surface.ink)
+                        .foregroundStyle(option.selected ? AppAccent.shell.onFill : Surface.ink)
                 } else {
-                    CentraidIconView(iconKey: option.id, tint: option.selected ? accent.onFill : Surface.ink, size: 20)
+                    CentraidIconView(iconKey: option.id, tint: option.selected ? AppAccent.shell.onFill : Surface.ink, size: 20)
                 }
             }
             .frame(width: 44, height: 44)
-            .background(option.selected ? accent.fill : Surface.fill, in: shape)
+            .background(option.selected ? AppAccent.shell.fill : Surface.fill, in: shape)
             .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -1778,7 +1792,7 @@ struct RoomTrashBlock: View {
             if !trash.rows.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(trash.rows.enumerated()), id: \.offset) { index, row in
-                        TrashRowView(row: row, accent: accent.text, onTap: onTap)
+                        TrashRowView(row: row, accent: Surface.ink, onTap: onTap)
                             .overlay(alignment: .bottom) {
                                 if index + 1 < trash.rows.count { KitHairline() }
                             }
@@ -1996,6 +2010,7 @@ private struct RoomDocCardView: View {
                         if !card.badge.isEmpty {
                             Text(card.badge)
                                 .kitType(.badge)
+                                .kitHeld()
                                 .fontWeight(.bold)
                                 .foregroundStyle(Surface.page)
                                 .padding(.horizontal, 6)
@@ -2013,7 +2028,7 @@ private struct RoomDocCardView: View {
                 Text(card.title)
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
-                    .lineLimit(2)
+                    .kitLineLimit(2, wide: 6)
                 Text(card.meta)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)

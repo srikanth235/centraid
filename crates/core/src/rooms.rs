@@ -141,6 +141,10 @@ pub trait RoomCtx {
 
     fn locker_unlocked(&self) -> bool;
 
+    /// The ids of the live items whose password equals another item's, compared in memory under
+    /// the open session and never stored. Refused while Locker is locked.
+    fn locker_shared_password_items(&self) -> Result<Vec<String>>;
+
     /// The monotonic Locker session epoch used to reject stale secure room payloads.
     fn locker_epoch(&self) -> u64;
 

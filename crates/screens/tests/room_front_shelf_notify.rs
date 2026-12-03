@@ -190,16 +190,21 @@ fn a_zone_said_before_the_vault_opens_is_the_zone_its_today_is_read_in() {
         )
         .expect("the command is forwarded to the foreground child");
     assert_eq!(added.status, centraid_vault::CommandStatus::Executed);
-    while front
-        .next_event(Duration::from_millis(20))
-        .expect("front event queue stays open")
-        .is_some()
-    {}
-
-    let today: Value = serde_json::from_str(
-        &device_get(&front, "widget.today").expect("current vault has a Today snapshot"),
-    )
-    .expect("Today snapshot is JSON");
+    // The snapshot is written when the commit's change event is pumped, so pump events until the
+    // snapshot names the event: a bounded count of waits, never a quiet period that a loaded
+    // machine can outlast.
+    let mut snapshot = None;
+    for _ in 0..1_000 {
+        front
+            .next_event(Duration::from_millis(20))
+            .expect("front event queue stays open");
+        snapshot = device_get(&front, "widget.today").filter(|text| text.contains("Kolkata event"));
+        if snapshot.is_some() {
+            break;
+        }
+    }
+    let today: Value = serde_json::from_str(&snapshot.expect("current vault has a Today snapshot"))
+        .expect("Today snapshot is JSON");
     let line = today["tomorrow"]
         .as_array()
         .and_then(|lines| lines.iter().find(|line| line["text"] == "Kolkata event"))

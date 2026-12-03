@@ -42,6 +42,8 @@ pub struct Status {
     pub sentence: String,
     pub undo: bool,
     pub refused: bool,
+    /// Given when the line is first drawn (`kit::undo::next_status_seq`); 0 until then.
+    pub seq: u64,
 }
 
 /// A screen's answer to an event of its own.
@@ -104,6 +106,7 @@ impl Outcome {
                 sentence: sentence.to_owned(),
                 undo,
                 refused: false,
+                seq: 0,
             }),
             effect: None,
         }
@@ -117,6 +120,7 @@ impl Outcome {
                 sentence: sentence.to_owned(),
                 undo: false,
                 refused: false,
+                seq: 0,
             }),
             effect: None,
         }
@@ -130,6 +134,7 @@ impl Outcome {
                 sentence: sentence.to_owned(),
                 undo: false,
                 refused: true,
+                seq: 0,
             }),
             effect: None,
         }

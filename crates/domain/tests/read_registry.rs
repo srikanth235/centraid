@@ -1117,7 +1117,7 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
         "special row sits past the ordinary first window"
     );
     assert_eq!(
-        walk_ids(&reader, &notes::PINNED, Args::new(), 1, |row| row
+        walk_ids(&reader, &notes::STARRED, Args::new(), 1, |row| row
             .id
             .clone()),
         vec![ids.special_note.clone()]
@@ -1520,12 +1520,19 @@ fn every_index_has_a_reader() {
             }
         }
     }
+    let file = rusqlite::Connection::open_with_flags(
+        world.vault.path(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .expect("a file");
+    for shape in common::chat_shapes::explained(&file) {
+        plans.extend(shape.plan.into_iter().map(|line| line.detail));
+    }
     let unread = world.vault.unread_indexes(&plans).expect("unread indexes");
     // Exact ratchet: unique constraint plus remaining unread indexes.
     let awaiting: Vec<String> = [
         "locker_item_field.locker_item_field_by_url",
         "message.message_by_notice",
-        "person.person_by_cadence",
     ]
     .into_iter()
     .map(str::to_owned)

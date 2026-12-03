@@ -1,4 +1,4 @@
-# Health: Home -> Health -> More -> Follow Health, up to the tap.
+# Health: Home -> Health -> More -> Connect Health, up to the tap.
 #
 # THE POINT OF THIS FLOW is the one thing a unit test cannot see: the follow row is where the member
 # asks the phone's health store to be followed, and the room answers with a status line. The OS sheet

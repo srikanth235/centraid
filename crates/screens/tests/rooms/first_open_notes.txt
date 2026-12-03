@@ -6,7 +6,7 @@ room app_place key="notes"
         section
           item "Select" #filter/select
         section "Show"
-          item "Pinned" #filter/pinned
+          item "Starred" #filter/starred
           item "About people" #filter/about-people
           item "About events" #filter/about-events
         section "Sort"

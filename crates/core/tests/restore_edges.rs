@@ -319,11 +319,12 @@ fn damage_on_the_gateway_is_refused_before_any_claim() {
     note(&old, "Before", "a note the damage must not cost");
     drain(&old, at_home());
     let head = head_of(&old_path, &id);
-    let records: Vec<_> = records_at(&old_path, &head)
+    let ranges: Vec<_> = record_roles(&old_path, &head)
         .into_iter()
-        .filter(|name| *name != head)
+        .filter(|(_, role)| *role == "range")
+        .map(|(name, _)| name)
         .collect();
-    let range = records[records.len() / 2];
+    let range = ranges[ranges.len() / 2];
     let slice_of = |name: centraid_media::sealed::Name| {
         gateway
             .spawned

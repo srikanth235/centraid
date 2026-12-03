@@ -276,6 +276,76 @@ pub const REVISIONS: Read<RevisionRow> = read(
     RevisionRow::of,
 );
 
+/// What a preview of an item needs to know of its row: its kind, its edit counter and its marks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntityMarks {
+    pub kind: String,
+    pub version: i64,
+    pub trashed: bool,
+    pub starred: bool,
+    pub archived: bool,
+}
+
+impl EntityMarks {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            kind: row.get("kind")?,
+            version: row.get("version")?,
+            trashed: row.get("trashed")?,
+            starred: row.get("starred")?,
+            archived: row.get("archived")?,
+        })
+    }
+}
+
+pub const MARKS: Read<EntityMarks> = read(
+    ReadDecl {
+        name: "entity.marks",
+        shape: Shape::ByKey,
+        sql: "SELECT kind, edit_version AS version, deleted_at IS NOT NULL AS trashed, \
+                     starred_at IS NOT NULL AS starred, \
+                     archived_at IS NOT NULL AS archived \
+              FROM entity WHERE id = :id",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    EntityMarks::of,
+);
+
+/// A live row the assistant may name: its kind and title. Locker items and threads are never one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nameable {
+    pub kind: String,
+    pub title: String,
+}
+
+impl Nameable {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            kind: row.get("kind")?,
+            title: row.get("title")?,
+        })
+    }
+}
+
+pub const NAMEABLE: Read<Nameable> = read(
+    ReadDecl {
+        name: "entity.nameable",
+        shape: Shape::ByKey,
+        sql: "SELECT kind, title FROM entity \
+              WHERE id = :id AND deleted_at IS NULL AND kind NOT IN ('locker_item', 'thread')",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    Nameable::of,
+);
+
 pub const META_BY_ID: Read<EntityMeta> = read(
     ReadDecl {
         name: "entity.meta_by_id",
@@ -664,6 +734,40 @@ pub struct OriginCursorRow {
     pub retired_at: Option<String>,
 }
 
+/// The item a followed record became.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceEntity {
+    pub entity_id: String,
+}
+
+impl SourceEntity {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            entity_id: id(row, "entity_id")?,
+        })
+    }
+}
+
+/// The items one origin's record named `external_id` became (one per device that stated it).
+pub const SOURCE_ENTITY: Read<SourceEntity> = read(
+    ReadDecl {
+        name: "entity.source_entity",
+        shape: Shape::BoundedChild,
+        sql: "SELECT entity_id FROM source \
+              WHERE origin_id = :origin AND external_id = :external_id AND entity_id IS NOT NULL \
+              LIMIT 3",
+        params: &[
+            param("origin", ParamTy::Id),
+            param("external_id", ParamTy::Text),
+        ],
+        reads: &["source"],
+        across: &[],
+        bound: 2,
+        cursor: &[],
+    },
+    SourceEntity::of,
+);
+
 /// One stable external key known to a followed Files origin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FollowedExternalId {
@@ -798,6 +902,9 @@ pub const READS: &[ReadDecl] = &[
     VAULT_INFO.decl,
     REVISION_HEAD.decl,
     REVISIONS.decl,
+    MARKS.decl,
+    NAMEABLE.decl,
+    SOURCE_ENTITY.decl,
     META_BY_ID.decl,
     ATTACHMENTS.decl,
     LINKED.decl,

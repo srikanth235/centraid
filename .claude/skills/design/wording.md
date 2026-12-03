@@ -30,6 +30,8 @@ Members read _backup device_; code and docs say _gateway_.
 | Tags, tag (one word in every app: Photos, Docs, Notes, Money, Trash) | labels |
 | backed up | synced, sealed, drained, copied to the gateway |
 | Try again | Retry |
+| connect, connected, disconnect (a phone store: Contacts, Calendar, Reminders, Photos, Health on iOS, "health data" on Android; named by the phone app's own name) | follow, following, followed, sync; camera roll, health store |
+| Import (once, from a file: a statement, a vCard, Markdown, a CSV) | Import for a phone store; Connect for a file |
 | vault (one per phone; "Restore my vault") | vaults |
 | Records, Photo previews, Photos and files (the three backup classes) | thumbnails, originals, chunks, tree |
 | backed up, not backed up yet (a photo no backup device holds whole) | held whole, unreplicated |

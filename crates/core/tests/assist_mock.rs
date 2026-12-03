@@ -150,3 +150,45 @@ fn a_detached_send_answers_at_once_and_ends_as_events() {
         centraid_core::assist::mock::REPLY
     );
 }
+
+#[test]
+fn a_chat_is_free_the_moment_its_answer_event_arrives() {
+    let sample = mocked();
+    let session = sample.start("");
+    for turn in 1..=40u64 {
+        let detached = turn * 2 - 1;
+        match sample
+            .assist(Ask::Send(wire::AssistSendRequest {
+                session_id: session,
+                text: "hello".to_owned(),
+                turn_id: detached,
+                detach: true,
+                ..wire::AssistSendRequest::default()
+            }))
+            .expect("a detached send answers")
+            .kind
+        {
+            Some(wire::assist_response::Kind::Sent(_)) => {}
+            other => panic!("a send answered {other:?}"),
+        }
+        loop {
+            match sample.handle.next_event(Duration::from_secs(30)) {
+                Ok(Some(wire::Event {
+                    kind: Some(wire::event::Kind::Assist(event)),
+                })) if event.turn_id == detached
+                    && matches!(event.kind, Some(wire::assist_event::Kind::Answer(_))) =>
+                {
+                    break;
+                }
+                Ok(Some(_)) => {}
+                other => panic!("the answer never arrived: {other:?}"),
+            }
+        }
+        let next = sample.send(session, turn * 2, "and again");
+        assert_eq!(
+            answered(&next).text,
+            centraid_core::assist::mock::REPLY,
+            "turn {turn}: the chat was still busy when its answer arrived"
+        );
+    }
+}

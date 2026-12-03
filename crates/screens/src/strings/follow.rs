@@ -1,24 +1,33 @@
-//! What a More sheet says about following a phone store (app-plane §16): one row to turn it on, one
-//! to stop, and the state when the phone said no. A store's own noun is `store_*`.
+//! What a More sheet says about connecting a phone store (app-plane §16): one row to connect it, one
+//! to disconnect, and the state when the phone said no. A store's own noun is `store_*`, the phone
+//! app's own name.
 
 catalog! {
-    plain follow_row = ("Follow {store}", "Follow {store}");
-    plain following_row = ("Following {store}", "Following {store}");
-    plain following_meta = ("Read from your phone when Centraid opens.", "Read from your phone when Centraid opens.");
-    plain stop_row = ("Stop following {store}", "Stop following {store}");
-    plain stopped_status = ("Stopped following {store}. What it added stays.", "Stopped following {store}. What it added stays.");
-    plain stop_title = ("Stop following {store}?", "Stop following {store}?");
-    plain stop_body = (
-        "Centraid stops reading {source}. What it already added stays.",
-        "Centraid stops reading {source}. What it already added stays."
+    plain follow_row = ("Connect {store}", "Connect {store}");
+    plain follow_meta = (
+        "Changes on your phone come in. Nothing here is written back.",
+        "Changes on your phone come in. Nothing here is written back."
     );
-    plain stop_confirm = ("Stop following", "Stop following");
+    plain follow_meta_health_connect = (
+        "From Health Connect. Changes on your phone come in. Nothing here is written back.",
+        "From Health Connect. Changes on your phone come in. Nothing here is written back."
+    );
+    plain following_row = ("{store} connected", "{store} connected");
+    plain following_meta = ("Changes on your phone come in.", "Changes on your phone come in.");
+    plain stop_row = ("Disconnect {store}", "Disconnect {store}");
+    plain stopped_status = ("{store} disconnected. What’s here stays.", "{store} disconnected. What’s here stays.");
+    plain stop_title = ("Disconnect {store}?", "Disconnect {store}?");
+    plain stop_body = (
+        "What’s here stays. New changes won’t come in.",
+        "What’s here stays. New changes won’t come in."
+    );
+    plain stop_confirm = ("Disconnect", "Disconnect");
     plain off_row = ("{store} is off", "{store} is off");
     plain open_settings_row = ("Open Settings", "Open Settings");
     plain unavailable_row = ("{store} isn’t on this phone", "{store} isn’t on this phone");
     plain restricted_row = ("Your phone doesn’t allow {store}", "Your phone doesn’t allow {store}");
-    plain follow_files_row = ("Follow a folder", "Follow a folder");
-    plain following_files_row = ("Following folders", "Following folders");
+    plain follow_files_row = ("Connect a folder", "Connect a folder");
+    plain following_files_row = ("Connected folders", "Connected folders");
     plain asking_status = ("Waiting for your phone.", "Waiting for your phone.");
 
     plain doubted_status = (
@@ -31,17 +40,19 @@ catalog! {
     );
 
     plain store_contacts = ("Contacts", "Contacts");
+    plain stop_folder_fallback = ("this folder", "this folder");
     plain folder_fallback = ("Folder", "Folder");
-    plain store_calendar = ("Calendars", "Calendars");
+    plain store_calendar = ("Calendar", "Calendar");
     plain store_reminders = ("Reminders", "Reminders");
     plain store_health = ("Health", "Health");
-    plain store_camera_roll = ("Camera roll", "Camera roll");
+    plain store_health_connect = ("health data", "health data");
+    plain store_camera_roll = ("Photos", "Photos");
     plain store_files = ("Folders", "Folders");
 
     plain source_contacts = ("your phone’s contacts", "your phone’s contacts");
     plain source_calendar = ("your phone’s calendars", "your phone’s calendars");
     plain source_reminders = ("your phone’s reminders", "your phone’s reminders");
-    plain source_health = ("your health store", "your health store");
-    plain source_camera_roll = ("your camera roll", "your camera roll");
+    plain source_health = ("your phone’s health data", "your phone’s health data");
+    plain source_camera_roll = ("your phone’s photos", "your phone’s photos");
     plain source_files = ("the folder", "the folder");
 }

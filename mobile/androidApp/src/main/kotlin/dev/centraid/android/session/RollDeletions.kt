@@ -1,0 +1,100 @@
+package dev.centraid.android.session
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.MediaStore
+import centraid.core.v1.Envelope
+import centraid.core.v1.Request
+import centraid.core.v1.RollRefsRequest
+import dev.centraid.android.backup.LibraryRefs
+import dev.centraid.core.CentraidCore
+import dev.centraid.core.CoreOutcome
+
+/**
+ * WHICH KNOWN CAMERA-ROLL PHOTOS THE LIBRARY POSITIVELY SAYS ARE GONE (#1219). MediaStore names no
+ * deleted id, so after a change the shell asks the core for the refs it knows, a bounded page at a
+ * time, and asks the library about each page. Only a ref the library answers without is reported
+ * (`gone`), and only under FULL media access: a partial grant, a failed query or a failed page
+ * reports nothing, never a guess.
+ */
+internal object RollDeletions {
+    private const val PAGE = 100
+    private const val MAX_PAGES = 50
+
+    /** Whether this phone grants the whole library (images and video), not a picked selection. */
+    internal fun hasFullAccess(sdk: Int, granted: (String) -> Boolean): Boolean =
+        if (sdk >= Build.VERSION_CODES.TIRAMISU) {
+            granted(Manifest.permission.READ_MEDIA_IMAGES) && granted(Manifest.permission.READ_MEDIA_VIDEO)
+        } else {
+            granted(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+
+    /**
+     * The refs of every page `known` yields that `present` does not list. `known(after)` answers a
+     * page and the cursor of the next (empty at the end); `present(refs)` answers the subset of
+     * [refs] the library holds, or throws. Anything that throws, or a walk longer than its bound,
+     * answers nothing at all.
+     */
+    internal suspend fun absent(
+        fullAccess: Boolean,
+        known: suspend (after: String) -> Pair<List<String>, String>?,
+        present: (List<String>) -> Set<String>,
+    ): List<String> {
+        if (!fullAccess) return emptyList()
+        val gone = ArrayList<String>()
+        var after = ""
+        var pages = 0
+        while (true) {
+            if (++pages > MAX_PAGES) return emptyList()
+            val (refs, next) = known(after) ?: return emptyList()
+            val held = try {
+                present(refs)
+            } catch (_: Exception) {
+                return emptyList()
+            }
+            gone += refs.filter { it !in held && LibraryRefs.row(it) != null }
+            if (next.isEmpty()) return gone
+            after = next
+        }
+    }
+
+    suspend fun absent(context: Context, core: CentraidCore): List<String> =
+        absent(
+            fullAccess = hasFullAccess(Build.VERSION.SDK_INT) {
+                context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+            },
+            known = { after ->
+                val answer = core.call(
+                    Envelope(request = Request(roll_refs = RollRefsRequest(after = after, limit = PAGE))),
+                )
+                (answer as? CoreOutcome.Answered)?.value?.response?.roll_refs?.let { it.os_refs to it.next }
+            },
+            present = { refs -> presentIn(context, refs) },
+        )
+
+    /** The refs of [refs] MediaStore lists, one query per kind; a query that fails throws. */
+    internal fun presentIn(context: Context, refs: List<String>): Set<String> {
+        val rows = refs.mapNotNull { ref -> LibraryRefs.row(ref)?.let { ref to it } }
+        val found = HashSet<String>()
+        val files = MediaStore.Files.getContentUri("external")
+        for (chunk in rows.chunked(PAGE)) {
+            val ids = chunk.map { it.second.id.toString() }
+            val marks = ids.joinToString(",") { "?" }
+            context.contentResolver.query(
+                files,
+                arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE),
+                "${MediaStore.Files.FileColumns._ID} IN ($marks)",
+                ids.toTypedArray(),
+                null,
+            ).requireStoreRead().use { cursor ->
+                while (cursor.moveToNext()) {
+                    val video = cursor.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                    found += LibraryRefs.of(video, cursor.getLong(0))
+                }
+            }
+        }
+        return found
+    }
+}

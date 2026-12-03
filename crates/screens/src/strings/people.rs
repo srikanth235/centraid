@@ -50,7 +50,6 @@ catalog! {
     plain sort_name = ("Name", "Name");
     plain sort_recent = ("Recently updated", "Recently updated");
 
-    plain more_following = ("Phone contacts", "Phone contacts");
     plain more_import = ("Import", "Import");
     plain more_export = ("Export", "Export");
 
@@ -183,7 +182,6 @@ catalog! {
 
     plain add_member_title = ("Add to {list}", "Add to {list}");
     plain add_member_empty = ("Everyone is already in this list.", "Everyone is already in this list.");
-    plain follow_contacts_note = ("Phone contacts following is managed in device settings.", "Phone contacts following is managed in device settings.");
     plain import_note = ("Choose a vCard or CSV file on this phone to import.", "Choose a vCard or CSV file on this phone to import.");
     plain import_failed = ("This contacts file could not be imported.", "This contacts file could not be imported.");
     plain import_review_title = ("Import people", "Import people");
