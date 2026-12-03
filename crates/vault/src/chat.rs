@@ -526,26 +526,6 @@ impl Vault {
         })
     }
 
-    /// The last question put to a thread, whatever became of it: what a retry asks again.
-    ///
-    /// # Errors
-    /// [`crate::error::VaultError`] when the vault itself is unreadable.
-    pub fn chat_last_question(&self, thread_id: &str) -> Result<Option<String>> {
-        let Some(thread_id_bytes) = crate::id::try_parse_id_bytes(thread_id) else {
-            return Ok(None);
-        };
-        self.read(|connection| {
-            Ok(connection
-                .query_row(
-                    "SELECT text FROM message WHERE thread_id = ?1 AND role = 'user'
-                      ORDER BY ordinal DESC LIMIT 1",
-                    [thread_id_bytes],
-                    |row| row.get(0),
-                )
-                .optional()?)
-        })
-    }
-
     /// Whether the row a card names is still in the vault and not in the trash.
     ///
     /// A tap names its card by words, so this is asked at the moment of it. An app a
@@ -557,7 +537,6 @@ impl Vault {
     /// # Errors
     /// [`crate::error::VaultError`] when the vault itself is unreadable.
     pub fn chat_card_row_exists(&self, app: &str, entity: &str, row_id: &str) -> Result<bool> {
-        let app = crate::roster::legacy(app, entity);
         if !crate::roster::is_app(app) {
             return Ok(false);
         }

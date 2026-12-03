@@ -121,6 +121,7 @@ message ContentUrls {
 // assert that the core would not then compute for itself, and a declaration that
 // is checked is a second name for the same bytes that has to agree.
 message StageRequest {
+  string owner_vault_id = 5;
   oneof kind {
     StageBegin begin = 1;
     StageChunk chunk = 2;

@@ -2,8 +2,6 @@
 //!
 //! A refusal is loud and the pass continues: a refused starter is a warning, never a failure.
 
-use std::collections::BTreeSet;
-
 use centraid_vault::commands::{Command, CommandStatus, Registry};
 use centraid_vault::{Principal, Vault};
 use serde_json::Value;
@@ -13,15 +11,13 @@ use serde_json::Value;
 pub struct Report {
     /// `"<command>: <reason>"`, one per refused command.
     pub refused: Vec<String>,
-    /// Commands that are registered and have no body yet, named once each.
-    pub gaps: BTreeSet<String>,
 }
 
 impl Report {
     /// Every command ran and every one was executed.
     #[must_use]
     pub fn is_whole(&self) -> bool {
-        self.refused.is_empty() && self.gaps.is_empty()
+        self.refused.is_empty()
     }
 }
 
@@ -43,10 +39,6 @@ impl Seeder<'_> {
                 let why = outcome.reason.unwrap_or_else(|| "no reason".to_owned());
                 tracing::warn!(command = name, %why, "a starter command was refused");
                 self.report.refused.push(format!("{name}: {why}"));
-                None
-            }
-            Err(centraid_vault::VaultError::NotImplemented { name }) => {
-                self.report.gaps.insert(name);
                 None
             }
             Err(error) => {

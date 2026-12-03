@@ -239,16 +239,13 @@ final class ShareInboxWriterTests: XCTestCase {
         ))
     }
 
-    func testLegacyOutboxOwnerDefaultsUnboundAndMixedOwnersRoundTrip() throws {
+    func testOutboxRoundTripsDistinctOwners() throws {
         let dir = try makeTempDir()
         let store = NotificationOutboxStore(fileURL: dir.appendingPathComponent("outbox.json"))
-        let legacy = #"{"v":1,"items":[{"id":"old-press","action":"done","notification_id":"old-alert","entity":"same-id","key":"old-press"}]}"#
-        try Data(legacy.utf8).write(to: store.fileURL)
-
-        let old = try XCTUnwrap(store.read().first)
-        XCTAssertEqual(old.ownerVaultId, "")
-        XCTAssertEqual(old.proto()?.ownerVaultID, "")
-
+        let old = NotificationOutbox.Press(
+            pressID: "first", notificationID: "first-alert",
+            verb: Centraid_Core_V1_NotificationVerb.done.rawValue, ownerVaultId: "vault-a"
+        )
         let bound = NotificationOutbox.Press(
             pressID: "new-press",
             notificationID: "new-alert",
@@ -258,7 +255,7 @@ final class ShareInboxWriterTests: XCTestCase {
         )
         store.write([old, bound])
         let roundTrip = store.read()
-        XCTAssertEqual(roundTrip.map(\.ownerVaultId), ["", "vault-b"])
+        XCTAssertEqual(roundTrip.map(\.ownerVaultId), ["vault-a", "vault-b"])
         XCTAssertEqual(roundTrip[1].proto()?.ownerVaultID, "vault-b")
     }
 

@@ -27,13 +27,6 @@ impl SeededRng {
         (self.next_u64() as usize) % upper
     }
 
-    pub fn gen_bool(&mut self, num: u64, denom: u64) -> bool {
-        if denom == 0 {
-            return false;
-        }
-        (self.next_u64() % denom) < num
-    }
-
     pub fn shuffle<T>(&mut self, slice: &mut [T]) {
         if slice.len() <= 1 {
             return;

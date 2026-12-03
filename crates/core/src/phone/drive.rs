@@ -14,14 +14,10 @@
 //! | the work | `engine::GatewayPass`, one per reached gateway, stepped here in the order of §6.3 |
 //! | read-back, retention, housekeeping | the library's, after a pass that ended whole |
 //! | photo-library originals | `need_bytes`: the shell streams them in through the stage door, which seals into staging (`crate::stage`) |
-//! | the OS's uploads | [`write_os_bundles`](centraid_vault::backup::engine::write_os_bundles), handed back as `os_bundles` |
 //! | the status | `phone::status`, read once at the end |
 //!
-//! **Only the engine confirms (R7).** Nothing the OS reports of a bundle file reaches this file as
-//! a fact: it wakes a pass, which re-reads each head and diffs.
-//!
 //! **A pass holds the vault only to take a snapshot.** The engine's source reads go through a
-//! carrier vault that holds nothing but the content store, so a pass that runs for minutes never
+//! real vault path and the independent content store, so a pass that runs for minutes never
 //! stops the app's own commits.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -222,47 +218,6 @@ fn snapshot_due(
     Ok(request.wants_snapshot || now_ms.saturating_sub(root.taken_at_ms) >= SNAPSHOT_SETTLE_MS)
 }
 
-/// A vault that holds only the content store: what the engine reads chunks through, so the
-/// app's own vault is never held by a pass. Its file lives in `<stem>.scratch/` and is gone when
-/// the pass is.
-struct Carrier {
-    vault: Option<Vault>,
-    dir: std::path::PathBuf,
-}
-
-impl Carrier {
-    fn open(plane: &Plane, handle: &Handle) -> Result<Self> {
-        let dir = plane
-            .scratch_dir()
-            .join(format!("pass-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|error| plane_error(error.into()))?;
-        let file = dir.join("carrier.db");
-        let _ = std::fs::remove_file(&file);
-        let vault = Vault::create(&file).map_err(CoreError::from)?;
-        let vault = match handle.bytes() {
-            Some(bytes) => vault.with_blobs(Box::new(bytes)),
-            None => vault,
-        };
-        Ok(Self {
-            vault: Some(vault),
-            dir,
-        })
-    }
-
-    fn vault(&self) -> &Vault {
-        self.vault
-            .as_ref()
-            .expect("the carrier is open until it drops")
-    }
-}
-
-impl Drop for Carrier {
-    fn drop(&mut self) {
-        drop(self.vault.take());
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 /// What the stops of a pass add up to, as the shell is told.
 fn stop_of(stops: &[Stop]) -> Option<wire::DrainStop> {
     let mut worst: Option<wire::DrainStop> = None;
@@ -428,15 +383,8 @@ pub(crate) fn run_cancellable(
     let check = || cancellation.as_ref().map_or(Ok(()), Cancellation::check);
     check()?;
 
-    // THE TWO CLOCKS: a snapshot is dated on the phone's (the vault's own writes are, and the
-    // gateway only checks it is not ahead of its own), and what a gateway confirms is dated on
-    // the gateway's, the only moment a member may be shown as "backed up".
-    // The vault's own clock: its writes are dated on it, and a head is compared with them.
-    let phone_ms = handle.with_vault(|vault| {
-        Ok(u64::try_from(vault.clock().now_ms())
-            .unwrap_or(0)
-            .saturating_add(super::skew_ms()))
-    })?;
+    let phone_ms =
+        handle.with_vault(|vault| Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0)))?;
 
     // The gateways, all at once under one cap.
     let gateways = state.gateways().map_err(plane_error)?;
@@ -460,14 +408,19 @@ pub(crate) fn run_cancellable(
 
     resolve_owed_claims(plane, &state, keyring, &mut fleet, now_ms, runtime)?;
 
-    let carrier = Carrier::open(plane, handle)?;
+    let records_path = handle.with_vault(|vault| Ok(vault.path().to_owned()))?;
+    let blobs_door = handle.bytes();
+    let blobs_ref: Option<&dyn centraid_vault::bytes::BlobStore> = blobs_door
+        .as_ref()
+        .map(|bytes| bytes as &dyn centraid_vault::bytes::BlobStore);
     let peer_stores: Vec<&dyn centraid_vault::backup::store::Store> = fleet
         .reached
         .iter()
         .map(|reached| &reached.store as &dyn centraid_vault::backup::store::Store)
         .collect();
-    let env = Env::new(
-        carrier.vault(),
+    let env = Env::from_sources(
+        &records_path,
+        blobs_ref,
         &keyring.backup,
         &state,
         &staging,
@@ -475,10 +428,6 @@ pub(crate) fn run_cancellable(
         now_ms,
     )
     .with_peers(peer_stores);
-    let blobs_door = handle.bytes();
-    let blobs_ref: Option<&dyn centraid_vault::bytes::BlobStore> = blobs_door
-        .as_ref()
-        .map(|b| b as &dyn centraid_vault::bytes::BlobStore);
     let mut room_stop = false;
     let mut restage = false;
     let mut attempts = 0_u8;
@@ -514,6 +463,7 @@ pub(crate) fn run_cancellable(
                         // Every range is read to be staged: a clean one is not otherwise read.
                         force_full: restage || new_gateway,
                         exclude_videos: conditions.exclude_videos,
+                        defer_content: true,
                         ..Options::at(phone_ms)
                     },
                     |step| {
@@ -678,6 +628,10 @@ pub(crate) fn run_cancellable(
             restage = true;
             continue;
         }
+        if !deadline_hit && !room_stop && prepare_local_content(handle, &env, &conditions)? {
+            plane.set_snapshot_owed(true);
+            continue;
+        }
         break;
     }
 
@@ -727,12 +681,13 @@ pub(crate) fn run_cancellable(
             let Some(row) = state.gateway(gateway_id).map_err(plane_error)? else {
                 continue;
             };
-            if row.reach != centraid_vault::backup::state::Reach::Ok
-                || stopped_gateways.contains(gateway_id)
-            {
+            if row.reach != centraid_vault::backup::state::Reach::Ok {
                 continue;
             }
-            if read_back_allowed && let Ok(report) = engine::read_back(&env, &reached.store) {
+            if read_back_allowed
+                && !stopped_gateways.contains(gateway_id)
+                && let Ok(report) = engine::read_back(&env, &reached.store)
+            {
                 plane.note(gateway_id, |notes| {
                     notes.sample_checked = u32::try_from(report.drawn).unwrap_or(u32::MAX);
                     notes.sample_of = u32::try_from(report.population).unwrap_or(u32::MAX);
@@ -871,6 +826,57 @@ pub(crate) fn run_cancellable(
 ///
 /// The plan names exactly the chunks owed, so a large video that does not fit staging streams a
 /// window at a time and never restages a chunk a gateway holds.
+fn prepare_local_content(handle: &Handle, env: &Env<'_>, conditions: &Conditions) -> Result<bool> {
+    let Some(newest) = env.newest().map_err(plane_error)? else {
+        return Ok(false);
+    };
+    if !env
+        .state
+        .gateways()
+        .map_err(plane_error)?
+        .iter()
+        .any(|gateway| gateway.conf.is_some_and(|(name, _)| name == newest.name))
+    {
+        return Ok(false);
+    }
+    let files = handle.with_vault(|vault| content_files(vault).map_err(plane_error))?;
+    let bytes = handle.bytes();
+    for file in files {
+        let class = if file.is_original() {
+            Class::Originals
+        } else {
+            Class::Thumbnails
+        };
+        if !conditions.admits(class, file.video)
+            || file.len == 0
+            || !env
+                .state
+                .blob_chunks(&file.h, class)
+                .map_err(plane_error)?
+                .is_empty()
+        {
+            continue;
+        }
+        if let Some(refs) = centraid_vault::backup::content::refs_of_from(
+            bytes
+                .as_ref()
+                .map(|bytes| bytes as &dyn centraid_vault::bytes::BlobStore),
+            env.keys,
+            &file.h,
+            file.len,
+            class,
+        )
+        .map_err(plane_error)?
+        {
+            env.state
+                .put_blob_chunks(&file.h, class, &refs)
+                .map_err(plane_error)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn need_bytes(
     state: &DeviceState,
     keys: &centraid_media::sealed::BackupKeys,
@@ -899,7 +905,7 @@ fn need_bytes(
     // pass asks nothing.
     let whole: Vec<BTreeSet<PlaintextHash>> = paired
         .iter()
-        .map(|gateway| status::listed_hashes(state, keys, gateway.oroot, Class::Originals))
+        .map(|gateway| status::held_hashes(state, keys, gateway, Class::Originals))
         .collect();
     // The library items the shell could be asked for, newest first, and the chunks each lists.
     let mut candidates: Vec<(String, &ContentFile, Vec<Name>)> = Vec::new();
@@ -913,14 +919,6 @@ fn need_bytes(
             continue;
         };
         if whole.iter().all(|listed| listed.contains(&local.hash)) {
-            // Whatever of it is still staged is released below, by name.
-            let refs = state
-                .blob_chunks(&local.hash, Class::Originals)
-                .map_err(plane_error)?;
-            for reference in refs {
-                staging.release(&reference.name).map_err(plane_error)?;
-                state.unstage(&reference.name).map_err(plane_error)?;
-            }
             continue;
         }
         let names = state
@@ -931,35 +929,26 @@ fn need_bytes(
             .collect();
         candidates.push((os_ref, file, names));
     }
-    // WHAT EVERY PAIRED GATEWAY HOLDS: a gateway not reached, or that did not answer, holds
-    // nothing as far as this pass knows.
+    if fleet.reached.is_empty() {
+        return Ok((need, plan));
+    }
     let listed: BTreeSet<Name> = candidates
         .iter()
         .flat_map(|(_, _, names)| names.iter().copied())
+        .chain(staging.names().map_err(plane_error)?)
         .collect();
-    let mut held_everywhere = listed.clone();
-    for gateway in &paired {
-        let reached = fleet
-            .reached
-            .iter()
-            .find(|reached| reached.gateway.gateway_id == gateway.gateway_id);
-        let mut lacks: BTreeSet<Name> = BTreeSet::new();
-        match reached {
-            Some(reached) => {
-                let names: Vec<Name> = listed.iter().copied().collect();
-                for batch in names.chunks(NAMES_PER_CALL) {
-                    match reached.store.exists(batch) {
-                        Ok(missing) => lacks.extend(missing),
-                        Err(_) => lacks.extend(batch.iter().copied()),
-                    }
-                }
+    let mut held_somewhere = BTreeSet::new();
+    for reached in &fleet.reached {
+        let names: Vec<Name> = listed.iter().copied().collect();
+        for batch in names.chunks(NAMES_PER_CALL) {
+            if let Ok(missing) = reached.store.exists(batch) {
+                let missing: BTreeSet<Name> = missing.into_iter().collect();
+                held_somewhere.extend(batch.iter().copied().filter(|name| !missing.contains(name)));
             }
-            None => lacks.clone_from(&listed),
         }
-        held_everywhere.retain(|name| !lacks.contains(name));
     }
     for name in staging.names().map_err(plane_error)? {
-        if held_everywhere.contains(&name) {
+        if held_somewhere.contains(&name) {
             staging.release(&name).map_err(plane_error)?;
             state.unstage(&name).map_err(plane_error)?;
         }
@@ -977,7 +966,7 @@ fn need_bytes(
             let owed: BTreeSet<Name> = names
                 .iter()
                 .copied()
-                .filter(|name| !held_everywhere.contains(name))
+                .filter(|name| !held_somewhere.contains(name))
                 .filter(|name| !staging.contains(name))
                 .collect();
             if owed.is_empty() {

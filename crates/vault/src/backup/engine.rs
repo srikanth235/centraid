@@ -36,10 +36,10 @@ use super::staging::Staging;
 use super::state::DeviceState;
 use super::state::{Gateway, Reach};
 use super::store::{
-    Deleted, FrameAnswer, Head, NAMES_PER_CALL, NameState, Outgoing, Refusal, Store, StoreError,
+    FrameAnswer, Head, NAMES_PER_CALL, NameState, Outgoing, Refusal, Store, StoreError,
 };
 use super::tree::{self, Entry};
-use super::{PlaneError, Result, invariant};
+use super::{Result, invariant};
 use crate::file::Vault;
 
 /// The most a bundle carries before it is sent: well under the protocol's cap, so a window of
@@ -77,8 +77,7 @@ pub const fn head_recheck_every(gateways: usize, window_calls: usize) -> usize {
 pub struct Bugs {
     /// Acknowledge a `taken` frame whatever digest it names.
     pub ack_taken: bool,
-    /// Believe the OS when it says a name was uploaded.
-    pub trust_os: bool,
+    pub ack_interrupted_bundle: bool,
     /// Skip comparing the head with `conf`.
     pub skip_head_check: bool,
     /// Never take the periodic full read.
@@ -102,7 +101,7 @@ impl Bugs {
         {
             Self {
                 ack_taken: false,
-                trust_os: false,
+                ack_interrupted_bundle: false,
                 skip_head_check: false,
                 no_full_read: false,
                 head_before_records: false,
@@ -120,14 +119,6 @@ impl Bugs {
     }
     #[cfg(not(feature = "plant-bugs"))]
     const fn ack_taken(&self) -> bool {
-        false
-    }
-    #[cfg(feature = "plant-bugs")]
-    pub(crate) const fn trust_os(&self) -> bool {
-        self.trust_os
-    }
-    #[cfg(not(feature = "plant-bugs"))]
-    pub(crate) const fn trust_os(&self) -> bool {
         false
     }
     #[cfg(feature = "plant-bugs")]
@@ -243,7 +234,8 @@ impl Policy {
 
 /// What a pass reads and writes besides its store.
 pub struct Env<'a> {
-    pub vault: &'a Vault,
+    records_path: &'a std::path::Path,
+    blobs: Option<&'a dyn crate::bytes::BlobStore>,
     pub keys: &'a BackupKeys,
     pub state: &'a DeviceState,
     pub staging: &'a Staging,
@@ -268,8 +260,29 @@ impl<'a> Env<'a> {
         policy: Policy,
         now_ms: u64,
     ) -> Self {
+        Self::from_sources(
+            vault.path(),
+            vault.blobs().map(|b| b as &dyn crate::bytes::BlobStore),
+            keys,
+            state,
+            staging,
+            policy,
+            now_ms,
+        )
+    }
+
+    pub fn from_sources(
+        records_path: &'a std::path::Path,
+        blobs: Option<&'a dyn crate::bytes::BlobStore>,
+        keys: &'a BackupKeys,
+        state: &'a DeviceState,
+        staging: &'a Staging,
+        policy: Policy,
+        now_ms: u64,
+    ) -> Self {
         Self {
-            vault,
+            records_path,
+            blobs,
             keys,
             state,
             staging,
@@ -360,7 +373,7 @@ impl<'a> Env<'a> {
                 if let Some((h, index)) = lookup.get(&reference.name) {
                     self.source_reads.set(self.source_reads.get() + 1);
                     if let Some(sealed) =
-                        content::seal_chunk(self.vault, self.keys, h, *index, class)?
+                        content::seal_chunk_from(self.blobs, self.keys, h, *index, class)?
                         && sealed.name == reference.name
                     {
                         return Ok(Some(self.remember(reference.name, sealed.object)));
@@ -646,19 +659,6 @@ impl<'e, 's> GatewayPass<'e, 's> {
         Ok(Step::Restarted)
     }
 
-    /// The OS says some of this gateway's names were uploaded by a background task. **That only
-    /// wakes a pass (R7)**: nothing is recorded as stored, and the pass re-reads the head and
-    /// diffs. (With the planted bug on, the report is believed.)
-    pub fn os_reported(&mut self, names: &[Name]) {
-        if !self.env.bugs.trust_os() {
-            return;
-        }
-        self.acked.extend(names.iter().copied());
-        if let Stage::Media(phase) = &mut self.stage {
-            phase.held.extend(names.iter().copied());
-        }
-    }
-
     /// Re-read the head while in a media phase: if it is no longer `conf`, start over (§6.2 step 6).
     ///
     /// # Errors
@@ -758,32 +758,38 @@ impl<'e, 's> GatewayPass<'e, 's> {
             }
             _ => None,
         };
-        let owed: Vec<Ref> = match (&self.conf_refs, self.mode) {
-            (Some(held), Mode::Incremental) => self
-                .records
-                .values()
-                .filter(|reference| !held.contains(&reference.name))
-                .copied()
-                .collect(),
-            (None, Mode::Incremental) => self.records.values().copied().collect(),
-            (_, Mode::Recovery) => {
-                let names: Vec<Name> = self.records.keys().copied().collect();
-                let mut missing = BTreeSet::new();
-                for batch in names.chunks(NAMES_PER_CALL) {
-                    self.stats.exists_calls += 1;
-                    match self.store.exists(batch) {
-                        Ok(gone) => missing.extend(gone),
-                        Err(error) => return self.stopped(error),
-                    }
+        let candidates: Vec<Ref> = self
+            .records
+            .values()
+            .filter(|reference| {
+                !self
+                    .conf_refs
+                    .as_ref()
+                    .is_some_and(|held| held.contains(&reference.name))
+            })
+            .copied()
+            .collect();
+        let previous = self.env.state.begin_records(&self.id, &self.target.name)?;
+        let resuming = matches!(self.mode, Mode::Recovery)
+            || previous.is_some_and(|attempt| Some(attempt) != conf);
+        let owed: Vec<Ref> = if resuming {
+            let mut missing = BTreeSet::new();
+            for batch in candidates.chunks(NAMES_PER_CALL) {
+                let names: Vec<Name> = batch.iter().map(|reference| reference.name).collect();
+                self.stats.exists_calls += 1;
+                match self.store.exists(&names) {
+                    Ok(gone) => missing.extend(gone),
+                    Err(error) => return self.stopped(error),
                 }
                 self.acked
-                    .extend(names.iter().filter(|name| !missing.contains(name)));
-                self.records
-                    .values()
-                    .filter(|reference| missing.contains(&reference.name))
-                    .copied()
-                    .collect()
+                    .extend(names.into_iter().filter(|name| !missing.contains(name)));
             }
+            candidates
+                .into_iter()
+                .filter(|reference| missing.contains(&reference.name))
+                .collect()
+        } else {
+            candidates
         };
         if self.env.bugs.head_before_records() {
             self.stage = Stage::Records(owed.into());
@@ -830,7 +836,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
         let pin = match pinned {
             Some(pin) => pin,
             None => pinned.insert(crate::pagesource::PinnedPages::begin(
-                self.env.vault.path(),
+                self.env.records_path,
             )?),
         };
         if index >= pin.range_count() {
@@ -893,7 +899,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
             .iter()
             .filter_map(|frame| self.records.get(&frame.name).copied())
             .collect();
-        match self.send(&frames, &sent, false)? {
+        match self.send(&frames, &sent, true)? {
             Sent::Done(retry) => {
                 for reference in retry.into_iter().rev() {
                     queue.push_front(reference);
@@ -913,6 +919,11 @@ impl<'e, 's> GatewayPass<'e, 's> {
     fn send(&mut self, frames: &[Outgoing], refs: &[Ref], retry_unanswered: bool) -> Result<Sent> {
         let answers = match self.store.bundle(frames) {
             Ok(answers) => answers,
+            #[cfg(feature = "plant-bugs")]
+            Err(StoreError::Unreachable(_)) if self.env.bugs.ack_interrupted_bundle => frames
+                .iter()
+                .map(|frame| (frame.name, FrameAnswer::Stored))
+                .collect(),
             Err(error) => return Ok(Sent::Stop(self.stopped(error)?)),
         };
         self.stats.bundles += 1;
@@ -1055,16 +1066,22 @@ impl<'e, 's> GatewayPass<'e, 's> {
     fn enter_media(&mut self, class: Class) -> Result<Step> {
         let gateway = self.gateway()?;
         let root = tree::root_of(self.env.state, &self.target)?;
+        let held_root = match class {
+            Class::Thumbnails => gateway.troot,
+            _ => gateway.oroot,
+        };
+        if let Some((name, _)) = held_root
+            && let Some(reference) = self.env.node_ref(&name)?
+            && tree::root_of(self.env.state, &reference)?.blobs.name == root.blobs.name
+        {
+            return self.finish_media(class, true);
+        }
         let blob_stats = tree::stats_of(self.env.state, &root.blobs)?;
         let entries = tree::entries_of(self.env.state, &root.blobs)?;
         let unheld = match class {
             Class::Thumbnails => blob_stats.unheld_thumb_files,
             Class::Originals => blob_stats.unheld_orig_files,
             Class::Records => 0,
-        };
-        let held_root = match class {
-            Class::Thumbnails => gateway.troot,
-            _ => gateway.oroot,
         };
         let held: BTreeSet<Name> = match held_root {
             Some((name, _)) => match self.env.node_ref(&name)? {
@@ -1101,6 +1118,30 @@ impl<'e, 's> GatewayPass<'e, 's> {
         Ok(Step::Worked)
     }
 
+    fn confirm_media_items(&self, phase: &MediaPhase, names: &[Name]) -> Result<()> {
+        let root = tree::root_of(self.env.state, &self.target)?;
+        let hashes: BTreeSet<PlaintextHash> = names
+            .iter()
+            .filter_map(|name| phase.lookup.get(name).map(|(hash, _)| *hash))
+            .collect();
+        for hash in hashes {
+            if let Some(entry) = tree::lookup_entry(self.env.state, &root.blobs, &hash)?
+                && entry.has_bytes()
+                && entry.refs(phase.class).iter().all(|reference| {
+                    phase.held.contains(&reference.name) || self.acked.contains(&reference.name)
+                })
+            {
+                self.env.state.confirm_media_item(
+                    &self.id,
+                    &self.target.name,
+                    &hash,
+                    phase.class,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn media_step(&mut self, mut phase: MediaPhase) -> Result<Step> {
         // Take the next page of candidates: not held at troot/oroot, allowed by the rule and path.
         if phase.ready.is_empty() {
@@ -1128,7 +1169,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
                 page.push(item.reference);
             }
             if page.is_empty() && phase.cursor >= phase.items.len() {
-                return self.media_done(phase);
+                return self.finish_media(phase.class, phase.skipped == 0);
             }
             if !page.is_empty() {
                 // Always ask first: a crash mid-phase must not resend gigabytes.
@@ -1148,6 +1189,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
                         self.acked.insert(reference.name);
                     }
                 }
+                self.confirm_media_items(&phase, &names)?;
             }
             if phase.ready.is_empty() {
                 self.stage = Stage::Media(Box::new(phase));
@@ -1187,6 +1229,8 @@ impl<'e, 's> GatewayPass<'e, 's> {
         }
         match self.send(&frames, &sent, true) {
             Ok(Sent::Done(retry)) => {
+                let names: Vec<Name> = sent.iter().map(|reference| reference.name).collect();
+                self.confirm_media_items(&phase, &names)?;
                 for reference in retry.into_iter().rev() {
                     phase.ready.push_front(reference);
                 }
@@ -1198,9 +1242,9 @@ impl<'e, 's> GatewayPass<'e, 's> {
         }
     }
 
-    fn media_done(&mut self, phase: MediaPhase) -> Result<Step> {
-        if phase.skipped == 0 {
-            match phase.class {
+    fn finish_media(&mut self, class: Class, whole: bool) -> Result<Step> {
+        if whole {
+            match class {
                 Class::Thumbnails => {
                     self.env.state.confirm_thumbnails(
                         &self.id,
@@ -1217,7 +1261,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
                 }
             }
         }
-        match phase.class {
+        match class {
             Class::Thumbnails => self.enter_media(Class::Originals),
             _ => {
                 self.stage = Stage::Finished;
@@ -1355,6 +1399,14 @@ pub fn held_whole(env: &Env<'_>, gateway_id: &str, h: &PlaintextHash) -> Result<
     let Some(gateway) = env.state.gateway(gateway_id)? else {
         return Ok(false);
     };
+    if let Some((root, _)) = gateway.conf
+        && env
+            .state
+            .confirmed_media(gateway_id, &root, Class::Originals)?
+            .contains(h)
+    {
+        return Ok(true);
+    }
     let Some((oroot, _)) = gateway.oroot else {
         return Ok(false);
     };
@@ -1673,19 +1725,3 @@ pub fn housekeeping(env: &Env<'_>, extra_roots: &[Ref]) -> Result<(usize, usize)
     let forgotten = env.state.forget_nodes_except(&keep)?;
     Ok((released, forgotten))
 }
-
-// ─── errors from outside the module ─────────────────────────────────────────
-
-impl PlaneError {
-    /// Whether this refusal is the destination being unreachable rather than a fault here.
-    #[must_use]
-    pub const fn is_unreachable(&self) -> bool {
-        matches!(
-            self,
-            Self::Store(StoreError::Unreachable(_) | StoreError::Io(_))
-        )
-    }
-}
-
-/// Re-exported for callers that delete by hand.
-pub type DeleteAnswer = Deleted;

@@ -428,15 +428,6 @@ impl SessionState {
         self.last_undo_summary = Some(truncate_chars(&undo_summary, 120));
     }
 
-    pub fn revise_pending(&mut self, updated_calls: Vec<ActCall>) -> bool {
-        if let Some(proposal) = &mut self.pending_proposal {
-            proposal.calls = updated_calls;
-            true
-        } else {
-            false
-        }
-    }
-
     #[must_use]
     pub fn pending_calls(&self) -> Option<&[ActCall]> {
         self.pending_proposal

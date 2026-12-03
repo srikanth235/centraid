@@ -73,17 +73,17 @@ fn seed_draft(handle: &Handle, kind: &str, record: serde_json::Value) {
         .expect("Core-owned draft can be seeded");
 }
 
-fn seed_legacy_device_value(handle: &Handle, key: &str, value: &str) {
+fn seed_raw_device_value(handle: &Handle, key: &str, value: &str) {
     centraid_core::device::DirStore::open(handle.path().with_file_name("vault.db.device"))
         .expect("raw test store opens")
         .put(key, value)
-        .expect("legacy test value is stored");
+        .expect("raw test value is stored");
 }
 
 #[test]
 fn cold_home_opens_the_newest_valid_editor_and_later_home_stays_home() {
     let (_dir, handle) = fresh_handle();
-    seed_legacy_device_value(&handle, "welcome.seen", "1");
+    seed_raw_device_value(&handle, "welcome.seen", "1");
     seed_draft(
         &handle,
         "person",
@@ -146,7 +146,7 @@ fn cold_home_opens_the_newest_valid_editor_and_later_home_stays_home() {
 #[test]
 fn cold_home_resumes_the_explicit_save_new_calendar_form() {
     let (_dir, handle) = fresh_handle();
-    seed_legacy_device_value(&handle, "welcome.seen", "1");
+    seed_raw_device_value(&handle, "welcome.seen", "1");
     seed_draft(
         &handle,
         "calendar",
@@ -174,11 +174,11 @@ fn cold_home_resumes_the_explicit_save_new_calendar_form() {
 fn malformed_and_locker_drafts_do_not_open_an_editor_or_expose_secret_text() {
     let (_dir, handle) = fresh_handle();
     let vault = handle.device_vault_id();
-    seed_legacy_device_value(&handle, "welcome.seen", "1");
-    seed_legacy_device_value(&handle, &format!("draft.{vault}.person"), "not-json");
+    seed_raw_device_value(&handle, "welcome.seen", "1");
+    seed_raw_device_value(&handle, &format!("draft.{vault}.person"), "not-json");
     // Simulate an old or corrupt device store that predates the trusted write guard. The cold
     // resume catalog still must never discover a Locker route or expose its contents.
-    seed_legacy_device_value(
+    seed_raw_device_value(
         &handle,
         &format!("draft.{vault}.locker_item"),
         &json!({

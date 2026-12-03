@@ -724,11 +724,10 @@ impl Tokens {
             problems.push("a type size or the card radius is zero".to_owned());
         }
 
-        // The legacy catalogue names each of the nine apps once.
         same_set(
             "[[native.app]]",
             self.native.app.iter().map(|app| app.id.as_str()).collect(),
-            &APP_IDS_LEGACY,
+            &APP_IDS,
             &mut problems,
         );
 
@@ -838,10 +837,6 @@ impl Tokens {
         problems
     }
 }
-
-/// The ids of the legacy catalogue, which predates and differs from `APP_IDS`
-/// only in order: the same nine apps.
-const APP_IDS_LEGACY: [&str; 9] = APP_IDS;
 
 /// A colour a native role may hold: `#RRGGBB`, `#RRGGBBAA` or `rgba(r,g,b,a)`.
 /// Channels are 0 to 255 and the alpha 0 to 1.

@@ -15,7 +15,6 @@ import java.util.UUID
  *
  * The shell's persisted deadline outlives screen-owned callers and the process: a revealed
  * password stayed on the clipboard when the app was killed before its timer fired.
- * `ClipboardSet.clear_after_ms` makes the deadline part of the effect, so this keeps it:
  * [persist] durably commits the deadline, owner vault ID and a digest of the text (never the text)
  * before this shell reports the copy complete. The OS clip carries only a random lease token, so
  * an explicit Lock after process recreation can clear its latest copy without Rust retaining the
@@ -57,21 +56,14 @@ internal object ClipboardDeadline {
         val edit = saved.edit().remove(DEADLINE).remove(DIGEST).remove(OWNER).remove(LEASE)
         if (ownerVaultId.isNotBlank() || afterMs > 0L) {
             edit.putString(DIGEST, digest(text))
-            if (leaseId.isNotBlank()) edit.putString(LEASE, leaseId)
+            if (leaseId.isBlank()) return false
+            edit.putString(LEASE, leaseId)
             if (ownerVaultId.isNotBlank()) {
-                if (leaseId.isBlank()) return false
                 edit.putString(OWNER, ownerVaultId)
             }
             if (afterMs > 0L) edit.putLong(DEADLINE, issuedAtMs + afterMs)
         }
         return edit.commit()
-    }
-
-    /** Test/setup convenience: publish, then schedule from the persisted original deadline. */
-    fun armed(context: Context, text: String, afterMs: Long, ownerVaultId: String = "", leaseId: String = ""): Boolean {
-        if (!persist(context, text, afterMs, ownerVaultId, leaseId)) return false
-        activate(context)
-        return true
     }
 
     /** Start the in-process timer only after the matching clip has been installed in Android. */
@@ -110,41 +102,6 @@ internal object ClipboardDeadline {
         return true
     }
 
-    /** Clear only the clip the core named, and only its matching persisted deadline. */
-    fun clearIfMatches(context: Context, expectedText: String) {
-        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clearIfMatches(
-            context,
-            expectedText,
-            nowMs = System.currentTimeMillis(),
-            readPrimaryText = { manager.primaryClip?.getItemAt(0)?.text?.toString() },
-            clearPrimaryClip = { manager.setPrimaryClip(ClipData.newPlainText("", "")) },
-        )
-    }
-
-    internal fun clearIfMatches(
-        context: Context,
-        expectedText: String,
-        nowMs: Long,
-        readPrimaryText: () -> String?,
-        clearPrimaryClip: () -> Unit,
-    ) {
-        // A Locker lease is cleared by its typed, vault-owned Lock effect. The older text-bearing
-        // timer effect has no vault identity, so it must not clear a same-text copy from another vault.
-        if (prefs(context).getString(OWNER, null) != null) return
-        val held = readPrimaryText() ?: run {
-            markDueNow(context, digest(expectedText), nowMs)
-            return
-        }
-        if (held == expectedText) clearPrimaryClip()
-        spent(context, expectedText)
-    }
-
-    /** A clear for an older value must not spend a newer clip's deadline. */
-    fun spent(context: Context, expectedText: String) {
-        spendDigest(context, digest(expectedText))
-    }
-
     /** Explicit Lock: clear only the latest OS clip lease owned by [ownerVaultId]. */
     fun clearOwned(context: Context, ownerVaultId: String) {
         if (ownerVaultId.isBlank()) return
@@ -172,13 +129,13 @@ internal object ClipboardDeadline {
         val saved = prefs(context)
         val expectedDigest = saved.getString(DIGEST, null) ?: return
         if (saved.getString(OWNER, null) != ownerVaultId) return
-        val expectedLease = saved.getString(LEASE, null)
+        val expectedLease = saved.getString(LEASE, null) ?: return
 
         val held = readOwnership() ?: run {
             markDueNow(context, expectedDigest, nowMs, ownerVaultId, expectedLease)
             return
         }
-        if (expectedLease != null && held.leaseId == expectedLease) {
+        if (held.leaseId == expectedLease) {
             val currentDigest = readPrimaryDigest()
             if (currentDigest == null) {
                 markDueNow(context, expectedDigest, nowMs, ownerVaultId, expectedLease)
@@ -198,18 +155,6 @@ internal object ClipboardDeadline {
         sweep(
             context,
             System.currentTimeMillis(),
-            readPrimaryText = { manager.primaryClip?.getItemAt(0)?.text?.toString() },
-            readOwnership = { currentOwnership(manager) },
-            readPrimaryDigest = { manager.primaryClip?.getItemAt(0)?.text?.toString()?.let(::digest) },
-        )
-    }
-
-    internal fun sweep(context: Context, nowMs: Long, readPrimaryText: () -> String?) {
-        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        sweep(
-            context,
-            nowMs,
-            readPrimaryText,
             readOwnership = { currentOwnership(manager) },
             readPrimaryDigest = { manager.primaryClip?.getItemAt(0)?.text?.toString()?.let(::digest) },
         )
@@ -218,7 +163,6 @@ internal object ClipboardDeadline {
     internal fun sweep(
         context: Context,
         nowMs: Long,
-        readPrimaryText: () -> String?,
         readOwnership: () -> ClipOwnership?,
         readPrimaryDigest: () -> String?,
     ) {
@@ -233,64 +177,25 @@ internal object ClipboardDeadline {
             return
         }
         val ownerVaultId = saved.getString(OWNER, null)
-        val expectedLease = saved.getString(LEASE, null)
-        if (expectedLease != null) {
-            val held = readOwnership() ?: return
-            if (held.leaseId == expectedLease) {
-                val currentDigest = readPrimaryDigest()
-                // Android can expose clip metadata while withholding its text. Keep the due lease
-                // for the next focus sweep instead of spending cleanup we could not verify.
-                if (currentDigest == null) return
-                val stillOwned = readOwnership()?.leaseId == expectedLease
-                if (stillOwned && currentDigest == digest) {
-                    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    manager.setPrimaryClip(ClipData.newPlainText("", ""))
-                }
+        val expectedLease = saved.getString(LEASE, null) ?: return
+        val held = readOwnership() ?: return
+        if (held.leaseId == expectedLease) {
+            val currentDigest = readPrimaryDigest() ?: return
+            if (currentDigest == digest && readOwnership()?.leaseId == expectedLease) {
+                val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                manager.setPrimaryClip(ClipData.newPlainText("", ""))
             }
-            if (ownerVaultId != null) {
-                spendLease(context, ownerVaultId, digest, expectedLease)
-            } else {
-                spendTimedLease(context, digest, expectedLease)
-            }
-            return
         }
-        if (ownerVaultId != null) return
-        val held = readPrimaryText() ?: return
-        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        if (digest(held) == digest) {
-            manager.setPrimaryClip(ClipData.newPlainText("", ""))
-        }
-        // This sweep may have observed an old deadline before a newer clip was armed.
-        spendDigest(context, digest)
+        spendLease(context, ownerVaultId, digest, expectedLease)
     }
 
-    private fun spendDigest(context: Context, expectedDigest: String) {
+    private fun spendLease(context: Context, ownerVaultId: String?, expectedDigest: String, expectedLease: String) {
         val saved = prefs(context)
-        if (saved.getString(DIGEST, null) != expectedDigest) return
-        saved.edit().remove(DEADLINE).remove(DIGEST).remove(OWNER).remove(LEASE).apply()
-        main.removeCallbacksAndMessages(TOKEN)
-    }
-
-    private fun spendLease(
-        context: Context,
-        ownerVaultId: String,
-        expectedDigest: String,
-        expectedLease: String? = null,
-    ) {
-        val saved = prefs(context)
-        if (saved.getString(OWNER, null) != ownerVaultId || saved.getString(DIGEST, null) != expectedDigest) return
-        if (expectedLease != null && saved.getString(LEASE, null) != expectedLease) return
-        saved.edit().remove(DEADLINE).remove(DIGEST).remove(OWNER).remove(LEASE).apply()
-        main.removeCallbacksAndMessages(TOKEN)
-    }
-
-    private fun spendTimedLease(context: Context, expectedDigest: String, expectedLease: String) {
-        val saved = prefs(context)
-        if (saved.getString(OWNER, null) != null ||
+        if (saved.getString(OWNER, null) != ownerVaultId ||
             saved.getString(DIGEST, null) != expectedDigest ||
             saved.getString(LEASE, null) != expectedLease
         ) return
-        saved.edit().remove(DEADLINE).remove(DIGEST).remove(LEASE).apply()
+        saved.edit().remove(DEADLINE).remove(DIGEST).remove(OWNER).remove(LEASE).apply()
         main.removeCallbacksAndMessages(TOKEN)
     }
 
@@ -298,14 +203,12 @@ internal object ClipboardDeadline {
         context: Context,
         expectedDigest: String,
         nowMs: Long,
-        expectedOwner: String? = null,
-        expectedLease: String? = null,
+        expectedOwner: String,
+        expectedLease: String,
     ) {
         val saved = prefs(context)
         if (saved.getString(DIGEST, null) != expectedDigest) return
-        if (expectedOwner != null &&
-            (saved.getString(OWNER, null) != expectedOwner || saved.getString(LEASE, null) != expectedLease)
-        ) return
+        if (saved.getString(OWNER, null) != expectedOwner || saved.getString(LEASE, null) != expectedLease) return
         saved.edit().putLong(DEADLINE, nowMs).apply()
         main.removeCallbacksAndMessages(TOKEN)
         main.postAtTime({ sweep(context) }, TOKEN, android.os.SystemClock.uptimeMillis())

@@ -274,7 +274,6 @@ enum Notifications {
 
         backend.setCategories(schedule.categories)
 
-        // Diff against the actual OS inventory, preserving the upstream pending/live plan.
         let now = Date()
         let ownerVaultID = schedule.ownerVaultID
         let pendingRequests = await backend.pending()
@@ -297,19 +296,16 @@ enum Notifications {
             .map(\.id))
         let plan = NotificationPlan.reconcile(
             wanted: schedule.all,
-            live: schedule.liveIds,
             pending: ownedPendingIDs,
             delivered: Array(ownedDeliveredIDs),
             nowMs: Int64(now.timeIntervalSince1970 * 1000),
-            retainDelivered: schedule.retainDelivered,
             cancelDeliveredIDs: schedule.cancelDeliveredIds
         )
         if !plan.removePending.isEmpty {
             backend.removePending(plan.removePending)
         }
-        let removeDelivered = Array(Set(plan.removeDelivered + schedule.cancelDeliveredIds.filter(ownedDeliveredIDs.contains))).sorted()
-        if !removeDelivered.isEmpty {
-            backend.removeDelivered(removeDelivered)
+        if !plan.removeDelivered.isEmpty {
+            backend.removeDelivered(plan.removeDelivered)
         }
 
         // Only IDs are remembered: dismissing an Undo receipt must not resurrect it on

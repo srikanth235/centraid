@@ -773,11 +773,6 @@ impl Vault {
 
     /// The connection, for this crate's own internals only.
     ///
-    /// Crate-private on purpose: the snapshot builder needs `VACUUM INTO`,
-    /// which `query_only` forbids and which is not a write to the live file,
-    /// and the log store needs to insert its rows inside the guard's
-    /// transaction. Neither is a caller-facing write path.
-    ///
     /// A shared borrow of the one connection, so keep it short: a hook goes in or out only when
     /// nothing holds one ([`Held::with_exclusive`]).
     pub(crate) fn connection(&self) -> Ref<'_, Connection> {
@@ -1287,8 +1282,7 @@ mod tests {
     /// A file BELOW the head (here the lowest rung, a tagged file with no tables) is migrated by
     /// `open_with`, and the vault that comes back keeps what it was opened with: foreign keys on,
     /// the injected clock and the injected ids (#1191, V15). And no copy of it is made: the
-    /// directory holds the vault and its sidecars only (V16), and a `snapshots/` left by an
-    /// earlier build is removed.
+    /// directory holds the vault and its sidecars only (V16).
     #[test]
     fn a_migrated_vault_reopens_with_foreign_keys_its_clock_and_its_ids_and_leaves_no_copy() {
         let dir = scratch();

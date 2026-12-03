@@ -27,7 +27,6 @@ use centraid_core::screens::{ScreenCtx, ScreenHost};
 use centraid_core::{CoreError, Result};
 use prost::Message;
 
-use crate::kit::undo::Handed;
 use crate::registry::Registry;
 use crate::screen::{Ctx, Environment, Screen, TimerOp};
 use crate::strings::Locale;
@@ -57,19 +56,8 @@ struct Tab {
 pub type BandFn = fn(Locale, &[String], &str) -> wire::ShellBand;
 
 struct State {
-    /// The Undo line a page left as it closed, and which page left it (`Undo::hand_down`). It
-    /// lives until the pop that closes that page, or the next navigation of any other kind.
-    handed: Option<(u64, Handed)>,
-    /// The line being handed to one screen during the event the runtime sends it after a pop.
-    handing: Option<(u64, Handed)>,
-    /// A line a page left for the page the shell opens next (`Undo::hand_onward`), and which page
-    /// left it: it lives until the next push takes it. A pop that does not close that page, a tab
-    /// change or any other navigation drops it.
-    onward: Option<(u64, Handed)>,
     /// What the phone said about alerts, for every screen's row (`kit::permission::AlertBoard`).
     alerts: crate::kit::permission::AlertBoard,
-    /// The latest Locker clipboard copy, held until Lock or its original expiry.
-    clipboard: crate::kit::secret::ClipboardBoard,
     band: Option<BandFn>,
     next_instance: u64,
     next_effect: u64,
@@ -78,8 +66,6 @@ struct State {
     selected: String,
     nav_revision: u64,
     timers: BTreeMap<(u64, String), Instant>,
-    /// Sensitive Locker clipboard writes still awaiting their OS result, bound to the owner ticket.
-    clipboard_effects: BTreeMap<u64, (String, u64, u64)>,
     /// Runtime-issued instance-zero owned clears whose shell acknowledgements are expected.
     runtime_owned_clipboard_clears: BTreeSet<u64>,
     /// Jobs running off the lock: the instance that asked and the tag it gave.
@@ -96,10 +82,6 @@ struct State {
     /// Topics screens announced during the update in flight, relayed to every
     /// open screen by [`Runtime::settle`].
     announced: Vec<String>,
-    /// The shelf commands screens issued during the update in flight
-    /// (`VaultCommand` effects), relayed to the services by
-    /// [`Runtime::settle`]: the shelf is Rust's, so they never reach a shell.
-    commands: Vec<wire::VaultCommand>,
     /// The route names of the screens opened during the update in flight,
     /// relayed to the services by [`Runtime::settle`].
     opened: Vec<String>,
@@ -131,11 +113,7 @@ impl Runtime {
             roots,
             services: Vec::new(),
             state: Mutex::new(State {
-                handed: None,
-                handing: None,
-                onward: None,
                 alerts: crate::kit::permission::AlertBoard::default(),
-                clipboard: crate::kit::secret::ClipboardBoard::default(),
                 band: None,
                 next_instance: 1,
                 next_effect: 1,
@@ -144,7 +122,6 @@ impl Runtime {
                 selected,
                 nav_revision: 0,
                 timers: BTreeMap::new(),
-                clipboard_effects: BTreeMap::new(),
                 runtime_owned_clipboard_clears: BTreeSet::new(),
                 jobs: BTreeMap::new(),
                 next_job: 1,
@@ -153,7 +130,6 @@ impl Runtime {
                 started: false,
                 foreground: None,
                 announced: Vec::new(),
-                commands: Vec::new(),
                 opened: Vec::new(),
             }),
         }
@@ -204,37 +180,6 @@ impl Runtime {
         CoreError::InvalidRequest {
             detail: detail.into(),
         }
-    }
-
-    /// A clipboard effect may answer after its Locker item was popped. Resolve it while the
-    /// runtime still owns the ticket, before `call` validates whether that item remains open.
-    fn clipboard_effect_result(
-        state: &mut State,
-        instance: u64,
-        event: &wire::ScreenEvent,
-    ) -> bool {
-        let Some(wire::screen_event::Kind::EffectResult(result)) = event.kind.as_ref() else {
-            return false;
-        };
-        if state
-            .clipboard_effects
-            .get(&result.effect_id)
-            .is_none_or(|(_, _, owner)| *owner != instance)
-        {
-            return false;
-        }
-        if let Some((vault, ticket, _)) = state.clipboard_effects.remove(&result.effect_id)
-            && matches!(
-                result.outcome,
-                Some(wire::effect_result::Outcome::Failed(_))
-            )
-            && state.clipboard.failed(&vault, ticket)
-        {
-            state
-                .timers
-                .remove(&(0, format!("locker-clipboard:{ticket}")));
-        }
-        true
     }
 
     fn navigation(state: &State) -> wire::Navigation {
@@ -366,9 +311,6 @@ impl Runtime {
             .map(|candidate| candidate.stack.clone())
             .unwrap_or_default();
         state.selected = tab.to_owned();
-        // A TAB CHANGE IS NOT A POP: a line a closed page left for the one beneath is dropped.
-        state.handed = None;
-        state.onward = None;
         for id in hidden {
             Self::dispatch(
                 state,
@@ -397,63 +339,19 @@ impl Runtime {
             .as_ref()
             .is_none_or(crate::kit::permission::details_shown);
         let alerts = state.alerts.clone();
-        let clipboard = state.clipboard.clone();
         let Some(instance) = state.instances.get_mut(&id) else {
             return;
         };
-        let handed = state
-            .handing
-            .as_ref()
-            .filter(|(to, _)| *to == id)
-            .map(|(_, handed)| handed.clone());
-        let ctx = Ctx::new(core, &env)
-            .with_alerts(alerts.clone())
-            .with_clipboard(clipboard.clone())
-            .with_handed(handed);
+        let ctx = Ctx::new(core, &env).with_alerts(alerts.clone());
         let effects = instance.screen.update(event, &ctx);
-        let vault = ctx.foreground_vault_id();
         let done = ctx.finish();
-        if let Some(handed) = done.handed {
-            if handed.onward() {
-                state.onward = Some((id, handed));
-            } else {
-                state.handed = Some((id, handed));
-            }
-        }
         instance.tables.extend(done.tables);
-        let Some(instance) = state.instances.get_mut(&id) else {
-            return;
-        };
-        let owned_deadline = clipboard.deadline();
-        let existing = owned_deadline.as_ref().is_some_and(|(ticket, deadline)| {
-            state.timers.get(&(0, format!("locker-clipboard:{ticket}"))) == Some(deadline)
-        });
-        if !existing {
-            state
-                .timers
-                .retain(|(owner, name), _| *owner != 0 || !name.starts_with("locker-clipboard:"));
-            if let Some((ticket, deadline)) = owned_deadline {
-                state
-                    .timers
-                    .insert((0, format!("locker-clipboard:{ticket}")), deadline);
-                core.wake_after(deadline.saturating_duration_since(Instant::now()));
-            }
-        }
-        if clipboard.deadline().is_none() {
-            state.clipboard_effects.clear();
-        }
         // THE EFFECTS ARE NUMBERED, AND THE SCREEN TOLD, BEFORE ANYTHING IT POSTED IS DELIVERED:
         // a post can come straight back to this screen, and its answer to that must not be taken
         // for the numbering of this update's effects. An effect the runtime keeps for itself has
         // no number.
-        let kept_by_runtime = |effect: &wire::Effect| match &effect.kind {
-            Some(wire::effect::Kind::VaultCommand(command)) => {
-                !matches!(command.kind, Some(wire::vault_command::Kind::Open(_)))
-                    && core.vaults().is_some()
-            }
-            Some(wire::effect::Kind::SelectTab(_)) => true,
-            _ => false,
-        };
+        let kept_by_runtime =
+            |effect: &wire::Effect| matches!(effect.kind, Some(wire::effect::Kind::SelectTab(_)));
         let numbers: Vec<Option<u64>> = effects
             .iter()
             .map(|effect| {
@@ -464,32 +362,10 @@ impl Runtime {
                 })
             })
             .collect();
-        for (effect, number) in effects.iter().zip(&numbers) {
-            let (Some(wire::effect::Kind::ClipboardSet(set)), Some(effect_id)) =
-                (effect.kind.as_ref(), number)
-            else {
-                continue;
-            };
-            if !set.sensitive {
-                continue;
-            }
-            if set.owner_vault_id != vault {
-                continue;
-            }
-            if let Some(ticket) = clipboard.ticket_for(&set.owner_vault_id, &set.text) {
-                state
-                    .clipboard_effects
-                    .retain(|_, (_, held_ticket, _)| *held_ticket == ticket);
-                state
-                    .clipboard_effects
-                    .insert(*effect_id, (set.owner_vault_id.clone(), ticket, id));
-            }
-        }
         instance.screen.effects_numbered(&numbers);
 
         if !instance.service {
             let view_ctx = Ctx::new(core, &env).with_alerts(alerts);
-            let view_ctx = view_ctx.with_clipboard(clipboard);
             let mut view = instance.screen.view(&view_ctx);
             view.instance = id;
             view.revision = 0;
@@ -557,18 +433,6 @@ impl Runtime {
             core.off_thread(job, work);
         }
         for (effect, number) in effects.into_iter().zip(numbers) {
-            // WHEN THE CORE IS THE DOOR TO A SHELF, THE SHELF IS RUST'S: a
-            // screen's request of it (Home's make and restore) is the shelf service's to perform and never reaches a
-            // shell. The platform's own doors (`Open`: the transfer rules, the
-            // notification settings) do. A core that holds one vault has no
-            // shelf, and the shell performs them all.
-            if let Some(wire::effect::Kind::VaultCommand(command)) = &effect.kind
-                && !matches!(command.kind, Some(wire::vault_command::Kind::Open(_)))
-                && core.vaults().is_some()
-            {
-                state.commands.push(*command);
-                continue;
-            }
             if let Some(wire::effect::Kind::Announce(note)) = &effect.kind {
                 state.announced.push(note.topic.clone());
             }
@@ -639,22 +503,6 @@ impl Runtime {
             .kind
             .as_ref()
             .ok_or_else(|| Self::bad("an empty navigation event"))?;
-        // THE LINE A CLOSING PAGE LEFT lives for the pop that closes it and for nothing else: any
-        // other navigation drops it, so it never reaches an unrelated screen.
-        if !matches!(kind, N::Popped(_) | N::PopToRoot(_)) {
-            state.handed = None;
-        }
-        // A LINE FOR THE PAGE OPENED NEXT waits for the push that opens it (after the pop that
-        // closes the page that left it, when there is one): the push takes it, a pop that does
-        // not close that page and any other navigation drop it.
-        let onward = match kind {
-            N::Push(_) => state.onward.take().map(|(_, handed)| handed),
-            N::Popped(_) | N::PopToRoot(_) => None,
-            _ => {
-                state.onward = None;
-                None
-            }
-        };
         match kind {
             N::Push(push) => {
                 let index = tab_index(state, &push.tab)?;
@@ -665,9 +513,6 @@ impl Runtime {
                 let id = self.open(state, core, route, false, out)?;
                 state.tabs[index].stack.push(id);
                 Self::select(state, core, &push.tab, out);
-                if let Some(handed) = onward {
-                    Self::hand_to(state, core, id, handed, out);
-                }
             }
             N::Popped(popped) => {
                 let index = tab_index(state, &popped.tab)?;
@@ -682,8 +527,6 @@ impl Runtime {
                 };
                 let gone = stack.split_off(at);
                 Self::close_all(state, core, &gone, out);
-                Self::keep_onward_for(state, &gone);
-                Self::hand_to_top(state, core, index, &gone, out);
             }
             N::SelectTab(select) => {
                 tab_index(state, &select.tab)?;
@@ -693,8 +536,6 @@ impl Runtime {
                 let index = tab_index(state, &pop.tab)?;
                 let gone = state.tabs[index].stack.split_off(1);
                 Self::close_all(state, core, &gone, out);
-                Self::keep_onward_for(state, &gone);
-                Self::hand_to_top(state, core, index, &gone, out);
             }
         }
         state.nav_revision += 1;
@@ -713,65 +554,6 @@ impl Runtime {
             Self::leave(state, core, *id, out);
             Self::close(state, core, *id, out);
         }
-    }
-
-    /// A POP IS OVER: the line a popped page left (`Undo::hand_down`, in its save or its goodbye)
-    /// goes to the screen now on top of the tab, once, with a `DataChanged` that names no table
-    /// (the page reloads, and takes the line). A line left by any other page, or one the new top
-    /// does not take, is gone after this call.
-    fn hand_to_top(
-        state: &mut State,
-        core: &dyn ScreenCtx,
-        tab: usize,
-        gone: &[u64],
-        out: &mut wire::ScreenUpdate,
-    ) {
-        let Some((from, handed)) = state.handed.take() else {
-            return;
-        };
-        let Some(top) = state.tabs[tab].stack.last().copied() else {
-            return;
-        };
-        if !gone.contains(&from) {
-            return;
-        }
-        Self::hand_to(state, core, top, handed, out);
-    }
-
-    /// A pop closed `gone`: a line left for the page opened next survives only when it was one
-    /// of these pages that left it.
-    fn keep_onward_for(state: &mut State, gone: &[u64]) {
-        if state
-            .onward
-            .as_ref()
-            .is_some_and(|(from, _)| !gone.contains(from))
-        {
-            state.onward = None;
-        }
-    }
-
-    /// Give `handed` to screen `id`, once: a `DataChanged` that names no table (the page reloads
-    /// and takes the line).
-    fn hand_to(
-        state: &mut State,
-        core: &dyn ScreenCtx,
-        id: u64,
-        handed: Handed,
-        out: &mut wire::ScreenUpdate,
-    ) {
-        state.handing = Some((id, handed));
-        Self::dispatch(
-            state,
-            core,
-            id,
-            wire::ScreenEvent {
-                kind: Some(wire::screen_event::Kind::DataChanged(wire::DataChanged {
-                    tables: Vec::new(),
-                })),
-            },
-            out,
-        );
-        state.handing = None;
     }
 
     /// Send `event` to every screen `wants` picks.
@@ -821,36 +603,22 @@ impl Runtime {
             return;
         }
         if let Some(previous) = state.foreground.as_deref() {
-            let mut clears = state.clipboard.clear(previous);
-            if clears.is_empty() {
-                // The shell may still own a restart-persistent clipboard lease even when this
-                // Runtime's volatile board is empty (or the OS clipboard belongs to a prior
-                // process). Bind cleanup to this vault and let the shell compare its generation.
-                clears.push(crate::kit::secret::clipboard_clear_owned(previous));
-            }
-            for effect in clears {
-                let effect_id = state.next_effect;
-                state.next_effect += 1;
-                if matches!(
-                    effect.kind.as_ref(),
-                    Some(wire::effect::Kind::ClipboardClearOwned(_))
-                ) {
-                    state.runtime_owned_clipboard_clears.insert(effect_id);
-                }
-                out.effects.push(wire::EffectRequest {
-                    effect_id,
-                    instance: 0,
-                    effect: Some(effect),
-                });
-            }
-            state
-                .timers
-                .retain(|(owner, name), _| *owner != 0 || !name.starts_with("locker-clipboard:"));
-            state.clipboard_effects.clear();
+            let effect_id = state.next_effect;
+            state.next_effect += 1;
+            state.runtime_owned_clipboard_clears.insert(effect_id);
+            out.effects.push(wire::EffectRequest {
+                effect_id,
+                instance: 0,
+                effect: Some(wire::Effect {
+                    kind: Some(wire::effect::Kind::ClipboardClearOwned(
+                        wire::ClipboardClearOwned {
+                            vault_id: previous.to_owned(),
+                        },
+                    )),
+                }),
+            });
         }
         state.foreground = now;
-        state.handed = None;
-        state.onward = None;
         let mut reopened = Vec::new();
         for tab in 0..state.tabs.len() {
             for id in std::mem::take(&mut state.tabs[tab].stack) {
@@ -871,24 +639,12 @@ impl Runtime {
         out.navigation = Some(Self::navigation(state));
     }
 
-    /// SETTLE WHAT AN UPDATE LEFT BEHIND, until nothing is left.
-    ///
-    /// * **Announcements.** An `Announce` is the shell's to act on (Locker's
-    ///   unlock, for one); the runtime also tells every open screen, services
-    ///   included, so a screen that must follow (a vault's own key is filed in
-    ///   Locker after an unlock) hears it in the same call and needs nothing
-    ///   back from the shell.
-    /// * **The shelf.** A screen's request of it (`VaultCommand`) and the
-    ///   opening of a screen are told to the services, whose job the shelf is;
-    ///   a switch they ask for is followed here ([`Self::follow_foreground`]),
-    ///   which opens the roots again, which the services are told.
-    ///
-    /// An announcement or a command made while hearing one is relayed in turn;
-    /// a screen that never stops asking is cut off after [`SETTLE_ROUNDS`].
+    /// Services hear each opened route. Announcements reach all screens,
+    /// including the services that can open another route in the same update.
     fn settle(&self, state: &mut State, core: &dyn ScreenCtx, out: &mut wire::ScreenUpdate) {
         for _ in 0..SETTLE_ROUNDS {
             self.follow_foreground(state, core, out);
-            if state.announced.is_empty() && state.commands.is_empty() && state.opened.is_empty() {
+            if state.announced.is_empty() && state.opened.is_empty() {
                 return;
             }
             for topic in std::mem::take(&mut state.announced) {
@@ -900,18 +656,6 @@ impl Runtime {
                             kind: Some(wire::screen_event::Kind::Announced(wire::Announced {
                                 topic: topic.clone(),
                             })),
-                        })
-                    },
-                    out,
-                );
-            }
-            for command in std::mem::take(&mut state.commands) {
-                Self::broadcast(
-                    state,
-                    core,
-                    |instance| {
-                        instance.service.then_some(wire::ScreenEvent {
-                            kind: Some(wire::screen_event::Kind::VaultCommanded(command)),
                         })
                     },
                     out,
@@ -965,31 +709,31 @@ impl ScreenHost for Runtime {
                     .event
                     .clone()
                     .ok_or_else(|| Self::bad("an instance event without an event"))?;
-                let tracked_clipboard =
-                    Self::clipboard_effect_result(&mut state, send.instance, &event);
-                let tracked_runtime_clear = if send.instance == 0 {
-                    match event.kind.as_ref() {
-                        Some(wire::screen_event::Kind::EffectResult(result)) => state
-                            .runtime_owned_clipboard_clears
-                            .remove(&result.effect_id),
-                        _ => false,
-                    }
+                if state.instances.contains_key(&send.instance) {
+                    Self::dispatch(&mut state, core, send.instance, event, &mut out);
                 } else {
-                    false
-                };
-                if !state.instances.contains_key(&send.instance) {
-                    if tracked_clipboard || tracked_runtime_clear {
-                        // Only a tracked Locker copy answer or a runtime-issued instance-zero
-                        // owned clear may outlive its page. Other answers keep the closed-screen
-                        // rejection behavior, including stale owner-check responses.
-                    } else {
+                    // A shell effect can finish after navigation closed its screen.
+                    // Instance numbers are never reused.
+                    let answered = match event.kind {
+                        Some(wire::screen_event::Kind::EffectResult(result))
+                            if send.instance == 0 =>
+                        {
+                            state
+                                .runtime_owned_clipboard_clears
+                                .remove(&result.effect_id)
+                        }
+                        Some(wire::screen_event::Kind::EffectResult(result)) => {
+                            send.instance < state.next_instance
+                                && (1..state.next_effect).contains(&result.effect_id)
+                        }
+                        _ => false,
+                    };
+                    if !answered {
                         return Err(Self::bad(format!(
                             "screen instance {} is not open",
                             send.instance
                         )));
                     }
-                } else {
-                    Self::dispatch(&mut state, core, send.instance, event, &mut out);
                 }
             }
             K::Snapshot(_) => {
@@ -1181,27 +925,6 @@ impl ScreenHost for Runtime {
         let mut out = wire::ScreenUpdate::default();
         for (id, name) in due {
             state.timers.remove(&(id, name.clone()));
-            if id == 0 {
-                if let Some(ticket) = name
-                    .strip_prefix("locker-clipboard:")
-                    .and_then(|ticket| ticket.parse::<u64>().ok())
-                {
-                    let expired = state.clipboard.expire(ticket, now);
-                    if state.clipboard.deadline().is_none() {
-                        state.clipboard_effects.clear();
-                    }
-                    for effect in expired {
-                        let effect_id = state.next_effect;
-                        state.next_effect += 1;
-                        out.effects.push(wire::EffectRequest {
-                            effect_id,
-                            instance: 0,
-                            effect: Some(effect),
-                        });
-                    }
-                }
-                continue;
-            }
             Self::dispatch(
                 &mut state,
                 core,

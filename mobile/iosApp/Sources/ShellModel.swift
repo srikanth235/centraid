@@ -262,17 +262,7 @@ final class ShellModel: ObservableObject {
         let store = ScreenStore(core: core)
         let roomStore = RoomStore(core: core)
         store.onOpenRoute = { [weak self] route in self?.open(route) }
-        store.onHomeScheme = { [weak self] scheme in
-            let held: ColorScheme?
-            switch scheme {
-            case .light: held = .light
-            case .dark: held = .dark
-            default: held = nil
-            }
-            if self?.preferredScheme != held { self?.preferredScheme = held }
-        }
         store.onHomeAppeared = { [weak self] in
-            self?.tellPhoneScheme()
             if self?.restoreAsked == true {
                 self?.restoreAsked = false
                 self?.screens?.sendHome(.restore(.init()))
@@ -464,7 +454,6 @@ final class ShellModel: ObservableObject {
         guard let screens else { return }
         if foreground {
             screens.reportEnvironment()
-            tellPhoneScheme()
         }
         screens.lifecycle(foreground: foreground)
         if foreground {
@@ -474,18 +463,5 @@ final class ShellModel: ObservableObject {
                 await self.rooms?.refreshWidgetSnapshots()
             }
         }
-    }
-
-    /// What the PHONE shows, under any hold this app puts on its own window.
-    private var phoneDark: Bool {
-        let screen = UIApplication.shared.connectedScenes
-            .compactMap { ($0 as? UIWindowScene)?.screen }
-            .first
-        return screen?.traitCollection.userInterfaceStyle == .dark
-    }
-
-    /// Tell Home whether the phone itself is dark: what "follow the phone" means.
-    func tellPhoneScheme() {
-        screens?.sendHome(.phoneSchemeTold(.with { $0.dark = phoneDark }))
     }
 }

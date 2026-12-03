@@ -426,7 +426,7 @@ fn thumbnails_go_newest_first() {
 }
 
 #[test]
-fn nothing_an_os_reports_marks_anything_stored() {
+fn a_completed_pass_stores_every_original() {
     let rig = Rig::new("os");
     photos(&rig, 2);
     let (store, root) = front(&rig);
@@ -436,12 +436,11 @@ fn nothing_an_os_reports_marks_anything_stored() {
         .expect("media")
         .into_keys()
         .collect();
-    pass.os_reported(&originals);
     while matches!(pass.step().expect("steps"), Step::Worked | Step::Restarted) {}
     for name in &originals {
         assert!(
             store.has_bytes(name),
-            "the report changed nothing: the engine still sent it"
+            "a confirmed original must be present"
         );
     }
     assert!(
@@ -595,7 +594,7 @@ fn a_photo_is_held_whole_only_when_every_chunk_is_reachable_from_oroot() {
 }
 
 #[test]
-fn the_commit_rule_is_asserted_when_a_gateway_leaves_a_frame_unanswered() {
+fn an_unanswered_record_is_retried_before_a_head_can_be_published() {
     struct Forgetful(MemoryStore);
     impl Store for Forgetful {
         fn gateway_id(&self) -> &str {
@@ -647,23 +646,22 @@ fn the_commit_rule_is_asserted_when_a_gateway_leaves_a_frame_unanswered() {
     rig.pair(&store);
     rig.snapshot(T0);
     let forgetful = Forgetful(store.clone());
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let env = rig.env(T0);
-        let mut pass = GatewayPass::new(&env, &forgetful).expect("a pass");
-        loop {
-            match pass.step() {
-                Ok(Step::Worked | Step::Restarted) => {}
-                other => return format!("{other:?}"),
-            }
+    let env = rig.env(T0);
+    let mut pass = GatewayPass::new(&env, &forgetful).expect("pass");
+    for _ in 0..100 {
+        if !matches!(pass.step().expect("step"), Step::Worked | Step::Restarted) {
+            break;
         }
-    }));
-    assert!(
-        outcome.is_err(),
-        "a debug build panics on a commit-rule violation"
-    );
+    }
     assert!(
         store.head().expect("head").is_none(),
-        "and the head was not set"
+        "an omitted acknowledgement cannot publish a checkpoint"
+    );
+    let mut retry = GatewayPass::new(&env, &forgetful).expect("retry");
+    while matches!(retry.step().expect("step"), Step::Worked | Step::Restarted) {}
+    assert!(
+        store.head().expect("head").is_some(),
+        "a new pass discovers the stored objects"
     );
 }
 
@@ -1313,7 +1311,7 @@ fn unstreamed_os_original_blocks_oroot_confirmation_until_streamed() {
     assert!(standing.thumbnails);
     assert!(!standing.originals);
 
-    // Now the OS library streams the original: seal chunk, stage it, record os_chunks, re-snapshot.
+    // Now the OS library streams the original: seal chunk, stage it, record original chunks, re-snapshot.
     let sealed =
         centraid_media::sealed::seal(&rig.keys, Class::Originals, &os_bytes).expect("seal");
     let staged_path = rig
@@ -1328,8 +1326,8 @@ fn unstreamed_os_original_blocks_oroot_confirmation_until_streamed() {
         )
         .expect("record stage");
     rig.state
-        .put_os_chunks(&os_hash, &[sealed.reference()])
-        .expect("record os_chunks");
+        .put_blob_chunks(&os_hash, Class::Originals, &[sealed.reference()])
+        .expect("record original chunks");
 
     let next = rig.snapshot(T0 + 1_000);
     let next_root = tree::root_of(&rig.state, &next.root).expect("next root");

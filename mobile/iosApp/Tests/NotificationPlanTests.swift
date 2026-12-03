@@ -4,7 +4,7 @@ import XCTest
 @testable import CentraidApp
 
 /// THE ONE FIXTURE BOTH SHELLS READ (`contracts/notify/reconcile-cases.json`, #1188): each case is a
-/// set from Rust, the delivered ids still live, what the OS holds pending and delivered, and the plan
+/// set from Rust, the explicit withdrawals, what the OS holds pending and delivered, and the plan
 /// that follows. The Android shell's `NotifyPlanTest` reads the same file.
 final class NotificationPlanTests: XCTestCase {
     private func fixture() throws -> [String: Any] {
@@ -32,10 +32,10 @@ final class NotificationPlanTests: XCTestCase {
             }
             let plan = NotificationPlan.reconcile(
                 wanted: wanted,
-                live: entry["live"] as? [String] ?? [],
                 pending: entry["pending"] as? [String] ?? [],
                 delivered: entry["showing"] as? [String] ?? [],
-                nowMs: now
+                nowMs: now,
+                cancelDeliveredIDs: try XCTUnwrap(entry["cancel"] as? [String])
             )
             let expected = try XCTUnwrap(entry["plan"] as? [String: [String]], name)
             XCTAssertEqual(plan.removePending, expected["removePending"], name)
@@ -47,8 +47,7 @@ final class NotificationPlanTests: XCTestCase {
 
     func testRetainedFiredCardSurvivesAnEmptyFutureAndLiveSet() {
         let plan = NotificationPlan.reconcile(
-            wanted: [], live: [], pending: [], delivered: ["fired"], nowMs: 10_000,
-            retainDelivered: true
+            wanted: [], pending: [], delivered: ["fired"], nowMs: 10_000
         )
         XCTAssertTrue(plan.removeDelivered.isEmpty)
     }
@@ -58,9 +57,9 @@ final class NotificationPlanTests: XCTestCase {
             $0.notificationID = "edited"; $0.fireAtMs = 20_000
         }
         let plan = NotificationPlan.reconcile(
-            wanted: [wanted], live: ["edited", "unrelated"], pending: [],
+            wanted: [wanted], pending: [],
             delivered: ["edited", "unrelated"], nowMs: 10_000,
-            retainDelivered: true, cancelDeliveredIDs: ["edited"]
+            cancelDeliveredIDs: ["edited"]
         )
         XCTAssertEqual(plan.removeDelivered, ["edited"])
         XCTAssertEqual(plan.schedule.map(\.notificationID), ["edited"])
@@ -68,20 +67,10 @@ final class NotificationPlanTests: XCTestCase {
 
     func testAnExplicitWithdrawalDoesNotDependOnAnOSInventoryRace() {
         let plan = NotificationPlan.reconcile(
-            wanted: [], live: [], pending: [], delivered: [], nowMs: 10_000,
-            retainDelivered: true, cancelDeliveredIDs: ["obsolete"]
+            wanted: [], pending: [], delivered: [], nowMs: 10_000,
+            cancelDeliveredIDs: ["obsolete"]
         )
         XCTAssertEqual(plan.removeDelivered, ["obsolete"])
-    }
-
-    func testLegacyOrVaultSwitchPlanStillClearsUnwantedDeliveredCards() {
-        let wanted: Centraid_Core_V1_PendingNotification = .with {
-            $0.notificationID = "new-vault"; $0.fireAtMs = 20_000
-        }
-        let plan = NotificationPlan.reconcile(
-            wanted: [wanted], live: [], pending: [], delivered: ["old-vault", "new-vault"], nowMs: 10_000
-        )
-        XCTAssertEqual(plan.removeDelivered, ["old-vault"])
     }
 
     func testDismissedImmediateReceiptIsNotPostedAgainAndExpiryDropsItsHistory() {

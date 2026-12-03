@@ -337,7 +337,10 @@ pub fn bytes_of(label: &str, size: usize) -> Vec<u8> {
 pub fn stage_frame(handle: &Handle, kind: wire::stage_request::Kind) -> wire::stage_response::Kind {
     let wire::response::Kind::Stage(answer) = ask(
         handle,
-        wire::request::Kind::Stage(wire::StageRequest { kind: Some(kind) }),
+        wire::request::Kind::Stage(wire::StageRequest {
+            kind: Some(kind),
+            owner_vault_id: String::new(),
+        }),
     ) else {
         panic!("a stage frame answers");
     };

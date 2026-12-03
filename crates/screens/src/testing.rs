@@ -149,22 +149,6 @@ impl Driver {
         Self::opened_on(runtime, false, None)
     }
 
-    /// [`Self::with_runtime`] with the vault's clock stopped at `clock`'s instant. Every read that asks "today" (`vault.clock()`), every
-    /// `committed_at` and every minted id come from `clock`, so a test can stand the vault at a
-    /// moment where the UTC day and a member's zone day differ (late in the UTC day for a zone
-    /// ahead of UTC, early for one behind) and see the same vault on every hour it runs. The
-    /// test keeps the `Arc` to move time.
-    ///
-    /// # Panics
-    /// When the scratch vault cannot be made.
-    #[must_use]
-    pub fn with_runtime_clocked(
-        runtime: Runtime,
-        clock: std::sync::Arc<centraid_vault::clock::FixedClock>,
-    ) -> Self {
-        Self::opened_on(runtime, false, Some(clock))
-    }
-
     /// [`Self::with_runtime`] over a core that holds the vault's keys, so a
     /// Locker session can open (the all-`abandon` words' seed).
     ///
@@ -173,40 +157,6 @@ impl Driver {
     #[must_use]
     pub fn keyed(runtime: Runtime) -> Self {
         Self::opened_on(runtime, true, None)
-    }
-
-    /// A FIRST VAULT, as a member's first launch founds it: the starter rows of
-    /// [`centraid_core::starters`] and nothing else (no example scenario).
-    ///
-    /// # Panics
-    /// When the scratch vault cannot be made.
-    #[must_use]
-    pub fn first_vault(runtime: Runtime) -> Self {
-        let dir = centraid_ontology::scratch::scratch_dir();
-        std::fs::create_dir_all(&dir).expect("the scratch directory is made");
-        let handle = Core::open(CoreConfig::new(dir.join("vault.db"))).expect("a core opens");
-        handle
-            .open_own_bytes(dir.join("vault.bytes"))
-            .expect("the byte store opens");
-        let found = handle
-            .call(&wire::Request {
-                kind: Some(wire::request::Kind::Found(wire::FoundRequest {
-                    display_name: "First".to_owned(),
-                    owner_name: "Me".to_owned(),
-                    content: wire::FoundContent::Starters as i32,
-                })),
-            })
-            .expect("the vault founds");
-        assert!(matches!(found.kind, Some(wire::response::Kind::Found(_))));
-        handle.attach_screens(std::sync::Arc::new(runtime));
-        Self {
-            handle,
-            views: BTreeMap::new(),
-            navigation: None,
-            effects: Vec::new(),
-            closed: Vec::new(),
-            scratch: Some(dir),
-        }
     }
 
     /// THE PROCESS DIES AND THE APP IS OPENED AGAIN: the core is closed and opened over the same
@@ -515,18 +465,6 @@ impl Driver {
         body(&Ctx::new(&*self.handle, &environment))
     }
 
-    /// [`Self::with_ctx`] in the member's `zone` instead of UTC: the same door, placing "today" and
-    /// every civil reading where the screens do once the shell has said the phone's zone. A test
-    /// that arranges days in a zone reads them back through this, or through the default zone it
-    /// cannot see them in.
-    pub fn with_ctx_in<R>(&self, zone: &str, body: impl FnOnce(&Ctx) -> R) -> R {
-        let environment = Environment {
-            zone: zone.to_owned(),
-            ..Environment::default()
-        };
-        body(&Ctx::new(&*self.handle, &environment))
-    }
-
     /// Answer the oldest pending effect.
     ///
     /// # Panics
@@ -611,15 +549,15 @@ impl Driver {
         }
     }
 
-    /// The counter view of an instance, for the proof screen's tests.
+    /// The settings view for an open instance.
     ///
     /// # Panics
-    /// When the instance is not open or is not a counter.
+    /// When the instance is closed or shows another view.
     #[must_use]
-    pub fn counter(&self, instance: u64) -> &wire::CounterView {
+    pub fn settings_view(&self, instance: u64) -> &wire::SettingsState {
         match &self.views[&instance].kind {
-            Some(wire::view_state::Kind::Counter(view)) => view,
-            other => panic!("instance {instance} is not a counter: {other:?}"),
+            Some(wire::view_state::Kind::Settings(view)) => view,
+            other => panic!("instance {instance} does not show settings: {other:?}"),
         }
     }
 }

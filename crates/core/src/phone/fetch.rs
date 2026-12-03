@@ -12,6 +12,7 @@
 //! at a time ([`bring_originals`]).
 
 use std::collections::BTreeMap;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
 use centraid_api_proto::core_v1 as wire;
@@ -47,8 +48,8 @@ pub(crate) enum Assembled {
 }
 
 /// Fetch the chunks `refs` of the file `h` from `store` one at a time, open each against its ref,
-/// check the whole against `h`, and keep it in `bytes`. At most one chunk is in memory; a refused
-/// file leaves nothing in the store.
+/// check the whole against `h`, and keep it in `bytes`. Verified partial chunks survive retries
+/// in the content store's private recovery directory.
 pub(crate) fn assemble_into(
     store: &dyn Store,
     keys: &BackupKeys,
@@ -56,10 +57,35 @@ pub(crate) fn assemble_into(
     refs: &[Ref],
     bytes: &ByteStore,
 ) -> Result<Assembled> {
-    let mut writer = bytes.writer().map_err(|error| CoreError::Invariant {
-        context: format!("the content store would not take a fetched file: {error}"),
-    })?;
+    let hash = ContentHash::from_bytes(*h.as_bytes());
+    let path = bytes
+        .recovery_path(hash)
+        .map_err(|error| CoreError::Invariant {
+            context: format!("opening original recovery: {error}"),
+        })?;
+    let io_error = |error: std::io::Error| plane_error(error.into());
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(io_error)?;
+    let mut offset = 0_u64;
     for reference in refs {
+        file.seek(SeekFrom::Start(offset)).map_err(io_error)?;
+        let mut cached = Vec::new();
+        (&mut file)
+            .take(sealed::CHUNK_BYTES as u64)
+            .read_to_end(&mut cached)
+            .map_err(io_error)?;
+        if !cached.is_empty()
+            && sealed::seal_with_profile(keys, reference.class, reference.profile, &cached)
+                .is_ok_and(|chunk| chunk.reference() == *reference)
+        {
+            offset += cached.len() as u64;
+            continue;
+        }
         let mut object = Vec::new();
         match store.get(&reference.name, &mut object) {
             Ok(_) => {}
@@ -86,9 +112,10 @@ pub(crate) fn assemble_into(
         }
         match sealed::open(keys, reference, &object) {
             Ok(plain) => {
-                writer.write(&plain).map_err(|error| CoreError::Invariant {
-                    context: format!("the content store would not take a fetched chunk: {error}"),
-                })?;
+                file.seek(SeekFrom::Start(offset)).map_err(io_error)?;
+                file.write_all(&plain).map_err(io_error)?;
+                file.sync_data().map_err(io_error)?;
+                offset += plain.len() as u64;
             }
             Err(error) => {
                 tracing::warn!(%error, "a chunk of {h} the gateway answered would not open");
@@ -96,15 +123,18 @@ pub(crate) fn assemble_into(
             }
         }
     }
-    let stored = writer.finish().map_err(|error| CoreError::Invariant {
-        context: format!("the content store would not keep {h}: {error}"),
-    })?;
-    if stored.hash.as_bytes() != h.as_bytes() {
-        // The store keeps what hashed; take back a file that is not the one named.
-        tracing::warn!("the chunks listed for {h} are not the file it names");
-        let _ = bytes.remove(stored.hash);
-        return Ok(Assembled::Damaged);
-    }
+    file.set_len(offset).map_err(io_error)?;
+    file.sync_all().map_err(io_error)?;
+    drop(file);
+    let stored = match bytes.finish_recovery(hash) {
+        Ok(stored) => stored,
+        Err(centraid_blobs::StoreError::Corrupt { .. }) => return Ok(Assembled::Damaged),
+        Err(error) => {
+            return Err(CoreError::Invariant {
+                context: format!("keeping restored original: {error}"),
+            });
+        }
+    };
     Ok(Assembled::Landed(stored.path))
 }
 
@@ -714,5 +744,63 @@ mod tests {
             Assembled::Damaged
         ));
         assert!(again.hashes().expect("hashes").is_empty());
+    }
+
+    #[test]
+    fn verified_media_chunks_resume_after_restart_from_another_gateway() {
+        let keys = centraid_vault::backup::naming::keys_from_root(&[8; 32]);
+        let plain: Vec<u8> = (0..sealed::CHUNK_BYTES + 1000)
+            .map(|n| (n % 239) as u8)
+            .collect();
+        let hash = PlaintextHash::of(&plain);
+        let (refs, frames) = chunks(&keys, &plain);
+        let first = MemoryStore::new("first-chunk");
+        first.bundle(&frames[..1]).expect("first chunk");
+        let second = MemoryStore::new("second-chunk");
+        second.bundle(&frames[1..]).expect("second chunk");
+        for corrupt in [false, true] {
+            let dir = tempfile::tempdir().expect("phone");
+            let bytes = ByteStore::open(dir.path().join("bytes")).expect("store");
+            assert!(matches!(
+                assemble_into(&first, &keys, &hash, &refs, &bytes).expect("partial"),
+                Assembled::Missing
+            ));
+            assert!(bytes.hashes().expect("published files").is_empty());
+            if corrupt {
+                let path = bytes
+                    .recovery_path(ContentHash::from_bytes(*hash.as_bytes()))
+                    .expect("partial path");
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(path)
+                    .expect("partial");
+                file.write_all(&[255]).expect("corrupt cached bytes");
+            }
+            drop(bytes);
+            let bytes = ByteStore::open(dir.path().join("bytes")).expect("restart");
+            let outcome = assemble_into(&second, &keys, &hash, &refs, &bytes).expect("resume");
+            if corrupt {
+                assert!(
+                    matches!(outcome, Assembled::Missing),
+                    "bad local bytes must be fetched again"
+                );
+                first.bundle(&frames[1..]).expect("complete source");
+                assert!(matches!(
+                    assemble_into(&first, &keys, &hash, &refs, &bytes).expect("repair"),
+                    Assembled::Landed(_)
+                ));
+            } else {
+                assert!(
+                    matches!(outcome, Assembled::Landed(_)),
+                    "the second gateway has no first chunk, so resume must reuse verified local bytes"
+                );
+            }
+            assert_eq!(
+                bytes
+                    .read(ContentHash::from_bytes(*hash.as_bytes()))
+                    .expect("whole original"),
+                plain
+            );
+        }
     }
 }

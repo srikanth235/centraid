@@ -1,7 +1,6 @@
 package dev.centraid.android.session
 
 import centraid.core.v1.ClipboardClearOwned
-import centraid.core.v1.ClipboardSet
 import centraid.core.v1.Effect
 import centraid.core.v1.EffectRequest
 import centraid.core.v1.ScheduleNotifications
@@ -16,35 +15,15 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class EffectRequestQueuesTest {
     @Test
-    fun clipboardCopyAndLockClearStayOrderedAcrossScreens() = runTest {
+    fun lockClearsStayOrderedWhileAnotherEffectIsBlocked() = runTest {
         val blockerStarted = CompletableDeferred<Unit>()
         val releaseBlocker = CompletableDeferred<Unit>()
         val completed = mutableListOf<Long>()
-        var clipboardText = ""
-        var clipboardOwner = ""
         val queues = EffectRequestQueues(backgroundScope) { request ->
             val effect = request.effect!!
-            val set = effect.clipboard_set
-            val clear = effect.clipboard_clear
-            val clearOwned = effect.clipboard_clear_owned
-            when {
-                effect.schedule_notifications != null -> {
-                    blockerStarted.complete(Unit)
-                    releaseBlocker.await()
-                }
-                set != null -> {
-                    clipboardText = set.text
-                    clipboardOwner = set.owner_vault_id
-                }
-                clear != null -> {
-                    if (clipboardText == clear.expected_text) clipboardText = ""
-                }
-                clearOwned != null -> {
-                    if (clipboardOwner == clearOwned.vault_id) {
-                        clipboardText = ""
-                        clipboardOwner = ""
-                    }
-                }
+            if (effect.schedule_notifications != null) {
+                blockerStarted.complete(Unit)
+                releaseBlocker.await()
             }
             completed += request.effect_id
         }
@@ -59,12 +38,11 @@ class EffectRequestQueuesTest {
         runCurrent()
         assertTrue(blockerStarted.isCompleted)
 
-        // The item screen's pending Copy is followed by Home's Lock clear.
         queues.submit(
             EffectRequest(
                 effect_id = 2,
                 instance = 41,
-                effect = Effect(clipboard_set = ClipboardSet(text = CLIP, sensitive = true, owner_vault_id = VAULT)),
+                effect = Effect(clipboard_clear_owned = ClipboardClearOwned(vault_id = VAULT)),
             ),
         )
         queues.submit(
@@ -76,16 +54,14 @@ class EffectRequestQueuesTest {
         )
         runCurrent()
 
+        assertEquals(listOf(2L, 3L), completed)
         releaseBlocker.complete(Unit)
         runCurrent()
 
-        assertEquals(listOf(2L, 3L), completed.filter { it != 1L })
-        assertEquals("", clipboardText)
-        assertEquals("", clipboardOwner)
+        assertEquals(listOf(2L, 3L, 1L), completed)
     }
 
     private companion object {
-        const val CLIP = "synthetic Locker copy"
         const val VAULT = "vault-fixture"
     }
 }

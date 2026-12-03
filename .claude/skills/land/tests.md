@@ -28,7 +28,7 @@ A test says what must stay true, on counts and data, the same on every machine. 
 
 - `centraid_screens::testing::Driver` runs the real core through the door a shell uses. The test plays the shell.
 - Call `start()`, `send(instance, event)`, `nav(..)` and `answer_effect(..)`. Assert on `driver.views`, `driver.effects` and `driver.navigation`. `serve` answers the secrets plumbing, and `pump` drains pushed events and returns how many arrived.
-- `crates/screens/tests/proof.rs` is the model. Cover loading, data, a failed read, empty, a refusal sentence and each effect answer. The steps are in [app-plane](../change/app-plane.md).
+- `crates/screens/tests/runtime_navigation.rs` is the model. Cover loading, data, a failed read, empty, a refusal sentence and each effect answer. The steps are in [app-plane](../change/app-plane.md).
 - `crates/screens/tests/room_follow.rs` covers room-level follow behavior. Core follow state and read counts are tested under `crates/core/tests/follow.rs`.
 - Shared test helpers currently include `vault_support` and `words_support`; other fixtures are local to their test files.
 

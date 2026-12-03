@@ -26,9 +26,6 @@ const DOZE: &str =
 const EDITED_IN_PLACE: &str = "MediaStore reports an item edited in place under its old id; PhotoKit reports an edit as a change to the asset (`hasAdjustments`), so iOS asks the core nothing about a prior";
 
 /// One reason, several rows.
-const VAULT_TELLS_HOME: &str = "the vault service tells Home by name (`Ctx::post`, vault/service.rs to shell/home.rs); no shell sends it";
-
-/// One reason, several rows.
 const RUNTIME_EVENT: &str = "the runtime builds this event itself (screens/src/runtime.rs) and hands it to every screen that matches it; no shell sends it";
 
 /// One reason, several rows.
@@ -43,13 +40,6 @@ pub const REGISTER: &[Entry] = &[
     (
         "BackupHomeData.battery_sentence",
         platform(Shell::Android, DOZE),
-    ),
-    (
-        "HomeEvent.entry_asked",
-        platform(
-            Shell::Android,
-            "Health Connect's rationale page returns to the app asking for the Health entry; HealthKit has no such page",
-        ),
     ),
     (
         "LibraryStage.changed_in_place",
@@ -309,22 +299,6 @@ pub const REGISTER: &[Entry] = &[
         ),
     ),
     (
-        "HomeEvent.VaultsTold.none",
-        rust_only_named(
-            "the vault service tells Home by name (`Ctx::post`, vault/service.rs to shell/home.rs); no shell sends it. Kotlin's `none { }` is another symbol",
-            Missing::Ios,
-        ),
-    ),
-    ("HomeEvent.backup_told", rust_only(VAULT_TELLS_HOME)),
-    (
-        "HomeEvent.appearance_chosen",
-        rust_only(
-            "Settings tells Home the appearance by name (`Ctx::post`, shell/settings.rs to shell/home.rs); no shell sends it",
-        ),
-    ),
-    ("HomeEvent.outcome_told", rust_only(VAULT_TELLS_HOME)),
-    ("HomeEvent.vaults_told", rust_only(VAULT_TELLS_HOME)),
-    (
         "Holdings.vaults",
         rust_only(
             "the `shell.holdings` answer is read by Rust only (vault/service.rs tells the pass conductor which vault is held); the vault picker that read it in the shells is gone (#1209, R1)",
@@ -375,16 +349,10 @@ pub const REGISTER: &[Entry] = &[
     (
         "ScreenEvent.signalled",
         runtime(
-            "the pass conductor posts it and the pass and vault services read it (passes/conductor.rs, passes/service.rs, vault/service.rs); no shell sends it",
+            "the pass conductor posts it and the pass service reads it (passes/conductor.rs, passes/service.rs); no shell sends it",
         ),
     ),
     ("ScreenEvent.timer_fired", runtime(RUNTIME_EVENT)),
-    (
-        "ScreenEvent.vault_commanded",
-        runtime(
-            "runtime.rs synthesises it for the vault service from Home's `VaultCommand` effect, which never reaches a shell",
-        ),
-    ),
     (
         "ScreenJobDone.job",
         runtime_named(

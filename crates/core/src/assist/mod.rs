@@ -58,9 +58,8 @@ fn scope_of(app: &str) -> Result<Option<String>> {
     if app.is_empty() {
         return Ok(None);
     }
-    let normalized = centraid_vault::roster::legacy(app, "");
-    if VALID_SCOPES.contains(&normalized) {
-        Ok(Some(normalized.to_owned()))
+    if VALID_SCOPES.contains(&app) {
+        Ok(Some(app.to_owned()))
     } else {
         Err(invalid(format!(
             "`{app}` is not an app the assistant reads"
@@ -1243,18 +1242,6 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
     ))
 }
 
-/// Helper for tests and callers to inspect whether a models directory has a verified active bundle.
-#[must_use]
-pub fn active_bundle_ready(models_dir: &Path) -> bool {
-    files::read_active_pointer(models_dir).is_some_and(|p| {
-        p.digests().iter().all(|sha| {
-            centraid_assist::bundle::is_sha256_hex(sha)
-                && files::sha256_file(&asset::digest_path(models_dir, sha))
-                    .is_ok_and(|actual| actual == *sha)
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use centraid_assist::ir::{ActCall, QueryCall};
@@ -1278,7 +1265,7 @@ mod tests {
         assert!(scope_of("locker").is_err());
         assert_eq!(scope_of("").unwrap(), None);
         assert_eq!(scope_of("reminders").unwrap().as_deref(), Some("reminders"));
-        assert_eq!(scope_of("agenda").unwrap().as_deref(), Some("calendar"));
+        assert!(scope_of("agenda").is_err());
     }
 
     #[test]

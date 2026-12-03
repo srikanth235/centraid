@@ -1,15 +1,14 @@
 // NOTIFICATIONS (#1173, Agenda wave 1c): task reminders and event alerts, one
 // pipeline. Rust decides WHICH notifications the phone should hold, WHEN each
-// fires and WHAT each says (`crates/screens/src/agenda/notify`); a shell only
+// fires and WHAT each says (`crates/core/src/notify`); a shell only
 // makes the operating system hold exactly that set and reports back what the
 // member tapped. Arms: Effect 120, EffectResult 120, ShellFact 8.
 //
 // THE SET IS DECLARATIVE. `ScheduleNotifications.all` is everything the app
 // wants pending, not a change to apply: a shell diffs it against what it put in
 // the OS (iOS `getPendingNotificationRequests`, Android its own record of the
-// alarms it set), removes pending ones not in the set, removes DELIVERED ones
-// only when they are in neither `all` nor `live_ids` in legacy mode. With
-// retain_delivered, only explicit cancel_delivered_ids remove delivered cards. It adds or replaces what
+// alarms it set). It withdraws delivered cards named in `cancel_delivered_ids`
+// and removes stale pending requests. It adds or replaces what
 // is in `all`. Sent again whenever the set changes: an edit,
 // a completion, a delete, a vault switch (the new vault's set, or none), the
 // locale or the zone.
@@ -100,22 +99,16 @@ message ScheduleNotifications {
   bool ask_permission = 3;
   // The Android channel's name, as the member sees it in system settings.
   string channel_name = 4;
-  // PENDING AND DELIVERED ARE SEPARATE (#1188, A2). `all` is what should be
-  // pending. `live_ids` are the ids of reminders that have already fired and are
-  // still wanted, so TIME PASSING NEVER REMOVES A DELIVERED NOTIFICATION; ONLY
-  // RESOLVING THE ITEM DOES (a task done, moved or deleted; an event cancelled,
-  // moved, deleted or over). A shell removes a delivered notification only when
-  // its id is in neither `all` nor `live_ids`. A shell that predates the field
-  // sees it empty and keeps the old rule.
+  // Android uses these still-open reminders to keep late alarms pending.
   repeated string live_ids = 5;
   // The backup channel's name, as the member sees it in system settings (Android).
   string backup_channel_name = 6;
   // Exact OS presses whose handling is terminal, including their press_id. Durable receipt
   // writes/Undo cleanup must be acknowledged before inclusion; a refresh is never an ACK.
   repeated NotificationAnswered completed_answers = 7;
-  // Actual delivered cards are kept unless explicitly cancelled. False retains the legacy
-  // all/live_ids rule and clears the departed vault during a known vault switch.
-  bool retain_delivered = 8;
+  reserved 8;
+  reserved "retain_delivered";
+  // Withdraw these delivered cards even if a future alarm reuses the same id.
   repeated string cancel_delivered_ids = 9;
   // The vault whose pending/live/cancel set this response describes. A shell applies ordinary
   // reconciliation only to this owner's notifications; an authoritative active-owner transition

@@ -61,7 +61,15 @@ impl World {
     fn one<T: rusqlite::types::FromSql>(&self, sql: &str, params: &[&str]) -> T {
         self.scratch
             .vault
-            .read(|c| Ok(c.query_row(sql, rusqlite::params_from_iter(params), |r| r.get(0))?))
+            .read(|c| {
+                Ok(c.query_row(
+                    sql,
+                    rusqlite::params_from_iter(
+                        params.iter().map(|value| common::bind_param(value)),
+                    ),
+                    |r| r.get(0),
+                )?)
+            })
             .expect("a row")
     }
 
@@ -92,7 +100,7 @@ impl World {
                 tx.insert_entity(&id, Kind::Document, title, AT)?;
                 tx.connection().execute(
                     "INSERT INTO document (id, blob, media_type) VALUES (?1, ?2, 'application/pdf')",
-                    rusqlite::params![id, blob],
+                    rusqlite::params![centraid_vault::id::parse_id_bytes(&id)?, centraid_vault::blob::require_hash("blob", &blob)?],
                 )?;
                 Ok(())
             })
@@ -262,8 +270,15 @@ fn purging_a_calendar_or_a_folder_an_origin_fills_clears_the_origin() {
             .commit(|tx| {
                 tx.connection().execute(
                     "INSERT INTO origin (id, system, ref, label, fills, fills_kind, created_at)
-                     VALUES (?1, ?2, ?1, 'Followed', ?3, ?4, '2026-03-01T09:00:00.000Z')",
-                    rusqlite::params![format!("origin-{system}"), system, holder, kind],
+                     VALUES (?1, ?2, ?5, 'Followed', ?3, ?4, ?6)",
+                    rusqlite::params![
+                        centraid_vault::id::parse_id_bytes(&w.scratch.vault.ids().next())?,
+                        system,
+                        centraid_vault::id::parse_id_bytes(holder)?,
+                        kind,
+                        format!("origin-{system}"),
+                        centraid_vault::clock::parse_iso_ms(AT).expect("instant")
+                    ],
                 )?;
                 Ok(())
             })
@@ -323,8 +338,8 @@ fn a_trip_through_the_trash_keeps_the_items_own_dates() {
     let (id, _) = w.document("Lease", "lease");
     let dates = |w: &World| {
         (
-            w.one::<String>("SELECT created_at FROM entity WHERE id = ?1", &[&id]),
-            w.one::<String>("SELECT updated_at FROM entity WHERE id = ?1", &[&id]),
+            w.one::<i64>("SELECT created_at FROM entity WHERE id = ?1", &[&id]),
+            w.one::<i64>("SELECT updated_at FROM entity WHERE id = ?1", &[&id]),
         )
     };
     let before = dates(&w);

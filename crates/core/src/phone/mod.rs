@@ -437,7 +437,7 @@ impl Plane {
     /// Open the device state, creating it when absent.
     ///
     /// # Errors
-    /// A file that is not a device state, one a newer build wrote, or SQLite's refusal.
+    /// An unsupported device state format or SQLite's refusal.
     pub fn state(&self) -> Result<DeviceState> {
         DeviceState::open_beside(&self.vault_file).map_err(plane_error)
     }
@@ -534,22 +534,6 @@ pub fn now_ms() -> u64 {
         .map_or(0, |elapsed| {
             u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
         })
-        .saturating_add(CLOCK_SKEW_MS.load(std::sync::atomic::Ordering::Relaxed))
-}
-
-/// How far a test has set the phone's clock ahead (see [`now_ms`]); zero everywhere else.
-pub(crate) fn skew_ms() -> u64 {
-    CLOCK_SKEW_MS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// How far a test has set the phone's clock ahead; zero everywhere else.
-static CLOCK_SKEW_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Set the phone's clock `ms` ahead of the system's, so a test can pass a day without waiting
-/// one. For tests only: nothing in a shell calls it.
-#[doc(hidden)]
-pub fn set_clock_skew_ms(ms: u64) {
-    CLOCK_SKEW_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// What a plane refusal is to a shell.
@@ -1503,18 +1487,6 @@ pub fn released(
             });
         }
         locators.insert((hash_of(&item.content_hash)?, item.os_ref.clone()));
-    }
-    for raw in &request.content_hash {
-        let hash = hash_of(raw)?;
-        let refs: Vec<_> = ledger
-            .local_all(&hash)
-            .map_err(plane_error)?
-            .into_iter()
-            .filter_map(|row| row.os_ref)
-            .collect();
-        if let [os_ref] = refs.as_slice() {
-            locators.insert((hash, os_ref.clone()));
-        }
     }
     for (hash, os_ref) in locators {
         if ledger

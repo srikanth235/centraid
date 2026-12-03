@@ -126,7 +126,7 @@ final class NotificationReadinessTests: XCTestCase {
         core.finish()
     }
 
-    func testClipboardSetAndLockClearKeepOrderAcrossScreenInstances() async {
+    func testLockClearsRunWhileAnUnrelatedEffectIsBlocked() async throws {
         UIPasteboard.general.items = []
 
         let core = NotificationTestCore()
@@ -150,15 +150,17 @@ final class NotificationReadinessTests: XCTestCase {
         }
 
         let copied = "synthetic Locker copy"
+        let token = UUID().uuidString
+        try LockerClipboardLeaseStore.record(
+            vaultID: "synthetic-vault-id", token: token, text: copied, expiresAt: Date().addingTimeInterval(60)
+        )
+        UIPasteboard.general.items = [[
+            "public.utf8-plain-text": copied,
+            LockerClipboardLeaseStore.markerType: Data(token.utf8),
+        ]]
         core.emit(
             effect: .with {
-                $0.kind = .clipboardSet(
-                    .with {
-                        $0.text = copied
-                        $0.sensitive = true
-                        $0.clearAfterMs_p = 60_000
-                        $0.ownerVaultID = "synthetic-vault-id"
-                    })
+                $0.kind = .clipboardClearOwned(.with { $0.vaultID = "other-vault" })
             },
             instance: 41,
             effectID: 2
@@ -191,14 +193,14 @@ final class NotificationReadinessTests: XCTestCase {
         scheduler.release(1)
         while answered[1] == nil || answered[2] == nil, answered.count < 3 {
             guard let answer = await answerEvents.next() else {
-                XCTFail("Copy or the blocker did not answer.")
+                XCTFail("The first clear or the blocker did not answer.")
                 return
             }
             answered[answer.0] = answer.1
         }
         XCTAssertEqual(answered[1], true, "the unrelated blocker completes")
-        XCTAssertEqual(answered[2], true, "the Locker copy completed before Lock")
-        XCTAssertEqual(answered[3], true, "Lock completed after the copy")
+        XCTAssertEqual(answered[2], true, "the other vault’s clear completed")
+        XCTAssertEqual(answered[3], true, "Lock completed")
         XCTAssertTrue(UIPasteboard.general.items.isEmpty)
     }
 

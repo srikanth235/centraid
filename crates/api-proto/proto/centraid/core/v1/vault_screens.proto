@@ -11,7 +11,7 @@
 //
 // Arms of this lane's shell block: AppQueryResponse 1540-1599 (this file takes
 // 1540), ScreenRequest 1560 (`MemoryWarning`), ScreenEvent 1560-1562
-// (`MemoryWarning`, `VaultCommand`, `ScreenOpened`). No ViewState or Effect arm
+// (`MemoryWarning`, `ScreenOpened`). No ViewState or Effect arm
 // is used.
 
 syntax = "proto3";

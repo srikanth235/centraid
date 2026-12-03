@@ -7,11 +7,9 @@ pub mod backup;
 pub mod catalog;
 pub mod custody;
 pub mod effect_reason;
-pub mod field;
 pub mod kit;
 pub mod pairing;
 pub mod passes;
-pub mod proof;
 pub mod registry;
 pub mod room;
 pub mod runtime;
@@ -25,11 +23,6 @@ pub use registry::Registry;
 pub use runtime::Runtime;
 pub use screen::{Ctx, Environment, Screen};
 
-/// The runtime the shells attach: every app's screens and the shell's own, and
-/// one tab, `home`, rooted at Home (`shell`). An app opens as a page pushed on
-/// that tab, so back returns to Home; the chat and the backup add their own tabs
-/// beside it, and the phone imports are three hidden ones after them
-/// (`imports::roots`). The band follows the places it knows among the tabs.
 #[must_use]
 pub fn standard() -> Runtime {
     assemble().0
@@ -48,23 +41,16 @@ pub fn assemble() -> (Runtime, std::sync::Arc<vault::Shelf>) {
     let keeper = custody::keeper::KeeperSlot::with(shelf.clone());
     secrets.conductor().use_holdings(shelf.clone());
     let runtime = Runtime::new(
-        Registry::default()
-            .with(proof::NAME, proof::build)
-            .merge(shell::registry(&secrets))
+        shell::registry(&secrets)
             .merge(custody::registry_with(&secrets, &keeper))
             .merge(pairing::registry(&secrets))
             .merge(backup::registry(&secrets))
             .merge(passes::registry(&secrets))
             .merge(vault::registry(&shelf, &secrets)),
-        // THE PHONE IMPORTS ARE HIDDEN TAB ROOTS, NOT SERVICES: the shell sends
-        // them its events and forwards their views, so it must see their instances and their views, which a
-        // service never shows it. The band words only the places it knows, so
-        // they stay out of it; a vault switch reopens them for the vault in front.
-        [vec![
+        vec![
             (shell::TAB.to_owned(), shell::routes::home()),
             (shell::band::BACKUP.to_owned(), backup::routes::home()),
-        ]]
-        .concat(),
+        ],
     )
     .with_units(&secrets)
     .with_band(shell::band::view)

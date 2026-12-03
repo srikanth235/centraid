@@ -61,14 +61,6 @@ pub fn value_from_wire(value: &wire::Value) -> Result<Value> {
     })
 }
 
-/// A primary key as the wire spells it.
-#[must_use]
-pub fn key_to_wire(key: &[Value]) -> wire::RecordKey {
-    wire::RecordKey {
-        values: key.iter().map(value_to_wire).collect(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

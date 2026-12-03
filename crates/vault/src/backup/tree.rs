@@ -1000,14 +1000,6 @@ fn leaf_entry_from(keys: &BackupKeys, entry: &Entry, out: &mut Vec<Made>) -> Res
     })
 }
 
-/// The range leaves for `ranges` (one ref per 64 KiB range, in order).
-///
-/// # Errors
-/// A node that does not seal.
-pub fn build_leaves(keys: &BackupKeys, ranges: &[Ref], out: &mut Vec<Made>) -> Result<Vec<Ref>> {
-    build_leaves_incremental(keys, ranges, None, out)
-}
-
 fn build_leaves_incremental(
     keys: &BackupKeys,
     ranges: &[Ref],

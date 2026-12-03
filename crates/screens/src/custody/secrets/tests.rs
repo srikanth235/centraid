@@ -334,21 +334,17 @@ fn a_vaults_own_key_waits_to_be_filed_until_it_is_filed_or_forgotten() {
 }
 
 #[test]
-fn a_store_that_cannot_list_a_vaults_keys_is_asked_for_them_by_id() {
+fn the_launch_listing_loads_per_vault_keys() {
     let secrets = VaultSecrets::new();
-    secrets.absorb(&VaultSecrets::load_ops(), &[listing(&[]), listing(&[])]);
-    let ids = vec!["v1".to_owned(), "v2".to_owned()];
-    let ops = VaultSecrets::hydrate_ops(&ids);
-    assert_eq!(ops.len(), 4);
-    let held = |value: &str| wire::SecretAnswer {
-        ok: true,
-        found: true,
-        value: value.as_bytes().to_vec(),
-        ..Default::default()
-    };
     secrets.absorb(
-        &ops,
-        &[held("2"), refused(), refused(), held("abcdabcdabcdabcd")],
+        &VaultSecrets::load_ops(),
+        &[
+            listing(&[
+                ("vault-index.v1", "2"),
+                ("vault-own.v2", "abcdabcdabcdabcd"),
+            ]),
+            listing(&[]),
+        ],
     );
     assert_eq!(secrets.vault_index("v1"), Some(2));
     assert_eq!(secrets.vault_index("v2"), None);
@@ -463,12 +459,22 @@ fn tokens_outside_the_kept_vaults_are_deleted_by_prefix() {
         &[listing(&[
             (&format!("gateway-token.{mine}.{gateway}"), "t1"),
             (&format!("gateway-token.{gone}.{gateway}"), "t2"),
+            (&format!("gateway-pending.{gone}.{gateway}"), "t3"),
+            (&format!("gateway-pending.{mine}.{gateway}"), "t4"),
         ])],
     );
     let deletes = secrets.forget_tokens_outside(std::slice::from_ref(&mine));
-    assert_eq!(deletes.len(), 1);
-    assert_eq!(deletes[0].key, format!("gateway-token.{gone}.{gateway}"));
-    assert_eq!(secrets.tokens_for(&mine).len(), 1);
+    assert_eq!(deletes.len(), 2);
+    assert_eq!(deletes[0].key, format!("gateway-pending.{gone}.{gateway}"));
+    assert_eq!(deletes[1].key, format!("gateway-token.{gone}.{gateway}"));
+    assert!(secrets.tokens_for(&gone).is_empty());
+    secrets.absorb(&deletes, &[wire::SecretAnswer::default(), ok()]);
+    assert_eq!(secrets.tokens_for(&gone)[0].token, "t3");
+    let retry = secrets.forget_vault_tokens(&gone);
+    assert!(retry.contains(&deletes[0]));
+    assert!(secrets.tokens_for(&gone).is_empty());
+    assert_eq!(secrets.tokens_for(&mine)[0].token, "t1");
+    assert_eq!(secrets.forget_vault_tokens(&mine).len(), 2);
 }
 
 #[test]

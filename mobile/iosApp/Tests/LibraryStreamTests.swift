@@ -1,8 +1,19 @@
 import Foundation
+import Photos
 import XCTest
 @testable import CentraidApp
 
 final class LibraryStreamTests: XCTestCase {
+    func testDeletionRequiresTheCompleteLivePhotoAndRefusesUnrepresentedResources() {
+        XCTAssertEqual(
+            PhoneLibrary.requiredDeletionRefs(identifier: "capture", edited: false, video: false, live: true, resources: [.photo, .pairedVideo]),
+            Set(["capture", LibraryRefs.pairedVideo("capture")])
+        )
+        XCTAssertNil(PhoneLibrary.requiredDeletionRefs(identifier: "capture", edited: false, video: false, live: true, resources: [.photo]))
+        XCTAssertNil(PhoneLibrary.requiredDeletionRefs(identifier: "capture", edited: false, video: false, live: false, resources: [.photo, .alternatePhoto]))
+        XCTAssertNil(PhoneLibrary.requiredDeletionRefs(identifier: "capture", edited: true, video: false, live: false, resources: [.photo, .fullSizePhoto]))
+    }
+
     func testPhotoKitErrorBeforeFirstDataIsUnreadable() async {
         let stream = LibraryStream()
 

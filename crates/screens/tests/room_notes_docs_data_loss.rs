@@ -114,6 +114,7 @@ fn stage_bytes(handle: &Handle, media_type: &str, bytes: &[u8]) -> wire::StageHa
             .call(&wire::Request {
                 kind: Some(wire::request::Kind::Stage(wire::StageRequest {
                     kind: Some(kind),
+                    owner_vault_id: String::new(),
                 })),
             })
             .expect("stage frame");

@@ -67,6 +67,7 @@ pub struct Options<'a> {
     pub restage_all: bool,
     /// Leave video originals out of the tree's originals class (thumbnails/posters are still kept).
     pub exclude_videos: bool,
+    pub defer_content: bool,
     pub bugs: super::engine::Bugs,
     /// Called once the pin has begun, before any range is read: a test commits here to prove
     /// what is written during a pin is carried to the next snapshot.
@@ -82,6 +83,7 @@ impl Options<'_> {
             force_full: false,
             restage_all: false,
             exclude_videos: false,
+            defer_content: false,
             bugs: super::engine::Bugs::none(),
             on_pin: None,
         }
@@ -111,9 +113,6 @@ pub(crate) struct BlobSnapshotTrack {
     pub(crate) generation: u64,
     pub(crate) scanned_generation: u64,
     pub(crate) scanned_data_version: Option<i64>,
-    pub(crate) scanned_clock_ms: i64,
-    pub(crate) scanned_credible: bool,
-    pub(crate) next_lapse_ms: Option<i64>,
     pub(crate) scanned_blobs_name: Option<Name>,
 }
 
@@ -123,9 +122,6 @@ impl BlobSnapshotTrack {
             generation: 1,
             scanned_generation: 0,
             scanned_data_version: None,
-            scanned_clock_ms: 0,
-            scanned_credible: false,
-            next_lapse_ms: None,
             scanned_blobs_name: None,
         }
     }
@@ -140,8 +136,6 @@ struct BlobReuseCheck {
 #[derive(Debug, Clone, Copy)]
 struct BlobScanOutcome {
     any_unheld: bool,
-    credible: bool,
-    next_lapse_ms: Option<i64>,
     blobs_name: Name,
 }
 
@@ -166,6 +160,7 @@ fn entry_of(
     file: &files::ContentFile,
     size: u64,
     exclude_videos: bool,
+    defer_content: bool,
 ) -> Result<Entry> {
     let taken_at_ms = taken_at_ms_of(file);
     let excluded = exclude_videos && file.is_original() && file.video;
@@ -191,15 +186,20 @@ fn entry_of(
     } else {
         Class::Thumbnails
     };
-    let refs = match content::refs_of_from(blobs, keys, &file.h, size, class)? {
-        Some(refs) => {
-            if !refs.is_empty() {
-                state.put_blob_chunks(&file.h, class, &refs)?;
+    let known = state.blob_chunks(&file.h, class)?;
+    let refs = if !known.is_empty() || defer_content {
+        known
+    } else {
+        match content::refs_of_from(blobs, keys, &file.h, size, class)? {
+            Some(refs) => {
+                if !refs.is_empty() {
+                    state.put_blob_chunks(&file.h, class, &refs)?;
+                }
+                refs
             }
-            refs
+            None if size > 0 => state.blob_chunks(&file.h, class)?,
+            None => Vec::new(),
         }
-        None if size > 0 => state.blob_chunks(&file.h, class)?,
-        None => Vec::new(),
     };
     let (original, thumbnail) = if is_original {
         (refs, Vec::new())
@@ -373,57 +373,12 @@ pub fn hydrate_blob_chunks_from_root(state: &DeviceState, root_ref: &Ref) -> Res
     Ok(hydrated)
 }
 
-/// Take one snapshot of the vault at `vault_path` into `state` and `staging` without holding
-/// any lock on the vault writer during the read pin, sealing, or tree assembly (spec §5).
-///
-/// `finish` runs only at the end to acquire the vault's exclusive connection for recording
-/// post-pin WAL carry, clearing `dirty_range`, updating `device`, and running
-/// `PRAGMA wal_checkpoint(TRUNCATE)`.
-///
-/// # Errors
-/// A damaged vault (`VaultError::Damaged`: no head may be signed over it), a
-/// vault that will not read, a full staging area, or a node that will not seal.
 #[allow(clippy::too_many_arguments)]
-pub fn take_unlocked(
+fn take_pinned(
     vault_path: &Path,
     blobs: Option<&dyn BlobStore>,
     fresh_open: bool,
-    now_text: &str,
-    now_clock_ms: i64,
-    keys: &BackupKeys,
-    state: &DeviceState,
-    staging: &Staging,
-    directory: &Directory,
-    options: Options<'_>,
-    finish: impl FnOnce(
-        &mut dyn FnMut(&rusqlite::Connection) -> crate::error::Result<()>,
-    ) -> crate::error::Result<()>,
-) -> Result<Taken> {
-    let (taken, _) = take_unlocked_inner(
-        vault_path,
-        blobs,
-        fresh_open,
-        None,
-        now_text,
-        now_clock_ms,
-        keys,
-        state,
-        staging,
-        directory,
-        options,
-        finish,
-    )?;
-    Ok(taken)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn take_unlocked_inner(
-    vault_path: &Path,
-    blobs: Option<&dyn BlobStore>,
-    fresh_open: bool,
-    blob_reuse_check: Option<BlobReuseCheck>,
-    now_text: &str,
-    now_clock_ms: i64,
+    check: BlobReuseCheck,
     keys: &BackupKeys,
     state: &DeviceState,
     staging: &Staging,
@@ -543,37 +498,19 @@ fn take_unlocked_inner(
     } else {
         BTreeMap::new()
     };
-    let clock_credible = pinned.is_clock_credible(now_clock_ms)?;
     let blobs_reused = !full
         && !disk_changed
         && !fresh_open
         && options.exclude_videos == prior_exclude_videos
-        && clock_credible
-        && prior.as_ref().is_some_and(|(_, root)| {
-            blob_reuse_check.is_some_and(|check| {
-                check.track.generation == check.track.scanned_generation
-                    && check.track.scanned_data_version == Some(check.data_version)
-                    && check.track.scanned_blobs_name == Some(root.blobs.name)
-                    && now_clock_ms >= check.track.scanned_clock_ms
-                    && check.track.scanned_credible
-                    && check.track.next_lapse_ms.is_none_or(|at| now_clock_ms < at)
-            })
-        });
+        && check.track.generation == check.track.scanned_generation
+        && check.track.scanned_data_version == Some(check.data_version)
+        && prior
+            .as_ref()
+            .is_some_and(|(_, root)| check.track.scanned_blobs_name == Some(root.blobs.name));
     let scanned_pin = if blobs_reused {
         None
     } else {
-        let claims = pinned.blobs()?;
-        let live: BTreeMap<PlaintextHash, files::ContentFile> = pinned
-            .content_files(now_text, now_clock_ms)?
-            .into_iter()
-            .map(|file| (file.h, file))
-            .collect();
-        let next_lapse_ms = if clock_credible {
-            pinned.next_purge_at_after(now_clock_ms)?
-        } else {
-            None
-        };
-        Some((claims, live, next_lapse_ms))
+        Some(pinned.content_files()?)
     };
     let user_version = pinned.user_version()?;
     let (writes, _) = pinned.history()?;
@@ -591,73 +528,76 @@ fn take_unlocked_inner(
         ));
     }
 
-    let (entries, entries_new, dirty_blobs, scan_meta) =
-        if let Some((claims, live, next_lapse_ms)) = scanned_pin {
-            let prior_entries: BTreeMap<PlaintextHash, Entry> = match &prior {
-                Some((_, root)) => tree::entries_of(state, &root.blobs)?
-                    .into_iter()
-                    .map(|entry| (entry.h, entry))
-                    .collect(),
-                None => BTreeMap::new(),
-            };
-            // Blobs: every claim that is still the member's to keep safe, newest to be read once.
-            let mut entries = Vec::with_capacity(claims.len());
-            let mut entries_new = 0;
-            for (h, size) in claims {
-                let Some(file) = live.get(&h) else { continue };
-                let excluded = options.exclude_videos && file.is_original() && file.video;
-                let expected_kind = if file.is_original() {
-                    EntryKind::Original
-                } else {
-                    EntryKind::Thumbnail
-                };
-                if !excluded
-                    && let Some(known) = prior_entries.get(&h)
-                    && known.kind == expected_kind
-                    && known.has_bytes()
-                    && known.size == size
-                {
-                    let mut reused = known.clone();
-                    reused.media_type.clone_from(&file.media_type);
-                    reused.taken_at_ms = taken_at_ms_of(file);
-                    entries.push(reused);
-                    continue;
-                }
-                let had_prior_bytes = prior_entries.get(&h).is_some_and(|known| {
-                    known.kind != EntryKind::ExcludedOriginal && known.has_bytes()
-                });
-                let entry = entry_of(blobs, keys, state, file, size, options.exclude_videos)?;
-                if !excluded && entry.has_bytes() && !had_prior_bytes {
-                    entries_new += 1;
-                }
-                entries.push(entry);
-            }
-
-            let mut dirty_blobs = BTreeSet::new();
-            if prior.is_some() {
-                let mut seen = BTreeSet::new();
-                for entry in &entries {
-                    seen.insert(entry.h);
-                    if prior_entries.get(&entry.h) != Some(entry) {
-                        dirty_blobs.insert(entry.h);
-                    }
-                }
-                for h in prior_entries.keys() {
-                    if !seen.contains(h) {
-                        dirty_blobs.insert(*h);
-                    }
-                }
-            }
-            let any_unheld = entries.iter().any(Entry::is_unheld);
-            (
-                entries,
-                entries_new,
-                dirty_blobs,
-                Some((any_unheld, clock_credible, next_lapse_ms)),
-            )
-        } else {
-            (Vec::new(), 0, BTreeSet::new(), None)
+    let (entries, entries_new, dirty_blobs, scan_meta) = if let Some(files) = scanned_pin {
+        let prior_entries: BTreeMap<PlaintextHash, Entry> = match &prior {
+            Some((_, root)) => tree::entries_of(state, &root.blobs)?
+                .into_iter()
+                .map(|entry| (entry.h, entry))
+                .collect(),
+            None => BTreeMap::new(),
         };
+        let mut entries = Vec::with_capacity(files.len());
+        let mut entries_new = 0;
+        for file in &files {
+            let h = file.h;
+            let size = file.len;
+            let excluded = options.exclude_videos && file.is_original() && file.video;
+            let expected_kind = if file.is_original() {
+                EntryKind::Original
+            } else {
+                EntryKind::Thumbnail
+            };
+            if !excluded
+                && let Some(known) = prior_entries.get(&h)
+                && known.kind == expected_kind
+                && known.has_bytes()
+                && known.size == size
+            {
+                let mut reused = known.clone();
+                reused.media_type.clone_from(&file.media_type);
+                reused.taken_at_ms = taken_at_ms_of(file);
+                entries.push(reused);
+                continue;
+            }
+            let had_prior_bytes = prior_entries.get(&h).is_some_and(|known| {
+                known.kind != EntryKind::ExcludedOriginal && known.has_bytes()
+            });
+            let entry = entry_of(
+                blobs,
+                keys,
+                state,
+                file,
+                size,
+                options.exclude_videos,
+                options.defer_content,
+            )?;
+            if !excluded && entry.has_bytes() && !had_prior_bytes {
+                entries_new += 1;
+            }
+            entries.push(entry);
+        }
+
+        entries.sort_unstable_by_key(|entry| entry.h);
+        let mut dirty_blobs = BTreeSet::new();
+        if prior.is_some() {
+            let mut seen = BTreeSet::new();
+            for entry in &entries {
+                seen.insert(entry.h);
+                if prior_entries.get(&entry.h) != Some(entry) {
+                    dirty_blobs.insert(entry.h);
+                }
+            }
+            for h in prior_entries.keys() {
+                if !seen.contains(h) {
+                    dirty_blobs.insert(*h);
+                }
+            }
+        }
+        let any_unheld = entries.iter().any(Entry::is_unheld);
+        (entries, entries_new, dirty_blobs, Some(any_unheld))
+    } else {
+        (Vec::new(), 0, BTreeSet::new(), None)
+    };
 
     let parent_root = device.newest.map(|(name, _)| name);
     let ancestors = match parent_root {
@@ -710,12 +650,10 @@ fn take_unlocked_inner(
         ),
     )?;
     let scan_outcome = match scan_meta {
-        Some((any_unheld, credible, next_lapse_ms)) => {
+        Some(any_unheld) => {
             let blobs_name = tree::root_of(state, &assembled.root)?.blobs.name;
             Some(BlobScanOutcome {
                 any_unheld,
-                credible,
-                next_lapse_ms,
                 blobs_name,
             })
         }
@@ -792,31 +730,22 @@ fn take_unlocked_inner(
     ))
 }
 
-fn record_blob_scan(
-    vault: &Vault,
-    pre_pin_check: BlobReuseCheck,
-    now_clock_ms: i64,
-    scan: BlobScanOutcome,
-) {
+fn record_blob_scan(vault: &Vault, pre_pin_check: BlobReuseCheck, scan: BlobScanOutcome) {
     let mut track = vault.blob_track.get();
     if scan.any_unheld {
         track.scanned_blobs_name = None;
     } else {
         track.scanned_generation = pre_pin_check.track.generation;
         track.scanned_data_version = Some(pre_pin_check.data_version);
-        track.scanned_clock_ms = now_clock_ms;
-        track.scanned_credible = scan.credible;
-        track.next_lapse_ms = scan.next_lapse_ms;
         track.scanned_blobs_name = Some(scan.blobs_name);
     }
     vault.blob_track.set(track);
 }
 
-/// Take one snapshot of `vault` into `state` and `staging`.
+/// Take a snapshot between commits.
 ///
 /// # Errors
-/// A damaged vault (`VaultError::Damaged`: no head may be signed over it), a
-/// vault that will not read, a full staging area, or a node that will not seal.
+/// Returns the same failures as [`take_with_vault_slot`].
 pub fn take(
     vault: &Vault,
     keys: &BackupKeys,
@@ -825,48 +754,18 @@ pub fn take(
     directory: &Directory,
     options: Options<'_>,
 ) -> Result<Taken> {
-    if vault.depth.get() > 0 {
-        return Err(invariant(
-            "a snapshot was asked for inside a commit; a snapshot is taken between commits",
-        ));
-    }
-    let now_text = vault.clock().now_text();
-    let now_clock_ms = vault.clock().now_ms();
-    let pre_pin_check = BlobReuseCheck {
-        track: vault.blob_track.get(),
-        data_version: vault.data_version()?,
-    };
-    let (taken, scan_outcome) = take_unlocked_inner(
-        vault.path(),
+    take_with_vault_slot(
         vault.blobs().map(|s| s as &dyn BlobStore),
-        vault.fresh_open.get(),
-        Some(pre_pin_check),
-        &now_text,
-        now_clock_ms,
         keys,
         state,
         staging,
         directory,
         options,
-        |step| {
-            vault.with_exclusive_connection(|connection| {
-                step(connection).map_err(|err| match err {
-                    crate::error::VaultError::Sqlite(sql) => sql,
-                    other => rusqlite::Error::ToSqlConversionFailure(Box::new(other)),
-                })
-            })
-        },
-    )?;
-    if taken.full {
-        vault.fresh_open.set(false);
-    }
-    if let Some(scan) = scan_outcome {
-        record_blob_scan(vault, pre_pin_check, now_clock_ms, scan);
-    }
-    Ok(taken)
+        |read| read(vault),
+    )
 }
 
-/// Take one snapshot using brief lock acquisitions via `with_vault` only to read clock/path
+/// Take one snapshot using brief lock acquisitions via `with_vault` only to read snapshot
 /// metadata before pinning and to checkpoint via `with_exclusive_connection` at the end,
 /// keeping the caller's vault mutex unlocked throughout `PinnedPages`, page hashing/sealing,
 /// blob sealing, and tree assembly (spec §5).
@@ -885,14 +784,10 @@ pub fn take_with_vault_slot(
         &mut dyn FnMut(&Vault) -> crate::error::Result<()>,
     ) -> crate::error::Result<()>,
 ) -> Result<Taken> {
-    let mut meta: Option<(std::path::PathBuf, bool, BlobReuseCheck, String, i64)> = None;
+    let mut meta: Option<(std::path::PathBuf, bool, BlobReuseCheck)> = None;
     with_vault(&mut |vault| {
         if vault.depth.get() > 0 {
-            return Err(crate::error::VaultError::Invariant {
-                context:
-                    "a snapshot was asked for inside a commit; a snapshot is taken between commits"
-                        .to_owned(),
-            });
+            return Ok(());
         }
         meta = Some((
             vault.path().to_owned(),
@@ -901,20 +796,16 @@ pub fn take_with_vault_slot(
                 track: vault.blob_track.get(),
                 data_version: vault.data_version()?,
             },
-            vault.clock().now_text(),
-            vault.clock().now_ms(),
         ));
         Ok(())
     })?;
-    let (vault_path, fresh_open, pre_pin_check, now_text, now_clock_ms) =
-        meta.ok_or_else(|| invariant("vault metadata missing during snapshot"))?;
-    let (taken, scan_outcome) = take_unlocked_inner(
+    let (vault_path, fresh_open, pre_pin_check) =
+        meta.ok_or_else(|| invariant("a snapshot needs an open vault between commits"))?;
+    let (taken, scan_outcome) = take_pinned(
         &vault_path,
         blobs,
         fresh_open,
-        Some(pre_pin_check),
-        &now_text,
-        now_clock_ms,
+        pre_pin_check,
         keys,
         state,
         staging,
@@ -937,26 +828,12 @@ pub fn take_with_vault_slot(
                 vault.fresh_open.set(false);
             }
             if let Some(scan) = scan_outcome {
-                record_blob_scan(vault, pre_pin_check, now_clock_ms, scan);
+                record_blob_scan(vault, pre_pin_check, scan);
             }
             Ok(())
         })?;
     }
     Ok(taken)
-}
-
-/// A directory with no gateways, for a vault with nothing paired.
-///
-/// # Errors
-/// Never in practice.
-pub fn empty_directory() -> Result<Directory> {
-    Directory::new(Vec::new())
-}
-
-/// The name of the vault's root a ref names, as a hex string.
-#[must_use]
-pub fn root_name(taken: &Taken) -> Name {
-    taken.root.name
 }
 
 #[cfg(test)]

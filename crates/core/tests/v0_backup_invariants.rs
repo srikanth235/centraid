@@ -198,7 +198,6 @@ fn releasing_one_copy_keeps_its_other_library_location() {
                 content_hash: h.as_bytes().to_vec(),
                 os_ref: "asset-one".to_owned(),
             }],
-            ..Default::default()
         }),
     );
     assert!(matches!(out, wire::response::Kind::Released(_)));

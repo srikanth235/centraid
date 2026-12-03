@@ -39,23 +39,6 @@
 //! cannot spin. A scheduled or background window still ends at [`MAX_ROUNDS`];
 //! `"Back up now"` loops across as many distinct batches as the library has,
 //! capping only identical repeating asks at [`MAX_ROUNDS`].
-//!
-//! ## The OS's uploads
-//!
-//! The OS moves bytes while the app is suspended: iOS through a background
-//! `URLSession` (Android writes no bundle files — WorkManager runs the pass
-//! itself inside its window). A pass asked with `os_uploads`
-//! answers the bundle files for the thumbnails and originals the gateways still
-//! lack ([`Answer::os_bundles`]); the conductor asks the OS how many tasks it
-//! holds ([`Action::UploadsPending`]) and enqueues the files only when it holds
-//! none, so a slow upload is not asked for twice. **What the OS reports is a wake
-//! and nothing else** ([`Conductor::uploads_reported`]): a finished, failed or
-//! lost task starts a pass, which re-reads each head and diffs, and only the
-//! engine confirms (R7). The OS can relaunch the app just to deliver finished
-//! tasks, before any vault is open; the shell holds those reports until the
-//! runtime exists and then sends them as facts (`UploadSettled`,
-//! `UploadsDrained`). That wait is the only part of the mover that has to be
-//! native; every decision is here.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

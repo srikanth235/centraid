@@ -496,7 +496,6 @@ impl Core {
         let plane = crate::phone::Plane::of(&path)
             .with_ceiling(staging_ceiling)
             .with_pkarr_relays(pkarr_relays);
-        // A CHECK'S SCRATCH A CRASH LEFT (and any copy of the vault an earlier build left in the clear) goes first.
         plane.sweep_scratch();
         let handle = Handle::new(|me| HandleState {
             me,
@@ -1274,6 +1273,9 @@ impl HandleState {
         match &request.kind {
             None | Some(K::Hello(_) | K::Screen(_) | K::Room(_) | K::Phrase(_) | K::Restore(_)) => {
                 None
+            }
+            Some(K::Stage(stage)) if !stage.owner_vault_id.is_empty() => {
+                self.vaults.get()?.core_of(&stage.owner_vault_id)
             }
             Some(K::Load(load)) => self.foreground_for_load(load),
             Some(_) => self.foreground_if_shelved(),
@@ -2655,6 +2657,15 @@ impl HandleState {
     /// handle for bytes nowhere is a row that will commit and never render.
     fn stage(&self, frame: &wire::StageRequest) -> Result<wire::StageResponse> {
         use wire::stage_request::Kind as S;
+        if !frame.owner_vault_id.is_empty()
+            && matches!(&frame.kind, Some(S::Begin(_)))
+            && self.with_vault(|vault| Ok(vault.vault_id()?))?.as_deref()
+                != Some(frame.owner_vault_id.as_str())
+        {
+            return Err(CoreError::InvalidRequest {
+                detail: "the stage belongs to another vault".to_owned(),
+            });
+        }
         let kind = match frame.kind.as_ref() {
             Some(S::Begin(begin)) => {
                 let doors = self.stage_doors(begin)?;
@@ -2907,6 +2918,38 @@ impl HandleState {
                 media_type,
                 derivative,
             } => {
+                if let Some(keys) = self.keys.as_ref() {
+                    let hash =
+                        centraid_media::sealed::PlaintextHash::from_bytes(*stored.hash.as_bytes());
+                    let class = if derivative.is_some() {
+                        centraid_media::sealed::Class::Thumbnails
+                    } else {
+                        centraid_media::sealed::Class::Originals
+                    };
+                    let state = self.plane.state()?;
+                    if state
+                        .blob_chunks(&hash, class)
+                        .map_err(crate::phone::plane_error)?
+                        .is_empty()
+                    {
+                        let bytes = self.bytes();
+                        if let Some(refs) = centraid_vault::backup::content::refs_of_from(
+                            bytes
+                                .as_ref()
+                                .map(|bytes| bytes as &dyn centraid_vault::bytes::BlobStore),
+                            &keys.backup,
+                            &hash,
+                            stored.bytes,
+                            class,
+                        )
+                        .map_err(crate::phone::plane_error)?
+                        {
+                            state
+                                .put_blob_chunks(&hash, class, &refs)
+                                .map_err(crate::phone::plane_error)?;
+                        }
+                    }
+                }
                 let hash = stored.hash.to_hex();
                 // A derivative is claimed beside its parent; an original is claimed
                 // by the command that names it (`document.add`, `photo.add`), so
@@ -4619,8 +4662,10 @@ mod tests {
         let Ok(wire::response::Kind::Released(released)) = ask(
             &scratch,
             wire::request::Kind::Released(wire::ReleasedRequest {
-                content_hash: vec![vec![7; 32]],
-                ..Default::default()
+                locators: vec![wire::ReleasedLocator {
+                    content_hash: vec![7; 32],
+                    os_ref: "unknown".to_owned(),
+                }],
             }),
         ) else {
             panic!("released answers");
@@ -4721,6 +4766,7 @@ mod tests {
                 &scratch,
                 wire::request::Kind::Stage(wire::StageRequest {
                     kind: Some(request),
+                    owner_vault_id: String::new(),
                 }),
             )
         };
@@ -4815,6 +4861,7 @@ mod tests {
                 &scratch,
                 wire::request::Kind::Stage(wire::StageRequest {
                     kind: Some(request),
+                    owner_vault_id: String::new(),
                 }),
             )
         };

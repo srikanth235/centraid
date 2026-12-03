@@ -222,7 +222,6 @@ class NotifyActionsTest {
                 all = emptyList(),
                 channel_name = "Reminders",
                 backup_channel_name = "Backup",
-                retain_delivered = true,
                 cancel_delivered_ids = listOf("alert|trashed|1", "alert|finished|2"),
             ),
             ask = { true },

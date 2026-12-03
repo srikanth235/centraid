@@ -1829,22 +1829,6 @@ fn export_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     export(ctx, true)
 }
 
-/// The vCards of everyone (or one list's people, or one person) as one file's text and how many
-/// cards it holds. `person.export_vcf` answers it; the whole-vault export writes the same text
-/// as `People/people.vcf`. The owner's own card is not in it: it is the member's, not someone to
-/// add to another book.
-///
-/// # Errors
-/// SQLite's refusal.
-pub fn vcard_file(
-    connection: &Connection,
-    list: Option<&str>,
-    person: Option<&str>,
-) -> Result<(String, usize)> {
-    let cards = cards_of(connection, list, person, false)?;
-    Ok((cards.iter().map(portable::write).collect(), cards.len()))
-}
-
 /// The aggregate's People folder includes the member's own saved card too.
 pub fn vcard_file_for_vault(connection: &Connection) -> Result<(String, usize)> {
     let cards = cards_of(connection, None, None, true)?;

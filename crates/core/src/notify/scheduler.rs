@@ -298,7 +298,6 @@ impl Scheduler {
             live_ids: pushed.live.clone(),
             backup_channel_name: words.backup_channel_name(),
             completed_answers: Vec::new(),
-            retain_delivered: true,
             cancel_delivered_ids: pushed.cancel.clone(),
             owner_vault_id: pushed.owner_vault_id.clone(),
         };

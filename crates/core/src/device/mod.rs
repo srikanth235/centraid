@@ -143,10 +143,9 @@ impl crate::handle::HandleState {
             handle: &handle,
             cancellation: cancellation.clone(),
         };
-        let report =
-            inbox::drain_cancellable(std::path::Path::new(&request.inbox_dir), &filer, || {
-                cancellation.check()
-            })?;
+        let report = inbox::drain(std::path::Path::new(&request.inbox_dir), &filer, || {
+            cancellation.check()
+        })?;
         Ok(wire::ShareInResponse {
             items: report
                 .items

@@ -140,3 +140,11 @@ A restored catalog with a pending deletion that the retention journal canceled s
 ## 7. Invariants and simulation
 
 `crates/vault/tests/backup_sim.rs` verifies truthful status (including unstreamed OS-only photos never claiming `"Backed up"`), the commit rule, never deleting needed data (including freed-up cloud-only originals across `state.db` reset + re-pair, `exclude_videos` toggles, and `pinned_checkpoint` roots), convergence (including peer-repair to a second gateway), bounded work, and vault isolation across all planted bugs.
+
+## Incremental first setup and committed deletion
+
+The phone publishes records before reading new media payloads. Local media chunk refs are prepared after records acknowledgement and then included in a subsequent immutable checkpoint. The last attempted records target is persisted per gateway. Every restarted records transfer checks candidate objects with `exists` before sending them. The pinned overflow source is the real vault, and a changed range must match its checkpoint ref before upload.
+
+Per-file `media_receipt` rows record completed resources under the acknowledged records root and gateway. Whole-class pointers remain available for completed classes. A receipt is derived device state and is reconstructed from gateway holdings after loss. Gateway publication and the encrypted blobs tree make each completed file independently discoverable by a fresh phone.
+
+Trash eligibility follows committed references. Crossing `purge_at` alone removes no media from a snapshot. Committed purge and reference collection remove the file from subsequent manifests, while retained checkpoints continue protecting their own references. Staging chunks may be evicted after one reachable gateway holds them, with peer repair feeding additional gateways. OS-original release continues requiring every fed gateway and checkpoint-bound verification.

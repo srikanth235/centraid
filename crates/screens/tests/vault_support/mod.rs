@@ -229,41 +229,6 @@ impl Phone {
         self.driver.serve(&mut self.shell);
     }
 
-    /// [`Self::launch`] on a platform whose store LISTS only the names it has
-    /// indexed (Android's): a list never answers a per-vault key
-    /// (`vault-index.<id>`, `vault-own.<id>`); a get does.
-    pub fn launch_blind(&mut self) {
-        self.driver.start();
-        while let Some(at) = self.driver.effects.iter().position(|request| {
-            matches!(
-                request.effect.as_ref().and_then(|e| e.kind.as_ref()),
-                Some(wire::effect::Kind::Secrets(_))
-            )
-        }) {
-            let request = self.driver.effects.remove(at);
-            let Some(wire::effect::Kind::Secrets(batch)) = request.effect.and_then(|e| e.kind)
-            else {
-                unreachable!("a secrets effect was picked");
-            };
-            let mut answered = self.shell.batch(&batch);
-            for (op, answer) in batch.ops.iter().zip(answered.answers.iter_mut()) {
-                if op.op == wire::secret_op::Op::List as i32 {
-                    answer.entries.retain(|entry| {
-                        !entry.key.starts_with("vault-index.")
-                            && !entry.key.starts_with("vault-own.")
-                    });
-                }
-            }
-            self.driver.send(
-                request.instance,
-                wire::screen_event::Kind::EffectResult(wire::EffectResult {
-                    effect_id: request.effect_id,
-                    outcome: Some(wire::effect_result::Outcome::Secrets(answered)),
-                }),
-            );
-        }
-    }
-
     /// Perform `writes` as a shell would and fold the answers into the cache,
     /// as the screen that sent them does.
     pub fn apply(&mut self, writes: &[wire::SecretOp]) {

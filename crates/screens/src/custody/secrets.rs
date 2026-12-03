@@ -141,6 +141,15 @@ struct Cache {
     unconfirmed_deletes: BTreeMap<String, String>,
 }
 
+impl Cache {
+    fn delete_token(&mut self, key: &str) -> wire::SecretOp {
+        if let Some(token) = self.device.remove(key) {
+            self.unconfirmed_deletes.insert(key.to_owned(), token);
+        }
+        device(wire::secret_op::Op::Delete, key, "")
+    }
+}
+
 /// The phone's vault secrets. Cheap to clone: every clone is the same cache, so
 /// the screens of one runtime and the shelf share what the shell last said.
 #[derive(Clone, Default)]
@@ -361,27 +370,6 @@ impl VaultSecrets {
         ]
     }
 
-    /// The ops that read what a store cannot enumerate: the per-vault keys an
-    /// earlier build wrote under names built from a vault's id (the Android
-    /// store lists only names it has indexed). Send them after the load, once
-    /// the shelf knows the vault ids, then [`Self::absorb`] the answers.
-    #[must_use]
-    pub fn hydrate_ops(vault_ids: &[String]) -> Vec<wire::SecretOp> {
-        vault_ids
-            .iter()
-            .flat_map(|id| {
-                [
-                    device(wire::secret_op::Op::Get, &format!("{INDEX_PREFIX}{id}"), ""),
-                    device(
-                        wire::secret_op::Op::Get,
-                        &format!("{OWN_VAULT_PREFIX}{id}"),
-                        "",
-                    ),
-                ]
-            })
-            .collect()
-    }
-
     /// Fold the shell's answers to `ops` into the cache. The answers are in the
     /// order of the ops; an answer short of them is a shell that failed the
     /// batch and changes nothing.
@@ -393,7 +381,8 @@ impl VaultSecrets {
         let cache = &mut *guard;
         for (op, answer) in ops.iter().zip(answers) {
             let device_token = op.store != wire::SecretStore::Synced as i32
-                && op.key.starts_with(GATEWAY_TOKEN_PREFIX);
+                && (op.key.starts_with(GATEWAY_TOKEN_PREFIX)
+                    || op.key.starts_with(PENDING_GATEWAY_PREFIX));
             // A TOKEN WRITE OR DELETE IS TAKEN INTO THE CACHE BEFORE THE STORE ANSWERS (see
             // `token_writes`), so a refusal undoes it: otherwise the session reads "token held" while
             // the store has none (a restart then asks to pair again), or a token the store still
@@ -401,8 +390,9 @@ impl VaultSecrets {
             if device_token && !answer.ok {
                 match wire::secret_op::Op::try_from(op.op) {
                     Ok(wire::secret_op::Op::Set)
-                        if cache.device.get(&op.key).map(String::as_bytes)
-                            == Some(&op.value[..]) =>
+                        if op.key.starts_with(GATEWAY_TOKEN_PREFIX)
+                            && cache.device.get(&op.key).map(String::as_bytes)
+                                == Some(&op.value[..]) =>
                     {
                         cache.device.remove(&op.key);
                     }
@@ -415,7 +405,7 @@ impl VaultSecrets {
                 }
                 continue;
             }
-            if device_token {
+            if device_token && op.op == wire::secret_op::Op::Delete as i32 {
                 cache.unconfirmed_deletes.remove(&op.key);
             }
             let synced_store = op.store == wire::SecretStore::Synced as i32;
@@ -648,13 +638,10 @@ impl VaultSecrets {
     pub fn token_delete(&self, vault_id: &str, gateway_id: &str) -> Vec<wire::SecretOp> {
         let key = token_key(vault_id, gateway_id);
         let mut cache = self.cache();
-        if let Some(token) = cache.device.remove(&key) {
-            cache.unconfirmed_deletes.insert(key.clone(), token);
-        }
-        let mut deletes = vec![device(wire::secret_op::Op::Delete, &key, "")];
+        let mut deletes = vec![cache.delete_token(&key)];
         let pending = format!("{PENDING_GATEWAY_PREFIX}{vault_id}.{gateway_id}");
         if cache.device.contains_key(&pending) {
-            deletes.push(device(wire::secret_op::Op::Delete, &pending, ""));
+            deletes.push(cache.delete_token(&pending));
         }
         deletes
     }
@@ -674,24 +661,19 @@ impl VaultSecrets {
     /// remains.
     #[must_use]
     pub fn forget_tokens_outside(&self, kept: &[String]) -> Vec<wire::SecretOp> {
-        let held: Vec<String> = self
-            .cache()
+        let mut cache = self.cache();
+        let keys: Vec<_> = cache
             .device
             .keys()
-            .filter_map(|key| key.strip_prefix(GATEWAY_TOKEN_PREFIX))
-            .filter_map(|rest| rest.split_once('.'))
-            .filter(|(vault, _)| !kept.iter().any(|keep| keep == vault))
-            .map(|(vault, gateway)| token_key(vault, gateway))
-            .collect();
-        held.iter()
-            .map(|key| {
-                let mut cache = self.cache();
-                if let Some(token) = cache.device.remove(key) {
-                    cache.unconfirmed_deletes.insert(key.clone(), token);
-                }
-                device(wire::secret_op::Op::Delete, key, "")
+            .filter(|key| {
+                key.strip_prefix(GATEWAY_TOKEN_PREFIX)
+                    .or_else(|| key.strip_prefix(PENDING_GATEWAY_PREFIX))
+                    .and_then(|rest| rest.split_once('.'))
+                    .is_some_and(|(vault, _)| !kept.iter().any(|keep| keep == vault))
             })
-            .collect()
+            .cloned()
+            .collect();
+        keys.iter().map(|key| cache.delete_token(key)).collect()
     }
 
     /// The tokens the shell holds for `vault_id`, to hand a core as it opens (`GatewayTokens`).
