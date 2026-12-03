@@ -593,7 +593,7 @@ final class RoomStore: ObservableObject {
                 case .contentUrls(let answer)? = response.kind
             else { continue }
             guard !Task.isCancelled, isActivePhotoRoom(instance) else { return [:] }
-            for url in answer.urls where url.source == .store && url.embeddable && url.mediaType.hasPrefix("image/") {
+            for url in answer.urls where url.source == .store && url.embeddable && Self.drawsWhole(url.mediaType) {
                 guard slice.contains(url.contentID), url.hasPath, !url.path.isEmpty,
                       FileManager.default.fileExists(atPath: url.path)
                 else { continue }
@@ -605,6 +605,11 @@ final class RoomStore: ObservableObject {
 
     private func isActivePhotoRoom(_ instance: UInt64) -> Bool {
         topRoom?.instance == instance || sheet?.instance == instance || stage?.instance == instance
+    }
+
+    /// What a room draws from its bytes: a photograph, and a document's PDF page.
+    nonisolated static func drawsWhole(_ mediaType: String) -> Bool {
+        mediaType.hasPrefix("image/") || mediaType.hasPrefix("application/pdf")
     }
 
     nonisolated static func isOpaquePhotoReference(_ value: String) -> Bool {
@@ -2152,6 +2157,10 @@ final class RoomStore: ObservableObject {
             answer(effect, instance: instance, done: removed, failed: removed ? nil : EffectReason.failed)
         case .storeRead?:
             answer(effect, instance: instance, failed: EffectReason.unavailable)
+        case .previewFile(let file)?:
+            DocumentPreview.shared.show(file) { [weak self] outcome in
+                self?.answer(effect, instance: instance, outcome: outcome)
+            }
         case .saveFile(let file)?:
             var save = Centraid_Core_V1_SaveFilePath()
             save.path = file.path

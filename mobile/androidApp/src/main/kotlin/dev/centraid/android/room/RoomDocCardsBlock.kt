@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Text
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomDocCard
+import dev.centraid.android.kit.ContentImage
 import centraid.core.v1.RoomDocCards
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.KitGeometry
@@ -68,6 +69,7 @@ internal fun RoomDocCardsBlock(cards: RoomDocCards, onTap: (String) -> Unit, mod
 @Composable
 private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifier) {
     val shape = RoundedCornerShape(CentraidScale.cardRadius.dp)
+    val thumbPath = rememberResolvedPath(card.thumb?.ref)
     var menuOpen by remember { mutableStateOf(false) }
     val menu = card.menu
     Column(
@@ -89,12 +91,16 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
                 .border(KitGeometry.HAIRLINE, Surface.line, shape),
             contentAlignment = Alignment.Center,
         ) {
-            val glyph = card.glyph
-            CentraidIcon(
-                iconKey = glyph?.icon.orEmpty(),
-                tint = appAccent(glyph?.hue_key.orEmpty()).text,
-                size = 28.dp,
-            )
+            if (thumbPath != null) {
+                ContentImage(path = thumbPath)
+            } else {
+                val glyph = card.glyph
+                CentraidIcon(
+                    iconKey = glyph?.icon.orEmpty(),
+                    tint = appAccent(glyph?.hue_key.orEmpty()).text,
+                    size = 28.dp,
+                )
+            }
             if (card.badge.isNotEmpty()) {
                 Text(
                     card.badge,

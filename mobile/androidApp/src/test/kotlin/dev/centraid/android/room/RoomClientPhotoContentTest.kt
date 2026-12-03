@@ -126,6 +126,44 @@ class RoomClientPhotoContentTest {
     }
 
     @Test
+    fun aDocumentsPdfResolvesForItsCardAndPageButNoOtherFileDoes() = runTest {
+        val file = smallPng()
+        val client = RoomClient({
+            CoreOutcome.Answered(
+                Envelope(
+                    response = Response(
+                        content_urls = ContentUrls(
+                            urls = listOf(
+                                ContentUrl(
+                                    content_id = "doc-pdf",
+                                    path = file.absolutePath,
+                                    media_type = "application/pdf",
+                                    embeddable = true,
+                                    source = ContentSource.CONTENT_SOURCE_STORE,
+                                ),
+                                ContentUrl(
+                                    content_id = "doc-sheet",
+                                    path = file.absolutePath,
+                                    media_type = "application/vnd.ms-excel",
+                                    embeddable = true,
+                                    source = ContentSource.CONTENT_SOURCE_STORE,
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        }, this)
+        val scope = "client-a:room-7:docs"
+        client.activatePhotoResolutionScope(scope)
+
+        val paths = client.resolvePhotoPaths(scope, listOf("doc-pdf", "doc-sheet"))
+
+        assertEquals(mapOf("doc-pdf" to file.absolutePath), paths)
+        file.delete()
+    }
+
+    @Test
     fun contentUrlBatchesNeverExceedOneHundredRefs() = runTest {
         val batchSizes = mutableListOf<Int>()
         val client = RoomClient({ request ->

@@ -1448,6 +1448,9 @@ message RoomDocCard {
   string a11y_label = 6;
   bool selected = 7;
   RoomMenu menu = 8;
+  // The document itself, small (a PDF's first page, an image), named by the document's id for the
+  // shell to resolve; absent draws `glyph`.
+  RoomThumb thumb = 9;
 }
 
 message RoomPhotoShelf {
@@ -1834,6 +1837,7 @@ message ShellEffect {
     ShellOpenScreen open_screen = 16;
     ShellRenderEdit render_edit = 17;
     ShellOpenUrl open_url = 40;
+    ShellPreviewFile preview_file = 41;
     ShellModelDownloadPause model_download_pause = 18;
     DeleteModelFile delete_model_file = 19;
   }
@@ -1845,6 +1849,15 @@ message ShellEffect {
 message ShellModelDownloadPause {
   string name = 1;
   string models_dir = 2;
+}
+
+// Show the document at `path`, a file the vault holds, full screen in the phone's own viewer (Quick
+// Look on iOS; on Android the shell's own page viewer, which never hands the original to another
+// app). `name` titles it and `media_type` says what it is. Answered with `ShellDone` when it closes.
+message ShellPreviewFile {
+  string path = 1;
+  string name = 2;
+  string media_type = 3;
 }
 
 // Open an address in the phone's own app (browser, Mail, Calendar). The shell opens only `https`,

@@ -510,6 +510,7 @@ The native performers are implemented in iOS `ScreenPlatform.swift`, `LockerClip
 | `release_grant` (none) | Drop the folder's bookmark | Release the persisted tree URI permission | Implemented; physical grant lifecycle remains unverified. |
 | `owner_check` (`ShellOwner`) | `LAContext` `deviceOwnerAuthentication` | `BiometricPrompt` with device credential (`OwnerPrompt.kt`) | Implemented; physical owner authentication and prompt cancellation remain device checks. |
 | `share` (`ShellDone`) | `UIActivityViewController` | `Intent.ACTION_SEND` through a `FileProvider` | Implemented; native share-sheet completion is unverified. The incoming share-extension host-app flow remains unverified. |
+| `preview_file` (`ShellDone`) | Quick Look over a hard link under the document's own name (`DocumentPreview.swift`) | The shell's own page viewer (`kit/DocumentPreview.kt`, `PdfRenderer`); no other app is handed the original | Implemented; Quick Look on a device is a device check. |
 | `save_file` (`ShellDone`) | `UIDocumentPickerViewController` export | `ACTION_CREATE_DOCUMENT` | Implemented; native save-sheet completion is unverified. |
 | `pick_file` (`ShellPicked`) | `UIDocumentPickerViewController` open | `ACTION_OPEN_DOCUMENT` | Implemented; native picker and security-scoped/persisted grant behavior need device checks. |
 | `pick_photo` (`ShellPicked`) | `PHPickerViewController` | The photo picker | Implemented; OS selection and permission behavior remain unverified on devices. |

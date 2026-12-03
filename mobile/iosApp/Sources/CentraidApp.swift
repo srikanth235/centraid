@@ -16,6 +16,7 @@ struct CentraidApp: App {
     /// THE PROCESS'S ONE SHELL, not a fresh one: a background relaunch may
     /// already have made it (`ShellModel.shared`).
     @StateObject private var shell = ShellModel.shared
+    @StateObject private var documentPreview = DocumentPreview.shared
     /// WHAT THE SCENE PHASE DECIDES (#1029 §1; #1080): the SWITCHER MASK, which
     /// was never about the network (a phone in the app switcher must not show a
     /// member's rows in a snapshot the OS keeps), and the app's lifecycle, which
@@ -54,6 +55,7 @@ struct CentraidApp: App {
                     .kitRootTint()
             }
             .kitRootTint()
+            .quickLookPreview(documentPreview.binding)
             .onOpenURL { shell.handleOpenURL($0) }
             // THE SWITCHER MASK. Leaving the foreground paints an opaque mask
             // — not cosmetic: the snapshot iOS keeps for the app switcher is

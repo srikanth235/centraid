@@ -1619,17 +1619,25 @@ struct RoomMediaBlock: View {
     let onTap: (String) -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.roomPhotoPaths) private var photoPaths
+    @State private var path: String?
 
     var body: some View {
         let ratio = media.aspectMilli > 0 ? CGFloat(media.aspectMilli) / 1000.0 : 16.0 / 9.0
         let tile = VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)
-                    .fill(KitHue.color(media.thumb.hueKey, scheme: scheme) ?? Surface.fill)
-                    .aspectRatio(ratio, contentMode: .fit)
-                    .overlay {
-                        CentraidIconView(iconKey: mediaIcon, tint: Surface.meta, size: 28)
-                    }
+                if let path {
+                    ContentImage(path: path, fit: true)
+                        .frame(maxWidth: .infinity)
+                        .shadow(color: Color.black.opacity(0.12), radius: 12, y: 4)
+                } else {
+                    RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)
+                        .fill(KitHue.color(media.thumb.hueKey, scheme: scheme) ?? Surface.fill)
+                        .aspectRatio(ratio, contentMode: .fit)
+                        .overlay {
+                            CentraidIconView(iconKey: mediaIcon, tint: Surface.meta, size: 28)
+                        }
+                }
                 if !media.durationLabel.isEmpty {
                     Text(media.durationLabel)
                         .kitType(.badge)
@@ -1648,13 +1656,23 @@ struct RoomMediaBlock: View {
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 6)
+        .contentShape(Rectangle())
 
-        if !media.selectorID.isEmpty {
-            Button { onTap(media.selectorID) } label: { tile }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(media.selectorID)
-        } else {
-            tile
+        Group {
+            if !media.selectorID.isEmpty {
+                Button { onTap(media.selectorID) } label: { tile }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(media.thumb.alt)
+                    .accessibilityIdentifier(media.selectorID)
+            } else {
+                tile
+            }
+        }
+        .task(id: media.thumb.ref) {
+            guard let resolve = photoPaths, RoomStore.isOpaquePhotoReference(media.thumb.ref) else { return }
+            let loaded = await resolve([media.thumb.ref])
+            guard !Task.isCancelled else { return }
+            path = loaded[media.thumb.ref]
         }
     }
 
@@ -2066,6 +2084,8 @@ private struct RoomDocCardView: View {
     let card: Centraid_Core_V1_RoomDocCard
     let callbacks: RoomCallbacks
 
+    @State private var thumbPath: String?
+
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)
     }
@@ -2078,12 +2098,17 @@ private struct RoomDocCardView: View {
                     .overlay(shape.strokeBorder(Surface.line, lineWidth: CentraidGeometry.hairline))
                     .aspectRatio(0.8, contentMode: .fit)
                     .overlay {
-                        CentraidIconView(
-                            iconKey: card.glyph.icon,
-                            tint: AppAccent(card.glyph.hueKey).text,
-                            size: 28
-                        )
+                        if let thumbPath {
+                            ContentImage(path: thumbPath)
+                        } else {
+                            CentraidIconView(
+                                iconKey: card.glyph.icon,
+                                tint: AppAccent(card.glyph.hueKey).text,
+                                size: 28
+                            )
+                        }
                     }
+                    .clipShape(shape)
                     .overlay(alignment: .bottomLeading) {
                         if !card.badge.isEmpty {
                             Text(card.badge)
@@ -2119,5 +2144,12 @@ private struct RoomDocCardView: View {
         .accessibilityLabel(card.a11YLabel)
         .accessibilityIdentifier(card.selectorID)
         .modifier(RoomContextMenuModifier(menu: card.hasMenu ? card.menu : nil, onTap: callbacks.tap))
+        .task(id: card.thumb.ref) {
+            guard card.hasThumb, let resolve = callbacks.photoPaths,
+                  RoomStore.isOpaquePhotoReference(card.thumb.ref) else { return }
+            let loaded = await resolve([card.thumb.ref])
+            guard !Task.isCancelled else { return }
+            thumbPath = loaded[card.thumb.ref]
+        }
     }
 }
