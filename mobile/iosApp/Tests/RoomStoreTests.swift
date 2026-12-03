@@ -309,17 +309,18 @@ final class RoomStoreTests: XCTestCase {
 
     func testCameraRollPageBudgetDefersLargeAssetWithoutBlockingLaterSmallAsset() {
         let tooLargeForPage = UInt64(200 * 1024 * 1024)
-        XCTAssertNil(CameraRollCursor.stagedPageTotal(current: 0, incoming: tooLargeForPage))
+        XCTAssertEqual(CameraRollCursor.stagedPageTotal(current: 0, incoming: tooLargeForPage), tooLargeForPage)
         XCTAssertEqual(CameraRollCursor.stagedPageTotal(current: 0, incoming: 2 * 1024 * 1024), 2 * 1024 * 1024)
     }
 
-    func testCameraRollDeferredCursorStopsAtBoundWithoutAdvancing() {
+    func testCameraRollDeferredCursorKeepsItsBoundAndSchedulesARescan() {
         var cursor = CameraRollCursor(
             scan: "before-33rd-failure",
             deferred: (0..<CameraRollCursor.deferredLimit).map { "asset-\($0)" }
         )
-        XCTAssertFalse(cursor.rememberFailure("asset-overflow", advancingTo: "after-overflow"))
-        XCTAssertEqual(cursor.scan, "before-33rd-failure")
+        XCTAssertTrue(cursor.rememberFailure("asset-overflow", advancingTo: "after-overflow"))
+        XCTAssertEqual(cursor.scan, "after-overflow")
+        XCTAssertEqual(cursor.rescan, true)
         XCTAssertEqual(cursor.deferred.count, CameraRollCursor.deferredLimit)
     }
 

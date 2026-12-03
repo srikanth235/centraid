@@ -61,8 +61,10 @@ fn the_device_ladder_keeps_pending_discovery_removals() {
             "discovery_removal",
             "gateway",
             "local_bytes",
+            "media_receipt",
             "node",
             "pinned_checkpoint",
+            "record_attempt",
             "sqlite_sequence",
             "staged",
             "undone"
@@ -78,7 +80,7 @@ fn the_device_ladder_keeps_pending_discovery_removals() {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("version"),
     );
-    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 2));
+    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 3));
     assert_eq!(STATE_APPLICATION_ID, 0x4342_5332);
 }
 
@@ -393,7 +395,7 @@ fn a_file_that_is_not_ours_or_is_newer_is_refused() {
     drop(DeviceState::open(&newer).expect("founds"));
     Connection::open(&newer)
         .expect("opens")
-        .pragma_update(None, "user_version", 3)
+        .pragma_update(None, "user_version", 4)
         .expect("a later rung");
     assert!(DeviceState::open(&newer).is_err());
 }

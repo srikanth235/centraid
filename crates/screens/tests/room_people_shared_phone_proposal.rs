@@ -67,6 +67,7 @@ fn stage(handle: &Handle, bytes: &[u8]) -> wire::StageHandle {
             .call(&wire::Request {
                 kind: Some(wire::request::Kind::Stage(wire::StageRequest {
                     kind: Some(kind),
+                    owner_vault_id: String::new(),
                 })),
             })
             .expect("staging call succeeds")

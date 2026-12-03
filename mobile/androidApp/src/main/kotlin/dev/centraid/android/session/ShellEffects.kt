@@ -530,6 +530,19 @@ internal class ShellEffects(
                 EffectResult(background_status = BackgroundStatus(registered = it))
             } ?: failed(EffectReason.NO_WINDOW)
             effect.camera_roll != null -> cameraRoll(effect.camera_roll!!)
+            effect.stream_library != null -> {
+                val stream = effect.stream_library!!
+                var landed = 0
+                for (need in stream.needs) {
+                    val result = withContext(Dispatchers.IO) {
+                        LibraryRoll.stage(context, core, centraid.core.v1.LibraryStage(
+                            ref = need.os_ref, media_type = need.media_type, byte_size = need.size,
+                        ), ownerVaultId = stream.vault_id)
+                    }
+                    if (result.ready && result.contentHash == need.content_hash) landed += 1
+                }
+                EffectResult(library_streamed = centraid.core.v1.LibraryStreamed(landed = landed))
+            }
             effect.library_derivatives != null -> {
                 if (withContext(Dispatchers.IO) { LibraryRoll.derivatives(context, core, effect.library_derivatives!!) }) {
                     done

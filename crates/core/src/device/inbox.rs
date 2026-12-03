@@ -841,6 +841,7 @@ impl Filer for CoreFiler<'_> {
                 .call(&wire::Request {
                     kind: Some(wire::request::Kind::Stage(wire::StageRequest {
                         kind: Some(kind),
+                        owner_vault_id: String::new(),
                     })),
                 })
                 .map_err(|error| error.to_string())

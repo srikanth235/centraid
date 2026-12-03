@@ -58,6 +58,7 @@ internal object Stage {
         byteSize: Long,
         osLibrary: Boolean = false,
         osRef: String = "",
+        ownerVaultId: String = "",
         hashOnly: Boolean = false,
         forHash: String = "",
         tier: String = "",
@@ -66,7 +67,7 @@ internal object Stage {
         archiveHash: String = "",
         read: suspend (max: Int) -> ByteArray,
     ): Outcome = stage(
-        sendStage = { request -> core.send(request) },
+        sendStage = { request -> core.send(request.copy(owner_vault_id = ownerVaultId)) },
         mediaType = mediaType,
         byteSize = byteSize,
         osLibrary = osLibrary,

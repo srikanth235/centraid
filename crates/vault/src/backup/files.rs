@@ -18,7 +18,7 @@
 //! not a blob: it is the vault file's own and travels in every snapshot of it.
 //! A purged document's blob row was collected with it, so its bytes are the
 //! store's to reclaim and are listed nowhere; a trashed one's are listed until
-//! its purge date, because trash keeps its reference alive, and not after it
+//! the committed purge, because trash keeps its reference alive
 //! ([`content_files`]).
 
 use super::naming::PlaintextHash;
@@ -54,19 +54,10 @@ impl ContentFile {
     }
 }
 
-/// Every blob with a renter that is not past its purge date, each hash once,
-/// newest first.
-///
-/// **A blob only lapsed entities name is not listed**: its renter's `purge_at`
-/// has passed, so the next launch purges it and it is no longer the member's to
-/// keep safe. Uploading it would spend the link on bytes about to be deleted,
-/// and counting it would say "backed up" of something that is going. A blob a
-/// live entity also names is listed; a blob nothing names yet (claimed, not
-/// yet named) is listed; a derivative follows its original.
+/// Every claimed blob, including trash until its purge commits.
 ///
 /// # Errors
-/// [`super::PlaneError`] when the vault will not read, or a row holds a hash
-/// that is not 64 lowercase hex characters or a negative size.
+/// A vault read failure or invalid blob metadata.
 pub fn content_files(vault: &Vault) -> Result<Vec<ContentFile>> {
     let now_text = vault.clock().now_text();
     let now_ms = vault.clock().now_ms();
@@ -81,7 +72,7 @@ pub fn content_files(vault: &Vault) -> Result<Vec<ContentFile>> {
 pub fn content_files_on(
     connection: &rusqlite::Connection,
     _now_text: &str,
-    now_ms: i64,
+    _now_ms: i64,
 ) -> Result<Vec<ContentFile>> {
     type Row = (
         Vec<u8>,
@@ -108,13 +99,9 @@ pub fn content_files_on(
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
     })()?;
-    let lapsed = lapsed_blobs_on(connection, now_ms)?;
     let mut out = Vec::with_capacity(rows.len());
     for (hash_bytes, size, variant, media_type, created_at_ms, sealed) in rows {
         let hash = crate::blob::encode_hash(&hash_bytes);
-        if lapsed.contains(&hash) {
-            continue;
-        }
         let h = PlaintextHash::from_hex(&hash)
             .map_err(|_| invariant(format!("a blob's hash `{hash}` cannot be named")))?;
         let len = u64::try_from(size)
@@ -212,91 +199,6 @@ pub fn renting_columns(
         .collect())
 }
 
-/// The hashes only lapsed entities rent: every renter of each is an entity
-/// whose `purge_at` is at or before now, or a derivative of such a blob.
-fn lapsed_blobs_on(
-    connection: &rusqlite::Connection,
-    now_ms: i64,
-) -> Result<std::collections::HashSet<String>> {
-    use std::collections::{HashMap, HashSet};
-    let read = || -> crate::error::Result<HashSet<String>> {
-        // A clock far from the vault's last commit lapses nothing: bytes of a still-restorable
-        // trashed item stay in the backup (#1191, V19).
-        if !crate::clock::is_credible(connection, now_ms)? {
-            return Ok(HashSet::new());
-        }
-        // hash -> whether some renter is live
-        let mut live: HashMap<String, bool> = HashMap::new();
-        for (table, column) in renting_columns(connection)? {
-            // A derivative's file is its original's (below).
-            if (table.as_str(), column.as_str()) == ("derivative", "out") {
-                continue;
-            }
-            let Some((_, _, owner)) = RENTERS
-                .iter()
-                .find(|(name, rents, _)| *name == table && *rents == column)
-            else {
-                return Err(crate::error::VaultError::Invariant {
-                    context: format!(
-                        "`{table}.{column}` holds a blob hash and the backup does not know whose it is"
-                    ),
-                });
-            };
-            let mut statement = connection.prepare(&format!(
-                "SELECT t.{column}, e.purge_at IS NOT NULL AND e.purge_at <= ?1
-                   FROM {table} t JOIN entity e ON e.id = t.{owner}
-                  WHERE t.{column} IS NOT NULL"
-            ))?;
-            let rows = statement.query_map([now_ms], |row| {
-                Ok((
-                    crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?),
-                    row.get::<_, bool>(1)?,
-                ))
-            })?;
-            for row in rows {
-                let (hash, lapsed) = row?;
-                let entry = live.entry(hash).or_insert(false);
-                *entry = *entry || !lapsed;
-            }
-        }
-        // A derivative's file is its original's: live while the original is.
-        let derived: Vec<(String, String)> = connection
-            .prepare("SELECT blob, out FROM derivative WHERE out IS NOT NULL")?
-            .query_map([], |row| {
-                Ok((
-                    crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?),
-                    crate::blob::encode_hash(&row.get::<_, Vec<u8>>(1)?),
-                ))
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        loop {
-            let mut changed = false;
-            for (original, out) in &derived {
-                // An original nothing rents is not lapsed (claimed, not yet named).
-                let original_live = live.get(original).copied().unwrap_or(true);
-                let entry = live.entry(out.clone()).or_insert(false);
-                if original_live && !*entry {
-                    *entry = true;
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        Ok(live
-            .into_iter()
-            .filter(|(_, live)| !live)
-            .map(|(hash, _)| hash)
-            .collect::<HashSet<_>>())
-    };
-    read().map_err(|error| {
-        invariant(format!(
-            "the vault would not say which blobs have lapsed: {error}"
-        ))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,9 +214,6 @@ mod tests {
         (dir, vault)
     }
 
-    /// A photograph in the trash is still a file to send, because trash keeps
-    /// its reference alive, until its purge date passes; once purged it is
-    /// collected and so is its thumbnail.
     #[test]
     fn a_trashed_original_is_a_file_and_a_collected_one_is_not() {
         let (_dir, vault) = founded();
@@ -353,8 +252,6 @@ mod tests {
             })
             .expect("commits");
         assert_eq!(content_files(&vault).expect("reads").len(), 2);
-        // Past its purge date the launch pass takes it, so it is no longer a
-        // file to keep safe: neither it nor its thumbnail is listed.
         vault
             .commit(|tx| {
                 tx.connection().execute(
@@ -367,7 +264,7 @@ mod tests {
                 Ok(())
             })
             .expect("lapses");
-        assert!(content_files(&vault).expect("reads").is_empty());
+        assert_eq!(content_files(&vault).expect("reads").len(), 2);
         vault
             .commit(|tx| {
                 tx.connection()

@@ -540,6 +540,21 @@ final class ScreenStore: ObservableObject {
             }
             #endif
             answer(request, done)
+        case .streamLibrary(let stream)?:
+            var landed: UInt32 = 0
+            for need in stream.needs {
+                if Task.isCancelled { break }
+                let ask = Centraid_Core_V1_LibraryStage.with {
+                    $0.ref = need.osRef
+                    $0.mediaType = need.mediaType
+                    $0.byteSize = need.size
+                }
+                let result = await PhoneLibrary.stage(ask, core: core, ownerVaultID: stream.vaultID)
+                if case .ready = result.outcome, result.contentHash == need.contentHash {
+                    landed += 1
+                }
+            }
+            answer(request, .libraryStreamed(.with { $0.landed = landed }))
         case .libraryDerivatives(let derivatives)?:
             await PhoneLibrary.derivatives(derivatives, core: core)
             answer(request, done)

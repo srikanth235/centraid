@@ -735,6 +735,7 @@ pub fn pair(
                     &root_name,
                 ) {
                     Ok(restore) => {
+                        restore.entries().map_err(plane_error)?;
                         for node_name in
                             centraid_vault::backup::tree::nodes_of(&restore, &restore.root_ref)
                                 .unwrap_or_default()
@@ -747,10 +748,11 @@ pub fn pair(
                                 let _ = ledger.put_node(&node_name, &plain);
                             }
                         }
-                        let _ = centraid_vault::backup::snapshot::hydrate_blob_chunks_from_root(
+                        centraid_vault::backup::snapshot::hydrate_blob_chunks_from_root(
                             &ledger,
                             &restore.root_ref,
-                        );
+                        )
+                        .map_err(plane_error)?;
                     }
                     Err(error) => {
                         tracing::warn!(

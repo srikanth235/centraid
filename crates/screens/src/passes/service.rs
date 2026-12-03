@@ -64,6 +64,7 @@ enum Kind {
     Schedule,
     Noted,
     Load,
+    Stream,
 }
 
 struct Service {
@@ -128,9 +129,27 @@ impl Service {
                     let next = self.conductor.walked();
                     self.perform(next, ctx, out);
                 }
-                Action::Stream { .. } => {
-                    let next = self.conductor.streamed(0);
-                    self.perform(next, ctx, out);
+                Action::Stream { vault, needs } => {
+                    self.effect(
+                        Kind::Stream,
+                        wire::Effect {
+                            kind: Some(wire::effect::Kind::StreamLibrary(wire::StreamLibrary {
+                                vault_id: vault,
+                                needs: needs
+                                    .into_iter()
+                                    .map(|need| {
+                                        wire::NeededBytes {
+                            os_ref: need.os_ref, media_type: need.media_type, size: need.size,
+                            content_hash: centraid_vault::backup::naming::PlaintextHash::from_bytes(
+                                need.content_hash.as_slice().try_into().unwrap_or([0; 32])
+                            ).to_hex(),
+                        }
+                                    })
+                                    .collect(),
+                            })),
+                        },
+                        out,
+                    )
                 }
                 Action::Drain { vault, request } => {
                     self.conductor.record_pass(&vault, &request);
@@ -291,12 +310,17 @@ impl Service {
                     long: scheduled.taken.iter().any(|name| name == windows::NIGHT),
                 })
             }
+            Some(Outcome::LibraryStreamed(streamed)) => {
+                self.answered(&[Kind::Stream]);
+                self.conductor.streamed(streamed.landed)
+            }
             Some(Outcome::PassNoted(_)) => {
                 self.answered(&[Kind::Noted]);
                 Vec::new()
             }
             Some(Outcome::Failed(_)) => {
-                match self.answered(&[Kind::Schedule, Kind::Noted, Kind::Load]) {
+                match self.answered(&[Kind::Schedule, Kind::Noted, Kind::Load, Kind::Stream]) {
+                    Some(Kind::Stream) => self.conductor.streamed(0),
                     Some(Kind::Load) => {
                         self.loading = None;
                         self.replay(ctx, out);

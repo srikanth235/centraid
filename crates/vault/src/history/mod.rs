@@ -301,7 +301,6 @@ pub(crate) fn resolve_touched(
                                 out.stamp.insert(w.0.clone());
                                 out.reindex.insert(w.0);
                             } else if s.3 != w.3 || s.4 != w.4 {
-                                out.stamp.insert(w.0.clone());
                                 out.reindex.insert(w.0);
                             }
                         }

@@ -8,8 +8,7 @@
 //! `oroot`), computed from the node cache.
 //!
 //! The file carries `application_id = CBS2` ([`STATE_APPLICATION_ID`]) and a
-//! `user_version` that counts the rungs of `state_ladder/`, which is one:
-//! v0 has nothing to upgrade from.
+//! `user_version` that counts the applied rungs of `state_ladder/`.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -30,6 +29,7 @@ pub const STATE_APPLICATION_ID: i64 = 0x4342_5332;
 const LADDER: &[&str] = &[
     include_str!("state_ladder/001_founding.sql"),
     include_str!("state_ladder/002_discovery_removal.sql"),
+    include_str!("state_ladder/003_media_receipts.sql"),
 ];
 
 /// Whether a gateway can be reached, as the last pass found it (spec §4).
@@ -584,6 +584,10 @@ impl DeviceState {
     /// SQLite's refusal.
     pub fn confirm_records(&self, gateway_id: &str, head: &Name, now_ms: u64) -> Result<()> {
         self.connection.execute(
+            "DELETE FROM media_receipt WHERE gateway_id = ?1 AND root <> ?2",
+            params![gateway_id, head.as_bytes().as_slice()],
+        )?;
+        self.connection.execute(
             "UPDATE gateway SET conf = ?2, conf_ms = ?3, regressed = 0 WHERE gateway_id = ?1",
             params![gateway_id, head.as_bytes().as_slice(), signed(now_ms)],
         )?;
@@ -633,6 +637,10 @@ impl DeviceState {
     /// # Errors
     /// SQLite's refusal.
     pub fn withdraw(&self, gateway_id: &str) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM media_receipt WHERE gateway_id = ?1",
+            [gateway_id],
+        )?;
         self.connection.execute(
             "UPDATE gateway SET conf = NULL, conf_ms = NULL, troot = NULL, troot_ms = NULL,
                     oroot = NULL, oroot_ms = NULL WHERE gateway_id = ?1",
@@ -1070,6 +1078,55 @@ impl DeviceState {
             [name.as_bytes().as_slice()],
         )?;
         Ok(())
+    }
+
+    pub fn begin_records(&self, gateway: &str, target: &Name) -> Result<Option<Name>> {
+        let previous = self
+            .connection
+            .query_row(
+                "SELECT target FROM record_attempt WHERE gateway_id = ?1",
+                [gateway],
+                |row| row.get::<_, Vec<u8>>(0),
+            )
+            .optional()?;
+        self.connection.execute("INSERT INTO record_attempt(gateway_id, target) VALUES (?1, ?2) ON CONFLICT(gateway_id) DO UPDATE SET target = excluded.target", params![gateway, target.as_bytes().as_slice()])?;
+        previous.map(|bytes| name_from_bytes(&bytes)).transpose()
+    }
+
+    pub fn confirm_media_item(
+        &self,
+        gateway: &str,
+        root: &Name,
+        hash: &PlaintextHash,
+        class: Class,
+    ) -> Result<()> {
+        self.connection.execute(
+            "INSERT OR IGNORE INTO media_receipt(gateway_id, root, hash, class) VALUES (?1, ?2, ?3, ?4)",
+            params![gateway, root.as_bytes().as_slice(), hash.as_bytes().as_slice(), i64::from(class.byte())],
+        )?;
+        Ok(())
+    }
+
+    pub fn confirmed_media(
+        &self,
+        gateway: &str,
+        root: &Name,
+        class: Class,
+    ) -> Result<BTreeSet<PlaintextHash>> {
+        let mut statement = self.connection.prepare(
+            "SELECT hash FROM media_receipt WHERE gateway_id = ?1 AND root = ?2 AND class = ?3",
+        )?;
+        let rows = statement.query_map(
+            params![gateway, root.as_bytes().as_slice(), i64::from(class.byte())],
+            |row| row.get::<_, Vec<u8>>(0),
+        )?;
+        rows.map(|row| {
+            let raw: [u8; 32] = row?
+                .try_into()
+                .map_err(|_| invariant("a media receipt hash has the wrong length"))?;
+            Ok(PlaintextHash::from_bytes(raw))
+        })
+        .collect()
     }
 
     // ── the device row ──

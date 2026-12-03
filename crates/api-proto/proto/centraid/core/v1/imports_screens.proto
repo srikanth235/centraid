@@ -65,3 +65,12 @@ message LibraryDerivatives {
   // The tiers to render (`thumb`, `preview`), those the core does not hold.
   repeated string tiers = 3;
 }
+
+message StreamLibrary {
+  string vault_id = 1;
+  repeated NeededBytes needs = 2;
+}
+
+message LibraryStreamed {
+  uint32 landed = 1;
+}

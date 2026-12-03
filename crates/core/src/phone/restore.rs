@@ -1429,12 +1429,7 @@ impl Scan<'_> {
                     writer_tokens: Default::default(),
                 })))
             }
-            Err(error) => {
-                if let Some(dir) = &made {
-                    let _ = std::fs::remove_dir_all(dir);
-                }
-                Err(error)
-            }
+            Err(error) => Err(error),
         }
     }
 
@@ -1812,8 +1807,7 @@ impl Scan<'_> {
 
 /// Fetch the snapshot `head` names across all reachable `stores` and rebuild
 /// the vault at `file`, every check passed, then open it through the ladder
-/// once. **Any refusal removes the file**, so a snapshot this phone would not
-/// accept is never left for a shell to open.
+/// once. Verified partial ranges stay private until adoption succeeds.
 fn lay_down(
     stores: &[&dyn centraid_vault::backup::store::Store],
     keyring: &Keyring,
@@ -1821,9 +1815,8 @@ fn lay_down(
     file: &Path,
     index: u32,
 ) -> Result<Restored> {
-    discard(file);
     let name = Name::from_bytes(*head.as_bytes());
-    let outcome = Restore::open(&keyring.backup, stores, &name)
+    Restore::open(&keyring.backup, stores, &name)
         .map_err(RestoreError::from)
         .and_then(|restore| {
             // R3, PHASE 1: the pages are written, `db_hash` is verified when the root has one, the
@@ -1862,11 +1855,7 @@ fn lay_down(
             })?;
             vault.close()?;
             Ok(restored)
-        });
-    if outcome.is_err() {
-        discard(file);
-    }
-    outcome
+        })
 }
 
 /// A restored vault's device state and staging start over: they are derived from the vault the

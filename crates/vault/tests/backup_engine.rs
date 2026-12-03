@@ -595,7 +595,7 @@ fn a_photo_is_held_whole_only_when_every_chunk_is_reachable_from_oroot() {
 }
 
 #[test]
-fn the_commit_rule_is_asserted_when_a_gateway_leaves_a_frame_unanswered() {
+fn an_unanswered_record_is_retried_before_a_head_can_be_published() {
     struct Forgetful(MemoryStore);
     impl Store for Forgetful {
         fn gateway_id(&self) -> &str {
@@ -647,23 +647,22 @@ fn the_commit_rule_is_asserted_when_a_gateway_leaves_a_frame_unanswered() {
     rig.pair(&store);
     rig.snapshot(T0);
     let forgetful = Forgetful(store.clone());
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let env = rig.env(T0);
-        let mut pass = GatewayPass::new(&env, &forgetful).expect("a pass");
-        loop {
-            match pass.step() {
-                Ok(Step::Worked | Step::Restarted) => {}
-                other => return format!("{other:?}"),
-            }
+    let env = rig.env(T0);
+    let mut pass = GatewayPass::new(&env, &forgetful).expect("pass");
+    for _ in 0..100 {
+        if !matches!(pass.step().expect("step"), Step::Worked | Step::Restarted) {
+            break;
         }
-    }));
-    assert!(
-        outcome.is_err(),
-        "a debug build panics on a commit-rule violation"
-    );
+    }
     assert!(
         store.head().expect("head").is_none(),
-        "and the head was not set"
+        "an omitted acknowledgement cannot publish a checkpoint"
+    );
+    let mut retry = GatewayPass::new(&env, &forgetful).expect("retry");
+    while matches!(retry.step().expect("step"), Step::Worked | Step::Restarted) {}
+    assert!(
+        store.head().expect("head").is_some(),
+        "a new pass discovers the stored objects"
     );
 }
 

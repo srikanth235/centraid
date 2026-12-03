@@ -445,6 +445,7 @@ message Effect {
     DeleteModelFile delete_model_file = 1602;
     // ---- the shell: phone imports (1700-1899) ----
     LibraryDerivatives library_derivatives = 1704;
+    StreamLibrary stream_library = 1705;
     // ---- the shell (1000-1999) ----
     // Home asks the shell to act on the vaults the phone holds.
     VaultCommand vault_command = 1000;
@@ -761,6 +762,7 @@ message EffectResult {
     // ---- passes (1370-1399, lane H2) ----
     WindowsScheduled windows_scheduled = 1370;
     PassNoted pass_noted = 1373;
+    LibraryStreamed library_streamed = 1705;
   }
   // `OriginalFetched` and `FreeUpFacts`: the fetch and the count are Rust's.
   // `LibraryStreamed`: the camera roll reports to the pass service itself.

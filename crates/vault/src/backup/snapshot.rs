@@ -67,6 +67,7 @@ pub struct Options<'a> {
     pub restage_all: bool,
     /// Leave video originals out of the tree's originals class (thumbnails/posters are still kept).
     pub exclude_videos: bool,
+    pub defer_content: bool,
     pub bugs: super::engine::Bugs,
     /// Called once the pin has begun, before any range is read: a test commits here to prove
     /// what is written during a pin is carried to the next snapshot.
@@ -82,6 +83,7 @@ impl Options<'_> {
             force_full: false,
             restage_all: false,
             exclude_videos: false,
+            defer_content: false,
             bugs: super::engine::Bugs::none(),
             on_pin: None,
         }
@@ -166,6 +168,7 @@ fn entry_of(
     file: &files::ContentFile,
     size: u64,
     exclude_videos: bool,
+    defer_content: bool,
 ) -> Result<Entry> {
     let taken_at_ms = taken_at_ms_of(file);
     let excluded = exclude_videos && file.is_original() && file.video;
@@ -191,15 +194,20 @@ fn entry_of(
     } else {
         Class::Thumbnails
     };
-    let refs = match content::refs_of_from(blobs, keys, &file.h, size, class)? {
-        Some(refs) => {
-            if !refs.is_empty() {
-                state.put_blob_chunks(&file.h, class, &refs)?;
+    let known = state.blob_chunks(&file.h, class)?;
+    let refs = if !known.is_empty() || defer_content {
+        known
+    } else {
+        match content::refs_of_from(blobs, keys, &file.h, size, class)? {
+            Some(refs) => {
+                if !refs.is_empty() {
+                    state.put_blob_chunks(&file.h, class, &refs)?;
+                }
+                refs
             }
-            refs
+            None if size > 0 => state.blob_chunks(&file.h, class)?,
+            None => Vec::new(),
         }
-        None if size > 0 => state.blob_chunks(&file.h, class)?,
-        None => Vec::new(),
     };
     let (original, thumbnail) = if is_original {
         (refs, Vec::new())
@@ -626,7 +634,15 @@ fn take_unlocked_inner(
                 let had_prior_bytes = prior_entries.get(&h).is_some_and(|known| {
                     known.kind != EntryKind::ExcludedOriginal && known.has_bytes()
                 });
-                let entry = entry_of(blobs, keys, state, file, size, options.exclude_videos)?;
+                let entry = entry_of(
+                    blobs,
+                    keys,
+                    state,
+                    file,
+                    size,
+                    options.exclude_videos,
+                    options.defer_content,
+                )?;
                 if !excluded && entry.has_bytes() && !had_prior_bytes {
                     entries_new += 1;
                 }
