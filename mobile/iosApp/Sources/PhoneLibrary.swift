@@ -256,8 +256,9 @@ enum PhoneLibrary {
             break
         }
         var begin = StageDoor.Begin(mediaType: mediaType, byteSize: asked.byteSize)
+        // NOT MARKED EDITED (R-1127-5): an edit's ref names the `modificationDate` it was read
+        // at, which is the delete guard's witness, and the camera's file is a resource of its own.
         begin.osRef = asked.ref
-        begin.osEdited = LibraryRefs.witness(of: asked.ref) != nil
         begin.ownerVaultID = ownerVaultID
         let stageOutcome = await withTaskCancellationHandler {
             await StageDoor.stage(core, begin, read: { max in

@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import centraid.core.v1.HomeEvent
 import centraid.core.v1.NavEvent
 import centraid.core.v1.NavPopped
 import centraid.core.v1.NavPush
@@ -99,6 +100,38 @@ internal class RustRoot {
     private fun select(tab: String) {
         val runtime = screens ?: return
         scope?.launch { runtime.navigate(NavEvent(select_tab = NavSelectTab(tab = tab))) }
+    }
+
+    internal fun backupStatusNowMs(status: ShellBackupStatus): Long = status.now_ms
+
+    internal fun changedTables(change: DataChanged): List<String> = change.tables
+
+    internal fun isVaultResting(vault: HeldVault): Boolean = vault.resting
+
+    internal fun isHoldingsLoaded(holdings: centraid.core.v1.Holdings): Boolean = holdings.loaded
+
+    internal fun backupLineConfirmed(line: centraid.core.v1.BackupLine): Long = line.confirmed
+
+    internal fun chatCardEntity(card: centraid.core.v1.ChatCard): String = card.entity
+
+    internal fun isWordsDismissed(
+        make: centraid.core.v1.WordsMakeEvent?,
+        enter: centraid.core.v1.WordsEnterEvent?,
+        show: centraid.core.v1.WordsShowEvent?,
+    ): Boolean = make?.dismissed != null || enter?.dismissed != null || show?.dismissed != null
+
+    fun askRestore() {
+        val runtime = screens ?: return
+        scope?.launch {
+            val root = runtime.navigation.value?.tabs?.firstOrNull { it.tab == TAB }?.entries?.firstOrNull()?.instance ?: return@launch
+            runtime.send(root, ScreenEvent(home = HomeEvent(restore = HomeEvent.RestorePressed())))
+        }
+    }
+
+    private fun popToRoot() {
+        val runtime = screens ?: return
+        val tab = activeTab()
+        scope?.launch { runtime.navigate(NavEvent(pop_to_root = centraid.core.v1.NavPopToRoot(tab = tab))) }
     }
 
     @Composable

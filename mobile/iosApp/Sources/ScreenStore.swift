@@ -618,6 +618,34 @@ final class ScreenStore: ObservableObject {
         return failed
     }
 
+    static func isResting(_ vault: Centraid_Core_V1_HeldVault) -> Bool {
+        vault.resting
+    }
+
+    static func confirmedCount(_ line: Centraid_Core_V1_BackupLine) -> UInt64 {
+        line.confirmed
+    }
+
+    static func statusTimestampMs(_ status: Centraid_Core_V1_ShellBackupStatus) -> Int64 {
+        status.nowMs
+    }
+
+    static func changedTables(_ changed: Centraid_Core_V1_DataChanged) -> [String] {
+        changed.tables
+    }
+
+    static func isHoldingsLoaded(_ holdings: Centraid_Core_V1_Holdings) -> Bool {
+        holdings.loaded
+    }
+
+    static func chatCardApp(_ card: Centraid_Core_V1_ChatCard) -> String {
+        card.app
+    }
+
+    static func chatCardEntity(_ card: Centraid_Core_V1_ChatCard) -> String {
+        card.entity
+    }
+
     /// Stores per-device habits in non-synchronizing Keychain entries.
     private static func keychain(_ operation: Centraid_Core_V1_KeychainOp) -> Centraid_Core_V1_EffectResult.OneOf_Outcome {
         let query: [String: Any] = [

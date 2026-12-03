@@ -152,9 +152,9 @@ pub struct Floors {
     pub swift: usize,
 }
 
-// Ratcheted to 947 after including assist.proto in the native shell parity census.
+// Ratcheted to 906 after #1241 removed 41 superseded proto items from the census.
 const FLOORS: Floors = Floors {
-    items: 947,
+    items: 906,
     kotlin: 50,
     swift: 50,
 };

@@ -53,6 +53,13 @@ pub const REGISTER: &[Entry] = &[
         ),
     ),
     (
+        "ScheduleNotifications.live_ids",
+        platform(
+            Shell::Android,
+            "Android's alarm manager can fire a timed alarm late, so it keeps an undelivered alarm only while Rust still lists it live; iOS hands a calendar trigger to the system, which fires or drops it itself, and withdraws delivered cards only by `cancel_delivered_ids`",
+        ),
+    ),
+    (
         "ScheduleNotifications.channel_name",
         platform(
             Shell::Android,

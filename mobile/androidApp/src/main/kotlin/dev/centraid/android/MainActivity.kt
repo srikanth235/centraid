@@ -10,6 +10,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -170,6 +171,13 @@ public class MainActivity : FragmentActivity() {
                         .safeDrawingPadding(),
                 ) {
                     val damaged by AppSession.damaged.collectAsState()
+                    val restoreAsked by AppSession.restoreAsked.collectAsState()
+                    LaunchedEffect(session, restoreAsked) {
+                        if (session != null && restoreAsked) {
+                            rust.askRestore()
+                            AppSession.restoreAskTold()
+                        }
+                    }
                     if (session != null) {
                         rust.Content(phoneDark = phoneDark)
                     } else if (damaged) {
