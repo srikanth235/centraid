@@ -433,15 +433,15 @@ impl crate::file::Vault {
         })
     }
 
-    /// The item and field ids of every live item's sealed password, for the core's reuse comparison.
-    /// Ids only: the core opens each cell under the live session and compares in memory.
+    /// The item id, field id and ciphertext of every live item's sealed password, for the core's reuse
+    /// comparison and to tell whether any of them changed. Ciphertext only: the core opens each cell under the live session and compares in memory.
     ///
     /// # Errors
     /// A failed read.
-    pub fn locker_password_fields(&self) -> crate::error::Result<Vec<(String, String)>> {
+    pub fn locker_password_fields(&self) -> crate::error::Result<Vec<(String, String, String)>> {
         self.read(|connection| {
             let mut statement = connection.prepare(
-                "SELECT f.item_id, f.id
+                "SELECT f.item_id, f.id, f.value_sealed
                    FROM locker_item_field f
                    JOIN entity i ON i.id = f.item_id
                   WHERE f.field_key = 'password' AND f.single = 1
@@ -451,7 +451,11 @@ impl crate::file::Vault {
             )?;
             let ids = statement
                 .query_map([], |row| {
-                    Ok((crate::id::get_id(row, 0)?, crate::id::get_id(row, 1)?))
+                    Ok((
+                        crate::id::get_id(row, 0)?,
+                        crate::id::get_id(row, 1)?,
+                        row.get::<_, String>(2)?,
+                    ))
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             Ok(ids)

@@ -1080,7 +1080,9 @@ impl crate::rooms::RoomCtx for HandleState {
                 detail: "Locker is locked".to_owned(),
             });
         }
-        let ids = {
+        use std::sync::atomic::Ordering;
+        let epoch = self.locker_epoch.load(Ordering::SeqCst);
+        let cells = {
             let vault = self
                 .vault
                 .lock()
@@ -1095,12 +1097,22 @@ impl crate::rooms::RoomCtx for HandleState {
                     detail: error.to_string(),
                 })?
         };
+        if let Some(cached) = self
+            .locker_shared_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|cached| cached.epoch == epoch && cached.cells == cells)
+        {
+            return Ok(cached.shared.clone());
+        }
         let mut opened: Vec<(zeroize::Zeroizing<String>, String)> = Vec::new();
-        for (id, field_id) in ids {
-            if let Ok(password) = self.locker_open_live_field(&id, &field_id, false, |vault| {
-                vault.locker_sealed_field_cell(&id, &field_id)
+        for (id, field_id, _) in &cells {
+            self.locker_password_opens.fetch_add(1, Ordering::Relaxed);
+            if let Ok(password) = self.locker_open_live_field(id, field_id, false, |vault| {
+                vault.locker_sealed_field_cell(id, field_id)
             }) {
-                opened.push((password, id));
+                opened.push((password, id.clone()));
             }
         }
         opened.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
@@ -1115,6 +1127,17 @@ impl crate::rooms::RoomCtx for HandleState {
                 shared.extend(opened[start..end].iter().map(|(_, id)| id.clone()));
             }
             start = end;
+        }
+        drop(opened);
+        if self.locker_epoch.load(Ordering::SeqCst) == epoch {
+            *self
+                .locker_shared_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(SharedPasswordCache {
+                epoch,
+                cells,
+                shared: shared.clone(),
+            });
         }
         Ok(shared)
     }
@@ -1300,6 +1323,7 @@ impl crate::rooms::RoomCtx for HandleState {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
+        self.drop_shared_password_cache();
         Ok(())
     }
 
@@ -1676,7 +1700,30 @@ impl crate::rooms::RoomCtx for HandleState {
     }
 }
 
+/// The reuse comparison kept for one open Locker session: the sealed password cells it was made
+/// from and the item ids that share a password. In memory only, never a plaintext.
+pub(crate) struct SharedPasswordCache {
+    epoch: u64,
+    cells: Vec<(String, String, String)>,
+    shared: Vec<String>,
+}
+
 impl HandleState {
+    fn drop_shared_password_cache(&self) {
+        self.locker_shared_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+    }
+
+    /// How many password fields the reuse comparison has opened since this core started.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn locker_password_opens(&self) -> u64 {
+        self.locker_password_opens
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Whether Locker is open, locking it first when it sat idle past [`LOCKER_IDLE_MS`]; `touch`
     /// counts this call as use.
     ///
@@ -1692,6 +1739,7 @@ impl HandleState {
         };
         if now.saturating_sub(open.touched_ms) >= crate::handle::LOCKER_IDLE_MS {
             session.take();
+            self.drop_shared_password_cache();
             self.locker_epoch.store(
                 crate::handle::next_locker_epoch(),
                 std::sync::atomic::Ordering::SeqCst,

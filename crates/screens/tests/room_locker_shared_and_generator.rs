@@ -182,3 +182,84 @@ fn the_editor_draws_a_password_of_the_chosen_length_and_never_judges_it() {
         );
     }
 }
+
+fn edit_password(handle: &Handle, item: &str, password: &str, key: &str) {
+    let field_id = centraid_vault::commands::locker::field_id_of(item, "password");
+    let (ciphertext, key_id) = handle
+        .locker_seal_field(&field_id, password)
+        .expect("seal under the open session");
+    let outcome = handle
+        .command(
+            "locker.edit_item",
+            &json!({
+                "item_id": item,
+                "fields": [{
+                    "field_id": field_id,
+                    "field_key": "password",
+                    "value": ciphertext,
+                    "key_id": key_id,
+                    "changed": true
+                }]
+            }),
+            key,
+        )
+        .expect("command runs");
+    assert_eq!(outcome.status, centraid_vault::CommandStatus::Executed);
+}
+
+#[test]
+fn the_comparison_is_made_once_per_session_and_again_only_when_a_password_or_the_item_set_changes()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    handle.locker_unlock().expect("unlock");
+    add(&handle, A, "Bank", "same-password-1");
+    add(&handle, B, "Forum", "same-password-1");
+    add(&handle, C, "Mail", "another-password-2");
+
+    open(&handle, "locker");
+    assert_eq!(
+        handle.locker_password_opens(),
+        3,
+        "the first build opens each password once"
+    );
+    open(&handle, "locker");
+    open(&handle, "locker");
+    assert_eq!(
+        handle.locker_password_opens(),
+        3,
+        "later builds open nothing"
+    );
+
+    edit_password(&handle, C, "same-password-1", "edit-c");
+    let home = text(&open(&handle, "locker"));
+    assert!(home.contains("3 logins share a password"), "{home}");
+    assert_eq!(
+        handle.locker_password_opens(),
+        6,
+        "an edit is one new comparison"
+    );
+    open(&handle, "locker");
+    assert_eq!(handle.locker_password_opens(), 6);
+
+    let outcome = handle
+        .command("entity.trash", &json!({ "id": C }), "trash-c")
+        .expect("trash");
+    assert_eq!(outcome.status, centraid_vault::CommandStatus::Executed);
+    let home = text(&open(&handle, "locker"));
+    assert!(home.contains("2 logins share a password"), "{home}");
+    assert_eq!(
+        handle.locker_password_opens(),
+        8,
+        "an item leaving is one new comparison"
+    );
+
+    handle.locker_lock().expect("lock");
+    handle.locker_unlock().expect("unlock again");
+    open(&handle, "locker");
+    assert_eq!(
+        handle.locker_password_opens(),
+        10,
+        "a relock drops the comparison"
+    );
+}
