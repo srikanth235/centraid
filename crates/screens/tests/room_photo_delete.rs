@@ -106,7 +106,6 @@ fn stage(handle: &Handle, media_type: &str, bytes: &[u8], os_ref: &str) -> wire:
     staged
 }
 
-const CAMERA_PHOTO: &str = "01900000-0000-7000-8000-000000009301";
 const OWN_PHOTO: &str = "01900000-0000-7000-8000-000000009302";
 
 fn add_photo(handle: &Handle, id: &str, bytes: &[u8], os_ref: &str) {
@@ -135,6 +134,66 @@ fn add_photo(handle: &Handle, id: &str, bytes: &[u8], os_ref: &str) {
     if !os_ref.is_empty() {
         stage(handle, "image/png", bytes, os_ref);
     }
+}
+
+/// A photograph the way the camera-roll follower makes one: bytes staged under a library ref, then a
+/// pass that states the record. Returns the photograph's id.
+fn add_roll_photo(handle: &Handle, bytes: &[u8], os_ref: &str) -> String {
+    let staged = stage(handle, "image/png", bytes, os_ref);
+    let done = handle
+        .command(
+            "follow.camera_roll",
+            &json!({
+                "origin": {"ref": "camera-roll", "label": "Camera roll", "device_id": "this-phone"},
+                "records": [{
+                    "external_id": os_ref,
+                    "device_id": "this-phone",
+                    "size": bytes.len(),
+                    "fields": {
+                        "blob": staged.content_hash,
+                        "media_type": "image/png",
+                        "form": "photo",
+                        "taken_at": "2026-11-20T10:15:00.000Z"
+                    }
+                }],
+                "complete": false
+            }),
+            os_ref,
+        )
+        .expect("follow.camera_roll");
+    assert_eq!(
+        done.status,
+        centraid_vault::CommandStatus::Executed,
+        "{:?}",
+        done.reason
+    );
+    let reader = reader(handle);
+    let tiles = reader
+        .run(&photo_reads::LIBRARY, &Args::new())
+        .expect("library read")
+        .rows;
+    tiles
+        .into_iter()
+        .map(|tile| tile.id)
+        .find(|id| live_blob(handle, id).as_deref() == Some(staged.content_hash.as_str()))
+        .expect("the follower's photograph")
+}
+
+fn reader(handle: &Handle) -> Reader {
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    Reader::open(path).expect("the vault reads")
+}
+
+/// Whether the review lists the photograph: marked gone from the roll and not in the trash.
+fn in_review(handle: &Handle, id: &str) -> bool {
+    reader(handle)
+        .run(&photo_reads::ROLL_GONE, &Args::new())
+        .expect("roll gone read")
+        .rows
+        .iter()
+        .any(|row| row.id == id)
 }
 
 fn open_viewer(handle: &Handle, id: &str) -> wire::RoomShown {
@@ -212,11 +271,11 @@ fn trashed(handle: &Handle, id: &str) -> bool {
 fn a_camera_roll_photo_asks_once_and_deletes_from_the_phone_only_when_the_phone_confirms() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
-    add_photo(&handle, CAMERA_PHOTO, TINY_PNG, "library-item-1");
-    let blob = live_blob(&handle, CAMERA_PHOTO).expect("the photo");
+    let camera = add_roll_photo(&handle, TINY_PNG, "library-item-1");
+    let blob = live_blob(&handle, &camera).expect("the photo");
     assert_eq!(library_refs(&handle, &blob), 1);
 
-    let viewer = open_viewer(&handle, CAMERA_PHOTO);
+    let viewer = open_viewer(&handle, &camera);
     let asked = send(&handle, viewer.instance, tap("viewer/verb/trash"));
     let sheet = asked.shown.last().expect("the delete sheet is shown");
     let sheet_room = sheet.room.as_ref().expect("room");
@@ -231,7 +290,7 @@ fn a_camera_roll_photo_asks_once_and_deletes_from_the_phone_only_when_the_phone_
         "{text}"
     );
     assert!(text.contains("Remove from Centraid only"), "{text}");
-    assert!(!trashed(&handle, CAMERA_PHOTO), "asking deletes nothing");
+    assert!(!trashed(&handle, &camera), "asking deletes nothing");
 
     let both = send(&handle, sheet.instance, tap("delete/both"));
     let effect = both
@@ -245,7 +304,7 @@ fn a_camera_roll_photo_asks_once_and_deletes_from_the_phone_only_when_the_phone_
     assert_eq!(request.items.len(), 1);
     assert_eq!(request.items[0].os_ref, "library-item-1");
     assert!(
-        !trashed(&handle, CAMERA_PHOTO),
+        !trashed(&handle, &camera),
         "nothing is trashed before the phone confirms"
     );
 
@@ -263,13 +322,25 @@ fn a_camera_roll_photo_asks_once_and_deletes_from_the_phone_only_when_the_phone_
     );
     assert!(!confirmed.shown.is_empty());
     assert!(
-        trashed(&handle, CAMERA_PHOTO),
+        trashed(&handle, &camera),
         "the photo is in Centraid's trash"
+    );
+    assert!(
+        !in_review(&handle, &camera),
+        "trashed, so not in the review"
+    );
+    let restored = handle
+        .command("entity.restore", &json!({ "ids": [camera] }), "restore")
+        .expect("restore");
+    assert_eq!(restored.status, centraid_vault::CommandStatus::Executed);
+    assert!(
+        in_review(&handle, &camera),
+        "restored, it is marked gone from the roll and listed"
     );
     assert_eq!(
         library_refs(&handle, &blob),
-        0,
-        "the ledger no longer holds the phone's copy"
+        1,
+        "released is Free up space's alone: the ledger is untouched"
     );
 }
 
@@ -278,10 +349,10 @@ fn removing_from_centraid_only_leaves_the_phones_copy_and_a_cancelled_phone_conf
  {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
-    add_photo(&handle, CAMERA_PHOTO, TINY_PNG, "library-item-1");
-    let blob = live_blob(&handle, CAMERA_PHOTO).expect("the photo");
+    let camera = add_roll_photo(&handle, TINY_PNG, "library-item-1");
+    let blob = live_blob(&handle, &camera).expect("the photo");
 
-    let viewer = open_viewer(&handle, CAMERA_PHOTO);
+    let viewer = open_viewer(&handle, &camera);
     let asked = send(&handle, viewer.instance, tap("viewer/verb/trash"));
     let sheet = asked.shown.last().expect("the delete sheet");
     let both = send(&handle, sheet.instance, tap("delete/both"));
@@ -302,11 +373,12 @@ fn removing_from_centraid_only_leaves_the_phones_copy_and_a_cancelled_phone_conf
             )),
         }),
     );
-    assert!(!trashed(&handle, CAMERA_PHOTO), "a cancel changes nothing");
+    assert!(!trashed(&handle, &camera), "a cancel changes nothing");
     assert_eq!(library_refs(&handle, &blob), 1);
 
+    assert!(!in_review(&handle, &camera));
     send(&handle, sheet.instance, tap("delete/only"));
-    assert!(trashed(&handle, CAMERA_PHOTO));
+    assert!(trashed(&handle, &camera));
     assert_eq!(
         library_refs(&handle, &blob),
         1,
@@ -329,4 +401,132 @@ fn a_photo_not_from_the_camera_roll_gets_the_plain_trash() {
         "no question for a photo the phone does not hold"
     );
     assert!(trashed(&handle, OWN_PHOTO));
+}
+
+fn follow_pass(handle: &Handle, complete: bool, refs: &[&str]) {
+    let records: Vec<serde_json::Value> = refs
+        .iter()
+        .map(|os_ref| {
+            let hash = stage(handle, "image/png", os_ref.as_bytes(), os_ref).content_hash;
+            json!({
+                "external_id": os_ref,
+                "device_id": "this-phone",
+                "size": os_ref.len(),
+                "fields": {
+                    "blob": hash,
+                    "media_type": "image/png",
+                    "form": "photo",
+                    "taken_at": "2026-11-20T10:15:00.000Z"
+                }
+            })
+        })
+        .collect();
+    let done = handle
+        .command(
+            "follow.camera_roll",
+            &json!({
+                "origin": {"ref": "camera-roll", "label": "Camera roll", "device_id": "this-phone"},
+                "records": records,
+                "complete": complete
+            }),
+            &format!("pass-{complete}-{}", refs.len()),
+        )
+        .expect("follow.camera_roll");
+    assert_eq!(
+        done.status,
+        centraid_vault::CommandStatus::Executed,
+        "{:?}",
+        done.reason
+    );
+}
+
+fn review(handle: &Handle) -> String {
+    let shown = room_call(
+        handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "photos/roll-gone".to_owned(),
+            tab: "photos".to_owned(),
+            root: true,
+            platform: "ios".to_owned(),
+            photo_delete_supported: true,
+            ..Default::default()
+        }),
+    )
+    .remove(0);
+    centraid_screens::room::snapshot::render(shown.room.as_ref().expect("room"))
+}
+
+#[test]
+fn the_review_lists_only_what_a_complete_read_lost_and_delete_here_or_keep_settles_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let refs: Vec<String> = (0..12).map(|n| format!("lib-{n}")).collect();
+    let all: Vec<&str> = refs.iter().map(String::as_str).collect();
+    follow_pass(&handle, true, &all);
+    assert!(review(&handle).contains("Nothing was deleted on your phone"));
+
+    // A partial read, or one that lost most of what the vault follows, marks nothing.
+    follow_pass(&handle, false, &all[..1]);
+    follow_pass(&handle, true, &all[..1]);
+    assert!(review(&handle).contains("Nothing was deleted on your phone"));
+
+    // A complete read that lost two is believed.
+    follow_pass(&handle, true, &all[..10]);
+    let listed = review(&handle);
+    assert_eq!(listed.matches("row #roll/").count(), 2, "{listed}");
+
+    let id = listed
+        .split("row #roll/")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("a listed photo")
+        .to_owned();
+    let shown = room_call(
+        &handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "photos/roll-gone".to_owned(),
+            tab: "photos".to_owned(),
+            root: true,
+            platform: "ios".to_owned(),
+            photo_delete_supported: true,
+            ..Default::default()
+        }),
+    )
+    .remove(0);
+    let kept = send(&handle, shown.instance, tap(&format!("roll/{id}/keep")));
+    assert!(!kept.shown.is_empty());
+    assert_eq!(
+        review(&handle).matches("row #roll/").count(),
+        1,
+        "kept leaves the review"
+    );
+
+    let left = review(&handle);
+    let remaining = left
+        .split("row #roll/")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("one photo is left")
+        .to_owned();
+    assert_ne!(remaining, id);
+    let shown = room_call(
+        &handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "photos/roll-gone".to_owned(),
+            tab: "photos".to_owned(),
+            root: true,
+            platform: "ios".to_owned(),
+            photo_delete_supported: true,
+            ..Default::default()
+        }),
+    )
+    .remove(0);
+    send(&handle, shown.instance, tap("roll/delete-all"));
+    assert!(trashed(&handle, &remaining));
+    assert!(!trashed(&handle, &id), "a kept photo stays");
+    let after = review(&handle);
+    assert!(
+        after.contains("Nothing was deleted on your phone"),
+        "a trashed photo is not listed: {after}"
+    );
 }

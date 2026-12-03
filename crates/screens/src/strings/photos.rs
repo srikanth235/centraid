@@ -173,6 +173,15 @@ catalog! {
     plain delete_phone_body = ("It is in this phone's camera roll too. This phone asks you to confirm before it deletes there.", "It is in this phone's camera roll too. This phone asks you to confirm before it deletes there.");
     plain delete_phone_both = ("Delete from Centraid and this phone", "Delete from Centraid and this phone");
     plain delete_phone_only = ("Remove from Centraid only", "Remove from Centraid only");
+    plain delete_phone_done = ("Moved to trash. The phone's copy is in its Recently Deleted.", "Moved to trash. The phone's copy is in its Recently Deleted.");
+    plain roll_gone_entry = ("Deleted on your phone", "Deleted on your phone");
+    plain roll_gone_body = ("These photos are no longer in your camera roll. Centraid still has them.", "These photos are no longer in your camera roll. Centraid still has them.");
+    plain roll_gone_empty = ("Nothing was deleted on your phone.", "Nothing was deleted on your phone.");
+    plain roll_gone_preview = ("Only a preview is left.", "Only a preview is left.");
+    plain roll_gone_delete = ("Delete here too", "Delete here too");
+    plain roll_gone_keep = ("Keep", "Keep");
+    plain roll_gone_deleted = ("Moved to trash", "Moved to trash");
+    plain roll_gone_kept = ("Kept in Centraid", "Kept in Centraid");
     plain delete_phone_failed = ("Could not delete from this phone. Nothing was removed.", "Could not delete from this phone. Nothing was removed.");
     counted purge_photos_title = ("Delete this photo forever?", "Delete {n} photos forever?");
     plain purge_goes_too = ("Captions, tags and album entries go too.", "Captions, tags and album entries go too.");
