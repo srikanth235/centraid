@@ -2116,6 +2116,7 @@ impl RoomScreen for DocDetail {
         {
             content.push(connected.linked);
             content.extend(connected.mentioned);
+            content.extend(connected.around);
         }
 
         if let Ok(head) = b.run(

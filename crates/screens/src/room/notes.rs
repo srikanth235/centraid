@@ -2247,6 +2247,7 @@ impl RoomScreen for NoteLinkedSheet {
         ) {
             content.push(connected.linked);
             content.extend(connected.mentioned);
+            content.extend(connected.around);
         }
         room(wire::RoomKind::Sheet, &self.key())
             .title(&title)

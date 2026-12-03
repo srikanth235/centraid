@@ -2009,6 +2009,7 @@ impl RoomScreen for PersonDetail {
         {
             blocks_out.push(connected.linked);
             blocks_out.extend(connected.mentioned);
+            blocks_out.extend(connected.around);
         }
 
         blocks_out.push(notes_block);

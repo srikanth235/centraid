@@ -237,6 +237,17 @@ catalog! {
     plain link_kind_locker_item = ("Locker item", "Locker item");
     plain link_kind_item = ("Item", "Item");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
+    plain around_heading = ("Around this", "Around this");
+    plain around_link = ("Link", "Link");
+    plain around_hide = ("Hide", "Hide");
+    plain around_why_person = ("Same person", "Same person");
+    plain around_why_place = ("Same place", "Same place");
+    plain around_why_time = ("Around the same time", "Around the same time");
+    plain around_hidden_row = ("Hidden suggestions", "Hidden suggestions");
+    plain around_hidden_title = ("Hidden suggestions", "Hidden suggestions");
+    plain around_hidden_note = ("These stay out of Around this until you show them again.", "These stay out of Around this until you show them again.");
+    plain around_show_again = ("Show again", "Show again");
+    plain around_hidden_none = ("Nothing is hidden.", "Nothing is hidden.");
     plain link_search_label = ("Find an item", "Find an item");
     plain link_results = ("Matching items", "Matching items");
     plain link_no_results = ("No matching items", "No matching items");

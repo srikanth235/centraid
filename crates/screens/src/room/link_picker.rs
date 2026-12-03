@@ -23,7 +23,14 @@ const SEARCH_LIMIT: usize = 30;
 pub struct Connected {
     pub linked: wire::RoomBlock,
     pub mentioned: Option<wire::RoomBlock>,
+    /// "Around this": derived suggestions (a shared person, the same place, about the same time),
+    /// each with a "…" key to Link or Hide it, and the way to the pairs the member hid.
+    pub around: Option<wire::RoomBlock>,
 }
+
+/// How many suggestions a page shows, and how wide "about the same time" is, each side.
+const AROUND_SHOWN: usize = 6;
+const AROUND_WINDOW_MS: i64 = 12 * 3_600_000;
 
 /// # Errors
 /// The sentence of the read that failed.
@@ -101,7 +108,216 @@ pub fn connected(
             .collect();
         blocks::mentioned_in(&shared::footer_mentioned(EN), rows)
     });
-    Ok(Connected { linked, mentioned })
+    let around = around(b, id)?;
+    Ok(Connected {
+        linked,
+        mentioned,
+        around,
+    })
+}
+
+/// The window of time around an anchor, in milliseconds, from its instant or its written day.
+fn anchor_ms(anchor: &entity_reads::AroundAnchor) -> Option<i64> {
+    if let Some(ms) = anchor.ms {
+        return Some(ms);
+    }
+    let text = anchor.text.as_deref()?;
+    let days = crate::kit::civil::epoch_day_of(text.get(..10)?)?;
+    let part = |range: std::ops::Range<usize>| -> i64 {
+        text.get(range)
+            .and_then(|digits| digits.parse().ok())
+            .unwrap_or(0)
+    };
+    Some(days * 86_400_000 + part(11..13) * 3_600_000 + part(14..16) * 60_000)
+}
+
+fn around(b: &mut Build<'_>, id: &str) -> Result<Option<wire::RoomBlock>, String> {
+    let page = Args::new().text("id", id);
+    let kind = b
+        .run(&entity_reads::META_BY_ID, &page)
+        .map_err(|refused| refused.0)?
+        .rows
+        .into_iter()
+        .next()
+        .map(|meta| meta.kind);
+    // A Locker item is never suggested and has no suggestions: what it holds stays where it is.
+    if kind.as_deref().is_none_or(|kind| kind == "locker_item") {
+        return Ok(None);
+    }
+    let anchor = b
+        .run(&entity_reads::AROUND_ANCHOR, &page)
+        .map_err(|refused| refused.0)?
+        .rows
+        .into_iter()
+        .next();
+    let mut found: Vec<entity_reads::AroundCandidate> = b
+        .run(&entity_reads::AROUND_PEOPLE, &page)
+        .map_err(|refused| refused.0)?
+        .rows;
+    if let Some(place) = anchor.as_ref().and_then(|anchor| anchor.place.as_deref()) {
+        found.extend(
+            b.run(
+                &entity_reads::AROUND_PLACE,
+                &Args::new().text("id", id).text("place", place),
+            )
+            .map_err(|refused| refused.0)?
+            .rows,
+        );
+    }
+    if let Some(at) = anchor.as_ref().and_then(anchor_ms) {
+        let (from, to) = (at - AROUND_WINDOW_MS, at + AROUND_WINDOW_MS);
+        let iso = |ms: i64| centraid_vault::clock::format_iso_ms(ms);
+        let (from_iso, to_iso) = (iso(from), iso(to));
+        let args = Args::new()
+            .text("id", id)
+            .text("from_text", from_iso.get(..16).unwrap_or(&from_iso))
+            .text("to_text", to_iso.get(..16).unwrap_or(&to_iso))
+            .day("from_day", from_iso.get(..10).unwrap_or(&from_iso))
+            .day("to_day", to_iso.get(..10).unwrap_or(&to_iso))
+            .int("from_ms", from)
+            .int("to_ms", to);
+        found.extend(
+            b.run(&entity_reads::AROUND_TIME, &args)
+                .map_err(|refused| refused.0)?
+                .rows,
+        );
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    found.retain(|candidate| seen.insert(candidate.id.clone()));
+    found.truncate(AROUND_SHOWN);
+    let mut rows = Vec::new();
+    for candidate in found {
+        let Some(target) = b
+            .run(
+                &entity_reads::META_BY_ID,
+                &Args::new().text("id", &candidate.id),
+            )
+            .map_err(|refused| refused.0)?
+            .rows
+            .into_iter()
+            .next()
+        else {
+            continue;
+        };
+        let why = match candidate.why {
+            "person" => shared::around_why_person(EN),
+            "place" => shared::around_why_place(EN),
+            _ => shared::around_why_time(EN),
+        };
+        let items = vec![
+            blocks::menu_item(
+                &mut b.sel,
+                &format!("around/{}/link", target.id),
+                &shared::around_link(EN),
+                Handler::Act(Act::new("link.add", json!({"a": id, "b": target.id}))),
+            ),
+            blocks::menu_item(
+                &mut b.sel,
+                &format!("around/{}/hide", target.id),
+                &shared::around_hide(EN),
+                Handler::Act(Act::new(
+                    "link.hide_around",
+                    json!({"a": id, "b": target.id}),
+                )),
+            ),
+        ];
+        let menu = blocks::menu(
+            &format!("around/{}/menu", target.id),
+            vec![blocks::menu_section("", items)],
+            &mut b.sel,
+        );
+        rows.push(
+            blocks::row(
+                &mut b.sel,
+                &format!("around/{}", target.id),
+                &target.title,
+                Handler::Open(super::home::route_for_entity(&target.kind, &target.id)),
+            )
+            .meta(&format!("{} · {why}", kind_word(&target.kind)))
+            .menu_key(menu)
+            .build(),
+        );
+    }
+    let hidden = b
+        .run(&entity_reads::AROUND_HIDDEN, &page)
+        .map_err(|refused| refused.0)?
+        .rows;
+    if !hidden.is_empty() {
+        rows.push(
+            blocks::row(
+                &mut b.sel,
+                "around/hidden",
+                &shared::around_hidden_row(EN),
+                Handler::Open(format!("around/hidden/{id}")),
+            )
+            .chevron()
+            .trailing(&hidden.len().to_string(), wire::RoomTone::Unspecified)
+            .build(),
+        );
+    }
+    Ok((!rows.is_empty()).then(|| blocks::mentioned_in(&shared::around_heading(EN), rows)))
+}
+
+/// The pairs the member hid from one item's "Around this", each with the way back.
+struct AroundHidden {
+    id: String,
+}
+
+pub fn registry() -> super::screen::Registry {
+    super::screen::Registry::new().with(Box::new(|key| {
+        key.strip_prefix("around/hidden/")
+            .map(|id| Box::new(AroundHidden { id: id.to_owned() }) as Box<dyn RoomScreen>)
+    }))
+}
+
+impl RoomScreen for AroundHidden {
+    fn key(&self) -> String {
+        format!("around/hidden/{}", self.id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let hidden = match b.run(
+            &entity_reads::AROUND_HIDDEN,
+            &Args::new().text("id", &self.id),
+        ) {
+            Ok(answer) => answer.rows,
+            Err(refused) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&shared::around_hidden_title(EN))
+                    .back(&mut b.sel, &shared::around_heading(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let mut content = vec![blocks::prose(&shared::around_hidden_note(EN))];
+        if hidden.is_empty() {
+            content.push(blocks::prose(&shared::around_hidden_none(EN)));
+        }
+        for other in hidden {
+            content.push(
+                blocks::row(
+                    &mut b.sel,
+                    &format!("hidden/{}", other.id),
+                    &other.title,
+                    Handler::Act(Act::new(
+                        "link.unhide_around",
+                        json!({"a": &self.id, "b": other.id}),
+                    )),
+                )
+                .trailing(&shared::around_show_again(EN), wire::RoomTone::Unspecified)
+                .into_block(),
+            );
+        }
+        room(wire::RoomKind::PushedPage, &self.key())
+            .title(&shared::around_hidden_title(EN))
+            .back(&mut b.sel, &shared::around_heading(EN))
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, _: &mut Event<'_>, _: &str, _: &Input) -> Outcome {
+        Outcome::default()
+    }
 }
 
 fn kind_word(kind: &str) -> String {

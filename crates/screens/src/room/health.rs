@@ -2438,6 +2438,7 @@ impl RoomScreen for WorkoutDetailRoom {
         {
             blocks_out.push(connected.linked);
             blocks_out.extend(connected.mentioned);
+            blocks_out.extend(connected.around);
         }
 
         if let Ok(rev) = b.run(

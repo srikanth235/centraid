@@ -385,6 +385,38 @@
       "x": 1410,
       "y": 30680
     },
+    "AroundHidden.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Item · Hidden suggestions",
+      "w": 390,
+      "x": 8930,
+      "y": 11400
+    },
+    "AroundHiddenDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Item · Hidden suggestions · dark",
+      "w": 390,
+      "x": 8930,
+      "y": 11400
+    },
+    "AroundThis.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Item · Around this",
+      "w": 390,
+      "x": 8460,
+      "y": 11400
+    },
+    "AroundThisDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Item · Around this · dark",
+      "w": 390,
+      "x": 8460,
+      "y": 11400
+    },
     "Backup.dc.html": {
       "h": 844,
       "page": "archive",

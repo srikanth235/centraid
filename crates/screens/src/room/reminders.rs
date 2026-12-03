@@ -2577,6 +2577,7 @@ impl RoomScreen for TaskDetailRoom {
         {
             content.push(connected.linked);
             content.extend(connected.mentioned);
+            content.extend(connected.around);
         }
 
         if let Some(head) = rev_head

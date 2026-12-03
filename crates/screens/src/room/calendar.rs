@@ -2873,6 +2873,7 @@ impl RoomScreen for EventDetailRoom {
             Ok(connected) => {
                 content.push(connected.linked);
                 content.extend(connected.mentioned);
+                content.extend(connected.around);
             }
             Err(sentence) => return event_detail_failed(b, &self.key(), &sentence),
         }
