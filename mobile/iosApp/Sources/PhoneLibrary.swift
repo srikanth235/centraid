@@ -109,13 +109,12 @@ enum PhoneLibrary {
         return assets
     }
 
-    /// The first walk: `creationDate` keyset. **The predicate is `>=`, and the overlap is skipped
-    /// here**, because `localIdentifier` is no key `NSPredicate` over `PHAsset` accepts; an asset
-    /// with NO `creationDate` reads as the floor, where Photos' ascending sort puts it too.
+    // A missing boundary replays the overlap. Undated assets share the epoch-zero
+    // cursor and would disappear behind a creationDate predicate.
     private static func keysetPage(from: KeysetCursor?, token: String?, limit: Int) async -> RollPageResult {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
-        if let from {
+        if let from, from.epochMillis != 0 {
             options.predicate = NSPredicate(
                 format: "creationDate >= %@",
                 Date(timeIntervalSince1970: Double(from.epochMillis) / 1000) as NSDate
@@ -125,20 +124,16 @@ enum PhoneLibrary {
         let fetched = PHAsset.fetchAssets(with: options)
         var assets: [RollAssetRecord] = []
         var index = 0
-        let boundary = from.flatMap {
-            PHAsset.fetchAssets(withLocalIdentifiers: [$0.localID], options: nil).firstObject
+        if let from, let boundary = PHAsset.fetchAssets(
+            withLocalIdentifiers: [from.localID], options: nil
+        ).firstObject, epochMillis(of: boundary) == from.epochMillis {
+            let position = fetched.index(of: boundary)
+            if position != NSNotFound { index = position + 1 }
         }
-        var passed = from == nil || boundary == nil
-            || boundary.map { epochMillis(of: $0) != from?.epochMillis } == true
         while index < fetched.count, assets.count < limit {
             let asset = fetched.object(at: index)
             index += 1
             let cursor = KeysetCursor(epochMillis: epochMillis(of: asset), localID: asset.localIdentifier)
-            if !passed {
-                // Everything up to AND INCLUDING the cursor's own identifier was offered.
-                if cursor.localID == from?.localID { passed = true }
-                continue
-            }
             let after = token.map { "\(keysetWalk)\(field)\($0)\(field)\(cursor.encoded)" } ?? cursor.encoded
             assets.append(await describe(asset, cursor: cursor, after: after))
         }

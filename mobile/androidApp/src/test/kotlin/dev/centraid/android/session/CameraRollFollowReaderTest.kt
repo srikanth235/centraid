@@ -14,6 +14,26 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class CameraRollFollowReaderTest {
     @Test
+    fun byteLimitContinuesEvenInsideTheFinalMediaStorePage() {
+        val partial = CameraRollFollowReader.finishPage("last-read", "end", true, true, emptyList(), false)
+        assertEquals("last-read", partial.cursor)
+        assertTrue(partial.hasMore)
+        assertFalse(partial.complete)
+        val done = CameraRollFollowReader.finishPage("last-read", "end", true, false, emptyList(), false)
+        assertEquals("end", done.cursor)
+        assertFalse(done.hasMore)
+        assertTrue(done.complete)
+    }
+
+    @Test
+    fun overflowRescansOnTheNextTriggerWithoutSpinning() {
+        val end = CameraRollFollowReader.finishPage("last-read", "end", true, false, emptyList(), true)
+        assertEquals("", end.cursor)
+        assertFalse(end.hasMore)
+        assertFalse(end.complete)
+    }
+
+    @Test
     fun snapshotCarriesStageHashMediaStoreCursorAndStableAssetReference() {
         val page = RollPageResult(
             assets = listOf(

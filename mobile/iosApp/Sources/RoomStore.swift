@@ -77,6 +77,18 @@ struct CameraRollCursor: Codable, Equatable {
         return true
     }
 
+    mutating func finishPage(next: String, exhausted: Bool, full: Bool) -> (hasMore: Bool, complete: Bool) {
+        if full { return (true, false) }
+        scan = next
+        if !exhausted { return (true, false) }
+        if rescan == true {
+            scan = ""
+            rescan = nil
+            return (false, false)
+        }
+        return (false, deferred.isEmpty)
+    }
+
     mutating func resolved(_ identifier: String) {
         deferred.removeAll { $0 == identifier }
     }
@@ -1050,55 +1062,58 @@ final class RoomStore: ObservableObject {
         let grant = Self.followGrant(status)
         guard grant == .granted || grant == .limited else { return (grant, "") }
 
-        // One PASS is bounded by item count and stage bytes. Unstageable originals remain in the
-        // opaque cursor's deferred set while the scan advances to later good photos. Deferred
-        // assets are retried on the next trigger, not through an immediate hot loop.
         guard var cursor = CameraRollCursor.decode(read.cursor) else { return (.unavailable, "") }
         let page = await PhoneLibrary.page(cursor: cursor.scan, limit: 64)
-        let deferredAssets = await PhoneLibrary.assets(localIdentifiers: cursor.deferred)
-        let foundDeferred = Set(deferredAssets.map(\.localIdentifier))
-        cursor.deferred.removeAll { !foundDeferred.contains($0) }
+        var deferredAssets: [RollAssetRecord] = []
+        if page.exhausted {
+            deferredAssets = await PhoneLibrary.assets(localIdentifiers: cursor.deferred)
+            if status == .authorized {
+                let found = Set(deferredAssets.map(\.localIdentifier))
+                cursor.deferred.removeAll { !found.contains($0) }
+            }
+        }
         var stagedBytes: UInt64 = 0
         var records: [[String: Any]] = []
         records.reserveCapacity(deferredAssets.count + page.assets.count)
-        var stoppedAtCursorBound = false
+        var pageFull = false
 
         let candidates = deferredAssets.map { (asset: $0, isDeferred: true) }
             + page.assets.map { (asset: $0, isDeferred: false) }
         var visitedAssets = Set<String>()
         for candidate in candidates {
             let asset = candidate.asset
-            guard visitedAssets.insert(asset.localIdentifier).inserted else { continue }
+            guard visitedAssets.insert(asset.localIdentifier).inserted else {
+                if !candidate.isDeferred { cursor.scan = asset.after }
+                continue
+            }
+            if stagedBytes >= CameraRollCursor.pageStageLimit {
+                pageFull = true
+                break
+            }
             guard let original = asset.resources.first(where: { if case .original = $0.role { return true }; return false }) else {
                 if !candidate.isDeferred {
                     guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
-                        stoppedAtCursorBound = true
+                        pageFull = true
                         break
                     }
                 }
                 continue
             }
-            let assetStartsPage = records.isEmpty
             let primary = await stageRollResource(original.ref)
             guard case .ready = primary.outcome, let handle = primary.handle else {
                 if !candidate.isDeferred {
                     guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
-                        stoppedAtCursorBound = true
+                        pageFull = true
                         break
                     }
                 }
                 continue
             }
-            guard let primaryTotal = CameraRollCursor.stagedPageTotal(current: stagedBytes, incoming: handle.byteSize) else {
-                if !candidate.isDeferred {
-                    guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
-                        stoppedAtCursorBound = true
-                        break
-                    }
-                }
-                continue
+            var assetBytes = handle.byteSize
+            guard CameraRollCursor.stagedPageTotal(current: stagedBytes, incoming: assetBytes) != nil else {
+                pageFull = true
+                break
             }
-            stagedBytes = primaryTotal
             var fields: [String: Any] = [
                 "blob": primary.contentHash,
                 "media_type": primary.mediaType,
@@ -1116,16 +1131,16 @@ final class RoomStore: ObservableObject {
 
             if let motion = asset.resources.first(where: { if case .pairedVideo = $0.role { return true }; return false }) {
                 let staged = await stageRollResource(motion.ref)
-                let (total, overflow) = stagedBytes.addingReportingOverflow(staged.byteSize)
+                let (total, overflow) = assetBytes.addingReportingOverflow(staged.byteSize)
                 if case .ready = staged.outcome, let motionHandle = staged.handle,
-                   !overflow, assetStartsPage || total <= CameraRollCursor.pageStageLimit {
+                   !overflow {
                     fields["motion_blob"] = staged.contentHash
                     fields["motion_size"] = motionHandle.byteSize
-                    stagedBytes = total
+                    assetBytes = total
                 } else {
                     if !candidate.isDeferred {
                         guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
-                            stoppedAtCursorBound = true
+                            pageFull = true
                             break
                         }
                     }
@@ -1140,6 +1155,13 @@ final class RoomStore: ObservableObject {
                     }
                     continue
                 }
+                let (total, overflow) = assetBytes.addingReportingOverflow(cameraHandle.byteSize)
+                guard !overflow else { return (.unavailable, "") }
+                assetBytes = total
+                guard CameraRollCursor.stagedPageTotal(current: stagedBytes, incoming: assetBytes) != nil else {
+                    pageFull = true
+                    break
+                }
                 var cameraFields = fields
                 cameraFields["blob"] = staged.contentHash
                 cameraFields["media_type"] = staged.mediaType
@@ -1147,6 +1169,11 @@ final class RoomStore: ObservableObject {
                 cameraFields.removeValue(forKey: "motion_size")
                 records.append(["external_id": camera.ref, "size": cameraHandle.byteSize, "fields": cameraFields])
             }
+            guard let total = CameraRollCursor.stagedPageTotal(current: stagedBytes, incoming: assetBytes) else {
+                pageFull = true
+                break
+            }
+            stagedBytes = total
             records.append([
                 "external_id": asset.localIdentifier,
                 "size": handle.byteSize,
@@ -1155,17 +1182,10 @@ final class RoomStore: ObservableObject {
             cursor.resolved(asset.localIdentifier)
             if !candidate.isDeferred { cursor.scan = asset.after }
         }
-        if !stoppedAtCursorBound {
-            cursor.scan = page.nextCursor
-        }
-        let needsRescan = page.exhausted && cursor.rescan == true
-        if needsRescan {
-            cursor.scan = ""
-            cursor.rescan = nil
-        }
+        let progress = cursor.finishPage(next: page.nextCursor, exhausted: page.exhausted, full: pageFull)
         guard let nextCursor = cursor.encoded else { return (.unavailable, "") }
-        let hasMore = !page.exhausted && !stoppedAtCursorBound
-        let complete = page.exhausted && cursor.deferred.isEmpty && !stoppedAtCursorBound && !needsRescan
+        let hasMore = progress.hasMore
+        let complete = progress.complete
         // The deletion signal is believed under full access only: a limited selection that loses an
         // asset has not deleted it. The report is taken now and dropped with the pass; a photograph
         // whose report is lost is simply not marked.

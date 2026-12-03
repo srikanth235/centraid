@@ -155,7 +155,7 @@ catalog! {
     plain edited_copy_source_invalid = ("Choose a photo to add an edited copy.", "Choose a photo to add an edited copy.");
 
     plain free_up_space_title = ("Free up space", "Free up space");
-    plain free_up_space_eligibility = ("Only backed-up photos older than 30 days and not kept in an album are eligible. A full photo opens when a backup device is reachable.", "Only backed-up photos older than 30 days and not kept in an album are eligible. A full photo opens when a backup device is reachable.");
+    plain free_up_space_eligibility = ("Photos from the last 30 days and kept albums stay here. We’ll read each original from your backup before removal. Your backup device may hold the only copy. You’ll need it to open the full photo.", "Photos from the last 30 days and kept albums stay here. We’ll read each original from your backup before removal. Your backup device may hold the only copy. You’ll need it to open the full photo.");
     plain free_up_space_batch = ("{count}, {size} in this review batch", "{count}, {size} in this review batch");
     plain free_up_space_empty = ("No photos are ready to free up.", "No photos are ready to free up.");
     plain free_up_space_review = ("Review the next eligible photos", "Review the next eligible photos");

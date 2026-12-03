@@ -319,7 +319,24 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(resumed.deferred, [])
     }
 
-    func testCameraRollPageBudgetDefersLargeAssetWithoutBlockingLaterSmallAsset() {
+    func testCameraRollByteLimitContinuesInsideTheLastPage() {
+        var cursor = CameraRollCursor(scan: "last-read", deferred: ["cloud"], rescan: true)
+        let split = cursor.finishPage(next: "end", exhausted: true, full: true)
+        XCTAssertEqual(cursor.scan, "last-read")
+        XCTAssertTrue(split.hasMore)
+        XCTAssertFalse(split.complete)
+        XCTAssertEqual(cursor.rescan, true)
+        let end = cursor.finishPage(next: "end", exhausted: true, full: false)
+        XCTAssertFalse(end.hasMore)
+        XCTAssertFalse(end.complete)
+        XCTAssertEqual(cursor.scan, "")
+        XCTAssertEqual(cursor.deferred, ["cloud"])
+    }
+
+    func testCameraRollPageBudgetAcceptsOneOversizedAssetOnAnEmptyPage() {
+        XCTAssertNil(CameraRollCursor.stagedPageTotal(current: 1, incoming: 1 << 30))
+        XCTAssertEqual(CameraRollCursor.stagedPageTotal(current: 0, incoming: 1 << 30), 1 << 30)
+        XCTAssertNil(CameraRollCursor.stagedPageTotal(current: 1, incoming: UInt64.max))
         let tooLargeForPage = UInt64(200 * 1024 * 1024)
         XCTAssertEqual(CameraRollCursor.stagedPageTotal(current: 0, incoming: tooLargeForPage), tooLargeForPage)
         XCTAssertEqual(CameraRollCursor.stagedPageTotal(current: 0, incoming: 2 * 1024 * 1024), 2 * 1024 * 1024)

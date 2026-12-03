@@ -22,64 +22,81 @@ internal object CameraRollFollowReader {
         val deferred = LinkedHashSet(state.deferredRefs)
         var pageBytes = 0L
         var needsRescan = state.rescan
-        // Retry the bounded debt from an earlier partial pass first. Missing/deleted assets stay
-        // deferred: a partial MediaStore grant cannot prove that an absent row was removed.
-        val retryAssets = LibraryRoll.assetsForRefs(context, state.deferredRefs)
+        val page = LibraryRoll.page(context, state.scanCursor, PAGE_SIZE)
+        val retryAssets = if (page.exhausted) LibraryRoll.assetsForRefs(context, state.deferredRefs) else emptyList()
+        var pageFull = false
         for (asset in retryAssets) {
+            if (records.isNotEmpty() && asset.byteSize > MAX_PAGE_BYTES - pageBytes) {
+                pageFull = true
+                break
+            }
             val stage = stageIfUsable(context, core, asset) ?: continue
-            if (records.isNotEmpty() && stage.byteSize > MAX_PAGE_BYTES - pageBytes) continue
+            if (records.isNotEmpty() && stage.byteSize > MAX_PAGE_BYTES - pageBytes) {
+                pageFull = true
+                break
+            }
             records += asset to stage
             pageBytes += stage.byteSize
             deferred.remove(asset.ref)
         }
 
-        val page = LibraryRoll.page(context, state.scanCursor, PAGE_SIZE)
         var scanCursor = state.scanCursor
-        var processed = 0
-        var stoppedWithoutContinuation = false
         val visitedAssets = retryAssets.map { it.ref }.toMutableSet()
         for (asset in page.assets) {
+            if (pageFull) break
             if (!visitedAssets.add(asset.ref)) {
                 scanCursor = asset.after
-                processed += 1
                 continue
             }
             if (records.isNotEmpty() && asset.byteSize > MAX_PAGE_BYTES - pageBytes) {
-                stoppedWithoutContinuation = true
+                pageFull = true
                 break
             }
             val stage = stageIfUsable(context, core, asset)
             if (stage != null && records.isNotEmpty() && stage.byteSize > MAX_PAGE_BYTES - pageBytes) {
-                stoppedWithoutContinuation = true
+                pageFull = true
                 break
             }
             if (stage != null) {
                 records += asset to stage
                 pageBytes += stage.byteSize
+                deferred.remove(asset.ref)
                 scanCursor = asset.after
-                processed += 1
                 continue
             }
             val nextDeferred = LinkedHashSet(deferred).apply { add(asset.ref) }
             if (nextDeferred.size > MAX_DEFERRED_ASSETS || encodeCursor(scanCursor, nextDeferred) == null) {
                 needsRescan = true
                 scanCursor = asset.after
-                processed += 1
                 continue
             }
             deferred += asset.ref
             scanCursor = asset.after
-            processed += 1
         }
-        val pageFinished = processed == page.assets.size
-        val scanFinished = page.exhausted && pageFinished && !stoppedWithoutContinuation
-        val complete = scanFinished && deferred.isEmpty() && !needsRescan
-        val hasMore = !complete && !stoppedWithoutContinuation && !page.exhausted
-        val nextScanCursor = if (scanFinished && needsRescan) "" else if (pageFinished) page.nextCursor else scanCursor
-        val nextCursor = encodeCursor(nextScanCursor, deferred, needsRescan && !scanFinished)
+        val progress = finishPage(scanCursor, page.nextCursor, page.exhausted, pageFull, deferred, needsRescan)
+        val output = page.copy(nextCursor = progress.cursor, exhausted = progress.complete)
+        return snapshotJson(output, records.map { it.second }, records.map { it.first }, progress.hasMore, gone)
+    }
+
+    internal data class PageEnd(val cursor: String, val hasMore: Boolean, val complete: Boolean)
+
+    internal fun finishPage(
+        lastRead: String,
+        next: String,
+        exhausted: Boolean,
+        full: Boolean,
+        deferred: Collection<String>,
+        rescan: Boolean,
+    ): PageEnd {
+        val finished = exhausted && !full
+        val scan = when {
+            full -> lastRead
+            finished && rescan -> ""
+            else -> next
+        }
+        val cursor = encodeCursor(scan, deferred, rescan && !finished)
             ?: error("camera roll deferred cursor exceeded its bound")
-        val output = page.copy(nextCursor = nextCursor, exhausted = complete)
-        return snapshotJson(output, records.map { it.second }, records.map { it.first }, hasMore, gone)
+        return PageEnd(cursor, !finished, finished && deferred.isEmpty() && !rescan)
     }
 
     private suspend fun stageIfUsable(
