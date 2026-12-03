@@ -3246,6 +3246,8 @@ impl RoomScreen for TxnForm {
         if let Some(err) = &self.date_error {
             date_field = date_field.error(err);
         }
+        self.fields.takes_mentions("memo");
+        let memo_sheet = super::mention::field_sheet_in(b, &self.fields, "memo");
         let memo_field = form::text(
             &mut b.sel,
             &mut self.fields,
@@ -3254,7 +3256,8 @@ impl RoomScreen for TxnForm {
             wire::RoomTextKind::Line,
             "",
             MAX_TEXT,
-        );
+        )
+        .mentions(memo_sheet);
         let status_field = form::choice(
             &mut b.sel,
             "status",
@@ -3357,6 +3360,13 @@ impl RoomScreen for TxnForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(picked) = super::mention::pick(&mut self.fields, "memo", tag) {
+            if picked {
+                self.dirty = true;
+                self.persist_draft(e.door);
+            }
+            return Outcome::default();
+        }
         match tag {
             "amount" => {
                 if let Input::Integer(minor) = input {
@@ -3419,6 +3429,7 @@ impl RoomScreen for TxnForm {
             "title" | "memo" => {
                 if let Input::Text(text) = input {
                     self.fields.set_str(tag, text);
+                    self.fields.read_trigger(tag);
                     self.dirty = true;
                     self.persist_draft(e.door);
                 }
@@ -3587,6 +3598,7 @@ impl TxnForm {
                 if self.raw_amount_minor.is_some() {
                     obj.remove("amount_minor");
                 }
+                obj.insert("mentions".to_owned(), self.fields.pins("memo"));
                 if !memo.is_empty() {
                     obj.insert("memo".to_owned(), json!(memo));
                 }
@@ -3621,6 +3633,7 @@ impl TxnForm {
                 if !title.is_empty() {
                     obj.insert("title".to_owned(), json!(title));
                 }
+                obj.insert("mentions".to_owned(), self.fields.pins("memo"));
                 if !memo.is_empty() {
                     obj.insert("memo".to_owned(), json!(memo));
                 }

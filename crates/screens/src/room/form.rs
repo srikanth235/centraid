@@ -73,6 +73,7 @@ pub fn text_with_selector(sel: &mut Sel, fields: &mut Fields, entry: TextEntry<'
             accepted_seq: state.seq(),
             max_chars: u32::try_from(entry.max_chars).unwrap_or(u32::MAX),
             chips: Vec::new(),
+            suggest: None,
         }),
     )
 }
@@ -236,6 +237,15 @@ impl Field {
     #[must_use]
     pub fn focused(mut self) -> Self {
         self.0.focused = true;
+        self
+    }
+
+    /// The `@` sheet of a text field that takes mentions, while one is being typed.
+    #[must_use]
+    pub fn mentions(mut self, sheet: Option<wire::RoomNoteMentionSuggest>) -> Self {
+        if let Some(I::Text(text)) = &mut self.0.input {
+            text.suggest = sheet;
+        }
         self
     }
 

@@ -4,7 +4,7 @@
 //! both; the shell adopts Rust's value only when it differs and no edit above its last `seq` is
 //! unsent, so the caret never jumps.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
 /// What became of one change.
@@ -96,6 +96,37 @@ impl std::fmt::Debug for TextField {
 pub struct Fields {
     by_name: BTreeMap<String, TextField>,
     limits: BTreeMap<String, usize>,
+    mentions: BTreeSet<String>,
+    sheet: Option<(String, String, String)>,
+    pins: BTreeMap<String, Vec<(String, String)>>,
+}
+
+/// The `@` or `[[` the member is typing at the end of `text`, and what follows it: the same
+/// reading the shells' note editors make of the text before the caret.
+#[must_use]
+pub fn trailing_trigger(text: &str) -> Option<(&'static str, String)> {
+    let line = text.rsplit('\n').next().unwrap_or(text);
+    if let Some(open) = line.rfind("[[") {
+        let after = &line[open + 2..];
+        if !after.contains([']', '[']) && after.chars().count() <= 64 {
+            return Some(("[[", after.to_owned()));
+        }
+    }
+    if let Some(at) = line.rfind('@') {
+        let boundary = at == 0
+            || line[..at]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+        let after = &line[at + 1..];
+        if boundary
+            && after.chars().count() <= 32
+            && !after.contains(['.', ',', ';', ':', '[', ']', '@'])
+        {
+            return Some(("@", after.to_owned()));
+        }
+    }
+    None
 }
 
 impl Fields {
@@ -106,6 +137,69 @@ impl Fields {
             .or_insert_with(|| TextField::new(initial))
     }
 
+    /// Field `name` takes `@` mentions: its text is read for a trigger at its end, and a pick pins.
+    pub fn takes_mentions(&mut self, name: &str) {
+        self.mentions.insert(name.to_owned());
+    }
+
+    /// Reads field `name`'s current text for a trigger, after Rust set it from a change it
+    /// handled itself.
+    pub fn read_trigger(&mut self, name: &str) {
+        if self.mentions.contains(name) {
+            self.sheet = trailing_trigger(self.value(name).unwrap_or_default())
+                .map(|(trigger, query)| (name.to_owned(), trigger.to_owned(), query));
+        }
+    }
+
+    /// The trigger and query being typed in field `name`, when it takes mentions.
+    #[must_use]
+    pub fn mention_sheet(&self, name: &str) -> Option<(&str, &str)> {
+        self.sheet
+            .as_ref()
+            .filter(|(field, _, _)| field == name)
+            .map(|(_, trigger, query)| (trigger.as_str(), query.as_str()))
+    }
+
+    /// The member picked `title` (item `id`) from field `name`'s sheet: the trigger becomes
+    /// `[[title]]` and the pin is kept for the next save. Returns whether there was a trigger.
+    pub fn pick_mention(&mut self, name: &str, id: &str, title: &str) -> bool {
+        let Some((field, trigger, query)) = self.sheet.take() else {
+            return false;
+        };
+        if field != name {
+            self.sheet = Some((field, trigger, query));
+            return false;
+        }
+        let Some(current) = self.by_name.get_mut(name) else {
+            return false;
+        };
+        let needle = format!("{trigger}{query}");
+        let Some(start) = current.value().rfind(&needle) else {
+            return false;
+        };
+        let mut next = current.value().to_owned();
+        next.replace_range(start..start + needle.len(), &format!("[[{title}]]"));
+        current.set(next);
+        self.pins
+            .entry(name.to_owned())
+            .or_default()
+            .push((title.to_owned(), id.to_owned()));
+        true
+    }
+
+    /// The picks of field `name` as the `mentions` a save carries.
+    #[must_use]
+    pub fn pins(&self, name: &str) -> serde_json::Value {
+        serde_json::Value::Array(
+            self.pins
+                .get(name)
+                .into_iter()
+                .flatten()
+                .map(|(title, id)| serde_json::json!({ "title": title, "id": id }))
+                .collect(),
+        )
+    }
+
     /// The most characters field `name` keeps (0 for no limit), as its builder declared.
     pub fn limit(&mut self, name: &str, max_chars: usize) {
         self.limits.insert(name.to_owned(), max_chars);
@@ -114,10 +208,16 @@ impl Fields {
     /// The shell's committed edit of field `name`, under the limit its builder declared.
     pub fn change(&mut self, name: &str, seq: u64, text: &str) -> Taken {
         let max = self.limits.get(name).copied().unwrap_or(0);
-        self.by_name
+        let taken = self
+            .by_name
             .entry(name.to_owned())
             .or_default()
-            .change(seq, text, max)
+            .change(seq, text, max);
+        if taken == Taken::Applied && self.mentions.contains(name) {
+            self.sheet = trailing_trigger(self.value(name).unwrap_or_default())
+                .map(|(trigger, query)| (name.to_owned(), trigger.to_owned(), query));
+        }
+        taken
     }
 
     #[must_use]
@@ -131,6 +231,7 @@ impl Fields {
 
     /// Replaces a field's zeroizing value and sequence state, for a new input identity.
     pub fn reset(&mut self, name: &str, initial: impl Into<String>) {
+        self.pins.remove(name);
         self.by_name
             .insert(name.to_owned(), TextField::new(initial));
     }
@@ -241,5 +342,27 @@ mod tests {
         let mut fields = Fields::default();
         fields.get_or("title", "Planning");
         assert_eq!(fields.values(&["title", "notes"]), ["Planning", ""]);
+    }
+
+    #[test]
+    fn a_trigger_at_the_end_opens_the_sheet_and_a_pick_pins_it() {
+        assert_eq!(trailing_trigger("ask @Li"), Some(("@", "Li".to_owned())));
+        assert_eq!(
+            trailing_trigger("see [[Lis"),
+            Some(("[[", "Lis".to_owned()))
+        );
+        assert_eq!(trailing_trigger("mail ana@example.com"), None);
+        assert_eq!(trailing_trigger("done [[Plan]]"), None);
+        let mut fields = Fields::default();
+        fields.takes_mentions("notes");
+        fields.change("notes", 1, "ask @Li");
+        assert_eq!(fields.mention_sheet("notes"), Some(("@", "Li")));
+        assert!(fields.pick_mention("notes", "abc", "Lia Moreno"));
+        assert_eq!(fields.value("notes"), Some("ask [[Lia Moreno]]"));
+        assert_eq!(
+            fields.pins("notes"),
+            serde_json::json!([{ "title": "Lia Moreno", "id": "abc" }])
+        );
+        assert_eq!(fields.mention_sheet("notes"), None);
     }
 }

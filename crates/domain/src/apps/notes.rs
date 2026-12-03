@@ -360,7 +360,7 @@ pub const MENTIONS: Read<MentionRow> = read(
         sql: "SELECT m.ordinal, m.wikilink, m.to_id, \
                      e.title AS target_title, e.kind AS target_kind \
               FROM mention m LEFT JOIN entity e ON e.id = m.to_id AND e.deleted_at IS NULL \
-              WHERE m.source_id = :id \
+              WHERE m.source_id = :id AND m.slot = '' \
               ORDER BY m.ordinal ASC LIMIT 101",
         params: &[param("id", ParamTy::Id)],
         reads: &["mention"],
@@ -558,6 +558,12 @@ pub const MENTION_SUGGEST: Read<SuggestCandidate> = read(
     },
     SuggestCandidate::of,
 );
+
+/// The kinds the `@` sheet offers: every item a mention may name, never a Locker item.
+pub const MENTION_KINDS: &[&str] = &[
+    "person", "place", "event", "task", "workout", "touch", "note", "document", "photo", "account",
+    "txn",
+];
 
 pub const TRASH: Read<Trashed> = trash!("notes.trash", "'note', 'notebook', 'list'");
 

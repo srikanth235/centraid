@@ -91,6 +91,9 @@ struct RoomTextField: View {
                         )
                 )
                 .accessibilityIdentifier(selectorID)
+            if text.hasSuggest, !text.suggest.candidates.isEmpty {
+                mentionSheet(text.suggest)
+            }
             if !error.isEmpty {
                 Text(error)
                     .kitType(.meta)
@@ -130,6 +133,39 @@ struct RoomTextField: View {
         .onChange(of: focusedOnAppear) { _, now in
             if now { isFocused = true }
         }
+    }
+
+    private func mentionSheet(_ suggest: Centraid_Core_V1_RoomNoteMentionSuggest) -> some View {
+        VStack(spacing: 0) {
+            ForEach(suggest.candidates, id: \.selectorID) { candidate in
+                Button { onTap(candidate.selectorID) } label: {
+                    HStack(spacing: 12) {
+                        Text(candidate.title)
+                            .kitType(.row)
+                            .foregroundStyle(Surface.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        if !candidate.noun.isEmpty {
+                            Text(candidate.noun)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(candidate.selectorID)
+            }
+        }
+        .background(Surface.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline)
+        )
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder

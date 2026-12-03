@@ -3494,6 +3494,7 @@ impl TaskForm {
         }
         let prio: i64 = self.priority.parse().unwrap_or(0);
         payload.insert("priority".to_owned(), json!(prio));
+        payload.insert("mentions".to_owned(), e.ui.fields.pins("notes"));
         for (field, key) in [("url", "url"), ("notes", "description")] {
             let value = e.ui.fields.value(field).unwrap_or("").trim();
             if !value.is_empty() {
@@ -3636,6 +3637,8 @@ impl RoomScreen for TaskForm {
                 );
             }
         }
+        b.ui.fields.takes_mentions("notes");
+        let notes_sheet = super::mention::field_sheet(b, "notes");
         fields.push(
             form::text(
                 &mut b.sel,
@@ -3646,6 +3649,7 @@ impl RoomScreen for TaskForm {
                 "",
                 MAX_NOTES,
             )
+            .mentions(notes_sheet)
             .build(),
         );
         if !self.is_subtask {
@@ -3748,6 +3752,12 @@ impl RoomScreen for TaskForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(picked) = super::mention::pick(&mut e.ui.fields, "notes", tag) {
+            if picked {
+                self.save_draft(e);
+            }
+            return Outcome::default();
+        }
         match tag {
             "parent-lists:next" => {
                 if let Some(next) = self.parent_lists_next.take() {

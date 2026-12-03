@@ -4654,6 +4654,8 @@ impl RoomScreen for EventForm {
             .hint(&words::joining_link_hint(EN))
             .build(),
         );
+        b.ui.fields.takes_mentions("notes");
+        let notes_sheet = super::mention::field_sheet(b, "notes");
         fields.push(
             form::text(
                 &mut b.sel,
@@ -4664,6 +4666,7 @@ impl RoomScreen for EventForm {
                 "",
                 MAX_NOTES,
             )
+            .mentions(notes_sheet)
             .build(),
         );
 
@@ -4694,6 +4697,13 @@ impl RoomScreen for EventForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(picked) = super::mention::pick(&mut e.ui.fields, "notes", tag) {
+            if picked {
+                self.notes_changed = true;
+                self.save_draft(e);
+            }
+            return Outcome::default();
+        }
         if self.recurring_edit && matches!(tag, "all_day" | "starts" | "ends") {
             return Outcome::refuse(&words::recurring_time_edit_blocked(EN));
         }
@@ -5063,6 +5073,7 @@ impl RoomScreen for EventForm {
                         },
                     );
                 }
+                payload.insert("mentions".to_owned(), e.ui.fields.pins("notes"));
                 let notes = e.ui.fields.value("notes").unwrap_or("").trim();
                 if self.editing_id.is_none() && !notes.is_empty() {
                     payload.insert("description".to_owned(), Value::String(notes.to_owned()));

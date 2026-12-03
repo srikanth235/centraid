@@ -2,6 +2,7 @@ package dev.centraid.android.room
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -197,6 +198,34 @@ internal fun RoomTextField(
                         },
                         modifier = Modifier.testTag(chip.remove_selector_id.ifEmpty { "chip-${chip.label}" }),
                     )
+                }
+            }
+        }
+        val suggest = text.suggest
+        if (suggest != null && suggest.candidates.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(Surface.card)
+                    .border(KitGeometry.HAIRLINE, Surface.border, shape),
+            ) {
+                suggest.candidates.forEach { candidate ->
+                    androidx.compose.foundation.layout.Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = KitGeometry.ROW_MIN)
+                            .clickable { onTap(candidate.selector_id) }
+                            .padding(horizontal = 12.dp)
+                            .testTag(candidate.selector_id),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        KitText(candidate.title, KitType.Row, Surface.ink)
+                        if (candidate.noun.isNotEmpty()) {
+                            KitText(candidate.noun, KitType.Meta, Surface.meta)
+                        }
+                    }
                 }
             }
         }

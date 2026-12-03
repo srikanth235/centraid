@@ -2796,6 +2796,8 @@ impl RoomScreen for WorkoutForm {
         };
         let dist_label = format!("{} ({distance_unit})", words::workout_distance_label(EN));
 
+        b.ui.fields.takes_mentions("notes");
+        let notes_sheet = super::mention::field_sheet(b, "notes");
         let form_fields = vec![
             form::text(
                 &mut b.sel,
@@ -2874,6 +2876,7 @@ impl RoomScreen for WorkoutForm {
                 "",
                 MAX_NOTES,
             )
+            .mentions(notes_sheet)
             .build(),
         ];
 
@@ -2903,6 +2906,13 @@ impl RoomScreen for WorkoutForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(picked) = super::mention::pick(&mut e.ui.fields, "notes", tag) {
+            if picked {
+                self.dirty = true;
+                self.save_draft(e);
+            }
+            return Outcome::default();
+        }
         if tag == "workout:type" {
             if let Input::Option(key) = input {
                 self.selected_type = key.clone();
@@ -3057,6 +3067,7 @@ impl RoomScreen for WorkoutForm {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
+        obj.insert("mentions".to_owned(), e.ui.fields.pins("notes"));
         if changed("notes", &notes) {
             if notes.is_empty() && self.id.is_some() {
                 obj.insert("notes".to_owned(), Value::Null);

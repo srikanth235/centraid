@@ -196,12 +196,6 @@ fn today_iso(now_ms: i64) -> String {
     format!("{year:04}-{m:02}-{d:02}")
 }
 
-fn prefix_upper(prefix: &str) -> String {
-    let mut upper = prefix.to_owned();
-    upper.push('\u{10FFFF}');
-    upper
-}
-
 fn draft_key(door: &dyn Door, kind: &str) -> Option<String> {
     let vault = door.vault_id();
     if vault.is_empty() {
@@ -587,7 +581,7 @@ fn short_day(door: &dyn super::door::Door, iso: &str) -> String {
     super::said::day(EN, door, iso)
 }
 
-fn kind_noun(kind: &str) -> String {
+pub(super) fn kind_noun(kind: &str) -> String {
     match kind {
         "note" => words::noun_note(EN),
         "person" => words::noun_person(EN),
@@ -1690,6 +1684,7 @@ struct NoteEditor {
     autosave_phase: wire::RoomAutosavePhase,
     autosave_label: String,
     trigger: Option<(String, String)>,
+    pins: Vec<(String, String)>,
 }
 
 impl NoteEditor {
@@ -1707,6 +1702,7 @@ impl NoteEditor {
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
             trigger: None,
+            pins: Vec::new(),
         }
     }
 
@@ -1723,6 +1719,7 @@ impl NoteEditor {
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
             trigger: None,
+            pins: Vec::new(),
         }
     }
 }
@@ -1827,37 +1824,10 @@ impl RoomScreen for NoteEditor {
             }
         }
 
-        let suggest = self.trigger.as_ref().map(|(trig, query)| {
-            let kind = if trig == "@" { "person" } else { "note" };
-            let upper = prefix_upper(query);
-            let candidates = b
-                .run(
-                    &reads::MENTION_SUGGEST,
-                    &Args::new()
-                        .text("kind", kind)
-                        .text("prefix", query)
-                        .text("upper", &upper),
-                )
-                .map(|a| {
-                    a.rows
-                        .into_iter()
-                        .map(|c| wire::RoomNoteMentionCandidate {
-                            selector_id: b.sel.on(
-                                format!("suggest/{}", c.id),
-                                Handler::Tag(format!("suggest:{}", c.title)),
-                            ),
-                            title: c.title,
-                            noun: kind_noun(&c.kind),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            wire::RoomNoteMentionSuggest {
-                trigger: trig.clone(),
-                query: query.clone(),
-                candidates,
-            }
-        });
+        let suggest = self
+            .trigger
+            .clone()
+            .map(|(trig, query)| super::mention::sheet(b, "suggest", trig, query));
 
         let rich = rich_lines(b, self.id.as_deref(), &self.body);
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
@@ -2040,7 +2010,11 @@ impl RoomScreen for NoteEditor {
             self.rev += 1;
             return self.autosave(e);
         }
-        if let Some(title) = tag.strip_prefix("suggest:") {
+        if let Some(picked) = tag.strip_prefix("suggest:") {
+            let Some((id, title)) = picked.split_once(':') else {
+                return Outcome::refuse(&shared::read_failed(EN));
+            };
+            self.pins.push((title.to_owned(), id.to_owned()));
             if let Some((trigger, query)) = self.trigger.take() {
                 let needle = format!("{trigger}{query}");
                 if let Some(start) = self.body.rfind(&needle) {
@@ -2076,6 +2050,13 @@ impl RoomScreen for NoteEditor {
 }
 
 impl NoteEditor {
+    fn pin_input(&self) -> serde_json::Value {
+        self.pins
+            .iter()
+            .map(|(title, id)| json!({ "title": title, "id": id }))
+            .collect()
+    }
+
     fn autosave(&mut self, e: &mut Event<'_>) -> Outcome {
         // Empty titles are intentional: the visible title is derived from the current body at
         // render time, so editing its first line never freezes stale derived text in storage.
@@ -2091,6 +2072,7 @@ impl NoteEditor {
                 "title": title,
                 "body": self.body,
                 "expected_rev": expected_rev,
+                "mentions": self.pin_input(),
             });
             if let Some(day) = &self.journal_on {
                 input["journal_on"] = json!(day);
@@ -2117,6 +2099,7 @@ impl NoteEditor {
                 "id": id,
                 "title": title,
                 "body": self.body,
+                "mentions": self.pin_input(),
             });
             if let Some(book) = &self.notebook_id {
                 input["notebook_id"] = json!(book);

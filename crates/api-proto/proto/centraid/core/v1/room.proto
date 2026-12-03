@@ -761,6 +761,8 @@ message RoomText {
   repeated RoomChip chips = 5;
   // Highest shell text-change seq Rust has accepted for this field.
   uint64 accepted_seq = 6;
+  // The @ sheet while the member types `@` or `[[` at the end of this text (#1219 D1): rows tap to pin a mention.
+  RoomNoteMentionSuggest suggest = 7;
 }
 
 message RoomMoney {
