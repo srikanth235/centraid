@@ -201,10 +201,7 @@ fn an_edit_keeps_the_planned_day_the_time_and_the_alerts() {
 fn the_editor_draws_all_day_repeat_alerts_and_list_but_no_scheduled_row() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
-    for key in [
-        "reminders/new".to_owned(),
-        format!("reminders/task/{TASK}/edit"),
-    ] {
+    for key in [format!("reminders/task/{TASK}/edit")] {
         let page = render(&open(&handle, &key));
         for field in [
             "#field/all_day",
@@ -241,10 +238,10 @@ fn all_day_saves_the_due_as_a_day() {
 }
 
 #[test]
-fn a_new_reminder_saves_its_repeat_two_alerts_and_list() {
+fn an_edited_reminder_saves_its_repeat_two_alerts_and_list() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
-    let form = open(&handle, "reminders/new");
+    let form = open(&handle, &format!("reminders/task/{TASK}/edit"));
     let _ = send(&handle, form.instance, text("title", 1, "Renew passport"));
     let _ = send(&handle, form.instance, flag("all_day", false));
     let _ = send(&handle, form.instance, moment("due", "2026-12-05T18:00"));
@@ -254,18 +251,12 @@ fn a_new_reminder_saves_its_repeat_two_alerts_and_list() {
     let _ = send(&handle, form.instance, option("parent_id", LIST));
     let _ = send(&handle, form.instance, tap("form/save"));
 
-    let id = reader(&handle)
-        .run(&reads::IN_LIST, &Args::new().text("list_id", LIST))
-        .expect("list read")
-        .rows
-        .into_iter()
-        .find(|row| row.title == "Renew passport")
-        .expect("the reminder is in Home")
-        .id;
-    let saved = task(&handle, &id);
+    let saved = task(&handle, TASK);
+    assert_eq!(saved.title, "Renew passport");
+    assert_eq!(saved.parent_id.as_deref(), Some(LIST));
     assert_eq!(saved.due.as_deref(), Some("2026-12-05T18:00"));
     assert_eq!(saved.rule.as_deref(), Some("FREQ=WEEKLY;INTERVAL=2"));
-    assert_eq!(alerts(&handle, &id), vec![0, 30]);
+    assert_eq!(alerts(&handle, TASK), vec![0, 30]);
 }
 
 #[test]

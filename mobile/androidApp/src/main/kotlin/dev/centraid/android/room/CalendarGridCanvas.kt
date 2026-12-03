@@ -701,6 +701,7 @@ private fun CalendarMonthView(
                 }
             }
 
+            val namesEvents = monthCellNamesEvents(rememberLargestText())
             weeks.forEach { week ->
                 Row(Modifier.fillMaxWidth()) {
                     week.forEach dayCell@{ day ->
@@ -712,7 +713,7 @@ private fun CalendarMonthView(
                         Column(
                             Modifier
                                 .weight(1f)
-                                .heightIn(min = 56.dp)
+                                .heightIn(min = if (namesEvents) 96.dp else 56.dp)
                                 .combinedClickable(
                                     onClick = { onPickDay(day.day) },
                                     onLongClick = { onCreateAt(day.day, 9 * 60, false) },
@@ -754,13 +755,16 @@ private fun CalendarMonthView(
                                 )
                             }
                             Spacer(Modifier.height(4.dp))
-                            // One neutral dot, never a calendar's colour (owner, 2026-12-01, D12).
-                            Box(
-                                Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(if (day.dot_hue_keys.isEmpty()) Color.Transparent else Surface.meta),
-                            )
+                            if (namesEvents) {
+                                MonthCellLines(day)
+                            } else {
+                                Box(
+                                    Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (day.dot_hue_keys.isEmpty()) Color.Transparent else Surface.meta),
+                                )
+                            }
                         }
                     }
                     repeat(7 - week.size) {
@@ -1286,6 +1290,37 @@ private fun extractDayNumber(day: RoomCalendarDay): String {
     if (fromIso != null) return fromIso.toString()
     val digits = day.label.filter(Char::isDigit).toIntOrNull()
     return digits?.toString() ?: day.label
+}
+
+/** A Month cell names its events, and falls back to one dot at the largest text (owner, 2026-12-04). */
+internal fun monthCellNamesEvents(largestText: Boolean): Boolean = !largestText
+
+@Composable
+private fun MonthCellLines(day: RoomCalendarDay) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 2.dp).clearAndSetSemantics {},
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        day.items.take(day.month_shown).forEach { item ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Box(
+                    Modifier
+                        .size(width = 2.dp, height = 11.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(resolveCalendarItemColor(item)),
+                )
+                KitText(
+                    item.title,
+                    KitType.Cell,
+                    if (day.in_scope) Surface.ink else Surface.meta.copy(alpha = 0.65f),
+                    maxLines = 1,
+                )
+            }
+        }
+        if (day.more_label.isNotEmpty()) {
+            KitText(day.more_label, KitType.Cell, Surface.meta, Modifier.padding(start = 5.dp), maxLines = 1)
+        }
+    }
 }
 
 @Composable

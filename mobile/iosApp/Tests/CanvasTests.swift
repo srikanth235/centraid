@@ -3,6 +3,14 @@ import XCTest
 @testable import CentraidApp
 
 final class CanvasTests: XCTestCase {
+    func testAMonthCellNamesItsEventsUntilTheLargestTextSizes() {
+        XCTAssertTrue(CalendarGridMath.monthCellNamesEvents(.large))
+        XCTAssertTrue(CalendarGridMath.monthCellNamesEvents(.xxLarge))
+        XCTAssertFalse(CalendarGridMath.monthCellNamesEvents(.xxxLarge))
+        XCTAssertFalse(CalendarGridMath.monthCellNamesEvents(.accessibility3))
+        XCTAssertLessThan(KitType.cell.size, KitType.meta.size)
+    }
+
     // MARK: - ChartCanvasView
 
     func testUnsetRoomMomentDoesNotParseAsToday() {

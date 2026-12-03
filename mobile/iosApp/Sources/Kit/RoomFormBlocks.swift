@@ -57,6 +57,8 @@ struct RoomFieldView: View {
                     label: field.label,
                     hint: field.hint,
                     note: field.note,
+                    infoSelectorID: field.infoSelectorID,
+                    infoLabel: field.infoLabel,
                     error: field.error,
                     focusedOnAppear: field.focused,
                     text: text,

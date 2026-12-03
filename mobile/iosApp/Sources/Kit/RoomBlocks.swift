@@ -234,6 +234,7 @@ struct RoomMarkView: View {
                 label: "",
                 identifier: check.selectorID,
                 round: true,
+                tint: check.hueKey.isEmpty ? nil : KitHue.color(check.hueKey, scheme: scheme),
                 action: { onTap(check.selectorID) }
             )
         case nil:
@@ -638,7 +639,10 @@ struct RoomRowBlock: View {
                 rowBody
             }
         }
-        .padding(.trailing, row.removeSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse)
+        .padding(
+            .trailing,
+            row.removeSelectorID.isEmpty && row.infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse
+        )
         .accessibilityElement(children: .combine)
         .modifier(RoomOptionalA11y(label: row.a11YLabel))
         .modifier(OptionalIdentifier(identifier: row.selectorID))
@@ -656,6 +660,19 @@ struct RoomRowBlock: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(row.removeLabel)
                 .accessibilityIdentifier(row.removeSelectorID)
+                .padding(.trailing, inCard == .no ? CentraidGeometry.pageMargin - 12 : 2)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if !row.infoSelectorID.isEmpty {
+                Button { onTap(row.infoSelectorID) } label: {
+                    CentraidIconView(iconKey: "Info", tint: accent.fill, size: 20)
+                        .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(row.infoLabel)
+                .accessibilityIdentifier(row.infoSelectorID)
                 .padding(.trailing, inCard == .no ? CentraidGeometry.pageMargin - 12 : 2)
             }
         }

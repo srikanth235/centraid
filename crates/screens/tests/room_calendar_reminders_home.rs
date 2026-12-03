@@ -581,51 +581,45 @@ fn reminders_smart_lists_subtasks_typed_date_chips_and_holder_confirm() {
     );
     assert!(!snapshot::render(room_of(&sub_detail)).contains("Add subtask"));
 
-    // Typed date chip on New reminder form (N18).
-    let form = open(&handle, "reminders/new", "reminders", false);
+    // The inline row previews a typed date (N18); its (i) adds it and opens its details.
+    let inbox = open(&handle, "reminders/inbox", "reminders", false);
+    let row = send(&handle, inbox.instance, tap("key/add")).remove(0);
     let typed = send(
         &handle,
-        form.instance,
-        text_change("field/title", 1, "Buy milk tomorrow"),
+        row.instance,
+        text_change("field/quick", 1, "Buy milk tomorrow"),
     )
     .remove(0);
     let ftext = snapshot::render(room_of(&typed));
-    assert!(ftext.contains("Buy milk"), "{ftext}");
-    assert!(ftext.contains("Tomorrow"), "{ftext}");
+    assert!(ftext.contains("Review before adding"), "{ftext}");
     assert!(ftext.contains("Tue 16 Jun"), "{ftext}");
+    let details = send(&handle, typed.instance, tap("capture/info")).remove(0);
+    let opened = room_of(&details);
+    assert!(opened.key.starts_with("reminders/task/"), "{}", opened.key);
+    let dtext = snapshot::render(opened);
+    assert!(dtext.contains("Buy milk"), "{dtext}");
+    assert!(!dtext.contains("Buy milk tomorrow"), "{dtext}");
 
-    let ambiguous = send(
+    // Add subtask opens the same row under the reminder and files the subtask there.
+    let detail = open(
         &handle,
-        form.instance,
-        text_change("field/title", 2, "Pay utilities tomorrow or Friday"),
-    )
-    .remove(0);
-    assert!(snapshot::render(room_of(&ambiguous)).contains("date wording is unclear"));
-    let refused = send(&handle, ambiguous.instance, tap("form/save")).remove(0);
-    assert!(room_of(&refused).status_line.as_ref().unwrap().refused);
-
-    // A reopened draft keeps the ambiguous-date guard; entering one exact date only previews it.
-    let reopened_form = open(&handle, "reminders/new", "reminders", false);
-    assert!(snapshot::render(room_of(&reopened_form)).contains("date wording is unclear"));
-    let refused = send(&handle, reopened_form.instance, tap("form/save")).remove(0);
-    assert!(room_of(&refused).status_line.as_ref().unwrap().refused);
-    let preview = send(
-        &handle,
-        reopened_form.instance,
-        text_change("field/due", 1, "2026-06-18"),
-    )
-    .remove(0);
-    let preview_text = snapshot::render(room_of(&preview));
-    assert!(
-        preview_text.contains("Review before adding"),
-        "{preview_text}"
+        &format!("reminders/task/{TASK_TODAY}"),
+        "reminders",
+        false,
     );
-    assert!(preview_text.contains("Add reminder"), "{preview_text}");
-    let added = send(&handle, reopened_form.instance, tap("form/save")).remove(0);
+    let row = send(&handle, detail.instance, tap("subtasks/add")).remove(0);
+    let _ = send(
+        &handle,
+        row.instance,
+        text_change("field/quick", 1, "Bring the receipt"),
+    );
+    let added = send(&handle, row.instance, tap("capture/return")).remove(0);
     assert_eq!(
         room_of(&added).status_line.as_ref().unwrap().sentence,
         "Reminder added"
     );
+    let subs = snapshot::render(room_of(&added));
+    assert!(subs.contains("Bring the receipt"), "{subs}");
 
     // Holder trash confirm names held task count.
     let confirm = open(
@@ -1030,33 +1024,27 @@ fn a_reminder_added_from_the_inbox_is_filed_in_the_inbox() {
         json!({ "id": LIST_WORK, "kind": "task_list", "title": "Work" }),
         "seed-list",
     );
-    let abandoned = open(
-        &handle,
-        &format!("reminders/new/list/{LIST_WORK}"),
-        "reminders",
-        false,
-    );
-    let _ = send(
-        &handle,
-        abandoned.instance,
-        text_change("field/title", 1, "Half-typed for Work"),
-    );
 
     let inbox = open(&handle, "reminders/inbox", "reminders", true);
-    let form = send(&handle, inbox.instance, tap("key/add")).remove(0);
-    let form_text = snapshot::render(room_of(&form));
+    let row = send(&handle, inbox.instance, tap("key/add")).remove(0);
+    let page = snapshot::render(room_of(&row));
     assert!(
-        form_text.contains("option \"Inbox\" selected"),
-        "{form_text}"
+        page.contains("#field/quick"),
+        "the inline row opens:\n{page}"
     );
     let _ = send(
         &handle,
-        form.instance,
-        text_change("field/title", 2, "Buy stamps"),
+        row.instance,
+        text_change("field/quick", 1, "Buy stamps"),
     );
-    let saved = send(&handle, form.instance, tap("form/save")).remove(0);
+    let saved = send(&handle, row.instance, tap("capture/return")).remove(0);
     let status = room_of(&saved).status_line.as_ref().expect("status");
     assert!(!status.refused, "{}", status.sentence);
+    let next = snapshot::render(room_of(&saved));
+    assert!(
+        next.contains("#field/quick"),
+        "Return opens the next row:\n{next}"
+    );
 
     let path = handle
         .with_vault(|vault| Ok(vault.path().to_owned()))
@@ -1141,12 +1129,12 @@ fn calendar_list_reads_like_its_board() {
 }
 
 #[test]
-fn a_calendars_row_opens_its_calendar() {
+fn a_calendars_info_key_opens_its_calendar() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
     seed_world(&handle);
     let page = open(&handle, "calendar/calendars", "calendar", true);
-    let shown = send(&handle, page.instance, tap(&format!("cal/{CAL_ID}")));
+    let shown = send(&handle, page.instance, tap(&format!("cal/{CAL_ID}/info")));
     let keys: Vec<&str> = shown
         .iter()
         .filter_map(|shown| shown.room.as_ref())
@@ -1401,4 +1389,155 @@ fn every_page_of_tasks_offers_select_first_in_its_funnel() {
             "{key}: Select enters selection mode"
         );
     }
+}
+
+#[test]
+fn a_back_key_names_a_short_parent_and_is_a_bare_chevron_for_a_long_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    let event = open(
+        &handle,
+        &format!("calendar/event/{EV_STANDUP}"),
+        "calendar",
+        false,
+    );
+    let back = room_of(&event)
+        .header
+        .as_ref()
+        .and_then(|header| header.back.as_ref())
+        .expect("an event page has a back key");
+    assert_eq!(back.label, "Calendar");
+    assert_eq!(back.shown, "Calendar");
+    assert_eq!(centraid_screens::room::frame::back_shown("4 Dec"), "4 Dec");
+    assert_eq!(
+        centraid_screens::room::frame::back_shown("Lisbon trip packing"),
+        ""
+    );
+    assert_eq!(
+        centraid_screens::room::frame::back_shown(
+            &"é".repeat(centraid_screens::room::frame::BACK_SHOWN_MAX)
+        ),
+        "é".repeat(centraid_screens::room::frame::BACK_SHOWN_MAX)
+    );
+}
+
+#[test]
+fn a_month_cell_names_what_fits_and_counts_the_rest() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    for (n, hour) in [(1, "11"), (2, "16"), (3, "18")] {
+        cmd(
+            &handle,
+            "event.propose",
+            json!({
+                "id": format!("01900000-0000-7000-8000-00000000090{n}"),
+                "title": format!("Extra {n}"),
+                "starts": format!("2026-06-15T{hour}:00"),
+                "ends": format!("2026-06-15T{hour}:30"),
+                "timing": "floating",
+                "calendar_id": CAL_ID,
+            }),
+            &format!("seed-extra-{n}"),
+        );
+    }
+    let root = open(&handle, "calendar", "calendar", true);
+    let month = choose_lens(&handle, &root, "month");
+    let grid = calendar_grid(&month);
+    let mut overflowed = false;
+    for day in &grid.days {
+        let total = day.items.len() + day.more_count as usize;
+        if total <= centraid_screens::room::calendar::MONTH_CELL_LINES {
+            assert_eq!(day.month_shown as usize, day.items.len(), "{}", day.day);
+            assert!(day.more_label.is_empty(), "{}", day.day);
+        } else {
+            overflowed = true;
+            assert_eq!(day.month_shown, 2, "{}", day.day);
+            assert_eq!(day.more_label, format!("+{}", total - 2), "{}", day.day);
+        }
+    }
+    assert!(overflowed, "15 June holds more than a cell's lines");
+    let busy = grid
+        .days
+        .iter()
+        .find(|day| day.day == "2026-06-15")
+        .expect("15 June is in the grid");
+    assert!(busy.items.iter().all(|item| !item.title.is_empty()));
+}
+
+fn month_titles_on(handle: &Handle, day: &str) -> Vec<String> {
+    let root = open(handle, "calendar", "calendar", true);
+    let month = choose_lens(handle, &root, "month");
+    calendar_grid(&month)
+        .days
+        .iter()
+        .find(|cell| cell.day == day)
+        .map(|cell| cell.items.iter().map(|item| item.title.clone()).collect())
+        .unwrap_or_default()
+}
+
+fn calendars_row(shown: &wire::RoomShown) -> (wire::RoomRow, String) {
+    let section = ready_blocks(shown)
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::Section(section)) => Some(section.clone()),
+            _ => None,
+        })
+        .expect("the calendars section");
+    let row = section
+        .blocks
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::Row(row)) => Some(row.clone()),
+            _ => None,
+        })
+        .expect("a calendar row");
+    let all = section
+        .trailing
+        .map(|action| action.label)
+        .unwrap_or_default();
+    (row, all)
+}
+
+fn ticked(row: &wire::RoomRow) -> bool {
+    matches!(
+        row.mark.as_ref().and_then(|mark| mark.kind.as_ref()),
+        Some(wire::room_mark::Kind::Check(check)) if check.state == wire::RoomCheckState::On as i32
+    )
+}
+
+#[test]
+fn a_calendar_ticked_off_is_hidden_in_every_view_until_shown_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    assert!(month_titles_on(&handle, "2026-06-15").contains(&"Morning standup".to_owned()));
+
+    let page = open(&handle, "calendar/calendars", "calendar", true);
+    let (row, all) = calendars_row(&page);
+    assert!(ticked(&row));
+    assert!(!row.info_selector_id.is_empty());
+    assert_eq!(all, "Hide all");
+    send(&handle, page.instance, tap(&format!("cal/{CAL_ID}")));
+
+    let page = open(&handle, "calendar/calendars", "calendar", true);
+    let (row, all) = calendars_row(&page);
+    assert!(!ticked(&row), "the tick is off and stays off");
+    assert_eq!(all, "Show all");
+    assert!(!month_titles_on(&handle, "2026-06-15").contains(&"Morning standup".to_owned()));
+
+    let page = open(&handle, "calendar/calendars", "calendar", true);
+    send(&handle, page.instance, tap("section/calendars/all"));
+    let page = open(&handle, "calendar/calendars", "calendar", true);
+    assert!(ticked(&calendars_row(&page).0));
+    assert!(month_titles_on(&handle, "2026-06-15").contains(&"Morning standup".to_owned()));
+
+    let page = open(&handle, "calendar/calendars", "calendar", true);
+    send(&handle, page.instance, tap("section/calendars/all"));
+    let page = open(&handle, "calendar/calendars", "calendar", true);
+    assert!(
+        !ticked(&calendars_row(&page).0),
+        "Hide all ticks every calendar off"
+    );
 }

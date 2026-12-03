@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.Room
+import centraid.core.v1.RoomBack
 import centraid.core.v1.RoomBand
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomCalendarView
@@ -450,13 +451,17 @@ internal fun RoomHeaderSlot(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         header.back?.let { back ->
-            IconKey(
-                iconKey = if (kind == RoomKind.ROOM_KIND_EDITOR) "X" else "ChevronLeft",
-                label = KitWords.backTo(back.label),
-                testTag = back.selector_id.ifEmpty { "room-back" },
-                bordered = false,
-                onPress = { onTap(back.selector_id) },
-            )
+            if (kind != RoomKind.ROOM_KIND_EDITOR && back.shown.isNotEmpty()) {
+                RoomNamedBack(back, onTap)
+            } else {
+                IconKey(
+                    iconKey = if (kind == RoomKind.ROOM_KIND_EDITOR) "X" else "ChevronLeft",
+                    label = KitWords.backTo(back.label),
+                    testTag = back.selector_id.ifEmpty { "room-back" },
+                    bordered = false,
+                    onPress = { onTap(back.selector_id) },
+                )
+            }
         }
         val lockup = header.lockup
         val lead = header.lead
@@ -916,4 +921,25 @@ private fun RoomBlock.selectorIdOf(): String = when {
     note_editor != null -> note_editor!!.selector_id
     chart != null -> chart!!.selector_id
     else -> ""
+}
+
+@Composable
+private fun RoomNamedBack(back: RoomBack, onTap: (String) -> Unit) {
+    Row(
+        Modifier
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .clip(RoundedCornerShape(percent = 50))
+            .clickable { onTap(back.selector_id) }
+            .padding(start = 8.dp, end = 12.dp)
+            .testTag(back.selector_id.ifEmpty { "room-back" })
+            .clearAndSetSemantics {
+                contentDescription = KitWords.backTo(back.label)
+                role = Role.Button
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        CentraidIcon("ChevronLeft", tint = Surface.ink, size = 20.dp)
+        KitText(back.shown, KitType.Row, Surface.ink, maxLines = 1)
+    }
 }

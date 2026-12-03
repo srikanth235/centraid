@@ -253,10 +253,10 @@ size = 12
 weight = 600
 caps = true
 
+# Mixed case (owner, 2026-12-04): a badge reads as written, "Overdue", never in capitals.
 [type.badge]
 size = 11
 weight = 700
-caps = true
 
 # A calendar hour beside the grid ("5 AM", "Midday"): the hour, then its AM or PM a rung smaller.
 [type.hour]
@@ -265,6 +265,11 @@ weight = 500
 
 [type.ampm]
 size = 8
+weight = 500
+
+# An event's name in a Month cell, one line beside its calendar's bar ("Standup", "+3").
+[type.cell]
+size = 10
 weight = 500
 
 # Radii, in points. Only floating glass casts a shadow.

@@ -326,16 +326,25 @@ struct KitCheckBox: View {
     let label: String
     var identifier: String = ""
     var round: Bool = false
+    var tint: Color?
     let action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
 
-    init(state: KitCheckState, label: String, identifier: String = "", round: Bool = false, action: @escaping () -> Void) {
+    init(
+        state: KitCheckState,
+        label: String,
+        identifier: String = "",
+        round: Bool = false,
+        tint: Color? = nil,
+        action: @escaping () -> Void
+    ) {
         self.state = state
         self.label = label
         self.identifier = identifier
         self.round = round
+        self.tint = tint
         self.action = action
     }
 
@@ -345,8 +354,8 @@ struct KitCheckBox: View {
 
     var body: some View {
         let radius: CGFloat = round ? 10 : Theme.radius("sm", scheme)
-        let fill = Theme.color(enabled ? "accent" : "textDisabled", scheme)
-        let outline = Theme.color(enabled ? "textSoft" : "textDisabled", scheme)
+        let fill = enabled ? (tint ?? Theme.color("accent", scheme)) : Theme.color("textDisabled", scheme)
+        let outline = enabled ? (tint ?? Theme.color("textSoft", scheme)) : Theme.color("textDisabled", scheme)
         let mark = Theme.color(enabled ? "onAccent" : "bg", scheme)
         Button(action: action) {
             ZStack {

@@ -3,6 +3,8 @@ package dev.centraid.android.room
 import centraid.core.v1.RoomCalendarDay
 import centraid.core.v1.RoomCalendarItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -69,5 +71,11 @@ class CalendarGridLayoutTest {
         )
 
         assertEquals("Mon 2 Nov, Dentist appointment, 3 more", calendarDayDescription(day))
+    }
+
+    @Test
+    fun aMonthCellNamesItsEventsUntilTheLargestText() {
+        assertTrue(monthCellNamesEvents(largestText = false))
+        assertFalse(monthCellNamesEvents(largestText = true))
     }
 }

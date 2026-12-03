@@ -29,6 +29,12 @@ struct CalendarMonthGroup: Sendable, Identifiable {
 }
 
 enum CalendarGridMath {
+    /// A Month cell names its events while their lines fit, and falls back to one dot at the largest
+    /// text sizes, where seven columns leave no room for a word (owner, 2026-12-04).
+    static func monthCellNamesEvents(_ size: DynamicTypeSize) -> Bool {
+        size < Theme.reflowSize
+    }
+
     static let hourHeight: CGFloat = 60
     static let totalGridHeight: CGFloat = hourHeight * 24
     static let hourGutterWidth: CGFloat = 46
@@ -869,6 +875,33 @@ struct CalendarGridCanvasView: View {
         }
     }
 
+    private func monthCellLines(_ day: Centraid_Core_V1_RoomCalendarDay) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(day.items.prefix(Int(day.monthShown)).enumerated()), id: \.offset) { _, item in
+                HStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(CanvasHue.color(for: item.hueKey, scheme: scheme, accent: accent))
+                        .frame(width: 2, height: 11)
+                    Text(item.title)
+                        .kitType(.cell)
+                        .foregroundStyle(day.inScope ? Surface.ink : Theme.color("textFaint", scheme))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            if !day.moreLabel.isEmpty {
+                Text(day.moreLabel)
+                    .kitType(.cell)
+                    .foregroundStyle(Surface.meta)
+                    .lineLimit(1)
+                    .padding(.leading, 5)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 2)
+        .accessibilityHidden(true)
+    }
+
     private func monthCell(dayLayout: CalendarDayLayout) -> some View {
         let day = dayLayout.day
         return VStack(spacing: 4) {
@@ -889,15 +922,22 @@ struct CalendarGridCanvasView: View {
                         Circle().fill(Surface.fill)
                     }
                 }
-            // One neutral dot, never a calendar's colour (owner, 2026-12-01, D12).
-            Circle()
-                .fill(day.dotHueKeys.isEmpty ? Color.clear : Surface.meta)
-                .frame(width: 5, height: 5)
-                .accessibilityHidden(true)
+            if CalendarGridMath.monthCellNamesEvents(dynamicTypeSize) {
+                monthCellLines(day)
+            } else {
+                Circle()
+                    .fill(day.dotHueKeys.isEmpty ? Color.clear : Surface.meta)
+                    .frame(width: 5, height: 5)
+                    .accessibilityHidden(true)
+            }
             Spacer(minLength: 0)
         }
         .padding(.top, 6)
-        .frame(maxWidth: .infinity, minHeight: 56, alignment: .top)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: CalendarGridMath.monthCellNamesEvents(dynamicTypeSize) ? 96 : 56,
+            alignment: .top
+        )
         .accessibilityLabel(day.a11YLabel.isEmpty ? day.label : day.a11YLabel)
         .overlay(alignment: .top) {
             Rectangle()

@@ -12,7 +12,10 @@ public enum CentraidScale {
     public static let ampmCaps = false
     public static let badgeSize: CGFloat = 11
     public static let badgeWeight = 700
-    public static let badgeCaps = true
+    public static let badgeCaps = false
+    public static let cellSize: CGFloat = 10
+    public static let cellWeight = 500
+    public static let cellCaps = false
     public static let groupSize: CGFloat = 12
     public static let groupWeight = 600
     public static let groupCaps = true

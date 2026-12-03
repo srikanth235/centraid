@@ -16,7 +16,6 @@ use crate::kit::civil;
 use crate::strings::{Locale, fill, home as home_words, reminders as words, shared};
 
 pub const REMINDERS: &str = "reminders";
-pub const NEW_TASK: &str = "reminders/new";
 pub const NEW_LIST: &str = "reminders/lists/new";
 pub const TRASH: &str = "reminders/trash";
 pub const CATCH_UP: &str = "reminders/catch-up";
@@ -139,7 +138,8 @@ fn snooze_task(e: &mut Event<'_>, id: &str) -> Outcome {
 pub fn registry() -> Registry {
     Registry::new()
         .exact(REMINDERS, || Box::new(RemindersRoot::default()))
-        .exact("reminders/inbox", || Box::new(InboxList::default()))
+        .exact("reminders/inbox", || Box::new(InboxList::new(false)))
+        .exact(INBOX_CAPTURE, || Box::new(InboxList::new(true)))
         .with(Box::new(|key| {
             let smart = key.strip_prefix(super::reminders_smart::SMART_PREFIX)?;
             super::reminders_smart::SMART_LISTS
@@ -148,21 +148,15 @@ pub fn registry() -> Registry {
                     Box::new(SmartListPage {
                         smart: smart.to_owned(),
                         loaded: 50,
+                        capturing: false,
                     })
                 })
         }))
-        .exact(NEW_TASK, || Box::new(TaskForm::new_task(None, false)))
         .exact(NEW_LIST, || Box::new(ListStyleForm::default()))
         .exact(TRASH, || Box::new(RemindersTrash::default()))
         .exact(CATCH_UP, || Box::new(CatchUp::default()))
         .exact("reminders/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
-            if let Some(id) = key.strip_prefix("reminders/new/list/") {
-                return Some(Box::new(TaskForm::new_task(Some(id.to_owned()), false)));
-            }
-            if let Some(id) = key.strip_prefix("reminders/new/subtask/") {
-                return Some(Box::new(TaskForm::new_task(Some(id.to_owned()), true)));
-            }
             if let Some(id) = key.strip_prefix("reminders/trash/purge/") {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
@@ -192,15 +186,11 @@ pub fn registry() -> Registry {
                 }
                 return Some(Box::new(TaskDetailRoom {
                     id: rest.to_owned(),
+                    capturing: false,
                 }));
             }
             None
         }))
-}
-
-fn draft_key(door: &dyn Door) -> Option<String> {
-    let vault = door.vault_id();
-    (!vault.is_empty()).then(|| format!("draft.{vault}.task"))
 }
 
 fn list_draft_key(door: &dyn Door) -> Option<String> {
@@ -756,7 +746,7 @@ impl RoomScreen for RemindersRoot {
                 wire::RoomKeyRole::Add,
                 "Plus",
                 &words::add_task(EN),
-                Handler::Open(NEW_TASK.to_owned()),
+                Handler::Open(INBOX_CAPTURE.to_owned()),
             )
             .band(reminders_band(b))
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
@@ -798,6 +788,19 @@ impl RoomScreen for RemindersRoot {
 struct SmartListPage {
     smart: String,
     loaded: usize,
+    capturing: bool,
+}
+
+impl SmartListPage {
+    /// Where a reminder added on this list lands; Completed adds none.
+    fn landing(&self) -> Option<Landing<'static>> {
+        match self.smart.as_str() {
+            "completed" => None,
+            "starred" => Some(Landing::Starred),
+            "all" => Some(Landing::Inbox),
+            _ => Some(Landing::Today),
+        }
+    }
 }
 
 impl RoomScreen for SmartListPage {
@@ -863,7 +866,7 @@ impl RoomScreen for SmartListPage {
         } else {
             Vec::new()
         };
-        if filtered.is_empty() && !tasks_more && done_today.is_empty() {
+        if filtered.is_empty() && !tasks_more && done_today.is_empty() && !self.capturing {
             let body = match smart.as_str() {
                 "completed" => words::empty_completed_body(EN),
                 "starred" => words::empty_starred_body(EN),
@@ -873,13 +876,15 @@ impl RoomScreen for SmartListPage {
                 glyph("Check", ""),
                 &words::empty_title(EN),
                 &body,
-                Some(blocks::action(
-                    &mut b.sel,
-                    "empty/add-task",
-                    &words::add_task(EN),
-                    "Plus",
-                    Handler::Open(NEW_TASK.to_owned()),
-                )),
+                self.landing().map(|_| {
+                    blocks::action(
+                        &mut b.sel,
+                        "empty/add-task",
+                        &words::add_task(EN),
+                        "Plus",
+                        Handler::Tag(CAPTURE_OPEN.to_owned()),
+                    )
+                }),
             ));
         } else if smart == "today" {
             let today_view = view::load(b.door, TODAY_VIEW, true);
@@ -987,16 +992,18 @@ impl RoomScreen for SmartListPage {
                     .into_block(),
                 );
             }
-            content.push(
-                blocks::row(
-                    &mut b.sel,
-                    "today/new",
-                    &words::add_task(EN),
-                    Handler::Open(NEW_TASK.to_owned()),
-                )
-                .mark(blocks::glyph_mark("Plus", ""))
-                .into_block(),
-            );
+            if !self.capturing {
+                content.push(
+                    blocks::row(
+                        &mut b.sel,
+                        "today/new",
+                        &words::add_task(EN),
+                        Handler::Tag(CAPTURE_OPEN.to_owned()),
+                    )
+                    .mark(blocks::glyph_mark("Plus", ""))
+                    .into_block(),
+                );
+            }
             funnel = Some(view::funnel(&mut b.sel, today_view, None));
         } else {
             let rows: Vec<wire::RoomBlock> = filtered
@@ -1031,17 +1038,15 @@ impl RoomScreen for SmartListPage {
             let only = view::select_only(&mut b.sel);
             page = page.filter_select(&mut b.sel, only, b.ui);
         }
-        page.key(
-            &mut b.sel,
-            "key/add",
-            wire::RoomKeyRole::Add,
-            "Plus",
-            &words::add_task(EN),
-            Handler::Open(NEW_TASK.to_owned()),
-        )
-        .selection(&mut b.sel, b.ui, &selected_count, selection)
-        .ready(content)
-        .build()
+        if self.capturing {
+            content.push(capture_row(b));
+        }
+        if self.landing().is_some() {
+            page = capture_key(page, &mut b.sel, self.capturing);
+        }
+        page.selection(&mut b.sel, b.ui, &selected_count, selection)
+            .ready(content)
+            .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
@@ -1051,6 +1056,11 @@ impl RoomScreen for SmartListPage {
         if self.smart == "today" && store_view(e.door, TODAY_VIEW, true, tag) {
             return Outcome::default();
         }
+        if let Some(landing) = self.landing()
+            && let Some(outcome) = capture_on(&mut self.capturing, e, tag, landing)
+        {
+            return outcome;
+        }
         if tag == "next:section/tasks" {
             self.loaded = self.loaded.saturating_add(50);
         }
@@ -1058,19 +1068,32 @@ impl RoomScreen for SmartListPage {
     }
 }
 
+/// Root's + opens the Inbox with its inline row already open.
+const INBOX_CAPTURE: &str = "reminders/inbox/new";
+
 struct InboxList {
     loaded: usize,
+    capturing: bool,
+    opened_capturing: bool,
 }
 
-impl Default for InboxList {
-    fn default() -> Self {
-        Self { loaded: 50 }
+impl InboxList {
+    fn new(capturing: bool) -> Self {
+        Self {
+            loaded: 50,
+            capturing,
+            opened_capturing: capturing,
+        }
     }
 }
 
 impl RoomScreen for InboxList {
     fn key(&self) -> String {
-        "reminders/inbox".to_owned()
+        if self.opened_capturing {
+            INBOX_CAPTURE.to_owned()
+        } else {
+            "reminders/inbox".to_owned()
+        }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -1108,8 +1131,8 @@ impl RoomScreen for InboxList {
                 )
             })
             .collect();
-        let mut content = vec![quick_add(b)];
-        if rows.is_empty() {
+        let mut content = Vec::new();
+        if rows.is_empty() && !self.capturing {
             content.push(blocks::empty(
                 glyph("Inbox", ""),
                 &words::empty_title(EN),
@@ -1119,15 +1142,18 @@ impl RoomScreen for InboxList {
                     "inbox/add-task",
                     &words::add_task(EN),
                     "Plus",
-                    Handler::Open(NEW_TASK.to_owned()),
+                    Handler::Tag(CAPTURE_OPEN.to_owned()),
                 )),
             ));
-        } else {
+        } else if !rows.is_empty() {
             let mut section = blocks::section(&mut b.sel, "section/inbox", "").blocks(rows);
             if answer.next.is_some() {
                 section = section.next_page(&mut b.sel, "inbox/more");
             }
             content.push(section.into_block());
+        }
+        if self.capturing {
+            content.push(capture_row(b));
         }
         let selection = task_selection_actions(&mut b.sel, &picked, unstar);
         let selected_count = shared::selected_count(EN, picked.len() as u64);
@@ -1138,25 +1164,7 @@ impl RoomScreen for InboxList {
             let only = view::select_only(&mut b.sel);
             page = page.filter_select(&mut b.sel, only, b.ui);
         }
-        let page = if quick_add_typing(b) {
-            page.key(
-                &mut b.sel,
-                "key/done",
-                wire::RoomKeyRole::Add,
-                "Check",
-                &words::quick_add_done(EN),
-                Handler::Tag("quick:add".to_owned()),
-            )
-        } else {
-            page.key(
-                &mut b.sel,
-                "key/add",
-                wire::RoomKeyRole::Add,
-                "Plus",
-                &words::add_task(EN),
-                Handler::Open(NEW_TASK.to_owned()),
-            )
-        };
+        let page = capture_key(page, &mut b.sel, self.capturing);
         page.selection(&mut b.sel, b.ui, &selected_count, selection)
             .ready(content)
             .build()
@@ -1166,8 +1174,8 @@ impl RoomScreen for InboxList {
         if let Some(id) = tag.strip_prefix("task:snooze:") {
             return snooze_task(e, id);
         }
-        if tag == "quick:add" {
-            return quick_add_commit(e, None);
+        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, Landing::Inbox) {
+            return outcome;
         }
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
@@ -1180,6 +1188,7 @@ struct TaskListDetail {
     id: String,
     loaded: usize,
     done_ids: Vec<String>,
+    capturing: bool,
 }
 
 impl TaskListDetail {
@@ -1188,13 +1197,28 @@ impl TaskListDetail {
             id,
             loaded: 50,
             done_ids: Vec::new(),
+            capturing: false,
         }
     }
 }
 
-/// The inline quick add under a list's rows (`List.dc.html`, `RemindersInboxQuickAdd.dc.html`):
-/// a trailing "tomorrow" or date is previewed before it is added.
-fn quick_add(b: &mut Build<'_>) -> wire::RoomBlock {
+const CAPTURE_OPEN: &str = "capture:open";
+const CAPTURE_DONE: &str = "capture:done";
+const CAPTURE_ADD: &str = "capture:add";
+const CAPTURE_INFO: &str = "capture:info";
+
+/// Where a reminder written in the inline row lands.
+#[derive(Clone, Copy)]
+enum Landing<'a> {
+    Inbox,
+    Under(&'a str),
+    Today,
+    Starred,
+}
+
+/// The row + opens at the end of a list (owner, 2026-12-04): Return adds it and opens the next,
+/// (i) opens it in full, and a trailing "tomorrow" or date is previewed before it is added.
+fn capture_row(b: &mut Build<'_>) -> wire::RoomBlock {
     let today = b.door.today();
     let tomorrow = b.door.shift_day(&today, 1);
     let mut field = form::text(
@@ -1206,7 +1230,19 @@ fn quick_add(b: &mut Build<'_>) -> wire::RoomBlock {
         "",
         MAX_TEXT,
     )
-    .hint(&words::add_task(EN));
+    .hint(&words::add_task(EN))
+    .focused()
+    .on_return(
+        &mut b.sel,
+        "capture/return",
+        Handler::Tag(CAPTURE_ADD.to_owned()),
+    )
+    .info_key(
+        &mut b.sel,
+        "capture/info",
+        &words::capture_details(EN),
+        Handler::Tag(CAPTURE_INFO.to_owned()),
+    );
     let typed = b.ui.fields.value(QUICK).unwrap_or("").to_owned();
     if let Some((_, _, iso)) = extract_typed_date(&typed, &today, &tomorrow) {
         field = field.note(&fill(
@@ -1214,43 +1250,123 @@ fn quick_add(b: &mut Build<'_>) -> wire::RoomBlock {
             &[("date", &civil::short_day(EN, &iso))],
         ));
     }
-    let save = wire::RoomExplicitSave {
-        save_label: words::quick_add_confirm(EN),
-        save_selector_id: b.sel.on("quick/add", Handler::Tag("quick:add".to_owned())),
-        save_enabled: !typed.trim().is_empty(),
-        ..wire::RoomExplicitSave::default()
+    form::form(
+        vec![field.build()],
+        Vec::new(),
+        Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
+    )
+}
+
+/// The header's + while no row is open, and Done while one is.
+fn capture_key(page: frame::Frame, sel: &mut Sel, open: bool) -> frame::Frame {
+    if open {
+        page.key(
+            sel,
+            "key/done",
+            wire::RoomKeyRole::Add,
+            "Check",
+            &words::quick_add_done(EN),
+            Handler::Tag(CAPTURE_DONE.to_owned()),
+        )
+    } else {
+        page.key(
+            sel,
+            "key/add",
+            wire::RoomKeyRole::Add,
+            "Plus",
+            &words::add_task(EN),
+            Handler::Tag(CAPTURE_OPEN.to_owned()),
+        )
+    }
+}
+
+/// Answers the inline row's own tags; `None` for any other tag.
+fn capture_on(
+    open: &mut bool,
+    e: &mut Event<'_>,
+    tag: &str,
+    landing: Landing<'_>,
+) -> Option<Outcome> {
+    let added = |e: &mut Event<'_>| match capture_add(e, landing) {
+        Ok(Some((id, undo))) => (
+            Some(id),
+            Outcome::done(&words::status_task_created(EN), undo),
+        ),
+        Ok(None) => (None, Outcome::default()),
+        Err(refused) => (None, Outcome::refuse(&refused)),
     };
-    form::form(vec![field.build()], Vec::new(), Save::Explicit(save))
+    match tag {
+        CAPTURE_OPEN => {
+            *open = true;
+            Some(Outcome::default())
+        }
+        CAPTURE_DONE => {
+            *open = false;
+            Some(added(e).1)
+        }
+        CAPTURE_ADD => {
+            let (id, outcome) = added(e);
+            if id.is_none() && outcome.status.is_none() {
+                *open = false;
+            }
+            Some(outcome)
+        }
+        CAPTURE_INFO => {
+            let (id, outcome) = added(e);
+            Some(match id {
+                Some(id) => {
+                    *open = false;
+                    Outcome {
+                        nav: super::screen::Nav::Push(format!("reminders/task/{id}")),
+                        ..outcome
+                    }
+                }
+                None => outcome,
+            })
+        }
+        _ => None,
+    }
 }
 
-fn quick_add_typing(b: &Build<'_>) -> bool {
-    !b.ui.fields.value(QUICK).unwrap_or("").trim().is_empty()
-}
-
-/// Add what the quick add holds to `parent` (a list, or the Inbox when `None`).
-fn quick_add_commit(e: &mut Event<'_>, parent: Option<&str>) -> Outcome {
+/// Adds what the row holds where `landing` says; `None` when it is empty.
+fn capture_add(e: &mut Event<'_>, landing: Landing<'_>) -> Result<Option<(String, bool)>, String> {
     let typed = e.ui.fields.value(QUICK).unwrap_or("").trim().to_owned();
     if typed.is_empty() {
-        return Outcome::default();
+        return Ok(None);
     }
     let today = e.door.today();
     let tomorrow = e.door.shift_day(&today, 1);
     let mut input = json!({ "title": typed });
     if let Some((clean, _, iso)) = extract_typed_date(&typed, &today, &tomorrow) {
         input = json!({ "title": clean, "due": iso });
+    } else if matches!(landing, Landing::Today) {
+        input["due"] = json!(today);
     }
-    if let Some(parent) = parent {
+    if let Landing::Under(parent) = landing {
         input["parent_id"] = json!(parent);
     }
-    match e.door.act(&Act::new("task.add", input)) {
-        Ok(done) => {
-            if let Some(field) = e.ui.fields.get_mut(QUICK) {
-                field.set("");
-            }
-            Outcome::done(&words::status_task_created(EN), done.undo)
-        }
-        Err(refused) => Outcome::refuse(&refused.0),
+    let done = e.door.act(&Act::new("task.add", input)).map_err(|r| r.0)?;
+    let id = done
+        .output
+        .as_ref()
+        .and_then(|out| out["id"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let mut undo = done.undo;
+    if matches!(landing, Landing::Starred) && !id.is_empty() {
+        let starred = e
+            .door
+            .act(&Act::new(
+                "flag.set/starred",
+                json!({ "flag": "starred", "ids": [id] }),
+            ))
+            .map_err(|r| r.0)?;
+        undo = starred.undo;
     }
+    if let Some(field) = e.ui.fields.get_mut(QUICK) {
+        field.set("");
+    }
+    Ok(Some((id, undo)))
 }
 
 impl RoomScreen for TaskListDetail {
@@ -1424,7 +1540,18 @@ impl RoomScreen for TaskListDetail {
                 .into_block(),
             );
         }
-        content.push(quick_add(b));
+        content.push(if self.capturing {
+            capture_row(b)
+        } else {
+            blocks::row(
+                &mut b.sel,
+                "list/new",
+                &words::add_task(EN),
+                Handler::Tag(CAPTURE_OPEN.to_owned()),
+            )
+            .mark(blocks::glyph_mark("Plus", ""))
+            .into_block()
+        });
         if done_count > 0 {
             let toggle = blocks::action(
                 &mut b.sel,
@@ -1530,15 +1657,8 @@ impl RoomScreen for TaskListDetail {
             .title(&list.title)
             .back(&mut b.sel, &words::app_title(EN))
             .filter_select(&mut b.sel, funnel, b.ui);
-        page = if quick_add_typing(b) {
-            page.key(
-                &mut b.sel,
-                "key/done",
-                wire::RoomKeyRole::Add,
-                "Check",
-                &words::quick_add_done(EN),
-                Handler::Tag("quick:add".to_owned()),
-            )
+        page = if self.capturing {
+            capture_key(page, &mut b.sel, true)
         } else {
             page.menu_key(&mut b.sel, "key/menu", &shared::kit_details(EN), menu)
         };
@@ -1554,8 +1674,11 @@ impl RoomScreen for TaskListDetail {
         if store_view(e.door, &self.id, false, tag) {
             return Outcome::default();
         }
+        let id = self.id.clone();
+        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, Landing::Under(&id)) {
+            return outcome;
+        }
         match tag {
-            "quick:add" => quick_add_commit(e, Some(&self.id)),
             "completed:clear" if !self.done_ids.is_empty() => {
                 match e
                     .door
@@ -2173,6 +2296,7 @@ impl RoomScreen for TrashListConfirm {
 
 struct TaskDetailRoom {
     id: String,
+    capturing: bool,
 }
 
 impl RoomScreen for TaskDetailRoom {
@@ -2521,16 +2645,19 @@ impl RoomScreen for TaskDetailRoom {
         );
 
         if !is_subtask {
-            let sub_blocks: Vec<wire::RoomBlock> = subtasks
+            let mut sub_blocks: Vec<wire::RoomBlock> = subtasks
                 .iter()
                 .map(|sub| task_row(&mut b.sel, sub, &today, "sub", false, false))
                 .collect();
+            if self.capturing {
+                sub_blocks.push(capture_row(b));
+            }
             let add_sub = blocks::action(
                 &mut b.sel,
                 "subtasks/add",
                 &words::add_subtask(EN),
                 "Plus",
-                Handler::Open(format!("reminders/new/subtask/{}", self.id)),
+                Handler::Tag(CAPTURE_OPEN.to_owned()),
             );
             content.push(
                 blocks::section(&mut b.sel, "section/subtasks", &words::section_subtasks(EN))
@@ -2722,6 +2849,10 @@ impl RoomScreen for TaskDetailRoom {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "task:snooze" {
             return snooze_task(e, &self.id);
+        }
+        let id = self.id.clone();
+        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, Landing::Under(&id)) {
+            return outcome;
         }
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
@@ -3058,7 +3189,7 @@ fn alert_options(selected: &str, day_only: bool) -> Vec<wire::RoomOption> {
 }
 
 struct TaskForm {
-    editing_id: Option<String>,
+    editing_id: String,
     expected_rev: Option<i64>,
     parent_id: Option<String>,
     loaded_parent: Option<String>,
@@ -3066,7 +3197,6 @@ struct TaskForm {
     loaded: bool,
     priority: String,
     date_chip: Option<(String, String)>,
-    drafted: bool,
     title_error: Option<String>,
     date_error: Option<String>,
     confirm_discard: bool,
@@ -3089,17 +3219,16 @@ struct TaskForm {
 }
 
 impl TaskForm {
-    fn new_task(parent_id: Option<String>, is_subtask: bool) -> Self {
+    fn edit_task(id: String) -> Self {
         Self {
-            editing_id: None,
+            editing_id: id,
             expected_rev: None,
-            loaded_parent: parent_id.clone(),
-            parent_id,
-            is_subtask,
+            parent_id: None,
+            loaded_parent: None,
+            is_subtask: false,
             loaded: false,
             priority: "0".to_owned(),
             date_chip: None,
-            drafted: false,
             title_error: None,
             date_error: None,
             confirm_discard: false,
@@ -3112,7 +3241,7 @@ impl TaskForm {
             all_day: false,
             repeat: "none".to_owned(),
             loaded_rule: None,
-            alert: "0".to_owned(),
+            alert: "none".to_owned(),
             alert2: "none".to_owned(),
             loaded_alerts: Vec::new(),
             more: false,
@@ -3120,47 +3249,6 @@ impl TaskForm {
             parent_lists_previous: Vec::new(),
             parent_lists_next: None,
         }
-    }
-
-    fn edit_task(id: String) -> Self {
-        Self {
-            editing_id: Some(id),
-            alert: "none".to_owned(),
-            ..Self::new_task(None, false)
-        }
-    }
-
-    fn save_draft(&self, e: &Event<'_>) {
-        if self.editing_id.is_some() || self.is_subtask {
-            return;
-        }
-        let Some(key) = draft_key(e.door) else {
-            return;
-        };
-        let route = self.parent_id.as_deref().map_or_else(
-            || NEW_TASK.to_owned(),
-            |parent| format!("reminders/new/list/{parent}"),
-        );
-        let fields = json!({
-            "route": route,
-            "title": e.ui.fields.value("title").unwrap_or(""),
-            "due": e.ui.fields.value("due").unwrap_or(""),
-            "all_day": self.all_day,
-            "repeat": self.repeat,
-            "alert": self.alert,
-            "alert2": self.alert2,
-            "url": e.ui.fields.value("url").unwrap_or(""),
-            "notes": e.ui.fields.value("notes").unwrap_or(""),
-            "priority": self.priority,
-            "parent_id": self.parent_id,
-        });
-        let payload = json!({
-            "v": 1,
-            "kind": "task",
-            "fields": fields,
-            "saved_at": e.door.now_ms(),
-        });
-        let _ = e.door.device_put(&key, &payload.to_string());
     }
 
     fn values(&self, fields: &super::field::Fields) -> Vec<String> {
@@ -3177,16 +3265,7 @@ impl TaskForm {
     }
 
     fn is_dirty(&self, fields: &super::field::Fields) -> bool {
-        self.drafted || self.values(fields) != self.loaded_values
-    }
-
-    fn clear_draft(&self, door: &dyn Door) {
-        if self.editing_id.is_none()
-            && !self.is_subtask
-            && let Some(key) = draft_key(door)
-        {
-            let _ = door.device_delete(&key);
-        }
+        self.values(fields) != self.loaded_values
     }
 
     /// The leads the two alert menus name, each once, smallest first.
@@ -3265,57 +3344,9 @@ impl TaskForm {
         Ok(())
     }
 
-    fn load_draft(&mut self, b: &mut Build<'_>) {
-        let Some(key) = draft_key(b.door) else {
-            return;
-        };
-        let Some(fields) = b
-            .door
-            .device_get(&key)
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .and_then(|parsed| parsed.get("fields").and_then(Value::as_object).cloned())
-        else {
-            return;
-        };
-        self.drafted = true;
-        for name in ["title", "due", "url", "notes"] {
-            if let Some(v) = fields.get(name).and_then(Value::as_str) {
-                b.ui.fields.get_or(name, v);
-            }
-        }
-        let text = |name: &str| fields.get(name).and_then(Value::as_str).unwrap_or_default();
-        let draft_title = text("title");
-        let draft_due = text("due");
-        self.all_day = fields
-            .get("all_day")
-            .and_then(Value::as_bool)
-            .unwrap_or(!draft_due.is_empty() && draft_due.len() <= 10);
-        self.preview_confirm = contains_date_word(draft_title) && valid_quick_date(draft_due);
-        self.date_needs_review = contains_date_word(draft_title) && !self.preview_confirm;
-        if self.preview_confirm {
-            self.date_chip = Some((draft_due.to_owned(), draft_due.to_owned()));
-        }
-        for (name, slot) in [
-            ("priority", &mut self.priority),
-            ("repeat", &mut self.repeat),
-            ("alert", &mut self.alert),
-            ("alert2", &mut self.alert2),
-        ] {
-            if let Some(v) = fields.get(name).and_then(Value::as_str) {
-                v.clone_into(slot);
-            }
-        }
-        self.more = self.priority != "0" || !text("url").is_empty();
-    }
-
     fn failed(&self, b: &mut Build<'_>, sentence: &str) -> wire::Room {
-        let title = if self.editing_id.is_some() {
-            words::edit_task(EN)
-        } else {
-            words::add_task(EN)
-        };
         room(wire::RoomKind::Editor, &self.key())
-            .title(&title)
+            .title(&words::edit_task(EN))
             .failed(&mut b.sel, sentence, &shared::kit_retry(EN))
             .build()
     }
@@ -3442,20 +3473,15 @@ impl TaskForm {
             self.date_error = Some(words::date_invalid(EN));
             return None;
         }
-        let editing = self.editing_id.is_some();
         let mut payload = Map::new();
         payload.insert("title".to_owned(), Value::String(title));
-        if !editing || self.original_due.as_deref() != Some(due.as_str()) {
+        if self.original_due.as_deref() != Some(due.as_str()) {
             if due.is_empty() {
-                if editing {
-                    payload.insert("due".to_owned(), Value::Null);
-                }
+                payload.insert("due".to_owned(), Value::Null);
             } else if self.all_day {
                 payload.insert("due".to_owned(), Value::String(due.clone()));
                 // A calendar day is all-day: an old zone must not be applied to it.
-                if editing {
-                    payload.insert("zone".to_owned(), Value::Null);
-                }
+                payload.insert("zone".to_owned(), Value::Null);
             } else if self.due_timing.as_deref() == Some("zoned") {
                 let zone = self
                     .due_zone
@@ -3474,11 +3500,7 @@ impl TaskForm {
             }
         }
         let rule = repeat_rule(&self.repeat);
-        if !editing {
-            if let Some(rule) = rule {
-                payload.insert("rule".to_owned(), Value::String(rule.to_owned()));
-            }
-        } else if self.repeat != "custom" && rule != self.loaded_rule.as_deref() {
+        if self.repeat != "custom" && rule != self.loaded_rule.as_deref() {
             payload.insert("rule".to_owned(), rule.map_or(Value::Null, |r| json!(r)));
         }
         // The vault refuses an alert on a reminder with no due, and clearing the due takes the
@@ -3490,7 +3512,7 @@ impl TaskForm {
                 .iter()
                 .filter_map(|lead| lead.parse().ok())
                 .collect();
-            if (!editing && (!leads.is_empty() || !self.all_day)) || (editing && leads != loaded) {
+            if leads != loaded {
                 payload.insert("reminders".to_owned(), json!(leads));
             }
         }
@@ -3501,7 +3523,7 @@ impl TaskForm {
             let value = e.ui.fields.value(field).unwrap_or("").trim();
             if !value.is_empty() {
                 payload.insert(key.to_owned(), Value::String(value.to_owned()));
-            } else if editing {
+            } else {
                 payload.insert(key.to_owned(), Value::Null);
             }
         }
@@ -3511,10 +3533,7 @@ impl TaskForm {
 
 impl RoomScreen for TaskForm {
     fn key(&self) -> String {
-        match &self.editing_id {
-            Some(id) => format!("reminders/task/{id}/edit"),
-            None => NEW_TASK.to_owned(),
-        }
+        format!("reminders/task/{}/edit", self.editing_id)
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -3539,12 +3558,9 @@ impl RoomScreen for TaskForm {
         }
 
         if !self.loaded {
-            if let Some(id) = self.editing_id.clone() {
-                if let Err(sentence) = self.load_task(b, &id) {
-                    return self.failed(b, &sentence);
-                }
-            } else if !self.is_subtask {
-                self.load_draft(b);
+            let id = self.editing_id.clone();
+            if let Err(sentence) = self.load_task(b, &id) {
+                return self.failed(b, &sentence);
             }
             self.loaded_values = self.values(&b.ui.fields);
             self.loaded = true;
@@ -3707,7 +3723,7 @@ impl RoomScreen for TaskForm {
                 cancel: Handler::Tag("form:cancel".to_owned()),
                 save_enabled: !self.date_needs_review,
                 dirty,
-                drafted: self.drafted,
+                drafted: false,
             },
         );
         let form_block = form::form(fields, Vec::new(), Save::Explicit(save_spec));
@@ -3740,24 +3756,14 @@ impl RoomScreen for TaskForm {
                 );
             }
         }
-        let page_title = if self.editing_id.is_some() {
-            words::edit_task(EN)
-        } else if self.is_subtask {
-            words::add_subtask(EN)
-        } else {
-            words::add_task(EN)
-        };
         room(wire::RoomKind::Editor, &self.key())
-            .title(&page_title)
+            .title(&words::edit_task(EN))
             .ready(room_blocks)
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(picked) = super::mention::pick(&mut e.ui.fields, "notes", tag) {
-            if picked {
-                self.save_draft(e);
-            }
+        if super::mention::pick(&mut e.ui.fields, "notes", tag).is_some() {
             return Outcome::default();
         }
         match tag {
@@ -3808,7 +3814,6 @@ impl RoomScreen for TaskForm {
                         }
                     }
                 }
-                self.save_draft(e);
                 Outcome::default()
             }
             "chip:remove-date" => {
@@ -3817,7 +3822,6 @@ impl RoomScreen for TaskForm {
                 if let Some(f) = e.ui.fields.get_mut("due") {
                     f.set("");
                 }
-                self.save_draft(e);
                 Outcome::default()
             }
             "all_day" => {
@@ -3834,7 +3838,6 @@ impl RoomScreen for TaskForm {
                         }
                     }
                 }
-                self.save_draft(e);
                 Outcome::default()
             }
             "more" => {
@@ -3858,7 +3861,6 @@ impl RoomScreen for TaskForm {
                         _ => opt.clone_into(&mut self.alert2),
                     }
                 }
-                self.save_draft(e);
                 Outcome::default()
             }
             "due" => {
@@ -3890,11 +3892,6 @@ impl RoomScreen for TaskForm {
                 } else {
                     self.date_needs_review = contains_invalid_explicit_date(&title);
                 }
-                self.save_draft(e);
-                Outcome::default()
-            }
-            "url" | "notes" => {
-                self.save_draft(e);
                 Outcome::default()
             }
             "form:cancel" => {
@@ -3902,14 +3899,10 @@ impl RoomScreen for TaskForm {
                     self.confirm_discard = true;
                     Outcome::default()
                 } else {
-                    self.clear_draft(e.door);
                     Outcome::pop()
                 }
             }
-            "discard:yes" => {
-                self.clear_draft(e.door);
-                Outcome::pop()
-            }
+            "discard:yes" => Outcome::pop(),
             "discard:no" => {
                 self.confirm_discard = false;
                 Outcome::default()
@@ -3921,27 +3914,17 @@ impl RoomScreen for TaskForm {
                 let Some(mut payload) = self.payload(e) else {
                     return Outcome::default();
                 };
-                let (action_name, success_sentence) = if let Some(id) = &self.editing_id {
-                    payload.insert("id".to_owned(), Value::String(id.clone()));
-                    let Some(expected_rev) = self.expected_rev else {
-                        return Outcome::refuse(&words::error_not_found(EN));
-                    };
-                    payload.insert("expected_rev".to_owned(), json!(expected_rev));
-                    ("task.edit", words::status_task_saved(EN))
-                } else {
-                    if let Some(pid) = &self.parent_id {
-                        payload.insert("parent_id".to_owned(), Value::String(pid.clone()));
-                    }
-                    ("task.add", words::status_task_created(EN))
+                let id = self.editing_id.clone();
+                payload.insert("id".to_owned(), Value::String(id.clone()));
+                let Some(expected_rev) = self.expected_rev else {
+                    return Outcome::refuse(&words::error_not_found(EN));
                 };
-                let mut done = match e.door.act(&Act::new(action_name, Value::Object(payload))) {
+                payload.insert("expected_rev".to_owned(), json!(expected_rev));
+                let mut done = match e.door.act(&Act::new("task.edit", Value::Object(payload))) {
                     Ok(done) => done,
                     Err(refused) => return Outcome::refuse(&refused.0),
                 };
-                if let Some(id) = &self.editing_id
-                    && !self.is_subtask
-                    && self.parent_id != self.loaded_parent
-                {
+                if !self.is_subtask && self.parent_id != self.loaded_parent {
                     match e.door.act(&Act::new(
                         "entity.move",
                         json!({ "id": id, "parent": self.parent_id }),
@@ -3950,11 +3933,10 @@ impl RoomScreen for TaskForm {
                         Err(refused) => return Outcome::refuse(&refused.0),
                     }
                 }
-                self.clear_draft(e.door);
                 Outcome {
                     nav: super::screen::Nav::Pop,
                     status: Some(super::screen::Status {
-                        sentence: success_sentence,
+                        sentence: words::status_task_saved(EN),
                         undo: done.undo,
                         refused: false,
                         seq: 0,

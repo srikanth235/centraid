@@ -24,12 +24,31 @@ pub const NEW_EVENT: &str = "calendar/new";
 pub const NEW_CALENDAR: &str = "calendar/calendars/new";
 pub const IMPORT_ICS: &str = "calendar/import-ics";
 const NEUTRAL_DOT: &str = "graphite";
+
+/// The event lines a Month cell holds at the default text size (owner, 2026-12-04).
+pub const MONTH_CELL_LINES: usize = 3;
+
+/// How many of a Month day's items its cell draws by name, and the "+N" that stands for the rest.
+fn month_lines(items: usize, beyond: u32) -> (u32, String) {
+    let total = items + usize::try_from(beyond).unwrap_or(usize::MAX);
+    if total <= MONTH_CELL_LINES {
+        return (u32::try_from(items).unwrap_or(u32::MAX), String::new());
+    }
+    let shown = MONTH_CELL_LINES - 1;
+    let rest = total - shown;
+    (
+        u32::try_from(shown).unwrap_or(u32::MAX),
+        fill(&words::month_more(EN), &[("n", &rest.to_string())]),
+    )
+}
 /// List's first window, and each page it grows by.
 const LIST_DAYS: i64 = 14;
 pub const TRASH: &str = "calendar/trash";
 
 const EN: Locale = Locale::En;
 const VIEW_PREF_KEY: &str = "view.calendar";
+/// The calendars ticked off on Calendars, kept on this phone: hidden in every view (owner, 2026-12-04).
+const HIDDEN_PREF_KEY: &str = "view.calendar.hidden";
 const MAX_TEXT: usize = 300;
 const MAX_NOTES: usize = 4_000;
 const MAX_ICS: usize = 64_000;
@@ -39,7 +58,7 @@ const MAX_CALENDAR_ROWS: usize = 10_000;
 pub fn registry() -> Registry {
     Registry::new()
         .exact(CALENDAR, || Box::new(CalendarRoot::default()))
-        .exact(CALENDARS, || Box::new(CalendarsPage))
+        .exact(CALENDARS, || Box::new(CalendarsPage::default()))
         .exact(NEW_EVENT, || Box::new(EventForm::new_event(None)))
         .exact(NEW_CALENDAR, || Box::new(NewCalendarForm::default()))
         .exact(IMPORT_ICS, || Box::new(ImportIcsRoom::default()))
@@ -271,6 +290,27 @@ fn load_lens(door: &dyn Door) -> String {
 
 fn save_lens(door: &dyn Door, lens: &str) {
     let _ = door.device_put(VIEW_PREF_KEY, &json!({ "v": 1, "lens": lens }).to_string());
+}
+
+fn hidden_calendars(door: &dyn Door) -> std::collections::BTreeSet<String> {
+    door.device_get(HIDDEN_PREF_KEY)
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|v| {
+            v.get("hidden").and_then(Value::as_array).map(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
+fn save_hidden(door: &dyn Door, hidden: &std::collections::BTreeSet<String>) {
+    let _ = door.device_put(
+        HIDDEN_PREF_KEY,
+        &json!({ "v": 1, "hidden": hidden.iter().collect::<Vec<_>>() }).to_string(),
+    );
 }
 
 fn draft_key(door: &dyn Door) -> Option<String> {
@@ -1117,6 +1157,13 @@ impl RoomScreen for CalendarRoot {
             seen_occurrences.insert((moved.series_id, moved.original_start.clone()));
             all_events.push((event, Some(moved.original_start)));
         }
+        let hidden = hidden_calendars(b.door);
+        all_events.retain(|(event, _)| {
+            event
+                .calendar_id
+                .as_deref()
+                .is_none_or(|id| !hidden.contains(id))
+        });
         let mut calendar_hues = std::collections::BTreeMap::new();
         for (event, _) in &all_events {
             let Some(calendar_id) = event.calendar_id.as_deref() else {
@@ -1386,8 +1433,12 @@ impl RoomScreen for CalendarRoot {
                 String::new()
             };
             let mut dot_hue_keys: Vec<String> = Vec::new();
+            let (month_shown, more_label) = if lens == "month" {
+                month_lines(items.len(), more_count)
+            } else {
+                (0, String::new())
+            };
             if lens == "month" {
-                // Ruling O-12: one neutral dot on a month day that holds anything.
                 if !items.is_empty() {
                     dot_hue_keys.push(NEUTRAL_DOT.to_owned());
                 }
@@ -1412,6 +1463,8 @@ impl RoomScreen for CalendarRoot {
                 weekday_initial: chrome::weekday_initial(EN, day),
                 dot_hue_keys,
                 weekend: chrome::is_weekend(day),
+                more_label,
+                month_shown,
             });
         }
 
@@ -1796,7 +1849,10 @@ impl RoomScreen for CalendarRoot {
     }
 }
 
-struct CalendarsPage;
+#[derive(Default)]
+struct CalendarsPage {
+    ids: Vec<String>,
+}
 
 impl RoomScreen for CalendarsPage {
     fn key(&self) -> String {
@@ -1814,6 +1870,7 @@ impl RoomScreen for CalendarsPage {
                     .build();
             }
         };
+        self.ids = calendars.iter().map(|cal| cal.id.clone()).collect();
         let content = if calendars.is_empty() {
             vec![blocks::empty(
                 glyph("Calendar", ""),
@@ -1828,6 +1885,7 @@ impl RoomScreen for CalendarsPage {
                 )),
             )]
         } else {
+            let hidden = hidden_calendars(b.door);
             let rows: Vec<wire::RoomBlock> = calendars
                 .iter()
                 .map(|cal| {
@@ -1843,16 +1901,31 @@ impl RoomScreen for CalendarsPage {
                         vec![blocks::menu_section("", vec![trash])],
                         &mut b.sel,
                     );
+                    let shown = !hidden.contains(&cal.id);
+                    let toggle = Handler::Tag(format!("{VISIBILITY_TAG}{}", cal.id));
                     blocks::row(
                         &mut b.sel,
                         &format!("cal/{}", cal.id),
                         &cal.title,
+                        toggle.clone(),
+                    )
+                    .mark(blocks::hued_check_mark(
+                        &mut b.sel,
+                        &format!("cal/{}/shown", cal.id),
+                        if shown {
+                            wire::RoomCheckState::On
+                        } else {
+                            wire::RoomCheckState::Off
+                        },
+                        &calendar_hue_key(&cal.id, cal.color.as_deref()),
+                        toggle,
+                    ))
+                    .info_key(
+                        &mut b.sel,
+                        &format!("cal/{}/info", cal.id),
+                        &fill(&words::calendar_info(EN), &[("name", &cal.title)]),
                         Handler::Open(format!("calendar/calendar/{}/edit", cal.id)),
                     )
-                    .mark(blocks::glyph_mark(
-                        cal.icon.as_deref().unwrap_or("Calendar"),
-                        cal.color.as_deref().unwrap_or(""),
-                    ))
                     .menu(menu)
                     .swipe(
                         &mut b.sel,
@@ -1863,8 +1936,22 @@ impl RoomScreen for CalendarsPage {
                     .into_block()
                 })
                 .collect();
+            let any_hidden = calendars.iter().any(|cal| hidden.contains(&cal.id));
+            let (all_label, all_tag) = if any_hidden {
+                (words::calendars_show_all(EN), SHOW_ALL_TAG)
+            } else {
+                (words::calendars_hide_all(EN), HIDE_ALL_TAG)
+            };
+            let all = blocks::action(
+                &mut b.sel,
+                "section/calendars/all",
+                &all_label,
+                "",
+                Handler::Tag(all_tag.to_owned()),
+            );
             vec![
                 blocks::section(&mut b.sel, "section/calendars", &words::tab_calendars(EN))
+                    .trailing(all)
                     .blocks(rows)
                     .into_block(),
             ]
@@ -1889,9 +1976,32 @@ impl RoomScreen for CalendarsPage {
         if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
         }
+        if let Some(id) = tag.strip_prefix(VISIBILITY_TAG) {
+            let mut hidden = hidden_calendars(e.door);
+            if !hidden.remove(id) {
+                hidden.insert(id.to_owned());
+            }
+            save_hidden(e.door, &hidden);
+            return Outcome::default();
+        }
+        match tag {
+            SHOW_ALL_TAG => {
+                save_hidden(e.door, &std::collections::BTreeSet::new());
+                return Outcome::default();
+            }
+            HIDE_ALL_TAG => {
+                save_hidden(e.door, &self.ids.iter().cloned().collect());
+                return Outcome::default();
+            }
+            _ => {}
+        }
         handle_band_tag(e, tag).unwrap_or_default()
     }
 }
+
+const VISIBILITY_TAG: &str = "cal:shown:";
+const SHOW_ALL_TAG: &str = "cal:show-all";
+const HIDE_ALL_TAG: &str = "cal:hide-all";
 
 #[derive(Default)]
 struct NewCalendarForm {

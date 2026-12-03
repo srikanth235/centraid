@@ -268,7 +268,7 @@ private fun RoomCheckView(
     modifier: Modifier = Modifier,
 ) {
     val ink = appAccent("")
-    val accent = ink.fill
+    val accent = if (check.hue_key.isEmpty()) ink.fill else hueColor(check.hue_key)
     val shape = CircleShape
     Box(
         modifier
@@ -595,6 +595,18 @@ internal fun RoomRowBlock(
                     size = 14.dp,
                     modifier = Modifier.padding(end = 12.dp),
                 )
+            }
+            if (row.info_selector_id.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .size(KitGeometry.ROW_MIN)
+                        .clickable(role = Role.Button) { onTap(row.info_selector_id) }
+                        .semantics { contentDescription = row.info_label }
+                        .testTag(row.info_selector_id),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CentraidIcon("Info", tint = appAccent("").fill, size = 20.dp)
+                }
             }
             if (row.remove_selector_id.isNotEmpty()) {
                 Box(

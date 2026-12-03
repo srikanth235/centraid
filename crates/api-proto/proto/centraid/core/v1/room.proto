@@ -113,8 +113,11 @@ message RoomLockup {
 }
 
 message RoomBack {
+  // The parent's name, spoken as "Back to {label}".
   string label = 1;
   string selector_id = 2;
+  // The words drawn beside the chevron: the parent's name when it is short, empty for the chevron alone.
+  string shown = 3;
 }
 
 enum RoomKeyRole {
@@ -578,6 +581,8 @@ enum RoomCheckState {
 message RoomCheck {
   string selector_id = 1;
   RoomCheckState state = 2;
+  // A colour key the tick is drawn in (a calendar's colour on Calendars); empty draws the app's.
+  string hue_key = 3;
 }
 
 message RoomMark {
@@ -645,6 +650,10 @@ message RoomRow {
   // is `remove_selector_id`, and `remove_label` is what a screen reader says ("Remove link").
   string remove_selector_id = 66;
   string remove_label = 67;
+  // A trailing (i) key that opens the row's details while the row's own tap does something else
+  // (a calendar's tick, a reminder being typed); `info_label` is what a screen reader says.
+  string info_selector_id = 68;
+  string info_label = 69;
 }
 
 message RoomSection {
@@ -767,6 +776,8 @@ message RoomText {
   uint64 accepted_seq = 6;
   // The @ sheet while the member types `@` or `[[` at the end of this text (#1219 D1): rows tap to pin a mention.
   RoomNoteMentionSuggest suggest = 7;
+  // Return taps this and keeps the keyboard up (Reminders' inline row: Return adds it and opens the next).
+  string submit_selector_id = 8;
 }
 
 message RoomMoney {
@@ -824,6 +835,9 @@ message RoomField {
   // A line under the field while it holds text: what Save will do with it ("Review before adding ·
   // due Friday"), the version it writes. `hint` is the placeholder of an empty field.
   string note = 60;
+  // A trailing (i) key beside the field that opens what is being typed in full; `info_label` is spoken.
+  string info_selector_id = 61;
+  string info_label = 62;
   oneof input {
     RoomText text = 10;
     RoomMoney money = 11;
@@ -1332,6 +1346,9 @@ message RoomCalendarDay {
   // Calendar colours that have something on this day: the dots under a week strip day.
   repeated string dot_hue_keys = 12;
   bool weekend = 13;
+  // Month: "+3" when the cell's lines cannot hold every item; the cell then draws `month_shown` items and this.
+  string more_label = 14;
+  uint32 month_shown = 15;
 }
 
 message RoomCalendarGrid {

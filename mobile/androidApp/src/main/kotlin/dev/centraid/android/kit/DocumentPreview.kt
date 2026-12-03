@@ -113,7 +113,7 @@ private fun DocumentPage(file: File, index: Int) {
     } else {
         Image(
             bitmap = drawn,
-            contentDescription = null,
+            contentDescription = null, // decorative
             modifier = Modifier.fillMaxWidth().aspectRatio(drawn.width.toFloat() / drawn.height),
             contentScale = ContentScale.Fit,
         )

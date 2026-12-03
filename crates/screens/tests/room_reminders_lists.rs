@@ -260,18 +260,23 @@ fn quick_add_files_into_the_list_and_a_new_section_lands_under_it() {
     seed_errands(&handle);
 
     let list = open(&handle, &format!("reminders/list/{ERRANDS}"));
-    assert!(!text(&list).contains("#key/done"), "no Done until typing");
+    let closed = text(&list);
+    assert!(!closed.contains("#key/done"), "no Done until the row opens");
+    assert!(
+        !closed.contains("#field/quick"),
+        "no row until New reminder"
+    );
+    let opened = text(&send(&handle, list.instance, tap("list/new")));
+    assert!(
+        opened.contains("key add sym=\"Check\" \"Done\" #key/done"),
+        "the ink Done key:\n{opened}"
+    );
     let typed = send(
         &handle,
         list.instance,
         text_change("field/quick", 1, "Eggs"),
     );
-    let typed_page = text(&typed);
-    assert!(
-        typed_page.contains("key add sym=\"Check\" \"Done\" #key/done"),
-        "the ink Done key:\n{typed_page}"
-    );
-    let added = send(&handle, list.instance, tap("quick/add"));
+    let added = send(&handle, list.instance, tap("capture/return"));
     let status = added
         .room
         .as_ref()
@@ -286,11 +291,17 @@ fn quick_add_files_into_the_list_and_a_new_section_lands_under_it() {
     assert_eq!(value, "");
     assert!(rev > typed_rev, "the shell adopts the cleared field");
     assert!(
-        !page.contains("key verb"),
-        "the field is empty again:\n{page}"
+        page.contains("#field/quick"),
+        "Return opens the next row:\n{page}"
+    );
+    let closed = text(&send(&handle, list.instance, tap("capture/return")));
+    assert!(
+        !closed.contains("#field/quick"),
+        "Return on an empty row closes it:\n{closed}"
     );
 
     let inbox = open(&handle, "reminders/inbox");
+    let _ = send(&handle, inbox.instance, tap("key/add"));
     let _ = send(
         &handle,
         inbox.instance,
@@ -305,7 +316,7 @@ fn quick_add_files_into_the_list_and_a_new_section_lands_under_it() {
         previewed.contains("Review before adding · due Tue 16 Jun"),
         "{previewed}"
     );
-    let filed = text(&send(&handle, inbox.instance, tap("quick/add")));
+    let filed = text(&send(&handle, inbox.instance, tap("key/done")));
     assert!(filed.contains("\"Pick up library books\""), "{filed}");
     assert!(filed.contains("Tomorrow"), "{filed}");
 

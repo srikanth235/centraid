@@ -53,12 +53,8 @@ impl Frame {
 
     /// Back to the named parent, whose label Rust computed.
     #[must_use]
-    pub fn back(mut self, sel: &mut Sel, label: &str) -> Self {
-        self.header().back = Some(wire::RoomBack {
-            label: label.to_owned(),
-            selector_id: sel.on("back", Handler::Back),
-        });
-        self
+    pub fn back(self, sel: &mut Sel, label: &str) -> Self {
+        self.back_to(sel, label, Handler::Back)
     }
 
     #[must_use]
@@ -66,6 +62,7 @@ impl Frame {
         self.header().back = Some(wire::RoomBack {
             label: label.to_owned(),
             selector_id: sel.on("back", handler),
+            shown: back_shown(label),
         });
         self
     }
@@ -387,5 +384,18 @@ mod status_kind_tests {
             kind("Not allowed", "Undo", true),
             wire::StatusKind::Unspecified
         );
+    }
+}
+
+/// The longest parent name drawn beside a back chevron, in characters (owner, 2026-12-04).
+pub const BACK_SHOWN_MAX: usize = 12;
+
+/// "‹ Notes" while the parent's name is short; the chevron alone once it would crowd the top row.
+#[must_use]
+pub fn back_shown(label: &str) -> String {
+    if label.chars().count() <= BACK_SHOWN_MAX {
+        label.to_owned()
+    } else {
+        String::new()
     }
 }
