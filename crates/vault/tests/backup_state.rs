@@ -400,11 +400,17 @@ fn reopening_current_state_can_read_during_a_backup_write() {
 
 #[test]
 fn unsupported_files_are_refused_without_rewriting_them() {
+    let (_dir, current) = open();
+    let version: i64 = Connection::open(current.path())
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    let future = version + 1;
     for (id, version) in [
         (0, 0),
         (1234, 3),
         (STATE_APPLICATION_ID, 2),
-        (STATE_APPLICATION_ID, 6),
+        (STATE_APPLICATION_ID, future),
     ] {
         let dir = tempfile::tempdir().expect("a temp dir");
         let path = dir.path().join("state.db");
@@ -786,4 +792,22 @@ fn library_failures_outlive_a_page_and_back_off_independently() {
     assert_eq!(state.library_waiting().unwrap(), 66);
     assert_eq!(state.retry_assets(180_009, 100).unwrap().len(), 65);
     assert_eq!(state.retry_assets(180_010, 100).unwrap().len(), 66);
+}
+
+#[test]
+fn opening_the_previous_ledger_preserves_waiting_library_items() {
+    let (_dir, state) = open();
+    state
+        .defer_assets(0, &[("cloud".into(), "motion.inCloud".into())].into())
+        .unwrap();
+    let path = state.path().to_owned();
+    drop(state);
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "DROP TRIGGER clear_partial_receipts; DROP TABLE partial_receipt; PRAGMA user_version=5;",
+    )
+    .unwrap();
+    drop(db);
+    let upgraded = DeviceState::open(path).unwrap();
+    assert_eq!(upgraded.retry_assets(60_000, 32).unwrap(), ["cloud"]);
 }
