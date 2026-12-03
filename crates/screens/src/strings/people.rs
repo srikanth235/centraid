@@ -12,6 +12,7 @@ catalog! {
     plain contact_via_event = ("an event", "an event");
     plain contact_via_payment = ("a payment", "a payment");
     plain contact_via_photo = ("a photo", "a photo");
+    plain contact_via_note = ("a note", "a note");
     plain last_touch_never = ("No touch logged yet", "No touch logged yet");
     plain last_touch_today = ("last touch today", "last touch today");
     plain last_touch_yesterday = ("last touch yesterday", "last touch yesterday");

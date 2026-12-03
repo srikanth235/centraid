@@ -22,6 +22,8 @@ const CALENDAR: &str = "01900000-0000-7000-8000-0000000000b1";
 const PAST_EVENT: &str = "01900000-0000-7000-8000-0000000000b2";
 const FUTURE_EVENT: &str = "01900000-0000-7000-8000-0000000000b3";
 const ACCOUNT: &str = "01900000-0000-7000-8000-0000000000c1";
+const BOOK: &str = "01900000-0000-7000-8000-0000000000e1";
+const NOTE: &str = "01900000-0000-7000-8000-0000000000e2";
 const PAYMENT: &str = "01900000-0000-7000-8000-0000000000c2";
 
 fn cmd(handle: &Handle, name: &str, input: serde_json::Value, key: &str) {
@@ -178,5 +180,126 @@ fn the_derived_contact_read_plans_on_indexes_with_no_sort() {
             .iter()
             .any(|step| step.starts_with("SCAN ") && !step.contains("USING")),
         "{plan:#?}"
+    );
+}
+
+fn person_page(handle: &Handle, id: &str) -> String {
+    let answer = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Room(wire::RoomRequest {
+                kind: Some(wire::room_request::Kind::Open(wire::RoomOpen {
+                    key: format!("person/{id}"),
+                    tab: "home".to_owned(),
+                    root: true,
+                    ..Default::default()
+                })),
+            })),
+        })
+        .expect("room call answers")
+        .kind
+        .expect("an answer");
+    let wire::response::Kind::Room(response) = answer else {
+        panic!("not a room response");
+    };
+    snapshot::render(response.shown[0].room.as_ref().expect("a room"))
+}
+
+#[test]
+fn a_persons_page_shows_what_is_linked_to_them_as_one_timeline_newest_first_and_a_note_is_a_contact()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let seed = centraid_identity::RecoveryPhrase::parse(WORDS)
+        .unwrap()
+        .seed();
+    let handle = Core::open(
+        CoreConfig::new(dir.path().join("vault.db"))
+            .with_seed(seed, 0)
+            .with_clock(
+                Arc::new(FixedClock::at(NOW)),
+                Arc::new(SeededIds::new("people-timeline")),
+            ),
+    )
+    .expect("core");
+    handle
+        .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
+        .expect("founded");
+    centraid_screens::attach(&handle);
+    cmd(
+        &handle,
+        "person.add",
+        json!({ "id": ANA, "title": "Ana" }),
+        "ana",
+    );
+    cmd(
+        &handle,
+        "container.create",
+        json!({ "id": CALENDAR, "kind": "calendar", "title": "Home" }),
+        "cal",
+    );
+    cmd(
+        &handle,
+        "event.propose",
+        json!({ "id": PAST_EVENT, "title": "Dinner", "starts": "2026-11-10T19:00",
+                "ends": "2026-11-10T21:00", "timing": "floating", "calendar_id": CALENDAR,
+                "guests": [{ "person_id": ANA, "status": "accepted" }] }),
+        "dinner",
+    );
+    cmd(
+        &handle,
+        "account.add",
+        json!({ "id": ACCOUNT, "title": "Cash", "type": "checking", "currency": "USD",
+                "opening_minor": 0, "opening_on": "2026-01-01", "on_budget": true }),
+        "account",
+    );
+    cmd(
+        &handle,
+        "txn.add",
+        json!({ "id": PAYMENT, "account_id": ACCOUNT, "posted_on": "2026-11-18",
+                "amount_minor": -900, "title": "Lunch" }),
+        "payment",
+    );
+    cmd(
+        &handle,
+        "edge.add",
+        json!({ "from": PAYMENT, "rel": "with", "to": ANA }),
+        "payment-ana",
+    );
+
+    let page = person_page(&handle, ANA);
+    let lunch = page
+        .find("\"Lunch\"")
+        .expect("the payment is on the timeline");
+    let dinner = page
+        .find("\"Dinner\"")
+        .expect("the event is on the timeline");
+    assert!(lunch < dinner, "newest first: {page}");
+    assert!(
+        page.contains("Last contact 8 days ago · a payment"),
+        "{page}"
+    );
+
+    cmd(
+        &handle,
+        "container.create",
+        json!({ "id": BOOK, "kind": "notebook", "title": "General" }),
+        "book",
+    );
+    cmd(
+        &handle,
+        "note.create",
+        json!({ "id": NOTE, "title": "Ideas", "body": "Plans", "notebook_id": BOOK }),
+        "note",
+    );
+    cmd(
+        &handle,
+        "edge.add",
+        json!({ "from": NOTE, "rel": "about", "to": ANA }),
+        "note-ana",
+    );
+    let roster = roster(&handle);
+    assert!(
+        line(&roster, "Ana").contains("Last contact today · a note"),
+        "{}",
+        line(&roster, "Ana")
     );
 }

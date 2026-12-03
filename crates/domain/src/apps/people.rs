@@ -312,7 +312,7 @@ pub const ROSTER: Read<RosterPerson> = read(
 );
 
 /// What a person has been in besides a touch the member logged: the latest of a past event they
-/// were a guest at, a payment with them and a photograph they are in. R6 (#1219): the roster and a
+/// were a guest at, a payment with them, a photograph they are in and a note about them. R6 (#1219): the roster and a
 /// person's page name whichever is newest as the last contact. One row per person in the roster's
 /// order, so the roster's rows and these zip; each date is the source's own day or instant in
 /// text or milliseconds, only ever up to now.
@@ -322,6 +322,7 @@ pub struct DerivedContact {
     pub event: Option<String>,
     pub payment: Option<String>,
     pub photo: Option<String>,
+    pub note: Option<String>,
 }
 
 pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
@@ -343,7 +344,11 @@ pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
                         FROM edge x JOIN photo h ON h.id = x.from_id \
                         JOIN entity he ON he.id = h.id AND he.deleted_at IS NULL \
                        WHERE x.to_id = e.id AND x.rel = 'depicts' \
-                         AND h.effective_at <= :now) AS photo_at \
+                         AND h.effective_at <= :now) AS photo_at, \
+                     (SELECT MAX(ne.created_at) \
+                        FROM edge x JOIN entity ne ON ne.id = x.from_id \
+                       WHERE x.to_id = e.id AND x.rel = 'about' AND ne.kind = 'note' \
+                         AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at \
               FROM entity e INDEXED BY entity_by_title_nocase \
               WHERE e.kind = 'person' AND e.deleted_at IS NULL \
               ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT 201",
@@ -363,6 +368,7 @@ pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
             event: row.get("event_at")?,
             payment: row.get("payment_on")?,
             photo: opt_instant(row, "photo_at")?,
+            note: opt_instant(row, "note_at")?,
         })
     },
 );
