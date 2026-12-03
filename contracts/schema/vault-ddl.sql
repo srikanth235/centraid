@@ -22,9 +22,6 @@ CREATE INDEX account_by_type ON account(type, id);
 -- index action_key_by_at on action_key
 CREATE INDEX action_key_by_at ON action_key(at);
 
--- index around_hidden_by_b on around_hidden
-CREATE INDEX around_hidden_by_b ON around_hidden(b_id, a_id);
-
 -- index arrival_via_kind_by_kind on arrival_via_kind
 CREATE INDEX arrival_via_kind_by_kind ON arrival_via_kind(entity_kind, via);
 
@@ -387,14 +384,6 @@ CREATE TABLE action_key (
   key   TEXT PRIMARY KEY,
   asked TEXT NOT NULL,
   at    INTEGER NOT NULL CHECK (at >= 0)
-) STRICT, WITHOUT ROWID;
-
--- table around_hidden on around_hidden
-CREATE TABLE around_hidden (
-  a_id BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(a_id) = 16),
-  b_id BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(b_id) = 16),
-  PRIMARY KEY (a_id, b_id),
-  CHECK (a_id < b_id)
 ) STRICT, WITHOUT ROWID;
 
 -- table arrival_via_kind on arrival_via_kind

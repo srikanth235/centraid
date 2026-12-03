@@ -448,42 +448,6 @@ fn link_remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     Ok(serde_json::json!({ "removed": removed }))
 }
 
-fn pre_hide_around(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    if ctx.required_str("a")? == ctx.required_str("b")? {
-        return Ok(Some("a thing is not around itself".to_owned()));
-    }
-    pre_unlink(ctx)
-}
-
-/// `link.hide_around`: the member says these two items are not around each other. One ordered row
-/// (`around_hidden`), whichever of the two the member hid it from; hiding twice is one row.
-fn hide_around(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
-    let input: LinkInput = ctx.parse_input()?;
-    let (a, b) = ordered_pair(&input)?;
-    let hidden = ctx.connection().execute(
-        "INSERT INTO around_hidden (a_id, b_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
-        rusqlite::params![a, b],
-    )? > 0;
-    Ok(serde_json::json!({ "hidden": hidden }))
-}
-
-/// `link.unhide_around`: put a hidden pair back among what can be suggested.
-fn unhide_around(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
-    let input: LinkInput = ctx.parse_input()?;
-    let (a, b) = ordered_pair(&input)?;
-    let unhidden = ctx.connection().execute(
-        "DELETE FROM around_hidden WHERE a_id = ?1 AND b_id = ?2",
-        rusqlite::params![a, b],
-    )? > 0;
-    Ok(serde_json::json!({ "unhidden": unhidden }))
-}
-
-fn ordered_pair(input: &LinkInput) -> Result<([u8; 16], [u8; 16])> {
-    let a = crate::id::parse_id_bytes(&input.a)?;
-    let b = crate::id::parse_id_bytes(&input.b)?;
-    Ok(if a < b { (a, b) } else { (b, a) })
-}
-
 const LINK_SCHEMA: &str = r#"{
   "type": "object",
   "required": ["a", "b"],
@@ -584,28 +548,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 check: pre_unlink,
             }],
             link_remove,
-        ),
-        CommandDefinition::plain(
-            "link.hide_around",
-            "link",
-            LINK_SCHEMA,
-            Idempotency::Idempotent,
-            &[CommandCondition {
-                predicate: "hidden_pair_ends_exist",
-                check: pre_hide_around,
-            }],
-            hide_around,
-        ),
-        CommandDefinition::plain(
-            "link.unhide_around",
-            "link",
-            LINK_SCHEMA,
-            Idempotency::Idempotent,
-            &[CommandCondition {
-                predicate: "hidden_pair_ends_exist",
-                check: pre_hide_around,
-            }],
-            unhide_around,
         ),
     ]
 }

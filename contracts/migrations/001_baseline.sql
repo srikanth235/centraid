@@ -301,17 +301,6 @@ CREATE TRIGGER edge_ends_are_fixed BEFORE UPDATE OF from_id, rel, to_id, label_i
 CREATE TRIGGER edge_label_cascade_delete AFTER DELETE ON entity
   BEGIN DELETE FROM edge WHERE label_id = old.id AND label_id <> x''; END;
 
--- D3 (#1219): a pair of items the member said are NOT around each other. "Around this" is derived and never
--- stored; this is the one fact the member keeps about it. The pair is ordered (`a_id < b_id`) so it is one row
--- whichever page it was hidden from; purging either item takes it. Undo is the command's own inverse.
-CREATE TABLE around_hidden (
-  a_id BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(a_id) = 16),
-  b_id BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(b_id) = 16),
-  PRIMARY KEY (a_id, b_id),
-  CHECK (a_id < b_id)
-) STRICT, WITHOUT ROWID;
-CREATE INDEX around_hidden_by_b ON around_hidden(b_id, a_id);
-
 -- A5, K6 (amended): the `[[title]]` links of a note, and nothing else. The note owns this table and
 -- rebuilds it on every save, so it must not hold what the member set by hand: every `about`, anchored or
 -- not, is an `edge` (an anchored one wears `edge.anchor`). `wikilink` holds the words; `to_id` is the item

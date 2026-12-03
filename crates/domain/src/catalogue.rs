@@ -825,22 +825,6 @@ pub const ACTIONS: &[ActionDecl] = &[
     ),
     act(
         "link",
-        "hide_around",
-        "link.hide_around",
-        &[req("a", Ty::Text), req("b", Ty::Text)],
-    )
-    .pair("link.unhide_around")
-    .hand(Handoff::Open),
-    act(
-        "link",
-        "unhide_around",
-        "link.unhide_around",
-        &[req("a", Ty::Text), req("b", Ty::Text)],
-    )
-    .pair("link.hide_around")
-    .hand(Handoff::Open),
-    act(
-        "link",
         "remove_mention",
         "link.remove_mention",
         &[req("source", Ty::Text), req("target", Ty::Text)],
