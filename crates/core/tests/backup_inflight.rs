@@ -81,7 +81,7 @@ fn background_records_are_acknowledged_while_a_media_bundle_waits_for_ack() {
         .expect("continue media upload");
     let finished = upload.join().expect("uploader remains running");
     assert!(records.acked_at_ms.is_some());
-    assert_eq!(pending_writes, 0);
+    assert_eq!(pending_writes, 0, "{records:?}");
     assert_eq!(frames, 1, "records did not wait for another media bundle");
     assert!(
         bundle_calls > bundles_before,

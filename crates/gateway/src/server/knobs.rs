@@ -127,10 +127,13 @@ impl Knobs {
         }
     }
 
-    pub(crate) fn staged(&self, size: u64) {
+    pub(crate) async fn staged(&self, size: u64) {
         let hook = self.on_staged.lock().ok().and_then(|held| held.clone());
         if let Some(hook) = hook {
-            hook(size);
+            // A test can suspend one stream here while the runtime services the other streams.
+            tokio::task::spawn_blocking(move || hook(size))
+                .await
+                .expect("staged frame hook joins");
         }
     }
 

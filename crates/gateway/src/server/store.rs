@@ -847,7 +847,7 @@ impl PackStaging {
         }
         self.committed_len = payload_offset.saturating_add(active.written);
         #[cfg(feature = "test-harness")]
-        self.knobs.staged(active.written);
+        self.knobs.staged(active.written).await;
         Ok(Some((computed, active.written, payload_offset)))
     }
 
