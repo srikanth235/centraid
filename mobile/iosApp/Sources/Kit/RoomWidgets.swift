@@ -207,10 +207,12 @@ private struct RoomWidgetBody: View {
                             .centraidType("annotLabelOn")
                             .foregroundStyle(ink)
                             .kitLineLimit(2)
-                        Text(event.span)
-                            .centraidType("annotLabel")
-                            .foregroundStyle(meta)
-                            .kitLineLimit(2)
+                        if !event.span.isEmpty {
+                            Text(event.span)
+                                .centraidType("annotLabel")
+                                .foregroundStyle(meta)
+                                .kitLineLimit(2)
+                        }
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)

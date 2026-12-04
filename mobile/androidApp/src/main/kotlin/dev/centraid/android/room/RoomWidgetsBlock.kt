@@ -291,7 +291,7 @@ private fun DayFace(widget: RoomWidget, day: centraid.core.v1.RoomWidgetDay, mod
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 WText(event.title, Surface.ink, strong = true, maxLines = lines)
-                WText(event.span, Surface.body, maxLines = lines)
+                if (event.span.isNotEmpty()) WText(event.span, Surface.body, maxLines = lines)
             }
         }
         Spacer(Modifier.weight(1f))
