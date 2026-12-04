@@ -46,43 +46,17 @@ const rail = [
     "current": false
   }
 ];
-const footer = {
-  "manifesto": "An outage is an inconvenience. <em>A loss is forever — that's the whole difference backups buy.</em>",
-  "links": [
-    {
-      "href": "https://centraid.dev",
-      "label": "centraid.dev",
-      "external": false
-    },
-    {
-      "href": "../start/",
-      "label": "start",
-      "external": false
-    },
-    {
-      "href": "../data/",
-      "label": "data",
-      "external": false
-    },
-    {
-      "href": "../devices/",
-      "label": "devices",
-      "external": false
-    }
-  ]
-};
 ---
 
 <DocsLayout
   title="Centraid Backups: Client-Encrypted Offsite Vault Backup"
-  description="How Centraid backs up your vault offsite: client-side encryption, the recovery kit, quarantined restores, generation fencing, and the open backup provider protocol."
+  description="How Centraid seals records and files on your phone, stores them on one gateway you control, and recovers your vault with your recovery words."
   current="backups"
   canonicalPath="backups/"
   searchLabel="Backups"
-  searchKeywords="backup offsite recovery kit keyring encryption restore quarantine generation fencing provider clawgnition retention verification"
+  searchKeywords="backup gateway recovery words encryption restore records photos files retention verification"
   bodyClass="has-rail"
   rail={rail}
-  footer={footer}
 >
   <Fragment set:html={content} />
 </DocsLayout>

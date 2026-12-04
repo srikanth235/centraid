@@ -29,11 +29,6 @@ const homeIndex = join(
 
 const REQUIRED = [
   "index.html",
-  "start/index.html",
-  "understand/index.html",
-  "data/index.html",
-  "apps/index.html",
-  "devices/index.html",
   "backups/index.html",
   "privacy/index.html",
   "terms/index.html",
@@ -111,6 +106,13 @@ const required = await Promise.all(
 );
 for (const { rel, exists: present } of required) {
   if (!present) fail(`missing required file: ${rel}`);
+}
+
+const withdrawn = ["start", "learn", "understand", "data", "apps", "devices"];
+for (const route of withdrawn) {
+  if (await exists(`${route}/index.html`)) {
+    fail(`withdrawn route was emitted: ${route}`);
+  }
 }
 
 const pages = (await walk(outDir)).filter((f) => f.endsWith(".html"));
@@ -236,19 +238,10 @@ if (
 const siteHomeIndex = "index.html";
 if (await siteExists(siteHomeIndex)) {
   const siteHomeHtml = await readFile(join(siteDir, siteHomeIndex), "utf8");
-  if (!/<a\b[^>]*href="city\/"[^>]*>city<\/a>/u.test(siteHomeHtml)) {
-    fail("assembled site: homepage is missing the city navigation tab");
-  }
-  if (await siteExists("city/index.html")) {
-    const cityHtml = await readFile(
-      join(siteDir, "city", "index.html"),
-      "utf8"
-    );
-    if (!/<script\b[^>]*src="\/city\/assets\/[^" ]+\.js"/u.test(cityHtml)) {
-      fail("assembled site: city assets are not rooted under /city/");
+  for (const href of siteHomeHtml.matchAll(/href="(?<url>\/docs\/[^"#?]*)/gu)) {
+    if (!(await siteExists(`${href.groups.url.replace(/^\//u, "")}index.html`))) {
+      fail(`assembled site: broken docs link -> ${href.groups.url}`);
     }
-  } else {
-    fail("assembled site: missing /city/ index");
   }
 }
 

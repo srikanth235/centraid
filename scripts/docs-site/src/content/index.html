@@ -1,51 +1,10 @@
-<!-- HERO -->
-      <section class="ch-hero wrap">
-        <p class="eyebrow r">Centraid · the manual</p>
-        <h1 class="r" style="--d: 0.1s">Your data. Your apps. <em>Your devices.</em></h1>
-        <p class="lede r" style="--d: 0.22s">
-          Centraid is personal software with the ownership inverted. One <b>vault</b> on your own
-          phone holds the canonical record of your life on a single shared ontology — no silos.
-          <b>Apps</b> are thin projections over it, installed under grants you sign — worked for
-          you by agents.
-          <b>Devices</b> keep it safe: gateways you run hold sealed copies, reached directly
-          with no middleman.
-        </p>
-        <p class="lede r" style="--d: 0.3s">Three ways in. Pick the one you need right now.</p>
-      </section>
-
-      <!-- PERSONA SPLIT -->
-      <section class="sec wrap" style="border: 0; padding-top: 0">
-        <div class="split">
-          <a class="path r" href="start/">
-            <p class="c-no">path 1 · use it</p>
-            <h2>I want it running <em>today.</em></h2>
-            <p>
-              Install from source, open the desktop shell, get a vault, pair your phone, install your
-              first app, and let an automation pull your first external data in. No theory — a
-              straight line from <code>git clone</code> to a living vault.
-            </p>
-            <p class="go">get started →</p>
-          </a>
-          <a class="path r" href="understand/" style="--d: 0.1s">
-            <p class="c-no">path 2 · understand it</p>
-            <h2>I want to know <em>how it works.</em></h2>
-            <p>
-              A guided tour of the whole system — the three pillars (<b>Data</b>, <b>Apps</b>,
-              <b>Devices</b>), a map of where every subsystem is documented, and the ontology that
-              ties it together. Start wide, then go as deep as you like.
-            </p>
-            <p class="go">how it works →</p>
-          </a>
-          <a class="path r" href="learn/" style="--d: 0.2s">
-            <p class="c-no">path 3 · learn the foundations</p>
-            <h2>What's an ontology? <em>What's a pinned certificate?</em></h2>
-            <p>
-              Ten short primers on the prior art Centraid is built from — SKOS vocabularies,
-              SQLite, content addressing, certificate pinning, OAuth, sealed secrets, consent
-              standards, MCP agents. No prior knowledge assumed; just enough of each idea to read
-              everything else with confidence.
-            </p>
-            <p class="go">learn the foundations →</p>
-          </a>
-        </div>
-      </section>
+<section class="ch-hero wrap">
+  <p class="eyebrow r">Centraid · documentation</p>
+  <h1 class="r" style="--d: 0.1s">Your phone holds <em>the vault.</em></h1>
+  <p class="lede r" style="--d: 0.22s">Centraid is a local-first personal superapp. Its Rust core on your phone is the vault's only writer. A gateway you control stores its encrypted backup.</p>
+  <p class="lede r" style="--d: 0.3s">The older setup and architecture chapters have been withdrawn because they described features that have been removed. Current backup and recovery guidance remains available.</p>
+  <div class="pill-row">
+    <a class="pill" href="backups/">backups and recovery →</a>
+    <a class="pill" href="https://github.com/srikanth235/centraid">source and build instructions ↗</a>
+  </div>
+</section>

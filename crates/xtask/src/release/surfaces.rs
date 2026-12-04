@@ -50,7 +50,7 @@ pub const RELEASE_SURFACES: &[ReleaseSurface] = &[
     },
     ReleaseSurface {
         id: "prebuilt-core",
-        title: "Prebuilt core (binaries, Android ABIs, iOS XCFramework)",
+        title: "Prebuilt core (CLI and gateway binaries)",
         cadence: "tag",
         default_on_product_tag: true,
         workflow: Some("lane-prebuilt-core.yml"),
@@ -60,13 +60,13 @@ pub const RELEASE_SURFACES: &[ReleaseSurface] = &[
     },
     ReleaseSurface {
         id: "mobile",
-        title: "Mobile (iOS / Android stores)",
-        cadence: "store",
+        title: "iOS archive (unsigned)",
+        cadence: "dispatch",
         default_on_product_tag: false,
         workflow: Some("lane-release-mobile.yml"),
         tag_pattern: None,
-        secret_groups: &["mobile"],
-        notes: "release.yml dispatch with surfaces: mobile only (J7) — never implied by a tag. Same product version stamp; ship is opt-in.",
+        secret_groups: &[],
+        notes: "release.yml dispatch with surfaces: mobile only — unsigned iOS device archive, no store submission.",
     },
 ];
 

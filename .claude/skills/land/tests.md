@@ -21,7 +21,6 @@ A test says what must stay true, on counts and data, the same on every machine. 
   - `contracts/photos/editor-geometry.json` is read by Android's `PhotosEditGeometryTest` and iOS's `PhotoEditGeometryTests`.
   - `contracts/backup/check-controls.json` is read by both shells' `BackupCheckControls` tests.
   - `contracts/notify/reconcile-cases.json` is read by `NotifyPlanTest` and `NotificationPlanTests`.
-  - `mobile/fixtures/chat-deltas.txt` is read by the runtime's `chat::delta` and both shells' view-delta tests.
 - A rule that two shells must agree on gets a fixture here, not a copy in each.
 
 ## Screens: Rust `Driver` tests

@@ -2,7 +2,7 @@
   DRAFT FOR THE OWNER'S REVIEW. Not approved, not published.
 
   A published policy is the owner's. This is a rewrite around what Centraid is now: a phone that is
-  the vault, backing up to a backup device the member owns. Every factual sentence below was
+  the vault, backing up to a gateway the member owns. Every factual sentence below was
   checked against code or a current doc; the drafting report lists the few that could not be.
   Remove this comment when you publish.
 
@@ -22,7 +22,7 @@
   <h1 class="r" style="--d: 0.06s">Your phone keeps the keys.</h1>
   <p class="lede r" style="--d: 0.12s">
     Centraid keeps your <b>vault</b> on your phone. Encrypted copies go only to a
-    <b>backup device</b> you own, which cannot read them. Centraid has no account and no cloud, and
+    <b>gateway</b> you own, which cannot read them. Centraid has no account and no cloud, and
     runs no server that holds your data.
   </p>
   <div class="prose r" style="--d: 0.18s">
@@ -66,7 +66,7 @@
         written back.
       </p>
       <p>
-        <b>Camera and unlock.</b> The camera scans the code on a backup device and scans paper into
+        <b>Camera and unlock.</b> The camera scans the code on a gateway and scans paper into
         Docs. Those images stay on this phone. Face ID, fingerprint or your passcode unlock Locker.
         The phone does that check, and Centraid never receives it.
       </p>
@@ -103,32 +103,30 @@
     <h2 class="r" style="--d: 0.06s">A copy only your key opens.</h2>
     <div class="prose r" style="--d: 0.12s">
       <p>
-        A backup device is a computer you own or rent that runs Centraid's backup software,
+        A gateway is a computer you own or rent that runs Centraid's backup software,
         <code>centraid-gateway</code>. You pair it by scanning the QR code it shows. This phone
-        then encrypts your vault, photos and files and sends them straight to the addresses in
-        that code, over a connection it checks against the backup device's own certificate.
-        Nothing sits in between: no relay and no Centraid service. The backup device stores what
+        then encrypts your records, photos and files and sends them over an authenticated iroh QUIC
+        connection to the paired gateway. The gateway stores what
         arrives. It holds no key, so it cannot open any of it. Installing the software downloads
         Centraid's release from <code>github.com</code>.
       </p>
       <p>
-        <b>What a backup device can see.</b> The name you gave it for your phone, when and from
+        <b>What a gateway can see.</b> The name you gave it for your phone, when and from
         where the phone connects, and how much is stored and when. Nothing hides sizes or timing.
         It cannot read the contents, and neither can anyone who takes its files.
       </p>
       <p>
         <b>Old copies and off-site copies.</b> Backups keep recent daily, weekly and monthly
-        copies, so a note or photo you delete can stay in older copies for months. You own the
-        backup device, so deleting its data deletes every copy. One backup device at home is a
-        local backup: fire or theft can take the phone and the backup device together. A second
-        backup device somewhere else is the off-site copy.
+        copies, so a note or photo you delete can stay in older copies for months. You control the
+        gateway and its stored copies. A vault pairs with one gateway in v0. A gateway at home
+        can be lost together with the phone to fire or theft.
       </p>
       <p>
         <b>Your recovery key is the only way back.</b> Centraid makes your recovery key, 24 words,
         when you make your first vault, and every key that protects your vault comes from it. If
         you lose this phone and the recovery key, the vault is gone. Centraid cannot reset or
         recover the key, because it never has a copy. To restore on a new phone, type the 24 words
-        of your recovery key and pair the backup device.
+        of your recovery key and recover access to the paired gateway.
       </p>
       <p>
         <b>Where the key is kept.</b> This phone keeps the key in its protected storage, and
@@ -157,7 +155,7 @@
       <tbody>
         <tr>
           <td>Encrypted backups</td>
-          <td>Each backup device you paired</td>
+          <td>The paired gateway</td>
           <td>When a backup runs: from Back up now, or in the background when the phone allows.</td>
         </tr>
         <tr>
@@ -212,9 +210,10 @@
         one off. What it already copied stays in your vault until you delete it.
       </p>
       <p>
-        <b>Backup devices.</b> Forget one in the Backup tab and this phone stops sending to it and
+        <b>Gateways.</b> Forget the paired gateway in the Backup tab and this phone stops sending to it and
         tells it to refuse this phone. If it cannot be reached, run
-        <code>centraid-gateway pairings revoke</code> on it. Copies already stored stay there until
+        <code>centraid-gateway pairings --data-dir ~/centraid-gateway</code> to list token IDs,
+        then <code>centraid-gateway pairings --data-dir ~/centraid-gateway revoke &lt;token-id&gt;</code>. Copies already stored stay there until
         you delete them. Backup settings choose whether videos are included and whether backups use
         Wi-Fi or cellular.
       </p>
@@ -222,7 +221,7 @@
         <b>Deleting.</b> Delete an item, a photo or a chat and it leaves the vault. Some apps keep
         deleted items in a trash for a while first, and older backups keep them until they age out.
         Deleting the app removes the vault from this phone. The phone's keychain can still hold your
-        recovery key afterward, so a reinstall can find it, and backup devices keep their copies.
+        recovery key afterward, so a reinstall can find it, and gateways keep their copies.
       </p>
       <!-- TODO(owner): there is no in-app "delete vault" or "erase my key" action, and a
            settled seed survives an app delete (commit 8271d2592). The last sentence above says

@@ -25,28 +25,6 @@ on:
         description: "gateway-image: git ref to build (default: current)"
         required: false
         default: ""
-      mobile_profile:
-        description: "mobile: EAS profile (preview = TestFlight/Play internal)"
-        required: false
-        default: "preview"
-        type: choice
-        options:
-          - preview
-          - production
-      mobile_platform:
-        description: "mobile: platform"
-        required: false
-        default: "all"
-        type: choice
-        options:
-          - all
-          - ios
-          - android
-      mobile_submit:
-        description: "mobile: submit to TestFlight / Play internal after build"
-        required: false
-        default: false
-        type: boolean
 
 # A tag is immutable — never cancel a release mid-flight for a "newer" one.
 concurrency:
@@ -127,8 +105,7 @@ jobs:
     with:
       ref: ${{ inputs.ref || '' }}
 
-  # Never reached by a tag: store submission is opt-in, by dispatching with
-  # `surfaces: mobile` exactly (J7).
+  # Archive verification is explicitly dispatched; it never signs or submits.
   mobile:
     needs: plan
     if: >
@@ -136,21 +113,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/lane-release-mobile.yml
-    with:
-      profile: ${{ inputs.mobile_profile || 'preview' }}
-      platform: ${{ inputs.mobile_platform || 'all' }}
-      submit: ${{ inputs.mobile_submit || false }}
-    secrets:
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-      APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
 
-  # The six binary triples, the four Android ABIs and the iOS XCFramework,
-  # with one SHA256SUMS (D-1020-G2). Rides `all`: it submits nothing anywhere.
+  # Required binary triples and their checksums gate publication.
   prebuilt-core:
     needs: plan
     if: >
@@ -160,7 +124,6 @@ jobs:
     uses: ./.github/workflows/lane-prebuilt-core.yml
     with:
       ref: ${{ inputs.ref || '' }}
-      binary-only: false
 
   # `skipped` passes; `cancelled` fails.
   release-check:

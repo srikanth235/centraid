@@ -1,6 +1,6 @@
 # Static sites (Astro / JS) in Centraid
 
-Repository tooling is written in Rust (`crates/xtask`), not TypeScript or Bun; see [../toolchain.md](../toolchain.md). JavaScript and Astro remain **only** for the two static web sites: `scripts/docs-site` and `scripts/home-site`.
+Repository tooling is written in Rust (`crates/xtask`), not TypeScript or Bun; see [../toolchain.md](../toolchain.md). No TypeScript source or TypeScript test project remains. JavaScript and Astro remain **only** for the two static web sites: `scripts/docs-site` and `scripts/home-site`.
 
 ## Workflow and done criteria
 
