@@ -1040,8 +1040,7 @@ impl crate::handle::HandleState {
                 {
                     continue;
                 }
-                if inner.current.contains_key(&store) {
-                    inner.queued.insert(store);
+                if inner.current.contains_key(&store) && inner.queued.insert(store) {
                     continue;
                 }
                 inner.queued.remove(&store);

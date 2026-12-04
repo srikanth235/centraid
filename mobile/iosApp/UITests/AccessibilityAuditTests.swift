@@ -240,10 +240,15 @@ final class AccessibilityAuditTests: XCTestCase {
             XCTAssertEqual(body().value as? String, originalBody, "Notes Add: keyboard dismissal preserves the body")
             return
         }
-        let primaryField = app.el(screen == "People Add" ? "field/name" : "field/title")
+        let fieldIdentifier: String
+        switch screen {
+        case "People Add": fieldIdentifier = "field/name"
+        case "Reminders Add": fieldIdentifier = "field/quick"
+        default: fieldIdentifier = "field/title"
+        }
+        let primaryField = app.el(fieldIdentifier)
         XCTAssertTrue(primaryField.exists, "\(screen): the intended Add form is open")
         let originalValue = primaryField.value as? String
-        let fieldIdentifier = screen == "People Add" ? "field/name" : "field/title"
         let scroll = formScrollView(
             app,
             containing: fieldIdentifier,
@@ -259,8 +264,13 @@ final class AccessibilityAuditTests: XCTestCase {
         )
         XCTAssertTrue(primaryField.exists, "\(screen): the intended Add form remains open")
         XCTAssertEqual(primaryField.value as? String, originalValue, "\(screen): keyboard dismissal leaves the draft unchanged")
-        XCTAssertTrue(app.el("form/save").exists, "\(screen): form remains open after keyboard dismissal")
-        XCTAssertTrue(app.el("form/cancel").exists, "\(screen): Cancel remains available; the audit did not commit")
+        if screen == "Reminders Add" {
+            XCTAssertTrue(app.el("key/done").exists, "Reminders Add: Done remains available")
+            XCTAssertTrue(app.el("capture/info").exists, "Reminders Add: the inline row can open its details")
+        } else {
+            XCTAssertTrue(app.el("form/save").exists, "\(screen): form remains open after keyboard dismissal")
+            XCTAssertTrue(app.el("form/cancel").exists, "\(screen): Cancel remains available; the audit did not commit")
+        }
     }
 
     private struct KeyboardDismissPlan {
@@ -530,7 +540,7 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 10), "the Notes page is open")
         XCTAssertEqual(title.label, "Notes", "the Notes page, rather than another Notes tab, is open")
         let row = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "(identifier BEGINSWITH 'pinned/' OR identifier BEGINSWITH 'note/') AND NOT identifier CONTAINS '/menu' AND NOT identifier CONTAINS '/swipe'"))
+            .matching(NSPredicate(format: "(identifier BEGINSWITH 'starred/' OR identifier BEGINSWITH 'note/') AND NOT identifier CONTAINS '/menu' AND NOT identifier CONTAINS '/swipe'"))
             .firstMatch
         guard row.waitForExistence(timeout: 10) else {
             print("NOTES-DIAG|\(outline(app))")
@@ -572,19 +582,19 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("wall/unlock").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Locker$", "Locker is locked", "^Unlock with ", "^Home$", "^Items, current place$", "^Starred$", "^More$"],
+            ["^Locker$", "Locker is locked", "^Unlock with ", "^Home$", "^Items, current place$", "^More$"],
             flow: "Locker unlock wall"
         )
+        XCTAssertFalse(app.buttons["Starred"].exists, "the locked Locker hides its content navigation")
     }
 
-    /// The Backup page with no device: its title, the status card's headline, the add key (#1209 rebuilt the page; its ids are `backup-*`).
     @MainActor func testFocusOrderBackupPair() throws {
         let app = launch(textSize: nil)
         try open(app, tile: nil, id: "tab/backup")
-        XCTAssertTrue(app.el("backup-card-add-destination").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.el("backup-add-destination").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Backup$", "^Not backed up\\. Pair a backup device\\.$", "^Add backup device$"],
+            ["^Backup$", "^Not backed up yet$", "^This phone holds the only copy of your vault\\.$", "^Pair a backup device$", "^To pair$"],
             flow: "Backup room"
         )
     }

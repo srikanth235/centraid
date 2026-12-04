@@ -53,6 +53,28 @@ impl Out {
     }
 }
 
+fn q_highlighted(text: &str, highlights: &[wire::RoomHighlight]) -> String {
+    let mut marked = String::new();
+    let mut offset = 0;
+    for ch in text.chars() {
+        if highlights
+            .iter()
+            .any(|range| range.length > 0 && range.start == offset)
+        {
+            marked.push('⟦');
+        }
+        marked.push(ch);
+        offset += ch.len_utf16() as u32;
+        if highlights
+            .iter()
+            .any(|range| range.length > 0 && range.start.saturating_add(range.length) == offset)
+        {
+            marked.push('⟧');
+        }
+    }
+    q(&marked)
+}
+
 fn q(text: &str) -> String {
     if text.is_empty() {
         String::new()
@@ -551,7 +573,7 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ("", q(&row.title)),
             (
                 "snippet",
-                q(&row.snippet),
+                q_highlighted(&row.snippet, &row.snippet_highlights),
             ),
             ("meta", q(&row.meta)),
             ("trailing", trailing),
@@ -1903,6 +1925,20 @@ fn compare_or_bless(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snippet_highlights_use_utf16_offsets_after_an_emoji() {
+        assert_eq!(
+            q_highlighted(
+                "😀 Café",
+                &[wire::RoomHighlight {
+                    start: 3,
+                    length: 4,
+                }],
+            ),
+            "\"😀 ⟦Café⟧\""
+        );
+    }
 
     #[test]
     fn blessing_requires_the_exact_opt_in_and_is_disabled_in_ci() {

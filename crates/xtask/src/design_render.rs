@@ -510,6 +510,26 @@ mod tests {
 
     const BAND: &str = "<div style=\"position: absolute; left: 16px; right: 16px; bottom: 8px; display: flex; gap: 8px;\"><button aria-label=\"Home\" style=\"width: 56px; height: 56px;\">H</button><button aria-label=\"Search\" style=\"width: 56px; height: 56px;\">S</button></div>";
 
+    #[test]
+    fn a_board_without_text_loads_its_font_before_the_verdict() {
+        if chrome().is_err() {
+            eprintln!("no Chrome: the font loading is not exercised here");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let font = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../design/fonts/instrument-sans-latin-400-normal.woff2");
+        std::fs::copy(font, dir.join("font.woff2")).unwrap();
+        let board = fixture(
+            dir,
+            "NoText",
+            "<style>@font-face{font-family:Geist;src:url(font.woff2)}</style>",
+        );
+        let failing = check_boards(dir, &dir.join("out"), &[board]).unwrap();
+        assert!(failing.is_empty(), "{failing:?}");
+    }
+
     /// The rules against one clean board and one board breaking each. They need a browser, so on
     /// a machine without one they say so and pass; the gate's `design-render` step has none to miss.
     #[test]

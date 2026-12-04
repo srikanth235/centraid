@@ -84,7 +84,7 @@ private fun Segment(segment: KitSegment, modifier: Modifier, testTag: String, on
             style = kitTextStyle(KitType.Row).copy(
                 fontWeight = if (segment.selected) FontWeight.SemiBold else FontWeight.Normal,
             ),
-            color = if (segment.selected) Surface.ink else Surface.meta,
+            color = if (segment.selected) Surface.ink else Surface.body,
             textAlign = TextAlign.Center,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 8.dp),

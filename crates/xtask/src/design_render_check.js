@@ -135,7 +135,11 @@
     }
     out([...new Set(findings)], { font: document.fonts.check('16px Geist') });
   };
-  const settle = () => setTimeout(run, 50);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(settle, settle);
-  else settle();
+  const settle = () => {
+    const ready = () => setTimeout(run, 50);
+    if (document.fonts && document.fonts.ready) document.fonts.load('16px Geist').then(() => document.fonts.ready).then(ready, ready);
+    else ready();
+  };
+  if (document.readyState === 'complete') settle();
+  else window.addEventListener('load', settle, { once: true });
 })();

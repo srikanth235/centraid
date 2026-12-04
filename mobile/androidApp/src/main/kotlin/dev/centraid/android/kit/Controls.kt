@@ -124,12 +124,6 @@ public fun KitChip(
     }
 }
 
-/**
- * A SEGMENTED CONTROL, as the boards draw it (the iOS `KitSegmented`'s twin): a pale track
- * (`Surface.fill`), the lit segment a card on it in the `row` rung's semibold and the ink, the
- * others the meta ink in the regular weight. The two weights share a size, so a tap never
- * reflows the track. [options] are (key, label) pairs; the segments share the whole line.
- */
 @Composable
 public fun KitSegmented(
     options: List<Pair<String, String>>,
@@ -168,7 +162,7 @@ public fun KitSegmented(
                 Text(
                     label,
                     style = kitTextStyle(KitType.Row).copy(fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Normal),
-                    color = if (lit) Surface.ink else Surface.meta,
+                    color = if (lit) Surface.ink else Surface.body,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,

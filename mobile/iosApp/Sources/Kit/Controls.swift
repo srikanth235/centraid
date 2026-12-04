@@ -247,7 +247,7 @@ struct KitSegmented<Key: Hashable>: View {
             Text(label)
                 .kitType(.row)
                 .fontWeight(active ? .semibold : .regular)
-                .foregroundStyle(active ? Surface.ink : Surface.meta)
+                .foregroundStyle(active ? Surface.ink : Surface.body)
                 .lineLimit(fills ? 2 : 1)
                 .modifier(HoldWhenSharing(holds: !fills))
                 .multilineTextAlignment(.center)
