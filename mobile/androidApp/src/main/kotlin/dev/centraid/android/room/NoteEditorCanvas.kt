@@ -191,7 +191,7 @@ internal fun NoteEditorCanvas(
     val bodyFocus = remember(selectorId) { FocusRequester() }
     val caretReveal = remember(selectorId) { BringIntoViewRequester() }
     var bodyLayout by remember(selectorId) { mutableStateOf<TextLayoutResult?>(null) }
-    val mentionListOpen = !editor.read_only && (editor.suggest?.candidates?.isNotEmpty() == true)
+    val mentionListOpen = !editor.read_only && (editor.suggest?.let { it.candidates.isNotEmpty() || it.unavailable.isNotEmpty() } == true)
     LaunchedEffect(selectorId, bodyValue.selection, bodyValue.text, mentionListOpen) {
         val layout = bodyLayout ?: return@LaunchedEffect
         val end = bodyValue.selection.end.coerceIn(0, layout.layoutInput.text.length)
@@ -349,9 +349,9 @@ internal fun NoteEditorCanvas(
         }
 
         val suggest = editor.suggest
-        val mentionOpen = !editor.read_only && suggest != null && suggest.candidates.isNotEmpty()
+        val mentionOpen = !editor.read_only && suggest != null && (suggest.candidates.isNotEmpty() || suggest.unavailable.isNotEmpty())
         if (suggest != null && mentionOpen) {
-            Spacer(Modifier.height(noteMentionListHeight(suggest.candidates.size)))
+            Spacer(Modifier.height(noteMentionListHeight(maxOf(suggest.candidates.size, if (suggest.unavailable.isEmpty()) 0 else 1))))
             NoteMentionDock(suggest = suggest, onTap = onTap)
         } else if (!editor.read_only) {
             NoteFormattingBar(
@@ -438,9 +438,10 @@ private fun NoteMentionDock(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .height(noteMentionListHeight(suggest.candidates.size))
+                    .height(noteMentionListHeight(maxOf(suggest.candidates.size, if (suggest.unavailable.isEmpty()) 0 else 1)))
                     .verticalScroll(rememberScrollState()),
             ) {
+                if (suggest.unavailable.isNotEmpty()) KitText(suggest.unavailable, KitType.Meta, Surface.meta, Modifier.padding(12.dp))
                 suggest.candidates.forEachIndexed { idx, candidate ->
                     val accent = appAccent(candidate.app_key)
                     Row(

@@ -310,6 +310,7 @@ impl RoomScreen for ThreadsListRoom {
                 return room(wire::RoomKind::PushedPage, THREADS)
                     .title(&words::threads_title(EN))
                     .back(&mut b.sel, &words::title(EN))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
@@ -322,16 +323,12 @@ impl RoomScreen for ThreadsListRoom {
                     None,
                 ));
             }
-            let mut built = room(wire::RoomKind::PushedPage, THREADS)
+            return room(wire::RoomKind::PushedPage, THREADS)
                 .title(&words::threads_title(EN))
                 .back(&mut b.sel, &words::title(EN))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .ready(content)
                 .build();
-            if let Some(search) = built.search.as_mut() {
-                search_view::decorate(&mut b.sel, search, b.ui);
-            }
-            return built;
         }
         let page = match b.reload(&reads::THREADS, &Args::new(), self.page_size()) {
             Ok(ans) => ans,
@@ -343,12 +340,7 @@ impl RoomScreen for ThreadsListRoom {
                     .build();
             }
         };
-        let term = b.ui.search_term().trim().to_lowercase();
-        let filtered: Vec<&reads::ThreadSummary> = page
-            .rows
-            .iter()
-            .filter(|t| term.is_empty() || t.title.to_lowercase().contains(&term))
-            .collect();
+        let filtered: Vec<&reads::ThreadSummary> = page.rows.iter().collect();
 
         let blocks_out = if filtered.is_empty() {
             vec![blocks::empty(
@@ -380,7 +372,7 @@ impl RoomScreen for ThreadsListRoom {
                 })
                 .collect();
             let mut section = blocks::section(&mut b.sel, "section/threads", "").blocks(rows);
-            if page.next.is_some() && term.is_empty() {
+            if page.next.is_some() {
                 section = section.next_page(&mut b.sel, "section/threads/next");
             }
             vec![section.into_block()]

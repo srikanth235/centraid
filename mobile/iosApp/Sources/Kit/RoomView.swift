@@ -124,6 +124,13 @@ struct RoomView: View {
         )
     }
 
+    private var searchResults: Centraid_Core_V1_RoomSearch? {
+        guard room.hasSearch, room.search.open else { return nil }
+        let search = room.search
+        return search.recent.isEmpty && search.containers.isEmpty && search.corrected.isEmpty && search.feedback.isEmpty
+            ? nil : search
+    }
+
     /// This room is the Photos Library: its grid scrolls under the header, which is drawn over it.
     private var photoLibrary: Bool {
         guard case .ready(let ready)? = room.state, let first = ready.blocks.first,
@@ -213,11 +220,7 @@ struct RoomView: View {
                 RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
-            if room.hasSearch, room.search.open {
-                RoomSearchResultsHeader(search: room.search, onTap: callbacks.tap)
-                    .readableColumn(readable, alignment: .leading)
-            }
-            roomBodyContent(readable: readable)
+            roomBodyContent(readable: readable, search: searchResults)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .top) {
@@ -454,7 +457,33 @@ struct RoomView: View {
     }
 
     @ViewBuilder
-    private func roomBodyContent(readable: Bool) -> some View {
+    private func roomBodyContent(readable: Bool, search: Centraid_Core_V1_RoomSearch? = nil) -> some View {
+        if case .ready(let ready)? = room.state {
+            RoomReadyContent(
+                blocks: ready.blocks,
+                head: contentHead,
+                search: search,
+                restore: room.hasRestore ? room.restore : nil,
+                restoredAnchor: $restoredAnchor,
+                readable: readable,
+                callbacks: callbacks
+            )
+        } else if let search {
+            ScrollView {
+                VStack(spacing: 0) {
+                    RoomSearchResultsHeader(search: search, onTap: callbacks.tap)
+                        .readableColumn(readable, alignment: .leading)
+                    roomPlaceholder(readable: readable)
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+        } else {
+            roomPlaceholder(readable: readable)
+        }
+    }
+
+    @ViewBuilder
+    private func roomPlaceholder(readable: Bool) -> some View {
         switch room.state {
         case .loading?:
             VStack(spacing: 0) {
@@ -471,16 +500,7 @@ struct RoomView: View {
                 onRetry: failed.retrySelectorID.isEmpty ? nil : { callbacks.tap(failed.retrySelectorID) }
             )
             .readableColumn(readable)
-        case .ready(let ready)?:
-            RoomReadyContent(
-                blocks: ready.blocks,
-                head: contentHead,
-                restore: room.hasRestore ? room.restore : nil,
-                restoredAnchor: $restoredAnchor,
-                readable: readable,
-                callbacks: callbacks
-            )
-        case nil:
+        default:
             BarePaper()
         }
     }
@@ -539,6 +559,7 @@ enum RoomMoreRoute: Equatable {
 private struct RoomReadyContent: View {
     let blocks: [Centraid_Core_V1_RoomBlock]
     var head: AnyView? = nil
+    let search: Centraid_Core_V1_RoomSearch?
     let restore: Centraid_Core_V1_RoomPlace?
     @Binding var restoredAnchor: String
     let readable: Bool
@@ -564,8 +585,8 @@ private struct RoomReadyContent: View {
 
     var body: some View {
         if let idx = canvasIndex {
-            if dynamicTypeSize >= Theme.reflowSize, case .calendarGrid? = blocks[idx].kind {
-                calendarCanvasScrollLayout(index: idx)
+            if shouldScrollCanvas(idx) {
+                scrollingCanvasLayout(index: idx)
             } else {
                 VStack(spacing: 0) {
                     if let head { head.readableColumn(readable, alignment: .leading) }
@@ -588,6 +609,7 @@ private struct RoomReadyContent: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         if let head { head }
+                        if let search { RoomSearchResultsHeader(search: search, onTap: callbacks.tap) }
                         ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                             let anchor = blockAnchor(block)
                             RoomBlockView(block: block, callbacks: callbacks)
@@ -620,11 +642,20 @@ private struct RoomReadyContent: View {
         }
     }
 
-    private func calendarCanvasScrollLayout(index: Int) -> some View {
+    private func shouldScrollCanvas(_ index: Int) -> Bool {
+        if case .calendarGrid? = blocks[index].kind, dynamicTypeSize >= Theme.reflowSize { return true }
+        return search != nil
+    }
+
+    private func scrollingCanvasLayout(index: Int) -> some View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(spacing: 0) {
                     if let head { head.readableColumn(readable, alignment: .leading) }
+                    if let search {
+                        RoomSearchResultsHeader(search: search, onTap: callbacks.tap)
+                            .readableColumn(readable, alignment: .leading)
+                    }
                     ForEach(0..<index, id: \.self) { i in
                         RoomBlockView(block: blocks[i], callbacks: callbacks)
                             .readableColumn(readable)
@@ -642,6 +673,7 @@ private struct RoomReadyContent: View {
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: geometry.size.height, alignment: .top)
             }
+            .scrollDismissesKeyboard(.interactively)
             .softBottomScrollEdge()
         }
     }
@@ -833,7 +865,7 @@ private struct RoomSearchResultsHeader: View {
     let onTap: (String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        LazyVStack(alignment: .leading, spacing: 4) {
             if !search.corrected.isEmpty {
                 Text(search.corrected)
                     .kitType(.meta)
@@ -841,7 +873,15 @@ private struct RoomSearchResultsHeader: View {
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                     .accessibilityIdentifier("search-corrected")
             }
-            ForEach(Array(search.containers.enumerated()), id: \.offset) { _, row in
+            if !search.feedback.isEmpty {
+                Text(search.feedback).kitType(.meta).foregroundStyle(Surface.meta)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .accessibilityIdentifier("search-feedback")
+            }
+            ForEach(search.recent, id: \.selectorID) { row in
+                RoomRowBlock(row: row, onTap: onTap)
+            }
+            ForEach(search.containers, id: \.selectorID) { row in
                 RoomRowBlock(row: row, onTap: onTap)
             }
         }
@@ -877,6 +917,10 @@ private struct RoomSearchBar: View {
                     .foregroundStyle(Surface.ink)
                     .submitLabel(.search)
                     .accessibilityIdentifier(search.selectorID)
+                if !search.scopeLabel.isEmpty {
+                    Text(search.scopeLabel).kitType(.meta).foregroundStyle(Surface.meta)
+                        .accessibilityIdentifier("search-scope")
+                }
             }
             .padding(.horizontal, 12)
             .frame(height: BandMetrics.searchHeight)

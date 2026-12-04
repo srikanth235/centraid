@@ -242,25 +242,7 @@ pub(crate) fn put(
     if shape.is_some_and(|shape| shape.anchored) {
         ctx.touch(from)?;
     }
-    queue_edge_reindex(ctx.connection(), rel, from, to)?;
     Ok(true)
-}
-
-fn queue_edge_reindex(
-    connection: &rusqlite::Connection,
-    rel: Rel,
-    from: &str,
-    to: &str,
-) -> Result<()> {
-    match rel.as_str() {
-        "contains" | "about" | "with" => crate::index::queue_id(connection, to),
-        "tagged" => crate::index::queue_id(connection, from),
-        "related" => {
-            crate::index::queue_id(connection, from)?;
-            crate::index::queue_id(connection, to)
-        }
-        _ => Ok(()),
-    }
 }
 
 #[derive(serde::Deserialize)]
@@ -358,11 +340,8 @@ fn remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         "DELETE FROM edge WHERE from_id = ?1 AND rel = ?2 AND to_id = ?3 AND label_id = ?4",
         rusqlite::params![from_bytes, rel.as_str(), to_bytes, label_bytes.as_slice()],
     )?;
-    if removed > 0 {
-        if shape.is_some_and(|shape| shape.anchored) {
-            ctx.touch(&input.from)?;
-        }
-        queue_edge_reindex(ctx.connection(), rel, &input.from, &input.to)?;
+    if removed > 0 && shape.is_some_and(|shape| shape.anchored) {
+        ctx.touch(&input.from)?;
     }
     Ok(serde_json::json!({ "removed": removed > 0 }))
 }

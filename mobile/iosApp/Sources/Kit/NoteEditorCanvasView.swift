@@ -291,7 +291,7 @@ struct NoteEditorCanvasView: View {
     }
 
     private var mentionListOpen: Bool {
-        editor.hasSuggest && !editor.suggest.candidates.isEmpty
+        editor.hasSuggest && (!editor.suggest.candidates.isEmpty || !editor.suggest.unavailable.isEmpty)
     }
 
     var body: some View {
@@ -447,9 +447,10 @@ struct NoteEditorCanvasView: View {
 
     private func suggestionSheet(_ suggest: Centraid_Core_V1_RoomNoteMentionSuggest) -> some View {
         let rowHeight: CGFloat = 48
-        let height = min(CGFloat(suggest.candidates.count) * rowHeight, rowHeight * 3 + 24)
+        let height = min(CGFloat(max(suggest.candidates.count, suggest.unavailable.isEmpty ? 0 : 1)) * rowHeight, rowHeight * 3 + 24)
         return ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 0) {
+                if !suggest.unavailable.isEmpty { Text(suggest.unavailable).kitType(.meta).foregroundStyle(Surface.meta).padding(12) }
                 ForEach(suggest.candidates, id: \.selectorID) { candidate in
                     let accent = AppAccent(candidate.appKey)
                     Button { onTap(candidate.selectorID) } label: {

@@ -93,6 +93,9 @@ pub enum Handler {
     Act(Act),
     /// Push the room named `key`.
     Open(String),
+    OpenSearchResult(String),
+    SearchApp(String),
+    RecentSearch(String),
     /// Open a new chat with this question retained as its draft context.
     Ask(String),
     /// Pop to the parent.
@@ -150,7 +153,7 @@ impl Sel {
         {
             self.errors.push(error);
         }
-        if let Handler::Open(route) = &handler
+        if let Handler::Open(route) | Handler::OpenSearchResult(route) = &handler
             && let Some(entity_id) = super::ui::detail_entity_id(route)
         {
             self.rows.push(entity_id.to_owned());

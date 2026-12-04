@@ -112,7 +112,7 @@ struct RoomTextField: View {
                         )
                 )
                 .accessibilityIdentifier(selectorID)
-            if text.hasSuggest, !text.suggest.candidates.isEmpty {
+            if text.hasSuggest, (!text.suggest.candidates.isEmpty || !text.suggest.unavailable.isEmpty) {
                 mentionSheet(text.suggest)
             }
             if !error.isEmpty {
@@ -175,6 +175,7 @@ struct RoomTextField: View {
 
     private func mentionSheet(_ suggest: Centraid_Core_V1_RoomNoteMentionSuggest) -> some View {
         VStack(spacing: 0) {
+            if !suggest.unavailable.isEmpty { Text(suggest.unavailable).kitType(.meta).foregroundStyle(Surface.meta).padding(12) }
             ForEach(suggest.candidates, id: \.selectorID) { candidate in
                 Button { onTap(candidate.selectorID) } label: {
                     HStack(spacing: 12) {

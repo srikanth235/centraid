@@ -20,3 +20,7 @@ pub mod vault;
 pub use ddl::{DDL_FIXTURE_HEADER, ddl_fixture, render_ddl, render_ddl_objects};
 pub use error::{OntologyError, Result};
 pub use vault::{ONTOLOGY_VERSION, SchemaObject, Vault, schema_objects_of};
+
+pub mod money;
+
+pub mod strings;

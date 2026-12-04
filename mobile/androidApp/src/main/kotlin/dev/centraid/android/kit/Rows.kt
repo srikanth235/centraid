@@ -65,6 +65,7 @@ public fun CentraidRow(
     /** One line of the body under the title, above [meta] (Notes). */
     snippet: String = "",
     trailing: String = "",
+    trailingFigure: Boolean = false,
     trailingNote: String = "",
     trailingTone: RoomTone = RoomTone.ROOM_TONE_UNSPECIFIED,
     chips: List<RoomChip> = emptyList(),
@@ -76,6 +77,8 @@ public fun CentraidRow(
     testTag: String = "kit-row",
     onTap: (() -> Unit)? = null,
     metaRuns: androidx.compose.ui.text.AnnotatedString? = null,
+    titleRuns: androidx.compose.ui.text.AnnotatedString? = null,
+    snippetRuns: androidx.compose.ui.text.AnnotatedString? = null,
     /** The meta as parts (see [MetaLine]); when set it replaces [meta]. [metaAccented] parts take the app's colour. */
     metaParts: List<String> = emptyList(),
     metaAccented: List<String> = emptyList(),
@@ -96,7 +99,7 @@ public fun CentraidRow(
             val figureInk = if (dimmed) titleInk else toneInk(trailingTone, neutral = "text")
             Text(
                 trailing,
-                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = if (trailingFigure) "tnum" else null),
                 color = figureInk,
                 textAlign = if (align == Alignment.End) TextAlign.End else TextAlign.Start,
                 maxLines = if (stackTrailing) 2 else 1,
@@ -145,9 +148,17 @@ public fun CentraidRow(
                 )
             }
             Column(Modifier.weight(1f)) {
-                KitText(title, KitType.Row, titleInk, maxLines = 2)
+                if (titleRuns != null) {
+                    Text(titleRuns, style = kitTextStyle(KitType.Row), color = titleInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                } else {
+                    KitText(title, KitType.Row, titleInk, maxLines = 2)
+                }
                 if (snippet.isNotEmpty()) {
-                    KitText(snippet, KitType.Meta, Surface.body, maxLines = 1)
+                    if (snippetRuns != null) {
+                        Text(snippetRuns, style = kitTextStyle(KitType.Meta), color = Surface.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else {
+                        KitText(snippet, KitType.Meta, Surface.body, maxLines = 1)
+                    }
                 }
                 // [metaRuns] is the same line with spans a machine marked (a
                 // search snippet's matches); it replaces [meta] when set.

@@ -621,6 +621,17 @@ struct RoomSectionBlock: View {
 
 // MARK: - Row
 
+private func searchHighlighted(_ text: String, _ spans: [Centraid_Core_V1_RoomHighlight]) -> AttributedString {
+    var result = AttributedString(text)
+    for span in spans {
+        guard let range = Range(NSRange(location: Int(span.start), length: Int(span.length)), in: text),
+              let start = AttributedString.Index(range.lowerBound, within: result),
+              let end = AttributedString.Index(range.upperBound, within: result) else { continue }
+        result[start..<end].inlinePresentationIntent = .stronglyEmphasized
+    }
+    return result
+}
+
 struct RoomRowBlock: View {
     let row: Centraid_Core_V1_RoomRow
     let onTap: (String) -> Void
@@ -728,7 +739,7 @@ struct RoomRowBlock: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(row.title)
+                    Text(searchHighlighted(row.title, row.titleHighlights))
                         .kitType(.row)
                         .foregroundStyle(row.dimmed ? Surface.meta : Surface.ink)
                         .kitLineLimit(2, wide: 6)
@@ -738,7 +749,7 @@ struct RoomRowBlock: View {
                     }
                 }
                 if !row.snippet.isEmpty {
-                    Text(row.snippet)
+                    Text(searchHighlighted(row.snippet, row.snippetHighlights))
                         .kitType(.meta)
                         .foregroundStyle(Surface.body)
                         .kitLineLimit(1, wide: 3)

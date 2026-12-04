@@ -894,10 +894,11 @@ fn why_of(table: &str, column: &str) -> Option<&'static Text> {
         .map(|(_, _, why)| why)
 }
 
-/// The two writers of what the index holds: the live text and the earlier versions' words.
 const TEXT_OF: &str = concat!(
     include_str!("../src/index/text.rs"),
-    include_str!("../src/index/past.rs")
+    include_str!("../src/index/past.rs"),
+    include_str!("../src/index/projection.rs"),
+    include_str!("../src/index/parts.rs")
 );
 
 /// What a text column is, when the declaration alone does not say.

@@ -691,6 +691,7 @@ impl RoomScreen for NotesList {
         {
             return room(wire::RoomKind::AppPlace, NOTES)
                 .title(&words::title(EN))
+                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }
@@ -882,7 +883,7 @@ impl RoomScreen for NotesList {
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = notes_band(&mut b.sel, NOTES);
 
-        let mut built = room(wire::RoomKind::AppPlace, NOTES)
+        room(wire::RoomKind::AppPlace, NOTES)
             .title(&words::title(EN))
             .subtitle(&count_str)
             .filter_select(&mut b.sel, filter_menu, b.ui)
@@ -898,11 +899,7 @@ impl RoomScreen for NotesList {
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
-            .build();
-        if let Some(search) = built.search.as_mut() {
-            search_view::decorate(&mut b.sel, search, b.ui);
-        }
-        built
+            .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {

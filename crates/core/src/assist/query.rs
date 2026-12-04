@@ -661,29 +661,67 @@ pub(super) fn ground(
             "need",
             "open",
         ];
-        let words = text
-            .split(|c: char| !c.is_alphanumeric())
+        let words = centraid_ontology::text::search_words(text)
+            .into_iter()
             .filter(|w| {
-                w.chars().count() > 1 && !ignored.contains(&w.to_ascii_lowercase().as_str())
+                (w.chars().count() >= centraid_search::MIN_WORD_LETTERS
+                    || w.chars().any(centraid_ontology::text::segmented))
+                    && !ignored.contains(&w.as_str())
+                    && !matches!(
+                        w.as_str(),
+                        "did"
+                            | "my"
+                            | "what"
+                            | "was"
+                            | "with"
+                            | "have"
+                            | "does"
+                            | "are"
+                            | "you"
+                            | "please"
+                    )
             })
-            .take(5);
-        for term in std::iter::once(text).chain(words) {
-            if term.trim().is_empty() || !seen.insert(term.to_lowercase()) {
-                continue;
-            }
-            let request = SearchRequest::across(kinds.clone(), term, 8);
+            .take(16)
+            .collect::<Vec<_>>();
+        let query = words.join(" ");
+        if !query.is_empty() {
+            let request = SearchRequest::across(kinds.clone(), &query, 80).any_words();
             let answer = match search.query(&Principal::Owner, &request) {
-                Ok(answer) => answer,
-                Err(centraid_search::SearchError::NoSearchableWords { .. }) => continue,
+                Ok(a) => Some(a),
+                Err(centraid_search::SearchError::NoSearchableWords { .. }) => None,
                 Err(e) => return Err(e.to_string()),
             };
-            for target in answer
-                .targets()
-                .unwrap_or_default()
-                .iter()
-                .filter(|t| !t.in_earlier_version)
-            {
-                if hits.iter().any(|e: &CeixHit| e.entity_id == target.id) {
+            let candidates = answer
+                .as_ref()
+                .and_then(|a| a.targets())
+                .unwrap_or_default();
+            let mut chosen = Vec::new();
+            for word in &words {
+                if let Some(target) =
+                    candidates
+                        .iter()
+                        .filter(|t| !t.in_earlier_version)
+                        .find(|t| {
+                            centraid_ontology::text::search_index_words(&t.title)
+                                .iter()
+                                .any(|w| w == word)
+                                && !chosen.contains(&t.id)
+                        })
+                {
+                    chosen.push(target.id.clone());
+                }
+            }
+            chosen.extend(
+                candidates
+                    .iter()
+                    .filter(|t| !t.in_earlier_version)
+                    .map(|t| t.id.clone()),
+            );
+            for id in chosen {
+                let Some(target) = candidates.iter().find(|t| t.id == id) else {
+                    continue;
+                };
+                if !seen.insert(id.clone()) || hits.iter().any(|e: &CeixHit| e.entity_id == id) {
                     continue;
                 }
                 let title = target.title.to_lowercase();
@@ -696,9 +734,6 @@ pub(super) fn ground(
                 if hits.len() == 8 {
                     break;
                 }
-            }
-            if hits.len() == 8 {
-                break;
             }
         }
     }

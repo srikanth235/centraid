@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -121,7 +122,37 @@ import androidx.compose.runtime.CompositionLocalProvider
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+
+internal val LocalSearchPhotoPaths = compositionLocalOf { emptyMap<String, String>() }
+
+@Composable
+private fun rememberSearchPhotoPaths(room: Room): Map<String, String> {
+    val search = room.search
+    if (search == null || !search.open_ || search.term.isBlank()) return emptyMap()
+    val blocks = room.ready?.blocks.orEmpty()
+    // The resolver accepts only the latest lookup in a room, so all result sections share a batch.
+    val refs = remember(blocks) {
+        blocks.asSequence()
+            .flatMap { it.section?.blocks.orEmpty().asSequence() }
+            .mapNotNull { it.row?.mark?.thumb?.ref }
+            .filter(::shouldResolvePhotoReference)
+            .distinct()
+            .toList()
+    }
+    val resolver = LocalRoomPhotoContentResolver.current
+    var paths by remember(resolver.scopeKey) { mutableStateOf(emptyMap<String, String>()) }
+    LaunchedEffect(resolver.scopeKey, refs) {
+        val retained = paths.filterKeys(refs.toSet()::contains)
+        val missing = refs.filterNot(retained::containsKey)
+        paths = if (resolver.scopeKey.isNotEmpty() && missing.isNotEmpty()) {
+            retained + resolver.resolve(missing)
+        } else {
+            retained
+        }
+    }
+    return paths
+}
 
 @Composable
 internal fun RoomView(
@@ -138,6 +169,7 @@ internal fun RoomView(
         if (canCaptureBackdrop) HazeState(initialBlurEnabled = true) else null
     }
     CompositionLocalProvider(
+        LocalSearchPhotoPaths provides rememberSearchPhotoPaths(room),
         LocalAppAccentId provides room.hue_key,
         LocalBandHazeState provides hazeState,
         LocalBandOpaqueFallback provides room.secure,
@@ -182,6 +214,18 @@ private fun RoomStandardLayout(
     val photoDate = remember(room.key) { mutableStateOf("") }
     val photoLibrary = room.ready?.blocks?.firstOrNull()?.photo_grid?.let { it.library && it.viewer == null } == true
     val readyBlocks = room.ready?.blocks.orEmpty()
+    val search = room.search?.takeIf { it.open_ }
+    val recents = search?.recent.orEmpty()
+    val containers = search?.containers.orEmpty()
+    val ask = search?.ask
+    val anchors = remember(recents, containers, readyBlocks, ask?.selector_id) {
+        buildList {
+            recents.mapTo(this) { it.selector_id }
+            containers.mapTo(this) { it.selector_id }
+            readyBlocks.mapTo(this) { it.selectorIdOf() }
+            ask?.let { add(it.selector_id) }
+        }
+    }
     var footerHeightPx by remember(room.key) { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val fullWidthCanvas = readyBlocks.any { block ->
@@ -189,31 +233,36 @@ private fun RoomStandardLayout(
             (block.calendar_grid != null && block.calendar_grid!!.view != RoomCalendarView.ROOM_CALENDAR_VIEW_LIST)
     }
 
-    LaunchedEffect(room.restore) {
+    LaunchedEffect(room.restore, anchors) {
         val place = room.restore ?: return@LaunchedEffect
         if (place.anchor_selector_id.isEmpty()) return@LaunchedEffect
-        val index = readyBlocks.indexOfFirst { it.selectorIdOf() == place.anchor_selector_id }
+        val index = anchors.indexOf(place.anchor_selector_id)
         if (index >= 0) {
-            listState.scrollToItem(index, 0)
+            listState.scrollToItem(index)
+            if (place.anchor_fraction_milli > 0) {
+                val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == place.anchor_selector_id }
+                if (item != null) {
+                    val offset = item.size.toLong() * place.anchor_fraction_milli.coerceAtMost(999) / 1000
+                    listState.scrollToItem(index, offset.toInt())
+                }
+            }
         }
     }
 
-    LaunchedEffect(listState, readyBlocks) {
-        snapshotFlow { listState.isScrollInProgress }
+    LaunchedEffect(listState, anchors) {
+        snapshotFlow {
+            if (listState.isScrollInProgress) return@snapshotFlow null
+            val index = listState.firstVisibleItemIndex
+            val selector = anchors.getOrNull(index)?.takeIf(String::isNotEmpty) ?: return@snapshotFlow null
+            val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index && it.key == selector }
+                ?: return@snapshotFlow null
+            val offset = listState.firstVisibleItemScrollOffset.coerceIn(0, item.size)
+            val fraction = offset.toLong() * 1000 / item.size.coerceAtLeast(1)
+            selector to fraction.coerceAtMost(999).toInt()
+        }
+            .filterNotNull()
             .distinctUntilChanged()
-            .filter { !it }
-            .collect {
-                val first = listState.layoutInfo.visibleItemsInfo.firstOrNull() ?: return@collect
-                val selector = readyBlocks.getOrNull(first.index)?.selectorIdOf().orEmpty()
-                if (selector.isNotEmpty()) {
-                    val fraction = if (first.size > 0) {
-                        ((-first.offset).coerceIn(0, first.size) * 1000) / first.size
-                    } else {
-                        0
-                    }
-                    onScrolled(selector, fraction.coerceIn(0, 999))
-                }
-            }
+            .collect { (selector, fraction) -> onScrolled(selector, fraction) }
     }
 
     CompositionLocalProvider(
@@ -268,7 +317,6 @@ private fun RoomStandardLayout(
                     )
                 }
                 else -> {
-                    val search = room.search
                     LazyColumn(
                         state = listState,
                         contentPadding = PaddingValues(
@@ -281,14 +329,18 @@ private fun RoomStandardLayout(
                             .testTag("room-scroll-content")
                             .then(LocalBandHazeState.current?.let { Modifier.hazeSource(it) } ?: Modifier),
                     ) {
-                        if (search != null && search.open_ && search.containers.isNotEmpty()) {
-                            itemsIndexed(
-                                search.containers,
-                                key = { idx, row -> row.selector_id.ifEmpty { "search-container-$idx" } },
-                            ) { idx, row ->
-                                Box(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
-                                    RoomRowBlock(row, onTap, hairline = false)
-                                }
+                        itemsIndexed(
+                            recents,
+                            key = { idx, row -> row.selector_id.ifEmpty { "search-recent-$idx" } },
+                        ) { _, row ->
+                            RoomRowBlock(row, onTap, hairline = false)
+                        }
+                        itemsIndexed(
+                            containers,
+                            key = { idx, row -> row.selector_id.ifEmpty { "search-container-$idx" } },
+                        ) { _, row ->
+                            Box(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
+                                RoomRowBlock(row, onTap, hairline = false)
                             }
                         }
                         itemsIndexed(
@@ -308,10 +360,10 @@ private fun RoomStandardLayout(
                                 )
                             }
                         }
-                        if (search != null && search.open_ && search.ask != null) {
-                            item(key = "search-ask") {
+                        if (ask != null) {
+                            item(key = ask.selector_id.ifEmpty { "search-ask" }) {
                                 Box(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
-                                    RoomRowBlock(search.ask!!, onTap, hairline = false)
+                                    RoomRowBlock(ask, onTap, hairline = false)
                                 }
                             }
                         }
@@ -856,6 +908,9 @@ internal fun RoomSearchSlot(
             .testTag("room-search"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (search.feedback.isNotEmpty()) {
+            KitText(search.feedback, KitType.Meta, Surface.meta, Modifier.padding(start = 12.dp).testTag("search-feedback"))
+        }
         if (search.corrected.isNotEmpty()) {
             KitText(
                 search.corrected,
@@ -880,6 +935,9 @@ internal fun RoomSearchSlot(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CentraidIcon("Search", tint = Surface.meta, size = 16.dp)
+                if (search.scope_label.isNotEmpty()) {
+                    KitText(search.scope_label, KitType.Meta, Surface.meta, Modifier.testTag("search-scope"))
+                }
                 Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     if (term.isEmpty() && search.placeholder.isNotEmpty()) {
                         KitText(search.placeholder, KitType.Row, Surface.meta, maxLines = 1)

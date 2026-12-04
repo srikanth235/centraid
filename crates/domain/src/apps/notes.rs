@@ -2,8 +2,7 @@ use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
 use crate::read::{
-    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, desc, desc_id, desc_int,
-    param, read,
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc, desc_id, desc_int, param, read,
 };
 
 use super::{Trashed, blob_hash, id, instant, instant_or_text, opt_id, trash};
@@ -161,16 +160,6 @@ pub struct SuggestCandidate {
     pub id: String,
     pub kind: String,
     pub title: String,
-}
-
-impl SuggestCandidate {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            id: id(row, "id")?,
-            kind: row.get("kind")?,
-            title: row.get("title")?,
-        })
-    }
 }
 
 pub const LIST: Read<NoteRow> = read(
@@ -539,41 +528,6 @@ pub const ABOUT_KIND: Read<NoteRow> = read(
     NoteRow::of,
 );
 
-/// The rows of one kind the `@` sheet takes: the first page of a prefix, however many match.
-pub const MENTION_PAGE: usize = 5;
-
-pub const MENTION_SUGGEST: Read<SuggestCandidate> = read(
-    ReadDecl {
-        name: "notes.mention_suggest",
-        shape: Shape::PagedList,
-        sql: "SELECT id, kind, title, title AS title_key, created_at AS sort_key FROM entity \
-              WHERE kind = :kind AND deleted_at IS NULL \
-                AND title >= :prefix COLLATE NOCASE AND title < :upper COLLATE NOCASE \
-                AND ((title COLLATE NOCASE), created_at, id) > (:a COLLATE NOCASE, :b, :c) \
-              ORDER BY title COLLATE NOCASE ASC, created_at ASC, id ASC LIMIT :n",
-        params: &[
-            param("kind", ParamTy::Text),
-            param("prefix", ParamTy::Text),
-            param("upper", ParamTy::Text),
-        ],
-        reads: &["entity"],
-        across: &[],
-        bound: MENTION_PAGE,
-        cursor: &[
-            asc("title_key", "a"),
-            asc_int("sort_key", "b"),
-            asc_id("id", "c"),
-        ],
-    },
-    SuggestCandidate::of,
-);
-
-/// The kinds the `@` sheet offers. Never a Locker item: those are linked by typing `[[title]]`.
-pub const MENTION_KINDS: &[&str] = &[
-    "person", "place", "event", "task", "workout", "touch", "note", "document", "photo", "account",
-    "txn",
-];
-
 pub const TRASH: Read<Trashed> = trash!("notes.trash", "'note', 'notebook', 'list'");
 
 pub const READS: &[ReadDecl] = &[
@@ -595,7 +549,6 @@ pub const READS: &[ReadDecl] = &[
     NOTE_TAGS.decl,
     ABOUT.decl,
     ABOUT_KIND.decl,
-    MENTION_SUGGEST.decl,
     TRASH.decl,
 ];
 

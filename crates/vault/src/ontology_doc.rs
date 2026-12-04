@@ -407,13 +407,53 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     ),
     (
         "index",
-        "search_doc",
-        "Compact copy of each live entity's indexed plain text, keyed by `entity.n`, for snippet rendering.",
+        "search_entry",
+        "Live search titles, ranking flags, card facts and prose, keyed by entity number. Exact titles and last-edit times have separate lookup indexes.",
+    ),
+    (
+        "index",
+        "search_part",
+        "User messages, document chunks and occurrence overrides, grouped to their entity when read. A series keys each override by its original start.",
+    ),
+    (
+        "index",
+        "search_lexicon",
+        "Distinct live search terms with kind masks and document counts, maintained by the writer.",
+    ),
+    (
+        "index",
+        "search_lexicon_kind",
+        "Per-kind counts for each lexicon term, so a correction uses only its search scope.",
+    ),
+    (
+        "index",
+        "search_word",
+        "How many of an entity's indexed postings hold each term, so editing one part updates the scoped lexicon.",
+    ),
+    (
+        "index",
+        "search_gram",
+        "Contentless title and lexicon trigrams for bounded in-word and typo candidate lookup.",
+    ),
+    (
+        "index",
+        "search_history_word",
+        "Distinct body words in an entity's kept versions. Each word has one identifier for that entity.",
+    ),
+    (
+        "index",
+        "search_history_body",
+        "The distinct word identifiers in an earlier body, in reading order. Versions with the same words share one list.",
+    ),
+    (
+        "index",
+        "search_history_state",
+        "The last revision indexed for each entity, including revisions with no searchable text.",
     ),
     (
         "index",
         "search_past_doc",
-        "Mapping from each `search_past` rowid to `(entity_n, revision_seq)` and its indexed plain text for snippet rendering.",
+        "Each kept version's searchable title, short fields and reference to the words in its own body.",
     ),
     (
         "index",
@@ -446,6 +486,10 @@ fn is_shadow(name: &str) -> bool {
         "search_past_data",
         "search_past_docsize",
         "search_past_idx",
+        "search_gram_config",
+        "search_gram_data",
+        "search_gram_docsize",
+        "search_gram_idx",
     ]
     .contains(&name)
 }

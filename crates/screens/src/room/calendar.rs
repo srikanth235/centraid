@@ -996,11 +996,13 @@ impl RoomScreen for CalendarRoot {
         let lens = b.ui.lens().unwrap_or("day").to_owned();
         let search_term = b.ui.search_term().trim().to_owned();
         if !search_term.is_empty() {
-            if let Err(sentence) = search_view::load(b.ui, b.door, &["event", "task"], &search_term)
+            if let Err(sentence) =
+                search_view::load(b.ui, b.door, &["event", "calendar"], &search_term)
             {
                 return room(wire::RoomKind::AppPlace, CALENDAR)
                     .title(&words::app_title(EN))
                     .band(calendar_band(b, CALENDAR))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
@@ -1013,16 +1015,12 @@ impl RoomScreen for CalendarRoot {
                     None,
                 ));
             }
-            let mut built = room(wire::RoomKind::AppPlace, CALENDAR)
+            return room(wire::RoomKind::AppPlace, CALENDAR)
                 .title(&words::app_title(EN))
                 .band(calendar_band(b, CALENDAR))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .ready(content)
                 .build();
-            if let Some(search) = built.search.as_mut() {
-                search_view::decorate(&mut b.sel, search, b.ui);
-            }
-            return built;
         }
 
         let days = match lens.as_str() {

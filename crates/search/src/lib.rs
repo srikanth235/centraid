@@ -1,40 +1,8 @@
 #![forbid(unsafe_code)]
-//! # The FTS door: text search as the vault's own question
-//!
-//! Matching happens **inside SQLite**. The vault keeps ONE index, `search`, a
-//! contentless FTS5 table whose rowid is `entity.n`, written at commit by
-//! `crates/vault`'s gate for every entity a command touched
-//! ([#1135](https://github.com/srikanth235/centraid/issues/1135)). This crate
-//! owns every `MATCH` statement in the workspace; the app kit's grammar has no
-//! `MATCH` production at all ([`centraid_domain::grammar`]), which is what
-//! makes "an app cannot search by hand" a fact rather than a convention.
-//!
-//! A read joins `entity` on `n` for the kind and the trash filter, so a result
-//! is an entity's id, kind and title and nothing else: **a result can carry no
-//! secret** because the index holds none: a Locker item is in it by its plain
-//! text only (never a sealed cell, a sealed field's value or a passkey's key),
-//! whether or not Locker is locked, and the word list is one list for every
-//! reader, the assistant included: it searches as the owner does and finds a
-//! Locker item by its title and its username. A sealed value is never a word it
-//! can find, because none is in the index.
-//!
-//! | Promise | What enforces it |
-//! |---|---|
-//! | SQL lives here, not in an app | `cargo xtask rules`' `sql-confinement` |
-//! | Every read is a window | [`Search::query`] takes a [`centraid_domain::page::PageRequest`], whose `limit` is required and has no default |
-//! | A window continues by keyset | [`Page::next`] is the last row's `(tier, rank, id)`; there is no offset to reconstruct |
-//! | A prefix search is affordable | Title matches first and uncapped, then the newest [`TAIL_ROWS`] other matches, ranked; the plan streams the index and never sorts every match ([`sqlite`]) |
-//! | One letter is not a search | A query whose words are all one character is [`SearchError::NoSearchableWords`], the empty term's answer on every surface ([`matching`]) |
-//! | A denial is a VALUE | [`Answer`] is `Denied` or `Data`, never an `Err` |
-//! | A bound reports the size it reaches | [`SearchRequest::page`] is clamped by [`MAX_MATCH_ROWS`] and [`Answer::window`] says what it actually was |
-//! | A sealed value is never indexed | The index holds a Locker item's plain fields only (`crates/vault/tests/locker_plaintext_gate.rs`); the assistant searches it as the owner does, and `crates/nativetools/tests/locker_parity.rs` holds that no planted sealed word is findable or returned |
-//! | A correction is a lookup, not a guess | [`Search::correct`] replaces a word by one whole word of the vault's word list, ranked by the documents that hold it |
-//!
-//! Search answers the personal vault's contents. First-party apps share its
-//! trust boundary; their declared reach is checked at build time.
-
 pub mod matching;
 pub mod page;
+pub mod ranking;
+pub mod runner;
 pub mod snippet;
 pub mod sqlite;
 
@@ -42,35 +10,17 @@ pub use matching::{MAX_MATCH_TOKENS, MIN_WORD_LETTERS, match_expression, title_e
 pub use page::{Page, PageCursor, PageRequest};
 pub use sqlite::{SqliteDoor, TAIL_ROWS};
 
-/// The most rows one MATCH can return, whatever a caller asks for.
-///
-/// v0 clamps to 1,000 on top of
-/// the window's own `MAX_PAGE_ROWS` of 500. Both clamps are kept: this one is
-/// the door's, the kit's is the page's, and [`Answer::window`] reports the one
-/// that actually applied — a bound that names a number it cannot reach is worse
-/// than a smaller bound (D-1020-D3-12).
 pub const MAX_MATCH_ROWS: usize = 1_000;
 
-/// An answer with fewer rows than this is thin: a caller fills it from the
-/// corrected words ([`Search::correct_thin`]), and a word held by fewer documents
-/// than this is a rare one that a filled pass may correct.
 pub const THIN_ANSWER: usize = 3;
 
-/// WHO IS ASKING. The door does not invent one.
-///
-/// A search is a read, and a read is authorised against a caller. `Owner` is the
-/// identity v0's parity fixtures are generated under — no row filter, no field
-/// mask — and `App` carries the id a grant is written against.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Principal {
-    /// The vault's owner, through a device seat.
     Owner,
-    /// A blueprint app, under its grant.
     App { app_id: String },
 }
 
 impl Principal {
-    /// The app id, when there is one. `None` is the owner, never "unknown".
     #[must_use]
     pub fn app_id(&self) -> Option<&str> {
         match self {
@@ -80,47 +30,61 @@ impl Principal {
     }
 }
 
-/// One search: which kinds, what words, how many rows, and where to continue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchRequest {
-    /// The kinds to look in (`note`, `person`, `event`, ...), by the words
-    /// `entity.kind` spells. Empty answers every searchable kind.
     pub kinds: Vec<String>,
-    /// Owner-typed words. Compiled by [`match_expression`]; FTS5 operators in
-    /// it stay literals.
+    pub mode: SearchMode,
+    pub include_metrics: bool,
+    pub original_query: Option<String>,
     pub query: String,
-    /// The window, and where it continues from. Required, with no default.
     pub page: PageRequest,
-    /// Ids the caller wants left out: Notes passes its journal set, because the
-    /// Journal place is those entries' one home (#834 R-journal). Applied **in
-    /// the door**, over the ranked hits, so an all-journal search answers an
-    /// empty list rather than a filtered one.
     pub excluded_ids: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchMode {
+    #[default]
+    All,
+    Any,
+    Mention,
+}
+
 impl SearchRequest {
-    /// A first window over one kind.
     #[must_use]
     pub fn new(kind: impl Into<String>, query: impl Into<String>, limit: usize) -> Self {
         Self::across([kind.into()], query, limit)
     }
 
-    /// A first window over several kinds at once; none means every searchable one.
     #[must_use]
     pub fn across(
         kinds: impl IntoIterator<Item = String>,
         query: impl Into<String>,
         limit: usize,
     ) -> Self {
+        let mut kinds: Vec<String> = kinds.into_iter().collect();
+        let include_metrics = kinds.iter().any(|s| s == "metric");
+        kinds.retain(|s| s != "metric");
         Self {
-            kinds: kinds.into_iter().collect(),
+            kinds,
+            mode: SearchMode::All,
+            include_metrics,
+            original_query: None,
             query: query.into(),
             page: PageRequest::first(limit),
             excluded_ids: Vec::new(),
         }
     }
 
-    /// The same request with ids the caller wants excluded.
+    pub fn any_words(mut self) -> Self {
+        self.mode = SearchMode::Any;
+        self
+    }
+    pub fn mentions(query: impl Into<String>, limit: usize) -> Self {
+        let mut r = Self::across(Vec::<String>::new(), query, limit);
+        r.mode = SearchMode::Mention;
+        r
+    }
+
     #[must_use]
     pub fn excluding(mut self, ids: Vec<String>) -> Self {
         self.excluded_ids = ids;
@@ -128,23 +92,16 @@ impl SearchRequest {
     }
 }
 
-/// One search over several kinds that answers a few rows of EACH kind in a single
-/// statement: Home's, where one keystroke asks about every kind a member can
-/// open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EachRequest {
-    /// The kinds to look in; empty answers every searchable kind.
     pub kinds: Vec<String>,
-    /// Owner-typed words, compiled as [`SearchRequest::query`] is.
+    pub original_query: Option<String>,
     pub query: String,
-    /// At most this many rows of each kind, best first.
     pub per_kind: usize,
-    /// Ids the caller wants left out, as [`SearchRequest::excluded_ids`].
     pub excluded_ids: Vec<String>,
 }
 
 impl EachRequest {
-    /// `per_kind` rows of each of `kinds`.
     #[must_use]
     pub fn new(
         kinds: impl IntoIterator<Item = String>,
@@ -153,13 +110,13 @@ impl EachRequest {
     ) -> Self {
         Self {
             kinds: kinds.into_iter().collect(),
+            original_query: None,
             query: query.into(),
             per_kind,
             excluded_ids: Vec::new(),
         }
     }
 
-    /// The same request with ids the caller wants excluded.
     #[must_use]
     pub fn excluding(mut self, ids: Vec<String>) -> Self {
         self.excluded_ids = ids;
@@ -167,33 +124,19 @@ impl EachRequest {
     }
 }
 
-/// A search refusal, using the same payload shape as app read refusals.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Denial {
     pub code: Option<String>,
     pub message: Option<String>,
 }
 
-/// What a search answered. **A refusal is one of the answers.**
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
-    /// The vault refused. A surface renders the ask, not an empty list —
-    /// "nothing matched" and "you may not ask" are different sentences and only
-    /// one of them is worth a member's time (census §A seam 6).
     Denied(Denial),
-    /// The page, and the window that produced it.
-    Data {
-        page: Page<Target>,
-        /// The rows this window could reach — the caller's limit after both
-        /// clamps, not the number it asked for.
-        window: usize,
-    },
+    Data { page: Page<Target>, window: usize },
 }
 
 impl Answer {
-    /// The targets, when there are targets. **Not** a default: a caller that
-    /// wants to print "nothing matched" has to decide what "we cannot look"
-    /// prints as.
     #[must_use]
     pub fn targets(&self) -> Option<&[Target]> {
         match self {
@@ -202,7 +145,6 @@ impl Answer {
         }
     }
 
-    /// The window that applied, when the read happened.
     #[must_use]
     pub const fn window(&self) -> Option<usize> {
         match self {
@@ -212,53 +154,37 @@ impl Answer {
     }
 }
 
-/// One hit. Strings and nothing else: there is no `Value`, no map, no byte field,
-/// so there is no shape a sealed cell could arrive in even if the index held one,
-/// and it holds none (Locker is not indexed).
-///
-/// `snippet` is the matching words in their text, marked `⟦…⟧` ([`snippet`]),
-/// read from the same text the index was written from.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Target {
-    /// The entity's kind (`note`, `person`, ...).
     #[serde(rename = "type")]
     pub entity: String,
-    /// The entity's id.
     pub id: String,
-    /// The entity's title. An entity with none **is not a target**: an
-    /// unlabelled link is a link a member cannot recognise.
     pub title: String,
-    /// What the hit is, in words (`note`, `person`, ...), so a surface never
-    /// has to guess; never empty.
     pub subtitle: String,
-    /// The highlight of the match, or empty when it had none.
     pub snippet: String,
-    /// The words matched only in an earlier version of the item, not in what it says now
-    /// (#1185). The item is the live one, once; a surface says so and opens its Earlier
-    /// versions. Not written when false, so a tool's answer keeps its shape.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_earlier_version: bool,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub score: i64,
+    #[serde(default)]
+    pub title_highlights: Vec<Highlight>,
+    #[serde(default)]
+    pub snippet_highlights: Vec<Highlight>,
 }
 
-/// THE DOOR. One method, and it reads.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Highlight {
+    pub start: u32,
+    pub length: u32,
+}
+
 pub trait Search {
-    /// One page of one domain, under `principal`.
-    ///
-    /// `Err` is for a question the door cannot answer *at all* — an unknown
-    /// domain, a query with no searchable word, a broken index. A **denial** is
-    /// not one of those: it is [`Answer::Denied`], because a surface renders it.
     fn query(&self, principal: &Principal, request: &SearchRequest) -> Result<Answer, SearchError>;
 
-    /// A few rows of each of several kinds, the kinds in the order the request
-    /// named them and each kind's rows best first.
-    ///
-    /// The default asks [`Search::query`] once per kind, so a door that wraps
-    /// another or a test double answers; [`SqliteDoor`] answers all of them with
-    /// one statement.
-    ///
-    /// # Errors
-    ///
-    /// The refusals `query` has.
     fn query_each(
         &self,
         principal: &Principal,
@@ -274,8 +200,9 @@ pub trait Search {
         };
         let mut targets = Vec::new();
         for kind in kinds {
-            let one = SearchRequest::new(kind, request.query.clone(), request.per_kind)
+            let mut one = SearchRequest::new(kind, request.query.clone(), request.per_kind)
                 .excluding(request.excluded_ids.clone());
+            one.original_query.clone_from(&request.original_query);
             if let Answer::Data { page, .. } = self.query(principal, &one)? {
                 targets.extend(page.rows);
             }
@@ -283,33 +210,6 @@ pub trait Search {
         Ok(targets)
     }
 
-    /// The query with its mistyped words replaced by the words the vault holds,
-    /// or `None` when no word changed.
-    ///
-    /// **A caller runs this when its exact answer was empty** (`corrected_search`
-    /// in `crates/core`; for one or two rows it runs [`Search::correct_thin`]),
-    /// then runs [`Search::query`] again with the words it returned and says what
-    /// it included. It is a correction and never a wider match: a word some word of
-    /// the vault starts with is kept, a word of fewer than four letters or with a
-    /// digit is kept, and the replacement is always one whole word of the vault's
-    /// word list, chosen by [`centraid_domain::spelling::near_words`] (one edit
-    /// anywhere, a first-letter change only when nothing keeps the first letter,
-    /// then a fragment inside a longer word) and ranked by the documents that
-    /// hold it. The rule is the kit's, whose `within_one` the assistant's name
-    /// resolver reads too.
-    ///
-    /// `entities` are the kinds the caller is about to search again, and the same
-    /// refusal applies as in `query`: an entity that is neither is
-    /// [`SearchError::NotSearchable`], so Locker has no words to ask.
-    ///
-    /// The default is `None`, so a door with no vocabulary (a test double, a
-    /// recorder around another door) is a door that corrects nothing and not one
-    /// that fails to compile; a door that wraps another has to forward this.
-    ///
-    /// # Errors
-    ///
-    /// The refusals `query` has for an unknown domain and a broken index. A
-    /// query with nothing to correct is `Ok(None)`.
     fn correct(
         &self,
         principal: &Principal,
@@ -320,22 +220,6 @@ pub trait Search {
         Ok(None)
     }
 
-    /// The correction for a THIN, NON-EMPTY exact answer (one or two rows), where
-    /// [`Search::correct`] would keep every word because the answer found it.
-    ///
-    /// A typed word that is a whole word of the vault held by fewer than
-    /// [`THIN_ANSWER`] documents is corrected when a candidate holds more
-    /// documents than it does: a typo that is itself in one note (`budegt`) is
-    /// followed by the five notes that say `budget`. A word held only as the start
-    /// of longer words, one still being typed (`budg`), is never corrected here.
-    /// Words the vault does not hold are corrected as `correct` does.
-    ///
-    /// The default is `correct`, so a door that wraps another or a test double
-    /// answers as it did; a door that wraps another has to forward this too.
-    ///
-    /// # Errors
-    ///
-    /// As `correct`.
     fn correct_thin(
         &self,
         principal: &Principal,
@@ -346,8 +230,6 @@ pub trait Search {
     }
 }
 
-/// Everything this door refuses, and why each one is a refusal rather than an
-/// empty page.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SearchError {
     #[error(

@@ -10,7 +10,6 @@ use centraid_domain::read::Args;
 use super::blocks::{self, glyph};
 use super::calendar::{self, now_minute_of};
 use super::docs;
-use super::door::Door;
 use super::first;
 use super::frame::{self, room};
 use super::health;
@@ -110,6 +109,7 @@ pub(super) fn kind_label(kind: &str) -> String {
         "document" => home_words::search_kind_document(EN),
         "photo" => home_words::search_kind_photo(EN),
         "workout" => home_words::search_kind_workout(EN),
+        "metric" => crate::strings::health::search_kind_metric(EN),
         "place" => home_words::app_photos(EN),
         "thread" => home_words::band_chat(EN),
         "locker_item" => words::home_locker_tile(EN),
@@ -578,7 +578,10 @@ impl Home {
             );
         }
         let total = counts.get("person").copied().unwrap_or_default();
-        if let Some(due) = people::reconnect_count(b).filter(|due| *due > 0) {
+        let Some(due) = people::reconnect_count(b) else {
+            return self.unknown(widget);
+        };
+        if due > 0 {
             let caption = home_words::tile_people_reconnect(EN);
             let said = format!("{due} {caption}");
             return Self::content(
@@ -851,8 +854,12 @@ impl RoomScreen for Home {
         if !b.door.founded() {
             return first::welcome(b);
         }
-        let live_counts = first::counts(b);
-        if !first::welcomed(b.door) && first::day_one(live_counts.as_ref()) {
+        let live_counts = if b.ui.search_open() {
+            None
+        } else {
+            first::counts(b)
+        };
+        if !b.ui.search_open() && !first::welcomed(b.door) && first::day_one(live_counts.as_ref()) {
             return first::welcome(b);
         }
         let vault_title = b
@@ -863,7 +870,11 @@ impl RoomScreen for Home {
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| words::home_title(EN));
 
-        let (status, status_tone, status_verb) = self.backup_status(b);
+        let (status, status_tone, status_verb) = if b.ui.search_open() {
+            (String::new(), wire::RoomTone::Neutral, String::new())
+        } else {
+            self.backup_status(b)
+        };
         let lockup = wire::RoomLockup {
             initial: vault_title
                 .chars()
@@ -910,7 +921,7 @@ impl RoomScreen for Home {
         ];
         let band = frame::band(tabs, None, Some(Handler::SearchOpen), &mut b.sel);
 
-        let mut search_slot = wire::RoomSearch {
+        let search_slot = wire::RoomSearch {
             open: b.ui.search_open(),
             selector_id: b.sel.on(
                 if b.ui.search_open() {
@@ -935,6 +946,7 @@ impl RoomScreen for Home {
             },
             containers: Vec::new(),
             ask: None,
+            ..wire::RoomSearch::default()
         };
 
         let term = b.ui.search_term().trim().to_owned();
@@ -944,109 +956,12 @@ impl RoomScreen for Home {
             // cached page before the rebuilt room is shown.
             b.watch(&centraid_vault::model::HOST_TABLES);
         }
-        if b.ui.search_open() && !term.is_empty() {
-            let container_kinds: Vec<String> = centraid_vault::model::Kind::CONTAINERS
-                .into_iter()
-                .filter(|kind| centraid_vault::model::Kind::SEARCHABLE.contains(kind))
-                .map(|kind| kind.as_str().to_owned())
-                .collect();
-            let request = centraid_search::SearchRequest::across(container_kinds, term.clone(), 50);
-            match b.door.search_page(&request) {
-                Ok(centraid_search::Answer::Data { page, .. }) => {
-                    search_slot.containers = page
-                        .rows
-                        .into_iter()
-                        .map(|target| {
-                            blocks::row(
-                                &mut b.sel,
-                                &format!("search/container/{}", target.id),
-                                &target.title,
-                                Handler::Open(route_for_entity(&target.entity, &target.id)),
-                            )
-                            .meta(&kind_label(&target.entity))
-                            .build()
-                        })
-                        .collect();
-                }
-                Ok(centraid_search::Answer::Denied(_)) => {
-                    search_failure = Some("Search is unavailable right now. Try again.".to_owned());
-                }
-                Err(_) => {
-                    search_failure = Some("Search is unavailable right now. Try again.".to_owned());
-                }
-            }
-            if search_failure.is_none() {
-                match super::search_view::unindexed_title_rows(b, &["list", "calendar"], &term) {
-                    Ok(rows) => search_slot.containers.extend(rows),
-                    Err(error) => search_failure = Some(error),
-                }
-            }
-        }
         let blocks_out = if b.ui.search_open() && !term.is_empty() {
-            b.ui.begin_search(&term);
-            if !b.ui.search_page_loaded() && search_failure.is_none() {
-                let run_page =
-                    |door: &dyn Door,
-                     query: &str,
-                     after: Option<centraid_search::page::PageCursor>| {
-                        let mut request = centraid_search::SearchRequest::across(
-                            Vec::<String>::new(),
-                            query.to_owned(),
-                            10,
-                        );
-                        request.page.after = after;
-                        door.search_page(&request)
-                    };
-                let after = b.ui.search_after().cloned();
-                let query = b.ui.search_applied().to_owned();
-                match run_page(b.door, &query, after) {
-                    Ok(centraid_search::Answer::Data { page, .. }) => {
-                        if page.rows.is_empty()
-                            && b.ui.search_after().is_none()
-                            && b.ui.search_corrected().is_empty()
-                        {
-                            match b.door.search_correction(&[], &term, false) {
-                                Ok(Some(corrected)) => {
-                                    b.ui.set_search_correction(&corrected);
-                                    search_slot.corrected = fill(
-                                        &shared::search_corrected(EN),
-                                        &[("corrected", &corrected)],
-                                    );
-                                    match run_page(b.door, &corrected, None) {
-                                        Ok(centraid_search::Answer::Data { page, .. }) => {
-                                            b.ui.append_search_page(page.rows, page.next);
-                                        }
-                                        Ok(centraid_search::Answer::Denied(_)) => {
-                                            search_failure = Some(
-                                                "Search is unavailable right now. Try again."
-                                                    .to_owned(),
-                                            );
-                                        }
-                                        Err(error) => search_failure = Some(error.0),
-                                    }
-                                }
-                                Ok(None) => b.ui.append_search_page(page.rows, page.next),
-                                Err(error) => search_failure = Some(error.0),
-                            }
-                        } else {
-                            b.ui.append_search_page(page.rows, page.next);
-                        }
-                    }
-                    Ok(centraid_search::Answer::Denied(_)) => {
-                        search_failure =
-                            Some("Search is unavailable right now. Try again.".to_owned());
-                    }
-                    Err(error) => search_failure = Some(error.0),
-                }
+            if let Err(sentence) = super::search_view::load_home(b.ui, b.door, &term) {
+                search_failure = Some(sentence);
             }
-            if !b.ui.search_corrected().is_empty() {
-                search_slot.corrected = fill(
-                    &shared::search_corrected(EN),
-                    &[("corrected", b.ui.search_corrected())],
-                );
-            }
-            search_slot.ask = super::search_view::ask_row(&mut b.sel, &term);
-            if b.ui.search_hits().is_empty() && search_slot.containers.is_empty() {
+            let content = super::search_view::everywhere(&mut b.sel, b.ui);
+            if content.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
                 vec![blocks::empty(
                     glyph("Search", ""),
                     &home_words::home_search_no_match_headline(EN),
@@ -1057,8 +972,10 @@ impl RoomScreen for Home {
                     None,
                 )]
             } else {
-                super::search_view::everywhere(&mut b.sel, b.ui)
+                content
             }
+        } else if b.ui.search_open() {
+            Vec::new()
         } else {
             self.widgets(b, live_counts.as_ref())
         };

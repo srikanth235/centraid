@@ -562,6 +562,7 @@ impl RoomScreen for RemindersRoot {
                 return room(wire::RoomKind::AppPlace, REMINDERS)
                     .title(&words::app_title(EN))
                     .band(reminders_band(b))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
@@ -574,16 +575,12 @@ impl RoomScreen for RemindersRoot {
                     None,
                 ));
             }
-            let mut built = room(wire::RoomKind::AppPlace, REMINDERS)
+            return room(wire::RoomKind::AppPlace, REMINDERS)
                 .title(&words::app_title(EN))
                 .band(reminders_band(b))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .ready(content)
                 .build();
-            if let Some(search) = built.search.as_mut() {
-                search_view::decorate(&mut b.sel, search, b.ui);
-            }
-            return built;
         }
         let inbox_count = match b.run(&reads::INBOX_COUNT, &Args::new()) {
             Ok(answer) => answer.rows.first().copied().unwrap_or_default(),

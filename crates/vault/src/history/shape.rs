@@ -487,7 +487,7 @@ impl Part {
 /// Used inside `update_hook` so no allocation happens on untracked tables.
 #[must_use]
 pub(crate) fn tracked_table(table: &str) -> Option<&'static str> {
-    if matches!(table, "edge" | "occurrence" | "source") {
+    if matches!(table, "occurrence" | "source") {
         return TABLES
             .iter()
             .find(|(name, _)| *name == table)

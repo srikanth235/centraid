@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -236,6 +237,9 @@ internal fun RoomMarkView(
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon(iconKey = "Image", tint = Surface.meta, size = (size.value * 0.5f).dp)
+                LocalSearchPhotoPaths.current[thumb.ref]?.let { path ->
+                    ContentImage(path, maxDimension = with(LocalDensity.current) { size.roundToPx() })
+                }
             }
         }
         mark.initials != null -> {
@@ -522,6 +526,17 @@ internal fun RoomSectionBlock(
     }
 }
 
+private fun searchHighlighted(text: String, spans: List<centraid.core.v1.RoomHighlight>) = buildAnnotatedString {
+    append(text)
+    spans.forEach { span ->
+        val start = span.start.toInt()
+        val end = start.toLong() + span.length.toLong()
+        if (start >= 0 && end <= text.length && end >= start) {
+            addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), start, end.toInt())
+        }
+    }
+}
+
 @Composable
 internal fun RoomRowBlock(
     row: RoomRow,
@@ -577,11 +592,14 @@ internal fun RoomRowBlock(
             }
             CentraidRow(
                 title = row.title,
+                titleRuns = if (row.title_highlights.isEmpty()) null else searchHighlighted(row.title, row.title_highlights),
+                snippetRuns = if (row.snippet_highlights.isEmpty()) null else searchHighlighted(row.snippet, row.snippet_highlights),
                 meta = if (row.meta_accent.isEmpty()) row.meta else "",
                 metaParts = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta),
                 metaAccented = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta_accent),
                 snippet = row.snippet,
                 trailing = row.trailing,
+                trailingFigure = row.trailing_figure,
                 trailingTone = row.trailing_tone,
                 chips = row.chips,
                 dimmed = row.dimmed,
