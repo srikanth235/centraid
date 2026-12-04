@@ -9,12 +9,9 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import dev.centraid.android.R
 import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidDark
-import dev.centraid.design.CentraidCatalog
 import dev.centraid.design.CentraidGeometry
 
 /**
@@ -99,14 +96,4 @@ private fun accentResources(appId: String): IntArray = when (appId) {
     "photos" -> intArrayOf(R.color.centraid_app_photos, R.color.centraid_app_photos_text, R.color.centraid_app_photos_tile, R.color.centraid_app_photos_tint)
     "reminders" -> intArrayOf(R.color.centraid_app_reminders, R.color.centraid_app_reminders_text, R.color.centraid_app_reminders_tile, R.color.centraid_app_reminders_tint)
     else -> intArrayOf()
-}
-
-/**
- * AN APP'S TILE (#1173): its glyph in white on the app's own solid colour, the way the boards
- * draw a row that names an app (Backup's "In this backup").
- */
-@Composable
-public fun AppTile(appId: String, size: Dp = 32.dp) {
-    val app = CentraidCatalog.byId[appId] ?: return
-    KitTile(iconKey = app.iconKey, size = size, fill = appAccent(appId).tile)
 }

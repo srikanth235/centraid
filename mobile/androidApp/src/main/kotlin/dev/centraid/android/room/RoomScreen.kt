@@ -30,6 +30,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -62,6 +63,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import centraid.core.v1.Room
 import centraid.core.v1.RoomBack
 import centraid.core.v1.RoomBand
@@ -469,7 +471,7 @@ private fun RoomStageLayout(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RoomSheetModal(
+internal fun RoomSheetModal(
     room: Room,
     onTap: (String) -> Unit,
     onChange: (RoomChange) -> Unit,
@@ -481,6 +483,9 @@ private fun RoomSheetModal(
         onDismissRequest = { if (dismissSelector.isNotEmpty()) onTap(dismissSelector) },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Surface.sheet,
+        properties = ModalBottomSheetProperties(
+            securePolicy = if (room.secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
+        ),
     ) {
         RoomSheetBody(room, onTap, onChange, onCanvas, modifier)
     }

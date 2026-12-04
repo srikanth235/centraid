@@ -21,7 +21,7 @@ These are the rules the two bindings (`mobile/core` in Kotlin and `mobile/iosApp
 
 ## Pitfalls
 
-- **The shell links a stale core.** iOS links the Rust archive by path, Android loads a copied `jniLibs` `.so`; neither rebuilds on a Rust change, so a new request kind can compile on every layer and answer as the old version. Run `mobile/scripts/ios-core.sh` and `mobile/scripts/android-core.sh` first, and compare mtimes. `:core:jvmTest` builds its own cdylib, so it cannot go stale.
+- **The shell links a stale core.** iOS links the Rust archive by path, Android loads a copied `jniLibs` `.so`; neither rebuilds on a Rust change, so a new request kind can compile on every layer and answer as the old version. Run `mobile/scripts/ios-core.sh` and `mobile/scripts/android-core.sh` first, and compare mtimes. The `mobile-jvm` gate rebuilds the JVM cdylib first; a direct `:core:jvmTest` run requires `cargo build -p centraid-core-ffi` before Gradle.
 - **Feature set drift.** Phone builds use `--features llama`; the JVM tests and the PR gate build without it, and the two JVM commands (`cargo build -p centraid-core-ffi`, the `spike-fixture` run) must use the same features or the library rebuilds.
 - **Wrong JNA package.** JNA must come in as the `@aar` on Android (the jar has no `libjnidispatch.so` for Android), and a class reached by name needs an R8 keep rule in `androidApp/proguard-rules.pro` (`CentraidLibrary`'s method names are the C symbols).
 - **`defer { centraid_free }` without a status check** frees whatever was in the pointers on a timeout; zero them first.
@@ -40,5 +40,5 @@ These are the rules the two bindings (`mobile/core` in Kotlin and `mobile/iosApp
 - [ ] Kotlin hops dispatcher then asserts off the UI thread; Swift uses the right lane.
 - [ ] Both bindings return a typed refusal, never `null`; neither invents member-facing words.
 - [ ] Artifact identity and open-config changes were made on both sides together.
-- [ ] `cargo test -p centraid-core-ffi`, `cargo xtask rules` and `./gradlew mobileJvm` ran; the Swift binding, iOS cinterop and on-device runs are named as not run.
+- [ ] `cargo test -p centraid-core-ffi`, `cargo xtask rules` and `./gradlew mobileJvm` ran; the Swift binding and on-device runs are named as not run.
 - [ ] The Rust core was rebuilt for each platform before any device check.

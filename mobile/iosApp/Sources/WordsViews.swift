@@ -469,36 +469,6 @@ private struct WordsOfferRows: View {
     }
 }
 
-private struct WordsHeldKeys: View {
-    let names: [String]
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(names.enumerated()), id: \.offset) { at, name in
-                HStack(spacing: 12) {
-                    Text(String(name.prefix(1)).uppercased())
-                        .kitType(.row)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Surface.ink)
-                        .frame(width: 32, height: 32)
-                        .wordsBox(fill: Surface.fill, border: nil)
-                        .accessibilityHidden(true)
-                    Text(name)
-                        .kitType(.row)
-                        .foregroundStyle(Surface.ink)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                if at < names.count - 1 {
-                    Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline)
-                }
-            }
-        }
-        .kitCard()
-    }
-}
-
 // MARK: - words.show
 
 /// SHOW THE RECOVERY KEY AGAIN (`WordsShowState`, #1047 E5), from the Backup
@@ -776,34 +746,6 @@ struct WordsNotice: View {
     }
 }
 
-struct WordsControls: View {
-    let primary: String
-    let primaryEnabled: Bool
-    let secondary: String
-    let prefix: String
-    let onPrimary: () -> Void
-    let onSecondary: () -> Void
-
-    var body: some View {
-        // NOTHING DRAWN WHEN THERE IS NOTHING TO DRAW: an empty stack would
-        // still spend its top padding and a gap in whatever holds it.
-        if !primary.isEmpty || !secondary.isEmpty {
-            VStack(spacing: 4) {
-                if !primary.isEmpty {
-                    KitInkButton(label: primary, action: onPrimary)
-                        .disabled(!primaryEnabled)
-                        .accessibilityIdentifier("\(prefix)-primary")
-                }
-                if !secondary.isEmpty {
-                    KitLink(label: secondary, tint: AppAccent.shell.text, identifier: "\(prefix)-secondary", action: onSecondary)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.top, 8)
-        }
-    }
-}
-
 /// A SECOND VERB IN THE INK: the ink over its own pale ground, full width,
 /// beside the one ink button ("Save a copy", "Scan QR code", "Try again").
 struct WordsTonalButton: View {
@@ -893,40 +835,6 @@ extension View {
         width: CGFloat = CentraidGeometry.hairline
     ) -> some View {
         modifier(WordsBox(fill: fill, border: border, width: width))
-    }
-}
-
-/// A CHECKBOX on the words screens: the make flow's "Give this vault its own
-/// recovery key" (`VaultWordsState.own_label`).
-private struct WordsCheckbox: View {
-    let label: String
-    let on: Bool
-    var identifier = "words-check"
-    let toggle: (Bool) -> Void
-
-    var body: some View {
-        HStack(spacing: 0) {
-            KitCheckBox(checked: on, label: label, identifier: identifier) { toggle(!on) }
-            // The words beside the box are a target too; the box speaks them.
-            Button { toggle(!on) } label: {
-                WordsCheckboxLabel(label: label)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHidden(true)
-        }
-    }
-}
-
-private struct WordsCheckboxLabel: View {
-    let label: String
-
-    var body: some View {
-        Text(label)
-            .kitType(.row)
-            .foregroundStyle(Surface.ink)
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
-            .contentShape(Rectangle())
     }
 }
 

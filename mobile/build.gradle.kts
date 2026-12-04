@@ -25,29 +25,14 @@ buildscript {
     }
 }
 
-// The mobile build's root project (#1020, D-1020-E1).
-//
-// It holds no source. What it holds is the two facts every module needs and
-// nobody should re-derive: the repository root, and the one place the iOS
-// deployment floor is written.
-
 plugins {
     alias(libs.plugins.kotlin.multiplatform) apply false
     alias(libs.plugins.wire) apply false
 }
 
-// ONE FILE FOR THE DEPLOYMENT FLOOR (D-1020-E1). Gradle reads it for the
-// Kotlin/Native targets and XcodeGen reads it for the Xcode project. Two
-// readers, one number: a floor written in two places is a floor that raises in
-// one of them.
-val iosDeploymentTarget: String = rootDir.resolve("ios-deployment-target").readText().trim()
-
-// The repository root, for the modules that reach outside `mobile/` — the
-// protobuf schema under `crates/api-proto/proto` and the `cargo`-built cdylib.
 val repositoryRoot: java.io.File = rootDir.parentFile
 
 allprojects {
-    extra["iosDeploymentTarget"] = iosDeploymentTarget
     extra["repositoryRoot"] = repositoryRoot
 
     // EVERY RESOLVED CONFIGURATION IS LOCKED (#1047). Each project's

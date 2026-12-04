@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
-import dev.centraid.design.CentraidScale
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -32,8 +30,6 @@ import androidx.compose.ui.unit.dp
 import centraid.core.v1.Confirm
 import centraid.core.v1.RoomConfirm
 import centraid.core.v1.RoomConfirmClass
-import dev.centraid.android.theme.centraidColor
-import dev.centraid.android.theme.centraidType
 
 /**
  * THE CONFIRM (K5): a [SheetRoom] carrying the machine's finished `Confirm` —
@@ -128,33 +124,6 @@ internal fun ConfirmSheet(
                 }
             }
         }
-    }
-}
-
-/**
- * A REFUSAL TOLD IN A SHEET, NOT A DIALOG (design/behaviour.md § Controls):
- * the act that was refused as the title, the sentence saying what happened and
- * what to do, and one way out, the outline [doneLabel]. The grabber, the scrim
- * and back are the same as Done.
- */
-@Composable
-public fun NoticeSheet(
-    title: String,
-    sentence: String,
-    doneLabel: String,
-    onDone: () -> Unit,
-) {
-    SheetRoom(
-        title = title,
-        onDismiss = onDone,
-        outlines = listOf(SheetOutline(label = doneLabel, testTag = "notice-done", onPress = onDone)),
-    ) {
-        Text(
-            sentence,
-            style = kitTextStyle(KitType.Row),
-            color = Surface.body,
-            modifier = Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp),
-        )
     }
 }
 

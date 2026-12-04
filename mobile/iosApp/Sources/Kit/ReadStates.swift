@@ -281,17 +281,6 @@ struct FailureView: View {
     }
 }
 
-/// The Photos views' name for a failure with no Retry of its own (their
-/// machines re-read on the change stream). The kit's view, without the verb.
-struct ScreenFailureView: View {
-    let sentence: String
-    let remedy: String
-
-    var body: some View {
-        FailureView(sentence: sentence, remedy: remedy, onRetry: nil)
-    }
-}
-
 /// NOTHING HERE, AND WHY — one sentence and at most one action (design/wording.md § Wording
 /// copy table). The strings are finished in the machine; the action is the
 /// screen's own event, so the view takes a closure.
@@ -381,16 +370,6 @@ struct EmptyStateView: View {
         // `kit-empty` down to the import and action buttons, over their own.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("kit-empty")
-    }
-}
-
-/// The Photos views' name for an empty sentence with an optional remedy line.
-struct ScreenEmptyView: View {
-    let sentence: String
-    var remedy: String = ""
-
-    var body: some View {
-        EmptyStateView(headline: sentence, body: remedy)
     }
 }
 

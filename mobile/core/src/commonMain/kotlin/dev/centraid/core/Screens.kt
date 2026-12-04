@@ -24,29 +24,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/**
- * THE SHELL'S WHOLE VIEW OF THE SCREEN RUNTIME (#1135, lane C2).
- *
- * Every decision a person sees is made in Rust (`crates/screens`); this class
- * only carries it. It serializes screen requests before the core dispatcher hop,
- * so keystrokes reach Rust in submission order. It keeps the latest [Navigation] and
- * [ViewState] per screen instance for Compose to draw, and hands the platform
- * work Rust asks for ([effects]) to the shell, which answers with [answer].
- * There is no copy, no count and no timer here, and nothing in this file names
- * a screen: a view state is a `ViewState` whichever screen made it.
- *
- * Updates arrive two ways — as the answer to a request and as a push on the
- * core's event stream ([attach]) — and both go through [apply], which drops
- * anything older than what is already held (each view carries a revision, each
- * navigation too), so a push that overtakes a response is not undone by it.
- *
- * Plain Kotlin over the existing JNA binding: no multiplatform type appears
- * here, so this file moves unchanged when `:core` stops being KMP.
- */
 public class Screens(
     /** The core the runtime stands on: the shell's effect performers reach its doors through it. */
     public val core: CentraidCore,
@@ -56,6 +38,7 @@ public class Screens(
     // apply an older keystroke after a newer one. Other core doors and the event
     // reader keep their existing concurrency and handle-lifetime protection.
     private val requests = Mutex()
+    private val updates = Mutex()
     private val navigationState = MutableStateFlow<Navigation?>(null)
     private val viewStates = MutableStateFlow<Map<Long, ViewState>>(emptyMap())
     private val pendingEffects = Channel<EffectRequest>(Channel.UNLIMITED)
@@ -64,7 +47,7 @@ public class Screens(
     private val closedInstances = mutableSetOf<Long>()
 
     /** Instances the shell reported popped. */
-    private val shellPopped: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val shellPopped = MutableStateFlow<Set<Long>>(emptySet())
 
     /** The route stack per tab and the selected tab, or `null` before [start]. */
     public val navigation: StateFlow<Navigation?> = navigationState.asStateFlow()
@@ -77,7 +60,7 @@ public class Screens(
 
     /** Start applying the updates the core pushes. Call once, before [start]. */
     public fun attach(): Job = scope.launch {
-        core.events.collect { event -> event.screen?.let(::apply) }
+        core.events.collect { event -> event.screen?.let { apply(it) } }
     }
 
     /** Open the tabs' roots (the first call) and fetch everything. */
@@ -90,12 +73,12 @@ public class Screens(
 
     /** Report a tap on a link or a back-swipe; Rust moves the stack. */
     public suspend fun navigate(event: NavEvent): CoreOutcome<Unit> {
-        event.popped?.let { shellPopped.add(it.instance) }
+        event.popped?.let { popped -> shellPopped.update { it + popped.instance } }
         return request(ScreenRequest(nav = event))
     }
 
     /** Whether the shell itself popped [instance] (a back or a Cancel), as opposed to the core closing it. */
-    public fun wasPopped(instance: Long): Boolean = instance in shellPopped
+    public fun wasPopped(instance: Long): Boolean = instance in shellPopped.value
 
     /**
      * Report the device's locale and zone (Rust formats from them), the platform, and whether it
@@ -145,7 +128,7 @@ public class Screens(
             when (val outcome = core.call(Envelope(request_id = 0, request = Request(screen = screen)))) {
                 is CoreOutcome.Failed -> outcome
                 is CoreOutcome.Answered -> {
-                    outcome.value.response?.screen?.update?.let(::apply)
+                    outcome.value.response?.screen?.update?.let { apply(it) }
                     CoreOutcome.Answered(Unit)
                 }
             }
@@ -153,8 +136,7 @@ public class Screens(
 
     // Responses and the event reader can arrive on different dispatchers. Keep each
     // revision check and the corresponding write in the same critical section.
-    @Synchronized
-    private fun apply(update: ScreenUpdate) {
+    private suspend fun apply(update: ScreenUpdate) = updates.withLock {
         update.navigation?.let { incoming ->
             navigationState.value = navigationState.value
                 ?.takeIf { it.revision > incoming.revision }

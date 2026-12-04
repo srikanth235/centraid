@@ -67,7 +67,6 @@ import dev.centraid.android.kit.HoldGridText
 import dev.centraid.android.kit.KitBadge
 import dev.centraid.android.kit.KitChip
 import dev.centraid.android.kit.KitGeometry
-import dev.centraid.android.kit.KitStepper
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.StateColor
