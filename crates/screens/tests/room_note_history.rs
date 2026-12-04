@@ -285,7 +285,7 @@ fn a_version_page_marks_its_changes_and_restore_puts_it_back_with_an_undo() {
     let text = text_of(&page);
     assert!(text.contains("Changes since the version before"), "{text}");
     assert!(
-        text.contains("Restoring is saved as a new version, so you can undo it."),
+        text.contains("Restoring saves a new version, so it can be undone."),
         "{text}"
     );
     assert!(
@@ -361,7 +361,7 @@ fn a_documents_history_says_what_happened_to_the_file() {
         "{text}"
     );
     assert!(
-        text.contains("Restoring is saved as a new version, so you can undo it."),
+        text.contains("Restoring saves a new version, so it can be undone."),
         "{text}"
     );
     send(&handle, &version, tap("version/restore"));

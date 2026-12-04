@@ -755,23 +755,19 @@ impl RoomScreen for VersionPage {
             }
             Kind::Doc => {
                 let newer = at.checked_sub(1).map(|newer| &loaded.entries[newer]);
-                let meta = match newer.filter(|newer| newer.blob != entry.blob) {
-                    Some(newer) => fill(
+                let mut hero = blocks::hero(&entry.title)
+                    .line(&doc_words::version_note(EN))
+                    .line(&size_words(entry.size));
+                if let Some(newer) = newer.filter(|newer| newer.blob != entry.blob) {
+                    hero = hero.line(&fill(
                         &doc_words::version_replaced_by(EN),
                         &[
-                            ("size", &size_words(entry.size)),
                             ("next", &size_words(newer.size)),
                             ("day", &day_and_month(b.door, &newer.ended)),
                         ],
-                    ),
-                    None => size_words(entry.size),
-                };
-                content.push(
-                    blocks::hero(&entry.title)
-                        .line(&doc_words::version_note(EN))
-                        .line(&meta)
-                        .block(),
-                );
+                    ));
+                }
+                content.push(hero.block());
             }
         }
         if entry.seq.is_some() {

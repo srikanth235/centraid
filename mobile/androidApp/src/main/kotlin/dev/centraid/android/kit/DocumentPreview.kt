@@ -4,13 +4,17 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,15 +26,64 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import centraid.core.v1.ShellDone
+import centraid.core.v1.ShellEffectResult
+import centraid.core.v1.ShellFailed
 import centraid.core.v1.ShellPreviewFile
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+internal enum class PreviewKind { PDF, IMAGE, OTHER }
+
+internal fun previewKind(mediaType: String): PreviewKind {
+    val bare = mediaType.substringBefore(';').trim().lowercase()
+    return when {
+        bare == "application/pdf" -> PreviewKind.PDF
+        bare.startsWith("image/") -> PreviewKind.IMAGE
+        else -> PreviewKind.OTHER
+    }
+}
+
+internal sealed interface PreviewView {
+    data class Pages(val count: Int) : PreviewView
+    data class Picture(val width: Int, val height: Int) : PreviewView
+    data object Named : PreviewView
+}
+
+internal fun fitSampleSize(width: Int, height: Int, boxWidth: Int, boxHeight: Int): Int {
+    if (width <= 0 || height <= 0 || boxWidth <= 0 || boxHeight <= 0) return 1
+    val widthBound = width.toLong() * boxHeight >= height.toLong() * boxWidth
+    val drawnWidth = if (widthBound) boxWidth.toLong() else width.toLong() * boxHeight / height
+    val drawnHeight = if (widthBound) height.toLong() * boxWidth / width else boxHeight.toLong()
+    var sample = 1
+    while (width / (sample * 2L) >= drawnWidth && height / (sample * 2L) >= drawnHeight) sample *= 2
+    return sample
+}
+
+// The longest side is held to [maxSide] so a very tall page cannot allocate an unbounded bitmap.
+internal fun pdfPageScale(pageWidth: Int, pageHeight: Int, targetWidth: Int, maxSide: Int = 4096): Float {
+    if (pageWidth <= 0 || pageHeight <= 0 || targetWidth <= 0) return 1f
+    return minOf(targetWidth.toFloat() / pageWidth, maxSide.toFloat() / maxOf(pageWidth, pageHeight))
+}
+
+private fun previewView(file: File, kind: PreviewKind): PreviewView? {
+    if (!file.isFile || !file.canRead()) return null
+    return when (kind) {
+        PreviewKind.PDF -> pdfPageCount(file).takeIf { it > 0 }?.let(PreviewView::Pages)
+        PreviewKind.IMAGE -> imageBounds(file)?.let { (width, height) -> PreviewView.Picture(width, height) } ?: PreviewView.Named
+        PreviewKind.OTHER -> PreviewView.Named
+    }
+}
 
 /**
  * THE DOCUMENT ITSELF, FULL SCREEN, inside Centraid: a PDF's pages or an image, drawn from the
@@ -38,12 +91,14 @@ import kotlinx.coroutines.withContext
  * so there is no platform viewer here. Done closes it, back on the document's page.
  */
 internal class DocumentPreviewDoor {
-    private class Showing(val file: ShellPreviewFile, val closed: CompletableDeferred<Unit>)
+    private class Showing(val file: ShellPreviewFile, val view: PreviewView, val closed: CompletableDeferred<Unit>)
 
     private var showing by mutableStateOf<Showing?>(null)
 
-    suspend fun show(file: ShellPreviewFile) {
-        val next = Showing(file, CompletableDeferred())
+    suspend fun show(file: ShellPreviewFile): ShellEffectResult {
+        val view = withContext(Dispatchers.IO) { previewView(File(file.path), previewKind(file.media_type)) }
+            ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+        val next = Showing(file, view, CompletableDeferred())
         showing?.closed?.complete(Unit)
         showing = next
         try {
@@ -51,6 +106,7 @@ internal class DocumentPreviewDoor {
         } finally {
             if (showing === next) showing = null
         }
+        return ShellEffectResult(done = ShellDone())
     }
 
     @Composable
@@ -61,51 +117,66 @@ internal class DocumentPreviewDoor {
             onDismissRequest = close,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
-            Column(Modifier.fillMaxSize().background(Surface.page).safeDrawingPadding().testTag("doc-preview")) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(Surface.page)
+                    .safeDrawingPadding()
+                    .semantics { paneTitle = current.file.name }
+                    .testTag("doc-preview"),
+            ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    OutlineButton(label = KitWords.DONE, testTag = "doc-preview-done", onPress = close)
+                    OutlineButton(
+                        label = KitWords.DONE,
+                        modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp),
+                        testTag = "doc-preview-done",
+                        onPress = close,
+                    )
                     KitText(
                         current.file.name,
                         KitType.Row,
                         Surface.ink,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).semantics { heading() },
                         maxLines = 1,
                     )
                 }
-                DocumentPages(File(current.file.path), current.file.media_type)
+                val file = File(current.file.path)
+                val body = Modifier.weight(1f).fillMaxWidth()
+                when (val view = current.view) {
+                    is PreviewView.Pages -> DocumentPages(file, view.count, body)
+                    is PreviewView.Picture -> DocumentPicture(file, view, body)
+                    PreviewView.Named -> DocumentNamed(current.file.name, body)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun DocumentPages(file: File, mediaType: String) {
-    val pages by produceState(initialValue = 0, file) {
-        value = if (mediaType.startsWith("application/pdf")) withContext(Dispatchers.IO) { pdfPageCount(file) } else 0
-    }
-    if (pages == 0) {
-        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-            ContentImage(path = file.absolutePath, fit = true)
+private fun DocumentPages(file: File, count: Int, modifier: Modifier) {
+    BoxWithConstraints(modifier) {
+        val gutter = 16.dp
+        val width = with(LocalDensity.current) { (maxWidth - gutter * 2).roundToPx() }.coerceAtLeast(1)
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(gutter),
+        ) {
+            items(count, key = { it }) { index -> DocumentPage(file, index, width) }
         }
-        return
-    }
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-    ) {
-        items(pages) { index -> DocumentPage(file, index) }
     }
 }
 
 @Composable
-private fun DocumentPage(file: File, index: Int) {
-    val page by produceState<ImageBitmap?>(initialValue = null, file, index) {
-        value = withContext(Dispatchers.IO) { pdfPage(file, index)?.asImageBitmap() }
+private fun DocumentPage(file: File, index: Int, width: Int) {
+    val page by produceState<ImageBitmap?>(initialValue = null, file, index, width) {
+        value = withContext(Dispatchers.IO) {
+            renderPdfPage(file, index) { pageWidth, pageHeight -> pdfPageScale(pageWidth, pageHeight, width) }?.asImageBitmap()
+        }
     }
     val drawn = page
     if (drawn == null) {
@@ -117,5 +188,39 @@ private fun DocumentPage(file: File, index: Int) {
             modifier = Modifier.fillMaxWidth().aspectRatio(drawn.width.toFloat() / drawn.height),
             contentScale = ContentScale.Fit,
         )
+    }
+}
+
+@Composable
+private fun DocumentPicture(file: File, picture: PreviewView.Picture, modifier: Modifier) {
+    BoxWithConstraints(modifier.padding(16.dp), contentAlignment = Alignment.Center) {
+        val density = LocalDensity.current
+        val boxWidth = with(density) { maxWidth.roundToPx() }
+        val boxHeight = with(density) { maxHeight.roundToPx() }
+        val image by produceState<ImageBitmap?>(initialValue = null, file, boxWidth, boxHeight) {
+            value = withContext(Dispatchers.IO) {
+                decodeSampled(file, fitSampleSize(picture.width, picture.height, boxWidth, boxHeight))?.asImageBitmap()
+            }
+        }
+        image?.let {
+            Image(
+                bitmap = it,
+                contentDescription = null, // decorative
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DocumentNamed(name: String, modifier: Modifier) {
+    Column(
+        modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        CentraidIcon(iconKey = "FileText", tint = Surface.meta, size = 48.dp)
+        KitText(name, KitType.Row, Surface.ink)
     }
 }

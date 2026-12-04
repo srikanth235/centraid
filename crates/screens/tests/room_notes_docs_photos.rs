@@ -1461,6 +1461,7 @@ fn every_at_query_keeps_the_editor_readable() {
         assert!(!text.contains("Couldn't read"), "query {query:?}:\n{text}");
         assert!(text.contains("suggest"), "query {query:?}:\n{text}");
     }
+}
 
 #[test]
 fn a_pdf_shows_itself_on_its_card_and_page_and_opens_full_screen() {

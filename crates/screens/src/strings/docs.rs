@@ -132,5 +132,5 @@ catalog! {
     plain history_renamed = ("Renamed from “{title}”", "Renamed from “{title}”");
     plain history_edited = ("Edited the file", "Edited the file");
     plain version_note = ("A file can’t show changes. This is the file as it was.", "A file can’t show changes. This is the file as it was.");
-    plain version_replaced_by = ("{size} · Replaced by a {next} file on {day}", "{size} · Replaced by a {next} file on {day}");
+    plain version_replaced_by = ("Replaced by a {next} file on {day}", "Replaced by a {next} file on {day}");
 }

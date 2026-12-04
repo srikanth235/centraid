@@ -18,6 +18,7 @@ import centraid.core.v1.ShellPhoneWatch
 import centraid.core.v1.ShellPhotoDelete
 import centraid.core.v1.ShellPickFile
 import centraid.core.v1.ShellPickPhoto
+import centraid.core.v1.ShellPreviewFile
 import centraid.core.v1.ShellReleaseGrant
 import centraid.core.v1.ShellSaveFile
 import centraid.core.v1.ShellScanDocument
@@ -134,6 +135,7 @@ class RoomShellEffectPerformerTest {
             ShellEffect(effect_id = 13, model_download = ShellModelDownload(name = "model")),
             ShellEffect(effect_id = 14, permission_status = ShellPermissionStatus(kind = "photos")),
             ShellEffect(effect_id = 15, open_screen = ShellOpenScreen(route = Route(screen = "words.show", words_show = WordsShowRoute()))),
+            ShellEffect(effect_id = 16, preview_file = ShellPreviewFile(path = "/vault/doc", name = "Lease.pdf", media_type = "application/pdf")),
         )
         val fakeCore = FakeRoomCore()
         val performer = RoomShellEffectPerformer { effect ->

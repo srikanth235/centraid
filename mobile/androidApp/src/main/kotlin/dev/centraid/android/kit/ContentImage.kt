@@ -69,18 +69,23 @@ internal fun contentImageSampleSize(width: Int, height: Int, maxDimension: Int =
 
 private fun decodeBoundedContentImage(path: String): ImageBitmap? {
     val file = File(path)
+    val bounds = imageBounds(file) ?: return pdfPage(file, 0)?.asImageBitmap()
+    return decodeSampled(file, contentImageSampleSize(bounds.first, bounds.second))?.asImageBitmap()
+}
+
+internal fun imageBounds(file: File): Pair<Int, Int>? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.absolutePath, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return pdfPage(file, 0)?.asImageBitmap()
-    val sample = contentImageSampleSize(bounds.outWidth, bounds.outHeight)
-    return BitmapFactory.decodeFile(
-        file.absolutePath,
-        BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
-        },
-    )?.asImageBitmap()
+    return if (bounds.outWidth > 0 && bounds.outHeight > 0) bounds.outWidth to bounds.outHeight else null
 }
+
+internal fun decodeSampled(file: File, sample: Int): Bitmap? = BitmapFactory.decodeFile(
+    file.absolutePath,
+    BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    },
+)
 
 /** How many pages the PDF at [file] has; 0 when it is not one. */
 internal fun pdfPageCount(file: File): Int = runCatching {
@@ -90,12 +95,15 @@ internal fun pdfPageCount(file: File): Int = runCatching {
 }.getOrDefault(0)
 
 /** One page of the PDF at [file] on white, its longest side [longest] pixels; null when it is not one. */
-internal fun pdfPage(file: File, index: Int, longest: Int = 1600): Bitmap? = runCatching {
+internal fun pdfPage(file: File, index: Int, longest: Int = 1600): Bitmap? =
+    renderPdfPage(file, index) { width, height -> longest.toFloat() / maxOf(width, height) }
+
+internal fun renderPdfPage(file: File, index: Int, scaleOf: (Int, Int) -> Float): Bitmap? = runCatching {
     ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
         PdfRenderer(fd).use { renderer ->
             if (index !in 0 until renderer.pageCount) return@use null
             renderer.openPage(index).use { page ->
-                val scale = longest.toFloat() / maxOf(page.width, page.height)
+                val scale = scaleOf(page.width, page.height)
                 val bitmap = Bitmap.createBitmap(
                     (page.width * scale).toInt().coerceAtLeast(1),
                     (page.height * scale).toInt().coerceAtLeast(1),
