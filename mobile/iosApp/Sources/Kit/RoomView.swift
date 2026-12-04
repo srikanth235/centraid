@@ -614,13 +614,11 @@ private struct RoomReadyContent: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 0) {
-                        if let head { head }
-                        if let search { RoomSearchResultsHeader(search: search, onTap: callbacks.tap) }
-                        ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                            let anchor = blockAnchor(block)
-                            RoomBlockView(block: block, callbacks: callbacks)
-                                .id(anchor)
+                    Group {
+                        if fixedControlSections {
+                            VStack(spacing: 0) { columnContent }
+                        } else {
+                            LazyVStack(spacing: 0) { columnContent }
                         }
                     }
                     .readableColumn(readable)
@@ -640,6 +638,33 @@ private struct RoomReadyContent: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private var columnContent: some View {
+        if let head { head }
+        if let search { RoomSearchResultsHeader(search: search, onTap: callbacks.tap) }
+        ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+            let anchor = blockAnchor(block)
+            RoomBlockView(block: block, callbacks: callbacks)
+                .id(anchor)
+        }
+    }
+
+    private var fixedControlSections: Bool {
+        guard search == nil else { return false }
+        var hasChoice = false
+        for block in blocks {
+            guard case .section(let section)? = block.kind, section.style == .eyebrow,
+                  section.nextPageSelectorID.isEmpty, !section.rail else { return false }
+            for child in section.blocks {
+                switch child.kind {
+                case .choice?: hasChoice = true
+                case .row?, .prose?: break
+                default: return false
+                }
+            }
+        }
+        return hasChoice
     }
 
     private var railSections: [(letter: String, anchor: String)] {
@@ -1381,22 +1406,29 @@ struct PhotoHeaderScrim: View {
     let subtitle: String
 
     var body: some View {
-        ZStack(alignment: .top) {
-            LinearGradient(
-                colors: [Color.black.opacity(0.45), Color.black.opacity(0)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 200)
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
-            Text(subtitle)
-                .kitType(.meta)
-                .foregroundStyle(Color.white)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                .padding(.horizontal, CentraidGeometry.pageMargin)
-                .accessibilityIdentifier("photo-subtitle")
-        }
+        Text(subtitle)
+            .kitType(.meta)
+            .foregroundStyle(Color.white)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .padding(.horizontal, CentraidGeometry.pageMargin)
+            .background(alignment: .top) {
+                GeometryReader { geometry in
+                    let headerHeight = max(0, geometry.frame(in: .global).minY)
+                    VStack(spacing: 0) {
+                        Surface.tile.opacity(0.7)
+                            .frame(height: headerHeight + geometry.size.height)
+                        LinearGradient(
+                            colors: [Surface.tile.opacity(0.7), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 80)
+                    }
+                    .offset(y: -headerHeight)
+                }
+                .allowsHitTesting(false)
+            }
+            .accessibilityIdentifier("photo-subtitle")
     }
 }

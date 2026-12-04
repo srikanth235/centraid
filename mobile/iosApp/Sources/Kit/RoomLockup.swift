@@ -10,6 +10,7 @@ struct RoomLockupBar: View {
     @Environment(\.isLargestText) private var largestText
     @ScaledMetric(relativeTo: .footnote) private var dotSize: CGFloat = 4.5
     @ScaledMetric(relativeTo: .footnote) private var dotLift: CGFloat = 4.5
+    @ScaledMetric(relativeTo: .footnote) private var markSide: CGFloat = 36
 
     private var lockup: Centraid_Core_V1_RoomLockup { header.lockup }
 
@@ -45,6 +46,8 @@ struct RoomLockupBar: View {
                         Text("·")
                             .centraidType("mono")
                             .foregroundStyle(Surface.meta)
+                            .accessibilityHidden(true)
+                            .accessibilityIdentifier("home-status-separator")
                     }
                     Text(lockup.statusVerb)
                         .centraidType("mono")
@@ -74,20 +77,14 @@ struct RoomLockupBar: View {
 
     private var markView: some View {
         Text(lockup.initial)
-            .centraidType("smallStrong")
+            .centraidType("smallStrong", scales: !largestText)
             .foregroundStyle(mark.ink)
-            .kitScaledSquare(36, relativeTo: .footnote)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .frame(width: largestText ? 36 : markSide, height: largestText ? 36 : markSide)
             .background(mark.ground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .accessibilityHidden(true)
-    }
-
-    private var fixedMark: some View {
-        Text(lockup.initial)
-            .centraidType("smallStrong", scales: false)
-            .foregroundStyle(mark.ink)
-            .frame(width: 36, height: 36)
-            .background(mark.ground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .accessibilityHidden(true)
+            .accessibilityIdentifier("home-vault-mark")
     }
 
     private var keys: some View {
@@ -110,28 +107,67 @@ struct RoomLockupBar: View {
     }
 
     var body: some View {
-        Group {
-            if largestText {
-                // At the largest sizes the mark keeps its size and shares the top row with the keys,
-                // and the name and status take the full width under them, so the header stays short.
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .center, spacing: 10) {
-                        fixedMark
-                        Spacer(minLength: 0)
-                        keys
-                    }
-                    text
-                }
-            } else {
-                HStack(spacing: 10) {
-                    markView
-                    text
-                    keys
-                }
-            }
+        RoomLockupLayout(stacked: largestText) {
+            markView
+            text.accessibilitySortPriority(largestText ? 0 : 1)
+            keys.accessibilitySortPriority(largestText ? 1 : 0)
         }
         .padding(.horizontal, CentraidGeometry.widgetInset)
         .padding(.top, 12)
         .padding(.bottom, 8)
+    }
+}
+
+private struct RoomLockupLayout: Layout {
+    let stacked: Bool
+
+    private func arrangement(width: CGFloat?, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+        guard subviews.count == 3 else { return (.zero, []) }
+        let mark = subviews[0].sizeThatFits(.unspecified)
+        let keys = subviews[2].sizeThatFits(.unspecified)
+        let total: CGFloat
+        if let width, width.isFinite {
+            total = max(0, width)
+        } else {
+            let text = subviews[1].sizeThatFits(.unspecified)
+            total = stacked ? max(mark.width + 10 + keys.width, text.width) : mark.width + text.width + keys.width + 20
+        }
+        let textWidth = stacked ? total : max(0, total - mark.width - keys.width - 20)
+        let text = subviews[1].sizeThatFits(ProposedViewSize(width: textWidth, height: nil))
+        if stacked {
+            let top = max(mark.height, keys.height)
+            return (
+                CGSize(width: total, height: top + 6 + text.height),
+                [
+                    CGRect(x: 0, y: (top - mark.height) / 2, width: mark.width, height: mark.height),
+                    CGRect(x: 0, y: top + 6, width: textWidth, height: text.height),
+                    CGRect(x: total - keys.width, y: (top - keys.height) / 2, width: keys.width, height: keys.height),
+                ]
+            )
+        }
+        let height = max(mark.height, max(text.height, keys.height))
+        return (
+            CGSize(width: total, height: height),
+            [
+                CGRect(x: 0, y: (height - mark.height) / 2, width: mark.width, height: mark.height),
+                CGRect(x: mark.width + 10, y: (height - text.height) / 2, width: textWidth, height: text.height),
+                CGRect(x: total - keys.width, y: (height - keys.height) / 2, width: keys.width, height: keys.height),
+            ]
+        )
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrangement(width: proposal.width, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = arrangement(width: bounds.width, subviews: subviews).frames
+        for (index, frame) in frames.enumerated() {
+            subviews[index].place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: frame.width, height: frame.height)
+            )
+        }
     }
 }

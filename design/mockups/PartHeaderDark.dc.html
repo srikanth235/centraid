@@ -71,12 +71,48 @@ button{font:inherit;color:inherit}
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">SHEET: X, TITLE, SAVE (EXPLICIT-SAVE FORMS; SAVE IS THE INK PILL)</div>
   <div style="padding: 0 16px;">
     <!-- variant:sheet -->
-    <div style="display: flex; align-items: center; justify-content: space-between; height: 44px;"><div style="min-width: 76px; display: flex;"><button aria-label="Cancel" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div style="text-align: center; line-height: 1.2;"><div style="font-size: 17px; font-weight: 600; white-space: nowrap;" data-slot="t0">New reminder</div></div><div style="min-width: 76px; display: flex; justify-content: flex-end;"><button style="height: 44px; padding: 0 18px; border-radius: 22px; border: none; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 600; white-space: nowrap;" data-slot="t1">Save</button></div></div>
+    <div style="display: flex; align-items: center; justify-content: space-between; min-height: 44px;"><div style="min-width: 76px; display: flex;"><button aria-label="Cancel" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div style="text-align: center; line-height: 1.2;"><div style="font-size: 17px; font-weight: 600;" data-slot="t0">New event</div></div><div style="min-width: 76px; display: flex; justify-content: flex-end;"><button style="height: 44px; padding: 0 18px; border-radius: 22px; border: none; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 600; white-space: nowrap;" data-slot="t1">Save</button></div></div>
+    <!-- /variant -->
+  </div>
+  <div style="padding: 24px 16px 8px; font-size: 12px; font-weight: 600; color: var(--text-meta);">SHEET AT LARGEST TEXT: TITLE ABOVE THE KEYS</div>
+  <div style="padding: 0 16px;">
+    <!-- variant:sheet-large -->
+    <div style="display: flex; flex-direction: column; gap: 12px;">
+      <div style="font-size: 44px; font-weight: 600; line-height: 1.2; overflow-wrap: break-word;" data-slot="t0">New event</div>
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+        <button aria-label="Cancel" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+        <button style="min-height: 44px; padding: 8px 18px; border-radius: 36px; border: none; background: var(--accent); color: var(--on-accent); font-size: 44px; font-weight: 600; line-height: 1.2; white-space: nowrap;" data-slot="t1">Save</button>
+      </div>
+    </div>
+    <!-- /variant -->
+  </div>
+  <div style="padding: 24px 16px 8px; font-size: 12px; font-weight: 600; color: var(--text-meta);">DISABLED SAVE: THE LABEL STAYS LEGIBLE</div>
+  <div style="padding: 0 16px;">
+    <!-- variant:sheet-disabled -->
+    <div style="display: flex; align-items: center; justify-content: space-between; min-height: 44px;"><div style="min-width: 76px; display: flex;"><button aria-label="Cancel" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div style="text-align: center; line-height: 1.2;"><div style="font-size: 17px; font-weight: 600;" data-slot="t0">New event</div></div><div style="min-width: 76px; display: flex; justify-content: flex-end;"><button disabled aria-disabled="true" style="height: 44px; padding: 0 18px; border-radius: 22px; border: none; background: var(--surface-border); color: var(--text-body); font-size: 16px; font-weight: 600; white-space: nowrap;" data-slot="t1">Save</button></div></div>
+    <!-- /variant -->
+  </div>
+  <div style="padding: 24px 16px 8px; font-size: 12px; font-weight: 600; color: var(--text-meta);">DISABLED SAVE AT LARGEST TEXT</div>
+  <div style="padding: 0 16px;">
+    <!-- variant:sheet-large-disabled -->
+    <div style="display: flex; flex-direction: column; gap: 12px;">
+      <div style="font-size: 44px; font-weight: 600; line-height: 1.2; overflow-wrap: break-word;" data-slot="t0">New event</div>
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+        <button aria-label="Cancel" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+        <button disabled aria-disabled="true" style="min-height: 44px; padding: 8px 18px; border-radius: 36px; border: none; background: var(--surface-border); color: var(--text-body); font-size: 44px; font-weight: 600; line-height: 1.2; white-space: nowrap;" data-slot="t1">Save</button>
+      </div>
+    </div>
+    <!-- /variant -->
+  </div>
+  <div style="padding: 24px 16px 8px; font-size: 12px; font-weight: 600; color: var(--text-meta);">PRESSED SAVE: THE INK KEY CHANGES ITS GROUND</div>
+  <div style="padding: 0 16px;">
+    <!-- variant:sheet-pressed -->
+    <div style="display: flex; align-items: center; justify-content: space-between; min-height: 44px;"><div style="min-width: 76px; display: flex;"><button aria-label="Cancel" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div style="text-align: center; line-height: 1.2;"><div style="font-size: 17px; font-weight: 600;" data-slot="t0">New event</div></div><div style="min-width: 76px; display: flex; justify-content: flex-end;"><button style="height: 44px; padding: 0 18px; border-radius: 22px; border: none; background: var(--accent-hover); color: var(--on-accent); font-size: 16px; font-weight: 600; white-space: nowrap;" data-slot="t1">Save</button></div></div>
     <!-- /variant -->
   </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":1200}}'>
 class Component extends DCLogic {
 renderVals() { return {}; }
 }

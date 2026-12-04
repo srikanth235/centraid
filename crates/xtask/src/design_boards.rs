@@ -72,7 +72,11 @@ pub fn css_roles(tokens: &Tokens) -> Vec<CssRole> {
             dark: dark.clone(),
         });
     }
-    for (name, role) in [("accent", "accent"), ("on-accent", "onAccent")] {
+    for (name, role) in [
+        ("accent", "accent"),
+        ("accent-hover", "accentInkHover"),
+        ("on-accent", "onAccent"),
+    ] {
         out.push(CssRole {
             name: name.to_owned(),
             light: tokens.native.colors.light[role].clone(),
