@@ -316,7 +316,8 @@ impl Checking<'_> {
                 &keyring.backup,
                 &name,
                 &scratch.file(),
-                self.request.exclude_videos || self.request.metered,
+                self.request.exclude_videos,
+                self.request.metered,
             );
             // A STOP IS NOT A FAILURE: whatever the copy said, the member's stop is the answer.
             progress.halt(cancellation)?;
@@ -365,6 +366,7 @@ fn open_copy(
     name: &Name,
     file: &Path,
     exclude_videos: bool,
+    metered: bool,
 ) -> std::result::Result<SnapshotFiles, CheckFailed> {
     let stores: [&dyn Store; 1] = [store];
     let restore = match Restore::open(keys, &stores, name) {
@@ -398,7 +400,7 @@ fn open_copy(
                 context: "the signed BlobSet differs from restored records".to_owned(),
             });
         }
-        if row.must_backup {
+        if row.must_backup && !(metered && row.forbid_metered) {
             stats.small += u64::from(entry.size > 0 && entry.size <= SAMPLE_FILE_MAX_BYTES);
             stats.whole_large += u64::from(
                 entry.size > SAMPLE_FILE_MAX_BYTES && entry.size <= LARGE_WHOLE_MAX_BYTES,
@@ -423,7 +425,11 @@ fn open_copy(
     {
         return Err(CheckFailed::Wont);
     }
-    Ok(SnapshotFiles { state, stats })
+    Ok(SnapshotFiles {
+        state,
+        stats,
+        metered,
+    })
 }
 
 #[derive(Default)]
@@ -434,6 +440,7 @@ struct InventoryStats {
 }
 
 struct SnapshotFiles {
+    metered: bool,
     state: DeviceState,
     stats: InventoryStats,
 }
@@ -499,7 +506,10 @@ impl Samples {
                 break;
             }
             after = page.last().map(|row| row.hash);
-            for row in page.into_iter().filter(|row| row.must_backup) {
+            for row in page
+                .into_iter()
+                .filter(|row| row.must_backup && !(metadata.metered && row.forbid_metered))
+            {
                 let entry = BlobSetItem {
                     h: row.hash,
                     size: row.size,
@@ -617,7 +627,7 @@ impl Checking<'_> {
             after = page.last().map(|row| row.hash);
             let files: Vec<_> = page
                 .into_iter()
-                .filter(|row| row.must_backup)
+                .filter(|row| row.must_backup && !(metadata.metered && row.forbid_metered))
                 .map(|row| Listed {
                     entry: BlobSetItem {
                         h: row.hash,

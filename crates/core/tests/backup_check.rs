@@ -476,3 +476,56 @@ fn a_clean_gateway_restart_preserves_the_successful_check_and_media_receipts() {
             <= centraid_vault::backup::engine::SAMPLE_CHUNKS
     );
 }
+
+#[test]
+fn note_videos_stay_included_but_a_metered_check_never_opens_them() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    pair(&handle, &home);
+    let bytes = bytes_of("explicit note video", 48000);
+    let staged = stage(&handle, owned("video/mp4", &bytes), &bytes);
+    let note = command(
+        &handle,
+        "note.create",
+        &json!({"title":"Video","body":"Attached","format":"plain"}),
+        "video-check-note",
+    );
+    command(
+        &handle,
+        "note.asset_add",
+        &json!({"id":note["id"],"blob":staged.content_hash,"media_type":"video/mp4","name":"video.mp4"}),
+        "video-check-attachment",
+    );
+    drain(&handle, at_home());
+    let wifi = check(
+        &handle,
+        wire::CheckBackupRequest {
+            exclude_videos: true,
+            ..at_home_check()
+        },
+    );
+    assert_eq!(only(&wifi).files_held, 1);
+    let before = home.spawned.shared().store().knobs().get_names().len();
+    let cellular = check(
+        &handle,
+        wire::CheckBackupRequest {
+            rule: wire::TransferRule::WifiAndCellularPhotos as i32,
+            metered: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(only(&cellular).verdict, Verdict::Opens as i32);
+    assert_eq!(
+        (only(&cellular).files_held, only(&cellular).files_opened),
+        (0, 0)
+    );
+    let name = chunk_of(&bytes, 0, Class::Originals);
+    let reads = home.spawned.shared().store().knobs().get_names();
+    assert!(!reads[before..].contains(name.as_bytes()));
+    assert!(
+        !state(handle.path())
+            .blob_was_checked(&PlaintextHash::of(&bytes))
+            .unwrap()
+    );
+}
