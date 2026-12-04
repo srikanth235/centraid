@@ -49,6 +49,7 @@ follow.contacts
 follow.files
 follow.health
 follow.health_readings
+follow.mark_read
 follow.reminders
 follow.statement
 follow.stop

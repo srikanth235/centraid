@@ -352,7 +352,7 @@ pub fn registry() -> Registry {
 
 const STORE: &str = "follow/store/";
 
-/// One connected store: whether it is connected, what the last pass left, and the way to stop.
+/// One connected store: what the vault holds from it, when a pass last read it, and the way to stop.
 struct StorePage {
     system: String,
 }
@@ -368,20 +368,27 @@ impl RoomScreen for StorePage {
         let status = status(b.door, system).unwrap_or_default();
         let name = store(b.door, system);
         let with_store = |template: String| sentence(fill(&template, &[("store", &name)]));
-        let state = if status.enrolled {
-            words::connected(EN)
+        let mut content = Vec::new();
+        if status.enrolled {
+            match held(b, system) {
+                Ok(facts) => content.push(blocks::inline_facts(facts)),
+                Err(error) => {
+                    return room(wire::RoomKind::PushedPage, &self.key())
+                        .title(&name)
+                        .back(&mut b.sel, &parent(system))
+                        .failed(&mut b.sel, &error, &shared::kit_retry(EN))
+                        .build();
+                }
+            }
+            if let Some(line) = partial(&status, system) {
+                content.push(blocks::prose(&line));
+            }
         } else {
-            words::not_connected(EN)
-        };
-        let mut content = vec![blocks::inline_facts(vec![blocks::fact(
-            &words::status_label(EN),
-            &state,
-            wire::RoomFactKind::Text,
-        )])];
-        if status.enrolled
-            && let Some(line) = partial(&status, system)
-        {
-            content.push(blocks::prose(&line));
+            content.push(blocks::inline_facts(vec![blocks::fact(
+                &words::status_label(EN),
+                &words::not_connected(EN),
+                wire::RoomFactKind::Text,
+            )]));
         }
         content.push(blocks::prose(&words::follow_meta(EN)));
         let verb = if status.enrolled {
@@ -415,6 +422,124 @@ impl RoomScreen for StorePage {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         handle(e, tag).unwrap_or_default()
     }
+}
+
+/// The vault's own `origin.system` for a store.
+fn origin_system(system: &str) -> &str {
+    if system == "reminders" {
+        "phone_reminders"
+    } else {
+        system
+    }
+}
+
+fn held_count(b: &mut Build<'_>, origin: &str, kind: &str) -> Result<i64, String> {
+    use centraid_domain::read::Args;
+    let answer = b
+        .run(
+            &centraid_domain::apps::entity::STORE_HELD,
+            &Args::new().text("system", origin).text("kind", kind),
+        )
+        .map_err(|error| error.0)?;
+    Ok(answer.rows.first().map_or(0, |row| row.count))
+}
+
+fn held_parts(
+    b: &mut Build<'_>,
+    origin: &str,
+    read: &centraid_domain::read::Read<centraid_domain::apps::entity::StoreHeld>,
+) -> Result<Vec<(String, i64)>, String> {
+    let answer = b
+        .run(
+            read,
+            &centraid_domain::read::Args::new().text("system", origin),
+        )
+        .map_err(|error| error.0)?;
+    Ok(answer
+        .rows
+        .into_iter()
+        .map(|row| (row.part, row.count))
+        .collect())
+}
+
+fn figure(label: &str, n: i64) -> wire::RoomFact {
+    blocks::fact(
+        label,
+        &crate::kit::quantity::grouped(n),
+        wire::RoomFactKind::Text,
+    )
+}
+
+/// What the vault holds from `system`'s live origins, one fact per thing it counts, then when a pass
+/// last read the store. A store no pass has read yet has no "Last read".
+fn held(b: &mut Build<'_>, system: &str) -> Result<Vec<wire::RoomFact>, String> {
+    use centraid_domain::apps::entity as reads;
+    let origin = origin_system(system);
+    let origins = b
+        .run(
+            &reads::FOLLOWED_STORES,
+            &centraid_domain::read::Args::new().text("system", origin),
+        )
+        .map_err(|error| error.0)?
+        .rows;
+    let live: Vec<_> = origins
+        .into_iter()
+        .filter(|row| row.retired_at.is_none())
+        .collect();
+    let homes = i64::try_from(live.len()).unwrap_or(i64::MAX);
+    let mut facts = match system {
+        "contacts" => vec![figure(
+            &words::held_contacts(EN),
+            held_count(b, origin, "person")?,
+        )],
+        "calendar" => vec![
+            figure(&words::held_events(EN), held_count(b, origin, "event")?),
+            figure(&words::held_calendars(EN), homes),
+        ],
+        "reminders" => vec![
+            figure(&words::held_reminders(EN), held_count(b, origin, "task")?),
+            figure(&words::held_lists(EN), homes),
+        ],
+        "health" => {
+            let mut facts = vec![figure(
+                &words::held_workouts(EN),
+                held_count(b, origin, "workout")?,
+            )];
+            facts.extend(
+                held_parts(b, origin, &reads::STORE_READING_METRICS)?
+                    .into_iter()
+                    .map(|(metric, n)| figure(&super::health::metric_label(&metric), n)),
+            );
+            facts
+        }
+        _ => {
+            let forms = held_parts(b, origin, &reads::STORE_PHOTO_FORMS)?;
+            let of = |form: &str| {
+                forms
+                    .iter()
+                    .find(|(part, _)| part == form)
+                    .map_or(0, |(_, n)| *n)
+            };
+            let mut facts = vec![figure(&words::held_photos(EN), of("photo"))];
+            for (form, label) in [
+                ("video", words::held_videos(EN)),
+                ("scan", words::held_scans(EN)),
+            ] {
+                if of(form) > 0 {
+                    facts.push(figure(&label, of(form)));
+                }
+            }
+            facts
+        }
+    };
+    if let Some(read_at) = live.iter().filter_map(|row| row.read_at.as_deref()).max() {
+        facts.push(blocks::fact(
+            &words::last_read(EN),
+            &super::said::moment(EN, b.door, read_at),
+            wire::RoomFactKind::Text,
+        ));
+    }
+    Ok(facts)
 }
 
 fn parent(system: &str) -> String {

@@ -977,6 +977,22 @@
       "x": 3290,
       "y": 3480
     },
+    "CalendarConnectedDetail.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Calendar connected · detail",
+      "w": 390,
+      "x": 5170,
+      "y": 16240
+    },
+    "CalendarConnectedDetailDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Calendar connected · detail · dark",
+      "w": 390,
+      "x": 5170,
+      "y": 16240
+    },
     "CalendarDark.dc.html": {
       "h": 844,
       "page": "dark",
@@ -7215,6 +7231,7 @@
     "PhotosConnected.dc.html",
     "PhotosConnectedDetail.dc.html",
     "PhotosConnectedPartial.dc.html",
+    "CalendarConnectedDetail.dc.html",
     "PhotosDisconnect.dc.html",
     "PhotosFreeUp.dc.html",
     "PersonEditorMention.dc.html",

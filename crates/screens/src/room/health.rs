@@ -190,7 +190,7 @@ fn quantity_pref(units: Units) -> crate::kit::quantity::UnitsPref {
     }
 }
 
-fn metric_label(metric: &str) -> String {
+pub(crate) fn metric_label(metric: &str) -> String {
     match metric {
         "steps" => words::metric_steps(EN),
         "sleep_min" => words::metric_sleep(EN),
