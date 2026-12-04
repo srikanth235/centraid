@@ -1,20 +1,14 @@
 room app_place key="photos"
   header title="Photos"
-    key tool sym="Check" "Select" #header/select
+    key verb "Select" #header/select
     filter clear=#filter/clear
       menu #photos-filter-menu
         section "Show"
           item "All photos" checked #filter/all
           item "Starred" #filter/starred
-  band home=#band/home search=#band/search more=#band/more
+  band home=#band/home search=#band/search
     tab "Library" sym="Image" selected #tab/library
     tab "Collections" sym="Layers" #tab/collections
-    menu title="Photos" sheet #band/more/menu
-      section
-        item "Photos is off" secondary="Photo access is off. Turn it on in Settings." sym="Refresh" chevron #more/follow-camera-roll
-        item "Open Settings" sym="Settings" chevron #more/follow-camera-roll-settings
-        item "Export" sym="Upload" chevron #more/export
-        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     empty glyph="Image" "Photo access is off." body="Turn it on in Settings to connect your photos."
       action "Open Settings" #first/photos/settings

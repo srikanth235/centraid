@@ -285,23 +285,45 @@ pub const LIBRARY: Read<Tile> = read(
     Tile::of,
 );
 
+/// The Library grid in the order it is drawn: by the moment each photo was taken (its capture
+/// moment, else when it arrived), newest first, so a scrubber's month offsets and the viewer's
+/// neighbours are positions in the same list the grid shows.
 pub const LIBRARY_GRID: Read<PhotoTile> = read(
     ReadDecl {
         name: "photos.library_grid",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
+        sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
                      p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
-              FROM entity e JOIN photo p ON p.id = e.id \
-              WHERE e.kind = 'photo' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-                AND e.archived_at IS NULL AND (e.created_at, e.id) < (:a, :b) \
-              ORDER BY e.created_at DESC, e.id DESC LIMIT :n",
+              FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
+              WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
+                AND (p.effective_at, p.id) < (:a, :b) \
+              ORDER BY p.effective_at DESC, p.id DESC LIMIT :n",
         params: &[],
-        reads: &["entity", "photo"],
+        reads: &["photo", "entity"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     PhotoTile::of,
+);
+
+/// How many Library photos were taken from `from` up to `to` (milliseconds): one month's share of
+/// the scrubber's rail, an index range and never a scan of the library.
+pub const TAKEN_COUNT: Read<Count> = read(
+    ReadDecl {
+        name: "photos.taken_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count \
+              FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
+              WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
+                AND p.effective_at >= :from AND p.effective_at < :to",
+        params: &[param("from", ParamTy::Int), param("to", ParamTy::Int)],
+        reads: &["photo", "entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    Count::of,
 );
 
 pub const BY_TAKEN: Read<PhotoTile> = read(
@@ -330,7 +352,8 @@ pub const TAKEN_BETWEEN: Read<PhotoTile> = read(
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
                      p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
-              WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND p.taken_at IS NOT NULL \
+              WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
+                AND p.taken_at IS NOT NULL \
                 AND p.effective_at >= :from AND p.effective_at < :to \
                 AND (p.effective_at, p.id) < (:a, :b) \
               ORDER BY p.effective_at DESC, p.id DESC LIMIT :n",
@@ -768,6 +791,7 @@ pub const READS: &[ReadDecl] = &[
     ROLL_GONE.decl,
     LIBRARY.decl,
     LIBRARY_GRID.decl,
+    TAKEN_COUNT.decl,
     BY_TAKEN.decl,
     TAKEN_BETWEEN.decl,
     BY_FORM.decl,

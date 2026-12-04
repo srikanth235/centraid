@@ -38,6 +38,8 @@ struct RoomTextField: View {
     let label: String
     let hint: String
     var note: String = ""
+    var infoSelectorID: String = ""
+    var infoLabel: String = ""
     let error: String
     let focusedOnAppear: Bool
     let text: Centraid_Core_V1_RoomText
@@ -47,6 +49,8 @@ struct RoomTextField: View {
     @State private var typed = ""
     @State private var sync = RoomTextSync()
     @FocusState private var isFocused: Bool
+    @Environment(\.appAccent) private var accent
+    @State private var lastSent = ""
 
     private var spokenLabel: String {
         let visibleLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -74,9 +78,26 @@ struct RoomTextField: View {
                     }
                 }
             }
-            inputControl
-                .accessibilityLabel(spokenLabel)
-                .focused($isFocused)
+            HStack(spacing: 8) {
+                inputControl
+                    .accessibilityLabel(spokenLabel)
+                    .focused($isFocused)
+                    .submitLabel(text.submitSelectorID.isEmpty ? .return : .next)
+                    .onSubmit(submit)
+                if !infoSelectorID.isEmpty {
+                    Button {
+                        sendShown()
+                        onTap(infoSelectorID)
+                    } label: {
+                        CentraidIconView(iconKey: "Info", tint: accent.fill, size: 20)
+                            .frame(minWidth: 32, minHeight: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(infoLabel)
+                    .accessibilityIdentifier(infoSelectorID)
+                }
+            }
                 .kitType(.row)
                 .foregroundStyle(Surface.ink)
                 .padding(.horizontal, 12)
@@ -108,6 +129,7 @@ struct RoomTextField: View {
         .onAppear {
             sync.resume(after: text.acceptedSeq)
             typed = text.value
+            lastSent = text.value
             if focusedOnAppear { isFocused = true }
         }
         .onChange(of: typed) { _, next in
@@ -117,8 +139,8 @@ struct RoomTextField: View {
                 return
             }
             if sync.isEcho(limited, remoteValue: text.value, acceptedSeq: text.acceptedSeq) { return }
-            let seq = sync.nextSeq()
-            onEdit(seq, limited)
+            lastSent = limited
+            onEdit(sync.nextSeq(), limited)
         }
         .onChange(of: text.value) { _, remote in
             if sync.shouldAdopt(remoteValue: remote, acceptedSeq: text.acceptedSeq, localText: typed) {
@@ -133,6 +155,22 @@ struct RoomTextField: View {
         .onChange(of: focusedOnAppear) { _, now in
             if now { isFocused = true }
         }
+    }
+
+    /// Return adds what was typed and keeps the keyboard up for the next one.
+    private func submit() {
+        guard !text.submitSelectorID.isEmpty else { return }
+        sendShown()
+        onTap(text.submitSelectorID)
+        DispatchQueue.main.async { isFocused = true }
+    }
+
+    /// A key that acts on the text sends what the field shows first, so a keystroke whose change
+    /// has not gone out yet is not left behind.
+    private func sendShown() {
+        guard typed != lastSent, typed != text.value else { return }
+        lastSent = typed
+        onEdit(sync.nextSeq(), typed)
     }
 
     private func mentionSheet(_ suggest: Centraid_Core_V1_RoomNoteMentionSuggest) -> some View {

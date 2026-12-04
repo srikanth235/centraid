@@ -245,6 +245,9 @@ catalog! {
     plain versions_title = ("Earlier versions", "Earlier versions");
     plain empty_versions_title = ("No earlier versions", "No earlier versions");
     plain empty_versions_body = ("Changes kept for this item will appear here.", "Changes kept for this item will appear here.");
+    plain history_title = ("History", "History");
+    plain history_current = ("Current version", "Current version");
+    plain history_restore_line = ("Restoring saves a new version, so it can be undone.", "Restoring saves a new version, so it can be undone.");
     plain restore_version = ("Restore", "Restore");
     plain version_current = ("Current", "Current");
     plain version_title = ("Earlier version", "Earlier version");

@@ -9,7 +9,6 @@ use centraid_domain::read::Args;
 use super::screen::Build;
 use super::selector::Handler;
 
-const PER_KIND: usize = 5;
 const SHOWN: usize = 8;
 
 fn prefix_upper(prefix: &str) -> String {
@@ -30,7 +29,7 @@ pub fn candidates(b: &mut Build<'_>, query: &str) -> Vec<reads::SuggestCandidate
                 .text("prefix", query)
                 .text("upper", &upper),
         ) {
-            found.extend(answer.rows.into_iter().take(PER_KIND));
+            found.extend(answer.rows);
         }
     }
     found.sort_by_key(|c| c.title.to_lowercase());
@@ -74,7 +73,9 @@ pub fn sheet(
                 format!("{tag_prefix}/{}", c.id),
                 Handler::Tag(format!("{tag_prefix}:{}:{}", c.id, c.title)),
             ),
-            noun: super::notes::kind_noun(&c.kind),
+            noun: super::home::kind_label(&c.kind),
+            icon: super::search_view::kind_icon(&c.kind).to_owned(),
+            app_key: super::search_view::app_of(&c.kind).to_owned(),
             title: c.title,
         })
         .collect();

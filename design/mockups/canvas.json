@@ -961,6 +961,22 @@
       "x": 0,
       "y": 3480
     },
+    "CalendarCalendars.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "9 · Calendars, shown and hidden",
+      "w": 390,
+      "x": 3290,
+      "y": 3480
+    },
+    "CalendarCalendarsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "9 · Calendars, shown and hidden · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 3480
+    },
     "CalendarDark.dc.html": {
       "h": 844,
       "page": "dark",
@@ -1680,6 +1696,38 @@
       "w": 390,
       "x": 3290,
       "y": 70840
+    },
+    "DocPreview.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A document, full screen",
+      "w": 390,
+      "x": 1410,
+      "y": 6960
+    },
+    "DocPreviewDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A document, full screen · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 6960
+    },
+    "DocVersion.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "6 · A version of a document",
+      "w": 390,
+      "x": 4230,
+      "y": 15080
+    },
+    "DocVersionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · A version of a document · dark",
+      "w": 390,
+      "x": 4230,
+      "y": 15080
     },
     "DocVersions.dc.html": {
       "h": 844,
@@ -3249,22 +3297,6 @@
       "x": 4250,
       "y": 28360
     },
-    "MorePhotos.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Photos · More, export and trash",
-      "w": 390,
-      "x": 0,
-      "y": 70840
-    },
-    "MorePhotosDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Photos · More, export and trash · dark",
-      "w": 390,
-      "x": 0,
-      "y": 70840
-    },
     "NoteAttachments.dc.html": {
       "h": 844,
       "page": "light",
@@ -3280,6 +3312,22 @@
       "w": 390,
       "x": 4160,
       "y": 30420
+    },
+    "NoteEditedLine.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A note, edited line and history",
+      "w": 390,
+      "x": 4700,
+      "y": 15080
+    },
+    "NoteEditedLineDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A note, edited line and history · dark",
+      "w": 390,
+      "x": 4700,
+      "y": 15080
     },
     "NoteEditor.dc.html": {
       "h": 844,
@@ -3361,6 +3409,22 @@
       "x": 940,
       "y": 11600
     },
+    "NoteMentionDocked.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · Mention, option A, docked list",
+      "w": 390,
+      "x": 5170,
+      "y": 15080
+    },
+    "NoteMentionDockedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · Mention, option A, docked list · dark",
+      "w": 390,
+      "x": 5170,
+      "y": 15080
+    },
     "NoteMenu.dc.html": {
       "h": 844,
       "page": "light",
@@ -3376,6 +3440,22 @@
       "w": 390,
       "x": 3760,
       "y": 29520
+    },
+    "NoteVersion.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "6 · A version of a note, changes marked",
+      "w": 390,
+      "x": 3760,
+      "y": 15080
+    },
+    "NoteVersionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · A version of a note, changes marked · dark",
+      "w": 390,
+      "x": 3760,
+      "y": 15080
     },
     "NotesAbout.dc.html": {
       "h": 844,
@@ -4601,6 +4681,38 @@
       "x": 470,
       "y": 12760
     },
+    "PhotoViewerCamera.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos viewer, camera and file details (proposal)",
+      "w": 390,
+      "x": 1880,
+      "y": 79000
+    },
+    "PhotoViewerCameraDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos viewer, camera and file details (proposal) · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 79000
+    },
+    "PhotoViewerChromeHidden.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos viewer, chrome hidden",
+      "w": 390,
+      "x": 2820,
+      "y": 79000
+    },
+    "PhotoViewerChromeHiddenDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos viewer, chrome hidden · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 79000
+    },
     "PhotoViewerDark.dc.html": {
       "h": 844,
       "page": "dark",
@@ -4625,8 +4737,24 @@
       "x": 940,
       "y": 12760
     },
-    "PhotosCollections.dc.html": {
+    "PhotoViewerStrip.dc.html": {
       "h": 844,
+      "page": "light",
+      "title": "Photos viewer, strip of neighbours (proposal)",
+      "w": 390,
+      "x": 940,
+      "y": 79000
+    },
+    "PhotoViewerStripDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos viewer, strip of neighbours (proposal) · dark",
+      "w": 390,
+      "x": 940,
+      "y": 79000
+    },
+    "PhotosCollections.dc.html": {
+      "h": 1150,
       "page": "light",
       "title": "1 · Collections",
       "w": 390,
@@ -4634,7 +4762,7 @@
       "y": 16240
     },
     "PhotosCollectionsDark.dc.html": {
-      "h": 844,
+      "h": 1150,
       "page": "dark",
       "title": "1 · Collections · dark",
       "w": 390,
@@ -4672,6 +4800,22 @@
       "w": 390,
       "x": 0,
       "y": 12760
+    },
+    "PhotosOnThisDay.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos, on this day (proposal)",
+      "w": 390,
+      "x": 1410,
+      "y": 79000
+    },
+    "PhotosOnThisDayDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos, on this day (proposal) · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 79000
     },
     "PhotosPicker.dc.html": {
       "h": 844,
@@ -4737,6 +4881,38 @@
       "x": 10480,
       "y": 1000
     },
+    "PhotosScrolling.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos, scrolling shows the zoom switch",
+      "w": 390,
+      "x": 2350,
+      "y": 79000
+    },
+    "PhotosScrollingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos, scrolling shows the zoom switch · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 79000
+    },
+    "PhotosScrubber.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos, scrub by date (proposal)",
+      "w": 390,
+      "x": 0,
+      "y": 79000
+    },
+    "PhotosScrubberDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos, scrub by date (proposal) · dark",
+      "w": 390,
+      "x": 0,
+      "y": 79000
+    },
     "PhotosSearch.dc.html": {
       "h": 844,
       "page": "light",
@@ -4752,6 +4928,22 @@
       "w": 390,
       "x": 1410,
       "y": 12760
+    },
+    "PhotosSelectDrag.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos, select by dragging (proposal)",
+      "w": 390,
+      "x": 470,
+      "y": 79000
+    },
+    "PhotosSelectDragDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos, select by dragging (proposal) · dark",
+      "w": 390,
+      "x": 470,
+      "y": 79000
     },
     "PhotosShelf.dc.html": {
       "h": 844,
@@ -6300,6 +6492,7 @@
     "Docs.dc.html",
     "DocsFolder.dc.html",
     "DocViewer.dc.html",
+    "DocPreview.dc.html",
     "Health.dc.html",
     "HealthWorkoutsSelection.dc.html",
     "HealthMetric.dc.html",
@@ -6322,6 +6515,7 @@
     "NotesHome.dc.html",
     "NoteEditor.dc.html",
     "NoteMention.dc.html",
+    "NoteMentionDocked.dc.html",
     "UnlinkedMentions.dc.html",
     "PhotosLibrary.dc.html",
     "PhotoViewer.dc.html",
@@ -6336,6 +6530,8 @@
     "ChatList.dc.html",
     "NoteHistory.dc.html",
     "DocVersions.dc.html",
+    "NoteVersion.dc.html",
+    "DocVersion.dc.html",
     "DocVersionsEmpty.dc.html",
     "HealthWorkout.dc.html",
     "PhotosPlaces.dc.html",
@@ -6524,6 +6720,7 @@
     "LockerVersionPreview.dc.html",
     "VersionPreview.dc.html",
     "NoteMenu.dc.html",
+    "NoteEditedLine.dc.html",
     "NoteLinks.dc.html",
     "NoteAttachments.dc.html",
     "NotesJournal.dc.html",
@@ -6628,8 +6825,6 @@
     "NoteEditorConflict.dc.html",
     "HomeRemindersEmptyDark.dc.html",
     "NoteEditorConflictDark.dc.html",
-    "MorePhotos.dc.html",
-    "MorePhotosDark.dc.html",
     "PhotosFilteredEmpty.dc.html",
     "PhotosFilteredEmptyDark.dc.html",
     "DocsText.dc.html",
@@ -6716,7 +6911,12 @@
     "MoneyCategoryMergeConflictDark.dc.html",
     "AndroidHealthRationale.dc.html",
     "MoneyCategoryEdit.dc.html",
-    "MoneyRuleEdit.dc.html"
+    "MoneyRuleEdit.dc.html",
+    "PhotosScrubber.dc.html",
+    "PhotosSelectDrag.dc.html",
+    "PhotoViewerStrip.dc.html",
+    "PhotosOnThisDay.dc.html",
+    "PhotoViewerCamera.dc.html"
   ],
   "pages": [
     {

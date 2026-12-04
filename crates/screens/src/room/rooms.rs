@@ -94,7 +94,6 @@ const RESUMABLE_DRAFTS: &[(&str, &str)] = &[
     ("folder", "docs/folders/new"),
     ("document", "docs/new-text"),
     ("person", "people/new"),
-    ("task", "reminders/new"),
     ("event", "calendar/new"),
     ("calendar", "calendar/calendars/new"),
     ("txn", "money/new"),
@@ -160,12 +159,6 @@ fn draft_route(kind: &str, fields: &serde_json::Map<String, serde_json::Value>) 
                         .strip_prefix("docs/new-text/in/")
                         .is_some_and(one_route_segment)
             }
-            "task" => {
-                route == *base
-                    || route
-                        .strip_prefix("reminders/new/list/")
-                        .is_some_and(one_route_segment)
-            }
             "event" => {
                 route == *base
                     || route
@@ -183,12 +176,6 @@ fn draft_route(kind: &str, fields: &serde_json::Map<String, serde_json::Value>) 
         }
     }
     match kind {
-        "task" => fields
-            .get("parent_id")
-            .and_then(serde_json::Value::as_str)
-            .filter(|id| one_route_segment(id))
-            .map(|id| format!("reminders/new/list/{id}"))
-            .or_else(|| Some((*base).to_owned())),
         // A checkpoint editor belongs to one account. Never open the incomplete route family
         // root when a saved draft has lost its account context.
         "checkpoint" => fields
@@ -1689,6 +1676,14 @@ fn hue_key_for_room(key: &str, inherited: &str) -> String {
     app_hue_for_room_key(key).unwrap_or(inherited).to_owned()
 }
 
+static STATUS_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The next status-line sequence number: it only rises, so a view can tell two lines with the same
+/// words apart.
+pub(crate) fn next_status_seq() -> u64 {
+    STATUS_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
 #[cfg(test)]
 mod hue_tests {
     use super::{Rooms, hue_key_for_room};
@@ -1978,12 +1973,4 @@ mod hue_tests {
         assert_eq!(hue_key_for_room("organize/picker", "people"), "people");
         assert_eq!(hue_key_for_room("home", ""), "");
     }
-}
-
-static STATUS_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// The next status-line sequence number: it only rises, so a view can tell two lines with the same
-/// words apart.
-pub(crate) fn next_status_seq() -> u64 {
-    STATUS_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }

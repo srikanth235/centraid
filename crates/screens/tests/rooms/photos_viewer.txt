@@ -9,15 +9,15 @@ room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
           item "Move or tag" #viewer/menu/organize
           item "Add edited copy" #viewer/menu/edited-copy
           item "Download original" #viewer/menu/download
+          item "Archive" #viewer/menu/archive
   ready
     photo_grid unspecified
-      viewer index=1 count=2 tile=#tile/01900000-0000-7000-8000-000000003010 previous="01900000-0000-7000-8000-000000003020" title="26 November 2026" line="10:15 · Baker Beach" close=#back
+      viewer count=2 tile=#tile/01900000-0000-7000-8000-000000003010 next="01900000-0000-7000-8000-000000003020" title="26 November 2026" line="10:15 · Baker Beach" close=#back
         media image #viewer/media thumb="01900000-0000-7000-8000-000000003010"
         verb "Send a copy" sym="Share" #viewer/verb/send
         verb on "Unstar" sym="Star" #viewer/verb/star
         verb "Info" sym="Info" #viewer/verb/info
         verb "Edit" sym="Pencil" #viewer/verb/edit
-        verb "Archive" sym="Archive" #viewer/verb/archive
         verb "Move to trash" sym="Trash" destructive #viewer/verb/trash
         menu #viewer/menu
           section
@@ -26,11 +26,12 @@ room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
             item "Move or tag" #viewer/menu/organize
             item "Add edited copy" #viewer/menu/edited-copy
             item "Download original" #viewer/menu/download
-        facts
-          fact "Caption" "Golden Gate Fog" kind=text
-          fact "Captured" "26 November 2026 10:15 · Baker Beach" kind=date
-          fact "Camera" "4000 × 3000 · 120 KB" kind=text
-        row #fact/place "Baker Beach" meta="Place" mark=glyph:MapPin menu_key
+            item "Archive" #viewer/menu/archive
+        info when="Thursday · 26 Nov 2026 · 10:15"
+          text #field/caption "Golden Gate Fog" rev=0 hint="Add a caption"
+          adjust "Adjust" sym="Pencil" #fact/when
+          camera format="JPEG" size="12 MP · 4000 × 3000 · 120 KB"
+        row #fact/place "Baker Beach" meta="1 photo here" mark=glyph:MapPin menu_key
           menu #fact/place/menu
             section
               item "Change" #fact/place/change

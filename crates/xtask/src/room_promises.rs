@@ -26,8 +26,8 @@ fn missing_room_promises(source: &str) -> Vec<&'static str> {
     if !source.contains("shared::trash_entry") && !source.contains("more::trash") {
         missing.push("the shared Trash entry");
     }
-    if !source.contains("blocks::earlier_versions") {
-        missing.push("the Earlier versions entry");
+    if !source.contains("blocks::earlier_versions") && !source.contains("timeline::resolve") {
+        missing.push("the Earlier versions entry or History");
     }
     missing
 }
@@ -108,6 +108,14 @@ mod tests {
     fn an_app_room_with_both_data_routes_meets_the_room_promises() {
         assert!(
             missing_room_promises("shared::trash_entry(b, id); blocks::earlier_versions(b, data);")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_room_that_routes_its_history_meets_the_version_promise() {
+        assert!(
+            missing_room_promises("shared::trash_entry(b, id); timeline::resolve(kind, p, r, t);")
                 .is_empty()
         );
     }

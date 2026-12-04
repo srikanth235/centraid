@@ -574,7 +574,7 @@ fn everything() -> (wire::Room, Sel) {
         zoom: wire::RoomPhotoZoom::Months as i32,
         sections: vec![wire::RoomPhotoSection {
             heading: "November 2026".into(),
-            day: "Wed, Nov 4".into(),
+            date: "November 2026".into(),
             tiles: vec![wire::RoomPhotoTile {
                 selector_id: s.on("photo/1", Handler::Tag("photo".into())),
                 a11y_label: "Loaf".into(),

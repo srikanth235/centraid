@@ -1,0 +1,23 @@
+room pushed_page key="notes/note/165b5baf-0f2b-7e68-8fff-4ffd15905dfc/versions/3"
+  header title="Today · 10:00"
+    back "History" #back
+  ready
+    prose
+      para
+        text "Changes since the version before  "
+        added "Added"
+        text "  "
+        removed "Removed"
+    prose
+      heading level=1
+        text "Trip plan"
+      check done
+        text "Book the flights"
+      check
+        text "Book the flat"
+      check
+        added "Ask Ana Díaz to water the plants"
+    prose "Restoring saves a new version, so it can be undone."
+    actions
+      pill "Copy text" #version/copy
+      pill "Restore" primary #version/restore

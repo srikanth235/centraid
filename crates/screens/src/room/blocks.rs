@@ -104,6 +104,24 @@ pub fn check_mark(
         kind: Some(wire::room_mark::Kind::Check(wire::RoomCheck {
             selector_id: sel.on(id, handler),
             state: state as i32,
+            hue_key: String::new(),
+        })),
+    }
+}
+
+/// A tick drawn in a colour of its own: a calendar shown or hidden on Calendars.
+pub fn hued_check_mark(
+    sel: &mut Sel,
+    id: &str,
+    state: wire::RoomCheckState,
+    hue_key: &str,
+    handler: Handler,
+) -> wire::RoomMark {
+    wire::RoomMark {
+        kind: Some(wire::room_mark::Kind::Check(wire::RoomCheck {
+            selector_id: sel.on(id, handler),
+            state: state as i32,
+            hue_key: hue_key.to_owned(),
         })),
     }
 }
@@ -141,6 +159,7 @@ pub fn action(
         icon: icon.to_owned(),
         enabled: true,
         destructive: false,
+        primary: false,
     }
 }
 
@@ -469,6 +488,14 @@ impl Row {
     pub fn remove_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
         self.0.remove_selector_id = sel.on(id, handler);
         self.0.remove_label = label.to_owned();
+        self
+    }
+
+    /// A trailing (i) that opens the row's details; `label` is what a screen reader says.
+    #[must_use]
+    pub fn info_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
+        self.0.info_selector_id = sel.on(id, handler);
+        self.0.info_label = label.to_owned();
         self
     }
 
@@ -1042,7 +1069,7 @@ pub fn calendar_grid(grid: wire::RoomCalendarGrid) -> wire::RoomBlock {
 
 #[must_use]
 pub fn photo_grid(grid: wire::RoomPhotoGrid) -> wire::RoomBlock {
-    block(B::PhotoGrid(grid))
+    block(B::PhotoGrid(Box::new(grid)))
 }
 
 #[must_use]

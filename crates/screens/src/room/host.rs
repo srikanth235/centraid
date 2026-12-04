@@ -3,7 +3,7 @@
 //! context, through which a tap runs a catalogue action and a room reads the backup status.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
@@ -39,6 +39,7 @@ pub struct RoomRuntime {
     vault: Mutex<Option<VaultBinding>>,
     platform: Mutex<String>,
     biometry: Mutex<String>,
+    first_weekday: AtomicU32,
     photo_delete_supported: AtomicBool,
     time_zone: Mutex<Option<String>>,
     facts: Mutex<Option<wire::RoomDeviceFacts>>,
@@ -63,6 +64,7 @@ impl RoomRuntime {
             vault: Mutex::new(None),
             platform: Mutex::new(String::new()),
             biometry: Mutex::new(String::new()),
+            first_weekday: AtomicU32::new(1),
             photo_delete_supported: AtomicBool::new(false),
             time_zone: Mutex::new(None),
             facts: Mutex::new(None),
@@ -362,6 +364,10 @@ impl Door for CtxDoor<'_> {
 
     fn photo_delete_supported(&self) -> bool {
         self.runtime.photo_delete_supported.load(Ordering::Acquire)
+    }
+
+    fn first_weekday(&self) -> u32 {
+        self.runtime.first_weekday.load(Ordering::Acquire)
     }
 
     fn biometry(&self) -> String {
@@ -1127,6 +1133,10 @@ impl RoomHost for RoomRuntime {
                             && open.photo_delete_supported,
                         Ordering::Release,
                     );
+                }
+                if (1..=7).contains(&open.first_weekday) {
+                    self.first_weekday
+                        .store(open.first_weekday, Ordering::Release);
                 }
                 if !open.biometry.is_empty() {
                     open.biometry.clone_into(

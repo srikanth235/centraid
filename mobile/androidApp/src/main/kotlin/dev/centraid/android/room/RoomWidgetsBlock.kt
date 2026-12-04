@@ -59,6 +59,7 @@ import dev.centraid.android.theme.centraidType
 import dev.centraid.design.CentraidGeometry
 
 private const val COLUMNS = CentraidGeometry.WIDGET_COLUMNS
+private const val SMALL_SPAN = COLUMNS / 3
 private val GAP = CentraidGeometry.WIDGET_ANDROID_GAP.dp
 private val INSET = CentraidGeometry.WIDGET_ANDROID_INSET.dp
 private val ROW = CentraidGeometry.WIDGET_ANDROID_ROW_FLOOR.dp
@@ -70,8 +71,8 @@ private val MOSAIC_GAP = CentraidGeometry.WIDGET_ANDROID_MOSAIC_GAP.dp
 private fun floorOf(rows: Int): Dp = ROW * rows + GAP * (rows - 1).coerceAtLeast(0)
 
 private fun spanOf(widget: RoomWidget): Int = when (widget.size) {
-    RoomWidgetSize.ROOM_WIDGET_SIZE_SMALL -> 1
-    RoomWidgetSize.ROOM_WIDGET_SIZE_MEDIUM -> 2
+    RoomWidgetSize.ROOM_WIDGET_SIZE_SMALL -> SMALL_SPAN
+    RoomWidgetSize.ROOM_WIDGET_SIZE_MEDIUM -> COLUMNS / 2
     else -> COLUMNS
 }
 
@@ -98,9 +99,9 @@ private fun WidgetRow(spans: List<Int>, minimumWidths: List<Int>, floor: Dp, con
         val needed = spans.mapIndexed { i, span ->
             maxOf(span, (minimumWidths[i] + gap + unit + gap - 1) / (unit + gap)).coerceAtMost(COLUMNS)
         }
-        val widestGlance = needed.filterIndexed { i, _ -> spans[i] == 1 }.maxOrNull() ?: 1
-        val glanceSpan = if (widestGlance > 2) COLUMNS else widestGlance
-        val fitting = needed.mapIndexed { i, span -> if (spans[i] == 1) glanceSpan else span }
+        val widestGlance = needed.filterIndexed { i, _ -> spans[i] == SMALL_SPAN }.maxOrNull() ?: SMALL_SPAN
+        val glanceSpan = if (widestGlance > COLUMNS / 2) COLUMNS else widestGlance
+        val fitting = needed.mapIndexed { i, span -> if (spans[i] == SMALL_SPAN) glanceSpan else span }
         val rows = mutableListOf(mutableListOf<Int>())
         var used = 0
         fitting.forEachIndexed { i, span ->
@@ -167,7 +168,7 @@ internal fun RoomWidgetsBlock(
         }
         for (cards in if (largest) stacked else rows) {
             WidgetRow(
-                spans = cards.map { if (largest) (if (isGlance(it)) 2 else COLUMNS) else spanOf(it) },
+                spans = cards.map { if (largest) (if (isGlance(it)) COLUMNS / 2 else COLUMNS) else spanOf(it) },
                 minimumWidths = cards.map { widget ->
                     if (!isGlance(widget)) 0 else {
                         val (figure, caption) = glanceText(widget)
@@ -313,7 +314,6 @@ private fun ChecklistFace(widget: RoomWidget, list: centraid.core.v1.RoomWidgetC
 
 @Composable
 private fun GlanceFace(widget: RoomWidget, figure: String, caption: String, modifier: Modifier, invites: Boolean = false) {
-    val accent = appAccent(widget.app_key)
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         WidgetHeader(widget)
         if (figure.isNotEmpty()) {
@@ -327,7 +327,7 @@ private fun GlanceFace(widget: RoomWidget, figure: String, caption: String, modi
         } else if (caption.isNotEmpty()) {
             WText(
                 caption,
-                if (invites) accent.text else Surface.body,
+                if (invites) Surface.ink else Surface.body,
                 strong = invites,
                 maxLines = 4,
             )
@@ -348,12 +348,11 @@ private fun LineFace(widget: RoomWidget, title: String, line: String, modifier: 
 
 @Composable
 private fun InvitationFace(widget: RoomWidget, modifier: Modifier) {
-    val accent = appAccent(widget.app_key).text
     val quiet = widget.holds || widget.state == RoomWidgetState.ROOM_WIDGET_STATE_UNKNOWN
     val day = widget.day
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         WidgetHeader(widget)
-        WText(widget.invite, if (quiet) Surface.body else accent, strong = !quiet, maxLines = 3)
+        WText(widget.invite, if (quiet) Surface.body else Surface.ink, strong = !quiet, maxLines = 3)
         if (day != null) {
             Spacer(Modifier.weight(1f))
             WText(day.foot, Surface.meta)
@@ -380,7 +379,7 @@ private fun MosaicFace(widget: RoomWidget, mosaic: centraid.core.v1.RoomWidgetMo
             if (!path.isNullOrEmpty()) ContentImage(path = path)
         }
     }
-    Box(Modifier.fillMaxSize().heightIn(min = floorOf(1))) {
+    Box(Modifier.fillMaxSize().heightIn(min = floorOf(2))) {
         Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
             for (index in 0 until thumbs.size.coerceAtLeast(1)) cell(index, Modifier.weight(1f).fillMaxHeight())
         }

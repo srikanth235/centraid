@@ -10,7 +10,7 @@ room pushed_page key="reminders/task/01900000-0000-7000-8000-000000000202"
           item "Snooze" #menu/snooze
           item "Move to trash" destructive #menu/trash
   ready
-    hero "Send invoice"
+    hero "Send invoice" leading
     section #section/date-time "Date & time"
       row #when/date "Date" meta="Monday 15 June" mark=glyph:Calendar
       row #when/early "Early reminder" trailing="None" mark=glyph:Bell

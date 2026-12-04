@@ -326,16 +326,25 @@ struct KitCheckBox: View {
     let label: String
     var identifier: String = ""
     var round: Bool = false
+    var tint: Color?
     let action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
 
-    init(state: KitCheckState, label: String, identifier: String = "", round: Bool = false, action: @escaping () -> Void) {
+    init(
+        state: KitCheckState,
+        label: String,
+        identifier: String = "",
+        round: Bool = false,
+        tint: Color? = nil,
+        action: @escaping () -> Void
+    ) {
         self.state = state
         self.label = label
         self.identifier = identifier
         self.round = round
+        self.tint = tint
         self.action = action
     }
 
@@ -345,8 +354,8 @@ struct KitCheckBox: View {
 
     var body: some View {
         let radius: CGFloat = round ? 10 : Theme.radius("sm", scheme)
-        let fill = Theme.color(enabled ? "accent" : "textDisabled", scheme)
-        let outline = Theme.color(enabled ? "textSoft" : "textDisabled", scheme)
+        let fill = enabled ? (tint ?? Theme.color("accent", scheme)) : Theme.color("textDisabled", scheme)
+        let outline = enabled ? (tint ?? Theme.color("textSoft", scheme)) : Theme.color("textDisabled", scheme)
         let mark = Theme.color(enabled ? "onAccent" : "bg", scheme)
         Button(action: action) {
             ZStack {
@@ -426,10 +435,11 @@ struct ToolbarVerb: View {
     let action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.overMedia) private var overMedia
 
     var body: some View {
         Button(label, action: action)
-            .tint(Theme.color("text", scheme))
+            .tint(overMedia ? Color.white : Theme.color("text", scheme))
             .accessibilityIdentifier(identifier)
     }
 }
@@ -467,9 +477,10 @@ struct ToolbarIconFace: View {
     let iconKey: String
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.overMedia) private var overMedia
 
     var body: some View {
-        CentraidIconView(iconKey: iconKey, tint: Theme.color("text", scheme), size: 18)
+        CentraidIconView(iconKey: iconKey, tint: overMedia ? Color.white : Theme.color("text", scheme), size: 18)
     }
 }
 

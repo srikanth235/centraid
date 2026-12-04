@@ -1,5 +1,5 @@
 room editor key="notes/note/01900000-0000-7000-8000-000000004030"
-  header title="Lisbon trip" subtitle="Edited today"
+  header title="Lisbon trip"
     back "Notes" #back
     key menu sym="MoreHoriz" "More" #header/more
       menu title="Lisbon trip" sheet #header/menu
@@ -7,7 +7,7 @@ room editor key="notes/note/01900000-0000-7000-8000-000000004030"
           item "Star" sym="Star" #header/menu/star
           item "Attachments" sym="Paperclip" chevron #header/menu/attachments
           item "Linked to" sym="Link" chevron #header/menu/linked
-          item "Earlier versions" sym="History" chevron #header/menu/versions
+          item "History" sym="History" chevron #header/menu/versions
         section
           item "Share" sym="Share" #header/menu/share
           item "Move to trash" sym="Trash" destructive #header/menu/trash
@@ -29,4 +29,4 @@ room editor key="notes/note/01900000-0000-7000-8000-000000004030"
           text "Ask "
           mention "Ana Díaz" hue=people #link/01900000-0000-7000-8000-000000004010
           text " to water the plants"
-      autosave clean
+      autosave clean "Saved · Edited 10:00"

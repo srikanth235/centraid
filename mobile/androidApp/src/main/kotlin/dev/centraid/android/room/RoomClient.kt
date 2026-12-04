@@ -135,6 +135,7 @@ internal class RoomClient internal constructor(
                                 time_zone = ZoneId.systemDefault().id,
                                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                                 biometry = biometry,
+                                first_weekday = firstWeekday(),
                             ),
                         ),
                     ),
@@ -241,7 +242,7 @@ internal class RoomClient internal constructor(
             val asked = batch.toHashSet()
             response.urls.forEach { url ->
                 if (url.content_id !in asked || !url.embeddable ||
-                    url.source != ContentSource.CONTENT_SOURCE_STORE || !url.media_type.startsWith("image/")
+                    url.source != ContentSource.CONTENT_SOURCE_STORE || !drawsWhole(url.media_type)
                 ) {
                     return@forEach
                 }
@@ -341,6 +342,7 @@ internal class RoomClient internal constructor(
                 time_zone = ZoneId.systemDefault().id,
                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                 biometry = biometry,
+                first_weekday = firstWeekday(),
                 owner_vault_id = ownerVaultId,
             ),
         )
@@ -671,3 +673,10 @@ internal fun appearanceValue(found: Boolean, json: String): String {
         it == RoomClient.APPEARANCE_SYSTEM || it == RoomClient.APPEARANCE_LIGHT || it == RoomClient.APPEARANCE_DARK
     } ?: RoomClient.APPEARANCE_SYSTEM
 }
+
+/** The region's first day of the week as the ISO weekday the core counts in (1 Monday … 7 Sunday). */
+internal fun firstWeekday(): Int = (java.util.Calendar.getInstance().firstDayOfWeek + 5) % 7 + 1
+
+/** What a room draws from its bytes: a photograph, and a document's PDF page. */
+internal fun drawsWhole(mediaType: String): Boolean =
+    mediaType.startsWith("image/") || mediaType.startsWith("application/pdf")

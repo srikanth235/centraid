@@ -113,8 +113,11 @@ message RoomLockup {
 }
 
 message RoomBack {
+  // The parent's name, spoken as "Back to {label}".
   string label = 1;
   string selector_id = 2;
+  // The words drawn beside the chevron: the parent's name when it is short, empty for the chevron alone.
+  string shown = 3;
 }
 
 enum RoomKeyRole {
@@ -183,6 +186,10 @@ message RoomSelection {
   repeated RoomMenuItem actions = 6;
   // The "…" beside Done: Select all.
   RoomMenu more = 7;
+  // An icon toolbar at the foot (Photos): the first action in a circle at the leading edge, `label`
+  // centred, the last action in a circle at the trailing edge. `more` ("…") and Done stay in the
+  // header.
+  bool icon_bar = 8;
 }
 
 message RoomPlace {
@@ -508,6 +515,8 @@ message RoomAction {
   string icon = 3;
   bool enabled = 4;
   bool destructive = 5;
+  // The one filled key among a block of pills (a version's Restore).
+  bool primary = 6;
 }
 
 message RoomChip {
@@ -552,6 +561,8 @@ message RoomFilterMenu {
   string clear_selector_id = 3;
   // The active filters as one chip under the title; its remove clears them. Absent when not filtering.
   RoomChip chip = 60;
+  // The key's icon; empty draws the funnel (Photos' sort and filter key is the three lines).
+  string icon = 4;
 }
 
 message RoomGlyph {
@@ -578,6 +589,8 @@ enum RoomCheckState {
 message RoomCheck {
   string selector_id = 1;
   RoomCheckState state = 2;
+  // A colour key the tick is drawn in (a calendar's colour on Calendars); empty draws the app's.
+  string hue_key = 3;
 }
 
 message RoomMark {
@@ -645,6 +658,10 @@ message RoomRow {
   // is `remove_selector_id`, and `remove_label` is what a screen reader says ("Remove link").
   string remove_selector_id = 66;
   string remove_label = 67;
+  // A trailing (i) key that opens the row's details while the row's own tap does something else
+  // (a calendar's tick, a reminder being typed); `info_label` is what a screen reader says.
+  string info_selector_id = 68;
+  string info_label = 69;
 }
 
 message RoomSection {
@@ -767,6 +784,8 @@ message RoomText {
   uint64 accepted_seq = 6;
   // The @ sheet while the member types `@` or `[[` at the end of this text (#1219 D1): rows tap to pin a mention.
   RoomNoteMentionSuggest suggest = 7;
+  // Return taps this and keeps the keyboard up (Reminders' inline row: Return adds it and opens the next).
+  string submit_selector_id = 8;
 }
 
 message RoomMoney {
@@ -824,6 +843,9 @@ message RoomField {
   // A line under the field while it holds text: what Save will do with it ("Review before adding ·
   // due Friday"), the version it writes. `hint` is the placeholder of an empty field.
   string note = 60;
+  // A trailing (i) key beside the field that opens what is being typed in full; `info_label` is spoken.
+  string info_selector_id = 61;
+  string info_label = 62;
   oneof input {
     RoomText text = 10;
     RoomMoney money = 11;
@@ -964,6 +986,10 @@ enum RoomRichSpanKind {
   ROOM_RICH_SPAN_KIND_LINK = 3;
   ROOM_RICH_SPAN_KIND_MENTION = 4;
   ROOM_RICH_SPAN_KIND_MISSING = 5;
+  // Words a version of a note gained and lost against the version before it: an added span on a
+  // soft green wash, a removed one struck through in the meta colour.
+  ROOM_RICH_SPAN_KIND_ADDED = 6;
+  ROOM_RICH_SPAN_KIND_REMOVED = 7;
 }
 
 message RoomRichSpan {
@@ -1055,12 +1081,12 @@ message RoomTiles {
 
 // HOME'S WIDGETS: a grid of one widget per app (two for Calendar and Reminders), like the phone's own.
 // Rust states which widgets, in what order, how much of the board each is owed (`size`), what face it
-// wears, what state it is in and every finished word; the shell draws them on four columns in
+// wears, what state it is in and every finished word; the shell draws them on six columns in
 // `design/tokens.toml`'s widget metrics and decides none of it.
 message RoomWidgets {
   // In board order.
   repeated RoomWidget widgets = 1;
-  // Which widgets share a row, in order; a row never holds more than four columns.
+  // Which widgets share a row, in order; a row never holds more than six columns.
   repeated RoomWidgetRow rows = 2;
 }
 
@@ -1332,6 +1358,9 @@ message RoomCalendarDay {
   // Calendar colours that have something on this day: the dots under a week strip day.
   repeated string dot_hue_keys = 12;
   bool weekend = 13;
+  // Month: "+3" when the cell's lines cannot hold every item; the cell then draws `month_shown` items and this.
+  string more_label = 14;
+  uint32 month_shown = 15;
 }
 
 message RoomCalendarGrid {
@@ -1345,7 +1374,7 @@ message RoomCalendarGrid {
   string create_selector_id = 8;
   // Finished weekday initials in column order: the Month grid's header row.
   repeated string weekday_header = 9;
-  // The anchor's week, Monday first: Day's week strip. Week's own `days` carry their initials.
+  // The anchor's week, from the region's first weekday: Day's week strip. Week's own `days` carry their initials.
   repeated RoomCalendarDay strip = 10;
   // Month, Year and List: the view pill ("Month") and its menu, beside previous and next.
   string view_label = 11;
@@ -1360,6 +1389,8 @@ message RoomCalendarGrid {
   // Day on today: the reminders already due, oldest first ("3 days ago"), under their heading ("Overdue 3").
   string overdue_label = 19;
   repeated RoomCalendarItem overdue = 20;
+  // The ISO weekday (1 Monday … 7 Sunday) every week in this grid starts on: Year's blank leading cells.
+  uint32 first_weekday = 21;
 }
 
 enum RoomPhotoZoom {
@@ -1377,22 +1408,26 @@ enum RoomPhotoTileKind {
 }
 
 message RoomPhotoTile {
+  reserved 4;
+  reserved "aspect_milli";
   string selector_id = 1;
   RoomPhotoTileKind kind = 2;
   RoomThumb thumb = 3;
-  uint32 aspect_milli = 4;
   string duration_label = 5;
   bool starred = 6;
   bool selected = 7;
   string a11y_label = 8;
 }
 
-// One run of tiles. `heading` is the month ("November 2026") on the first run of a month and empty
-// after it; `day` is the run's day ("Wed, Nov 4"), empty when the zoom has no day level.
+// One run of tiles in display order, the newest last. `heading` is the month ("November 2026") or
+// year at the Months and Years levels and empty at All; `date` is what the header's subtitle reads
+// while this run is under it ("8 Aug 2012", "August 2012", "2012").
 message RoomPhotoSection {
+  reserved 3;
+  reserved "day";
   string heading = 1;
   repeated RoomPhotoTile tiles = 2;
-  string day = 3;
+  string date = 4;
 }
 
 message RoomPhotoViewer {
@@ -1407,12 +1442,47 @@ message RoomPhotoViewer {
   bool details_open = 9;
   bool slideshow = 10;
   // The viewer's verbs under the photo, in board order; `on` lights a toggle (Starred, Info open).
+  // The shell draws the first alone in a circle at the leading edge, the last alone in a circle at
+  // the trailing edge, and the ones between in one pill.
   repeated RoomPhotoVerb toolbar = 11;
   // The viewer draws its own bar (PhotoViewer): Close at the leading edge, the title and the line
   // under it centred, the menu at the trailing edge.
   string title = 12;
   string subtitle = 13;
   string close_selector_id = 14;
+  // The strip of neighbours under the photo; empty in a slideshow and for a photo viewed alone.
+  repeated RoomPhotoStripItem strip = 15;
+  // The viewer draws its own bar (close, centred title and subtitle, menu), so the room draws no
+  // title of its own; the shell hides the page header while this is set.
+  bool owns_chrome = 16;
+  // The details panel drawn inline under the photo, above `details`; absent in a slideshow.
+  RoomPhotoInfo info = 17;
+}
+
+// The panel under the photo when Info is open: the caption field, the capture line with its
+// Adjust link, the file name and the camera card. `RoomPhotoViewer.details` follows (the place
+// card, albums, tags, links).
+message RoomPhotoInfo {
+  // The one "Add a caption" text field; each edit renames the photo's caption.
+  RoomField caption = 1;
+  // "Friday · 30 Mar 2018 · 12:14".
+  string when_line = 2;
+  // "Adjust", at the line's trailing edge; opens the adjust-date sheet.
+  RoomAction adjust = 3;
+  string file_name = 4;
+  RoomPhotoCamera camera = 5;
+}
+
+// The camera card: every part is empty when the file did not carry it.
+message RoomPhotoCamera {
+  string model = 1;
+  // The file format badge beside the model ("HEIF", "JPEG").
+  string format = 2;
+  string lens = 3;
+  // "12 MP · 4032 × 3024 · 2.8 MB".
+  string size_line = 4;
+  // ISO, focal length, exposure bias, aperture and shutter, in that order, each only if present.
+  repeated string exposure = 5;
 }
 
 // Shelf cards (PartPhotoShelves): albums and pinned shelves in a sideways strip, places as cards.
@@ -1446,6 +1516,9 @@ message RoomDocCard {
   string a11y_label = 6;
   bool selected = 7;
   RoomMenu menu = 8;
+  // The document itself, small (a PDF's first page, an image), named by the document's id for the
+  // shell to resolve; absent draws `glyph`.
+  RoomThumb thumb = 9;
 }
 
 message RoomPhotoShelf {
@@ -1503,12 +1576,41 @@ message RoomPhotoGrid {
   repeated RoomPhotoSection sections = 2;
   string next_page_selector_id = 3;
   RoomPhotoViewer viewer = 4;
+  // The scroll indicator at the trailing edge: drag it to move through the whole library.
+  RoomPhotoScrubber scrubber = 5;
+  reserved 6;
+  reserved "header";
+  // Select mode is on: a drag across tiles picks a run (sent as `RoomPhotoRunPicked`).
+  bool selecting = 7;
+  // This is the Library: its runs go oldest first with the newest at the foot, the grid opens scrolled to
+  // the foot, pages older photos in as it scrolls up, and scrolls under the header. False on an album,
+  // a place and a search shelf, which read from the top.
+  bool library = 8;
+}
+
+// The scroll indicator at the trailing edge: `total` is every photo in the library, loaded or not,
+// so the thumb's size and place are the library's, and a drag of it asks for the photos it needs.
+message RoomPhotoScrubber {
+  reserved 1;
+  reserved "stops";
+  uint32 total = 2;
+  // What a screen reader calls the indicator ("Scrub by date").
+  string a11y_label = 3;
+}
+
+// The neighbours the viewer's strip draws around the current photo, in grid order.
+message RoomPhotoStripItem {
+  RoomThumb thumb = 1;
+  uint32 index = 2;
+  bool current = 3;
 }
 
 message RoomNoteMentionCandidate {
   string selector_id = 1;
   string title = 2;
   string noun = 3;
+  string icon = 4;
+  string app_key = 5;
 }
 
 message RoomNoteMentionSuggest {
@@ -1637,6 +1739,18 @@ message RoomPhotoPaged {
   uint32 index = 1;
 }
 
+// The member dragged the scroll indicator: how many photos lie between the newest and the place it
+// stands for. The core loads through it.
+message RoomPhotoScrubbed {
+  uint32 position = 1;
+}
+
+// The member dragged across tiles in Select mode: these photos now are, or no longer are, picked.
+message RoomPhotoRunPicked {
+  repeated string photo_ids = 1;
+  bool picked = 2;
+}
+
 message RoomNoteEdited {
   string title = 1;
   string body = 2;
@@ -1664,6 +1778,8 @@ message RoomCanvasEvent {
     RoomNoteTriggered note_trigger = 7;
     RoomChartScrubbed chart_scrub = 8;
     RoomPhotoCropped photo_crop = 60;
+    RoomPhotoScrubbed photo_scrub = 61;
+    RoomPhotoRunPicked photo_run = 62;
   }
 }
 
@@ -1718,6 +1834,8 @@ message RoomOpen {
   // What the phone unlocks with, as its shell reads it: `face`, `fingerprint`, `optic` or `passcode`.
   // Locker's wall words follow it. Empty keeps the last one told.
   string biometry = 9;
+  // The region's first day of the week as an ISO weekday (1 Monday … 7 Sunday). 0 keeps the last one told.
+  uint32 first_weekday = 10;
 }
 
 message RoomSend {
@@ -1830,6 +1948,7 @@ message ShellEffect {
     ShellOpenScreen open_screen = 16;
     ShellRenderEdit render_edit = 17;
     ShellOpenUrl open_url = 40;
+    ShellPreviewFile preview_file = 41;
     ShellModelDownloadPause model_download_pause = 18;
     DeleteModelFile delete_model_file = 19;
   }
@@ -1841,6 +1960,15 @@ message ShellEffect {
 message ShellModelDownloadPause {
   string name = 1;
   string models_dir = 2;
+}
+
+// Show the document at `path`, a file the vault holds, full screen in the phone's own viewer (Quick
+// Look on iOS; on Android the shell's own page viewer, which never hands the original to another
+// app). `name` titles it and `media_type` says what it is. Answered with `ShellDone` when it closes.
+message ShellPreviewFile {
+  string path = 1;
+  string name = 2;
+  string media_type = 3;
 }
 
 // Open an address in the phone's own app (browser, Mail, Calendar). The shell opens only `https`,
