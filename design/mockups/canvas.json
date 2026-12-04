@@ -1873,6 +1873,22 @@
       "x": 470,
       "y": 70840
     },
+    "DocsTextEditing.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Docs · Text document, editing",
+      "w": 390,
+      "x": 1880,
+      "y": 6960
+    },
+    "DocsTextEditingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Docs · Text document, editing · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 6960
+    },
     "EmptyReminders.dc.html": {
       "h": 844,
       "page": "light",
@@ -4529,6 +4545,38 @@
       "x": 470,
       "y": 13920
     },
+    "PersonEditorMention.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Edit person · @ in How you met",
+      "w": 390,
+      "x": 2820,
+      "y": 13920
+    },
+    "PersonEditorMentionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Edit person · @ in How you met · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 13920
+    },
+    "PersonEditorMentionRole.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Edit person · @ in Role",
+      "w": 390,
+      "x": 3290,
+      "y": 13920
+    },
+    "PersonEditorMentionRoleDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Edit person · @ in Role · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 13920
+    },
     "PersonLinks.dc.html": {
       "h": 760,
       "page": "light",
@@ -4769,6 +4817,70 @@
       "x": 2350,
       "y": 16240
     },
+    "PhotosConnected.dc.html": {
+      "h": 1150,
+      "page": "light",
+      "title": "1 · Collections, connected",
+      "w": 390,
+      "x": 2820,
+      "y": 16240
+    },
+    "PhotosConnectedDark.dc.html": {
+      "h": 1150,
+      "page": "dark",
+      "title": "1 · Collections, connected · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 16240
+    },
+    "PhotosConnectedDetail.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos connected · detail",
+      "w": 390,
+      "x": 3290,
+      "y": 16240
+    },
+    "PhotosConnectedDetailDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos connected · detail · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 16240
+    },
+    "PhotosConnectedPartial.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos connected · detail, partly read",
+      "w": 390,
+      "x": 3760,
+      "y": 16240
+    },
+    "PhotosConnectedPartialDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos connected · detail, partly read · dark",
+      "w": 390,
+      "x": 3760,
+      "y": 16240
+    },
+    "PhotosDisconnect.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos connected · disconnect",
+      "w": 390,
+      "x": 4230,
+      "y": 16240
+    },
+    "PhotosDisconnectDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos connected · disconnect · dark",
+      "w": 390,
+      "x": 4230,
+      "y": 16240
+    },
     "PhotosFilteredEmpty.dc.html": {
       "h": 844,
       "page": "light",
@@ -4784,6 +4896,22 @@
       "w": 390,
       "x": 600,
       "y": 70840
+    },
+    "PhotosFreeUp.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos · Free up space, albums to keep",
+      "w": 390,
+      "x": 4700,
+      "y": 16240
+    },
+    "PhotosFreeUpDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos · Free up space, albums to keep · dark",
+      "w": 390,
+      "x": 4700,
+      "y": 16240
     },
     "PhotosLibrary.dc.html": {
       "h": 844,
@@ -6916,7 +7044,15 @@
     "PhotosSelectDrag.dc.html",
     "PhotoViewerStrip.dc.html",
     "PhotosOnThisDay.dc.html",
-    "PhotoViewerCamera.dc.html"
+    "PhotoViewerCamera.dc.html",
+    "PhotosConnected.dc.html",
+    "PhotosConnectedDetail.dc.html",
+    "PhotosConnectedPartial.dc.html",
+    "PhotosDisconnect.dc.html",
+    "PhotosFreeUp.dc.html",
+    "PersonEditorMention.dc.html",
+    "PersonEditorMentionRole.dc.html",
+    "DocsTextEditing.dc.html"
   ],
   "pages": [
     {
