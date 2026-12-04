@@ -107,19 +107,18 @@ struct PhotoScrollIndicator: View {
             )
             let height = max(thumb.height * geo.size.height, minThumb)
             let top = min(thumb.top * geo.size.height, geo.size.height - height)
-            ZStack(alignment: .topTrailing) {
-                Capsule()
-                    .fill(Surface.ink.opacity(held ? 0.6 : 0.35))
-                    .frame(width: held ? 8 : 4, height: height)
-                    .padding(.trailing, 3)
-                    .offset(y: top)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .topTrailing)
-            .overlay(alignment: .trailing) {
+            ZStack(alignment: .trailing) {
                 Color.clear
-                    .frame(width: 36)
+                    .frame(width: CentraidGeometry.targetMinCoarse, height: geo.size.height)
+                    .overlay(alignment: .topTrailing) {
+                        Capsule()
+                            .fill(Surface.ink.opacity(held ? 0.6 : 0.35))
+                            .frame(width: held ? 8 : 4, height: height)
+                            .padding(.trailing, 3)
+                            .offset(y: top)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 0)
@@ -137,7 +136,7 @@ struct PhotoScrollIndicator: View {
                                 onDragging(false)
                             }
                     )
-                    .accessibilityElement()
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(a11yLabel)
                     .accessibilityAdjustableAction { direction in
                         let step = max(total / 20, 1) * (direction == .increment ? 1 : -1)
@@ -145,6 +144,7 @@ struct PhotoScrollIndicator: View {
                     }
                     .accessibilityIdentifier("photo-scrubber")
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .trailing)
         }
     }
 }

@@ -189,7 +189,8 @@ struct SheetRow: View {
                     if !detail.isEmpty {
                         Text(detail)
                             .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
+                            .foregroundStyle(Surface.body)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)

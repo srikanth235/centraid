@@ -32,25 +32,33 @@ private struct RoomHealthMetricCard: View {
     let metric: Centraid_Core_V1_RoomHealthMetric
     let onTap: (String) -> Void
 
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var accent: AppAccent { AppAccent("health") }
 
     private var head: some View {
-        HStack(spacing: 6) {
-            if !metric.icon.isEmpty {
-                CentraidIconView(iconKey: metric.icon, tint: accent.text, size: metric.wide ? 16 : 14)
+        let stacked = dynamicTypeSize >= Theme.reflowSize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 6))
+        return layout {
+            HStack(spacing: 6) {
+                if !metric.icon.isEmpty {
+                    CentraidIconView(iconKey: metric.icon, tint: accent.text, size: metric.wide ? 16 : 14)
+                }
+                Text(metric.label)
+                    .kitType(.meta)
+                    .fontWeight(metric.icon.isEmpty ? .regular : .semibold)
+                    .foregroundStyle(metric.icon.isEmpty ? Surface.meta : accent.text)
+                    .lineLimit(stacked ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(metric.label)
-                .kitType(.meta)
-                .fontWeight(metric.icon.isEmpty ? .regular : .semibold)
-                .foregroundStyle(metric.icon.isEmpty ? Surface.meta : accent.text)
-                .lineLimit(1)
-            Spacer(minLength: 4)
+            if !stacked { Spacer(minLength: 4) }
             if metric.wide, !metric.when.isEmpty {
                 Text(metric.when)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -65,14 +73,14 @@ private struct RoomHealthMetricCard: View {
                             .foregroundStyle(Surface.meta)
                     } else {
                         Text(part.text)
-                            .font(.system(size: metric.wide ? 28 : 22, weight: .bold))
+                            .font(.system(metric.wide ? .title : .title2, design: .default).weight(.bold))
                             .monospacedDigit()
                             .foregroundStyle(Surface.ink)
                     }
                 }
             } else {
                 Text(metric.value)
-                    .font(.system(size: metric.wide ? 28 : 22, weight: .bold))
+                    .font(.system(metric.wide ? .title : .title2, design: .default).weight(.bold))
                     .monospacedDigit()
                     .foregroundStyle(Surface.ink)
             }
@@ -82,6 +90,8 @@ private struct RoomHealthMetricCard: View {
                     .foregroundStyle(Surface.meta)
             }
         }
+        .lineLimit(1)
+        .minimumScaleFactor(0.5)
     }
 
     private var line: some View {
@@ -105,15 +115,19 @@ private struct RoomHealthMetricCard: View {
     }
 
     var body: some View {
-        Button { onTap(metric.selectorID) } label: {
+        let stacked = dynamicTypeSize >= Theme.reflowSize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .bottom, spacing: 8))
+        return Button { onTap(metric.selectorID) } label: {
             VStack(alignment: .leading, spacing: 6) {
                 head
-                HStack(alignment: .bottom) {
+                layout {
                     VStack(alignment: .leading, spacing: 2) {
                         figure
                         if !metric.typical.isEmpty || !metric.when.isEmpty { line }
                     }
-                    Spacer(minLength: 8)
+                    if !stacked { Spacer(minLength: 8) }
                     if metric.wide, !metric.sparkBp.isEmpty { spark }
                 }
                 if !metric.note.isEmpty {

@@ -393,6 +393,7 @@ struct PhotoGridCanvasView: View {
                     .onPreferenceChange(PhotoTileFrameKey.self) { tileFrames = $0 }
                 }
                 .coordinateSpace(name: "photo-scroll")
+                .scrollIndicators(grid.library && grid.hasScrubber && !grid.selecting ? .hidden : .automatic)
                 .modifier(PhotoLibraryScroll(library: grid.library, inset: headerInset))
                 .onPreferenceChange(PhotoFootKey.self) { foot in
                     guard grid.library else { return }

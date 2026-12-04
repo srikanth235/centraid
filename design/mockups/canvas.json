@@ -2545,6 +2545,22 @@
       "x": 1410,
       "y": 19720
     },
+    "LargeTextForm.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Largest text: form header reflows",
+      "w": 390,
+      "x": 6110,
+      "y": 19720
+    },
+    "LargeTextFormDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Largest text: form header reflows · dark",
+      "w": 390,
+      "x": 6110,
+      "y": 19720
+    },
     "LargeTextHealth.dc.html": {
       "h": 844,
       "page": "light",
@@ -4114,7 +4130,7 @@
       "y": 2008
     },
     "PartHeader.dc.html": {
-      "h": 800,
+      "h": 1200,
       "page": "parts",
       "title": "Part · Header",
       "w": 390,
@@ -4122,7 +4138,7 @@
       "y": 2008
     },
     "PartHeaderDark.dc.html": {
-      "h": 800,
+      "h": 1200,
       "page": "dark",
       "title": "Part · Header · dark",
       "w": 390,
@@ -7255,7 +7271,8 @@
     "DocsTextEditing.dc.html",
     "SearchWhyMatched.dc.html",
     "PhotosSearchWhyMatched.dc.html",
-    "NotesSearchWhyMatched.dc.html"
+    "NotesSearchWhyMatched.dc.html",
+    "LargeTextForm.dc.html"
   ],
   "pages": [
     {
