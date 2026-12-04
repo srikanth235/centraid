@@ -3617,6 +3617,22 @@
       "x": 1410,
       "y": 11600
     },
+    "NotesSearchWhyMatched.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1b · Notes search, why each note matched",
+      "w": 390,
+      "x": 5170,
+      "y": 11600
+    },
+    "NotesSearchWhyMatchedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1b · Notes search, why each note matched · dark",
+      "w": 390,
+      "x": 5170,
+      "y": 11600
+    },
     "NotesSelection.dc.html": {
       "h": 844,
       "page": "light",
@@ -5169,6 +5185,22 @@
       "x": 1410,
       "y": 12760
     },
+    "PhotosSearchWhyMatched.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "8 · Search, why each photograph matched",
+      "w": 390,
+      "x": 1880,
+      "y": 12760
+    },
+    "PhotosSearchWhyMatchedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "8 · Search, why each photograph matched · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 12760
+    },
     "PhotosSelectDrag.dc.html": {
       "h": 844,
       "page": "light",
@@ -5575,6 +5607,22 @@
       "title": "1 · Search · dark",
       "w": 390,
       "x": 0,
+      "y": 17400
+    },
+    "SearchWhyMatched.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · Search, why each result matched",
+      "w": 390,
+      "x": 3290,
+      "y": 17400
+    },
+    "SearchWhyMatchedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · Search, why each result matched · dark",
+      "w": 390,
+      "x": 3290,
       "y": 17400
     },
     "Settings.dc.html": {
@@ -7171,7 +7219,10 @@
     "PhotosFreeUp.dc.html",
     "PersonEditorMention.dc.html",
     "PersonEditorMentionRole.dc.html",
-    "DocsTextEditing.dc.html"
+    "DocsTextEditing.dc.html",
+    "SearchWhyMatched.dc.html",
+    "PhotosSearchWhyMatched.dc.html",
+    "NotesSearchWhyMatched.dc.html"
   ],
   "pages": [
     {
