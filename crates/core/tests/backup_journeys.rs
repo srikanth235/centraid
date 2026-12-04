@@ -8,6 +8,15 @@ use common::*;
 use serde_json::json;
 use std::{path::Path, time::Duration};
 
+// The transfer memory budget is shared by the process. Each journey simulates one phone.
+static PHONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn phone_budget() -> std::sync::MutexGuard<'static, ()> {
+    PHONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn follow(h: &Handle, r: wire::FollowRequest) -> wire::FollowResponse {
     let wire::response::Kind::Follow(v) = ask(h, wire::request::Kind::Follow(r)) else {
         panic!()
@@ -188,6 +197,7 @@ use wire::{
 };
 #[test]
 fn pair_first_mixed_then_restart_and_add() {
+    let _budget = phone_budget();
     let g = gateway();
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path());
@@ -207,6 +217,7 @@ fn pair_first_mixed_then_restart_and_add() {
 }
 #[test]
 fn photos_first_then_pair() {
+    let _budget = phone_budget();
     let g = gateway();
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path());
@@ -227,6 +238,7 @@ fn photos_first_then_pair() {
 }
 #[test]
 fn empty_then_one_photo_then_repeat() {
+    let _budget = phone_budget();
     let g = gateway();
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path());
@@ -242,6 +254,7 @@ fn empty_then_one_photo_then_repeat() {
 }
 #[test]
 fn cellular_to_wifi() {
+    let _budget = phone_budget();
     let g = gateway();
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path());
@@ -265,6 +278,7 @@ fn cellular_to_wifi() {
 
 #[test]
 fn limited_expand_then_narrow() {
+    let _budget = phone_budget();
     let g = gateway();
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path());
@@ -283,6 +297,7 @@ fn limited_expand_then_narrow() {
 }
 #[test]
 fn restart_after_discovery_before_first_read() {
+    let _budget = phone_budget();
     let g = gateway();
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path());
@@ -296,6 +311,7 @@ fn restart_after_discovery_before_first_read() {
 }
 #[test]
 fn gateway_offline_when_new_photo_arrives() {
+    let _budget = phone_budget();
     let g = gateway();
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path());
@@ -324,6 +340,7 @@ fn gateway_offline_when_new_photo_arrives() {
 }
 #[test]
 fn deny_then_explicitly_reconnect() {
+    let _budget = phone_budget();
     let g = gateway();
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path());
@@ -336,6 +353,7 @@ fn deny_then_explicitly_reconnect() {
 }
 #[test]
 fn manual_only_then_ask() {
+    let _budget = phone_budget();
     let g = gateway();
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path());
