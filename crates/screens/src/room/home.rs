@@ -578,7 +578,10 @@ impl Home {
             );
         }
         let total = counts.get("person").copied().unwrap_or_default();
-        if let Some(due) = people::reconnect_count(b, total).filter(|due| *due > 0) {
+        let Some(due) = people::reconnect_count(b) else {
+            return self.unknown(widget);
+        };
+        if due > 0 {
             let caption = home_words::tile_people_reconnect(EN);
             let said = format!("{due} {caption}");
             return Self::content(

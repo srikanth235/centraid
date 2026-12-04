@@ -1,19 +1,14 @@
 room app_place key="photos"
   header title="Photos"
-    key tool sym="Check" "Select" #header/select
+    key verb "Select" #header/select
     filter clear=#filter/clear
       menu #photos-filter-menu
         section "Show"
           item "All photos" checked #filter/all
           item "Starred" #filter/starred
-  band home=#band/home search=#band/search more=#band/more
+  band home=#band/home search=#band/search
     tab "Library" sym="Image" selected #tab/library
     tab "Collections" sym="Layers" #tab/collections
-    menu title="Photos" sheet #band/more/menu
-      section
-        item "Connect Photos" secondary="Changes on your phone come in. Nothing here is written back." sym="Refresh" chevron #more/follow-camera-roll
-        item "Export" sym="Upload" chevron #more/export
-        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     empty glyph="Image" body="Your photos and videos, in one library. Or tap + to add one."
       action "Connect your photos" #first/photos/action

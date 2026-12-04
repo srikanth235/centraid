@@ -386,22 +386,7 @@ pub fn wire_lines(
     parse(body)
         .into_iter()
         .map(|line| {
-            let (kind, level, done, marker) = match &line.kind {
-                LineKind::Blank => (wire::RoomRichLineKind::Blank, 0, false, String::new()),
-                LineKind::Paragraph => (wire::RoomRichLineKind::Paragraph, 0, false, String::new()),
-                LineKind::Heading(level) => (
-                    wire::RoomRichLineKind::Heading,
-                    u32::from(*level),
-                    false,
-                    String::new(),
-                ),
-                LineKind::Bullet => (wire::RoomRichLineKind::Bullet, 0, false, String::new()),
-                LineKind::Numbered(label) => {
-                    (wire::RoomRichLineKind::Numbered, 0, false, label.clone())
-                }
-                LineKind::Check(done) => (wire::RoomRichLineKind::Check, 0, *done, String::new()),
-                LineKind::Quote => (wire::RoomRichLineKind::Quote, 0, false, String::new()),
-            };
+            let (kind, level, done, marker) = kind_parts(&line.kind);
             let toggle_selector_id = match (&line.kind, check.as_mut()) {
                 (LineKind::Check(_), Some(check)) => check(sel, line.index),
                 _ => String::new(),
@@ -446,6 +431,58 @@ pub fn wire_lines(
             }
         })
         .collect()
+}
+
+fn kind_parts(kind: &LineKind) -> (wire::RoomRichLineKind, u32, bool, String) {
+    match kind {
+        LineKind::Blank => (wire::RoomRichLineKind::Blank, 0, false, String::new()),
+        LineKind::Paragraph => (wire::RoomRichLineKind::Paragraph, 0, false, String::new()),
+        LineKind::Heading(level) => (
+            wire::RoomRichLineKind::Heading,
+            u32::from(*level),
+            false,
+            String::new(),
+        ),
+        LineKind::Bullet => (wire::RoomRichLineKind::Bullet, 0, false, String::new()),
+        LineKind::Numbered(label) => (wire::RoomRichLineKind::Numbered, 0, false, label.clone()),
+        LineKind::Check(done) => (wire::RoomRichLineKind::Check, 0, *done, String::new()),
+        LineKind::Quote => (wire::RoomRichLineKind::Quote, 0, false, String::new()),
+    }
+}
+
+/// A read line drawn with the given spans and no tap of its own: a version of a note, read only.
+#[must_use]
+pub fn still_line(line: &Line, spans: Vec<wire::RoomRichSpan>) -> wire::RoomRichLine {
+    let (kind, level, done, marker) = kind_parts(&line.kind);
+    wire::RoomRichLine {
+        kind: kind as i32,
+        level,
+        depth: line.depth,
+        marker,
+        done,
+        toggle_selector_id: String::new(),
+        a11y_label: String::new(),
+        spans,
+    }
+}
+
+/// One span of plain words, marked as the page says.
+#[must_use]
+pub fn plain_span(kind: wire::RoomRichSpanKind, text: &str) -> wire::RoomRichSpan {
+    wire::RoomRichSpan {
+        kind: kind as i32,
+        text: text.to_owned(),
+        bold: false,
+        italic: false,
+        hue_key: String::new(),
+        selector_id: String::new(),
+    }
+}
+
+/// The line `raw` read on its own.
+#[must_use]
+pub fn parse_one(raw: &str) -> Line {
+    parse_line(0, raw)
 }
 
 fn wire_span(kind: wire::RoomRichSpanKind, span: &Span) -> wire::RoomRichSpan {

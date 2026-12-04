@@ -100,11 +100,11 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/linked") {
                     return Some(Box::new(NoteLinkedSheet { id: id.to_owned() }));
                 }
-                if let Some(page) = super::versions::resolve_restoring(
+                if let Some(page) = super::timeline::resolve(
+                    super::timeline::Kind::Note,
                     "notes/note",
                     rest,
                     &words::title(EN),
-                    "note.restore_version",
                 ) {
                     return Some(page);
                 }
@@ -441,6 +441,7 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
         )
     };
     let mut missing = 0usize;
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     rich_text::wire_lines(
         &mut b.sel,
         body,
@@ -453,10 +454,19 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
                     wire::RoomRichSpanKind::Link
                 },
                 hue_key: super::chat::app_of_kind(kind).0.to_owned(),
-                selector_id: sel.on(
-                    format!("link/{to_id}"),
-                    Handler::Open(super::home::route_for_entity(kind, to_id)),
-                ),
+                selector_id: {
+                    let n = seen.entry(to_id.clone()).or_insert(0);
+                    *n += 1;
+                    let key = if *n == 1 {
+                        format!("link/{to_id}")
+                    } else {
+                        format!("link/{to_id}/{n}")
+                    };
+                    sel.on(
+                        key,
+                        Handler::Open(super::home::route_for_entity(kind, to_id)),
+                    )
+                },
             },
             Some(None) => {
                 missing += 1;
@@ -582,15 +592,6 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
 
 fn short_day(door: &dyn super::door::Door, iso: &str) -> String {
     super::said::day(EN, door, iso)
-}
-
-pub(super) fn kind_noun(kind: &str) -> String {
-    match kind {
-        "note" => words::noun_note(EN),
-        "person" => words::noun_person(EN),
-        "document" => words::noun_document(EN),
-        _ => words::noun_item(EN),
-    }
 }
 
 /// What each listed note is about, by note id: one bounded read per row.
@@ -1621,50 +1622,38 @@ impl RoomScreen for JournalEntryForm {
 
 /// The line under a note's title: its notebook and when it was edited, or a journal entry's day
 /// and mood.
-fn editor_line(b: &mut Build<'_>, note: &reads::NoteDetail) -> String {
+fn editor_line(b: &mut Build<'_>, note: &reads::NoteDetail) -> Option<String> {
     let line = editor_when(b, note);
-    match b
+    let about = b
         .run(&reads::ABOUT, &Args::new().text("id", &note.id))
         .ok()
         .and_then(|answer| answer.rows.into_iter().next())
-    {
-        Some(about) => format!(
-            "{} · {line}",
-            fill(&words::about_line(EN), &[("title", &about.title)])
-        ),
-        None => line,
+        .map(|about| fill(&words::about_line(EN), &[("title", &about.title)]));
+    match (about, line) {
+        (Some(about), Some(line)) => Some(format!("{about} · {line}")),
+        (about, line) => about.or(line),
     }
 }
 
-fn editor_when(b: &mut Build<'_>, note: &reads::NoteDetail) -> String {
+/// The journal day and mood, else the notebook the note is in.
+fn editor_when(b: &mut Build<'_>, note: &reads::NoteDetail) -> Option<String> {
     if let Some(day) = note.journal_on.as_deref() {
         let day = short_day(b.door, day);
-        return match note.mood.as_deref().map(str::trim) {
+        return Some(match note.mood.as_deref().map(str::trim) {
             Some(mood) if !mood.is_empty() => format!("{day} · {mood}"),
             _ => day,
-        };
+        });
     }
-    let edited = fill(
-        &words::row_edited(EN),
-        &[(
-            "day",
-            &super::said::day_in_line(EN, b.door, &note.updated_at),
-        )],
-    );
-    let book = note.parent_id.as_ref().and_then(|id| {
+    note.parent_id.as_ref().and_then(|id| {
         b.run(&entity_reads::META_BY_ID, &Args::new().text("id", id))
             .ok()
             .and_then(|answer| answer.rows.into_iter().next())
             .map(|meta| meta.title)
             .filter(|title| !title.trim().is_empty())
-    });
-    match book {
-        Some(book) => format!("{book} · {edited}"),
-        None => edited,
-    }
+    })
 }
 
-/// What the note's menu counts beside Attachments, Linked to and Earlier versions.
+/// What the note's menu counts beside Attachments, Linked to and History.
 #[derive(Default)]
 struct MenuCounts {
     attachments: u64,
@@ -1736,6 +1725,7 @@ impl RoomScreen for NoteEditor {
         let mut starred = false;
         let mut counts = MenuCounts::default();
         let mut subtitle: Option<String> = None;
+        let mut edited: Option<String> = None;
         let mut assets_blocks = Vec::new();
         let mut footer_blocks = Vec::new();
         let mut base_rev = String::new();
@@ -1772,7 +1762,8 @@ impl RoomScreen for NoteEditor {
                 self.loaded = true;
             }
             starred = note.starred;
-            subtitle = Some(editor_line(b, &note));
+            subtitle = editor_line(b, &note);
+            edited = Some(super::timeline::edited_when(b.door, &note.updated_at));
             let arrived_label = note.arrived_label;
 
             if let Ok(head) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", &id))
@@ -1818,15 +1809,6 @@ impl RoomScreen for NoteEditor {
                 .run(&entity_reads::LINKED, &Args::new().text("id", &id))
                 .map_or(0, |links| links.rows.len() as u64);
 
-            if counts.versions > 0 {
-                footer_blocks.push(blocks::earlier_versions(
-                    &mut b.sel,
-                    &words::versions_summary(EN, counts.versions),
-                    u32::try_from(counts.versions).unwrap_or(u32::MAX),
-                    Handler::Open(format!("notes/note/{id}/versions")),
-                ));
-            }
-
             if let Some(label) = arrived_label {
                 let line = fill(&shared::origin_line(EN), &[("label", &label)]);
                 footer_blocks.push(blocks::origin(&mut b.sel, &line, None));
@@ -1850,7 +1832,13 @@ impl RoomScreen for NoteEditor {
             focused: self.body.is_empty(),
             autosave: Some(wire::RoomAutosave {
                 phase: self.autosave_phase as i32,
-                label: self.autosave_label.clone(),
+                label: match (self.autosave_phase, &edited) {
+                    (
+                        wire::RoomAutosavePhase::Clean | wire::RoomAutosavePhase::Saved,
+                        Some(when),
+                    ) => fill(&words::saved_edited(EN), &[("when", when)]),
+                    _ => self.autosave_label.clone(),
+                },
                 refused: self.autosave_phase == wire::RoomAutosavePhase::Refused,
                 reload_label: String::new(),
                 reload_selector_id: String::new(),

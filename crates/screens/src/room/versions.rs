@@ -26,17 +26,6 @@ pub fn page(key: &str, id: &str, parent_title: &str) -> Box<dyn RoomScreen> {
 
 /// `<prefix>/<id>/versions` is the list, `<prefix>/<id>/versions/<seq>` one version's preview.
 pub fn resolve(prefix: &str, rest: &str, parent_title: &str) -> Option<Box<dyn RoomScreen>> {
-    resolve_restoring(prefix, rest, parent_title, "history.restore_version")
-}
-
-/// [`resolve`] for a kind whose restore puts back only its content (a note's words, a document's
-/// bytes) through its own `restore` action.
-pub fn resolve_restoring(
-    prefix: &str,
-    rest: &str,
-    parent_title: &str,
-    restore: &'static str,
-) -> Option<Box<dyn RoomScreen>> {
     if let Some(id) = rest.strip_suffix("/versions") {
         return Some(page(&format!("{prefix}/{id}/versions"), id, parent_title));
     }
@@ -46,7 +35,6 @@ pub fn resolve_restoring(
         list_key: format!("{prefix}/{id}/versions"),
         id: id.to_owned(),
         seq,
-        restore,
     }))
 }
 
@@ -147,7 +135,7 @@ fn title_of(state: &Value) -> String {
         .to_owned()
 }
 
-fn read_versions(
+pub(super) fn read_versions(
     b: &mut Build<'_>,
     id: &str,
 ) -> Result<(Vec<EarlierVersionRow>, Option<String>), String> {
@@ -253,7 +241,6 @@ struct VersionPreview {
     list_key: String,
     id: String,
     seq: i64,
-    restore: &'static str,
 }
 
 impl RoomScreen for VersionPreview {
@@ -334,7 +321,10 @@ impl RoomScreen for VersionPreview {
         if tag != "restore" {
             return Outcome::default();
         }
-        let act = Act::new(self.restore, json!({ "id": self.id, "seq": self.seq }));
+        let act = Act::new(
+            "history.restore_version",
+            json!({ "id": self.id, "seq": self.seq }),
+        );
         match e.door.act(&act) {
             Ok(done) => Outcome {
                 nav: Nav::Pop,

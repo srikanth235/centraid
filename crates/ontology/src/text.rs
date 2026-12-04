@@ -363,7 +363,7 @@ mod tests {
             let connection = Connection::open_in_memory().expect("an in-memory file opens");
             connection
                 .execute_batch(
-                    "CREATE VIRTUAL TABLE t USING fts5(x, tokenize = \"unicode61 remove_diacritics 2\");
+                    "CREATE VIRTUAL TABLE t USING fts5(x, tokenize = \"unicode61 remove_diacritics 2 tokenchars '_'\");
                      CREATE VIRTUAL TABLE v USING fts5vocab(t, 'instance');",
                 )
                 .expect("the index and its vocabulary are created");

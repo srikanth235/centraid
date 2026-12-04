@@ -38,6 +38,17 @@ pub(crate) fn trash(sel: &mut Sel, handler: Handler) -> wire::RoomMenuItem {
     )
 }
 
+/// The glyph a `follow::items` row wears: stop, the phone's settings, or connect.
+pub(crate) fn follow_icon(item: &wire::RoomMenuItem) -> &'static str {
+    if item.destructive {
+        "Stop"
+    } else if item.label == follow_words::open_settings_row(EN) {
+        "Settings"
+    } else {
+        "Refresh"
+    }
+}
+
 /// The sheet: `follow` is what `follow::items` made for the app's phone store.
 pub(crate) fn sheet(
     sel: &mut Sel,
@@ -48,14 +59,7 @@ pub(crate) fn sheet(
     let (stop, following): (Vec<_>, Vec<_>) = follow
         .into_iter()
         .map(|mut item| {
-            item.icon = if item.destructive {
-                "Stop"
-            } else if item.label == follow_words::open_settings_row(EN) {
-                "Settings"
-            } else {
-                "Refresh"
-            }
-            .to_owned();
+            item.icon = follow_icon(&item).to_owned();
             item.chevron = !item.destructive;
             item
         })

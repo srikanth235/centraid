@@ -136,7 +136,7 @@ fn viewer_resolves_neighbors_for_owner_after_first_library_page() {
         .blocks
         .iter()
         .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid),
+            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid.as_ref()),
             _ => None,
         })
         .expect("photo grid exists");
@@ -176,7 +176,7 @@ fn viewer_resolves_neighbors_for_owner_after_first_library_page() {
                     .blocks
                     .iter()
                     .find_map(|block| match block.kind.as_ref() {
-                        Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid),
+                        Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid.as_ref()),
                         _ => None,
                     })
             }
@@ -203,7 +203,7 @@ fn viewer_resolves_neighbors_for_owner_after_first_library_page() {
                     .blocks
                     .iter()
                     .find_map(|block| match block.kind.as_ref() {
-                        Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid),
+                        Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid.as_ref()),
                         _ => None,
                     })
             }

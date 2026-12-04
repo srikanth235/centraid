@@ -26,12 +26,16 @@ enum NoteTriggerDetector {
         let query: String
     }
 
-    static func detect(in text: String) -> Match? {
+    static func detect(in text: String, cursor: Int? = nil) -> Match? {
+        let utf16 = text.utf16
+        let offset = min(max(cursor ?? utf16.count, 0), utf16.count)
+        let end = String.Index(utf16Offset: offset, in: text)
+        let prefix = text[..<end]
         let line: Substring
-        if let nl = text.lastIndex(of: "\n") {
-            line = text[text.index(after: nl)...]
+        if let nl = prefix.lastIndex(of: "\n") {
+            line = prefix[prefix.index(after: nl)...]
         } else {
-            line = text[...]
+            line = prefix
         }
 
         if let openRange = line.range(of: "[[", options: .backwards) {
@@ -165,6 +169,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
     @Binding var selection: NSRange
     @Binding var isFocused: Bool
     let accessibilityID: String
+    var dockedListOpen = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -195,6 +200,10 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         if view.selectedRange != safeSelection { view.selectedRange = safeSelection }
         if isFocused && !view.isFirstResponder { view.becomeFirstResponder() }
         if !isFocused && view.isFirstResponder { view.resignFirstResponder() }
+        if context.coordinator.dockedListOpen != dockedListOpen {
+            context.coordinator.dockedListOpen = dockedListOpen
+            Coordinator.revealCaret(in: view)
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
@@ -213,16 +222,32 @@ struct NoteBodyTextEditor: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: NoteBodyTextEditor
+        var dockedListOpen = false
 
         init(_ parent: NoteBodyTextEditor) { self.parent = parent }
+
+        static func revealCaret(in textView: UITextView) {
+            DispatchQueue.main.async { [weak textView] in
+                guard let textView, textView.isFirstResponder,
+                      let end = textView.selectedTextRange?.end else { return }
+                var ancestor = textView.superview
+                while let candidate = ancestor, !(candidate is UIScrollView) { ancestor = candidate.superview }
+                guard let scrollView = ancestor as? UIScrollView else { return }
+                let caret = textView.caretRect(for: end)
+                let rect = textView.convert(caret, to: scrollView).insetBy(dx: 0, dy: -12)
+                scrollView.scrollRectToVisible(rect, animated: false)
+            }
+        }
 
         func textViewDidChange(_ textView: UITextView) {
             parent.text = textView.text ?? ""
             parent.selection = textView.selectedRange
+            Self.revealCaret(in: textView)
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             parent.selection = textView.selectedRange
+            Self.revealCaret(in: textView)
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) { parent.isFocused = true }
@@ -249,6 +274,7 @@ struct NoteEditorCanvasView: View {
     @State private var lastTrigger: NoteTriggerDetector.Match?
     @FocusState private var focusedField: Field?
     @State private var bodyEditing = false
+    @Environment(\.colorScheme) private var colorScheme
 
     init(
         editor: Centraid_Core_V1_RoomNoteEditor,
@@ -262,6 +288,10 @@ struct NoteEditorCanvasView: View {
         _localBody = State(initialValue: editor.body)
         _lastEmittedTitle = State(initialValue: editor.title)
         _lastEmittedBody = State(initialValue: editor.body)
+    }
+
+    private var mentionListOpen: Bool {
+        editor.hasSuggest && (!editor.suggest.candidates.isEmpty || !editor.suggest.unavailable.isEmpty)
     }
 
     var body: some View {
@@ -293,10 +323,11 @@ struct NoteEditorCanvasView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !editor.readOnly {
                 VStack(spacing: 0) {
-                    if editor.hasSuggest, (!editor.suggest.candidates.isEmpty || !editor.suggest.unavailable.isEmpty) {
-                        suggestionStrip(editor.suggest)
+                    if mentionListOpen {
+                        suggestionSheet(editor.suggest)
+                    } else {
+                        formattingBar
                     }
-                    formattingBar
                 }
                 .readableColumn()
             }
@@ -310,9 +341,12 @@ struct NoteEditorCanvasView: View {
         .onChange(of: localTitle) { _, _ in
             emitEditIfNeeded()
         }
-        .onChange(of: localBody) { _, next in
-            emitEditIfNeeded()
-            emitTriggerIfNeeded(for: next)
+        .onChange(of: localBody) { _, _ in
+            let edited = emitEditIfNeeded()
+            emitTriggerIfNeeded(afterEdit: edited)
+        }
+        .onChange(of: bodySelection) { _, _ in
+            emitTriggerIfNeeded(afterEdit: false)
         }
         .onChange(of: editor.rev) { _, _ in
             adoptRemoteIfNeeded()
@@ -365,14 +399,18 @@ struct NoteEditorCanvasView: View {
                 KitRichText(lines: editor.rich, onTap: onTap)
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
                     .contentShape(Rectangle())
-                    .onTapGesture { bodyEditing = true }
+                    .onTapGesture {
+                        bodySelection = NSRange(location: (localBody as NSString).length, length: 0)
+                        bodyEditing = true
+                    }
                     .accessibilityIdentifier("\(editor.selectorID)-rendered")
             } else {
                 NoteBodyTextEditor(
                     text: $localBody,
                     selection: $bodySelection,
                     isFocused: $bodyEditing,
-                    accessibilityID: "\(editor.selectorID)-body"
+                    accessibilityID: "\(editor.selectorID)-body",
+                    dockedListOpen: mentionListOpen
                 )
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
                     .accessibilityLabel(KitWords.NOTE_EDITOR_BODY)
@@ -407,39 +445,49 @@ struct NoteEditorCanvasView: View {
         }
     }
 
-    private func suggestionStrip(_ suggest: Centraid_Core_V1_RoomNoteMentionSuggest) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+    private func suggestionSheet(_ suggest: Centraid_Core_V1_RoomNoteMentionSuggest) -> some View {
+        let rowHeight: CGFloat = 48
+        let height = min(CGFloat(max(suggest.candidates.count, suggest.unavailable.isEmpty ? 0 : 1)) * rowHeight, rowHeight * 3 + 24)
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 0) {
                 if !suggest.unavailable.isEmpty { Text(suggest.unavailable).kitType(.meta).foregroundStyle(Surface.meta).padding(12) }
-            ForEach(suggest.candidates, id: \.selectorID) { candidate in
+                ForEach(suggest.candidates, id: \.selectorID) { candidate in
+                    let accent = AppAccent(candidate.appKey)
                     Button { onTap(candidate.selectorID) } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 12) {
+                            CentraidIconView(iconKey: candidate.icon, tint: accent.fill, size: 15)
+                                .frame(width: 30, height: 30)
+                                .background(
+                                    accent.tint ?? accent.wash(dark: colorScheme == .dark),
+                                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                )
                             Text(candidate.title)
-                                .kitType(.meta)
-                                .fontWeight(.semibold)
+                                .kitType(.row)
+                                .fontWeight(.medium)
                                 .foregroundStyle(Surface.ink)
                                 .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             if !candidate.noun.isEmpty {
                                 Text(candidate.noun)
-                                    .kitType(.badge)
-                                    .kitHeld()
+                                    .kitType(.meta)
                                     .foregroundStyle(Surface.meta)
                                     .lineLimit(1)
                             }
                         }
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: CentraidGeometry.targetMinFine)
-                        .background(Surface.fill, in: Capsule())
+                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                        .frame(minHeight: rowHeight)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(candidate.selectorID)
                 }
             }
-            .padding(.horizontal, CentraidGeometry.pageMargin)
-            .padding(.vertical, 6)
         }
+        .frame(height: height)
         .background(Surface.card)
         .overlay(alignment: .top) { KitHairline() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(KitWords.NOTE_FORMAT_MENTION)
     }
 
     private var formattingBar: some View {
@@ -519,13 +567,14 @@ struct NoteEditorCanvasView: View {
         localBody = editor.body
     }
 
-    private func emitEditIfNeeded() {
-        guard !editor.readOnly else { return }
-        guard localTitle != lastEmittedTitle || localBody != lastEmittedBody else { return }
+    @discardableResult
+    private func emitEditIfNeeded() -> Bool {
+        guard !editor.readOnly else { return false }
+        guard localTitle != lastEmittedTitle || localBody != lastEmittedBody else { return false }
         lastEmittedTitle = localTitle
         lastEmittedBody = localBody
         let seq = sync.nextSeq()
-        guard !editor.selectorID.isEmpty else { return }
+        guard !editor.selectorID.isEmpty else { return false }
         var edited = Centraid_Core_V1_RoomNoteEdited()
         edited.title = localTitle
         edited.body = localBody
@@ -535,12 +584,14 @@ struct NoteEditorCanvasView: View {
         event.selectorID = editor.selectorID
         event.kind = .noteEdit(edited)
         onCanvas(event)
+        return true
     }
 
-    private func emitTriggerIfNeeded(for text: String) {
+    private func emitTriggerIfNeeded(afterEdit: Bool) {
         guard !editor.readOnly, !editor.selectorID.isEmpty else { return }
-        let next = NoteTriggerDetector.detect(in: text)
-        guard next != lastTrigger else { return }
+        let next = NoteTriggerDetector.detect(in: localBody, cursor: bodySelection.location)
+        // An edit closes the core's sheet, so an open trigger is sent again after every edit.
+        guard next != lastTrigger || (afterEdit && next != nil) else { return }
         lastTrigger = next
         var triggered = Centraid_Core_V1_RoomNoteTriggered()
         triggered.trigger = next?.trigger ?? ""

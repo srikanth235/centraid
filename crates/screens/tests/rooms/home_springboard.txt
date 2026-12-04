@@ -10,8 +10,8 @@ room home key="home"
     widgets
       row "calendar reminders"
       row "photos"
-      row "money health people locker"
-      row "notes docs"
+      row "money health people"
+      row "locker notes docs"
       widget calendar "Calendar" size=medium tall state=content holds app="calendar" sym="Calendar" hue="calendar" say="Open Calendar, Monday 15, Design review" #tile/calendar
         day foot="Mon 15 Jun"
           event "Design review" span="14:00 – 15:00" hue="petrol"
@@ -19,12 +19,12 @@ room home key="home"
         checklist
           item "Renew passport"
           item "Send invoice"
-      widget photos "Photos" size=large state=empty app="photos" sym="Image" hue="photos" invite="Connect your photos" say="Open Photos, Connect your photos" #tile/photos
+      widget photos "Photos" size=large tall state=empty app="photos" sym="Image" hue="photos" invite="Connect your photos" say="Open Photos, Connect your photos" #tile/photos
       widget money "Money" size=small state=empty app="money" sym="Coin" hue="money" invite="Import a statement" say="Open Money, Import a statement" #tile/money
       widget health "Health" size=small state=empty app="health" sym="Heart" hue="health" invite="Connect Apple Health" say="Open Health, Connect Apple Health" #tile/health
       widget people "People" size=small state=content holds app="people" sym="User" hue="people" count="1" say="Open People, 1 person" #tile/people
         glance "1" caption="person"
       widget locker "Locker" size=small state=empty app="locker" sym="Lock" hue="locker" invite="Set up Locker" say="Open Locker, Set up Locker" #tile/locker
-      widget notes "Notes" size=medium state=empty app="notes" sym="Journal" hue="notes" invite="Write your first note" say="Open Notes, Write your first note" #tile/notes
-      widget docs "Docs" size=medium state=empty app="docs" sym="FileText" hue="docs" invite="Add a document" say="Open Docs, Add a document" #tile/docs
+      widget notes "Notes" size=small state=empty app="notes" sym="Journal" hue="notes" invite="Write your first note" say="Open Notes, Write your first note" #tile/notes
+      widget docs "Docs" size=small state=empty app="docs" sym="FileText" hue="docs" invite="Add a document" say="Open Docs, Add a document" #tile/docs
   search placeholder="Search everything" #search

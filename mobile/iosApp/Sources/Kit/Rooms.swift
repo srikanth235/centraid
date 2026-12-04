@@ -57,6 +57,7 @@ extension EnvironmentValues {
 /// glass plate behind it.
 struct RootBarTitle: ToolbarContent {
     let title: String
+    @Environment(\.overMedia) private var overMedia
 
     var body: some ToolbarContent {
         if #available(iOS 26, *) {
@@ -70,7 +71,7 @@ struct RootBarTitle: ToolbarContent {
     private var label: some View {
         Text(title)
             .kitType(.title)
-            .foregroundStyle(Surface.ink)
+            .foregroundStyle(overMedia ? Color.white : Surface.ink)
             .lineLimit(1)
             .fixedSize()
             .accessibilityAddTraits(.isHeader)

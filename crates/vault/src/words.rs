@@ -43,7 +43,7 @@ impl Words {
         let kinds = crate::index::SEARCHABLE
             .iter()
             .filter(|k| crate::index::kind_mask(**k) & mask != 0)
-            .map(|k| format!("\"k_{}\"", k.as_str()))
+            .map(|k| format!("\"k_{}|\"", k.as_str()))
             .collect::<Vec<_>>()
             .join(" OR ");
         if kinds.is_empty() {
@@ -62,15 +62,21 @@ impl Words {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut found = Vec::new();
         if (4..=5).contains(&chars.len()) {
-            let edits = one_edit_candidates(&chars);
+            let mut edits = one_edit_candidates(&chars);
+            edits.insert(chars.iter().take(2).collect());
             let mut values = vec![rusqlite::types::Value::Integer(mask)];
-            values.extend(edits.into_iter().map(rusqlite::types::Value::Text));
-            let marks = (2..=values.len())
-                .map(|n| format!("?{n}"))
-                .collect::<Vec<_>>()
-                .join(",");
+            let mut ranges = Vec::new();
+            for word in edits {
+                let upper =
+                    prefix_upper_bound(&word).unwrap_or_else(|| format!("{word}\u{10ffff}"));
+                let at = values.len() + 1;
+                values.push(word.into());
+                values.push(upper.into());
+                ranges.push(format!("(l.term>=?{at} AND l.term<?{})", at + 1));
+            }
+            let ranges = ranges.join(" OR ");
             let sql = format!(
-                "SELECT l.term,(SELECT sum(docs) FROM search_lexicon_kind k WHERE k.term=l.term AND k.kind_mask & ?1 != 0) FROM search_lexicon l WHERE l.kind_mask & ?1 != 0 AND l.term IN({marks})"
+                "SELECT l.term,(SELECT sum(docs) FROM search_lexicon_kind k WHERE k.term=l.term AND k.kind_mask & ?1 != 0) FROM search_lexicon l WHERE l.kind_mask & ?1 != 0 AND ({ranges}) LIMIT {CANDIDATE_LIMIT}"
             );
             found = connection
                 .prepare_cached(&sql)?

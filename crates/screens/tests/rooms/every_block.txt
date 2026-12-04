@@ -103,7 +103,7 @@ room app_place key="everything"
       day "2026-11-26" label="Thu 26" today
         item unspecified #cal/item/1 "Lunch" time="12:00"
     photo_grid months
-      section "November 2026" day="Wed, Nov 4"
+      section "November 2026" date="November 2026"
         tile kind=unspecified #photo/1 a11y="Loaf"
     note_editor #editor title="Bread"
       body "Flour"

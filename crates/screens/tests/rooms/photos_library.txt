@@ -1,24 +1,19 @@
 room app_place key="photos"
-  header title="Photos"
-    key tool sym="Check" "Select" #header/select
+  header title="Photos" subtitle="2 photos"
+    key verb "Select" #header/select
     filter clear=#filter/clear
       menu #photos-filter-menu
         section "Show"
           item "All photos" checked #filter/all
           item "Starred" #filter/starred
-  band home=#band/home search=#band/search more=#band/more
+  band home=#band/home search=#band/search
     tab "Library" sym="Image" selected #tab/library
     tab "Collections" sym="Layers" #tab/collections
-    menu title="Photos" sheet #band/more/menu
-      section
-        item "Connect Photos" secondary="Changes on your phone come in. Nothing here is written back." sym="Refresh" chevron #more/follow-camera-roll
-        item "Export" sym="Upload" chevron #more/export
-        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     photo_grid all
-      section "November 2026" day="Thu, Nov 26"
-        tile kind=photo #tile/01900000-0000-7000-8000-000000003010 thumb="01900000-0000-7000-8000-000000003010" aspect=1333 a11y="Golden Gate Fog" starred
-      section "October 2026" day="Mon, Oct 12"
-        tile kind=video #tile/01900000-0000-7000-8000-000000003020 thumb="01900000-0000-7000-8000-000000003020" aspect=1777 a11y="Harbour Waves" duration="0:14"
+      section date="12 Oct 2026"
+        tile kind=video #tile/01900000-0000-7000-8000-000000003020 thumb="01900000-0000-7000-8000-000000003020" a11y="Harbour Waves" duration="0:14"
+      section date="26 Nov 2026"
+        tile kind=photo #tile/01900000-0000-7000-8000-000000003010 thumb="01900000-0000-7000-8000-000000003010" a11y="Golden Gate Fog" starred
   search placeholder="Search photos" #search
   selection

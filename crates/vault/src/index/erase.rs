@@ -40,7 +40,7 @@ pub(super) fn title(connection: &Connection, n: i64) -> Result<()> {
     let values = row.map(|(title, kind)| {
         [
             centraid_ontology::text::fold_like_index(&title),
-            format!("k_{}", if kind == "metric" { "workout" } else { &kind }),
+            format!("k_{}|", if kind == "metric" { "workout" } else { &kind }),
             String::new(),
             String::new(),
             String::new(),

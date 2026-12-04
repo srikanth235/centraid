@@ -97,7 +97,6 @@ class PhotoGridLazyTest {
             RoomPhotoTile(
                 selector_id = "photo/$index",
                 kind = RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_PHOTO,
-                aspect_milli = 1000,
             )
         }
         rule.setContent {
@@ -125,7 +124,6 @@ class PhotoGridLazyTest {
             RoomPhotoTile(
                 selector_id = "photo/$index",
                 kind = RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_PHOTO,
-                aspect_milli = 1000,
             )
         }
         rule.setContent {

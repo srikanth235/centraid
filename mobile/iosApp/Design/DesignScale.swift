@@ -7,15 +7,24 @@
 import CoreGraphics
 
 public enum CentraidScale {
+    public static let ampmSize: CGFloat = 8
+    public static let ampmWeight = 500
+    public static let ampmCaps = false
     public static let badgeSize: CGFloat = 11
     public static let badgeWeight = 700
-    public static let badgeCaps = true
+    public static let badgeCaps = false
+    public static let cellSize: CGFloat = 10
+    public static let cellWeight = 500
+    public static let cellCaps = false
     public static let groupSize: CGFloat = 12
     public static let groupWeight = 600
     public static let groupCaps = true
     public static let heroSize: CGFloat = 24
     public static let heroWeight = 700
     public static let heroCaps = false
+    public static let hourSize: CGFloat = 11
+    public static let hourWeight = 500
+    public static let hourCaps = false
     public static let metaSize: CGFloat = 13
     public static let metaWeight = 400
     public static let metaCaps = false

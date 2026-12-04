@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use centraid_api_proto::core_v1 as wire;
+pub use centraid_search::snippet::unlinked;
 use centraid_search::{Answer, SearchRequest};
 
 use super::blocks;
@@ -40,11 +41,8 @@ fn load_inner(
     let mut request = SearchRequest::across(
         kinds.iter().map(|s| (*s).to_owned()),
         ui.search_applied(),
-        if home { 3 } else { 10 },
+        if home { 4 } else { 10 },
     );
-    if !ui.search_corrected().is_empty() {
-        request.original_query = Some(ui.search_query().to_owned());
-    }
     request.page.after = ui.search_after().cloned();
     if ui.search_channel == 0 {
         ui.search_channel = SEARCH_CHANNEL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -57,8 +55,7 @@ fn load_inner(
     if kinds == ["locker_item"] {
         ui.search_scope = "locker".to_owned();
     } else if home {
-        ui.search_scope = centraid_search::runner::home_scope(term)
-            .map_or_else(String::new, |(app, _)| app.to_owned());
+        ui.search_scope.clear();
     }
     let status = door.search_latest(&job).unwrap_or_else(|| {
         centraid_search::runner::Status::Ready(
@@ -155,7 +152,11 @@ pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
         .into_iter()
         .enumerate()
         .map(|(index, (kind, targets))| {
-            let heading = home::kind_label(&kind);
+            let heading = if kind == "txn" && ui.search_next().is_none() {
+                shared::search_matches(EN, targets.len() as u64)
+            } else {
+                home::kind_label(&kind)
+            };
             let rows = targets
                 .into_iter()
                 .map(|target| {
@@ -196,7 +197,7 @@ const APP_ORDER: [&str; 10] = [
     "chat",
 ];
 
-fn app_of(kind: &str) -> &'static str {
+pub(crate) fn app_of(kind: &str) -> &'static str {
     match kind {
         "metric" => "health",
         _ => centraid_vault::model::Kind::parse(kind).map_or("", centraid_vault::index::app_of),
@@ -220,13 +221,15 @@ fn app_label(app: &str) -> String {
     }
 }
 
-fn kind_icon(kind: &str) -> &'static str {
+pub(crate) fn kind_icon(kind: &str) -> &'static str {
     match kind {
         "note" => "FileText",
         "document" => "FileEdit",
         "event" => "CalendarBlank",
         "task" => "CheckCircle",
-        "person" => "User",
+        "person" | "touch" => "User",
+        "place" => "MapPin",
+        "photo" => "Image",
         "locker_item" => "Key",
         "txn" | "account" => "Coin",
         "workout" => "Gym",
@@ -235,7 +238,7 @@ fn kind_icon(kind: &str) -> &'static str {
     }
 }
 
-fn result_row(
+pub(super) fn result_row(
     sel: &mut Sel,
     target: &centraid_search::Target,
     id: &str,
@@ -261,9 +264,22 @@ fn result_row(
                 .get(key)
                 .and_then(serde_json::Value::as_str)
                 .filter(|s| !s.is_empty())
+                && (target.entity != "txn" || key != "category")
             {
-                meta.push(text.to_owned());
+                meta.push(if target.entity == "txn" && key == "date" {
+                    crate::kit::civil::short_date(EN, text)
+                } else {
+                    text.to_owned()
+                });
             }
+        }
+        if target.entity == "txn"
+            && let Some(stated) = summary
+                .get("stated_title")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())
+        {
+            meta.push(stated.to_owned());
         }
         if !target.source.is_empty() {
             meta.push(fill(
@@ -287,6 +303,8 @@ fn result_row(
     let app = app_of(&target.entity);
     let mark = if target.entity == "photo" {
         blocks::thumb_mark(&target.id, &target.title, app)
+    } else if target.entity == "txn" {
+        blocks::initials_mark(&super::money::merchant_initial(&target.title), "", true)
     } else {
         blocks::glyph_mark(kind_icon(&target.entity), app)
     };
@@ -305,6 +323,21 @@ fn result_row(
     {
         row.trailing = super::money::fmt_minor(minor, currency);
         row.trailing_figure = true;
+        let category = summary
+            .get("category")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty());
+        row.chips.push(blocks::chip(
+            &category.map_or_else(
+                || crate::strings::money::no_category_chip(EN),
+                str::to_owned,
+            ),
+            if category.is_some() {
+                wire::RoomTone::Neutral
+            } else {
+                wire::RoomTone::Warning
+            },
+        ));
     }
     row.title_highlights = target
         .title_highlights
@@ -403,9 +436,11 @@ pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
     out
 }
 
-const RECENTS: &str = "search.recent";
+fn recents_key(door: &dyn Door) -> String {
+    format!("search.recent.{}", door.vault_id())
+}
 fn recent(door: &dyn Door) -> Vec<String> {
-    door.device_get(RECENTS)
+    door.device_get(&recents_key(door))
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|v| v.get("terms").cloned())
         .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok())
@@ -426,14 +461,14 @@ pub fn remember(door: &dyn Door, ui: &Ui) -> Result<(), String> {
     terms.insert(0, term.to_owned());
     terms.truncate(10);
     door.device_put(
-        RECENTS,
+        &recents_key(door),
         &serde_json::json!({"v":1,"terms":terms}).to_string(),
     )
     .map_err(|e| e.0)
 }
 
 pub fn clear_recent(door: &dyn Door) -> Result<(), String> {
-    door.device_delete(RECENTS).map_err(|e| e.0)
+    door.device_delete(&recents_key(door)).map_err(|e| e.0)
 }
 
 #[must_use]
@@ -452,23 +487,6 @@ pub fn ask_row(sel: &mut Sel, term: &str) -> Option<wire::RoomRow> {
         .mark(blocks::glyph_mark("NewChat", ""))
         .build(),
     )
-}
-
-/// `[[Lisbon]]` as `Lisbon`; a `[[` with no `]]` after it is a word a member typed and stays.
-#[must_use]
-pub fn unlinked(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(open) = rest.find("[[") {
-        let Some(close) = rest[open + 2..].find("]]") else {
-            break;
-        };
-        out.push_str(&rest[..open]);
-        out.push_str(&rest[open + 2..open + 2 + close]);
-        rest = &rest[open + 2 + close + 2..];
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Add the Ask row and any correction to the shared search field.
@@ -555,7 +573,7 @@ pub(super) fn decorate(
     }
 }
 
-fn is_container(kind: &str) -> bool {
+pub(super) fn is_container(kind: &str) -> bool {
     matches!(
         kind,
         "notebook" | "folder" | "album" | "calendar" | "task_list" | "list" | "account"
@@ -564,18 +582,4 @@ fn is_container(kind: &str) -> bool {
 
 pub(super) fn unavailable() -> String {
     shared::search_unavailable(EN)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::unlinked;
-
-    #[test]
-    fn an_excerpt_shows_words_not_markers() {
-        assert_eq!(
-            unlinked("Type [[ in a note to link to another one."),
-            "Type [[ in a note to link to another one."
-        );
-        assert_eq!(unlinked("see [[A]] and [[B]]"), "see A and B");
-    }
 }

@@ -57,13 +57,30 @@ catalog! {
     plain tag_not_found = ("This tag isn't here.", "This tag isn't here.");
 
     plain row_edited = ("Edited {day}", "Edited {day}");
+    plain saved_edited = ("Saved · Edited {when}", "Saved · Edited {when}");
+
+    plain history_subtitle = ("One version for each time you edit", "One version for each time you edit");
+    plain history_started = ("Started the note", "Started the note");
+    plain history_edited = ("Edited the note", "Edited the note");
+    plain history_added = ("Added “{text}”", "Added “{text}”");
+    plain history_removed = ("Removed “{text}”", "Removed “{text}”");
+    plain history_ticked = ("Ticked “{text}”", "Ticked “{text}”");
+    plain history_unticked = ("Unticked “{text}”", "Unticked “{text}”");
+    plain history_changed = ("Changed “{text}”", "Changed “{text}”");
+    plain history_changed_dates = ("Changed the dates", "Changed the dates");
+    plain history_renamed = ("Renamed from “{title}”", "Renamed from “{title}”");
+    counted history_more = ("{summary} and 1 more", "{summary} and {n} more");
+    plain version_legend = ("Changes since the version before", "Changes since the version before");
+    plain version_mark_added = ("Added", "Added");
+    plain version_mark_removed = ("Removed", "Removed");
+    plain version_copy = ("Copy text", "Copy text");
+    plain version_copied = ("Copied", "Copied");
     plain row_tally = ("{done} of {total} done", "{done} of {total} done");
     counted notes_count = ("1 note", "{n} notes");
     counted notebooks_count = ("1 notebook", "{n} notebooks");
     counted entries_count = ("1 entry", "{n} entries");
     counted tags_count = ("1 tag", "{n} tags");
     counted selected_count = ("1 selected", "{n} selected");
-    counted versions_summary = ("1 earlier version", "{n} earlier versions");
 
     plain menu_more = ("More", "More");
     plain menu_open = ("Open", "Open");
@@ -73,7 +90,7 @@ catalog! {
     plain menu_merge = ("Merge", "Merge");
     plain menu_share = ("Share", "Share");
     plain menu_select = ("Select", "Select");
-    plain menu_versions = ("Earlier versions", "Earlier versions");
+    plain menu_versions = ("History", "History");
     plain menu_attachments = ("Attachments", "Attachments");
     plain menu_linked = ("Linked to", "Linked to");
     plain missing_title = ("No note called {title}", "No note called {title}");
@@ -123,8 +140,4 @@ catalog! {
     plain merge_confirm_body = ("Everything tagged “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.", "Everything tagged “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.");
     plain merge_confirm_action = ("Merge tags", "Merge tags");
 
-    plain noun_note = ("note", "note");
-    plain noun_person = ("person", "person");
-    plain noun_document = ("document", "document");
-    plain noun_item = ("item", "item");
 }

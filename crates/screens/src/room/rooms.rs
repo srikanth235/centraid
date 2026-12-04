@@ -94,7 +94,6 @@ const RESUMABLE_DRAFTS: &[(&str, &str)] = &[
     ("folder", "docs/folders/new"),
     ("document", "docs/new-text"),
     ("person", "people/new"),
-    ("task", "reminders/new"),
     ("event", "calendar/new"),
     ("calendar", "calendar/calendars/new"),
     ("txn", "money/new"),
@@ -160,12 +159,6 @@ fn draft_route(kind: &str, fields: &serde_json::Map<String, serde_json::Value>) 
                         .strip_prefix("docs/new-text/in/")
                         .is_some_and(one_route_segment)
             }
-            "task" => {
-                route == *base
-                    || route
-                        .strip_prefix("reminders/new/list/")
-                        .is_some_and(one_route_segment)
-            }
             "event" => {
                 route == *base
                     || route
@@ -183,12 +176,6 @@ fn draft_route(kind: &str, fields: &serde_json::Map<String, serde_json::Value>) 
         }
     }
     match kind {
-        "task" => fields
-            .get("parent_id")
-            .and_then(serde_json::Value::as_str)
-            .filter(|id| one_route_segment(id))
-            .map(|id| format!("reminders/new/list/{id}"))
-            .or_else(|| Some((*base).to_owned())),
         // A checkpoint editor belongs to one account. Never open the incomplete route family
         // root when a saved draft has lost its account context.
         "checkpoint" => fields
@@ -896,10 +883,14 @@ impl Rooms {
         tables: impl IntoIterator<Item = &'a str>,
     ) -> Vec<Shown> {
         let written: Vec<&str> = tables.into_iter().collect();
-        let search_completion = written
+        let search_completions: Vec<_> = written
             .iter()
-            .find_map(|s| s.strip_prefix("search_complete:"))
-            .and_then(|s| s.parse::<u64>().ok());
+            .filter_map(|s| {
+                s.strip_prefix("search_complete:")
+                    .and_then(|s| s.parse::<u64>().ok())
+            })
+            .collect();
+        let has_writes = written.iter().any(|s| !s.starts_with("search_complete:"));
         let mut shown = Vec::new();
         let tabs: Vec<String> = self.stacks.keys().cloned().collect();
         for tab in tabs {
@@ -916,23 +907,23 @@ impl Rooms {
                 if secret_source_changed {
                     clear_chat_entry(entry, Some(door));
                 }
-                if let Some(channel) = search_completion {
-                    if entry.ui.search_pending
-                        && channel == entry.ui.search_channel
-                        && door.search_ready_channel() == Some(channel)
-                    {
-                        top_changed |= index == last;
-                    }
+                let channel = entry.ui.search_channel;
+                if entry.ui.search_pending
+                    && search_completions.contains(&channel)
+                    && door.search_ready(channel)
+                {
+                    top_changed |= index == last;
+                }
+                if !has_writes {
                     continue;
                 }
                 if entry.reads.intersects(written.iter().copied())
                     || entry.watched.iter().any(|table| written.contains(table))
                     || secret_source_changed
                     || entry.ui.search_pending
-                    || (written.contains(&"search_index") && entry.ui.search_open())
+                    || (entry.ui.search_open() && !written.is_empty())
                 {
-                    // A covered screen keeps its UI cache. Invalidate it too so returning
-                    // to an open search cannot resurrect a row that another room changed.
+                    door.search_cancel(entry.ui.search_channel);
                     entry.ui.refresh_search();
                     top_changed |= index == last;
                 }
@@ -1559,14 +1550,14 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
             Then::Rebuild
         }
         Handler::SearchClose => {
-            door.search_invalidate();
+            door.search_cancel(entry.ui.search_channel);
             entry.ui.close_search();
             Then::Rebuild
         }
         Handler::SearchTerm => {
             if let Input::Text(term) = input {
                 if term.is_empty() {
-                    door.search_invalidate();
+                    door.search_cancel(entry.ui.search_channel);
                 }
                 entry.ui.set_term(term);
             }
@@ -1617,7 +1608,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
             }
         }
         Handler::Tag(tag) if tag == "retry" && entry.ui.search_open() => {
-            door.search_invalidate();
+            door.search_cancel(entry.ui.search_channel);
             entry.ui.refresh_search();
             own(entry, &tag, input, door)
         }
@@ -1839,12 +1830,12 @@ mod hue_tests {
 
     #[derive(Default)]
     struct TestDoor {
-        ready: Option<u64>,
+        ready: Vec<u64>,
     }
 
     impl Door for TestDoor {
-        fn search_ready_channel(&self) -> Option<u64> {
-            self.ready
+        fn search_ready(&self, channel: u64) -> bool {
+            self.ready.contains(&channel)
         }
 
         fn undo_generation(&self) -> u64 {
@@ -1926,13 +1917,13 @@ mod hue_tests {
         assert!(
             rooms
                 .changed(
-                    &TestDoor { ready: Some(a) },
+                    &TestDoor { ready: vec![a] },
                     [&*format!("search_complete:{b}")]
                 )
                 .is_empty()
         );
         let updated = rooms.changed(
-            &TestDoor { ready: Some(b) },
+            &TestDoor { ready: vec![b] },
             [&*format!("search_complete:{b}")],
         );
         assert_eq!(updated.len(), 1);
@@ -1946,11 +1937,36 @@ mod hue_tests {
         assert!(
             rooms
                 .changed(
-                    &TestDoor { ready: Some(b) },
+                    &TestDoor { ready: vec![b] },
                     [&*format!("search_complete:{a}")]
                 )
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn coalesced_search_completions_and_commits_refresh_every_affected_room() {
+        let mut rooms =
+            Rooms::new(Registry::new().exact("pending-search", || Box::new(PendingSearch)));
+        let door = TestDoor::default();
+        rooms
+            .open(&door, "pending-search", "first", true)
+            .expect("first");
+        rooms
+            .open(&door, "pending-search", "second", true)
+            .expect("second");
+        let a = rooms.stacks["first"][0].ui.search_channel;
+        let b = rooms.stacks["second"][0].ui.search_channel;
+        let first = format!("search_complete:{a}");
+        let second = format!("search_complete:{b}");
+        let ready = TestDoor { ready: vec![a, b] };
+        assert_eq!(
+            rooms
+                .changed(&ready, [first.as_str(), second.as_str()])
+                .len(),
+            2
+        );
+        assert_eq!(rooms.changed(&ready, [first.as_str(), "entity"]).len(), 2);
     }
 
     #[test]

@@ -64,7 +64,7 @@ impl Fixture {
                     &SqliteDoor::open(c, self.vault.words()).expect("door"),
                     &Job {
                         channel: 0,
-                        request: SearchRequest::across(Vec::<String>::new(), query, 3),
+                        request: SearchRequest::across(Vec::<String>::new(), query, 4),
                         home: true,
                     },
                     false,
@@ -800,4 +800,234 @@ fn empty_mentions_order_by_the_last_edit_independently_of_item_date() {
         .commit(|tx| tx.touch(&edited, "2080-01-01T00:00:00.000Z"))
         .expect("edit person");
     assert_eq!(f.search(&SearchRequest::mentions("", 8))[0].id, edited);
+}
+
+#[test]
+fn linked_queries_combine_the_target_name_and_source_words() {
+    let f = Fixture::new();
+    let p = f.person("Priya");
+    let n = f.note("Trip plan", "orchard");
+    f.vault
+        .commit(|tx| {
+            tx.connection().execute(
+                "INSERT INTO edge(from_id,rel,to_id,created_at) VALUES(?1,'about',?2,1)",
+                params![
+                    centraid_vault::id::parse_id_bytes(&n)?,
+                    centraid_vault::id::parse_id_bytes(&p)?
+                ],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    for word in ["priya", "orchard", "priya orchard"] {
+        let rows = f.search(&SearchRequest::new("person", word, 10));
+        eprintln!(
+            "People query {word:?}: {:?}",
+            rows.iter().map(|t| &t.title).collect::<Vec<_>>()
+        );
+        assert!(rows.iter().any(|r| r.id == p), "{word:?} lost Priya");
+    }
+}
+
+#[test]
+fn scoped_home_search_keeps_four_results_per_app() {
+    let f = Fixture::new();
+    for n in 0..4 {
+        f.note(&format!("Lisbon {n}"), "trip");
+    }
+    let ordinary = f.home("lisbon");
+    let scoped = f.home("notes lisbon");
+    eprintln!(
+        "Notes home group sizes: unscoped {} scoped {}",
+        ordinary.page.rows.len(),
+        scoped.page.rows.len()
+    );
+    assert_eq!(ordinary.page.rows.len(), 4);
+    assert_eq!(scoped.page.rows.len(), 4);
+}
+
+#[test]
+fn thread_regeneration_replaces_searchable_words_at_the_same_ordinal() {
+    let f = Fixture::new();
+    let id = f.vault.ids().next();
+    let bytes = centraid_vault::id::parse_id_bytes(&id).expect("id");
+    f.vault.commit(|tx| {
+        tx.insert_entity(&id, Kind::Thread, "Conversation", &f.vault.clock().now_text())?;
+        tx.connection().execute("INSERT INTO thread(id) VALUES(?1)", [bytes])?;
+        tx.connection().execute("INSERT INTO message(thread_id,ordinal,role,text,outcome,created_at,updated_at) VALUES(?1,0,'user','quartz','sent',1,1)",[bytes])?;
+        Ok(())
+    }).expect("turn");
+    assert_eq!(
+        f.search(&SearchRequest::new("thread", "quartz", 10)).len(),
+        1
+    );
+    f.vault.commit(|tx| {
+        tx.mark_for_index(&id);
+        tx.connection().execute("DELETE FROM message WHERE thread_id=?1", [bytes])?;
+        tx.connection().execute("INSERT INTO message(thread_id,ordinal,role,text,outcome,created_at,updated_at) VALUES(?1,0,'user','zircon','sent',1,1)",[bytes])?;
+        Ok(())
+    }).expect("replacement");
+    assert!(
+        f.search(&SearchRequest::new("thread", "quartz", 10))
+            .is_empty()
+    );
+    assert_eq!(
+        f.search(&SearchRequest::new("thread", "zircon", 10)).len(),
+        1
+    );
+}
+
+#[test]
+fn short_prefix_transpositions_find_complete_words() {
+    let f = Fixture::new();
+    let id = f.note("Budget", "planning");
+    f.note("планета", "astronomy");
+    f.vault
+        .read(|c| {
+            let door = SqliteDoor::open(c, f.vault.words()).expect("door");
+            assert_eq!(
+                door.correct(&Principal::Owner, &["note"], "bdug")
+                    .expect("correction"),
+                Some("budget".to_owned())
+            );
+            assert_eq!(
+                door.correct(&Principal::Owner, &["note"], "плзн")
+                    .expect("Unicode correction"),
+                Some("планета".to_owned())
+            );
+            Ok(())
+        })
+        .expect("read");
+    assert_eq!(
+        f.search(&SearchRequest::new("note", "budget", 10))[0].id,
+        id
+    );
+}
+
+#[test]
+fn snippets_remove_link_syntax_before_calculating_utf16_offsets() {
+    let f = Fixture::new();
+    f.note("Garden", "🌿 see [[Priya]] near [[Lisbon]]");
+    let rows = f.search(&SearchRequest::new("note", "priya", 10));
+    assert!(!rows[0].snippet.contains("[["));
+    let range = &rows[0].snippet_highlights[0];
+    let text: Vec<_> = rows[0].snippet.encode_utf16().collect();
+    assert_eq!(
+        String::from_utf16(&text[range.start as usize..(range.start + range.length) as usize])
+            .expect("highlight"),
+        "Priya"
+    );
+}
+
+#[test]
+fn continuation_uses_the_ranked_slab_without_repeating_sql_work() {
+    let f = Fixture::new();
+    for n in 0..25 {
+        f.note(&format!("Garden {n:02}"), "orchard");
+    }
+    f.vault
+        .read(|connection| {
+            let door = SqliteDoor::open(connection, f.vault.words()).expect("door");
+            let mut request = SearchRequest::new("note", "garden", 10);
+            let Answer::Data { page, .. } =
+                door.query(&Principal::Owner, &request).expect("first page")
+            else {
+                panic!("data")
+            };
+            assert!(door.stats().reranked_rows >= 25);
+            request.page.after = Some(page.next.expect("continuation"));
+            let Answer::Data { page, .. } =
+                door.query(&Principal::Owner, &request).expect("next page")
+            else {
+                panic!("data")
+            };
+            assert_eq!(page.rows.len(), 10);
+            assert_eq!(door.stats().reranked_rows, 0);
+            assert_eq!(door.stats().identity_rows, 0);
+            assert_eq!(door.stats().prose_rows, 0);
+            Ok(())
+        })
+        .expect("read");
+}
+
+#[test]
+fn a_large_thread_does_not_leave_other_literal_or_corrected_threads_unreachable() {
+    let f = Fixture::new();
+    let mut wanted = HashSet::new();
+    for (n, (count, term)) in [
+        (405, "budegt"),
+        (1, "budegt"),
+        (1, "budget"),
+        (1, "budget"),
+        (1, "budget"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = f.vault.ids().next();
+        let bytes = centraid_vault::id::parse_id_bytes(&id).expect("id");
+        f.vault.commit(|tx| {
+            tx.insert_entity(&id, Kind::Thread, &format!("Conversation {n}"), &f.vault.clock().now_text())?;
+            tx.connection().execute("INSERT INTO thread(id) VALUES(?1)", [bytes])?;
+            for ordinal in 0..count {
+                tx.connection().execute("INSERT INTO message(thread_id,ordinal,role,text,outcome,created_at,updated_at) VALUES(?1,?2,'user',?3,'sent',1,1)", params![bytes,ordinal,term])?;
+            }
+            Ok(())
+        }).expect("thread");
+        wanted.insert(id);
+    }
+    f.vault
+        .read(|connection| {
+            let door = SqliteDoor::open(connection, f.vault.words()).expect("door");
+            let mut job = Job {
+                channel: 1,
+                home: false,
+                request: SearchRequest::new("thread", "budegt", 3),
+            };
+            let mut found = HashSet::new();
+            for _ in 0..16 {
+                let batch = centraid_search::runner::load(&door, &job, false).expect("batch");
+                for row in batch.page.rows {
+                    assert!(found.insert(row.id), "a thread appears once");
+                }
+                job.request.page.after = batch.page.next;
+                if job.request.page.after.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(found, wanted);
+            Ok(())
+        })
+        .expect("read");
+}
+
+#[test]
+fn notebook_title_fragments_cannot_fill_the_notes_candidate_budget() {
+    let f = Fixture::new();
+    let id = f.note("Accommodation", "journey");
+    f.vault
+        .commit(|tx| {
+            for n in 0..220 {
+                let id = f.vault.ids().next();
+                tx.insert_entity(
+                    &id,
+                    Kind::Notebook,
+                    &format!("Accommodation {n}"),
+                    &f.vault.clock().now_text(),
+                )?;
+                tx.connection().execute(
+                    "INSERT INTO container(id,kind) VALUES(?1,'notebook')",
+                    [centraid_vault::id::parse_id_bytes(&id)?],
+                )?;
+            }
+            Ok(())
+        })
+        .expect("notebooks");
+    assert!(
+        f.home("commodation")
+            .page
+            .rows
+            .iter()
+            .any(|row| row.id == id)
+    );
 }

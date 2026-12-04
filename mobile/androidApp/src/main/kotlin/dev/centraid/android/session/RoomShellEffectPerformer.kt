@@ -20,6 +20,7 @@ internal class RoomShellEffectPerformer(
         effect.owner_check != null -> run(effect)
         effect.share != null -> run(effect)
         effect.save_file != null -> run(effect)
+        effect.preview_file != null -> run(effect)
         effect.pick_file != null -> run(effect)
         effect.pick_photo != null -> run(effect)
         effect.scan_document != null -> run(effect)

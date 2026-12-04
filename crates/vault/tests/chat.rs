@@ -551,10 +551,23 @@ fn a_retry_replaces_the_last_turn_and_only_that_one() {
     let thread = chat(&w, "first");
     turn(&w, Some(&thread), "second", answered("two"));
     let mut again = json!({ "thread_id": thread, "replace_last": true,
-        "turn": { "question": { "text": "second" }, "answer": answered("two, again") } });
+        "turn": { "question": { "text": "replacement" }, "answer": answered("two, again") } });
     again["turn"]["question"]["attachments"] =
         json!([{ "form": "image", "label": "x", "thumbnail_data_uri": PIXEL_A }]);
     w.ok("thread.save_turn", again);
+    w.vault()
+        .read(|connection| {
+            for (term, expected) in [("second", 0), ("replacement", 1)] {
+                let count = connection.query_row(
+                    "SELECT count(*) FROM ix.search WHERE search MATCH ?1",
+                    [format!("{{scope}}:k_thread AND {{body}}:{term}")],
+                    |row| row.get::<_, i64>(0),
+                )?;
+                assert_eq!(count, expected, "{term}");
+            }
+            Ok(())
+        })
+        .expect("regenerated index");
     assert_eq!(
         count(
             &w,

@@ -46,7 +46,7 @@ fn judged_queries_across_apps_and_scripts_keep_the_answer_in_the_top_three() {
                 params![
                     j.n,
                     centraid_ontology::text::fold_like_index(&j.title),
-                    format!("k_{}", j.kind)
+                    format!("k_{}|", j.kind)
                 ],
             )
             .expect("title grams");

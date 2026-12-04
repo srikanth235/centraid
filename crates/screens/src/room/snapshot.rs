@@ -383,6 +383,7 @@ fn action_of(out: &mut Out, depth: usize, name: &str, action: &wire::RoomAction)
             ("", q(&action.label)),
             ("sym", q(&action.symbol())),
             ("destructive", flag(action.destructive)),
+            ("primary", set(action.primary)),
             ("disabled", flag(!action.enabled)),
             ("", sel(&action.selector_id)),
         ],
@@ -1354,7 +1355,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 out.line(
                     depth + 1,
                     "section",
-                    &[("", q(&section.heading)), ("day", q(&section.day))],
+                    &[("", q(&section.heading)), ("date", q(&section.date))],
                 );
                 for tile in &section.tiles {
                     out.line(
@@ -1371,7 +1372,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                                     .map(|thumb| thumb.r#ref.as_str())
                                     .unwrap_or_default()),
                             ),
-                            ("aspect", num(tile.aspect_milli)),
                             ("a11y", q(&tile.a11y_label)),
                             ("duration", q(&tile.duration_label)),
                             ("starred", flag(tile.starred)),
@@ -1408,6 +1408,32 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 }
                 if let Some(menu) = &viewer.menu {
                     menu_of(out, depth + 2, menu);
+                }
+                if let Some(info) = &viewer.info {
+                    out.line(
+                        depth + 2,
+                        "info",
+                        &[("when", q(&info.when_line)), ("file", q(&info.file_name))],
+                    );
+                    if let Some(field) = &info.caption {
+                        field_of(out, depth + 3, field);
+                    }
+                    if let Some(adjust) = &info.adjust {
+                        action_of(out, depth + 3, "adjust", adjust);
+                    }
+                    if let Some(camera) = &info.camera {
+                        out.line(
+                            depth + 3,
+                            "camera",
+                            &[
+                                ("model", q(&camera.model)),
+                                ("format", q(&camera.format)),
+                                ("lens", q(&camera.lens)),
+                                ("size", q(&camera.size_line)),
+                                ("exposure", q(&camera.exposure.join(" · "))),
+                            ],
+                        );
+                    }
                 }
                 for detail in &viewer.details {
                     block_of(out, depth + 2, detail);
@@ -1628,6 +1654,8 @@ fn rich_of(out: &mut Out, depth: usize, lines: &[wire::RoomRichLine]) {
                 wire::RoomRichSpanKind::Link => "link",
                 wire::RoomRichSpanKind::Mention => "mention",
                 wire::RoomRichSpanKind::Missing => "missing",
+                wire::RoomRichSpanKind::Added => "added",
+                wire::RoomRichSpanKind::Removed => "removed",
                 _ => "text",
             };
             out.line(

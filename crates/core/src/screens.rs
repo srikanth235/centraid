@@ -1004,6 +1004,13 @@ impl crate::rooms::RoomCtx for HandleState {
         self.search_runner.invalidate();
     }
 
+    fn search_cancel(&self, channel: u64) {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::search_cancel(&*front, channel);
+        }
+        self.search_runner.cancel(channel);
+    }
+
     fn search_latest(
         &self,
         job: &centraid_search::runner::Job,
@@ -1015,6 +1022,13 @@ impl crate::rooms::RoomCtx for HandleState {
         Some(self.search_runner.submit(self.path(), job, move |channel| {
             changes.tables_changed(&[format!("search_complete:{channel}")]);
         }))
+    }
+
+    fn search_ready(&self, channel: u64) -> bool {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::search_ready(&*front, channel);
+        }
+        self.search_runner.is_ready(channel)
     }
 
     fn search_ready_channel(&self) -> Option<u64> {

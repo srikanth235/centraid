@@ -115,10 +115,10 @@ fn fixture() -> Connection {
                 let mask = centraid_vault::index::kind_mask(kind);
                 lexicon.execute(params![rowid, term, mask]).expect("word");
                 count.execute(params![term, mask]).expect("kind count");
-                gram.execute(params![-rowid, term, format!("k_{}", kind.as_str())])
+                gram.execute(params![-rowid, term, format!("k_{}|", kind.as_str())])
                     .expect("word grams");
             }
-            gram.execute(params![n, title, format!("k_{}", kind.as_str())])
+            gram.execute(params![n, title, format!("k_{}|", kind.as_str())])
                 .expect("title grams");
         }
     }

@@ -81,7 +81,7 @@ enum StateColor: CaseIterable {
 /// no file of its own draws at the nearest face that has one (700 draws at the semibold file).
 /// Each rung scales with Dynamic Type through the same path as every other role.
 enum KitType: String, CaseIterable {
-    case title, hero, section, row, meta, group, badge
+    case title, hero, section, row, meta, group, badge, hour, ampm, cell
 
     /// The role name `Theme.style` resolves.
     var role: String { "kit\(rawValue.prefix(1).uppercased())\(rawValue.dropFirst())" }
@@ -95,6 +95,9 @@ enum KitType: String, CaseIterable {
         case .meta: CentraidScale.metaSize
         case .group: CentraidScale.groupSize
         case .badge: CentraidScale.badgeSize
+        case .hour: CentraidScale.hourSize
+        case .ampm: CentraidScale.ampmSize
+        case .cell: CentraidScale.cellSize
         }
     }
 
@@ -107,6 +110,9 @@ enum KitType: String, CaseIterable {
         case .meta: CentraidScale.metaWeight
         case .group: CentraidScale.groupWeight
         case .badge: CentraidScale.badgeWeight
+        case .hour: CentraidScale.hourWeight
+        case .ampm: CentraidScale.ampmWeight
+        case .cell: CentraidScale.cellWeight
         }
     }
 
@@ -119,6 +125,9 @@ enum KitType: String, CaseIterable {
         case .meta: CentraidScale.metaCaps
         case .group: CentraidScale.groupCaps
         case .badge: CentraidScale.badgeCaps
+        case .hour: CentraidScale.hourCaps
+        case .ampm: CentraidScale.ampmCaps
+        case .cell: CentraidScale.cellCaps
         }
     }
 
@@ -258,8 +267,8 @@ struct KitTile: View {
 
 extension View {
     /// TEXT THAT HOLDS AT `xxxLarge` (#1202), for a badge or a chart's axis words. A status chip is
-    /// a capsule of capitals, and at the largest text "COMPROMISED" is wider than the row it sits
-    /// in and was cut to "COMPR..."; a chart's labels sit in a column a fixed fraction of the
+    /// a capsule, and at the largest text "Compromised" is wider than the row it sits in and was
+    /// cut to "Compr..."; a chart's labels sit in a column a fixed fraction of the
     /// card wide. Held at the size the LargeText board draws, the word is whole and still larger
     /// than body text; the band's labels and the calendar grids hold the same way. Totals and
     /// every figure a member reads in a row do not hold: they stay whole by wrapping or shrinking.

@@ -20,7 +20,7 @@ use std::sync::{
 
 pub const TAIL_ROWS: usize = 300;
 pub const IDENTITY_ROWS: usize = 200;
-pub const EARLIER_STAGE: i64 = 1_000_000;
+const MAX_SLABS_PER_PAGE: usize = 8;
 pub const VM_STEP_BUDGET: u64 = 5_000_000;
 const EXACT_RANK: f64 = -1e90;
 const RELATION_SOURCE: &str =
@@ -73,16 +73,21 @@ struct Cursor {
     identity_target: i64,
     prose_id: i64,
     #[serde(default)]
+    part_id: i64,
+    #[serde(default)]
+    part_target: i64,
+    #[serde(default)]
     prose_target: i64,
     #[serde(default)]
     gram_id: i64,
     past_id: i64,
-    stage: u64,
-    after_score: Option<i64>,
-    after_id: String,
-    #[serde(default)]
-    after_earlier: bool,
     query: String,
+    #[serde(default)]
+    pending: Vec<Target>,
+    #[serde(default)]
+    range: Option<ScoreRange>,
+    #[serde(default)]
+    exhausted: bool,
 }
 
 #[derive(Clone)]
@@ -102,7 +107,7 @@ struct Candidate {
     earlier: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 struct ScoreRange {
     newest: i64,
     strongest: f64,
@@ -122,6 +127,9 @@ impl ScoreRange {
                 range.strongest = range.strongest.max(-candidate.rank);
                 range.weakest = range.weakest.min(-candidate.rank);
             }
+        }
+        if !range.weakest.is_finite() {
+            range.weakest = range.strongest;
         }
         range
     }
@@ -224,7 +232,6 @@ impl<'a> SqliteDoor<'a> {
         );
         let mut next = Cursor {
             query: cursor.query.clone(),
-            stage: cursor.stage + 1,
             gram_id: cursor.gram_id,
             ..Cursor::default()
         };
@@ -247,17 +254,15 @@ impl<'a> SqliteDoor<'a> {
             } else {
                 cursor.prose_id
             };
+
             let boundary = if boundary == 0 && !identity_leg {
                 i64::MAX
             } else {
                 boundary
             };
-            let meta_order = if identity_leg {
-                "rank DESC,rowid DESC"
-            } else {
-                "rowid ASC"
-            };
+            let part_boundary = cursor.part_id;
             let full = self.expression(request, kinds, "title facets body context")?;
+            let rank_boundary = cursor.identity_rank;
             let target_boundary = if identity_leg {
                 cursor.identity_target
             } else {
@@ -292,24 +297,42 @@ impl<'a> SqliteDoor<'a> {
                 )
             } else {
                 format!(
-                    "raw AS MATERIALIZED (SELECT rowid,rank FROM ix.search
-                    WHERE search MATCH ?1 AND rank MATCH 'bm25(0,10,5,1.5,0.5)'
-                    {seek} LIMIT ?4)"
+                    "raw AS MATERIALIZED (
+                        SELECT rowid,rank FROM (SELECT rowid,rank FROM ix.search
+                            WHERE search MATCH ?1 AND rank MATCH 'bm25(0,10,5,1.5,0.5)' AND rowid>0
+                            {seek} LIMIT (?4/2))
+                        UNION ALL SELECT rowid,rank FROM (SELECT rowid,rank FROM ix.search
+                            WHERE search MATCH ?1 AND rank MATCH 'bm25(0,10,5,1.5,0.5)' AND rowid<0
+                              AND (rowid<{part_boundary} OR (rowid={part_boundary} AND {part_target}>0))
+                            ORDER BY rowid DESC LIMIT (?4/2)))",
+                    part_target=cursor.part_target
                 )
             };
+            let last_part = if identity_leg {
+                "0".to_owned()
+            } else {
+                format!("coalesce((SELECT min(rowid) FROM raw WHERE rowid<0),{part_boundary})")
+            };
+            let last_source = if identity_leg {
+                "coalesce((SELECT rowid FROM raw ORDER BY rank DESC,rowid DESC LIMIT 1),?3)"
+            } else {
+                "coalesce((SELECT min(rowid) FROM raw WHERE rowid>0),?3)"
+            };
             let sql=format!("WITH {raw},
-                sources AS MATERIALIZED (SELECT raw.rowid rid,raw.rank,s.*,coalesce(p.body,s.body_text) match_body,CASE WHEN p.page>0 THEN json_set(s.summary_json,'$.page',p.page) ELSE s.summary_json END match_summary FROM raw LEFT JOIN search_part p ON raw.rowid<0 AND p.rowid=-raw.rowid JOIN search_entry s ON s.rowid=CASE WHEN raw.rowid<0 THEN p.entity_n ELSE raw.rowid END
-                WHERE NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=s.rowid) AND raw.rowid=(SELECT rowid FROM search WHERE search MATCH (?5 || ' AND {{scope}}:e_' || s.rowid) ORDER BY rowid DESC LIMIT 1)),
-                meta AS (SELECT count(*) size,coalesce((SELECT rank FROM raw ORDER BY rank DESC,rowid DESC LIMIT 1),?2) last_rank,coalesce((SELECT rowid FROM raw ORDER BY {meta_order} LIMIT 1),?3) last_id FROM raw),
+                source_rows AS MATERIALIZED (SELECT raw.rowid rid,raw.rank,s.*,coalesce(p.body,s.body_text) match_body,CASE WHEN p.page>0 THEN json_set(s.summary_json,'$.page',p.page) ELSE s.summary_json END match_summary FROM raw LEFT JOIN search_part p ON raw.rowid<0 AND p.rowid=-raw.rowid JOIN search_entry s ON s.rowid=CASE WHEN raw.rowid<0 THEN p.entity_n ELSE raw.rowid END
+                WHERE NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=s.rowid)),
+                dedup AS MATERIALIZED (SELECT max(rid) chosen,* FROM source_rows GROUP BY rowid),
+                sources AS MATERIALIZED (SELECT * FROM dedup s WHERE rid>0 OR rid=(SELECT rowid FROM search WHERE search MATCH (?5 || ' AND {{scope}}:e_' || s.rowid) ORDER BY rowid DESC LIMIT 1)),
+                meta AS (SELECT count(*) size,coalesce((SELECT rank FROM raw ORDER BY rank DESC,rowid DESC LIMIT 1),?2) last_rank,{last_source} last_id,{last_part} last_part FROM raw),
                 expanded AS (SELECT s.rowid n,s.id,s.kind,s.display_title,s.facets,s.match_body,s.context_text,s.match_summary,s.sort_at,s.flags,s.rank,'' source,s.rid FROM sources s
                 UNION ALL SELECT t.rowid,t.id,t.kind,t.display_title,t.facets,s.match_body,s.context_text,t.summary_json,t.sort_at,t.flags,s.rank,s.display_title,s.rid FROM sources s JOIN main.edge l ON l.from_id=s.id AND {RELATION_SOURCE} JOIN search_entry t ON t.id=l.to_id WHERE t.kind!='locker_item' AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=t.rowid) AND s.rid=(SELECT rowid FROM search WHERE search MATCH (?5||' AND {{scope}}:r_'||t.rowid) ORDER BY rowid DESC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (?5||' AND {{scope}}:e_'||t.rowid))),
-                chosen AS MATERIALIZED (SELECT * FROM expanded WHERE kind IN ({kind_list}) AND (NOT ?7 OR flags & 2=0) AND (rid<>?3 OR n>?6) ORDER BY {expanded_order} LIMIT {cap})
-                SELECT e.*,m.size,m.last_rank,m.last_id,(SELECT count(*) FROM chosen),(SELECT rank FROM chosen ORDER BY {expanded_last} LIMIT 1),(SELECT rid FROM chosen ORDER BY {expanded_last} LIMIT 1),(SELECT n FROM chosen ORDER BY {expanded_last} LIMIT 1) FROM meta m LEFT JOIN chosen e ON true");
+                chosen AS MATERIALIZED (SELECT * FROM expanded WHERE kind IN ({kind_list}) AND (NOT ?7 OR flags & 2=0) AND (rid<>?3 OR n>?6) AND (rid<>{part_boundary} OR n>{part_target}) ORDER BY {expanded_order} LIMIT {cap})
+                SELECT e.*,m.size,m.last_rank,m.last_id,(SELECT count(*) FROM chosen),(SELECT rank FROM chosen ORDER BY {expanded_last} LIMIT 1),(SELECT rid FROM chosen ORDER BY {expanded_last} LIMIT 1),(SELECT n FROM chosen ORDER BY {expanded_last} LIMIT 1)  ,m.last_part FROM meta m LEFT JOIN chosen e ON true", part_target=cursor.part_target);
             let mut stmt = self.connection.prepare_cached(&sql).map_err(sqlite)?;
             let limit = cap as i64;
             let common = params![
                 expression,
-                cursor.identity_rank,
+                rank_boundary,
                 boundary,
                 limit,
                 full,
@@ -323,14 +346,18 @@ impl<'a> SqliteDoor<'a> {
                 ))
                 .map_err(sqlite)?;
             let mut count = 0;
-            let mut last_rank = cursor.identity_rank;
+            let mut last_rank = rank_boundary;
             let mut last_id = boundary;
             let mut last_target = 0;
             let mut chosen_count = 0;
+            let mut last_part = cursor.part_id;
+            let mut source_boundary = boundary;
             while let Some(r) = rows.next().map_err(sqlite)? {
                 count = r.get::<_, i64>(13).map_err(sqlite)? as usize;
                 last_rank = r.get(14).map_err(sqlite)?;
                 last_id = r.get(15).map_err(sqlite)?;
+                source_boundary = last_id;
+                last_part = r.get(20).map_err(sqlite)?;
                 chosen_count = r.get::<_, i64>(16).map_err(sqlite)? as usize;
                 if chosen_count == cap {
                     last_rank = r.get(17).map_err(sqlite)?;
@@ -372,8 +399,19 @@ impl<'a> SqliteDoor<'a> {
                 next.identity_id = last_id;
                 next.identity_target = last_target;
             } else {
-                next.prose_id = last_id;
-                next.prose_target = last_target;
+                next.prose_id = source_boundary;
+                next.part_id = last_part;
+                if chosen_count == cap {
+                    if last_id > 0 {
+                        next.prose_id = last_id;
+                        next.prose_target = last_target;
+                        next.part_id = cursor.part_id;
+                        next.part_target = cursor.part_target;
+                    } else {
+                        next.part_id = last_id;
+                        next.part_target = last_target;
+                    }
+                }
             }
             let mut stats = self.stats.get();
             if identity_leg {
@@ -382,7 +420,7 @@ impl<'a> SqliteDoor<'a> {
                 stats.prose_rows = count;
             }
             self.stats.set(stats);
-            more |= count >= cap || chosen_count >= cap;
+            more |= count >= if identity_leg { cap } else { cap / 2 } || chosen_count >= cap;
         }
         let capacity = IDENTITY_ROWS.saturating_sub(identity_used);
         if capacity > 0 {
@@ -528,7 +566,6 @@ impl<'a> SqliteDoor<'a> {
         &self,
         request: &SearchRequest,
         candidates: Vec<Candidate>,
-        after: Option<&Cursor>,
         visible: usize,
         range: Option<ScoreRange>,
     ) -> Vec<Target> {
@@ -579,15 +616,6 @@ impl<'a> SqliteDoor<'a> {
                 .then(sb.cmp(sa))
                 .then(a.id.cmp(&b.id))
         });
-        if let Some(after) = after
-            && let Some(score) = after.after_score
-        {
-            ranked.retain(|(c, s)| {
-                c.earlier && !after.after_earlier
-                    || (c.earlier == after.after_earlier
-                        && (*s < score || (*s == score && c.id > after.after_id)))
-            });
-        }
         ranked
             .into_iter()
             .enumerate()
@@ -755,7 +783,7 @@ impl<'a> SqliteDoor<'a> {
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(sqlite)?;
         Ok(self
-            .targets(&request, rows, None, limit.min(8), None)
+            .targets(&request, rows, limit.min(8), None)
             .into_iter()
             .take(limit.min(8))
             .collect())
@@ -798,31 +826,39 @@ impl Search for SqliteDoor<'_> {
                     "the cursor belongs to another query".to_owned(),
                 ));
             }
-            let (candidates, next, more) = self.candidates(request, &kinds, &cursor)?;
-            let mut targets = self.targets(request, candidates, Some(&cursor), limit, None);
-            let mut continuation = None;
-            if targets.len() > limit {
-                targets.truncate(limit);
-                if let Some(last) = targets.last() {
-                    let within = Cursor {
-                        after_score: Some(last.score),
-                        after_id: last.id.clone(),
-                        after_earlier: last.in_earlier_version,
-                        ..cursor
-                    };
-                    continuation = Some(PageCursor {
-                        sort_key: serde_json::to_string(&within)
-                            .map_err(|e| SearchError::Sqlite(e.to_string()))?,
-                        pk: last.id.clone(),
-                    });
+            let mut cursor = cursor;
+            let mut targets = std::mem::take(&mut cursor.pending);
+            let mut more = !cursor.exhausted;
+            for _ in 0..MAX_SLABS_PER_PAGE {
+                if targets.len() >= limit || cursor.exhausted {
+                    break;
                 }
-            } else if more {
-                continuation = Some(PageCursor {
-                    sort_key: serde_json::to_string(&next)
-                        .map_err(|e| SearchError::Sqlite(e.to_string()))?,
-                    pk: String::new(),
-                });
+                let (candidates, mut next, has_more) = self.candidates(request, &kinds, &cursor)?;
+                let range = cursor
+                    .range
+                    .or_else(|| (!candidates.is_empty()).then(|| ScoreRange::of(&candidates)));
+                targets.extend(self.targets(request, candidates, MAX_MATCH_ROWS, range));
+                next.range = range;
+                next.exhausted = !has_more;
+                cursor = next;
+                more = has_more;
+                if !more {
+                    break;
+                }
             }
+            let pending = targets.split_off(limit.min(targets.len()));
+            let continuation = if more || !pending.is_empty() {
+                cursor.pending = pending;
+                Some(PageCursor {
+                    sort_key: serde_json::to_string(&cursor)
+                        .map_err(|e| SearchError::Sqlite(e.to_string()))?,
+                    pk: targets
+                        .last()
+                        .map_or_else(String::new, |last| last.id.clone()),
+                })
+            } else {
+                None
+            };
             Ok(Answer::Data {
                 page: Page {
                     rows: targets,
@@ -964,7 +1000,7 @@ impl Search for SqliteDoor<'_> {
             .then(|| ScoreRange::of(groups.iter().flatten()));
         let mut result = Vec::new();
         for (group, candidates) in groups.into_iter().enumerate() {
-            let mut hits = self.targets(&group_request, candidates, None, request.per_kind, range);
+            let mut hits = self.targets(&group_request, candidates, request.per_kind, range);
             hits.truncate(request.per_kind);
             if may_have_more[group] && hits.len() < request.per_kind {
                 let mut next =
@@ -1076,7 +1112,7 @@ fn fragment_expression(query: &str, kinds: &[Kind]) -> Option<String> {
         .join(" AND ");
     let scope = kinds
         .iter()
-        .map(|k| format!("\"k_{}\"", k.as_str()))
+        .map(|k| format!("\"k_{}|\"", k.as_str()))
         .collect::<Vec<_>>()
         .join(" OR ");
     Some(format!("text:({text}) AND kind:({scope})"))

@@ -1,8 +1,8 @@
 //! THE WIDGET FOLD (Home's board): which widgets, in what order, how much of the board each is owed
 //! and how they pack into rows. Pure over `RoomWidget`s, never over a read.
 //!
-//! Home is a grid of widgets on four columns, like the phone's own: a small widget is one column, a
-//! medium two, a large all four. Each app has one widget except Calendar, which has two: the day,
+//! Home is a grid of widgets on six columns: a small widget is two columns, a medium three, a large
+//! all six, so a row holds three smalls, two mediums or one large (owner, 2026-12-03). Each app has one widget except Calendar, which has two: the day,
 //! and what is owed today (Reminders). An app's widget wears that app's colour; the shells take it
 //! from `app_key`, and `widget_key` is the identity.
 //!
@@ -14,8 +14,8 @@
 use centraid_api_proto::core_v1 as wire;
 use wire::RoomWidgetSize as Size;
 
-/// Columns on the grid: a small widget takes one, a medium two, a large four.
-pub const COLUMNS: u32 = 4;
+/// Columns on the grid: a small widget takes two, a medium three, a large six.
+pub const COLUMNS: u32 = 6;
 
 /// The widget of what Reminders is owed today.
 pub const REMINDERS: &str = "reminders";
@@ -30,8 +30,8 @@ pub const CONTENT_ORDER: [&str; 9] = [
 #[must_use]
 pub fn span(size: Size) -> u32 {
     match size {
-        Size::Small | Size::Unspecified => 1,
-        Size::Medium => 2,
+        Size::Small | Size::Unspecified => 2,
+        Size::Medium => 3,
         Size::Large => COLUMNS,
     }
 }
@@ -41,16 +41,16 @@ pub fn span(size: Size) -> u32 {
 pub fn content_size(widget: &str) -> Size {
     match widget {
         "photos" => Size::Large,
-        "calendar" | REMINDERS | "notes" | "docs" => Size::Medium,
+        "calendar" | REMINDERS => Size::Medium,
         _ => Size::Small,
     }
 }
 
-/// Whether a widget holds a list, so it is two rows high: the calendar and the reminders. The
-/// photographs are a one-row strip.
+/// Whether a widget is two rows high: the calendar and the reminders, which hold lists, and the
+/// photographs' strip.
 #[must_use]
 pub fn is_tall(widget: &str) -> bool {
-    matches!(widget, "calendar" | REMINDERS)
+    matches!(widget, "calendar" | REMINDERS | "photos")
 }
 
 /// Put the widgets in the board's order, size each and cut them into rows.
@@ -149,8 +149,8 @@ mod tests {
             vec![
                 vec!["calendar", "reminders"],
                 vec!["photos"],
-                vec!["money", "health", "people", "locker"],
-                vec!["notes", "docs"],
+                vec!["money", "health", "people"],
+                vec!["locker", "notes", "docs"],
             ]
         );
     }
@@ -168,12 +168,10 @@ mod tests {
         };
         assert_eq!(shape("calendar"), (Size::Medium, true));
         assert_eq!(shape("reminders"), (Size::Medium, true));
-        assert_eq!(shape("photos"), (Size::Large, false));
-        for small in ["money", "health", "people", "locker"] {
+        assert_eq!(shape("photos"), (Size::Large, true));
+        for small in ["money", "health", "people", "locker", "notes", "docs"] {
             assert_eq!(shape(small), (Size::Small, false), "{small}");
         }
-        assert_eq!(shape("notes"), (Size::Medium, false));
-        assert_eq!(shape("docs"), (Size::Medium, false));
     }
 
     #[test]
@@ -212,14 +210,14 @@ mod tests {
             &["calendar", "photos", "money", "health", "notes"],
             State::Content,
         ));
-        // The photographs need the whole row, so the smalls come up beside the calendar rather
+        // The photographs need the whole row, so a small comes up beside the calendar rather
         // than leaving a hole.
         assert_eq!(
             ids(&folded.rows),
             vec![
-                vec!["calendar", "money", "health"],
+                vec!["calendar", "money"],
                 vec!["photos"],
-                vec!["notes"],
+                vec!["health", "notes"],
             ]
         );
     }

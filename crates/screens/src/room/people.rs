@@ -478,34 +478,49 @@ fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) 
     }
 }
 
-pub(super) fn reconnect_count(b: &mut Build<'_>, contacts_excluding_owner: usize) -> Option<usize> {
-    let roster_size = contacts_excluding_owner.checked_add(1)?;
-    if roster_size
-        > reads::ROSTER
-            .decl
-            .bound
-            .min(reads::DERIVED_CONTACTS.decl.bound)
-    {
-        return None;
-    }
-    let mut roster = b.run(&reads::ROSTER, &Args::new()).ok()?.rows;
-    with_derived_contacts(b, &mut roster);
+pub(super) fn reconnect_count(b: &mut Build<'_>) -> Option<usize> {
+    let now = b.door.now_ms();
     let today = b.door.today();
-    Some(
-        roster
-            .iter()
-            .filter(|person| {
-                let at = person.last_touch.as_deref().unwrap_or(&person.created_at);
-                let local = b.door.wall_time(at).unwrap_or_else(|| at.to_owned());
-                let since = days_between(local.get(..10).unwrap_or(&local), &today)
-                    .unwrap_or(0)
-                    .max(0);
+    let now_text = b
+        .door
+        .wall_time(&centraid_vault::clock::format_iso_ms(now))
+        .unwrap_or_default();
+    let base = Args::new()
+        .int("now", now)
+        .text(
+            "now_text",
+            now_text.get(..16).unwrap_or(&now_text).replace(' ', "T"),
+        )
+        .day("today", &today);
+    let mut args = base.clone();
+    let mut count = 0;
+    loop {
+        let answer = b.run(&reads::RECONNECT_PEOPLE, &args).ok()?;
+        for (mut person, contact) in answer.rows {
+            for at in [contact.event, contact.payment, contact.photo, contact.note]
+                .into_iter()
+                .flatten()
+            {
+                if person.last_touch.as_ref().is_none_or(|held| at > *held) {
+                    person.last_touch = Some(at);
+                }
+            }
+            let at = person.last_touch.as_deref().unwrap_or(&person.created_at);
+            let local = b.door.wall_time(at).unwrap_or_else(|| at.to_owned());
+            let since = days_between(local.get(..10).unwrap_or(&local), &today)
+                .unwrap_or(0)
+                .max(0);
+            count += usize::from(
                 person
                     .cadence_days
-                    .is_some_and(|cadence| cadence > 0 && since > cadence)
-            })
-            .count(),
-    )
+                    .is_some_and(|cadence| cadence > 0 && since > cadence),
+            );
+        }
+        let Some(next) = answer.next else {
+            return Some(count);
+        };
+        args = base.clone().after(next);
+    }
 }
 
 impl Circle {

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Photos viewer, strip of neighbours (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div data-theme="dark" style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; font-family: Geist, system-ui, sans-serif; color: var(--text-ink); background: var(--surface-page);">
+  <div style="display: flex; align-items: center; justify-content: space-between; padding: 56px 20px 8px;">
+    <a href="PhotosLibraryDark.dc.html" aria-label="Close" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></a>
+    <div style="text-align: center; padding: 6px 18px; border-radius: 24px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card);">
+      <div style="font-size: 16px; font-weight: 600;">4 November 2026</div>
+      <div style="font-size: 13px; color: var(--text-meta);">07:48 · Cubbon Park</div>
+    </div>
+    <button aria-label="More" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="var(--text-ink)" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg></button>
+  </div>
+  <div data-keep role="img" aria-label="Morning walk before work" style="position: absolute; left: 0; right: 0; top: 120px; bottom: 184px; background: linear-gradient(170deg, #B9D3A0 0%, #7FA866 35%, #5F8F4A 60%, #3E6B36 100%);"></div>
+  <div style="position: absolute; left: 0; right: 0; bottom: 96px; height: 76px; display: flex; align-items: center; justify-content: center; gap: 3px;" role="listbox" aria-label="Photos around this one">
+    <div data-keep role="option" aria-selected="false" aria-label="Photo" style="width: 22px; height: 50px; flex-shrink: 0; border-radius: 2px; background: linear-gradient(160deg, #F2C9A0, #D9784E 60%, #A84A3A);"></div>
+    <div data-keep role="option" aria-selected="false" aria-label="Photo" style="width: 22px; height: 50px; flex-shrink: 0; border-radius: 2px; background: linear-gradient(165deg, #D9C7A7, #A08560 55%, #6B5A40);"></div>
+    <div data-keep role="option" aria-selected="false" aria-label="Photo" style="width: 22px; height: 50px; flex-shrink: 0; border-radius: 2px; background: linear-gradient(190deg, #B9B2D8, #7A6AB0 60%, #4A3F7A);"></div>
+    <div data-keep role="option" aria-selected="false" aria-label="Photo" style="width: 22px; height: 50px; flex-shrink: 0; border-radius: 2px; background: linear-gradient(160deg, #9DBF8A, #4E7A3E);"></div>
+    <div data-keep role="option" aria-selected="false" aria-label="Photo" style="width: 22px; height: 50px; flex-shrink: 0; border-radius: 2px; background: linear-gradient(180deg, #F0B86A, #C46A4A 50%, #4A3F66);"></div>
+    <div data-keep role="option" aria-selected="false" aria-label="Photo" style="width: 22px; height: 50px; flex-shrink: 0; border-radius: 2px; background: linear-gradient(170deg, #E8A3C0, #C2366B 70%);"></div>
+    <div data-keep role="option" aria-selected="true" aria-label="Photo 7 of 41, current" style="width: 52px; height: 58px; flex-shrink: 0; border-radius: 4px; background: linear-gradient(170deg, #B9D3A0, #5F8F4A 55%, #3E6B36); outline: 2px solid var(--app-photos); outline-offset: 1px; margin: 0 6px;"></div>
+    <div data-keep role="option" aria-selected="false" aria-label="Photo" style="width: 22px; height: 50px; flex-shrink: 0; border-radius: 2px; background: linear-gradient(170deg, #B9D3A0, #5F8F4A 55%, #3E6B36);"></div>
+    <div data-keep role="option" aria-selected="false" aria-label="Photo" style="width: 22px; height: 50px; flex-shrink: 0; border-radius: 2px; background: linear-gradient(200deg, #CFE3F2, #5E8DB5 50%, #2F5577);"></div>
+    <div data-keep role="option" aria-selected="false" aria-label="Photo" style="width: 22px; height: 50px; flex-shrink: 0; border-radius: 2px; background: linear-gradient(150deg, #F3DC9A, #D9A23A 60%, #9A6A22);"></div>
+    <div data-keep role="option" aria-selected="false" aria-label="Photo" style="width: 22px; height: 50px; flex-shrink: 0; border-radius: 2px; background: linear-gradient(175deg, #E0A060, #B0602A 55%, #5A3A2A);"></div>
+    <div data-keep role="option" aria-selected="false" aria-label="Photo" style="width: 22px; height: 50px; flex-shrink: 0; border-radius: 2px; background: linear-gradient(160deg, #F2C9A0, #D9784E 60%, #A84A3A);"></div>
+    <div data-keep role="option" aria-selected="false" aria-label="Photo" style="width: 22px; height: 50px; flex-shrink: 0; border-radius: 2px; background: linear-gradient(165deg, #D9C7A7, #A08560 55%, #6B5A40);"></div>
+  </div>
+  <div style="position: absolute; left: 16px; right: 16px; bottom: 24px; height: 56px; display: flex; align-items: center; justify-content: space-between;">
+    <button aria-label="Send a copy" style="width: 56px; height: 56px; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; justify-content: center;">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5"></path><path d="M5 12v8h14v-8"></path></svg>
+    </button>
+    <div style="height: 56px; padding: 0 8px; box-sizing: border-box; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; gap: 4px;">
+      <button aria-label="Star" style="width: 52px; height: 44px; border: none; background: none; display: flex; align-items: center; justify-content: center;">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z"></path></svg>
+      </button>
+      <button aria-label="Info" style="width: 52px; height: 44px; border: none; background: none; display: flex; align-items: center; justify-content: center;">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v6M12 7.5v.01"></path></svg>
+      </button>
+      <button aria-label="Edit" style="width: 52px; height: 44px; border: none; background: none; display: flex; align-items: center; justify-content: center;">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"></path><path d="M13 7l4 4"></path></svg>
+      </button>
+    </div>
+    <button aria-label="Trash" style="width: 56px; height: 56px; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; justify-content: center;">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--state-red)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path></svg>
+    </button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

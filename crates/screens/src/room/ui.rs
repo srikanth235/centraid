@@ -250,10 +250,7 @@ impl Ui {
         self.search_pending = false;
         self.search_indexing = batch.indexing;
         self.search_scope = batch.scope;
-        self.search_corrected = batch.corrected.clone();
-        if !batch.corrected.is_empty() {
-            self.search_applied = batch.corrected;
-        }
+        self.search_corrected = batch.corrected;
         self.append_search_page(batch.page.rows, batch.page.next);
     }
 
@@ -323,6 +320,23 @@ impl Ui {
 
     pub fn pick(&mut self, id: &str) -> bool {
         if self.picked.remove(id) {
+            return false;
+        }
+        if self.picked.len() == MAX_TARGETS {
+            return true;
+        }
+        self.picked.insert(id.to_owned());
+        false
+    }
+
+    /// Make `id` picked or not picked, the way a drag across tiles sets a run. True when the target
+    /// set is full and the pick was refused.
+    pub fn set_picked(&mut self, id: &str, on: bool) -> bool {
+        if !on {
+            self.picked.remove(id);
+            return false;
+        }
+        if self.picked.contains(id) {
             return false;
         }
         if self.picked.len() == MAX_TARGETS {

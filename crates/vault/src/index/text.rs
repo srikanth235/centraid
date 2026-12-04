@@ -79,7 +79,7 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
     fields.facets = cells(connection, facets, id)?;
     fields.context = cells(
         connection,
-        "SELECT p.title FROM entity e JOIN entity p ON p.id=e.parent_id AND p.deleted_at IS NULL WHERE e.id=?1 UNION ALL SELECT h.title FROM edge e JOIN entity h ON h.id=e.from_id AND h.deleted_at IS NULL AND h.kind<>'locker_item' WHERE e.rel IN ('contains','attached') AND e.to_id=?1 UNION ALL SELECT t.title FROM edge e JOIN entity t ON t.id=e.to_id AND t.deleted_at IS NULL WHERE e.rel='tagged' AND e.from_id=?1 ORDER BY 1",
+        "SELECT p.title FROM entity e JOIN entity p ON p.id=e.parent_id AND p.deleted_at IS NULL WHERE e.id=?1 UNION ALL SELECT h.title FROM edge e JOIN entity h ON h.id=e.from_id AND h.deleted_at IS NULL AND h.kind<>'locker_item' WHERE e.rel IN ('contains','attached') AND e.to_id=?1 UNION ALL SELECT t.title FROM edge e JOIN entity t ON t.id=e.to_id AND t.deleted_at IS NULL WHERE e.rel IN ('tagged','about') AND e.from_id=?1 AND t.kind<>'locker_item' ORDER BY 1",
         id,
     )?;
     let linked = cells(

@@ -67,7 +67,9 @@ pub fn sheet(
                 format!("{tag_prefix}/{}", c.id),
                 Handler::Tag(format!("{tag_prefix}:{}:{}", c.id, c.title)),
             ),
-            noun: super::notes::kind_noun(&c.kind),
+            noun: super::home::kind_label(&c.kind),
+            icon: super::search_view::kind_icon(&c.kind).to_owned(),
+            app_key: super::search_view::app_of(&c.kind).to_owned(),
             title: c.title,
         })
         .collect();

@@ -415,7 +415,7 @@ fn category_icon(category_id: &str) -> &'static str {
 }
 
 /// The merchant's first letter, as main's Money rows wear it: `?` for a blank title.
-fn merchant_initial(title: &str) -> String {
+pub(super) fn merchant_initial(title: &str) -> String {
     title
         .chars()
         .find(|c| c.is_alphanumeric())

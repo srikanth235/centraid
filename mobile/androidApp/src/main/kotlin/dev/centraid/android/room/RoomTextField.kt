@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,16 +23,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
@@ -39,12 +44,14 @@ import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomField
 import centraid.core.v1.RoomText
 import centraid.core.v1.RoomTextKind
+import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.KitChip
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.kitTextStyle
 
 internal class RoomTextState(initial: String, initialRev: Long = 0L) {
@@ -121,6 +128,8 @@ internal fun RoomTextField(
         RoomTextKind.ROOM_TEXT_KIND_NUMBER -> KeyboardOptions(keyboardType = KeyboardType.Number)
         RoomTextKind.ROOM_TEXT_KIND_PARAGRAPH -> KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
         else -> KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+    }.let { options ->
+        if (text.submit_selector_id.isEmpty()) options else options.copy(imeAction = ImeAction.Next)
     }
 
     val shape = RoundedCornerShape(KitGeometry.RADIUS)
@@ -174,8 +183,13 @@ internal fun RoomTextField(
                 textStyle = kitTextStyle(KitType.Row).copy(color = Surface.ink),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = keyboardOptions,
+                keyboardActions = KeyboardActions(onNext = {
+                    onTap(text.submit_selector_id)
+                    runCatching { focusRequester.requestFocus() }
+                }),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(end = if (field.info_selector_id.isEmpty()) 0.dp else 32.dp)
                     .focusRequester(focusRequester)
                     .testTag("${field.selector_id}-input")
                     .semantics {
@@ -183,6 +197,19 @@ internal fun RoomTextField(
                         if (field.error.isNotEmpty()) error(field.error)
                     },
             )
+            if (field.info_selector_id.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(32.dp)
+                        .clickable(role = Role.Button) { onTap(field.info_selector_id) }
+                        .semantics { contentDescription = field.info_label }
+                        .testTag(field.info_selector_id),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CentraidIcon("Info", tint = appAccent("").fill, size = 20.dp)
+                }
+            }
         }
         if (text.chips.isNotEmpty()) {
             FlowRow(

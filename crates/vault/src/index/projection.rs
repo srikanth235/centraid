@@ -199,7 +199,7 @@ pub(super) fn write(connection: &Connection, entry: &Entry) -> Result<()> {
         *n,
         [
             &centraid_ontology::text::fold_like_index(title),
-            &format!("k_{}", kind.as_str()),
+            &format!("k_{}|", kind.as_str()),
             "",
             "",
             "",
@@ -245,7 +245,7 @@ fn refresh_word(connection: &Connection, term: &str) -> Result<()> {
     let old_kinds = super::SEARCHABLE
         .iter()
         .filter(|k| kind_mask(**k) & old_mask != 0)
-        .map(|k| format!("k_{}", k.as_str()))
+        .map(|k| format!("k_{}|", k.as_str()))
         .collect::<Vec<_>>()
         .join(" ");
     connection.prepare_cached("INSERT OR IGNORE INTO temp.centraid_index_fts_delete(tab,rowid,c0,c1) SELECT 2,-rowid,term,?5 FROM search_lexicon l WHERE term=?1 AND (?2=0 OR ?3<>?4) AND ?3<>0 AND NOT EXISTS(SELECT 1 FROM temp.centraid_index_fts_insert q WHERE q.tab=2 AND q.rowid=-l.rowid)")?.execute(params![term,docs,old_mask,mask,old_kinds])?;
@@ -257,7 +257,7 @@ fn refresh_word(connection: &Connection, term: &str) -> Result<()> {
     let kinds = super::SEARCHABLE
         .iter()
         .filter(|k| kind_mask(**k) & mask != 0)
-        .map(|k| format!("k_{}", k.as_str()))
+        .map(|k| format!("k_{}|", k.as_str()))
         .collect::<Vec<_>>()
         .join(" ");
     connection.prepare_cached("INSERT INTO temp.centraid_index_fts_insert(tab,rowid,c0,c1) SELECT 2,-rowid,term,?2 FROM search_lexicon WHERE term=?1 AND ?3<>?4 ON CONFLICT(tab,rowid) DO UPDATE SET c0=excluded.c0,c1=excluded.c1")?.execute(params![term,kinds,old_mask,mask])?;
@@ -325,7 +325,7 @@ pub(super) fn forget_words(connection: &Connection, n: i64) -> Result<()> {
     connection.execute("UPDATE centraid_index_word_delta SET docs=(SELECT coalesce(sum(docs),0) FROM search_lexicon_kind k WHERE k.term=centraid_index_word_delta.term),new_mask=(SELECT coalesce(sum(kind_mask),0) FROM search_lexicon_kind k WHERE k.term=centraid_index_word_delta.term)",[])?;
     let kind_rows = super::SEARCHABLE
         .iter()
-        .map(|k| format!("({},'k_{}')", kind_mask(*k), k.as_str()))
+        .map(|k| format!("({},'k_{}|')", kind_mask(*k), k.as_str()))
         .collect::<Vec<_>>()
         .join(",");
     connection.execute(&format!("WITH kinds(mask,token) AS(VALUES {kind_rows}) INSERT OR IGNORE INTO temp.centraid_index_fts_delete(tab,rowid,c0,c1) SELECT 2,-l.rowid,l.term,(SELECT group_concat(token,' ') FROM kinds WHERE mask & d.old_mask != 0) FROM centraid_index_word_delta d JOIN search_lexicon l ON l.term=d.term WHERE (d.docs=0 OR d.old_mask<>d.new_mask) AND NOT EXISTS(SELECT 1 FROM temp.centraid_index_fts_insert q WHERE q.tab=2 AND q.rowid=-l.rowid)"),[])?;
@@ -334,7 +334,7 @@ pub(super) fn forget_words(connection: &Connection, n: i64) -> Result<()> {
     connection.execute("UPDATE search_lexicon SET docs=(SELECT docs FROM centraid_index_word_delta d WHERE d.term=search_lexicon.term),kind_mask=(SELECT new_mask FROM centraid_index_word_delta d WHERE d.term=search_lexicon.term) WHERE term IN(SELECT term FROM centraid_index_word_delta)",[])?;
     let kinds = super::SEARCHABLE
         .iter()
-        .map(|k| format!("({},'k_{}')", kind_mask(*k), k.as_str()))
+        .map(|k| format!("({},'k_{}|')", kind_mask(*k), k.as_str()))
         .collect::<Vec<_>>()
         .join(",");
     connection.execute(&format!("WITH kinds(mask,token) AS(VALUES {kinds}) INSERT INTO temp.centraid_index_fts_insert(tab,rowid,c0,c1) SELECT 2,-l.rowid,l.term,(SELECT group_concat(token,' ') FROM kinds WHERE mask & d.new_mask != 0) FROM centraid_index_word_delta d JOIN search_lexicon l ON l.term=d.term WHERE d.old_mask<>d.new_mask ON CONFLICT(tab,rowid) DO UPDATE SET c0=excluded.c0,c1=excluded.c1"),[])?;

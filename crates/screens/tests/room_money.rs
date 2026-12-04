@@ -768,7 +768,7 @@ fn home_notes_widget_shows_the_newest_title_and_when_it_was_edited() {
         "the line face names the newest note and the edit day:\n{rendered}"
     );
     assert!(
-        rendered.contains("widget notes \"Notes\" size=medium state=content holds"),
+        rendered.contains("widget notes \"Notes\" size=small state=content holds"),
         "{rendered}"
     );
 }

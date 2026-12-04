@@ -133,7 +133,7 @@ fn photo_grid(shown: &wire::RoomShown) -> &wire::RoomPhotoGrid {
                     .blocks
                     .iter()
                     .find_map(|block| match block.kind.as_ref() {
-                        Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid),
+                        Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid.as_ref()),
                         _ => None,
                     })
             }

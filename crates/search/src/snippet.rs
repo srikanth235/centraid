@@ -118,7 +118,24 @@ pub fn title_highlights(text: &str, tokens: &[String]) -> Vec<Highlight> {
     Text::parse(text, tokens, true).spans()
 }
 
+pub fn unlinked(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find("[[") {
+        let Some(close) = rest[open + 2..].find("]]") else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        out.push_str(&rest[open + 2..open + 2 + close]);
+        rest = &rest[open + 2 + close + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn snippet_of(text: &str, tokens: &[String]) -> Option<String> {
+    let text = unlinked(text);
+    let text = text.as_str();
     let parsed = Text::parse(text, tokens, false);
     let mut best = None;
     let mut best_count = 0;

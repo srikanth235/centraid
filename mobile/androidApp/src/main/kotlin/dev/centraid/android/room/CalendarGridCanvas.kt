@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +37,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -75,7 +78,9 @@ import dev.centraid.android.kit.kitCard
 import dev.centraid.android.kit.kitTextStyle
 import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.design.KitWords
+import java.text.DateFormatSymbols
 import java.time.LocalDate
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
@@ -454,6 +459,7 @@ private fun CalendarSingleDayTimeGrid(
     val hours = (startHour until endHour).toList()
     val totalHeight = HOUR_ROW_HEIGHT * hours.size
     val layouts = layoutTimedItems(timedItems)
+    val hourMarks = rememberCalendarHourMarks()
 
     Row(
         Modifier
@@ -470,7 +476,7 @@ private fun CalendarSingleDayTimeGrid(
                             .padding(end = 6.dp),
                         contentAlignment = Alignment.TopEnd,
                     ) {
-                        KitText(formatHourLabel(hour), KitType.Meta, Surface.meta, maxLines = 1)
+                        CalendarHourMarkText(hourMarks[hour])
                     }
                 }
             }
@@ -542,6 +548,7 @@ private fun CalendarWeekView(
     val (startHour, endHour) = computeHourWindow(days, grid.now_minute)
     val hours = (startHour until endHour).toList()
     val totalHeight = COMPACT_HOUR_ROW_HEIGHT * hours.size
+    val hourMarks = rememberCalendarHourMarks()
     val anyAllDay = days.any { day -> day.items.any { it.all_day } }
 
     Column(
@@ -592,7 +599,7 @@ private fun CalendarWeekView(
                                 .padding(end = 4.dp),
                             contentAlignment = Alignment.TopEnd,
                         ) {
-                            KitText(formatCompactHour(hour), KitType.Badge, Surface.meta, maxLines = 1)
+                            CalendarHourMarkText(hourMarks[hour])
                         }
                     }
                 }
@@ -668,7 +675,7 @@ private fun CalendarMonthView(
 ) {
     val accent = appAccent("calendar")
     val orderedDays = grid.days.sortedBy { runCatching { LocalDate.parse(it.day) }.getOrNull() }
-    val weeks = calendarWeeks(orderedDays)
+    val weeks = calendarWeeks(orderedDays, grid.first_weekday)
     val weekdays = grid.weekday_header
 
     HoldGridText {
@@ -694,6 +701,7 @@ private fun CalendarMonthView(
                 }
             }
 
+            val namesEvents = monthCellNamesEvents(rememberLargestText())
             weeks.forEach { week ->
                 Row(Modifier.fillMaxWidth()) {
                     week.forEach dayCell@{ day ->
@@ -705,7 +713,7 @@ private fun CalendarMonthView(
                         Column(
                             Modifier
                                 .weight(1f)
-                                .heightIn(min = 56.dp)
+                                .heightIn(min = if (namesEvents) 96.dp else 56.dp)
                                 .combinedClickable(
                                     onClick = { onPickDay(day.day) },
                                     onLongClick = { onCreateAt(day.day, 9 * 60, false) },
@@ -747,13 +755,16 @@ private fun CalendarMonthView(
                                 )
                             }
                             Spacer(Modifier.height(4.dp))
-                            // One neutral dot, never a calendar's colour (owner, 2026-12-01, D12).
-                            Box(
-                                Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(if (day.dot_hue_keys.isEmpty()) Color.Transparent else Surface.meta),
-                            )
+                            if (namesEvents) {
+                                MonthCellLines(day)
+                            } else {
+                                Box(
+                                    Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (day.dot_hue_keys.isEmpty()) Color.Transparent else Surface.meta),
+                                )
+                            }
                         }
                     }
                     repeat(7 - week.size) {
@@ -855,7 +866,7 @@ private fun CalendarYearView(
                                 rung = KitType.Badge,
                                 color = if (hasToday) accent.text else Surface.ink,
                             )
-                            calendarWeeks(monthDays.sortedBy { it.day }).forEach { week ->
+                            calendarWeeks(monthDays.sortedBy { it.day }, grid.first_weekday).forEach { week ->
                                 Row(Modifier.fillMaxWidth()) {
                                     week.forEach dayCell@{ day ->
                                         if (day == null) {
@@ -1205,9 +1216,52 @@ private fun minuteToDp(minute: Int, startHour: Int, hourHeight: Dp): Dp {
     return hourHeight * (offsetMinutes / 60f)
 }
 
-private fun formatHourLabel(hour: Int): String = "${hour.toString().padStart(2, '0')}:00"
+internal data class CalendarHourMark(val hour: String, val ampm: String)
 
-private fun formatCompactHour(hour: Int): String = hour.toString().padStart(2, '0')
+/** The gutter's hours as Apple's Calendar draws them: "5 AM" and the noon word, or "05:00" on a 24-hour clock. */
+internal fun calendarHourMarks(twentyFourHour: Boolean, am: String, pm: String, noon: String): List<CalendarHourMark> =
+    (0 until 24).map { hour ->
+        when {
+            twentyFourHour -> CalendarHourMark("${hour.toString().padStart(2, '0')}:00", "")
+            hour == 12 -> CalendarHourMark(noon, "")
+            else -> CalendarHourMark(((hour + 11) % 12 + 1).toString(), if (hour < 12) am else pm)
+        }
+    }
+
+@Composable
+private fun rememberCalendarHourMarks(): List<CalendarHourMark> {
+    val context = LocalContext.current
+    val locale = LocalConfiguration.current.locales[0]
+    val twentyFourHour = android.text.format.DateFormat.is24HourFormat(context)
+    return remember(locale, twentyFourHour) {
+        val (am, pm) = DateFormatSymbols.getInstance(locale).amPmStrings.let { it[0] to it[1] }
+        calendarHourMarks(twentyFourHour, am, pm, noonWord(locale, pm))
+    }
+}
+
+private fun noonWord(locale: Locale, pm: String): String {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return "12 $pm"
+    val noon = android.icu.util.Calendar.getInstance(android.icu.util.TimeZone.GMT_ZONE, locale).apply {
+        clear()
+        set(2001, 0, 1, 12, 0)
+    }
+    val word = android.icu.text.SimpleDateFormat("B", locale)
+        .apply { timeZone = android.icu.util.TimeZone.GMT_ZONE }
+        .format(noon.time)
+    return word.takeIf { it.isNotBlank() && it.none(Char::isDigit) }
+        ?.replaceFirstChar { it.titlecase(locale) }
+        ?: "12 $pm"
+}
+
+@Composable
+private fun CalendarHourMarkText(mark: CalendarHourMark) {
+    Row {
+        KitText(mark.hour, KitType.Hour, Surface.meta, Modifier.alignByBaseline(), maxLines = 1)
+        if (mark.ampm.isNotEmpty()) {
+            KitText(mark.ampm, KitType.Ampm, Surface.meta, Modifier.alignByBaseline(), maxLines = 1)
+        }
+    }
+}
 
 internal fun splitDayHeader(day: RoomCalendarDay): Pair<String, String> =
     day.weekday_initial to day.number_label.ifEmpty { extractDayNumber(day) }
@@ -1215,11 +1269,15 @@ internal fun splitDayHeader(day: RoomCalendarDay): Pair<String, String> =
 internal fun calendarDayDescription(day: RoomCalendarDay): String =
     day.a11y_label.ifEmpty { day.label.ifEmpty { day.day } }
 
-/** Adds display-only Monday-first blanks. Every nonblank cell retains its real Rust date/selector. */
-internal fun calendarWeeks(days: List<RoomCalendarDay>): List<List<RoomCalendarDay?>> {
+/**
+ * Adds display-only blanks before the first day, weeks starting on the ISO weekday Rust says.
+ * Every nonblank cell retains its real Rust date/selector.
+ */
+internal fun calendarWeeks(days: List<RoomCalendarDay>, firstWeekday: Int): List<List<RoomCalendarDay?>> {
     if (days.isEmpty()) return emptyList()
     val first = runCatching { LocalDate.parse(days.first().day) }.getOrNull() ?: return days.chunked(7).map { it.map { day -> day } }
-    val cells = List(first.dayOfWeek.value - 1) { null } + days
+    val start = firstWeekday.takeIf { it in 1..7 } ?: 1
+    val cells = List((first.dayOfWeek.value - start + 7) % 7) { null } + days
     val padded = cells + List((7 - cells.size % 7) % 7) { null }
     return padded.chunked(7)
 }
@@ -1232,6 +1290,37 @@ private fun extractDayNumber(day: RoomCalendarDay): String {
     if (fromIso != null) return fromIso.toString()
     val digits = day.label.filter(Char::isDigit).toIntOrNull()
     return digits?.toString() ?: day.label
+}
+
+/** A Month cell names its events, and falls back to one dot at the largest text (owner, 2026-12-04). */
+internal fun monthCellNamesEvents(largestText: Boolean): Boolean = !largestText
+
+@Composable
+private fun MonthCellLines(day: RoomCalendarDay) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 2.dp).clearAndSetSemantics {},
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        day.items.take(day.month_shown).forEach { item ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Box(
+                    Modifier
+                        .size(width = 2.dp, height = 11.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(resolveCalendarItemColor(item)),
+                )
+                KitText(
+                    item.title,
+                    KitType.Cell,
+                    if (day.in_scope) Surface.ink else Surface.meta.copy(alpha = 0.65f),
+                    maxLines = 1,
+                )
+            }
+        }
+        if (day.more_label.isNotEmpty()) {
+            KitText(day.more_label, KitType.Cell, Surface.meta, Modifier.padding(start = 5.dp), maxLines = 1)
+        }
+    }
 }
 
 @Composable

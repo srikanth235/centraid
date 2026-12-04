@@ -14,16 +14,17 @@ const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon aba
 const NOW: i64 = 1_795_687_200_000;
 
 fn phone(dir: &std::path::Path) -> Handle {
+    phone_with_clock(dir, Arc::new(FixedClock::at(NOW)))
+}
+
+fn phone_with_clock(dir: &std::path::Path, clock: Arc<FixedClock>) -> Handle {
     let seed = centraid_identity::RecoveryPhrase::parse(WORDS)
         .expect("the recovery phrase parses")
         .seed();
     let handle = Core::open(
         CoreConfig::new(dir.join("vault.db"))
             .with_seed(seed, 0)
-            .with_clock(
-                Arc::new(FixedClock::at(NOW)),
-                Arc::new(SeededIds::new("search-fts")),
-            ),
+            .with_clock(clock, Arc::new(SeededIds::new("search-fts"))),
     )
     .expect("the core opens");
     handle
@@ -812,4 +813,222 @@ fn corrected_search_keeps_its_query_identity_after_the_second_page() {
         room.search.as_ref().unwrap().corrected,
         "Including results for “accommodation”"
     );
+}
+
+#[test]
+fn settled_money_search_refreshes_after_an_inline_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let add = |n: u32| {
+        let outcome=handle.command("account.add",&json!({"id":format!("01900000-0000-7000-8000-{n:012x}"),"title":format!("Reserves {n:02}"),"type":"checking","currency":"USD","opening_minor":0,"opening_on":"2026-01-01"}),&format!("review-acct-{n}")).unwrap();
+        assert_eq!(outcome.status, centraid_vault::CommandStatus::Executed);
+    };
+    add(1);
+    let money = open(&handle, "money");
+    let opened = send(&handle, money.instance, tap("search"));
+    let first = change_search(&handle, &opened, "reserves");
+    let initial = &first
+        .room
+        .as_ref()
+        .unwrap()
+        .search
+        .as_ref()
+        .unwrap()
+        .containers;
+    assert_eq!(initial.len(), 1);
+    drain_events(&handle);
+    add(2);
+    let mut last = None;
+    while let Some(event) = handle.next_event(std::time::Duration::ZERO).unwrap() {
+        if let Some(wire::event::Kind::Room(shown)) = event.kind
+            && shown.instance == first.instance
+        {
+            last = Some(search_support::settle(&handle, *shown));
+        }
+    }
+    eprintln!(
+        "Money search refreshed after account.add: {:?}",
+        last.as_ref().map(|s| s
+            .room
+            .as_ref()
+            .unwrap()
+            .search
+            .as_ref()
+            .unwrap()
+            .containers
+            .len())
+    );
+    let shown = last.expect("settled Money should refresh on an account addition");
+    assert_eq!(shown.room.unwrap().search.unwrap().containers.len(), 2);
+}
+
+#[test]
+fn home_and_notes_searches_both_refresh_after_a_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    command(&handle, "Garden", "orchard", "review-garden");
+    let mut rooms = Vec::new();
+    for (key, tab) in [("notes", "notes"), ("home", "home")] {
+        let screen = call(
+            &handle,
+            wire::room_request::Kind::Open(wire::RoomOpen {
+                key: key.into(),
+                tab: tab.into(),
+                root: true,
+                ..Default::default()
+            }),
+        )
+        .remove(0);
+        let screen = if screen.room.as_ref().unwrap().key == "welcome" {
+            send(&handle, screen.instance, tap("welcome/start"))
+        } else {
+            screen
+        };
+        let search_key = if key == "home" {
+            band_search_key(&screen)
+        } else {
+            "search".to_owned()
+        };
+        let opened = send(&handle, screen.instance, tap(&search_key));
+        let settled = change_search(&handle, &opened, "garden");
+        rooms.push(settled.instance);
+    }
+    assert_ne!(rooms[0], rooms[1]);
+    drain_events(&handle);
+    command(&handle, "Garden second", "orchard", "review-garden-second");
+    let mut ready = std::collections::BTreeSet::new();
+    let mut states = Vec::new();
+    for _ in 0..128 {
+        let Some(event) = handle
+            .next_event(std::time::Duration::from_secs(60))
+            .unwrap()
+        else {
+            break;
+        };
+        if let Some(wire::event::Kind::Room(shown)) = event.kind
+            && rooms.contains(&shown.instance)
+        {
+            let search = shown.room.as_ref().unwrap().search.as_ref().unwrap();
+            states.push((shown.instance, search.feedback.clone()));
+            if search.feedback != "Searching…"
+                && snapshot::render(shown.room.as_ref().unwrap()).contains("Garden second")
+            {
+                ready.insert(shown.instance);
+            }
+        }
+        if ready.len() == 2 {
+            break;
+        }
+    }
+    eprintln!(
+        "tabs {:?}, room events {:?}, ready {:?}",
+        rooms, states, ready
+    );
+    assert_eq!(ready.len(), 2);
+}
+
+#[test]
+fn search_snippets_hide_link_markup() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    command(
+        &handle,
+        "Trip plan",
+        "Visit the orchard with [[Priya]] tomorrow.",
+        "review-links",
+    );
+    let shown = search_start(&handle, "orchard");
+    let rendered = snapshot::render(shown.room.as_ref().unwrap());
+    eprintln!("Search result:\n{rendered}");
+    assert!(rendered.contains("Visit the orchard with Priya tomorrow."));
+}
+
+#[test]
+fn returning_to_a_money_search_includes_inline_writes() {
+    let scratch = tempfile::tempdir().unwrap();
+    let handle = phone(scratch.path());
+    let add = |n| {
+        let result=handle.command("account.add",&json!({"id":format!("01900000-0000-7000-8000-{n:012x}"),"title":format!("Reserves {n:02}"),"type":"checking","currency":"USD","opening_minor":0,"opening_on":"2026-01-01"}),&format!("return-test-{n}")).unwrap();
+        assert_eq!(result.status, centraid_vault::CommandStatus::Executed);
+    };
+    add(1);
+    let money = open(&handle, "money");
+    let opened = send(&handle, money.instance, tap("search"));
+    let first = change_search(&handle, &opened, "reserves");
+    let first_match = &first
+        .room
+        .as_ref()
+        .unwrap()
+        .search
+        .as_ref()
+        .unwrap()
+        .containers[0]
+        .selector_id;
+    let detail = send(&handle, first.instance, tap(first_match));
+    add(2);
+    drain_events(&handle);
+    let returned = send(&handle, detail.instance, tap("back"));
+    let slots = returned.room.unwrap().search.unwrap().containers;
+    eprintln!(
+        "Matching accounts on returning to Money: {:?}",
+        slots.iter().map(|r| &r.title).collect::<Vec<_>>()
+    );
+    assert_eq!(slots.len(), 2);
+}
+
+#[test]
+fn recent_terms_and_clearing_are_scoped_to_the_current_vault() {
+    let dir = tempfile::tempdir().expect("directory");
+    let handle = phone(dir.path());
+    let device = handle.device().expect("device");
+    let current_key = format!("search.recent.{}", handle.device_vault_id());
+    let other_key = "search.recent.01900000-0000-7000-8000-000000000001";
+    device
+        .put_core_owned(
+            &current_key,
+            &json!({"v":1,"terms":["current query"]}).to_string(),
+        )
+        .expect("current recents");
+    let other = json!({"v":1,"terms":["private query in another vault"]}).to_string();
+    device
+        .put_core_owned(other_key, &other)
+        .expect("other recents");
+    let empty = search_start(&handle, "");
+    let recent = &empty
+        .room
+        .as_ref()
+        .expect("room")
+        .search
+        .as_ref()
+        .expect("search")
+        .recent;
+    assert_eq!(recent.len(), 2);
+    assert_eq!(recent[1].title, "current query");
+    send(&handle, empty.instance, tap("search/recent/clear"));
+    assert!(device.get(&current_key).expect("read current").is_none());
+    assert_eq!(device.get(other_key).expect("read other"), Some(other));
+}
+
+#[test]
+fn home_counts_overdue_reconnections_beyond_the_roster_window() {
+    let dir = tempfile::tempdir().expect("directory");
+    let clock = Arc::new(FixedClock::at(NOW - 10 * 86_400_000));
+    let handle = phone_with_clock(dir.path(), Arc::clone(&clock));
+    for n in 0..205 {
+        let outcome = handle
+            .command(
+                "person.add",
+                &json!({
+                    "id":format!("01900000-0000-7000-8000-{n:012x}"),
+                    "title":format!("Contact {n:03}"), "cadence_days":1
+                }),
+                &format!("reconnect-{n}"),
+            )
+            .expect("person");
+        assert_eq!(outcome.status, centraid_vault::CommandStatus::Executed);
+    }
+    clock.advance_ms(10 * 86_400_000);
+    let home = open(&handle, "home");
+    let rendered = snapshot::render(home.room.as_ref().expect("home"));
+    assert!(rendered.contains("205 reconnect"), "{rendered}");
 }

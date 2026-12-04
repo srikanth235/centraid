@@ -20,7 +20,7 @@ pub(super) fn sync(connection: &Connection, entry: &Entry, existing: bool) -> Re
                 .query_row([entry.n], |r| r.get(0))?;
             let id = crate::id::parse_id_bytes(&entry.id)?;
             let mut stmt = connection.prepare_cached(
-                "SELECT ordinal,text FROM message WHERE thread_id=?1 AND ordinal>?2 AND role='user' ORDER BY ordinal"
+                "SELECT ordinal,text FROM message WHERE thread_id=?1 AND ordinal>=?2 AND role='user' ORDER BY ordinal"
             )?;
             for row in stmt.query_map(params![id, last], |r| {
                 Ok(Part {
@@ -30,7 +30,13 @@ pub(super) fn sync(connection: &Connection, entry: &Entry, existing: bool) -> Re
                     page: 0,
                 })
             })? {
-                write(connection, entry, row?, false)?;
+                write(connection, entry, row?, existing)?;
+            }
+            let removed = connection.prepare_cached(
+                "SELECT ordinal FROM search_part p WHERE entity_n=?1 AND ordinal>=?2 AND NOT EXISTS(SELECT 1 FROM message m WHERE m.thread_id=?3 AND m.ordinal=p.ordinal AND m.role='user')"
+            )?.query_map(params![entry.n,last,id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+            for ordinal in removed {
+                remove(connection, entry, ordinal)?;
             }
         }
         Kind::Document => document(connection, entry, existing)?,

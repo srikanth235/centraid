@@ -22,7 +22,7 @@ pub use text::{MIN_PHONE_DIGITS, SEARCHABLE, text_of, untitled_label};
 /// The version of `text::index_words` (and so of what the index file holds). `index_state.tokenizer`
 /// records it, and an index file written under another version is founded again, not trusted. Raise
 /// it with any change to the tokenizer or to the fold in `centraid_ontology::text`.
-pub const TOKENIZER_VERSION: i64 = 3;
+pub const TOKENIZER_VERSION: i64 = 4;
 
 /// How many entities a commit writes into the index file itself, right after it commits (the
 /// rest stay owed, durably, for the idle pass): a bulk import never holds the vault for the

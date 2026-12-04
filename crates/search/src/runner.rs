@@ -31,16 +31,23 @@ pub enum Status {
     Ready(Result<Batch, String>),
 }
 
+struct Channel {
+    key: (PathBuf, Job),
+    generation: Arc<AtomicU64>,
+    result: Option<Result<Batch, String>>,
+    notify: Option<Box<dyn Fn(u64) + Send>>,
+}
+
 #[derive(Default)]
 struct State {
-    latest: Option<(PathBuf, Job)>,
-    result: Option<Result<Batch, String>>,
+    channels: std::collections::BTreeMap<u64, Channel>,
+    queue: std::collections::VecDeque<u64>,
+    ready_channel: Option<u64>,
     running: bool,
 }
 
 #[derive(Default)]
 pub struct Runner {
-    generation: Arc<AtomicU64>,
     state: Mutex<State>,
 }
 
@@ -53,12 +60,27 @@ impl Runner {
     ) -> Status {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let key = (path.to_owned(), job.clone());
-        if state.latest.as_ref() == Some(&key) {
-            return state.result.clone().map_or(Status::Pending, Status::Ready);
+        if let Some(channel) = state.channels.get(&job.channel) {
+            if channel.key == key {
+                return channel
+                    .result
+                    .clone()
+                    .map_or(Status::Pending, Status::Ready);
+            }
+            channel.generation.fetch_add(1, Ordering::AcqRel);
         }
-        self.generation.fetch_add(1, Ordering::AcqRel);
-        state.latest = Some(key);
-        state.result = None;
+        state.channels.insert(
+            job.channel,
+            Channel {
+                key,
+                generation: Arc::new(AtomicU64::new(0)),
+                result: None,
+                notify: Some(Box::new(notify)),
+            },
+        );
+        if !state.queue.contains(&job.channel) {
+            state.queue.push_back(job.channel);
+        }
         if !state.running {
             state.running = true;
             let this = Arc::clone(self);
@@ -66,46 +88,83 @@ impl Runner {
                 loop {
                     let (path, job, generation) = {
                         let mut state = this.state.lock().unwrap_or_else(PoisonError::into_inner);
-                        let Some((path, job)) = state.latest.clone() else {
+                        let Some(id) = state.queue.pop_front() else {
                             state.running = false;
                             return;
                         };
-                        (path, job, this.generation.load(Ordering::Acquire))
+                        let Some(channel) = state.channels.get(&id) else {
+                            continue;
+                        };
+                        (
+                            channel.key.0.clone(),
+                            channel.key.1.clone(),
+                            Arc::clone(&channel.generation),
+                        )
                     };
                     let result = read_file(
                         &path,
                         &job,
                         QueryControl {
-                            generation: Arc::clone(&this.generation),
-                            expected: generation,
+                            generation: Arc::clone(&generation),
+                            expected: 0,
                             steps: VM_STEP_BUDGET,
                         },
                     );
                     let mut state = this.state.lock().unwrap_or_else(PoisonError::into_inner);
-                    if this.generation.load(Ordering::Acquire) != generation {
+                    if generation.load(Ordering::Acquire) != 0 {
                         continue;
                     }
-                    state.result = Some(result);
-                    state.running = false;
+                    let Some(channel) = state.channels.get_mut(&job.channel) else {
+                        continue;
+                    };
+                    channel.result = Some(result);
+                    let notify = channel.notify.take();
+                    state.ready_channel = Some(job.channel);
                     drop(state);
-                    notify(job.channel);
-                    break;
+                    if let Some(notify) = notify {
+                        notify(job.channel);
+                    }
                 }
             });
         }
         Status::Pending
     }
+
+    pub fn cancel(&self, channel: u64) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(channel) = state.channels.remove(&channel) {
+            channel.generation.fetch_add(1, Ordering::AcqRel);
+        }
+        state.queue.retain(|id| *id != channel);
+        if state.ready_channel == Some(channel) {
+            state.ready_channel = None;
+        }
+    }
+
     pub fn invalidate(&self) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        self.generation.fetch_add(1, Ordering::AcqRel);
-        state.latest = None;
-        state.result = None;
+        for channel in state.channels.values() {
+            channel.generation.fetch_add(1, Ordering::AcqRel);
+        }
+        state.channels.clear();
+        state.queue.clear();
+        state.ready_channel = None;
+    }
+
+    pub fn is_ready(&self, channel: u64) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .channels
+            .get(&channel)
+            .is_some_and(|channel| channel.result.is_some())
     }
 
     pub fn ready_channel(&self) -> Option<u64> {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.result.as_ref()?;
-        state.latest.as_ref().map(|(_, job)| job.channel)
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ready_channel
     }
 }
 
@@ -169,6 +228,15 @@ pub fn load(search: &dyn Search, job: &Job, indexing: bool) -> Result<Batch, Sea
     })
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CorrectionCursor {
+    literal: Option<crate::PageCursor>,
+    extra: Option<crate::PageCursor>,
+    replacement: String,
+    pending: Vec<Target>,
+    seen: std::collections::BTreeSet<String>,
+}
+
 fn load_page(
     search: &dyn Search,
     request: &SearchRequest,
@@ -204,6 +272,57 @@ fn load_page(
             Err(e) => Err(e),
         }
     };
+    if let Some(mut cursor) = request
+        .page
+        .after
+        .as_ref()
+        .and_then(|c| serde_json::from_str::<CorrectionCursor>(&c.sort_key).ok())
+    {
+        let mut rows = Vec::new();
+        if let Some(after) = cursor.literal.take() {
+            let mut literal = request.clone();
+            literal.page.after = Some(after);
+            let page = run(&literal)?;
+            cursor.literal = page.next;
+            rows.extend(
+                page.rows
+                    .into_iter()
+                    .filter(|r| cursor.seen.insert(r.id.clone())),
+            );
+        }
+        let mut pending = std::mem::take(&mut cursor.pending).into_iter();
+        while rows.len() < request.page.limit {
+            let Some(row) = pending.next() else { break };
+            if cursor.seen.insert(row.id.clone()) {
+                rows.push(row);
+            }
+        }
+        cursor.pending = pending.collect();
+        if rows.len() < request.page.limit
+            && cursor.literal.is_none()
+            && let Some(after) = cursor.extra.take()
+        {
+            let mut extra = request.clone();
+            extra.query.clone_from(&cursor.replacement);
+            extra.original_query = Some(request.query.clone());
+            extra.page.after = Some(after);
+            let page = run(&extra)?;
+            cursor.extra = page.next;
+            for row in page.rows {
+                if !cursor.seen.contains(&row.id) {
+                    if rows.len() < request.page.limit {
+                        cursor.seen.insert(row.id.clone());
+                        rows.push(row);
+                    } else {
+                        cursor.pending.push(row);
+                    }
+                }
+            }
+        }
+        let corrected = cursor.replacement.clone();
+        let next = correction_cursor(cursor)?;
+        return Ok((Page { rows, next }, corrected));
+    }
     let mut page = run(request)?;
     let mut corrected = request
         .original_query
@@ -221,15 +340,29 @@ fn load_page(
             changed.query = replacement.clone();
             changed.original_query = Some(request.query.clone());
             let extra = run(&changed)?;
+            let mut cursor = CorrectionCursor {
+                literal: page.next.clone(),
+                extra: extra.next,
+                replacement: replacement.clone(),
+                pending: Vec::new(),
+                seen: page.rows.iter().map(|r| r.id.clone()).collect(),
+            };
             let before = page.rows.len();
             for row in extra.rows {
-                if !page.rows.iter().any(|r| r.id == row.id) {
-                    page.rows.push(row);
+                if !cursor.seen.contains(&row.id) {
+                    if grouped || page.rows.len() < request.page.limit {
+                        cursor.seen.insert(row.id.clone());
+                        page.rows.push(row);
+                    } else {
+                        cursor.pending.push(row);
+                    }
                 }
             }
             if page.rows.len() > before {
                 corrected = replacement;
-                page.next = extra.next;
+                if !grouped {
+                    page.next = correction_cursor(cursor)?;
+                }
             }
         }
     }
@@ -245,6 +378,16 @@ fn load_page(
         });
     }
     Ok((page, corrected))
+}
+
+fn correction_cursor(cursor: CorrectionCursor) -> Result<Option<crate::PageCursor>, SearchError> {
+    if cursor.literal.is_none() && cursor.extra.is_none() && cursor.pending.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(crate::PageCursor {
+        sort_key: serde_json::to_string(&cursor).map_err(|e| SearchError::Sqlite(e.to_string()))?,
+        pk: String::new(),
+    }))
 }
 
 fn read_file(path: &Path, job: &Job, control: QueryControl) -> Result<Batch, String> {
