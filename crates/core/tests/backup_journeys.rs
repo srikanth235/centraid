@@ -87,7 +87,7 @@ fn data(id: &str) -> Vec<u8> {
 
 fn run(h: &Handle, mut request: wire::DrainRequest) {
     for _ in 0..24 {
-        let d = drain(h, request.clone());
+        let d = drain(h, request);
         request.wants_snapshot = false;
         let mut progressed = false;
         for n in &d.need_bytes {
@@ -343,7 +343,7 @@ fn manual_only_then_ask() {
     discover(&h, Enrol, &["a", "b"], Granted);
     let mut request = at_home();
     request.rule = wire::TransferRule::Manual as i32;
-    run(&h, request.clone());
+    run(&h, request);
     assert!(
         !state(h.path())
             .blob_confirmed(&PlaintextHash::of(&data("a")))
