@@ -10,7 +10,7 @@ catalog! {
     // money is owed a sentence they can act on.
     plain rule_wifi_only = ("Full-size photos and videos back up and download on Wi-Fi only.", "Full-size photos and videos back up and download on Wi-Fi only.");
     plain rule_wifi_and_cellular_photos = ("Full-size photos back up and download on Wi-Fi or cellular; videos wait for Wi-Fi.", "Full-size photos back up and download on Wi-Fi or cellular; videos wait for Wi-Fi.");
-    plain rule_manual = ("Full-size photos download when you tap one; backups wait for Wi-Fi.", "Full-size photos download when you tap one; backups wait for Wi-Fi.");
+    plain rule_manual = ("Full-size photos back up and download on tap. Videos wait for Wi-Fi.", "Full-size photos back up and download on tap. Videos wait for Wi-Fi.");
 
     // THE RULE'S SHORT WORDS, for the "Back up over" row (the sentences above are what
     // it opens). The last has no board word: it is "when you tap", the rule where

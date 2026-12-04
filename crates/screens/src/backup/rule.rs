@@ -30,9 +30,6 @@ use crate::strings::{Locale, backup_home as words};
 /// The device-store key of the rule.
 pub const RULE_KEY: &str = "transfer-rule";
 
-/// The device-store key of the second control: whether video originals are
-/// backed up at all. Its own key because it answers a different question (what,
-/// not over which link).
 pub const INCLUDE_VIDEOS_KEY: &str = "transfer-rule.include-videos";
 
 /// What the videos key holds while videos are left out. **Included is stored as
@@ -48,8 +45,6 @@ pub enum TransferRule {
     WifiOnly,
     /// A photograph's original on cellular; a video's still waits for Wi-Fi.
     WifiAndCellularPhotos,
-    /// Nothing ARRIVES on its own; the member taps what they want. Backing up
-    /// has no tap, so what this phone sends under it waits for Wi-Fi.
     Manual,
 }
 

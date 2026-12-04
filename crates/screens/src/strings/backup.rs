@@ -64,7 +64,7 @@ catalog! {
     plain backup_undone = ("Old files on {name} are back.", "Old files on {name} are back.");
     plain backup_undo_failed = ("Couldn't undo on {name}. Try again.", "Couldn't undo on {name}. Try again.");
     plain backup_forgotten_revoked = ("Forgot {name}. It now refuses this phone.", "Forgot {name}. It now refuses this phone.");
-    plain backup_include_videos = ("Include videos", "Include videos");
+    plain backup_include_videos = ("Videos in Photos", "Videos in Photos");
     plain backup_key_heading = ("Recovery key", "Recovery key");
     plain backup_key_phone_only = ("Your recovery key is only on this phone. Lose it and your vault can't be restored. Save a copy.", "Your recovery key is only on this phone. Lose it and your vault can't be restored. Save a copy.");
     plain backup_key_phone_only_saved = ("On this phone and in your saved copy. Keep that copy safe.", "On this phone and in your saved copy. Keep that copy safe.");
