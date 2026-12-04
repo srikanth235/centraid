@@ -3473,6 +3473,22 @@
       "x": 3760,
       "y": 15080
     },
+    "NotebookMenu.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "3 · A notebook, its menu with Rename",
+      "w": 390,
+      "x": 2820,
+      "y": 11600
+    },
+    "NotebookMenuDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "3 · A notebook, its menu with Rename · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 11600
+    },
     "NotesAbout.dc.html": {
       "h": 844,
       "page": "light",
@@ -3568,6 +3584,102 @@
       "w": 390,
       "x": 3030,
       "y": 75360
+    },
+    "NotesNotebooks.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "3 · Notebooks, each with its count",
+      "w": 390,
+      "x": 2350,
+      "y": 11600
+    },
+    "NotesNotebooksDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "3 · Notebooks, each with its count · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 11600
+    },
+    "NotesSearch.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Notes search, the matching line",
+      "w": 390,
+      "x": 1410,
+      "y": 11600
+    },
+    "NotesSearchDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Notes search, the matching line · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 11600
+    },
+    "NotesSelection.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Notes, two selected",
+      "w": 390,
+      "x": 1880,
+      "y": 11600
+    },
+    "NotesSelectionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Notes, two selected · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 11600
+    },
+    "NotesTagDelete.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Delete tag, its confirm",
+      "w": 390,
+      "x": 4230,
+      "y": 11600
+    },
+    "NotesTagDeleteDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Delete tag, its confirm · dark",
+      "w": 390,
+      "x": 4230,
+      "y": 11600
+    },
+    "NotesTagMenu.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · A tag, its menu with Delete tag",
+      "w": 390,
+      "x": 3760,
+      "y": 11600
+    },
+    "NotesTagMenuDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · A tag, its menu with Delete tag · dark",
+      "w": 390,
+      "x": 3760,
+      "y": 11600
+    },
+    "NotesTagsEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Tags, none yet, with the way to add one",
+      "w": 390,
+      "x": 3290,
+      "y": 11600
+    },
+    "NotesTagsEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Tags, none yet, with the way to add one · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 11600
     },
     "NotifyDateOnly.dc.html": {
       "h": 844,
@@ -6644,6 +6756,13 @@
     "NoteEditor.dc.html",
     "NoteMention.dc.html",
     "NoteMentionDocked.dc.html",
+    "NotesSearch.dc.html",
+    "NotesSelection.dc.html",
+    "NotesNotebooks.dc.html",
+    "NotebookMenu.dc.html",
+    "NotesTagsEmpty.dc.html",
+    "NotesTagMenu.dc.html",
+    "NotesTagDelete.dc.html",
     "UnlinkedMentions.dc.html",
     "PhotosLibrary.dc.html",
     "PhotoViewer.dc.html",
