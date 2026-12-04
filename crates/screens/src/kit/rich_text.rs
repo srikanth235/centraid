@@ -121,16 +121,19 @@ pub fn toggle(body: &str, index: usize) -> Option<String> {
 #[must_use]
 pub fn continue_list(before: &str, after: &str, caret: usize) -> Option<String> {
     let at = caret.checked_sub(1)?;
-    if after.len() != before.len() + 1
-        || after.as_bytes().get(at) != Some(&b'\n')
-        || after.get(..at)? != before.get(..at)?
-        || after.get(at + 1..)? != before.get(at..)?
+    let from = (before.len() + caret).checked_sub(after.len())?;
+    let typed = after.get(from..caret)?;
+    if from > at
+        || !typed.ends_with('\n')
+        || typed[..typed.len() - 1].contains('\n')
+        || after.get(..from)? != before.get(..from)?
+        || after.get(caret..)? != before.get(from..)?
     {
         return None;
     }
-    let start = before[..at].rfind('\n').map_or(0, |i| i + 1);
-    let head = &before[start..at];
-    let rest = before[at..].split('\n').next().unwrap_or_default();
+    let start = after[..at].rfind('\n').map_or(0, |i| i + 1);
+    let head = &after[start..at];
+    let rest = after[caret..].split('\n').next().unwrap_or_default();
     let (kind, mark_len) = block_mark(head);
     let indent = &head[..head.len() - head.trim_start_matches(' ').len()];
     let item = &head[indent.len()..];
@@ -144,9 +147,9 @@ pub fn continue_list(before: &str, after: &str, caret: usize) -> Option<String> 
         _ => return None,
     };
     if head[mark_len..].trim().is_empty() && rest.trim().is_empty() {
-        return Some(format!("{}{}", &before[..start], &before[at..]));
+        return Some(format!("{}{}", &after[..start], &after[caret..]));
     }
-    Some(format!("{}{next}{}", &after[..=at], &after[at + 1..]))
+    Some(format!("{}{next}{}", &after[..caret], &after[caret..]))
 }
 
 fn parse_line(index: usize, raw: &str) -> Line {
@@ -703,5 +706,11 @@ mod tests {
         assert_eq!(go("- milk\n", "- milk\n\n", 8), None);
         assert_eq!(go("- milk", "- milks", 7), None);
         assert_eq!(go("- é", "- é\n", 5).as_deref(), Some("- é\n- "));
+        assert_eq!(
+            go("- [ ] ", "- [ ] Hat\n", 10).as_deref(),
+            Some("- [ ] Hat\n- [ ] ")
+        );
+        assert_eq!(go("- milk", "- milk\n\n", 8), None);
+        assert_eq!(go("- milk", "- milk\nx\n", 9), None);
     }
 }
