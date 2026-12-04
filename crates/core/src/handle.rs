@@ -368,6 +368,7 @@ pub struct HandleState {
     screens: std::sync::OnceLock<Arc<dyn crate::screens::ScreenHost>>,
     /// THE ROOM RUNTIME (app-plane §1), once a shell-facing library has attached one.
     pub(crate) rooms: std::sync::OnceLock<Arc<dyn crate::rooms::RoomHost>>,
+    pub(crate) search_runner: Arc<centraid_search::runner::Runner>,
     /// THE NOTIFICATION SERVICE (app-plane §9), once its words are attached.
     pub(crate) notify: std::sync::OnceLock<crate::notify::Service>,
     pub(crate) follower: crate::follow::Follower,
@@ -555,6 +556,7 @@ impl Core {
             assist: crate::assist::Hub::new(),
             screens: std::sync::OnceLock::new(),
             rooms: std::sync::OnceLock::new(),
+            search_runner: Arc::default(),
             notify: std::sync::OnceLock::new(),
             follower: crate::follow::Follower::default(),
             camera_follow: Mutex::new(()),
@@ -768,8 +770,9 @@ impl HandleState {
                 (batch.removed.len(), batch.next)
             }
             Tidy::Index => {
+                let owed = vault.index_owed()?;
                 let left = vault.reindex_owed()?;
-                (1, (left > 0).then(String::new))
+                (usize::from(owed), (left > 0).then(String::new))
             }
         }))
     }
@@ -844,6 +847,10 @@ impl HandleState {
                     && let Some(state) = weak.upgrade()
                 {
                     state.index_draining.store(false, Ordering::SeqCst);
+                    if total > 0 {
+                        crate::events::ChangeFeed::new(state.events())
+                            .tables_changed(&["search_index".to_owned()]);
+                    }
                 }
             });
         if let Err(error) = spawned {

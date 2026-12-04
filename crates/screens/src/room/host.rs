@@ -3,7 +3,7 @@
 //! context, through which a tap runs a catalogue action and a room reads the backup status.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
@@ -39,6 +39,7 @@ pub struct RoomRuntime {
     vault: Mutex<Option<VaultBinding>>,
     platform: Mutex<String>,
     biometry: Mutex<String>,
+    first_weekday: AtomicU32,
     photo_delete_supported: AtomicBool,
     time_zone: Mutex<Option<String>>,
     facts: Mutex<Option<wire::RoomDeviceFacts>>,
@@ -63,6 +64,7 @@ impl RoomRuntime {
             vault: Mutex::new(None),
             platform: Mutex::new(String::new()),
             biometry: Mutex::new(String::new()),
+            first_weekday: AtomicU32::new(1),
             photo_delete_supported: AtomicBool::new(false),
             time_zone: Mutex::new(None),
             facts: Mutex::new(None),
@@ -362,6 +364,10 @@ impl Door for CtxDoor<'_> {
 
     fn photo_delete_supported(&self) -> bool {
         self.runtime.photo_delete_supported.load(Ordering::Acquire)
+    }
+
+    fn first_weekday(&self) -> u32 {
+        self.runtime.first_weekday.load(Ordering::Acquire)
     }
 
     fn biometry(&self) -> String {
@@ -1027,6 +1033,29 @@ impl Door for CtxDoor<'_> {
             .map_err(|error| Refused(error.to_string()))
     }
 
+    fn search_invalidate(&self) {
+        self.ctx.search_invalidate();
+    }
+
+    fn search_cancel(&self, channel: u64) {
+        self.ctx.search_cancel(channel);
+    }
+
+    fn search_ready(&self, channel: u64) -> bool {
+        self.ctx.search_ready(channel)
+    }
+
+    fn search_ready_channel(&self) -> Option<u64> {
+        self.ctx.search_ready_channel()
+    }
+
+    fn search_latest(
+        &self,
+        job: &centraid_search::runner::Job,
+    ) -> Option<centraid_search::runner::Status> {
+        self.ctx.search_latest(job)
+    }
+
     fn search_page(
         &self,
         request: &centraid_search::SearchRequest,
@@ -1128,6 +1157,10 @@ impl RoomHost for RoomRuntime {
                         Ordering::Release,
                     );
                 }
+                if (1..=7).contains(&open.first_weekday) {
+                    self.first_weekday
+                        .store(open.first_weekday, Ordering::Release);
+                }
                 if !open.biometry.is_empty() {
                     open.biometry.clone_into(
                         &mut self.biometry.lock().unwrap_or_else(PoisonError::into_inner),
@@ -1207,6 +1240,9 @@ impl RoomHost for RoomRuntime {
     }
 
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
+        if tables.iter().any(|s| !s.starts_with("search_complete:")) {
+            ctx.search_invalidate();
+        }
         let door = CtxDoor { ctx, runtime: self };
         let (shown, effects) = {
             let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);

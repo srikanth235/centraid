@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Photos viewer, chrome hidden (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div data-theme="dark" style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; font-family: Geist, system-ui, sans-serif; background: var(--fixed-black);">
+  <a href="PhotoViewerStripDark.dc.html" data-keep role="img" aria-label="Morning walk before work. Tap to show the bar, strip and actions" style="position: absolute; left: 0; right: 0; top: 160px; bottom: 160px; background: linear-gradient(170deg, #B9D3A0 0%, #7FA866 35%, #5F8F4A 60%, #3E6B36 100%);"></a>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

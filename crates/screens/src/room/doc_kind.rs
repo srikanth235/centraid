@@ -30,6 +30,12 @@ impl Kind {
             Self::Other => words::kind_other(locale),
         }
     }
+    /// A kind the phone draws whole, a thumbnail on its card and the document at the head of its
+    /// page: a PDF and an image.
+    #[must_use]
+    pub fn drawn_whole(self) -> bool {
+        matches!(self, Self::Pdf | Self::Image)
+    }
 }
 
 fn kind_from_media_type(media_type: &str) -> Option<Kind> {

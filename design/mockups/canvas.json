@@ -977,6 +977,38 @@
       "x": 0,
       "y": 3480
     },
+    "CalendarCalendars.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "9 · Calendars, shown and hidden",
+      "w": 390,
+      "x": 3290,
+      "y": 3480
+    },
+    "CalendarCalendarsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "9 · Calendars, shown and hidden · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 3480
+    },
+    "CalendarConnectedDetail.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Calendar connected · detail",
+      "w": 390,
+      "x": 5170,
+      "y": 16240
+    },
+    "CalendarConnectedDetailDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Calendar connected · detail · dark",
+      "w": 390,
+      "x": 5170,
+      "y": 16240
+    },
     "CalendarDark.dc.html": {
       "h": 844,
       "page": "dark",
@@ -1697,6 +1729,38 @@
       "x": 3290,
       "y": 70840
     },
+    "DocPreview.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A document, full screen",
+      "w": 390,
+      "x": 1410,
+      "y": 6960
+    },
+    "DocPreviewDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A document, full screen · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 6960
+    },
+    "DocVersion.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "6 · A version of a document",
+      "w": 390,
+      "x": 4230,
+      "y": 15080
+    },
+    "DocVersionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · A version of a document · dark",
+      "w": 390,
+      "x": 4230,
+      "y": 15080
+    },
     "DocVersions.dc.html": {
       "h": 844,
       "page": "light",
@@ -1840,6 +1904,22 @@
       "w": 390,
       "x": 470,
       "y": 70840
+    },
+    "DocsTextEditing.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Docs · Text document, editing",
+      "w": 390,
+      "x": 1880,
+      "y": 6960
+    },
+    "DocsTextEditingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Docs · Text document, editing · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 6960
     },
     "EmptyReminders.dc.html": {
       "h": 844,
@@ -3265,22 +3345,6 @@
       "x": 4250,
       "y": 28360
     },
-    "MorePhotos.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Photos · More, export and trash",
-      "w": 390,
-      "x": 0,
-      "y": 70840
-    },
-    "MorePhotosDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Photos · More, export and trash · dark",
-      "w": 390,
-      "x": 0,
-      "y": 70840
-    },
     "NoteAttachments.dc.html": {
       "h": 844,
       "page": "light",
@@ -3296,6 +3360,22 @@
       "w": 390,
       "x": 4160,
       "y": 30420
+    },
+    "NoteEditedLine.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A note, edited line and history",
+      "w": 390,
+      "x": 4700,
+      "y": 15080
+    },
+    "NoteEditedLineDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A note, edited line and history · dark",
+      "w": 390,
+      "x": 4700,
+      "y": 15080
     },
     "NoteEditor.dc.html": {
       "h": 844,
@@ -3377,6 +3457,22 @@
       "x": 940,
       "y": 11600
     },
+    "NoteMentionDocked.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · Mention, option A, docked list",
+      "w": 390,
+      "x": 5170,
+      "y": 15080
+    },
+    "NoteMentionDockedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · Mention, option A, docked list · dark",
+      "w": 390,
+      "x": 5170,
+      "y": 15080
+    },
     "NoteMenu.dc.html": {
       "h": 844,
       "page": "light",
@@ -3392,6 +3488,38 @@
       "w": 390,
       "x": 3760,
       "y": 29520
+    },
+    "NoteVersion.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "6 · A version of a note, changes marked",
+      "w": 390,
+      "x": 3760,
+      "y": 15080
+    },
+    "NoteVersionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · A version of a note, changes marked · dark",
+      "w": 390,
+      "x": 3760,
+      "y": 15080
+    },
+    "NotebookMenu.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "3 · A notebook, its menu with Rename",
+      "w": 390,
+      "x": 2820,
+      "y": 11600
+    },
+    "NotebookMenuDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "3 · A notebook, its menu with Rename · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 11600
     },
     "NotesAbout.dc.html": {
       "h": 844,
@@ -3488,6 +3616,118 @@
       "w": 390,
       "x": 3030,
       "y": 75360
+    },
+    "NotesNotebooks.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "3 · Notebooks, each with its count",
+      "w": 390,
+      "x": 2350,
+      "y": 11600
+    },
+    "NotesNotebooksDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "3 · Notebooks, each with its count · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 11600
+    },
+    "NotesSearch.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Notes search, the matching line",
+      "w": 390,
+      "x": 1410,
+      "y": 11600
+    },
+    "NotesSearchDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Notes search, the matching line · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 11600
+    },
+    "NotesSearchWhyMatched.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1b · Notes search, why each note matched",
+      "w": 390,
+      "x": 5170,
+      "y": 11600
+    },
+    "NotesSearchWhyMatchedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1b · Notes search, why each note matched · dark",
+      "w": 390,
+      "x": 5170,
+      "y": 11600
+    },
+    "NotesSelection.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Notes, two selected",
+      "w": 390,
+      "x": 1880,
+      "y": 11600
+    },
+    "NotesSelectionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Notes, two selected · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 11600
+    },
+    "NotesTagDelete.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Delete tag, its confirm",
+      "w": 390,
+      "x": 4230,
+      "y": 11600
+    },
+    "NotesTagDeleteDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Delete tag, its confirm · dark",
+      "w": 390,
+      "x": 4230,
+      "y": 11600
+    },
+    "NotesTagMenu.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · A tag, its menu with Delete tag",
+      "w": 390,
+      "x": 3760,
+      "y": 11600
+    },
+    "NotesTagMenuDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · A tag, its menu with Delete tag · dark",
+      "w": 390,
+      "x": 3760,
+      "y": 11600
+    },
+    "NotesTagsEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Tags, none yet, with the way to add one",
+      "w": 390,
+      "x": 3290,
+      "y": 11600
+    },
+    "NotesTagsEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Tags, none yet, with the way to add one · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 11600
     },
     "NotifyDateOnly.dc.html": {
       "h": 844,
@@ -4465,6 +4705,38 @@
       "x": 470,
       "y": 13920
     },
+    "PersonEditorMention.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Edit person · @ in How you met",
+      "w": 390,
+      "x": 2820,
+      "y": 13920
+    },
+    "PersonEditorMentionDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Edit person · @ in How you met · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 13920
+    },
+    "PersonEditorMentionRole.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Edit person · @ in Role",
+      "w": 390,
+      "x": 3290,
+      "y": 13920
+    },
+    "PersonEditorMentionRoleDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Edit person · @ in Role · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 13920
+    },
     "PersonLinks.dc.html": {
       "h": 760,
       "page": "light",
@@ -4617,6 +4889,38 @@
       "x": 470,
       "y": 12760
     },
+    "PhotoViewerCamera.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos viewer, camera and file details (proposal)",
+      "w": 390,
+      "x": 1880,
+      "y": 79000
+    },
+    "PhotoViewerCameraDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos viewer, camera and file details (proposal) · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 79000
+    },
+    "PhotoViewerChromeHidden.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos viewer, chrome hidden",
+      "w": 390,
+      "x": 2820,
+      "y": 79000
+    },
+    "PhotoViewerChromeHiddenDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos viewer, chrome hidden · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 79000
+    },
     "PhotoViewerDark.dc.html": {
       "h": 844,
       "page": "dark",
@@ -4641,8 +4945,24 @@
       "x": 940,
       "y": 12760
     },
-    "PhotosCollections.dc.html": {
+    "PhotoViewerStrip.dc.html": {
       "h": 844,
+      "page": "light",
+      "title": "Photos viewer, strip of neighbours (proposal)",
+      "w": 390,
+      "x": 940,
+      "y": 79000
+    },
+    "PhotoViewerStripDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos viewer, strip of neighbours (proposal) · dark",
+      "w": 390,
+      "x": 940,
+      "y": 79000
+    },
+    "PhotosCollections.dc.html": {
+      "h": 1150,
       "page": "light",
       "title": "1 · Collections",
       "w": 390,
@@ -4650,11 +4970,75 @@
       "y": 16240
     },
     "PhotosCollectionsDark.dc.html": {
-      "h": 844,
+      "h": 1150,
       "page": "dark",
       "title": "1 · Collections · dark",
       "w": 390,
       "x": 2350,
+      "y": 16240
+    },
+    "PhotosConnected.dc.html": {
+      "h": 1150,
+      "page": "light",
+      "title": "1 · Collections, connected",
+      "w": 390,
+      "x": 2820,
+      "y": 16240
+    },
+    "PhotosConnectedDark.dc.html": {
+      "h": 1150,
+      "page": "dark",
+      "title": "1 · Collections, connected · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 16240
+    },
+    "PhotosConnectedDetail.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos connected · detail",
+      "w": 390,
+      "x": 3290,
+      "y": 16240
+    },
+    "PhotosConnectedDetailDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos connected · detail · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 16240
+    },
+    "PhotosConnectedPartial.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos connected · detail, partly read",
+      "w": 390,
+      "x": 3760,
+      "y": 16240
+    },
+    "PhotosConnectedPartialDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos connected · detail, partly read · dark",
+      "w": 390,
+      "x": 3760,
+      "y": 16240
+    },
+    "PhotosDisconnect.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos connected · disconnect",
+      "w": 390,
+      "x": 4230,
+      "y": 16240
+    },
+    "PhotosDisconnectDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos connected · disconnect · dark",
+      "w": 390,
+      "x": 4230,
       "y": 16240
     },
     "PhotosFilteredEmpty.dc.html": {
@@ -4673,6 +5057,22 @@
       "x": 600,
       "y": 70840
     },
+    "PhotosFreeUp.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos · Free up space, albums to keep",
+      "w": 390,
+      "x": 4700,
+      "y": 16240
+    },
+    "PhotosFreeUpDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos · Free up space, albums to keep · dark",
+      "w": 390,
+      "x": 4700,
+      "y": 16240
+    },
     "PhotosLibrary.dc.html": {
       "h": 844,
       "page": "light",
@@ -4688,6 +5088,22 @@
       "w": 390,
       "x": 0,
       "y": 12760
+    },
+    "PhotosOnThisDay.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos, on this day (proposal)",
+      "w": 390,
+      "x": 1410,
+      "y": 79000
+    },
+    "PhotosOnThisDayDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos, on this day (proposal) · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 79000
     },
     "PhotosPicker.dc.html": {
       "h": 844,
@@ -4753,6 +5169,38 @@
       "x": 10480,
       "y": 1000
     },
+    "PhotosScrolling.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos, scrolling shows the zoom switch",
+      "w": 390,
+      "x": 2350,
+      "y": 79000
+    },
+    "PhotosScrollingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos, scrolling shows the zoom switch · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 79000
+    },
+    "PhotosScrubber.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos, scrub by date (proposal)",
+      "w": 390,
+      "x": 0,
+      "y": 79000
+    },
+    "PhotosScrubberDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos, scrub by date (proposal) · dark",
+      "w": 390,
+      "x": 0,
+      "y": 79000
+    },
     "PhotosSearch.dc.html": {
       "h": 844,
       "page": "light",
@@ -4768,6 +5216,38 @@
       "w": 390,
       "x": 1410,
       "y": 12760
+    },
+    "PhotosSearchWhyMatched.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "8 · Search, why each photograph matched",
+      "w": 390,
+      "x": 1880,
+      "y": 12760
+    },
+    "PhotosSearchWhyMatchedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "8 · Search, why each photograph matched · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 12760
+    },
+    "PhotosSelectDrag.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos, select by dragging (proposal)",
+      "w": 390,
+      "x": 470,
+      "y": 79000
+    },
+    "PhotosSelectDragDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos, select by dragging (proposal) · dark",
+      "w": 390,
+      "x": 470,
+      "y": 79000
     },
     "PhotosShelf.dc.html": {
       "h": 844,
@@ -5159,6 +5639,22 @@
       "title": "1 · Search · dark",
       "w": 390,
       "x": 0,
+      "y": 17400
+    },
+    "SearchWhyMatched.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · Search, why each result matched",
+      "w": 390,
+      "x": 3290,
+      "y": 17400
+    },
+    "SearchWhyMatchedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · Search, why each result matched · dark",
+      "w": 390,
+      "x": 3290,
       "y": 17400
     },
     "Settings.dc.html": {
@@ -6316,6 +6812,7 @@
     "Docs.dc.html",
     "DocsFolder.dc.html",
     "DocViewer.dc.html",
+    "DocPreview.dc.html",
     "Health.dc.html",
     "HealthWorkoutsSelection.dc.html",
     "HealthMetric.dc.html",
@@ -6338,6 +6835,14 @@
     "NotesHome.dc.html",
     "NoteEditor.dc.html",
     "NoteMention.dc.html",
+    "NoteMentionDocked.dc.html",
+    "NotesSearch.dc.html",
+    "NotesSelection.dc.html",
+    "NotesNotebooks.dc.html",
+    "NotebookMenu.dc.html",
+    "NotesTagsEmpty.dc.html",
+    "NotesTagMenu.dc.html",
+    "NotesTagDelete.dc.html",
     "UnlinkedMentions.dc.html",
     "PhotosLibrary.dc.html",
     "PhotoViewer.dc.html",
@@ -6352,6 +6857,8 @@
     "ChatList.dc.html",
     "NoteHistory.dc.html",
     "DocVersions.dc.html",
+    "NoteVersion.dc.html",
+    "DocVersion.dc.html",
     "DocVersionsEmpty.dc.html",
     "HealthWorkout.dc.html",
     "PhotosPlaces.dc.html",
@@ -6540,6 +7047,7 @@
     "LockerVersionPreview.dc.html",
     "VersionPreview.dc.html",
     "NoteMenu.dc.html",
+    "NoteEditedLine.dc.html",
     "NoteLinks.dc.html",
     "NoteAttachments.dc.html",
     "NotesJournal.dc.html",
@@ -6644,8 +7152,6 @@
     "NoteEditorConflict.dc.html",
     "HomeRemindersEmptyDark.dc.html",
     "NoteEditorConflictDark.dc.html",
-    "MorePhotos.dc.html",
-    "MorePhotosDark.dc.html",
     "PhotosFilteredEmpty.dc.html",
     "PhotosFilteredEmptyDark.dc.html",
     "DocsText.dc.html",
@@ -6732,7 +7238,24 @@
     "MoneyCategoryMergeConflictDark.dc.html",
     "AndroidHealthRationale.dc.html",
     "MoneyCategoryEdit.dc.html",
-    "MoneyRuleEdit.dc.html"
+    "MoneyRuleEdit.dc.html",
+    "PhotosScrubber.dc.html",
+    "PhotosSelectDrag.dc.html",
+    "PhotoViewerStrip.dc.html",
+    "PhotosOnThisDay.dc.html",
+    "PhotoViewerCamera.dc.html",
+    "PhotosConnected.dc.html",
+    "PhotosConnectedDetail.dc.html",
+    "PhotosConnectedPartial.dc.html",
+    "CalendarConnectedDetail.dc.html",
+    "PhotosDisconnect.dc.html",
+    "PhotosFreeUp.dc.html",
+    "PersonEditorMention.dc.html",
+    "PersonEditorMentionRole.dc.html",
+    "DocsTextEditing.dc.html",
+    "SearchWhyMatched.dc.html",
+    "PhotosSearchWhyMatched.dc.html",
+    "NotesSearchWhyMatched.dc.html"
   ],
   "pages": [
     {

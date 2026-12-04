@@ -4,7 +4,7 @@ Static site for `centraid.dev/docs/`. The docs are Astro-built static HTML with 
 
 ```
 scripts/docs-site/
-├── src/pages/      # Astro routes: /, /start/, /data/, /apps/, /devices/, /ontology/
+├── src/pages/      # Astro routes: /, /start/, /data/, /apps/, /devices/
 ├── src/content/    # hand-authored HTML body fragments
 ├── src/components/ # shared header, footer, section rail
 ├── src/layouts/    # shared SEO/head/body shell
@@ -18,8 +18,6 @@ scripts/docs-site/
 That file and the `public/assets/fonts/` beside it are committed generator output, because neither site has a build step that could produce them (Astro and `assemble.mjs` both copy `public/` verbatim). The gate's `design` step (`cargo xtask design --check`) fails on any drift in them; `cargo xtask design` re-emits. The same check fails on what the sites author: a `var()` that resolves to nothing, a literal font family, a font-CDN reference, a retired `paper`/`night` theme name.
 
 The theme is the product's: no `data-theme` means "follow the system", and the toggle pins `light` or `dark`. The one step beyond the product's type ramp is `--t-chapter-size` / `--t-hero-size` for a chapter opener.
-
-The ontology route keeps its bespoke CSS/JS inside `src/content` because it is a large interactive spec document; it reads the same tokens, and maps its two diagram colours onto the product's app-identity hue axis.
 
 ## Build & preview
 

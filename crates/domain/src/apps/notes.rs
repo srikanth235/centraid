@@ -162,16 +162,6 @@ pub struct SuggestCandidate {
     pub title: String,
 }
 
-impl SuggestCandidate {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            id: id(row, "id")?,
-            kind: row.get("kind")?,
-            title: row.get("title")?,
-        })
-    }
-}
-
 pub const LIST: Read<NoteRow> = read(
     ReadDecl {
         name: "notes.list",
@@ -538,43 +528,6 @@ pub const ABOUT_KIND: Read<NoteRow> = read(
     NoteRow::of,
 );
 
-pub const MENTION_SUGGEST: Read<SuggestCandidate> = read(
-    ReadDecl {
-        name: "notes.mention_suggest",
-        shape: Shape::BoundedChild,
-        sql: "SELECT id, kind, title FROM entity \
-              WHERE kind = :kind AND deleted_at IS NULL \
-                AND title >= :prefix COLLATE NOCASE AND title < :upper COLLATE NOCASE \
-              ORDER BY title COLLATE NOCASE ASC, created_at ASC, id ASC LIMIT 21",
-        params: &[
-            param("kind", ParamTy::Text),
-            param("prefix", ParamTy::Text),
-            param("upper", ParamTy::Text),
-        ],
-        reads: &["entity"],
-        across: &[],
-        bound: 20,
-        cursor: &[],
-    },
-    SuggestCandidate::of,
-);
-
-/// The kinds the `@` sheet offers: every item a mention may name, Locker items included.
-pub const MENTION_KINDS: &[&str] = &[
-    "person",
-    "place",
-    "event",
-    "task",
-    "workout",
-    "touch",
-    "note",
-    "document",
-    "photo",
-    "account",
-    "txn",
-    "locker_item",
-];
-
 pub const TRASH: Read<Trashed> = trash!("notes.trash", "'note', 'notebook', 'list'");
 
 pub const READS: &[ReadDecl] = &[
@@ -596,7 +549,6 @@ pub const READS: &[ReadDecl] = &[
     NOTE_TAGS.decl,
     ABOUT.decl,
     ABOUT_KIND.decl,
-    MENTION_SUGGEST.decl,
     TRASH.decl,
 ];
 

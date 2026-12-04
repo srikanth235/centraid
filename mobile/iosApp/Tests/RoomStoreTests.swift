@@ -8,6 +8,52 @@ import XCTest
 
 @MainActor
 final class RoomStoreTests: XCTestCase {
+    func testRecentAndContainerRowsScrollAboveTheSearchField() throws {
+        func descendants(_ root: UIView) -> [UIView] {
+            root.subviews.flatMap { [$0] + descendants($0) }
+        }
+        let rows = (0..<10).map { index in
+            Centraid_Core_V1_RoomRow.with {
+                $0.selectorID = "result/\(index)"
+                $0.title = "Lisbon \(index)"
+            }
+        }
+        for recents in [true, false] {
+            let shown = Centraid_Core_V1_RoomShown.with {
+                $0.instance = 1
+                $0.room = .with { room in
+                    room.key = "notes"
+                    room.kind = .appPlace
+                    room.ready = .init()
+                    room.search = .with { search in
+                        search.open = true
+                        search.selectorID = "search"
+                        if recents { search.recent = rows } else { search.containers = rows }
+                    }
+                }
+            }
+            let view = RoomView(shown: shown, store: RoomStore(core: RoomEffectTestCore()))
+                .frame(width: 360, height: 270)
+            let host = UIHostingController(rootView: view)
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 270))
+            window.rootViewController = host
+            window.isHidden = false
+            defer {
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+
+            let views = descendants(host.view)
+            let scroll = try XCTUnwrap(views.compactMap { $0 as? UIScrollView }.first {
+                $0.bounds.height > 0 && $0.contentSize.height > max(270, $0.bounds.height)
+            })
+            let field = try XCTUnwrap(views.compactMap { $0 as? UITextField }.first)
+            XCTAssertFalse(field.isDescendant(of: scroll))
+        }
+    }
+
     func testRoomTextSyncAcceptedSeqRule() {
         var sync = RoomTextSync()
         XCTAssertTrue(sync.shouldAdopt(remoteValue: "hello", acceptedSeq: 0, localText: ""))

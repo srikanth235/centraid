@@ -52,11 +52,7 @@ fn chat(w: &World, question: &str) -> String {
 
 /// Whether a word finds the chat in the search index.
 fn finds(w: &World, word: &str, thread: &str) -> bool {
-    w.one::<i64>(
-        "SELECT count(*) FROM search s JOIN entity e ON e.n = s.rowid
-          WHERE search MATCH ?1 AND e.id = ?2",
-        &[&format!("\"{word}\""), thread],
-    ) > 0
+    w.one::<i64>("WITH hits AS (SELECT CASE WHEN s.rowid<0 THEN p.entity_n ELSE s.rowid END n FROM search s LEFT JOIN search_part p ON p.rowid=-s.rowid WHERE search MATCH ?1) SELECT count(DISTINCT e.id) FROM hits h JOIN search_entry s ON s.rowid=h.n JOIN entity e ON e.n=s.rowid OR EXISTS(SELECT 1 FROM edge l WHERE l.from_id=s.id AND l.to_id=e.id AND l.rel IN ('about','with')) WHERE e.id=?2", &[&format!("\"{word}\""), thread]) > 0
 }
 
 fn count(w: &World, sql: &str, params: &[&str]) -> i64 {
@@ -555,10 +551,23 @@ fn a_retry_replaces_the_last_turn_and_only_that_one() {
     let thread = chat(&w, "first");
     turn(&w, Some(&thread), "second", answered("two"));
     let mut again = json!({ "thread_id": thread, "replace_last": true,
-        "turn": { "question": { "text": "second" }, "answer": answered("two, again") } });
+        "turn": { "question": { "text": "replacement" }, "answer": answered("two, again") } });
     again["turn"]["question"]["attachments"] =
         json!([{ "form": "image", "label": "x", "thumbnail_data_uri": PIXEL_A }]);
     w.ok("thread.save_turn", again);
+    w.vault()
+        .read(|connection| {
+            for (term, expected) in [("second", 0), ("replacement", 1)] {
+                let count = connection.query_row(
+                    "SELECT count(*) FROM ix.search WHERE search MATCH ?1",
+                    [format!("{{scope}}:k_thread AND {{body}}:{term}")],
+                    |row| row.get::<_, i64>(0),
+                )?;
+                assert_eq!(count, expected, "{term}");
+            }
+            Ok(())
+        })
+        .expect("regenerated index");
     assert_eq!(
         count(
             &w,

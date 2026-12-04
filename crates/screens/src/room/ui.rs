@@ -49,6 +49,11 @@ impl Place {
 pub struct Ui {
     pub(super) chat_origin: ChatOrigin,
     search_open: bool,
+    pub search_pending: bool,
+    pub search_indexing: bool,
+    pub search_scope: String,
+    pub search_private: bool,
+    pub search_channel: u64,
     search_generation: u64,
     term: String,
     search_query: String,
@@ -101,19 +106,21 @@ impl Ui {
     ) -> ChatOrigin {
         use super::selector::Handler;
         let app = route.split('/').next().unwrap_or_default();
-        if !matches!(
-            app,
-            "home"
-                | "people"
-                | "person"
-                | "calendar"
-                | "reminders"
-                | "money"
-                | "notes"
-                | "docs"
-                | "photos"
-                | "health"
-        ) {
+        if self.search_private
+            || !matches!(
+                app,
+                "home"
+                    | "people"
+                    | "person"
+                    | "calendar"
+                    | "reminders"
+                    | "money"
+                    | "notes"
+                    | "docs"
+                    | "photos"
+                    | "health"
+            )
+        {
             return ChatOrigin::default();
         }
         let focused = detail_entity_id(route).unwrap_or_default().to_owned();
@@ -122,7 +129,7 @@ impl Ui {
             .as_ref()
             .and_then(|s| handlers.get(&s.anchor))
             .and_then(|h| match h {
-                Handler::Open(route) => detail_entity_id(route),
+                Handler::Open(route) | Handler::OpenSearchResult(route) => detail_entity_id(route),
                 Handler::Pick(id) => Some(id.as_str()),
                 _ => None,
             });
@@ -175,8 +182,15 @@ impl Ui {
     }
 
     pub fn set_term(&mut self, term: &str) {
-        if self.term != term {
+        if self.term.trim() != term.trim() {
+            let previous = if self.search_private || term.trim().is_empty() {
+                Vec::new()
+            } else {
+                std::mem::take(&mut self.search_hits)
+            };
             self.clear_search_results();
+            self.search_private = false;
+            self.search_hits = previous;
         }
         self.search_open = true;
         term.clone_into(&mut self.term);
@@ -212,7 +226,9 @@ impl Ui {
 
     pub fn begin_search(&mut self, query: &str) {
         if self.search_query != query {
+            let previous = std::mem::take(&mut self.search_hits);
             self.clear_search_results();
+            self.search_hits = previous;
             self.search_query = query.to_owned();
             self.search_applied = query.to_owned();
         }
@@ -227,8 +243,23 @@ impl Ui {
         self.search_hits.clear();
     }
 
+    pub fn accept_search(&mut self, batch: centraid_search::runner::Batch) {
+        if self.search_after.is_none() {
+            self.search_hits.clear();
+        }
+        self.search_pending = false;
+        self.search_indexing = batch.indexing;
+        self.search_scope = batch.scope;
+        self.search_corrected = batch.corrected;
+        self.append_search_page(batch.page.rows, batch.page.next);
+    }
+
     pub fn append_search_page(&mut self, hits: Vec<Target>, next: Option<PageCursor>) {
-        self.search_hits.extend(hits);
+        for hit in hits {
+            if !self.search_hits.iter().any(|old| old.id == hit.id) {
+                self.search_hits.push(hit);
+            }
+        }
         self.search_next = next;
         self.search_page_loaded = true;
     }
@@ -263,10 +294,14 @@ impl Ui {
         self.search_page_loaded = false;
         self.search_hits.clear();
         self.search_corrected.clear();
+        self.search_pending = false;
+        self.search_indexing = false;
+        self.search_scope.clear();
     }
 
     pub fn close_search(&mut self) {
         self.search_open = false;
+        self.search_private = false;
         self.term.clear();
         self.clear_search_results();
     }
@@ -285,6 +320,23 @@ impl Ui {
 
     pub fn pick(&mut self, id: &str) -> bool {
         if self.picked.remove(id) {
+            return false;
+        }
+        if self.picked.len() == MAX_TARGETS {
+            return true;
+        }
+        self.picked.insert(id.to_owned());
+        false
+    }
+
+    /// Make `id` picked or not picked, the way a drag across tiles sets a run. True when the target
+    /// set is full and the pick was refused.
+    pub fn set_picked(&mut self, id: &str, on: bool) -> bool {
+        if !on {
+            self.picked.remove(id);
+            return false;
+        }
+        if self.picked.contains(id) {
             return false;
         }
         if self.picked.len() == MAX_TARGETS {
@@ -379,6 +431,36 @@ impl Ui {
 mod tests {
     use super::super::selector::{Handler, Sel};
     use super::*;
+
+    #[test]
+    fn a_private_search_stays_private_until_its_query_changes() {
+        let mut ui = Ui::default();
+        ui.set_term("travel");
+        ui.search_private = true;
+        ui.begin_search("travel");
+        ui.select_mode(true);
+        ui.refresh_search();
+        ui.begin_search("travel");
+        ui.append_search_page(
+            vec![Target {
+                id: "a".to_owned(),
+                ..Target::default()
+            }],
+            None,
+        );
+        let place = ui.place();
+        ui.restore(&place);
+        ui.set_term(" travel ");
+        assert!(ui.search_private);
+        let origin = ui.origin_for_chat("notes/note/a", &Default::default());
+        assert!(origin.focused.is_empty() && origin.visible.is_empty());
+        ui.set_term("holiday");
+        assert!(!ui.search_private);
+        assert!(ui.search_hits().is_empty());
+        ui.search_private = true;
+        ui.close_search();
+        assert!(!ui.search_private);
+    }
 
     #[test]
     fn chat_uses_the_detail_and_first_six_rows_from_the_scroll_anchor() {

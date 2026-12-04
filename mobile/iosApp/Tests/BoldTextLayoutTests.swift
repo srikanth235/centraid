@@ -108,7 +108,7 @@ final class BoldTextLayoutTests: XCTestCase {
             }
             grid.days.append(day)
         }
-        let groups = CalendarGridMath.groupDaysByMonth(grid.days)
+        let groups = CalendarGridMath.groupDaysByMonth(grid.days, firstWeekday: 1)
         XCTAssertEqual(groups.count, 12)
         XCTAssertEqual(groups.first?.title, "January")
         XCTAssertEqual(groups.last?.title, "December")

@@ -18,6 +18,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.unit.Dp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +74,7 @@ import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomNoteEdited
 import centraid.core.v1.RoomNoteEditor
+import centraid.core.v1.RoomNoteMentionCandidate
 import centraid.core.v1.RoomNoteMentionSuggest
 import centraid.core.v1.RoomNoteTriggered
 import dev.centraid.android.kit.CentraidIcon
@@ -69,7 +86,7 @@ import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
-import dev.centraid.android.kit.kitBorderedCard
+import dev.centraid.android.theme.centraidDark
 import dev.centraid.android.kit.kitTextStyle
 
 internal class NoteEditorState(
@@ -138,6 +155,19 @@ internal fun detectNoteTrigger(body: String, cursor: Int): DetectedNoteTrigger? 
     return null
 }
 
+internal fun caretAfterRemoteBody(oldBody: String, newBody: String): Int {
+    val shorter = minOf(oldBody.length, newBody.length)
+    var prefix = 0
+    while (prefix < shorter && oldBody[prefix] == newBody[prefix]) prefix++
+    var suffix = 0
+    while (suffix < shorter - prefix &&
+        oldBody[oldBody.length - 1 - suffix] == newBody[newBody.length - 1 - suffix]
+    ) {
+        suffix++
+    }
+    return newBody.length - suffix
+}
+
 @Composable
 internal fun NoteEditorCanvas(
     editor: RoomNoteEditor,
@@ -146,33 +176,28 @@ internal fun NoteEditorCanvas(
     modifier: Modifier = Modifier,
 ) {
     val selectorId = editor.selector_id.ifEmpty { "note_editor" }
-    val controller = remember(selectorId) { NoteEditorState(editor.title, editor.body, editor.rev) }
+    val bodyOnly = editor.body_only
+    val remoteTitle = if (bodyOnly) "" else editor.title
+    val controller = remember(selectorId) { NoteEditorState(remoteTitle, editor.body, editor.rev) }
     var titleValue by remember(selectorId) {
-        mutableStateOf(TextFieldValue(text = editor.title, selection = TextRange(editor.title.length)))
+        mutableStateOf(TextFieldValue(text = remoteTitle, selection = TextRange(remoteTitle.length)))
     }
     var bodyValue by remember(selectorId) {
         mutableStateOf(TextFieldValue(text = editor.body, selection = TextRange(editor.body.length)))
     }
     var lastTrigger by remember(selectorId) { mutableStateOf<DetectedNoteTrigger?>(null) }
 
-    LaunchedEffect(editor.title, editor.body, editor.rev) {
-        if (controller.onRustUpdate(editor.title, editor.body, editor.rev)) {
-            if (titleValue.text != editor.title) {
-                titleValue = TextFieldValue(
-                    text = editor.title,
-                    selection = TextRange(titleValue.selection.start.coerceAtMost(editor.title.length)),
-                )
-            }
-            if (bodyValue.text != editor.body) {
-                bodyValue = TextFieldValue(
-                    text = editor.body,
-                    selection = TextRange(bodyValue.selection.start.coerceAtMost(editor.body.length)),
-                )
-            }
-        }
-    }
 
     val bodyFocus = remember(selectorId) { FocusRequester() }
+    val caretReveal = remember(selectorId) { BringIntoViewRequester() }
+    var bodyLayout by remember(selectorId) { mutableStateOf<TextLayoutResult?>(null) }
+    val mentionListOpen = !editor.read_only && (editor.suggest?.let { it.candidates.isNotEmpty() || it.unavailable.isNotEmpty() } == true)
+    LaunchedEffect(selectorId, bodyValue.selection, bodyValue.text, mentionListOpen) {
+        val layout = bodyLayout ?: return@LaunchedEffect
+        val end = bodyValue.selection.end.coerceIn(0, layout.layoutInput.text.length)
+        val caret = layout.getCursorRect(end)
+        caretReveal.bringIntoView(caret.inflate(24f))
+    }
     LaunchedEffect(selectorId, editor.focused) {
         if (editor.focused && !editor.read_only) {
             runCatching { bodyFocus.requestFocus() }
@@ -180,7 +205,7 @@ internal fun NoteEditorCanvas(
     }
 
     fun emitEdit(nextTitle: String, nextBody: String) {
-        controller.onEdit(nextTitle, nextBody)?.let { (t, b, seq) ->
+        controller.onEdit(if (bodyOnly) "" else nextTitle, nextBody)?.let { (t, b, seq) ->
             onCanvas(
                 RoomCanvasEvent(
                     selector_id = selectorId,
@@ -189,26 +214,45 @@ internal fun NoteEditorCanvas(
                         body = b,
                         seq = seq,
                         base_revision_id = editor.base_revision_id,
+                        caret = bodyValue.selection.start,
                     ),
                 ),
             )
         }
     }
 
-    fun checkTrigger(value: TextFieldValue) {
+    fun checkTrigger(value: TextFieldValue, afterEdit: Boolean) {
         val detected = detectNoteTrigger(value.text, value.selection.end)
-        if (detected != lastTrigger) {
+        // An edit closes the core's sheet, so an open trigger is sent again after every edit.
+        if (detected != lastTrigger || (afterEdit && detected != null)) {
             lastTrigger = detected
-            if (detected != null) {
-                onCanvas(
-                    RoomCanvasEvent(
-                        selector_id = selectorId,
-                        note_trigger = RoomNoteTriggered(
-                            trigger = detected.trigger,
-                            query = detected.query,
-                        ),
+            onCanvas(
+                RoomCanvasEvent(
+                    selector_id = selectorId,
+                    note_trigger = RoomNoteTriggered(
+                        trigger = detected?.trigger.orEmpty(),
+                        query = detected?.query.orEmpty(),
                     ),
+                ),
+            )
+        }
+    }
+
+    LaunchedEffect(remoteTitle, editor.body, editor.rev) {
+        if (controller.onRustUpdate(remoteTitle, editor.body, editor.rev)) {
+            if (titleValue.text != remoteTitle) {
+                titleValue = TextFieldValue(
+                    text = remoteTitle,
+                    selection = TextRange(titleValue.selection.start.coerceAtMost(remoteTitle.length)),
                 )
+            }
+            if (bodyValue.text != editor.body) {
+                val adopted = TextFieldValue(
+                    text = editor.body,
+                    selection = TextRange(caretAfterRemoteBody(bodyValue.text, editor.body)),
+                )
+                bodyValue = adopted
+                if (!editor.read_only) checkTrigger(adopted, afterEdit = false)
             }
         }
     }
@@ -247,7 +291,7 @@ internal fun NoteEditorCanvas(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (editor.read_only) {
-                if (editor.title.isNotEmpty()) {
+                if (!bodyOnly && editor.title.isNotEmpty()) {
                     KitText(
                         text = editor.title,
                         rung = KitType.Hero,
@@ -259,41 +303,45 @@ internal fun NoteEditorCanvas(
                 }
                 NoteReadOnlyBody(body = editor.body)
             } else {
-                Box(Modifier.fillMaxWidth()) {
-                    if (titleValue.text.isEmpty()) {
-                        KitText(KitWords.NOTE_EDITOR_TITLE, KitType.Hero, Surface.meta)
+                if (!bodyOnly) {
+                    Box(Modifier.fillMaxWidth()) {
+                        if (titleValue.text.isEmpty()) {
+                            KitText(KitWords.NOTE_EDITOR_TITLE, KitType.Hero, Surface.meta)
+                        }
+                        BasicTextField(
+                            value = titleValue,
+                            onValueChange = { incoming ->
+                                titleValue = incoming
+                                emitEdit(incoming.text, bodyValue.text)
+                            },
+                            singleLine = true,
+                            textStyle = kitTextStyle(KitType.Hero).copy(color = Surface.ink),
+                            cursorBrush = SolidColor(notesAccent.fill),
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("$selectorId-title")
+                                .semantics { contentDescription = KitWords.NOTE_EDITOR_TITLE },
+                        )
                     }
-                    BasicTextField(
-                        value = titleValue,
-                        onValueChange = { incoming ->
-                            titleValue = incoming
-                            emitEdit(incoming.text, bodyValue.text)
-                        },
-                        singleLine = true,
-                        textStyle = kitTextStyle(KitType.Hero).copy(color = Surface.ink),
-                        cursorBrush = SolidColor(notesAccent.fill),
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("$selectorId-title")
-                            .semantics { contentDescription = KitWords.NOTE_EDITOR_TITLE },
-                    )
                 }
 
-                Box(Modifier.fillMaxWidth().heightIn(min = 140.dp)) {
+                Box(Modifier.fillMaxWidth().heightIn(min = 140.dp).bringIntoViewRequester(caretReveal)) {
                     if (bodyValue.text.isEmpty()) {
                         KitText(KitWords.NOTE_EDITOR_BODY_HINT, KitType.Row, Surface.meta)
                     }
                     BasicTextField(
                         value = bodyValue,
                         onValueChange = { incoming ->
+                            val edited = incoming.text != bodyValue.text
                             bodyValue = incoming
                             emitEdit(titleValue.text, incoming.text)
                             if (incoming.composition == null) {
-                                checkTrigger(incoming)
+                                checkTrigger(incoming, afterEdit = edited)
                             }
                         },
                         textStyle = kitTextStyle(KitType.Row).copy(color = Surface.ink),
+                        onTextLayout = { bodyLayout = it },
                         cursorBrush = SolidColor(notesAccent.fill),
                         visualTransformation = markdownTransformation,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -321,18 +369,18 @@ internal fun NoteEditorCanvas(
         }
 
         val suggest = editor.suggest
-        if (!editor.read_only && suggest != null && suggest.candidates.isNotEmpty()) {
-            NoteSuggestStrip(suggest = suggest, onTap = onTap)
-        }
-
-        if (!editor.read_only) {
+        val mentionOpen = !editor.read_only && suggest != null && (suggest.candidates.isNotEmpty() || suggest.unavailable.isNotEmpty())
+        if (suggest != null && mentionOpen) {
+            Spacer(Modifier.height(noteMentionListHeight(maxOf(suggest.candidates.size, if (suggest.unavailable.isEmpty()) 0 else 1))))
+            NoteMentionDock(suggest = suggest, onTap = onTap)
+        } else if (!editor.read_only) {
             NoteFormattingBar(
                 selectorId = selectorId,
                 onAction = { action ->
                     val next = applyMarkdownAction(bodyValue, action)
                     bodyValue = next
                     emitEdit(titleValue.text, next.text)
-                    checkTrigger(next)
+                    checkTrigger(next, afterEdit = true)
                 },
             )
         }
@@ -378,49 +426,81 @@ private fun NoteAutosaveStrip(
     }
 }
 
+private val NoteMentionRowHeight = 48.dp
+
+private fun noteMentionListHeight(count: Int): Dp =
+    minOf(NoteMentionRowHeight * count, NoteMentionRowHeight * 3 + 24.dp)
+
 @Composable
-private fun NoteSuggestStrip(
+private fun NoteMentionDock(
     suggest: RoomNoteMentionSuggest,
     onTap: (String) -> Unit,
 ) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
-            .kitBorderedCard()
-            .padding(vertical = 4.dp)
-            .testTag("note-suggest-strip"),
-    ) {
-        val header = buildString {
-            append(suggest.trigger)
-            if (suggest.query.isNotEmpty()) append(suggest.query)
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    val position = remember(imeBottom) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset = IntOffset(0, windowSize.height - imeBottom - popupContentSize.height)
         }
-        if (header.isNotEmpty()) {
-            KitText(
-                text = header,
-                rung = KitType.Badge,
-                color = Surface.meta,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            )
-        }
-        suggest.candidates.forEachIndexed { idx, candidate ->
-            Row(
+    }
+    Popup(popupPositionProvider = position, properties = PopupProperties(focusable = false)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(Surface.card)
+                .testTag("note-suggest-strip"),
+        ) {
+            RoomHairline()
+            Column(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = KitGeometry.ROW_MIN)
-                    .clickable(enabled = candidate.selector_id.isNotEmpty()) { onTap(candidate.selector_id) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag(candidate.selector_id.ifEmpty { "note-suggest-$idx" })
-                    .semantics(mergeDescendants = true) { role = Role.Button },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .height(noteMentionListHeight(maxOf(suggest.candidates.size, if (suggest.unavailable.isEmpty()) 0 else 1)))
+                    .verticalScroll(rememberScrollState()),
             ) {
-                KitText(candidate.title, KitType.Row, Surface.ink, Modifier.weight(1f), maxLines = 1)
-                if (candidate.noun.isNotEmpty()) {
-                    KitText(candidate.noun, KitType.Meta, Surface.meta, maxLines = 1)
+                if (suggest.unavailable.isNotEmpty()) KitText(suggest.unavailable, KitType.Meta, Surface.meta, Modifier.padding(12.dp))
+                suggest.candidates.forEachIndexed { idx, candidate ->
+                    MentionCandidateRow(candidate, "note-suggest-$idx", KitGeometry.GUTTER, onTap)
                 }
             }
-            if (idx < suggest.candidates.lastIndex) RoomHairline(startIndent = 12.dp)
+        }
+    }
+}
+
+@Composable
+internal fun MentionCandidateRow(
+    candidate: RoomNoteMentionCandidate,
+    fallbackTag: String,
+    gutter: Dp,
+    onTap: (String) -> Unit,
+) {
+    val accent = appAccent(candidate.app_key)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = NoteMentionRowHeight)
+            .clickable(enabled = candidate.selector_id.isNotEmpty()) { onTap(candidate.selector_id) }
+            .padding(horizontal = gutter)
+            .testTag(candidate.selector_id.ifEmpty { fallbackTag })
+            .semantics(mergeDescendants = true) { role = Role.Button },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(accent.tint ?: accent.wash(centraidDark())),
+            contentAlignment = Alignment.Center,
+        ) {
+            CentraidIcon(candidate.icon, tint = accent.fill, size = 15.dp)
+        }
+        KitText(candidate.title, KitType.Row, Surface.ink, Modifier.weight(1f), maxLines = 1)
+        if (candidate.noun.isNotEmpty()) {
+            KitText(candidate.noun, KitType.Meta, Surface.meta, maxLines = 1)
         }
     }
 }

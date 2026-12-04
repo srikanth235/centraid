@@ -108,7 +108,7 @@ impl RoomScreen for Organizer {
                 Err(error) => {
                     return room(wire::RoomKind::PushedPage, &self.key())
                         .title(&shared::organize(EN))
-                        .back(&mut b.sel, &shared::back(EN))
+                        .back_from(b, &shared::back(EN))
                         .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
                         .build();
                 }
@@ -116,7 +116,7 @@ impl RoomScreen for Organizer {
             let Some(meta) = meta else {
                 return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&shared::organize(EN))
-                    .back(&mut b.sel, &shared::back(EN))
+                    .back_from(b, &shared::back(EN))
                     .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
                     .build();
             };
@@ -158,7 +158,7 @@ impl RoomScreen for Organizer {
                         Err(error) => {
                             return room(wire::RoomKind::PushedPage, &self.key())
                                 .title(&shared::organize(EN))
-                                .back(&mut b.sel, &shared::back(EN))
+                                .back_from(b, &shared::back(EN))
                                 .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
                                 .build();
                         }
@@ -246,7 +246,7 @@ impl RoomScreen for Organizer {
                     Err(error) => {
                         return room(wire::RoomKind::PushedPage, &self.key())
                             .title(&shared::organize(EN))
-                            .back(&mut b.sel, &shared::back(EN))
+                            .back_from(b, &shared::back(EN))
                             .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
                             .build();
                     }
@@ -312,7 +312,7 @@ impl RoomScreen for Organizer {
                 EN,
                 u64::try_from(self.ids.len()).unwrap_or(u64::MAX),
             ))
-            .back(&mut b.sel, &shared::back(EN))
+            .back_from(b, &shared::back(EN))
             .ready(content)
             .build()
     }
@@ -363,7 +363,7 @@ impl RoomScreen for TagForm {
         );
         room(wire::RoomKind::Editor, &self.key())
             .title(&shared::new_tag(EN))
-            .back(&mut b.sel, &shared::organize(EN))
+            .back_from(b, &shared::organize(EN))
             .ready(vec![form::form(
                 vec![label],
                 Vec::new(),

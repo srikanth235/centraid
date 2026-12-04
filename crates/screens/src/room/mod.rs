@@ -47,6 +47,7 @@ pub(crate) mod search_view;
 pub mod selector;
 pub mod shell;
 pub mod snapshot;
+pub(crate) mod timeline;
 pub mod ui;
 pub mod versions;
 pub mod widgets;

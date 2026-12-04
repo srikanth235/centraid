@@ -613,7 +613,7 @@ impl Vault {
     ///   this phone: SQLite overwrites the content of a deleted row with zeros as it frees the
     ///   cell, so the text of a purged item is not left in the free pages of the file or of its
     ///   WAL. (The search index keeps words in segments a delete only marks; a purge merges them,
-    ///   [`crate::index::compact`].) It dirties a few more ranges for the next snapshot to
+    ///   [`crate::index::merge`].) It dirties a few more ranges for the next snapshot to
     ///   upload; that is the price of the promise.
     ///
     /// `page_size` and `auto_vacuum` are NOT here: both are header properties

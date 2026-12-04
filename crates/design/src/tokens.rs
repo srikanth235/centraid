@@ -958,7 +958,7 @@ mod tests {
         assert_eq!(tokens.scale["row"].size, 16);
         assert_eq!(tokens.scale["meta"].size, 13);
         assert_eq!(tokens.scale["badge"].size, 11);
-        assert!(tokens.scale["badge"].caps);
+        assert!(!tokens.scale["badge"].caps);
     }
 
     #[test]

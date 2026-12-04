@@ -383,6 +383,7 @@ fn action_of(out: &mut Out, depth: usize, name: &str, action: &wire::RoomAction)
             ("", q(&action.label)),
             ("sym", q(&action.symbol())),
             ("destructive", flag(action.destructive)),
+            ("primary", set(action.primary)),
             ("disabled", flag(!action.enabled)),
             ("", sel(&action.selector_id)),
         ],
@@ -548,7 +549,10 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
         &[
             ("", sel(&row.selector_id)),
             ("", q(&row.title)),
-            ("snippet", q(&row.snippet)),
+            (
+                "snippet",
+                q(&row.snippet),
+            ),
             ("meta", q(&row.meta)),
             ("trailing", trailing),
             (
@@ -728,14 +732,17 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 out.line(
                     depth,
                     "prose",
-                    &[(
-                        "mark",
-                        prose
-                            .mark
-                            .as_ref()
-                            .map(|mark| mark_of(Some(mark)))
-                            .unwrap_or_default(),
-                    )],
+                    &[
+                        (
+                            "mark",
+                            prose
+                                .mark
+                                .as_ref()
+                                .map(|mark| mark_of(Some(mark)))
+                                .unwrap_or_default(),
+                        ),
+                        ("", sel(&prose.edit_selector_id)),
+                    ],
                 );
                 rich_of(out, depth + 1, &prose.rich);
                 return;
@@ -753,6 +760,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             .map(|mark| mark_of(Some(mark)))
                             .unwrap_or_default(),
                     ),
+                    ("", sel(&prose.edit_selector_id)),
                 ],
             );
             for span in &prose.spans {
@@ -1354,7 +1362,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 out.line(
                     depth + 1,
                     "section",
-                    &[("", q(&section.heading)), ("day", q(&section.day))],
+                    &[("", q(&section.heading)), ("date", q(&section.date))],
                 );
                 for tile in &section.tiles {
                     out.line(
@@ -1371,7 +1379,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                                     .map(|thumb| thumb.r#ref.as_str())
                                     .unwrap_or_default()),
                             ),
-                            ("aspect", num(tile.aspect_milli)),
                             ("a11y", q(&tile.a11y_label)),
                             ("duration", q(&tile.duration_label)),
                             ("starred", flag(tile.starred)),
@@ -1409,6 +1416,32 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 if let Some(menu) = &viewer.menu {
                     menu_of(out, depth + 2, menu);
                 }
+                if let Some(info) = &viewer.info {
+                    out.line(
+                        depth + 2,
+                        "info",
+                        &[("when", q(&info.when_line)), ("file", q(&info.file_name))],
+                    );
+                    if let Some(field) = &info.caption {
+                        field_of(out, depth + 3, field);
+                    }
+                    if let Some(adjust) = &info.adjust {
+                        action_of(out, depth + 3, "adjust", adjust);
+                    }
+                    if let Some(camera) = &info.camera {
+                        out.line(
+                            depth + 3,
+                            "camera",
+                            &[
+                                ("model", q(&camera.model)),
+                                ("format", q(&camera.format)),
+                                ("lens", q(&camera.lens)),
+                                ("size", q(&camera.size_line)),
+                                ("exposure", q(&camera.exposure.join(" · "))),
+                            ],
+                        );
+                    }
+                }
                 for detail in &viewer.details {
                     block_of(out, depth + 2, detail);
                 }
@@ -1425,6 +1458,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("base", q(&editor.base_revision_id)),
                     ("read_only", flag(editor.read_only)),
                     ("focused", flag(editor.focused)),
+                    ("body_only", flag(editor.body_only)),
                 ],
             );
             out.line(depth + 1, "body", &[("", q(&editor.body))]);
@@ -1433,25 +1467,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 autosave_of(out, depth + 1, autosave);
             }
             if let Some(suggest) = &editor.suggest {
-                out.line(
-                    depth + 1,
-                    "suggest",
-                    &[
-                        ("trigger", q(&suggest.trigger)),
-                        ("query", q(&suggest.query)),
-                    ],
-                );
-                for candidate in &suggest.candidates {
-                    out.line(
-                        depth + 2,
-                        "candidate",
-                        &[
-                            ("", q(&candidate.title)),
-                            ("noun", q(&candidate.noun)),
-                            ("", sel(&candidate.selector_id)),
-                        ],
-                    );
-                }
+                suggest_of(out, depth + 1, suggest);
             }
             for asset in &editor.assets {
                 media_of(out, depth + 1, asset);
@@ -1628,6 +1644,8 @@ fn rich_of(out: &mut Out, depth: usize, lines: &[wire::RoomRichLine]) {
                 wire::RoomRichSpanKind::Link => "link",
                 wire::RoomRichSpanKind::Mention => "mention",
                 wire::RoomRichSpanKind::Missing => "missing",
+                wire::RoomRichSpanKind::Added => "added",
+                wire::RoomRichSpanKind::Removed => "removed",
                 _ => "text",
             };
             out.line(
@@ -1642,6 +1660,28 @@ fn rich_of(out: &mut Out, depth: usize, lines: &[wire::RoomRichLine]) {
                 ],
             );
         }
+    }
+}
+
+fn suggest_of(out: &mut Out, depth: usize, suggest: &wire::RoomNoteMentionSuggest) {
+    out.line(
+        depth,
+        "suggest",
+        &[
+            ("trigger", q(&suggest.trigger)),
+            ("query", q(&suggest.query)),
+        ],
+    );
+    for candidate in &suggest.candidates {
+        out.line(
+            depth + 1,
+            "candidate",
+            &[
+                ("", q(&candidate.title)),
+                ("noun", q(&candidate.noun)),
+                ("", sel(&candidate.selector_id)),
+            ],
+        );
     }
 }
 
@@ -1731,8 +1771,13 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
                 );
             }
         }
-        Some(I::Text(text)) if !text.chips.is_empty() => {
-            out.line(depth + 1, "chips", &[("", chips_of(&text.chips))]);
+        Some(I::Text(text)) => {
+            if !text.chips.is_empty() {
+                out.line(depth + 1, "chips", &[("", chips_of(&text.chips))]);
+            }
+            if let Some(suggest) = &text.suggest {
+                suggest_of(out, depth + 1, suggest);
+            }
         }
         _ => {}
     }

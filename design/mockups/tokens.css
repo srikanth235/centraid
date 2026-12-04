@@ -6,7 +6,7 @@
   --surface-card: #FFFFFF;
   --surface-sheet: #F4F2EE;
   --surface-sheet-card: #FFFFFF;
-  --surface-fill: #F2EFEA;
+  --surface-fill: #E9E5DE;
   --surface-line: #EEEBE5;
   --surface-border: #E4E0D8;
   --surface-tile: #1C1B19;
@@ -73,6 +73,7 @@
   --chip-slate: #6E6B66;
   --chip-stone: #8E8A84;
   --fixed-aqua: #DDF0F2;
+  --fixed-black: #000000;
   --fixed-blue: #2F6FB5;
   --fixed-cream: #F3EDE2;
   --fixed-denim: #5A8CB0;
@@ -235,6 +236,7 @@
   --chip-slate: #5F5B55;
   --chip-stone: #5F5B55;
   --fixed-aqua: #DDF0F2;
+  --fixed-black: #000000;
   --fixed-blue: #2F6FB5;
   --fixed-cream: #F3EDE2;
   --fixed-denim: #5A8CB0;

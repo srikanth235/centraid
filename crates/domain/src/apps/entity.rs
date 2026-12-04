@@ -8,7 +8,7 @@ use crate::read::{
     read,
 };
 
-use super::{Held, Item, Titled, id, instant, opt_id, opt_instant};
+use super::{Held, Item, Titled, id, instant, opt_blob_hash, opt_id, opt_instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VaultInfo {
@@ -587,30 +587,6 @@ pub const TITLES_BY_KIND_PAGE: Read<EntitySearchRow> = read(
     EntitySearchRow::of,
 );
 
-/// Unicode-folded substring search over a kind's titles. Filtering happens before the bounded
-/// keyset page, so matches after any number of nonmatching rows remain reachable.
-pub const TITLE_MATCHES_BY_KIND_PAGE: Read<EntitySearchRow> = read(
-    ReadDecl {
-        name: "entity.title_matches_by_kind_page",
-        shape: Shape::PagedList,
-        sql: "SELECT id, kind, title, created_at, created_at AS at FROM entity INDEXED BY entity_by_title_nocase \
-              WHERE kind = :kind AND deleted_at IS NULL \
-                AND centraid_title_matches(title, :query) \
-                AND (title COLLATE NOCASE, created_at, id) > (:after_title, :after_created_at, :after_id) \
-              ORDER BY title COLLATE NOCASE ASC, created_at ASC, id ASC LIMIT :n",
-        params: &[param("kind", ParamTy::Text), param("query", ParamTy::Text)],
-        reads: &["entity"],
-        across: &[],
-        bound: DEFAULT_PAGE,
-        cursor: &[
-            asc("title", "after_title"),
-            asc_int("created_at", "after_created_at"),
-            asc_id("id", "after_id"),
-        ],
-    },
-    EntitySearchRow::of,
-);
-
 pub const CONTAINERS_BY_KIND: Read<ContainerRow> = read(
     ReadDecl {
         name: "entity.containers_by_kind",
@@ -647,26 +623,6 @@ pub const CONTAINERS_BY_KIND_PAGE: Read<ContainerRow> = read(
     ContainerRow::of,
 );
 
-/// Unicode-folded substring search over a kind's container titles. The id keyset is unique and
-/// filtering happens before the page limit.
-pub const CONTAINER_MATCHES_BY_KIND_PAGE: Read<ContainerRow> = read(
-    ReadDecl {
-        name: "entity.container_matches_by_kind_page",
-        shape: Shape::PagedList,
-        sql: "SELECT c.id, c.kind, e.title, c.color, c.icon \
-              FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
-              WHERE c.kind = :kind AND e.deleted_at IS NULL \
-                AND centraid_title_matches(e.title, :query) AND c.id > :after_id \
-              ORDER BY c.id ASC LIMIT :n",
-        params: &[param("kind", ParamTy::Text), param("query", ParamTy::Text)],
-        reads: &["container"],
-        across: &["entity"],
-        bound: DEFAULT_PAGE,
-        cursor: &[asc_id("id", "after_id")],
-    },
-    ContainerRow::of,
-);
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FollowedStoreRow {
     pub id: String,
@@ -679,6 +635,7 @@ pub struct FollowedStoreRow {
     pub cursor: Option<String>,
     pub created_at: String,
     pub retired_at: Option<String>,
+    pub read_at: Option<String>,
 }
 
 impl FollowedStoreRow {
@@ -694,6 +651,7 @@ impl FollowedStoreRow {
             cursor: row.get("cursor")?,
             created_at: instant(row, "created_at")?,
             retired_at: opt_instant(row, "retired_at")?,
+            read_at: opt_instant(row, "read_at")?,
         })
     }
 }
@@ -729,12 +687,17 @@ impl PhoneDifferenceRow {
 pub struct EarlierVersionRow {
     pub seq: i64,
     pub at: String,
+    /// The last save folded into this version's editing session, when there was one.
+    pub touched_at: Option<String>,
     pub actor: String,
     pub origin_id: Option<String>,
     pub cause: String,
     pub state: String,
     pub body: Option<String>,
     pub autosave: bool,
+    /// The bytes a document's version held, and how many.
+    pub blob: Option<String>,
+    pub blob_size: Option<i64>,
 }
 
 impl EarlierVersionRow {
@@ -742,12 +705,15 @@ impl EarlierVersionRow {
         Ok(Self {
             seq: row.get("seq")?,
             at: instant(row, "at")?,
+            touched_at: opt_instant(row, "touched_at")?,
             actor: row.get("actor")?,
             origin_id: opt_id(row, "origin_id")?,
             cause: row.get("cause")?,
             state: row.get("state")?,
             body: row.get("body")?,
             autosave: row.get::<_, i64>("autosave")? != 0,
+            blob: opt_blob_hash(row, "blob")?,
+            blob_size: row.get("blob_size")?,
         })
     }
 }
@@ -831,7 +797,7 @@ pub const FILES_FOLLOWED: Read<FollowedStoreRow> = read(
     ReadDecl {
         name: "entity.files_followed",
         shape: Shape::BoundedChild,
-        sql: "SELECT id, system, ref, label, device_id, fills, fills_kind, cursor, created_at, retired_at \
+        sql: "SELECT id, system, ref, label, device_id, fills, fills_kind, cursor, created_at, retired_at, read_at \
               FROM origin WHERE system = 'files' ORDER BY ref ASC LIMIT 51",
         params: &[],
         reads: &["origin"],
@@ -846,7 +812,7 @@ pub const FOLLOWED_STORES: Read<FollowedStoreRow> = read(
     ReadDecl {
         name: "entity.followed_stores",
         shape: Shape::BoundedChild,
-        sql: "SELECT id, system, ref, label, device_id, fills, fills_kind, cursor, created_at, retired_at \
+        sql: "SELECT id, system, ref, label, device_id, fills, fills_kind, cursor, created_at, retired_at, read_at \
               FROM origin WHERE system = :system ORDER BY ref ASC LIMIT 51",
         params: &[param("system", ParamTy::Text)],
         reads: &["origin"],
@@ -855,6 +821,94 @@ pub const FOLLOWED_STORES: Read<FollowedStoreRow> = read(
         cursor: &[],
     },
     FollowedStoreRow::of,
+);
+
+/// What the vault holds from a store's live origins: a count, under a part where the kind has one
+/// (a photo's form, a reading's metric). Trashed rows and retired origins are left out, and a row two
+/// origins state counts once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreHeld {
+    pub part: String,
+    pub count: i64,
+}
+
+impl StoreHeld {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            part: row.get("part")?,
+            count: row.get("count")?,
+        })
+    }
+}
+
+macro_rules! from_live_origin {
+    ($id:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM source s INDEXED BY source_by_entity \
+                     JOIN origin o ON o.id = s.origin_id \
+                     WHERE s.entity_id = ",
+            $id,
+            " AND o.system = :system AND o.retired_at IS NULL)"
+        )
+    };
+}
+
+pub const STORE_HELD: Read<StoreHeld> = read(
+    ReadDecl {
+        name: "entity.store_held",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT '' AS part, count(*) AS count FROM entity e INDEXED BY entity_live_kind \
+             WHERE e.kind = :kind AND e.deleted_at IS NULL AND ",
+            from_live_origin!("e.id")
+        ),
+        params: &[param("system", ParamTy::Text), param("kind", ParamTy::Text)],
+        reads: &["entity", "source", "origin"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    StoreHeld::of,
+);
+
+pub const STORE_PHOTO_FORMS: Read<StoreHeld> = read(
+    ReadDecl {
+        name: "entity.store_photo_forms",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT p.form AS part, count(*) AS count FROM photo p INDEXED BY photo_by_form \
+             JOIN entity e ON e.id = p.id \
+             WHERE p.form > '' AND e.deleted_at IS NULL AND ",
+            from_live_origin!("p.id"),
+            " GROUP BY p.form"
+        ),
+        params: &[param("system", ParamTy::Text)],
+        reads: &["photo", "entity", "source", "origin"],
+        across: &[],
+        bound: 16,
+        cursor: &[],
+    },
+    StoreHeld::of,
+);
+
+pub const STORE_READING_METRICS: Read<StoreHeld> = read(
+    ReadDecl {
+        name: "entity.store_reading_metrics",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT r.metric AS part, count(*) AS count FROM reading r INDEXED BY reading_by_metric \
+             JOIN entity e ON e.id = r.id \
+             WHERE r.metric > '' AND e.deleted_at IS NULL AND ",
+            from_live_origin!("r.id"),
+            " GROUP BY r.metric"
+        ),
+        params: &[param("system", ParamTy::Text)],
+        reads: &["reading", "entity", "source", "origin"],
+        across: &[],
+        bound: 64,
+        cursor: &[],
+    },
+    StoreHeld::of,
 );
 
 pub const PHONE_DIFFERENCES: Read<PhoneDifferenceRow> = read(
@@ -877,10 +931,15 @@ pub const EARLIER_VERSIONS: Read<EarlierVersionRow> = read(
     ReadDecl {
         name: "entity.earlier_versions",
         shape: Shape::BoundedChild,
-        sql: "SELECT seq, at, actor, origin_id, cause, state, body, autosave \
-              FROM revision WHERE entity_id = :id ORDER BY seq DESC LIMIT 51",
+        sql: "SELECT r.seq, r.at, r.touched_at, r.actor, r.origin_id, r.cause, r.state, r.body, \
+                     r.autosave, rb.blob AS blob, b.size AS blob_size \
+              FROM revision r \
+              LEFT JOIN revision_blob rb ON rb.entity_id = r.entity_id AND rb.seq = r.seq \
+                                        AND rb.slot = 'blob' \
+              LEFT JOIN blob b ON b.hash = rb.blob \
+              WHERE r.entity_id = :id ORDER BY r.seq DESC LIMIT 51",
         params: &[param("id", ParamTy::Id)],
-        reads: &["revision"],
+        reads: &["revision", "revision_blob", "blob"],
         across: &[],
         bound: 50,
         cursor: &[],
@@ -945,11 +1004,12 @@ pub const READS: &[ReadDecl] = &[
     BY_KIND_RECENT.decl,
     CONTAINERS_BY_KIND.decl,
     CONTAINERS_BY_KIND_PAGE.decl,
-    CONTAINER_MATCHES_BY_KIND_PAGE.decl,
     TITLES_BY_KIND_PAGE.decl,
-    TITLE_MATCHES_BY_KIND_PAGE.decl,
     FILES_FOLLOWED.decl,
     FOLLOWED_STORES.decl,
+    STORE_HELD.decl,
+    STORE_PHOTO_FORMS.decl,
+    STORE_READING_METRICS.decl,
     PHONE_DIFFERENCES.decl,
     EARLIER_VERSIONS.decl,
     ORIGIN_CURSOR.decl,

@@ -1,5 +1,5 @@
 //! Follow query (`differences`) and command definitions (`follow.<map>`, `follow.stop`,
-//! `follow.take_stated`, `follow.advance_cursor`).
+//! `follow.take_stated`, `follow.advance_cursor`, `follow.mark_read`).
 
 use std::marker::PhantomData;
 
@@ -505,7 +505,7 @@ fn stop(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: StopFollowInput = ctx.parse_input()?;
     let connection = ctx.connection();
     let stopped = connection.execute(
-        "UPDATE origin SET retired_at = ?3, cursor = NULL
+        "UPDATE origin SET retired_at = ?3, cursor = NULL, read_at = NULL
           WHERE system = ?1 AND ref = ?2 AND retired_at IS NULL",
         rusqlite::params![input.system, input.reference, ctx.now_ms],
     )?;
@@ -674,12 +674,53 @@ const STOP_CONDITIONS: &[CommandCondition] = &[CommandCondition {
     check: pre_stop,
 }];
 
+const READ_SCHEMA: &str = r#"{
+  "type": "object",
+  "required": ["system"],
+  "additionalProperties": false,
+  "properties": {
+    "system": { "type": "string", "minLength": 1 }
+  }
+}"#;
+
+fn pre_read(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let system = ctx.required_str("system")?;
+    Ok(match system_row(ctx.connection(), system)? {
+        None => Some(format!("`{system}` is not a store this vault follows")),
+        Some(row) if !row.on_device => Some(format!(
+            "`{system}` is an account's, not a phone store a pass reads"
+        )),
+        Some(_) => None,
+    })
+}
+
+#[derive(serde::Deserialize)]
+struct ReadInput {
+    system: String,
+}
+
+/// A pass over a phone store finished: every live origin of the system says when. The follower
+/// sends it once the last page of a pass committed, never per page, so the moment is a pass's end.
+fn mark_read(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    let input: ReadInput = ctx.parse_input()?;
+    let read = ctx.connection().execute(
+        "UPDATE origin SET read_at = ?2 WHERE system = ?1 AND retired_at IS NULL",
+        rusqlite::params![input.system, ctx.now_ms],
+    )?;
+    Ok(serde_json::json!({ "read": read }))
+}
+
+const READ_CONDITIONS: &[CommandCondition] = &[CommandCondition {
+    predicate: "system_is_a_phone_store",
+    check: pre_read,
+}];
+
 const ADVANCE_CONDITIONS: &[CommandCondition] = &[CommandCondition {
     predicate: "system_names_a_device",
     check: pre_advance,
 }];
 
-/// The follow commands of the product: one pass per map of [`SYSTEMS`], and the shared three.
+/// The follow commands of the product: one pass per map of [`SYSTEMS`], and the shared four.
 #[must_use]
 pub fn definitions() -> Vec<CommandDefinition> {
     definitions_for::<Systems>()
@@ -726,6 +767,14 @@ pub fn definitions_for<M: Maps>() -> Vec<CommandDefinition> {
         Idempotency::Idempotent,
         ADVANCE_CONDITIONS,
         origin_cursor::advance_cursor,
+    ));
+    definitions.push(CommandDefinition::plain(
+        "follow.mark_read",
+        "follow",
+        READ_SCHEMA,
+        Idempotency::Idempotent,
+        READ_CONDITIONS,
+        mark_read,
     ));
     definitions
 }

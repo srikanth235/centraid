@@ -1,0 +1,971 @@
+//! A note's and a document's History: one row for each editing session, worded by what it
+//! changed, and one page for each version. The versions are the vault's own (one for each
+//! editing session, never for each autosave); every figure here is derived from the vault's
+//! versions at most [`SHOWN`] deep.
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_domain::apps::{docs, notes};
+use centraid_domain::read::Args;
+use serde_json::{Value, json};
+
+use super::blocks;
+use super::door::Door;
+use super::export;
+use super::frame::room;
+use super::screen::{Build, Event, Input, Nav, Outcome, RoomScreen, Status};
+use super::selector::{Act, Handler};
+use super::versions::read_versions;
+use crate::kit::civil::{self, HourCycle};
+use crate::kit::rich_text;
+use crate::kit::text_diff::{self, Op};
+use crate::strings::{Locale, docs as doc_words, fill, notes as words, shared};
+
+const EN: Locale = Locale::En;
+
+/// The most versions a History page lists.
+const SHOWN: usize = 50;
+/// The most changes one row names before it says how many more.
+const PHRASES: usize = 2;
+/// The most characters of a line a summary quotes.
+const QUOTE_CHARS: usize = 40;
+/// The most removed-by-added line pairs one run of changed lines compares for likeness.
+const PAIRED: usize = 10_000;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Note,
+    Doc,
+}
+
+impl Kind {
+    fn restore(self) -> &'static str {
+        match self {
+            Self::Note => "note.restore_version",
+            Self::Doc => "document.restore_version",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Which {
+    Current,
+    Seq(i64),
+}
+
+pub(super) fn resolve(
+    kind: Kind,
+    prefix: &str,
+    rest: &str,
+    parent_title: &str,
+) -> Option<Box<dyn RoomScreen>> {
+    if let Some(id) = rest.strip_suffix("/versions") {
+        return Some(Box::new(HistoryPage {
+            kind,
+            key: format!("{prefix}/{id}/versions"),
+            id: id.to_owned(),
+            parent_title: parent_title.to_owned(),
+        }));
+    }
+    let (id, tail) = rest.split_once("/versions/")?;
+    let which = if tail == "current" {
+        Which::Current
+    } else {
+        Which::Seq(tail.parse().ok()?)
+    };
+    Some(Box::new(VersionPage {
+        kind,
+        list_key: format!("{prefix}/{id}/versions"),
+        id: id.to_owned(),
+        which,
+        text: String::new(),
+    }))
+}
+
+/// One state of the item: the live one, or one the vault kept.
+struct Entry {
+    seq: Option<i64>,
+    ended: String,
+    title: String,
+    body: String,
+    blob: Option<String>,
+    size: Option<i64>,
+}
+
+struct Loaded {
+    entries: Vec<Entry>,
+    shown: usize,
+}
+
+fn load(b: &mut Build<'_>, kind: Kind, id: &str) -> Result<Loaded, String> {
+    let (versions, created) = read_versions(b, id)?;
+    let args = Args::new().text("id", id);
+    let current = match kind {
+        Kind::Note => {
+            let note = b
+                .run(&notes::BY_ID, &args)
+                .map_err(|error| error.0)?
+                .rows
+                .into_iter()
+                .next()
+                .ok_or_else(|| shared::read_failed(EN))?;
+            Entry {
+                seq: None,
+                ended: note.updated_at,
+                title: note.title,
+                body: note.body,
+                blob: None,
+                size: None,
+            }
+        }
+        Kind::Doc => {
+            let doc = b
+                .run(&docs::BY_ID, &args)
+                .map_err(|error| error.0)?
+                .rows
+                .into_iter()
+                .next()
+                .ok_or_else(|| shared::read_failed(EN))?;
+            Entry {
+                seq: None,
+                ended: doc.updated_at,
+                title: doc.title,
+                body: String::new(),
+                blob: Some(doc.blob),
+                size: Some(doc.size),
+            }
+        }
+    };
+    let mut entries = vec![current];
+    for (at, version) in versions.iter().enumerate() {
+        let state: Value = serde_json::from_str(&version.state).unwrap_or_default();
+        let ended = versions
+            .get(at + 1)
+            .map(|older| older.touched_at.clone().unwrap_or_else(|| older.at.clone()))
+            .or_else(|| created.clone())
+            .unwrap_or_else(|| version.at.clone());
+        let body = (0..=at)
+            .rev()
+            .find_map(|newer| versions[newer].body.clone())
+            .unwrap_or_else(|| entries[0].body.clone());
+        entries.push(Entry {
+            seq: Some(version.seq),
+            ended,
+            title: state
+                .pointer("/entity/title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            body: if kind == Kind::Note {
+                body
+            } else {
+                String::new()
+            },
+            blob: version.blob.clone(),
+            size: version.blob_size,
+        });
+    }
+    let shown = if versions.len() > SHOWN {
+        entries.len() - 1
+    } else {
+        entries.len()
+    };
+    Ok(Loaded { entries, shown })
+}
+
+fn clock(door: &dyn Door, instant: &str) -> String {
+    let local = door
+        .wall_time(instant)
+        .unwrap_or_else(|| instant.to_owned());
+    civil::clock_for(EN, &local, HourCycle::H24)
+}
+
+fn local_day(door: &dyn Door, instant: &str) -> String {
+    door.wall_time(instant)
+        .unwrap_or_else(|| instant.to_owned())
+        .get(..10)
+        .unwrap_or(instant)
+        .to_owned()
+}
+
+fn day_heading(door: &dyn Door, instant: &str) -> String {
+    civil::relative_day(EN, &local_day(door, instant), &door.today())
+}
+
+/// `Today · 09:15`.
+fn page_title(door: &dyn Door, instant: &str) -> String {
+    fill(
+        &shared::version_when(EN),
+        &[
+            ("day", &day_heading(door, instant)),
+            ("time", &clock(door, instant)),
+        ],
+    )
+}
+
+/// What the editor's top line says of the last edit: the time today, else the day.
+pub(super) fn edited_when(door: &dyn Door, instant: &str) -> String {
+    let day = local_day(door, instant);
+    if day == door.today() {
+        clock(door, instant)
+    } else {
+        civil::day_month(EN, &day)
+    }
+}
+
+fn day_and_month(door: &dyn Door, instant: &str) -> String {
+    let day = local_day(door, instant);
+    format!(
+        "{} {}",
+        civil::day_of_month_of(&day).unwrap_or_default(),
+        civil::month_of(EN, &day)
+    )
+}
+
+fn lower_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_lowercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+fn quote(text: &str) -> String {
+    let text = text.trim();
+    if text.chars().count() > QUOTE_CHARS {
+        let cut: String = text.chars().take(QUOTE_CHARS).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        text.to_owned()
+    }
+}
+
+fn joined(mut phrases: Vec<String>) -> String {
+    if phrases.is_empty() {
+        return words::history_edited(EN);
+    }
+    let more = phrases.len().saturating_sub(PHRASES);
+    phrases.truncate(PHRASES);
+    let line = phrases
+        .iter()
+        .enumerate()
+        .map(|(at, phrase)| {
+            if at == 0 {
+                phrase.clone()
+            } else {
+                lower_first(phrase)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    if more == 0 {
+        line
+    } else {
+        fill(&words::history_more(EN, more as u64), &[("summary", &line)])
+    }
+}
+
+fn is_number(token: &str) -> bool {
+    let token = token.trim();
+    !token.is_empty() && token.chars().all(|ch| ch.is_ascii_digit())
+}
+
+fn names_a_month(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    (1..=12).any(|month| lower.contains(&civil::month_name(EN, month).to_lowercase()))
+}
+
+/// Whether two lines are one line edited: at least half of the longer one's words are shared.
+fn alike(old: &str, new: &str) -> bool {
+    let kept = text_diff::words(old, new)
+        .iter()
+        .filter(|op| matches!(op, Op::Same(_)))
+        .count();
+    let longest = text_diff::tokens(old)
+        .len()
+        .max(text_diff::tokens(new).len());
+    longest > 0 && kept * 2 >= longest
+}
+
+fn only_numbers_changed(old: &str, new: &str) -> bool {
+    let mut changed = false;
+    for op in text_diff::words(old, new) {
+        match op {
+            Op::Same(_) => {}
+            Op::Added(token) | Op::Removed(token) => {
+                if !is_number(token) {
+                    return false;
+                }
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// The lines of the old and new text, in runs: the removed and the added lines between two
+/// stretches both versions share.
+fn runs<'a>(old: &'a str, new: &'a str) -> Vec<(Vec<&'a str>, Vec<&'a str>)> {
+    let mut out = Vec::new();
+    let (mut removed, mut added): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+    for op in text_diff::lines(old, new) {
+        match op {
+            Op::Same(_) => {
+                if !removed.is_empty() || !added.is_empty() {
+                    out.push((std::mem::take(&mut removed), std::mem::take(&mut added)));
+                }
+            }
+            Op::Removed(line) => removed.push(line),
+            Op::Added(line) => added.push(line),
+        }
+    }
+    if !removed.is_empty() || !added.is_empty() {
+        out.push((removed, added));
+    }
+    out
+}
+
+enum Pairing {
+    Ticked(String),
+    Unticked(String),
+    Restyled,
+    Reworded,
+}
+
+/// Which removed line each added line of a run replaces, if any: a line with the same words
+/// first (a tick, a restyle), then a line that is one line edited.
+fn pair(removed: &[&str], added: &[&str]) -> Vec<Option<(usize, Pairing)>> {
+    let old: Vec<rich_text::Line> = removed
+        .iter()
+        .map(|line| rich_text::parse_one(line))
+        .collect();
+    let new: Vec<rich_text::Line> = added
+        .iter()
+        .map(|line| rich_text::parse_one(line))
+        .collect();
+    let mut taken = vec![false; old.len()];
+    let mut out: Vec<Option<(usize, Pairing)>> = (0..new.len()).map(|_| None).collect();
+    for (at, line) in new.iter().enumerate() {
+        let words = line.words();
+        if words.trim().is_empty() {
+            continue;
+        }
+        let Some(found) = old
+            .iter()
+            .enumerate()
+            .find(|(from, other)| !taken[*from] && other.words() == words)
+        else {
+            continue;
+        };
+        taken[found.0] = true;
+        let how = match (&found.1.kind, &line.kind) {
+            (rich_text::LineKind::Check(false), rich_text::LineKind::Check(true)) => {
+                Pairing::Ticked(words)
+            }
+            (rich_text::LineKind::Check(true), rich_text::LineKind::Check(false)) => {
+                Pairing::Unticked(words)
+            }
+            _ => Pairing::Restyled,
+        };
+        out[at] = Some((found.0, how));
+    }
+    if old.len() * new.len() <= PAIRED {
+        for (at, line) in new.iter().enumerate() {
+            let words = line.words();
+            if out[at].is_some() || words.trim().is_empty() {
+                continue;
+            }
+            if let Some(from) = old.iter().enumerate().position(|(from, other)| {
+                !taken[from] && !other.words().trim().is_empty() && alike(&other.words(), &words)
+            }) {
+                taken[from] = true;
+                out[at] = Some((from, Pairing::Reworded));
+            }
+        }
+    }
+    out
+}
+
+fn note_phrases(newer: &Entry, older: &Entry) -> Vec<String> {
+    let mut phrases = Vec::new();
+    let (was, now) = (older.title.trim(), newer.title.trim());
+    if !was.is_empty() && !now.is_empty() && was != now {
+        phrases.push(fill(&words::history_renamed(EN), &[("title", &quote(was))]));
+    }
+    for (removed, added) in runs(&older.body, &newer.body) {
+        let pairs = pair(&removed, &added);
+        let mut used = vec![false; removed.len()];
+        for (line, paired) in added.iter().zip(&pairs) {
+            let text = rich_text::parse_one(line).words();
+            if text.trim().is_empty() {
+                continue;
+            }
+            let phrase = match paired {
+                Some((from, how)) => {
+                    used[*from] = true;
+                    match how {
+                        Pairing::Ticked(text) => {
+                            fill(&words::history_ticked(EN), &[("text", &quote(text))])
+                        }
+                        Pairing::Unticked(text) => {
+                            fill(&words::history_unticked(EN), &[("text", &quote(text))])
+                        }
+                        Pairing::Restyled => continue,
+                        Pairing::Reworded => {
+                            let before = rich_text::parse_one(removed[*from]).words();
+                            if names_a_month(&text) && only_numbers_changed(&before, &text) {
+                                words::history_changed_dates(EN)
+                            } else {
+                                fill(&words::history_changed(EN), &[("text", &quote(&text))])
+                            }
+                        }
+                    }
+                }
+                None => fill(&words::history_added(EN), &[("text", &quote(&text))]),
+            };
+            if !phrases.contains(&phrase) {
+                phrases.push(phrase);
+            }
+        }
+        for (at, line) in removed.iter().enumerate() {
+            let text = rich_text::parse_one(line).words();
+            if !used[at] && !text.trim().is_empty() {
+                phrases.push(fill(
+                    &words::history_removed(EN),
+                    &[("text", &quote(&text))],
+                ));
+            }
+        }
+    }
+    phrases
+}
+
+fn note_summary(newer: &Entry, older: Option<&Entry>) -> String {
+    match older {
+        None => words::history_started(EN),
+        Some(older) => joined(note_phrases(newer, older)),
+    }
+}
+
+fn size_words(size: Option<i64>) -> String {
+    super::docs::format_bytes(size.unwrap_or_default())
+}
+
+fn doc_summary(newer: &Entry, older: Option<&Entry>) -> String {
+    let Some(older) = older else {
+        return fill(
+            &doc_words::history_added(EN),
+            &[("size", &size_words(newer.size))],
+        );
+    };
+    if newer.blob != older.blob {
+        return fill(
+            &doc_words::history_replaced(EN),
+            &[
+                ("from", &size_words(older.size)),
+                ("to", &size_words(newer.size)),
+            ],
+        );
+    }
+    if newer.title.trim() != older.title.trim() && !older.title.trim().is_empty() {
+        return fill(
+            &doc_words::history_renamed(EN),
+            &[("title", &quote(&older.title))],
+        );
+    }
+    doc_words::history_edited(EN)
+}
+
+fn summary(kind: Kind, loaded: &Loaded, at: usize) -> String {
+    let (newer, older) = (&loaded.entries[at], loaded.entries.get(at + 1));
+    match kind {
+        Kind::Note => note_summary(newer, older),
+        Kind::Doc => doc_summary(newer, older),
+    }
+}
+
+struct HistoryPage {
+    kind: Kind,
+    key: String,
+    id: String,
+    parent_title: String,
+}
+
+impl RoomScreen for HistoryPage {
+    fn key(&self) -> String {
+        self.key.clone()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let loaded = match load(b, self.kind, &self.id) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                return room(wire::RoomKind::PushedPage, &self.key)
+                    .title(&shared::history_title(EN))
+                    .back_from(b, &self.parent_title)
+                    .failed(&mut b.sel, &error, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let mut groups: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
+        for at in 0..loaded.shown {
+            let entry = &loaded.entries[at];
+            let heading = day_heading(b.door, &entry.ended);
+            let tail = entry
+                .seq
+                .map_or_else(|| "current".to_owned(), |seq| seq.to_string());
+            let mut row = blocks::row(
+                &mut b.sel,
+                &format!("version/{tail}"),
+                &summary(self.kind, &loaded, at),
+                Handler::Open(format!("{}/{tail}", self.key)),
+            )
+            .trailing(&clock(b.door, &entry.ended), wire::RoomTone::Neutral)
+            .chevron();
+            if entry.seq.is_none() {
+                row = row.meta(&shared::history_current(EN));
+            }
+            let row = row.into_block();
+            match groups.last_mut() {
+                Some((day, rows)) if *day == heading => rows.push(row),
+                _ => groups.push((heading, vec![row])),
+            }
+        }
+        let content: Vec<wire::RoomBlock> = groups
+            .into_iter()
+            .enumerate()
+            .map(|(at, (heading, rows))| {
+                blocks::section(&mut b.sel, &format!("section/day/{at}"), &heading)
+                    .style(wire::RoomSectionStyle::Day)
+                    .blocks(rows)
+                    .into_block()
+            })
+            .collect();
+        let subtitle = match self.kind {
+            Kind::Note => words::history_subtitle(EN),
+            Kind::Doc => doc_words::history_subtitle(EN),
+        };
+        room(wire::RoomKind::PushedPage, &self.key)
+            .title(&shared::history_title(EN))
+            .subtitle(&subtitle)
+            .back_from(b, &self.parent_title)
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, _: &mut Event<'_>, _: &str, _: &Input) -> Outcome {
+        Outcome::default()
+    }
+}
+
+struct VersionPage {
+    kind: Kind,
+    list_key: String,
+    id: String,
+    which: Which,
+    text: String,
+}
+
+fn marked(kind: wire::RoomRichSpanKind, text: &str) -> wire::RoomRichSpan {
+    rich_text::plain_span(kind, text)
+}
+
+fn legend() -> wire::RoomRichLine {
+    use wire::RoomRichSpanKind as Span;
+    rich_text::still_line(
+        &rich_text::parse_one("legend"),
+        vec![
+            marked(Span::Text, &format!("{}  ", words::version_legend(EN))),
+            marked(Span::Added, &words::version_mark_added(EN)),
+            marked(Span::Text, "  "),
+            marked(Span::Removed, &words::version_mark_removed(EN)),
+        ],
+    )
+}
+
+fn plain_spans(line: &rich_text::Line) -> Vec<wire::RoomRichSpan> {
+    line.spans
+        .iter()
+        .map(|span| wire::RoomRichSpan {
+            kind: match span.kind {
+                rich_text::SpanKind::Code => wire::RoomRichSpanKind::Code,
+                _ => wire::RoomRichSpanKind::Text,
+            } as i32,
+            text: span.text.clone(),
+            bold: span.bold,
+            italic: span.italic,
+            hue_key: String::new(),
+            selector_id: String::new(),
+        })
+        .collect()
+}
+
+fn whole(line: &rich_text::Line, kind: wire::RoomRichSpanKind) -> Option<wire::RoomRichLine> {
+    let text = line.words();
+    (!text.trim().is_empty()).then(|| rich_text::still_line(line, vec![marked(kind, &text)]))
+}
+
+fn worded(old: &str, new: &str) -> Vec<wire::RoomRichSpan> {
+    use wire::RoomRichSpanKind as Span;
+    text_diff::words(old, new)
+        .into_iter()
+        .map(|op| match op {
+            Op::Same(token) => marked(Span::Text, token),
+            Op::Added(token) => marked(Span::Added, token),
+            Op::Removed(token) => marked(Span::Removed, token),
+        })
+        .collect()
+}
+
+/// The note as it was, its changes against the version before marked in the words.
+fn marked_lines(entry: &Entry, older: Option<&Entry>) -> Vec<wire::RoomRichLine> {
+    use wire::RoomRichSpanKind as Span;
+    let mut out = Vec::new();
+    let title = entry.title.trim();
+    if !title.is_empty() {
+        let heading = rich_text::parse_one("# x");
+        let was = older.map(|older| older.title.trim()).unwrap_or_default();
+        let spans = if !was.is_empty() && was != title {
+            worded(was, title)
+        } else {
+            vec![marked(Span::Text, title)]
+        };
+        out.push(rich_text::still_line(&heading, spans));
+    }
+    let Some(older) = older else {
+        out.extend(
+            rich_text::parse(&entry.body)
+                .iter()
+                .map(|line| rich_text::still_line(line, plain_spans(line))),
+        );
+        return out;
+    };
+    let mut at = 0;
+    let ops = text_diff::lines(&older.body, &entry.body);
+    while at < ops.len() {
+        if let Op::Same(line) = ops[at] {
+            let line = rich_text::parse_one(line);
+            out.push(rich_text::still_line(&line, plain_spans(&line)));
+            at += 1;
+            continue;
+        }
+        let end = ops[at..]
+            .iter()
+            .position(|op| matches!(op, Op::Same(_)))
+            .map_or(ops.len(), |len| at + len);
+        let removed: Vec<&str> = ops[at..end]
+            .iter()
+            .filter(|op| matches!(op, Op::Removed(_)))
+            .map(|op| op.text())
+            .collect();
+        let added: Vec<&str> = ops[at..end]
+            .iter()
+            .filter(|op| matches!(op, Op::Added(_)))
+            .map(|op| op.text())
+            .collect();
+        out.extend(marked_run(&removed, &added));
+        at = end;
+    }
+    out
+}
+
+fn marked_run(removed: &[&str], added: &[&str]) -> Vec<wire::RoomRichLine> {
+    use wire::RoomRichSpanKind as Span;
+    let pairs = pair(removed, added);
+    let mut out = Vec::new();
+    let mut next = 0;
+    for (line, paired) in added.iter().zip(&pairs) {
+        let new = rich_text::parse_one(line);
+        match paired {
+            Some((from, Pairing::Reworded)) if *from >= next => {
+                for skipped in &removed[next..*from] {
+                    out.extend(whole(&rich_text::parse_one(skipped), Span::Removed));
+                }
+                next = from + 1;
+                let old = rich_text::parse_one(removed[*from]);
+                out.push(rich_text::still_line(
+                    &new,
+                    worded(&old.words(), &new.words()),
+                ));
+            }
+            _ => {
+                if new.words().trim().is_empty() {
+                    out.push(rich_text::still_line(&new, Vec::new()));
+                } else {
+                    out.extend(whole(&new, Span::Added));
+                }
+            }
+        }
+    }
+    for line in &removed[next..] {
+        out.extend(whole(&rich_text::parse_one(line), Span::Removed));
+    }
+    out
+}
+
+fn note_text(entry: &Entry) -> String {
+    let title = entry.title.trim();
+    if title.is_empty() {
+        entry.body.clone()
+    } else {
+        format!("{title}\n\n{}", entry.body)
+    }
+}
+
+impl RoomScreen for VersionPage {
+    fn key(&self) -> String {
+        match self.which {
+            Which::Current => format!("{}/current", self.list_key),
+            Which::Seq(seq) => format!("{}/{seq}", self.list_key),
+        }
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let found = load(b, self.kind, &self.id).and_then(|loaded| {
+            let at = loaded
+                .entries
+                .iter()
+                .position(|entry| match self.which {
+                    Which::Current => entry.seq.is_none(),
+                    Which::Seq(seq) => entry.seq == Some(seq),
+                })
+                .ok_or_else(|| shared::read_failed(EN))?;
+            Ok((loaded, at))
+        });
+        let (loaded, at) = match found {
+            Ok(found) => found,
+            Err(error) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&shared::history_title(EN))
+                    .back_from(b, &shared::history_title(EN))
+                    .failed(&mut b.sel, &error, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let entry = &loaded.entries[at];
+        let older = loaded.entries.get(at + 1);
+        self.text = note_text(entry);
+        let mut content = Vec::new();
+        match self.kind {
+            Kind::Note => {
+                content.push(blocks::rich_prose("", vec![legend()]));
+                content.push(blocks::rich_prose(
+                    &note_text(entry),
+                    marked_lines(entry, older),
+                ));
+            }
+            Kind::Doc => {
+                let newer = at.checked_sub(1).map(|newer| &loaded.entries[newer]);
+                let mut hero = blocks::hero(&entry.title)
+                    .line(&doc_words::version_note(EN))
+                    .line(&size_words(entry.size));
+                if let Some(newer) = newer.filter(|newer| newer.blob != entry.blob) {
+                    hero = hero.line(&fill(
+                        &doc_words::version_replaced_by(EN),
+                        &[
+                            ("next", &size_words(newer.size)),
+                            ("day", &day_and_month(b.door, &newer.ended)),
+                        ],
+                    ));
+                }
+                content.push(hero.block());
+            }
+        }
+        if entry.seq.is_some() {
+            content.push(blocks::prose(&shared::history_restore_line(EN)));
+        }
+        let mut pills = Vec::new();
+        if self.kind == Kind::Note {
+            pills.push(blocks::action(
+                &mut b.sel,
+                "version/copy",
+                &words::version_copy(EN),
+                "",
+                Handler::Tag("copy".to_owned()),
+            ));
+        }
+        if entry.seq.is_some() {
+            let mut restore = blocks::action(
+                &mut b.sel,
+                "version/restore",
+                &shared::restore_version(EN),
+                "",
+                Handler::Tag("restore".to_owned()),
+            );
+            restore.primary = true;
+            pills.push(restore);
+        }
+        if !pills.is_empty() {
+            content.push(blocks::action_pills(pills));
+        }
+        room(wire::RoomKind::PushedPage, &self.key())
+            .title(&page_title(b.door, &entry.ended))
+            .back_from(b, &shared::history_title(EN))
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = export::handle(e, tag, input) {
+            return outcome;
+        }
+        match (tag, self.which) {
+            ("copy", _) => export::copy(&self.text, &words::version_copied(EN)),
+            ("restore", Which::Seq(seq)) => {
+                let act = Act::new(self.kind.restore(), json!({ "id": self.id, "seq": seq }));
+                match e.door.act(&act) {
+                    Ok(done) => Outcome {
+                        nav: Nav::Pop,
+                        status: Some(Status {
+                            sentence: shared::version_restored(EN),
+                            undo: done.undo,
+                            refused: false,
+                            seq: 0,
+                        }),
+                        ..Outcome::default()
+                    },
+                    Err(refused) => Outcome::refuse(&refused.0),
+                }
+            }
+            _ => Outcome::default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(title: &str, body: &str) -> Entry {
+        Entry {
+            seq: None,
+            ended: String::new(),
+            title: title.to_owned(),
+            body: body.to_owned(),
+            blob: None,
+            size: None,
+        }
+    }
+
+    fn doc(title: &str, blob: &str, size: i64) -> Entry {
+        Entry {
+            blob: Some(blob.to_owned()),
+            size: Some(size),
+            ..note(title, "")
+        }
+    }
+
+    #[test]
+    fn a_ticked_line_is_worded_as_ticked() {
+        let before = note("Trip", "- [ ] Book the flights\n- [ ] Book the flat");
+        let after = note("Trip", "- [x] Book the flights\n- [ ] Book the flat");
+        assert_eq!(
+            note_summary(&after, Some(&before)),
+            "Ticked “Book the flights”"
+        );
+        assert_eq!(
+            note_summary(&before, Some(&after)),
+            "Unticked “Book the flights”"
+        );
+    }
+
+    #[test]
+    fn an_added_line_is_worded_as_added_and_a_removed_one_as_removed() {
+        let before = note("Trip", "- [ ] Book the flights");
+        let after = note(
+            "Trip",
+            "- [ ] Book the flights\n- [ ] Ask Ana Díaz to water the plants",
+        );
+        assert_eq!(
+            note_summary(&after, Some(&before)),
+            "Added “Ask Ana Díaz to water the plants”"
+        );
+        assert_eq!(
+            note_summary(&before, Some(&after)),
+            "Removed “Ask Ana Díaz to water the plants”"
+        );
+    }
+
+    #[test]
+    fn a_new_title_is_worded_as_renamed_from_the_old_one() {
+        let before = note("Trip plan", "Lisbon");
+        let after = note("Lisbon trip", "Lisbon");
+        assert_eq!(
+            note_summary(&after, Some(&before)),
+            "Renamed from “Trip plan”"
+        );
+    }
+
+    #[test]
+    fn changed_dates_and_an_added_line_share_one_row() {
+        let before = note("Trip", "Out on 11 December, back on the 18th.");
+        let after = note(
+            "Trip",
+            "Out on 12 December, back on the 18th.\n- [ ] Print the boarding passes",
+        );
+        assert_eq!(
+            note_summary(&after, Some(&before)),
+            "Changed the dates, added “Print the boarding passes”"
+        );
+    }
+
+    #[test]
+    fn a_reworded_line_quotes_the_new_words_and_the_first_version_says_it_started() {
+        let before = note("Trip", "Flat is up the hill");
+        let after = note("Trip", "Flat is up the Alfama hill");
+        assert_eq!(
+            note_summary(&after, Some(&before)),
+            "Changed “Flat is up the Alfama hill”"
+        );
+        assert_eq!(note_summary(&before, None), "Started the note");
+        assert_eq!(note_summary(&before, Some(&before)), "Edited the note");
+    }
+
+    #[test]
+    fn a_row_names_at_most_two_changes_and_counts_the_rest() {
+        let before = note("Trip", "");
+        let after = note("Trip", "one\ntwo\nthree\nfour");
+        assert_eq!(
+            note_summary(&after, Some(&before)),
+            "Added “one”, added “two” and 2 more"
+        );
+    }
+
+    #[test]
+    fn a_documents_rows_say_what_happened_to_the_file() {
+        let first = doc("Passport.pdf", "a", 1_900_000);
+        let renamed = doc("Passport scan.pdf", "a", 1_900_000);
+        let replaced = doc("Passport scan.pdf", "b", 2_100_000);
+        assert_eq!(doc_summary(&first, None), "Added the file · 1.9 MB");
+        assert_eq!(
+            doc_summary(&renamed, Some(&first)),
+            "Renamed from “Passport.pdf”"
+        );
+        assert_eq!(
+            doc_summary(&replaced, Some(&renamed)),
+            "Replaced the file · 1.9 MB → 2.1 MB"
+        );
+    }
+
+    #[test]
+    fn the_marked_version_shows_added_and_removed_words_in_place() {
+        let before = note("Trip", "Out on 11 December\nTomás is meeting us");
+        let after = note("Trip", "Out on 12 December\nBook the flat");
+        let lines = marked_lines(&after, Some(&before));
+        let kinds: Vec<(i32, String)> = lines
+            .iter()
+            .flat_map(|line| line.spans.iter().map(|span| (span.kind, span.text.clone())))
+            .collect();
+        let removed = wire::RoomRichSpanKind::Removed as i32;
+        let added = wire::RoomRichSpanKind::Added as i32;
+        assert!(kinds.contains(&(removed, "11 ".to_owned())), "{kinds:?}");
+        assert!(kinds.contains(&(added, "12 ".to_owned())), "{kinds:?}");
+        assert!(
+            kinds.contains(&(removed, "Tomás is meeting us".to_owned())),
+            "{kinds:?}"
+        );
+        assert!(
+            kinds.contains(&(added, "Book the flat".to_owned())),
+            "{kinds:?}"
+        );
+    }
+}

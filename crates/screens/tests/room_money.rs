@@ -1,3 +1,5 @@
+#[path = "support/search.rs"]
+mod search_support;
 use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
@@ -69,7 +71,14 @@ fn room_response(handle: &Handle, kind: wire::room_request::Kind) -> wire::RoomR
         .kind
         .expect("an answer");
     match answer {
-        wire::response::Kind::Room(resp) => resp,
+        wire::response::Kind::Room(mut resp) => {
+            resp.shown = resp
+                .shown
+                .into_iter()
+                .map(|s| search_support::settle(handle, s))
+                .collect();
+            resp
+        }
         other => panic!("not a room response: {other:?}"),
     }
 }
@@ -760,7 +769,7 @@ fn home_notes_widget_shows_the_newest_title_and_when_it_was_edited() {
         "the line face names the newest note and the edit day:\n{rendered}"
     );
     assert!(
-        rendered.contains("widget notes \"Notes\" size=medium state=content holds"),
+        rendered.contains("widget notes \"Notes\" size=small state=content holds"),
         "{rendered}"
     );
 }

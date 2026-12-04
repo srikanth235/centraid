@@ -158,7 +158,7 @@ pub const KIND_SPECS: [KindSpec; 25] = [
         true,
         true,
         true,
-        false,
+        true,
     ),
     spec(Kind::Txn, "txn", KindGroup::Own, true, true, true, true),
     // A chat has the same trash as every kind (L5).
@@ -262,7 +262,7 @@ pub const KIND_SPECS: [KindSpec; 25] = [
         true,
         false,
         true,
-        false,
+        true,
     ),
     spec(
         Kind::TaskList,
@@ -280,7 +280,7 @@ pub const KIND_SPECS: [KindSpec; 25] = [
         true,
         false,
         true,
-        false,
+        true,
     ),
 ];
 
@@ -388,7 +388,7 @@ impl Kind {
     pub const CONTAINERS: [Self; 6] = collect_kinds(KindFilter::Container);
 
     /// The kinds [`crate::index::text::text_of`] indexes directly in `search`.
-    pub const SEARCHABLE: [Self; 16] = collect_kinds(KindFilter::Searchable);
+    pub const SEARCHABLE: [Self; 19] = collect_kinds(KindFilter::Searchable);
 
     /// This kind's declarative [`KindSpec`].
     #[must_use]

@@ -127,6 +127,9 @@ public enum class KitType(
     Meta(CentraidScale.metaSize, CentraidScale.metaWeight, CentraidScale.metaCaps),
     Group(CentraidScale.groupSize, CentraidScale.groupWeight, CentraidScale.groupCaps),
     Badge(CentraidScale.badgeSize, CentraidScale.badgeWeight, CentraidScale.badgeCaps),
+    Hour(CentraidScale.hourSize, CentraidScale.hourWeight, CentraidScale.hourCaps),
+    Ampm(CentraidScale.ampmSize, CentraidScale.ampmWeight, CentraidScale.ampmCaps),
+    Cell(CentraidScale.cellSize, CentraidScale.cellWeight, CentraidScale.cellCaps),
 }
 
 /** The text style of a rung of the scale, on the shell's face. */
@@ -154,8 +157,8 @@ public fun KitText(
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
 ) {
-    // THE WORDS OF A BADGE HOLD AT 1.3 (#1202): a capsule of capitals is wider than its row at the
-    // largest text ("COMPROMISED" was cut). The capsule's padding is dp, so only the word holds.
+    // THE WORDS OF A BADGE HOLD AT 1.3 (#1202): a capsule is wider than its row at the largest
+    // text ("Compromised" was cut). The capsule's padding is dp, so only the word holds.
     val draw: @Composable () -> Unit = {
         Text(
             text = if (rung.caps) text.uppercase() else text,

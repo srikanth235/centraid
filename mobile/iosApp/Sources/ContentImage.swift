@@ -22,17 +22,19 @@ import UIKit
 /// tile already says how many photographs there are.
 struct ContentImage: View {
     let path: String
+    /// Fitted whole, for a document's page at the head of its page; filled and clipped otherwise.
+    var fit = false
 
     var body: some View {
         #if canImport(UIKit)
         if let image = ImageCache.shared.image(at: path) {
             Image(uiImage: image)
                 .resizable()
-                // FILL AND CLIP, never fit. A mosaic cell is a fixed rectangle
-                // and a fitted photograph would letterbox inside it — four
-                // cells with four different grounds read as a broken grid
-                // rather than as a mosaic.
-                .scaledToFill()
+                // A CELL FILLS AND CLIPS: a mosaic cell is a fixed rectangle and
+                // a fitted photograph would letterbox inside it, four cells
+                // with four grounds reading as a broken grid. A document's
+                // page is the one thing drawn whole.
+                .aspectRatio(contentMode: fit ? .fit : .fill)
                 .allowsHitTesting(false)
                 // HIDDEN FROM ASSISTIVE TECH, and the Compose half says the
                 // same. The mosaic is decoration over a count a screen reader
@@ -55,7 +57,7 @@ struct ContentImage: View {
 /// two assets over one sha share a file and should share one decode, which
 /// keying on the asset would miss.
 @MainActor
-private final class ImageCache {
+final class ImageCache {
     static let shared = ImageCache()
 
     private let cache = NSCache<NSString, UIImage>()
@@ -78,10 +80,34 @@ private final class ImageCache {
         // sniffs the bytes, which is the only thing that can be right when the
         // name is a hash.
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-              let image = UIImage(data: data)
+              let image = Self.firstPage(ofPDF: data) ?? UIImage(data: data)
         else { return nil }
         cache.setObject(image, forKey: key)
         return image
+    }
+
+    /// A PDF's first page on white, a document's face where a photograph's would be.
+    nonisolated static func firstPage(ofPDF data: Data, longest: CGFloat = 1200) -> UIImage? {
+        guard data.starts(with: Array("%PDF".utf8)),
+              let provider = CGDataProvider(data: data as CFData),
+              let document = CGPDFDocument(provider),
+              let page = document.page(at: 1)
+        else { return nil }
+        let box = page.getBoxRect(.cropBox)
+        guard box.width > 0, box.height > 0 else { return nil }
+        let scale = longest / max(box.width, box.height)
+        let size = CGSize(width: (box.width * scale).rounded(), height: (box.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            let cg = context.cgContext
+            cg.translateBy(x: 0, y: size.height)
+            cg.scaleBy(x: scale, y: -scale)
+            cg.translateBy(x: -box.minX, y: -box.minY)
+            cg.drawPDFPage(page)
+        }
     }
 }
 #endif

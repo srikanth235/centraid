@@ -17,12 +17,12 @@ button{font:inherit;color:inherit}
 </helmet>
 <div data-theme="dark" style="width: 390px; box-sizing: border-box; position: relative; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink); padding: 56px 0 28px;">
   <div style="padding: 0 16px 4px; font-size: 20px; font-weight: 700;">Widgets</div>
-  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">Home's widgets on a four-column grid: a face (day, checklist, strip, glance, line) at a size (small one column, medium two, large four), or the app's invitation.</div>
+  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">Home's widgets on a six-column grid: a face (day, checklist, strip, glance, line) at a size (small two columns, medium three, large six), or the app's invitation.</div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">CALENDAR · MEDIUM, TALL · DAY, TWO EVENTS</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:calendar -->
-      <div style="grid-column: span 2; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 3; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-calendar)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"></path><path d="M3 10h18M8 3v4M16 3v4"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-calendar);">Calendar</span></div>
       <div style="margin-top: 4px; border-left: 3px solid var(--app-calendar); padding-left: 6px;"><div data-slot="t1" style="font-size: 12px; font-weight: 600;">Lunch with Ana</div><div data-slot="t2" style="font-size: 12px; color: var(--text-meta);">11:15 – 12:30</div></div>
       <div style="margin-top: 4px; border-left: 3px solid var(--list-violet); padding-left: 6px;"><div data-slot="t3" style="font-size: 12px; font-weight: 600;">Lease call</div><div data-slot="t4" style="font-size: 12px; color: var(--text-meta);">11:45</div></div>
@@ -33,9 +33,9 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">CALENDAR · DAY, ONE EVENT</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:calendar-one -->
-      <div style="grid-column: span 2; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 3; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-calendar)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"></path><path d="M3 10h18M8 3v4M16 3v4"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-calendar);">Calendar</span></div>
       <div style="margin-top: 4px; border-left: 3px solid var(--app-calendar); padding-left: 6px;"><div data-slot="t1" style="font-size: 12px; font-weight: 600;">Team standup</div><div data-slot="t2" style="font-size: 12px; color: var(--text-meta);">09:30</div></div>
       <div data-slot="t3" style="margin-top: auto; font-size: 12px; color: var(--text-meta);">Wed 2 Dec · 11 more</div>
@@ -45,9 +45,9 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">CALENDAR · DAY, NOTHING MORE TODAY</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:calendar-none -->
-      <div style="grid-column: span 2; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 3; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-calendar)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"></path><path d="M3 10h18M8 3v4M16 3v4"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-calendar);">Calendar</span></div>
       <div data-slot="t1" style="font-size: 12px; color: var(--text-body);">No events today</div>
       <div data-slot="t2" style="margin-top: auto; font-size: 12px; color: var(--text-meta);">Wed 2 Dec</div>
@@ -57,11 +57,11 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">CALENDAR · INVITATION</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:calendar-invite -->
-      <div style="grid-column: span 2; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 3; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-calendar)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"></path><path d="M3 10h18M8 3v4M16 3v4"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-calendar);">Calendar</span></div>
-      <div style="margin-top: 4px;"><span data-slot="t1" style="font-size: 12px; font-weight: 600; color: var(--app-calendar); line-height: 1.25;">Connect your calendar</span></div>
+      <div style="margin-top: 4px;"><span data-slot="t1" style="font-size: 12px; font-weight: 600; color: var(--text-ink); line-height: 1.25;">Connect your calendar</span></div>
       <div data-slot="t2" style="margin-top: auto; font-size: 12px; color: var(--text-meta);">Wed 2 Dec</div>
       </div>
       <!-- /variant -->
@@ -69,9 +69,9 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">REMINDERS · MEDIUM, TALL · CHECKLIST</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:reminders -->
-      <div style="grid-column: span 2; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 3; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-reminders)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-reminders);">Reminders</span><span data-slot="t1" style="margin-left: auto; font-size: 12px; font-weight: 600; color: var(--text-meta);">5 today</span></div>
       <div style="display: flex; gap: 6px; align-items: center; font-size: 12px;"><span style="width: 12px; height: 12px; border-radius: 6px; border: 1.4px solid var(--stroke-strong);"></span><span data-slot="t2">Pay electricity bill</span></div>
       <div style="display: flex; gap: 6px; align-items: center; font-size: 12px;"><span style="width: 12px; height: 12px; border-radius: 6px; border: 1.4px solid var(--stroke-strong);"></span><span data-slot="t3">Call the bank</span></div>
@@ -82,9 +82,9 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">REMINDERS · HOLDS, NOTHING DUE</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:reminders-quiet -->
-      <div style="grid-column: span 2; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 3; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-reminders)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-reminders);">Reminders</span></div>
       <div data-slot="t1" style="margin-top: 4px; font-size: 12px; color: var(--text-body); line-height: 1.3;">Nothing due today</div>
       </div>
@@ -93,21 +93,21 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">REMINDERS · INVITATION</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:reminders-invite -->
-      <div style="grid-column: span 2; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 3; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-reminders)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-reminders);">Reminders</span></div>
-      <div style="margin-top: 4px;"><span data-slot="t1" style="font-size: 12px; font-weight: 600; color: var(--app-reminders); line-height: 1.25;">Connect your reminders</span></div>
+      <div style="margin-top: 4px;"><span data-slot="t1" style="font-size: 12px; font-weight: 600; color: var(--text-ink); line-height: 1.25;">Connect your reminders</span></div>
       </div>
       <!-- /variant -->
     </div>
   </div>
-  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">PHOTOS · LARGE, ONE ROW · STRIP, FIVE CELLS</div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">PHOTOS · LARGE, TALL · STRIP, FIVE CELLS</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:photos -->
-      <div style="grid-column: span 4; border-radius: 22px; overflow: hidden; position: relative; background: var(--surface-card); min-height: 74px;">
-      <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; height: 74px;"><div data-keep style="background: linear-gradient(150deg, #E8A3C0, #C2366B 60%, #F0B23E);"></div><div data-keep style="background: linear-gradient(160deg, #7FA3C0, #3D5E7A);"></div><div data-keep style="background: linear-gradient(160deg, #9DBF8A, #4E7A3E);"></div><div data-keep style="background: linear-gradient(160deg, #D9C7A7, #8F7A57);"></div><div data-keep style="background: linear-gradient(160deg, #B9B2D8, #5E4A8E);"></div></div>
+      <div style="grid-column: span 6; grid-row: span 2; border-radius: 22px; overflow: hidden; position: relative; background: var(--surface-card);">
+      <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; height: 100%;"><div data-keep style="background: linear-gradient(150deg, #E8A3C0, #C2366B 60%, #F0B23E);"></div><div data-keep style="background: linear-gradient(160deg, #7FA3C0, #3D5E7A);"></div><div data-keep style="background: linear-gradient(160deg, #9DBF8A, #4E7A3E);"></div><div data-keep style="background: linear-gradient(160deg, #D9C7A7, #8F7A57);"></div><div data-keep style="background: linear-gradient(160deg, #B9B2D8, #5E4A8E);"></div></div>
       <div data-slot="t0" style="position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px); box-sizing: border-box; padding: 2px 8px; border-radius: 4px; background: var(--surface-card); color: var(--text-ink); font-size: 12px; font-weight: 600;">Photos · On this day, 2018</div>
       </div>
       <!-- /variant -->
@@ -115,10 +115,10 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">PHOTOS · STRIP, ONE PHOTO</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:photos-one -->
-      <div style="grid-column: span 4; border-radius: 22px; overflow: hidden; position: relative; background: var(--surface-card); min-height: 74px;">
-      <div style="display: grid; grid-template-columns: repeat(1, 1fr); gap: 2px; height: 74px;"><div data-keep style="background: linear-gradient(150deg, #E8A3C0, #C2366B 60%, #F0B23E);"></div></div>
+      <div style="grid-column: span 6; grid-row: span 2; border-radius: 22px; overflow: hidden; position: relative; background: var(--surface-card);">
+      <div style="display: grid; grid-template-columns: repeat(1, 1fr); gap: 2px; height: 100%;"><div data-keep style="background: linear-gradient(150deg, #E8A3C0, #C2366B 60%, #F0B23E);"></div></div>
       <div data-slot="t0" style="position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px); box-sizing: border-box; padding: 2px 8px; border-radius: 4px; background: var(--surface-card); color: var(--text-ink); font-size: 12px; font-weight: 600;">Photos</div>
       </div>
       <!-- /variant -->
@@ -126,31 +126,31 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">PHOTOS · INVITATION</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:photos-invite -->
-      <div style="grid-column: span 4; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 6; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-photos)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3z"></path><path d="M5 17l4-4 3 3 2-2 5 3"></path><path d="M8 9h.01"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-photos);">Photos</span></div>
-      <div style="margin-top: 4px;"><span data-slot="t1" style="font-size: 12px; font-weight: 600; color: var(--app-photos); line-height: 1.25;">Connect your photos</span></div>
+      <div style="margin-top: 4px;"><span data-slot="t1" style="font-size: 12px; font-weight: 600; color: var(--text-ink); line-height: 1.25;">Connect your photos</span></div>
       </div>
       <!-- /variant -->
     </div>
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">PHOTOS · ACCESS REFUSED</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:photos-refused -->
-      <div style="grid-column: span 4; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 6; grid-row: span 2; border-radius: 22px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-photos)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3z"></path><path d="M5 17l4-4 3 3 2-2 5 3"></path><path d="M8 9h.01"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-photos);">Photos</span></div>
-      <div style="margin-top: 4px;"><span data-slot="t1" style="font-size: 12px; font-weight: 600; color: var(--app-photos); line-height: 1.25;">Photo access is off · Open Settings</span></div>
+      <div style="margin-top: 4px;"><span data-slot="t1" style="font-size: 12px; font-weight: 600; color: var(--text-ink); line-height: 1.25;">Photo access is off · Open Settings</span></div>
       </div>
       <!-- /variant -->
     </div>
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">MONEY · SMALL · FIGURE AND WORD</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:glance-money -->
-      <div style="border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 2; border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-money)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"></path><path d="M14.5 8.5c0-1.4-1.1-2-2.5-2s-2.5.7-2.5 2 1.1 1.9 2.5 1.9 2.5.6 2.5 2-1.1 2.1-2.5 2.1-2.5-.7-2.5-2.1M12 5v1.5M12 17v1.5"></path></svg><span data-slot="t2" style="font-size: 12px; font-weight: 700; color: var(--app-money);">Money</span></div>
       <div data-slot="t0" style="font-size: 16px; font-weight: 600; line-height: 1.2;">₹21.6k</div>
       <div data-slot="t1" style="font-size: 12px; color: var(--text-meta);">spent</div>
@@ -160,9 +160,9 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">HEALTH · SMALL · FIGURE AND WORD</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:glance-health -->
-      <div style="border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 2; border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-health)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-9.4A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.6c0 5-7 9.4-7 9.4z"></path></svg><span data-slot="t2" style="font-size: 12px; font-weight: 700; color: var(--app-health);">Health</span></div>
       <div data-slot="t0" style="font-size: 16px; font-weight: 600; line-height: 1.2;">9,108</div>
       <div data-slot="t1" style="font-size: 12px; color: var(--text-meta);">steps</div>
@@ -172,9 +172,9 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">PEOPLE · SMALL · FIGURE AND WORD</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:glance-people -->
-      <div style="border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 2; border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-people)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"></path><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"></path></svg><span data-slot="t2" style="font-size: 12px; font-weight: 700; color: var(--app-people);">People</span></div>
       <div data-slot="t0" style="font-size: 16px; font-weight: 600; line-height: 1.2;">3</div>
       <div data-slot="t1" style="font-size: 12px; color: var(--text-meta);">reconnect</div>
@@ -184,9 +184,9 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">LOCKER · SMALL · STATE</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:glance-locker -->
-      <div style="border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 2; border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-locker)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h14v10H5z"></path><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2"></path></svg><span data-slot="t1" style="font-size: 12px; font-weight: 700; color: var(--app-locker);">Locker</span></div>
       <div data-slot="t0" style="font-size: 16px; font-weight: 600; line-height: 1.2;">Locked</div>
       </div>
@@ -195,51 +195,51 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">MONEY · SMALL · INVITATION</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:glance-money-invite -->
-      <div style="border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 2; border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-money)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"></path><path d="M14.5 8.5c0-1.4-1.1-2-2.5-2s-2.5.7-2.5 2 1.1 1.9 2.5 1.9 2.5.6 2.5 2-1.1 2.1-2.5 2.1-2.5-.7-2.5-2.1M12 5v1.5M12 17v1.5"></path></svg><span data-slot="t1" style="font-size: 12px; font-weight: 700; color: var(--app-money);">Money</span></div>
-      <div style="margin-top: 2px;"><span data-slot="t0" style="font-size: 12px; font-weight: 600; color: var(--app-money); line-height: 1.2;">Import a statement</span></div>
+      <div style="margin-top: 2px;"><span data-slot="t0" style="font-size: 12px; font-weight: 600; color: var(--text-ink); line-height: 1.2;">Import a statement</span></div>
       </div>
       <!-- /variant -->
     </div>
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">HEALTH · SMALL · INVITATION</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:glance-health-invite -->
-      <div style="border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 2; border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-health)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-9.4A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.6c0 5-7 9.4-7 9.4z"></path></svg><span data-slot="t1" style="font-size: 12px; font-weight: 700; color: var(--app-health);">Health</span></div>
-      <div style="margin-top: 2px;"><span data-slot="t0" style="font-size: 12px; font-weight: 600; color: var(--app-health); line-height: 1.2;">Connect Apple Health</span></div>
+      <div style="margin-top: 2px;"><span data-slot="t0" style="font-size: 12px; font-weight: 600; color: var(--text-ink); line-height: 1.2;">Connect Apple Health</span></div>
       </div>
       <!-- /variant -->
     </div>
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">PEOPLE · SMALL · INVITATION</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:glance-people-invite -->
-      <div style="border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 2; border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-people)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"></path><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"></path></svg><span data-slot="t1" style="font-size: 12px; font-weight: 700; color: var(--app-people);">People</span></div>
-      <div style="margin-top: 2px;"><span data-slot="t0" style="font-size: 12px; font-weight: 600; color: var(--app-people); line-height: 1.2;">Connect your contacts</span></div>
+      <div style="margin-top: 2px;"><span data-slot="t0" style="font-size: 12px; font-weight: 600; color: var(--text-ink); line-height: 1.2;">Connect your contacts</span></div>
       </div>
       <!-- /variant -->
     </div>
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">LOCKER · SMALL · INVITATION</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:glance-locker-invite -->
-      <div style="border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 2; border-radius: 18px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-locker)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h14v10H5z"></path><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2"></path></svg><span data-slot="t1" style="font-size: 12px; font-weight: 700; color: var(--app-locker);">Locker</span></div>
-      <div style="margin-top: 2px;"><span data-slot="t0" style="font-size: 12px; font-weight: 600; color: var(--app-locker); line-height: 1.2;">Set up Locker</span></div>
+      <div style="margin-top: 2px;"><span data-slot="t0" style="font-size: 12px; font-weight: 600; color: var(--text-ink); line-height: 1.2;">Set up Locker</span></div>
       </div>
       <!-- /variant -->
     </div>
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">NOTES · MEDIUM · NEWEST TITLE</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:notes -->
       <div style="grid-column: span 2; border-radius: 18px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-notes)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4a2 2 0 0 1 2-2h11v20H7a2 2 0 0 1-2-2z"></path><path d="M9 8h6M9 12h6M9 16h4"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-notes);">Notes</span></div>
@@ -251,18 +251,18 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">NOTES · INVITATION</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:notes-invite -->
       <div style="grid-column: span 2; border-radius: 18px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-notes)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4a2 2 0 0 1 2-2h11v20H7a2 2 0 0 1-2-2z"></path><path d="M9 8h6M9 12h6M9 16h4"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-notes);">Notes</span></div>
-      <div style="margin-top: 4px;"><span data-slot="t1" style="font-size: 12px; font-weight: 600; color: var(--app-notes); line-height: 1.25;">Write your first note</span></div>
+      <div style="margin-top: 4px;"><span data-slot="t1" style="font-size: 12px; font-weight: 600; color: var(--text-ink); line-height: 1.25;">Write your first note</span></div>
       </div>
       <!-- /variant -->
     </div>
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">DOCS · MEDIUM · NEWEST TITLE</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:docs -->
       <div style="grid-column: span 2; border-radius: 18px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-docs)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h7l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"></path><path d="M13 3v5h5"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-docs);">Docs</span></div>
@@ -274,20 +274,20 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">DOCS · INVITATION</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(74px, auto); gap: 14px; padding: 4px 20px 0;">
       <!-- variant:docs-invite -->
       <div style="grid-column: span 2; border-radius: 18px; background: var(--surface-card); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-docs)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h7l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"></path><path d="M13 3v5h5"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-docs);">Docs</span></div>
-      <div style="margin-top: 4px;"><span data-slot="t1" style="font-size: 12px; font-weight: 600; color: var(--app-docs); line-height: 1.25;">Add a document</span></div>
+      <div style="margin-top: 4px;"><span data-slot="t1" style="font-size: 12px; font-weight: 600; color: var(--text-ink); line-height: 1.25;">Add a document</span></div>
       </div>
       <!-- /variant -->
     </div>
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ANDROID · CALENDAR · MEDIUM, TALL · DAY, TWO EVENTS</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
       <!-- variant:android-calendar -->
-      <div style="grid-column: span 2; grid-row: span 2; border-radius: 28px; background: var(--surface-card); padding: 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 3; grid-row: span 2; border-radius: 28px; background: var(--surface-card); padding: 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-calendar)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"></path><path d="M3 10h18M8 3v4M16 3v4"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-calendar);">Calendar</span></div>
       <div style="margin-top: 6px; background: var(--tint-leaf); border-radius: 12px; padding: 4px 10px;"><div data-slot="t1" style="font-size: 13px; font-weight: 500;">Lunch with Ana</div><div data-slot="t2" style="font-size: 12px; color: var(--text-body);">11:15 – 12:30</div></div>
       <div style="margin-top: 6px; background: var(--tint-leaf); border-radius: 12px; padding: 4px 10px;"><div data-slot="t3" style="font-size: 13px; font-weight: 500;">Lease call</div><div data-slot="t4" style="font-size: 12px; color: var(--text-body);">11:45</div></div>
@@ -298,9 +298,9 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ANDROID · REMINDERS · MEDIUM, TALL · CHECKLIST</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
       <!-- variant:android-reminders -->
-      <div style="grid-column: span 2; grid-row: span 2; border-radius: 28px; background: var(--surface-card); padding: 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 3; grid-row: span 2; border-radius: 28px; background: var(--surface-card); padding: 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-reminders)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-reminders);">Reminders</span><span data-slot="t1" style="margin-left: auto; font-size: 12px; font-weight: 600; color: var(--text-meta);">5 today</span></div>
       <div style="display: flex; gap: 8px; align-items: center; font-size: 13px;"><span style="width: 14px; height: 14px; box-sizing: border-box; border-radius: 7px; border: 2px solid var(--stroke-strong);"></span><span data-slot="t2">Pay electricity bill</span></div>
       <div style="display: flex; gap: 8px; align-items: center; font-size: 13px;"><span style="width: 14px; height: 14px; box-sizing: border-box; border-radius: 7px; border: 2px solid var(--stroke-strong);"></span><span data-slot="t3">Call the bank</span></div>
@@ -309,12 +309,12 @@ button{font:inherit;color:inherit}
       <!-- /variant -->
     </div>
   </div>
-  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ANDROID · PHOTOS · LARGE, ONE ROW · STRIP, FIVE CELLS</div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ANDROID · PHOTOS · LARGE, TALL · STRIP, FIVE CELLS</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
       <!-- variant:android-photos -->
-      <div style="grid-column: span 4; border-radius: 28px; overflow: hidden; position: relative; background: var(--surface-card); min-height: 80px;">
-      <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; height: 80px;"><div data-keep style="background: linear-gradient(150deg, #E8A3C0, #C2366B 60%, #F0B23E);"></div><div data-keep style="background: linear-gradient(160deg, #7FA3C0, #3D5E7A);"></div><div data-keep style="background: linear-gradient(160deg, #9DBF8A, #4E7A3E);"></div><div data-keep style="background: linear-gradient(160deg, #D9C7A7, #8F7A57);"></div><div data-keep style="background: linear-gradient(160deg, #B9B2D8, #5E4A8E);"></div></div>
+      <div style="grid-column: span 6; grid-row: span 2; border-radius: 28px; overflow: hidden; position: relative; background: var(--surface-card);">
+      <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; height: 100%;"><div data-keep style="background: linear-gradient(150deg, #E8A3C0, #C2366B 60%, #F0B23E);"></div><div data-keep style="background: linear-gradient(160deg, #7FA3C0, #3D5E7A);"></div><div data-keep style="background: linear-gradient(160deg, #9DBF8A, #4E7A3E);"></div><div data-keep style="background: linear-gradient(160deg, #D9C7A7, #8F7A57);"></div><div data-keep style="background: linear-gradient(160deg, #B9B2D8, #5E4A8E);"></div></div>
       <div data-slot="t0" style="position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px); box-sizing: border-box; padding: 2px 8px; border-radius: 4px; background: var(--surface-card); color: var(--text-ink); font-size: 12px; font-weight: 600;">Photos · On this day, 2018</div>
       </div>
       <!-- /variant -->
@@ -322,9 +322,9 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ANDROID · MONEY · SMALL · FIGURE AND WORD</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
       <!-- variant:android-glance-money -->
-      <div style="border-radius: 24px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 2; border-radius: 24px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-money)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"></path><path d="M14.5 8.5c0-1.4-1.1-2-2.5-2s-2.5.7-2.5 2 1.1 1.9 2.5 1.9 2.5.6 2.5 2-1.1 2.1-2.5 2.1-2.5-.7-2.5-2.1M12 5v1.5M12 17v1.5"></path></svg><span data-slot="t2" style="font-size: 12px; font-weight: 700; color: var(--app-money);">Money</span></div>
       <div data-slot="t0" style="font-size: 16px; font-weight: 600; line-height: 1.2;">₹21.6k</div>
       <div data-slot="t1" style="font-size: 12px; color: var(--text-meta);">spent</div>
@@ -334,9 +334,9 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ANDROID · HEALTH · SMALL · FIGURE AND WORD</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
       <!-- variant:android-glance-health -->
-      <div style="border-radius: 24px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 2; border-radius: 24px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-health)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-9.4A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.6c0 5-7 9.4-7 9.4z"></path></svg><span data-slot="t2" style="font-size: 12px; font-weight: 700; color: var(--app-health);">Health</span></div>
       <div data-slot="t0" style="font-size: 16px; font-weight: 600; line-height: 1.2;">9,108</div>
       <div data-slot="t1" style="font-size: 12px; color: var(--text-meta);">steps</div>
@@ -346,9 +346,9 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ANDROID · PEOPLE · SMALL · FIGURE AND WORD</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
       <!-- variant:android-glance-people -->
-      <div style="border-radius: 24px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 2; border-radius: 24px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-people)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"></path><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"></path></svg><span data-slot="t2" style="font-size: 12px; font-weight: 700; color: var(--app-people);">People</span></div>
       <div data-slot="t0" style="font-size: 16px; font-weight: 600; line-height: 1.2;">3</div>
       <div data-slot="t1" style="font-size: 12px; color: var(--text-meta);">reconnect</div>
@@ -358,9 +358,9 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ANDROID · LOCKER · SMALL · STATE</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
       <!-- variant:android-glance-locker -->
-      <div style="border-radius: 24px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
+      <div style="grid-column: span 2; border-radius: 24px; background: var(--surface-card); padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-locker)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h14v10H5z"></path><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2"></path></svg><span data-slot="t1" style="font-size: 12px; font-weight: 700; color: var(--app-locker);">Locker</span></div>
       <div data-slot="t0" style="font-size: 16px; font-weight: 600; line-height: 1.2;">Locked</div>
       </div>
@@ -369,7 +369,7 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ANDROID · NOTES · MEDIUM · NEWEST TITLE</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
       <!-- variant:android-notes -->
       <div style="grid-column: span 2; border-radius: 24px; background: var(--surface-card); padding: 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-notes)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4a2 2 0 0 1 2-2h11v20H7a2 2 0 0 1-2-2z"></path><path d="M9 8h6M9 12h6M9 16h4"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-notes);">Notes</span></div>
@@ -381,7 +381,7 @@ button{font:inherit;color:inherit}
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ANDROID · DOCS · MEDIUM · NEWEST TITLE</div>
   <div>
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(80px, auto); gap: 12px; padding: 8px 16px 0;">
       <!-- variant:android-docs -->
       <div style="grid-column: span 2; border-radius: 24px; background: var(--surface-card); padding: 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;">
       <div style="display: flex; align-items: center; gap: 6px; min-width: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--app-docs)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h7l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"></path><path d="M13 3v5h5"></path></svg><span data-slot="t0" style="font-size: 12px; font-weight: 700; color: var(--app-docs);">Docs</span></div>

@@ -1919,7 +1919,11 @@ fn a_calendar_opens_from_the_calendars_tab_and_saves_its_name_and_colour() {
     );
 
     let calendars = open_room(&handle, "calendar/calendars", "UTC");
-    let editor = send(&handle, calendars.instance, tap(&format!("cal/{WORK}")));
+    let editor = send(
+        &handle,
+        calendars.instance,
+        tap(&format!("cal/{WORK}/info")),
+    );
     let room = editor.room.as_ref().expect("the calendar opens");
     assert_eq!(room.key, format!("calendar/calendar/{WORK}/edit"));
     assert_eq!(form_text(&editor, "field/title"), "Work");

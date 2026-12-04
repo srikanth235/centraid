@@ -231,18 +231,36 @@ fn room_call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomS
     }
 }
 
+/// The rows of the band's More, or, in Photos, which has no More, of Collections' Utilities.
 fn more_rows(room: &wire::Room) -> Vec<(String, String)> {
-    room.band
-        .as_ref()
-        .and_then(|band| band.more.as_ref())
-        .map(|menu| {
-            menu.sections
-                .iter()
-                .flat_map(|section| section.items.iter())
-                .map(|item| (item.label.clone(), item.selector_id.clone()))
-                .collect()
+    if let Some(menu) = room.band.as_ref().and_then(|band| band.more.as_ref()) {
+        return menu
+            .sections
+            .iter()
+            .flat_map(|section| section.items.iter())
+            .map(|item| (item.label.clone(), item.selector_id.clone()))
+            .collect();
+    }
+    let Some(wire::room::State::Ready(ready)) = room.state.as_ref() else {
+        return Vec::new();
+    };
+    ready
+        .blocks
+        .iter()
+        .filter_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Section(section)) if section.heading == "Utilities" => {
+                Some(section)
+            }
+            _ => None,
         })
-        .unwrap_or_default()
+        .flat_map(|section| section.blocks.iter())
+        .filter_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Row(row)) => {
+                Some((row.title.clone(), row.selector_id.clone()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn contacts(names: &[(&str, &str)]) -> serde_json::Value {
@@ -294,11 +312,21 @@ fn a_tap_asks_the_phone_once_and_a_granted_read_is_followed_and_said() {
     assert_eq!(shell.watches, [("contacts".to_owned(), true)]);
 
     assert!(
-        shell.labels().contains(&"Contacts connected".to_owned()),
-        "{:?}",
+        shell.labels().contains(&"Contacts".to_owned()),
+        "a connected store is one row named for it: {:?}",
         shell.labels()
     );
-    assert!(shell.labels().contains(&"Disconnect Contacts".to_owned()));
+    assert!(!shell.labels().contains(&"Disconnect Contacts".to_owned()));
+    shell.tap("Contacts");
+    let page = shell.rendered();
+    assert!(
+        page.contains("fact \"Contacts\" \"2\"")
+            && page.contains("fact \"Last read\" \"Today · ")
+            && !page.contains("Status")
+            && page.contains("Nothing here is written back")
+            && page.contains("Disconnect Contacts"),
+        "the row opens the store's page: what the vault holds, when it was read, the disconnect:\n{page}"
+    );
     let status = shell
         .verb(wire::FollowVerb::Status, "contacts")
         .status
@@ -546,7 +574,8 @@ fn stopping_keeps_what_was_read_forgets_the_enrolment_and_ends_passes() {
     let mut shell = Shell::new(&handle);
     people_enrolled(&mut shell);
 
-    shell.tap("Disconnect Contacts");
+    shell.tap("Contacts");
+    shell.tap_id("store/stop");
     let sheet = shell.rendered();
     assert!(
         sheet.contains("Disconnect Contacts?") && sheet.contains("What’s here stays"),
@@ -568,10 +597,16 @@ fn stopping_keeps_what_was_read_forgets_the_enrolment_and_ends_passes() {
             .enrolled,
         "cancel stops nothing"
     );
-    shell.tap("Disconnect Contacts");
+    shell.tap_id("store/stop");
     shell.tap_id("confirm/yes");
     shell.pump();
     assert_eq!(shell.watches.last(), Some(&("contacts".to_owned(), false)));
+    assert!(
+        shell.rendered().contains("Not connected"),
+        "{}",
+        shell.rendered()
+    );
+    shell.open("people");
     assert!(
         shell.labels().contains(&"Connect Contacts".to_owned()),
         "{:?}",
@@ -679,6 +714,14 @@ fn health_pass_merges_workouts_readings_and_daily_totals_together() {
         status.read && status.incomplete && status.count == 3,
         "{status:?}"
     );
+    let page = open_text(&handle, "follow/store/health");
+    assert!(
+        page.contains("fact \"Workouts\" \"1\"")
+            && page.contains("fact \"Weight\" \"1\"")
+            && page.contains("Last read")
+            && page.contains("Only part of"),
+        "Health counts its workouts and each metric it read:\n{page}"
+    );
 }
 
 #[test]
@@ -706,7 +749,7 @@ fn reminders_that_the_phone_does_not_have_say_so_and_are_never_read() {
 }
 
 #[test]
-fn the_more_sheet_of_each_owning_app_offers_its_store() {
+fn the_more_of_each_owning_app_or_photos_collections_offers_its_store() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
@@ -716,7 +759,7 @@ fn the_more_sheet_of_each_owning_app_offers_its_store() {
         ("reminders", "Connect Reminders"),
         ("docs", "Connect a folder"),
         ("health", "Connect Health"),
-        ("photos", "Connect Photos"),
+        ("photos/collections", "Connect Photos"),
     ] {
         shell.open(key);
         assert!(

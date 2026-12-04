@@ -1832,6 +1832,7 @@ fn draft(sel: &mut Sel, fields: &mut Fields) -> (String, wire::RoomText) {
         max_chars: u32::try_from(DRAFT_MAX_CHARS).unwrap_or(u32::MAX),
         chips: Vec::new(),
         suggest: None,
+        submit_selector_id: String::new(),
     };
     (
         sel.on("composer/text", Handler::Field(DRAFT.to_owned())),

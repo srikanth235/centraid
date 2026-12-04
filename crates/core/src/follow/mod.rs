@@ -1081,6 +1081,7 @@ impl crate::handle::HandleState {
             (store == Store::CameraRoll).then(|| self.follow_cursor(Store::CameraRoll));
         let mut camera_roll_has_more = false;
         let mut files_has_more = false;
+        let mut landed = false;
         match grant {
             wire::FollowGrant::Unspecified => {
                 return Err(refused(
@@ -1164,12 +1165,16 @@ impl crate::handle::HandleState {
                         report.camera_roll_pages = None;
                     }
                 } else if store == Store::CameraRoll {
+                    landed = !response.declined && should_merge;
                     camera_roll_has_more = camera_roll_page_has_more(&request.input_json)
                         && camera_roll_cursor_owned(&request.input_json)
                             .as_deref()
                             .is_some_and(|cursor| {
                                 Some(cursor) != previous_camera_cursor.as_deref()
                             });
+                }
+                if store != Store::CameraRoll {
+                    landed = !response.declined && should_merge;
                 }
                 if store == Store::Files && !response.declined {
                     let mut inner = self.follower.lock();
@@ -1183,6 +1188,9 @@ impl crate::handle::HandleState {
         // exact current-vault refs after the merge has committed them.
         if matches!(store, Store::Files | Store::CameraRoll) && !response.declined {
             self.follow_watch(store, true);
+        }
+        if landed && !camera_roll_has_more && !files_has_more {
+            self.follow_read(store, request.ask_id)?;
         }
         if camera_roll_has_more && !response.declined {
             self.follower.lock().queued.insert(store);
@@ -1336,6 +1344,17 @@ impl crate::handle::HandleState {
             }
         }
         snapshot["gone"] = Value::Array(removed.into_iter().map(Value::String).collect());
+        Ok(())
+    }
+
+    /// The last page of a pass committed: the store's live origins say when it was read.
+    fn follow_read(&self, store: Store, ask_id: u64) -> Result<()> {
+        let nonce = self.follower.lock().launch_nonce;
+        self.command(
+            "follow.mark_read",
+            &json!({ "system": store.origin_system() }),
+            &format!("follow:{}:{nonce}:{ask_id}:read", store.key()),
+        )?;
         Ok(())
     }
 

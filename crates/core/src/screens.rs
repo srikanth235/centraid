@@ -970,12 +970,53 @@ impl crate::rooms::RoomCtx for HandleState {
                     Ok(result)
                 })
                 .map_err(|_| crate::error::CoreError::InvalidRequest {
-                    detail: "Search is unavailable right now. Try again.".to_owned(),
+                    detail: "vault search failed".to_owned(),
                 })?;
             result.map_err(|_| crate::error::CoreError::InvalidRequest {
-                detail: "Search is unavailable right now. Try again.".to_owned(),
+                detail: "vault search failed".to_owned(),
             })
         })
+    }
+
+    fn search_invalidate(&self) {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::search_invalidate(&*front);
+        }
+        self.search_runner.invalidate();
+    }
+
+    fn search_cancel(&self, channel: u64) {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::search_cancel(&*front, channel);
+        }
+        self.search_runner.cancel(channel);
+    }
+
+    fn search_latest(
+        &self,
+        job: &centraid_search::runner::Job,
+    ) -> Option<centraid_search::runner::Status> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::search_latest(&*front, job);
+        }
+        let changes = crate::events::ChangeFeed::new(self.events());
+        Some(self.search_runner.submit(self.path(), job, move |channel| {
+            changes.tables_changed(&[format!("search_complete:{channel}")]);
+        }))
+    }
+
+    fn search_ready(&self, channel: u64) -> bool {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::search_ready(&*front, channel);
+        }
+        self.search_runner.is_ready(channel)
+    }
+
+    fn search_ready_channel(&self) -> Option<u64> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::search_ready_channel(&*front);
+        }
+        self.search_runner.ready_channel()
     }
 
     fn search_page(
@@ -1009,10 +1050,10 @@ impl crate::rooms::RoomCtx for HandleState {
                     Ok(result)
                 })
                 .map_err(|_| crate::error::CoreError::InvalidRequest {
-                    detail: "Search is unavailable right now. Try again.".to_owned(),
+                    detail: "vault search failed".to_owned(),
                 })?;
             result.map_err(|_| crate::error::CoreError::InvalidRequest {
-                detail: "Search is unavailable right now. Try again.".to_owned(),
+                detail: "vault search failed".to_owned(),
             })
         })
     }
@@ -1048,10 +1089,10 @@ impl crate::rooms::RoomCtx for HandleState {
                     Ok(result)
                 })
                 .map_err(|_| crate::error::CoreError::InvalidRequest {
-                    detail: "Search is unavailable right now. Try again.".to_owned(),
+                    detail: "vault search failed".to_owned(),
                 })?;
             result.map_err(|_| crate::error::CoreError::InvalidRequest {
-                detail: "Search is unavailable right now. Try again.".to_owned(),
+                detail: "vault search failed".to_owned(),
             })
         })
     }

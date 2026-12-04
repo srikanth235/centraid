@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -78,6 +81,9 @@ import centraid.core.v1.RoomMenu
 import centraid.core.v1.RoomMenuItem
 import centraid.core.v1.RoomProgress
 import centraid.core.v1.RoomProse
+import centraid.core.v1.RoomRichLine
+import centraid.core.v1.RoomRichLineKind
+import centraid.core.v1.RoomRichSpanKind
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSection
 import centraid.core.v1.RoomSectionStyle
@@ -88,6 +94,7 @@ import centraid.core.v1.RoomWall
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.CentraidRow
 import dev.centraid.android.kit.ConfirmSheet
+import dev.centraid.android.kit.ContentImage
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitChip
@@ -116,6 +123,7 @@ import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.kitCard
+import dev.centraid.android.kit.kitSwitchColors
 import dev.centraid.android.kit.kitTextStyle
 import dev.centraid.android.kit.menuTestIds
 import dev.centraid.android.theme.centraidColor
@@ -231,6 +239,9 @@ internal fun RoomMarkView(
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon(iconKey = "Image", tint = Surface.meta, size = (size.value * 0.5f).dp)
+                LocalSearchPhotoPaths.current[thumb.ref]?.let { path ->
+                    ContentImage(path, maxDimension = with(LocalDensity.current) { size.roundToPx() })
+                }
             }
         }
         mark.initials != null -> {
@@ -267,7 +278,7 @@ private fun RoomCheckView(
     modifier: Modifier = Modifier,
 ) {
     val ink = appAccent("")
-    val accent = ink.fill
+    val accent = if (check.hue_key.isEmpty()) ink.fill else hueColor(check.hue_key)
     val shape = CircleShape
     Box(
         modifier
@@ -517,6 +528,17 @@ internal fun RoomSectionBlock(
     }
 }
 
+private fun searchHighlighted(text: String, spans: List<centraid.core.v1.RoomHighlight>) = buildAnnotatedString {
+    append(text)
+    spans.forEach { span ->
+        val start = span.start.toInt()
+        val end = start.toLong() + span.length.toLong()
+        if (start >= 0 && end <= text.length && end >= start) {
+            addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), start, end.toInt())
+        }
+    }
+}
+
 @Composable
 internal fun RoomRowBlock(
     row: RoomRow,
@@ -572,20 +594,34 @@ internal fun RoomRowBlock(
             }
             CentraidRow(
                 title = row.title,
+                titleRuns = if (row.title_highlights.isEmpty()) null else searchHighlighted(row.title, row.title_highlights),
+                snippetRuns = if (row.snippet_highlights.isEmpty()) null else searchHighlighted(row.snippet, row.snippet_highlights),
                 meta = if (row.meta_accent.isEmpty()) row.meta else "",
                 metaParts = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta),
                 metaAccented = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta_accent),
                 snippet = row.snippet,
                 trailing = row.trailing,
+                trailingFigure = row.trailing_figure,
                 trailingTone = row.trailing_tone,
                 chips = row.chips,
                 dimmed = row.dimmed,
+                destructive = row.destructive,
                 pending = row.pending,
                 a11y = row.a11y_label,
                 testTag = row.selector_id.ifEmpty { "block-row" },
                 onTap = if (swipeActions.isEmpty()) tap else null,
                 hairline = hairline,
                 modifier = Modifier.weight(1f),
+                accessory = row.toggle?.let { toggle ->
+                    {
+                        Switch(
+                            checked = toggle.on,
+                            onCheckedChange = { onTap(row.selector_id) },
+                            colors = kitSwitchColors(),
+                            modifier = Modifier.testTag("${row.selector_id}-toggle"),
+                        )
+                    }
+                },
             )
             if ((chevron || row.chevron) && tap != null && !row.selected && row.mark?.check == null) {
                 CentraidIcon(
@@ -594,6 +630,18 @@ internal fun RoomRowBlock(
                     size = 14.dp,
                     modifier = Modifier.padding(end = 12.dp),
                 )
+            }
+            if (row.info_selector_id.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .size(KitGeometry.ROW_MIN)
+                        .clickable(role = Role.Button) { onTap(row.info_selector_id) }
+                        .semantics { contentDescription = row.info_label }
+                        .testTag(row.info_selector_id),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CentraidIcon("Info", tint = appAccent("").fill, size = 20.dp)
+                }
             }
             if (row.remove_selector_id.isNotEmpty()) {
                 Box(
@@ -655,12 +703,13 @@ internal fun RoomActionsBlock(
         .testTag("block-actions")
     val pillContent: @Composable (RowScope?) -> Unit = { row ->
         pills.actions.forEach { action ->
-            val ink = if (action.destructive) StateColor.Red.text else Surface.ink
+            val filled = action.primary && action.enabled
+            val ink = if (filled) appAccent("").onFill else if (action.destructive) StateColor.Red.text else Surface.ink
             Box(
                 (if (row != null) with(row) { Modifier.weight(1f) } else Modifier.fillMaxWidth())
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .clip(CircleShape)
-                    .border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape)
+                    .then(if (filled) Modifier.background(appAccent("").fill, CircleShape) else Modifier.border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape))
                     .clickable(enabled = action.enabled) { onTap(action.selector_id) }
                     .semantics { role = Role.Button }
                     .testTag(action.selector_id.ifEmpty { "pill" }),
@@ -698,6 +747,18 @@ internal fun RoomFactsBlock(
     ) {
         facts.facts.forEachIndexed { index, fact ->
             val mono = fact.kind == RoomFactKind.ROOM_FACT_KIND_SECRET || fact.kind == RoomFactKind.ROOM_FACT_KIND_MONO
+            if (fact.value_.isEmpty() && fact.open_selector_id.isNotEmpty()) {
+                KitLink(
+                    label = fact.label,
+                    onClick = { onTap(fact.open_selector_id) },
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .offset(y = (-6).dp)
+                        .testTag(fact.open_selector_id),
+                )
+                if (index < facts.facts.lastIndex) RoomHairline(startIndent = 14.dp)
+                return@forEachIndexed
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -746,7 +807,9 @@ internal fun RoomFactsBlock(
                     )
                 }
             }
-            if (index < facts.facts.lastIndex) {
+            val next = facts.facts.getOrNull(index + 1)
+            val nextIsAction = next != null && next.value_.isEmpty() && next.open_selector_id.isNotEmpty()
+            if (index < facts.facts.lastIndex && !nextIsAction) {
                 RoomHairline(startIndent = 14.dp)
             }
         }
@@ -1112,6 +1175,19 @@ internal fun RoomProseBlock(
             }
         }
     }
+    val editSelector = prose.edit_selector_id
+    val tag = editSelector.ifEmpty { "block-prose" }
+    val editTap = if (editSelector.isEmpty()) {
+        Modifier
+    } else {
+        Modifier
+            .heightIn(min = if (prose.text.isEmpty()) 120.dp else 0.dp)
+            .clickable(onClickLabel = KitWords.OPEN, role = Role.Button) { onTap(editSelector) }
+    }
+    if (prose.mark == null && prose.rich.any { line -> line.spans.any { it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_ADDED || it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED } }) {
+        RoomMarkedLines(prose.rich, modifier.then(editTap), tag)
+        return
+    }
     prose.mark?.let { mark ->
         val rich = remember(prose.rich) {
             buildAnnotatedString {
@@ -1128,8 +1204,9 @@ internal fun RoomProseBlock(
                 .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Surface.card)
+                .then(editTap)
                 .padding(14.dp)
-                .testTag("block-prose"),
+                .testTag(tag),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -1152,8 +1229,9 @@ internal fun RoomProseBlock(
                 .padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(Surface.card)
+                .then(editTap)
                 .padding(16.dp)
-                .testTag("block-prose"),
+                .testTag(tag),
         )
         return
     }
@@ -1163,9 +1241,58 @@ internal fun RoomProseBlock(
         color = Surface.body,
         modifier = modifier
             .fillMaxWidth()
+            .then(editTap)
             .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
-            .testTag("block-prose"),
+            .testTag(tag),
     )
+}
+
+@Composable
+private fun RoomMarkedLines(lines: List<RoomRichLine>, modifier: Modifier = Modifier, tag: String = "block-prose") {
+    val addedInk = StateColor.Green.text
+    val addedWash = StateColor.Green.tint
+    val removedInk = Surface.meta
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
+            .testTag(tag),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        lines.forEach { line ->
+            if (line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_BLANK) {
+                Spacer(Modifier.height(6.dp))
+                return@forEach
+            }
+            val lead = when (line.kind) {
+                RoomRichLineKind.ROOM_RICH_LINE_KIND_BULLET -> "• "
+                RoomRichLineKind.ROOM_RICH_LINE_KIND_NUMBERED -> "${line.marker} "
+                RoomRichLineKind.ROOM_RICH_LINE_KIND_CHECK -> if (line.done) "☑ " else "☐ "
+                else -> ""
+            }
+            val heading = line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_HEADING
+            val text = buildAnnotatedString {
+                append(lead)
+                line.spans.forEach { span ->
+                    val style = when (span.kind) {
+                        RoomRichSpanKind.ROOM_RICH_SPAN_KIND_ADDED -> SpanStyle(color = addedInk, background = addedWash)
+                        RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED -> SpanStyle(color = removedInk, textDecoration = TextDecoration.LineThrough)
+                        RoomRichSpanKind.ROOM_RICH_SPAN_KIND_CODE -> SpanStyle(fontFamily = FontFamily.Monospace)
+                        else -> SpanStyle(fontWeight = if (span.bold || heading) FontWeight.SemiBold else null)
+                    }
+                    withStyle(style) { append(span.text) }
+                }
+            }
+            Text(
+                text = text,
+                style = kitTextStyle(KitType.Row),
+                color = Surface.ink,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = (line.depth * 20).dp),
+            )
+        }
+    }
 }
 
 @Composable
@@ -1175,6 +1302,7 @@ internal fun RoomMediaBlock(
     modifier: Modifier = Modifier,
 ) {
     val ratio = (media.aspect_milli.takeIf { it > 0 } ?: 1500) / 1000f
+    val path = rememberResolvedPath(media.thumb?.ref)
     val icon = when (media.kind) {
         RoomMediaKind.ROOM_MEDIA_KIND_VIDEO -> "Play"
         RoomMediaKind.ROOM_MEDIA_KIND_SCAN, RoomMediaKind.ROOM_MEDIA_KIND_FILE -> "FileText"
@@ -1187,32 +1315,42 @@ internal fun RoomMediaBlock(
             .testTag(media.selector_id.ifEmpty { "block-media" }),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
+        val tap = if (media.selector_id.isNotEmpty()) {
             Modifier
-                .fillMaxWidth()
-                .aspectRatio(ratio.coerceIn(0.5f, 3f))
-                .clip(RoundedCornerShape(CentraidScale.cardRadius.dp))
-                .background(Surface.fill)
-                .then(
-                    if (media.selector_id.isNotEmpty()) {
-                        Modifier.clickable { onTap(media.selector_id) }.semantics { role = Role.Button }
-                    } else {
+                .clickable { onTap(media.selector_id) }
+                .semantics {
+                    role = Role.Button
+                    media.thumb?.alt?.takeIf { it.isNotEmpty() }?.let { contentDescription = it }
+                }
+        } else {
+            Modifier
+        }
+        if (path != null) {
+            Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).then(tap), contentAlignment = Alignment.Center) {
+                ContentImage(path = path, fit = true)
+            }
+        } else {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(ratio.coerceIn(0.5f, 3f))
+                    .clip(RoundedCornerShape(CentraidScale.cardRadius.dp))
+                    .background(Surface.fill)
+                    .then(tap),
+                contentAlignment = Alignment.Center,
+            ) {
+                CentraidIcon(iconKey = icon, tint = Surface.meta, size = 32.dp)
+                if (media.duration_label.isNotEmpty()) {
+                    Box(
                         Modifier
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            CentraidIcon(iconKey = icon, tint = Surface.meta, size = 32.dp)
-            if (media.duration_label.isNotEmpty()) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(10.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(centraidColor("stage").copy(alpha = 0.72f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                ) {
-                    KitText(media.duration_label, KitType.Badge, Color.White)
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(centraidColor("stage").copy(alpha = 0.72f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        KitText(media.duration_label, KitType.Badge, Color.White)
+                    }
                 }
             }
         }

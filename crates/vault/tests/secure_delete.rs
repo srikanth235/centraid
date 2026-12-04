@@ -40,16 +40,21 @@ fn run(scratch: &common::Scratch, name: &str, input: serde_json::Value) -> serde
 
 /// Everything on disk that is the vault: the file and its WAL, after the WAL is folded in.
 fn raw_bytes(scratch: &common::Scratch) -> Vec<u8> {
-    // Another connection folds the WAL in and truncates it, as the last close of a vault does.
-    let other = rusqlite::Connection::open(scratch.vault.path()).expect("opens");
-    other
-        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
-        .expect("checkpoints");
-    drop(other);
-    let mut bytes = std::fs::read(scratch.vault.path()).expect("the file reads");
-    let mut wal = scratch.vault.path().as_os_str().to_owned();
-    wal.push("-wal");
-    bytes.extend(std::fs::read(std::path::PathBuf::from(wal)).unwrap_or_default());
+    let mut bytes = Vec::new();
+    for path in [
+        scratch.vault.path().to_owned(),
+        centraid_vault::index::index_file_for(scratch.vault.path()),
+    ] {
+        let other = rusqlite::Connection::open(&path).expect("opens");
+        other
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .expect("checkpoints");
+        drop(other);
+        bytes.extend(std::fs::read(&path).expect("file reads"));
+        let mut wal = path.as_os_str().to_owned();
+        wal.push("-wal");
+        bytes.extend(std::fs::read(std::path::PathBuf::from(wal)).unwrap_or_default());
+    }
     bytes
 }
 

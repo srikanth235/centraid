@@ -207,6 +207,11 @@ pub trait Door {
         None
     }
 
+    /// The ISO weekday (1 Monday … 7 Sunday) the phone's region starts its weeks on.
+    fn first_weekday(&self) -> u32 {
+        1
+    }
+
     fn today(&self) -> String {
         let zone = self
             .time_zone()
@@ -328,6 +333,25 @@ pub trait Door {
     ) -> Result<Vec<centraid_search::Target>, Refused> {
         let _ = request;
         Err(Refused("search is unavailable".to_owned()))
+    }
+
+    fn search_invalidate(&self) {}
+
+    fn search_cancel(&self, _channel: u64) {}
+
+    fn search_ready(&self, channel: u64) -> bool {
+        self.search_ready_channel() == Some(channel)
+    }
+
+    fn search_ready_channel(&self) -> Option<u64> {
+        None
+    }
+
+    fn search_latest(
+        &self,
+        _job: &centraid_search::runner::Job,
+    ) -> Option<centraid_search::runner::Status> {
+        None
     }
 
     fn search_page(

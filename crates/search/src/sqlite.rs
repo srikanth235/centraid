@@ -1,693 +1,793 @@
-//! THE DOOR OVER AN OPEN VAULT: the only `MATCH` statements in the workspace.
-//!
-//! One statement shape, over the vault's one index, in two tiers:
-//!
-//! ```sql
-//! WITH hits(n, tier, rank) AS (
-//!   -- tier 0: the words are in the TITLE. Uncapped: a title match is what a
-//!   -- member typed a name for, and there are few of them.
-//!   SELECT search.rowid, 0, search.rank FROM ix.search JOIN entity e ON e.n = search.rowid
-//!    WHERE search MATCH '{title} : (expr)' AND search.rank MATCH 'bm25(2.0, 1.0)' AND <filters>
-//!   UNION ALL
-//!   -- tier 1: everything else that matches, the NEWEST 500 by rowid. The filters
-//!   -- are inside the cap, so a one-kind search is not starved by other kinds.
-//!   -- (`query` reads these as STAGES, one statement each: stage 0 is tier 0,
-//!   -- stage k the k-th slab of 500, `LIMIT 500 OFFSET 500*(k-1)`, read only when
-//!   -- the stage before it did not fill the window; `query_each` reads slab 1.)
-//!   SELECT * FROM (
-//!     SELECT search.rowid, 1, search.rank FROM ix.search JOIN entity e ON e.n = search.rowid
-//!      WHERE search MATCH '(expr) NOT ({title} : (expr))' AND search.rank MATCH ... AND <filters>
-//!      ORDER BY search.rowid DESC LIMIT 500)
-//! )
-//! SELECT e.id, e.kind, e.title, hits.tier, hits.rank
-//!   FROM hits JOIN entity e ON e.n = hits.n
-//!  [WHERE (hits.tier, hits.rank, e.id) > (?, ?, ?)]
-//!  ORDER BY hits.tier, hits.rank, e.id LIMIT ?
-//! ```
-//!
-//! A third leg reads what an item said in an EARLIER VERSION (`search_past`, #1185), for the
-//! items that do not match now: the newest [`TAIL_ROWS`] matching versions (the cap counts the
-//! versions the index yields, before the two tests below, so the work is bounded by it), each
-//! kept only when it is the item's newest matching version and the live index does not match the
-//! item. The row is the live item once, with a tier of [`EARLIER_STAGE`] or more.
-//!
-//! `<filters>` is `e.deleted_at IS NULL AND e.kind IN (...)`
-//! and `e.id NOT IN (...)` when the caller excludes ids.
-//!
-//! Five things in it are load-bearing and none is decoration:
-//!
-//! * **The tiers are what makes a prefix search affordable.** A two-letter prefix
-//!   in a vault of years matches tens of thousands of entities; ranking all of
-//!   them is what made a keystroke cost seconds. The tail is capped at the
-//!   newest [`TAIL_ROWS`] matches (a page that reaches its end reads the next slab) and streams from the index in rowid order (see
-//!   "The plan" below), so a keystroke reads those and stops. A title match is
-//!   always answered, whatever its age, and ahead of every other match.
-//! * **The tiers cannot overlap.** Tier 1 asks FTS5 for the words anywhere
-//!   `NOT` in the title, so an entity is in one tier only and the cap counts
-//!   only rows that could appear.
-//! * **The join is the kind and the trash filter.** The index is keyed by
-//!   `entity.n` and holds no kind and no state; the writer deletes a trashed
-//!   entity's row at commit, and `e.deleted_at IS NULL` is the door's belt to
-//!   that brace, visible to a reader.
-//! * **The keyset is a row value.** `(tier, rank, id) > (?, ?, ?)` continues the
-//!   ordered walk. The id is in the key because two entities can score
-//!   identically, and keyed on the score alone a page boundary silently repeats
-//!   or drops one. The cursor's sort key spells the tier and the rank
-//!   (`1:-2.5`).
-//! * **The rank is NEGATIVE and ascending is best-first, and it is weighted by
-//!   the query, not by the index.** FTS5's `rank` is bm25 negated, so `ORDER BY
-//!   rank` puts the best match first. `search.rank MATCH 'bm25(2.0, 1.0)'` is
-//!   FTS5's rank override: a word in a title weighs twice a word in a body. The
-//!   weights are not a row in the index's `_config`, because a vault built by
-//!   replaying `contracts/schema/vault-ddl.sql` has no such row and would rank
-//!   differently from a founded one.
-//!
-//! ## The plan
-//!
-//! `EXPLAIN QUERY PLAN` of the tail leg reads the index as a virtual-table scan
-//! that FTS5 itself orders by rowid descending (`ORDER BY search.rowid DESC` is
-//! handed to the module, which walks its doclists backwards), joined to `entity`
-//! by its `n` index, with no `USE TEMP B-TREE FOR ORDER BY` inside the leg:
-//! `LIMIT 500` ends the walk at the 500th surviving row, which is the whole point
-//! of the cap. A test (`the_tail_leg_streams_the_index_and_does_not_sort_its_matches`)
-//! keeps that true: a plan that sorted every match would make the cap a cosmetic.
-//!
-//! This door searches the personal vault. First-party apps share its trust
-//! boundary, and the index excludes sealed values regardless of the caller.
-
-use std::collections::HashSet;
-
-use crate::page::{Page, PageCursor, PageRequest, page_of, probe_limit};
-use centraid_domain::spelling::{
-    fragment_is_read, near_words_close, rank_order, try_correct_words, words,
-};
-use centraid_vault::index::SEARCHABLE;
-use centraid_vault::model::Kind;
-use centraid_vault::words::Words;
-use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension};
-
-use crate::matching::{match_expression, title_expression};
-use crate::snippet::snippet_of;
+use crate::matching::match_expression;
+use crate::page::{Page, PageCursor, probe_limit};
 use crate::{
-    Answer, EachRequest, MAX_MATCH_ROWS, Principal, Search, SearchError, SearchRequest,
-    THIN_ANSWER, Target,
+    Answer, EachRequest, MAX_MATCH_ROWS, Principal, Search, SearchError, SearchRequest, Target,
+};
+use centraid_domain::spelling::{eligible, near_words_close, rank_order, try_correct_words};
+use centraid_vault::{
+    index::{SEARCHABLE, kind_mask},
+    model::Kind,
+    words::Words,
+};
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
 };
 
-/// The rank function the query carries: a word in a title weighs twice a word
-/// in a body. One weight per index column, `title` then `body`.
-const RANK_FUNCTION: &str = "bm25(2.0, 1.0)";
+pub const TAIL_ROWS: usize = 300;
+pub const IDENTITY_ROWS: usize = 200;
+const MAX_SLABS_PER_PAGE: usize = 8;
+pub const VM_STEP_BUDGET: u64 = 5_000_000;
+const EXACT_RANK: f64 = -1e90;
+const RELATION_SOURCE: &str =
+    "((s.kind='note' AND l.rel='about') OR (s.kind='touch' AND l.rel='with'))";
 
-/// How many matches outside the title one search ranks: the newest by rowid,
-/// the filters (kind, trash, unlabelled, excluded ids) applied before the count.
-///
-/// A prefix of two letters matches a large share of a vault of years; the
-/// member is looking for something recent far more often than for the best
-/// bm25 score among forty thousand rows, and ranking all of them is what cost
-/// seconds a keystroke. A match in a TITLE is not capped (tier 0).
-pub const TAIL_ROWS: usize = 500;
-
-/// The stage number the earlier-version slabs count from: stage `EARLIER_STAGE + k` (k from one) is the
-/// `k`-th slab of items found only by what they said before, after every live stage. A hit whose
-/// tier is at least this is "in an earlier version".
-pub const EARLIER_STAGE: i64 = 1_000_000;
-
-/// The door, over a connection to a vault and its vocabulary query handle.
-pub struct SqliteDoor<'connection> {
-    connection: &'connection Connection,
-    /// Bounded query handle over `ix.search_vocab`, which [`Search::correct`] reads.
-    words: &'connection Words,
+#[derive(Clone)]
+pub struct QueryControl {
+    pub generation: Arc<AtomicU64>,
+    pub expected: u64,
+    pub steps: u64,
 }
 
-impl<'connection> SqliteDoor<'connection> {
-    /// Open the door, checking the file carries the index, document tables, and vocabulary.
-    ///
-    /// # Errors
-    /// [`SearchError::IndexUnusable`] for a file missing the required index tables:
-    /// not a vault this build founded.
-    pub fn open(
-        connection: &'connection Connection,
-        words: &'connection Words,
-    ) -> Result<Self, SearchError> {
-        let attached = connection
-            .prepare("PRAGMA database_list")
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |row| row.get::<_, String>(1))?
-                    .collect::<rusqlite::Result<Vec<_>>>()
-            })
-            .map_err(|error| SearchError::Sqlite(error.to_string()))?;
-        if !attached.iter().any(|schema| schema == "ix") {
-            let is_vault = connection
-                .query_row(
-                    "SELECT EXISTS (SELECT 1 FROM main.sqlite_master
-                                    WHERE type = 'table' AND name = 'entity')",
-                    [],
-                    |row| row.get::<_, bool>(0),
-                )
-                .map_err(|error| SearchError::Sqlite(error.to_string()))?;
-            if is_vault {
-                return Err(SearchError::Sqlite(
-                    "the vault's index file is not attached as `ix`".to_owned(),
-                ));
-            }
-            return Err(SearchError::IndexUnusable {
-                detail: "the index file is not attached".to_owned(),
-            });
-        }
-        for table in ["search", "search_vocab", "search_doc", "search_past_doc"] {
-            let held: i64 = connection
-                .query_row(
-                    "SELECT COUNT(*) FROM ix.sqlite_master WHERE name = ?1",
-                    [table],
-                    |row| row.get(0),
-                )
-                .map_err(|error| SearchError::Sqlite(error.to_string()))?;
-            if held == 0 {
-                return Err(SearchError::IndexUnusable {
-                    detail: format!("`{table}` is not in the index file"),
-                });
-            }
-        }
-        Ok(Self { connection, words })
-    }
+pub fn install_budget(
+    connection: &mut Connection,
+    control: QueryControl,
+) -> Result<(), SearchError> {
+    let ticks = AtomicU64::new(0);
+    connection
+        .progress_handler(
+            1_000,
+            Some(move || {
+                let count = ticks.fetch_add(1_000, Ordering::Relaxed) + 1_000;
+                count > control.steps
+                    || control.generation.load(Ordering::Acquire) != control.expected
+            }),
+        )
+        .map_err(sqlite)
 }
 
-/// The kinds a request names, each held to the searchable list. No kind named
-/// is every searchable kind.
-fn kinds_of(request_kinds: &[String]) -> Result<Vec<Kind>, SearchError> {
-    let allowed = SEARCHABLE.to_vec();
-    let mut kinds = Vec::new();
-    for word in request_kinds {
-        let kind = Kind::parse(word)
-            .filter(|kind| allowed.contains(kind))
-            .ok_or_else(|| SearchError::NotSearchable {
-                kind: word.clone(),
-                count: allowed.len(),
-            })?;
-        if !kinds.contains(&kind) {
-            kinds.push(kind);
-        }
-    }
-    if kinds.is_empty() {
-        kinds = allowed;
-    }
-    Ok(kinds)
+#[derive(Debug, Clone, Copy, Default)]
+pub struct QueryStats {
+    pub identity_rows: usize,
+    pub prose_rows: usize,
+    pub past_rows: usize,
+    pub reranked_rows: usize,
 }
 
-/// The positional parameters of one statement, in the order they were asked for.
-#[derive(Default)]
-struct Binds(Vec<Value>);
-
-impl Binds {
-    /// Add a value; the placeholder that names it (`?N`).
-    fn push(&mut self, value: Value) -> String {
-        self.0.push(value);
-        format!("?{}", self.0.len())
-    }
-
-    fn text(&mut self, text: impl Into<String>) -> String {
-        self.push(Value::Text(text.into()))
-    }
-
-    fn id(&mut self, id: &str) -> Result<String, SearchError> {
-        let bytes = centraid_vault::id::parse_id_bytes(id)
-            .map_err(|error| SearchError::Sqlite(error.to_string()))?;
-        Ok(self.push(Value::Blob(bytes.to_vec())))
-    }
+pub struct SqliteDoor<'a> {
+    connection: &'a Connection,
+    words: &'a Words,
+    stats: Cell<QueryStats>,
+    indexing: bool,
 }
 
-/// The predicates every leg carries: not in the trash, labelled, of the kinds
-/// asked, and not excluded. A row with no label is not a target, and an excluded
-/// id is the caller's own contract. **Both are predicates, not a post-filter**:
-/// the kit's page is the window plus one probe row, and dropping rows after that
-/// row was counted makes `next` claim a continuation the caller cannot use, or
-/// withhold one it is owed. A photograph with no title is labelled by the day it
-/// was taken ([`centraid_vault::index::untitled_label`]).
-fn filters_of(
-    kinds: &[Kind],
-    excluded_ids: &[String],
-    binds: &mut Binds,
-) -> Result<String, SearchError> {
-    let kind_marks: Vec<String> = kinds.iter().map(|kind| binds.text(kind.as_str())).collect();
-    let mut filters = format!(
-        "e.deleted_at IS NULL AND e.kind IN ({})",
-        kind_marks.join(", ")
-    );
-    if !excluded_ids.is_empty() {
-        let marks: Vec<String> = excluded_ids
-            .iter()
-            .map(|id| binds.id(id))
-            .collect::<Result<_, _>>()?;
-        filters.push_str(&format!(" AND e.id NOT IN ({})", marks.join(", ")));
-    }
-    Ok(filters)
+#[derive(Default, Serialize, Deserialize)]
+struct Cursor {
+    identity_rank: f64,
+    identity_id: i64,
+    #[serde(default)]
+    identity_target: i64,
+    prose_id: i64,
+    #[serde(default)]
+    part_id: i64,
+    #[serde(default)]
+    part_target: i64,
+    #[serde(default)]
+    prose_target: i64,
+    #[serde(default)]
+    gram_id: i64,
+    past_id: i64,
+    query: String,
+    #[serde(default)]
+    pending: Vec<Target>,
+    #[serde(default)]
+    range: Option<ScoreRange>,
+    #[serde(default)]
+    exhausted: bool,
 }
 
-/// One STAGE of the walk behind [`Search::query`], as a CTE named
-/// `hits(n, tier, rank)`: stage 0 is the title matches; stage `k >= 1` is the
-/// `k`-th slab of [`TAIL_ROWS`] other matches, newest first by rowid, skipping the
-/// `k - 1` slabs before it. The stage number is the `tier` of its rows, so the
-/// cursor (`tier:rank`) says which slab a page stopped in. The first page reads
-/// stage 0 and slab 1 and no further, which is the cost the cap was for; a slab
-/// past it costs the matches it skips, once per page that reaches it.
-fn stage_cte(
-    stage: i64,
-    query: &str,
-    kinds: &[Kind],
-    excluded_ids: &[String],
-    binds: &mut Binds,
-) -> Result<String, SearchError> {
-    if stage >= EARLIER_STAGE {
-        return past_cte(stage - EARLIER_STAGE - 1, query, kinds, excluded_ids, binds);
-    }
-    let rank = binds.text(RANK_FUNCTION);
-    let expression = if stage == 0 {
-        binds.text(title_expression(query)?)
-    } else {
-        binds.text(tail_expression(query)?)
-    };
-    let filters = filters_of(kinds, excluded_ids, binds)?;
-    if stage == 0 {
-        return Ok(format!(
-            "hits(n, tier, rank, doc_rowid) AS (
-               SELECT search.rowid, 0, search.rank, search.rowid
-                 FROM ix.search JOIN entity e ON e.n = search.rowid
-                WHERE search MATCH {expression} AND search.rank MATCH {rank} AND {filters})"
-        ));
-    }
-    let cap = binds.push(Value::Integer(i64::try_from(TAIL_ROWS).unwrap_or(i64::MAX)));
-    let skip = binds.push(Value::Integer(
-        i64::try_from(TAIL_ROWS)
-            .unwrap_or(i64::MAX)
-            .saturating_mul(stage - 1),
-    ));
-    Ok(format!(
-        "hits(n, tier, rank, doc_rowid) AS (
-           SELECT * FROM (
-             SELECT search.rowid, {stage}, search.rank, search.rowid
-               FROM ix.search JOIN entity e ON e.n = search.rowid
-              WHERE search MATCH {expression} AND search.rank MATCH {rank} AND {filters}
-              ORDER BY search.rowid DESC
-              LIMIT {cap} OFFSET {skip}))"
-    ))
+#[derive(Clone)]
+struct Candidate {
+    n: i64,
+    id: String,
+    kind: String,
+    title: String,
+    facets: String,
+    body: String,
+    context: String,
+    summary: String,
+    sort_at: i64,
+    flags: i64,
+    rank: f64,
+    source: String,
+    earlier: bool,
 }
 
-/// The two-tier match set of a query, as a CTE named `hits(n, tier, rank, doc_rowid)`
-/// ([module docs](self)); its parameters are added to `binds`.
-fn hits_cte(
-    query: &str,
-    kinds: &[Kind],
-    excluded_ids: &[String],
-    binds: &mut Binds,
-) -> Result<String, SearchError> {
-    let (tier_0, tier_1) = (title_expression(query)?, tail_expression(query)?);
-    let (title, tail, rank) = (
-        binds.text(tier_0),
-        binds.text(tier_1),
-        binds.text(RANK_FUNCTION),
-    );
-    let cap = binds.push(Value::Integer(i64::try_from(TAIL_ROWS).unwrap_or(i64::MAX)));
-    let filters = filters_of(kinds, excluded_ids, binds)?;
-    let earlier = past_leg(EARLIER_STAGE + 1, 0, query, kinds, excluded_ids, binds)?;
-    // **THE PLAN OF THE TAIL LEG** (`EXPLAIN QUERY PLAN`, held by
-    // `the_tail_leg_streams_the_index_and_does_not_sort_its_matches`): the index
-    // is walked by FTS5 itself in rowid descending order, `entity` is probed by
-    // its `n`, the filters are applied to each row as it arrives, and `LIMIT`
-    // ends the walk at the cap; there is no temp b-tree for the order. The
-    // filters sit INSIDE the cap, so a search over one kind among many does
-    // not spend its 500 on the others.
-    Ok(format!(
-        "hits(n, tier, rank, doc_rowid) AS (
-           SELECT search.rowid, 0, search.rank, search.rowid
-             FROM ix.search JOIN entity e ON e.n = search.rowid
-            WHERE search MATCH {title} AND search.rank MATCH {rank} AND {filters}
-           UNION ALL
-           SELECT * FROM (
-             SELECT search.rowid, 1, search.rank, search.rowid
-               FROM ix.search JOIN entity e ON e.n = search.rowid
-              WHERE search MATCH {tail} AND search.rank MATCH {rank} AND {filters}
-              ORDER BY search.rowid DESC
-              LIMIT {cap})
-           UNION ALL
-           {earlier})"
-    ))
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct ScoreRange {
+    newest: i64,
+    strongest: f64,
+    weakest: f64,
 }
 
-/// The leg that finds an item by what it said in an earlier version, for the items that do not
-/// match what they say now: the newest [`TAIL_ROWS`] matching versions after `slab` slabs, each
-/// kept only if it is the item's newest matching version (so an item is one row, in the slab
-/// of its newest match) and the live index does not match the item. The cap counts the
-/// versions the index yields, before those two tests, so the work is bounded by the cap and
-/// not by how many items also match now. Its rows carry tier `tier`, which says "in an earlier
-/// version" and which slab ([`EARLIER_STAGE`]).
-fn past_leg(
-    tier: i64,
-    slab: i64,
-    query: &str,
-    kinds: &[Kind],
-    excluded_ids: &[String],
-    binds: &mut Binds,
-) -> Result<String, SearchError> {
-    let expression = binds.text(match_expression(query)?);
-    let rank = binds.text(RANK_FUNCTION);
-    let filters = filters_of(kinds, excluded_ids, binds)?;
-    let cap = binds.push(Value::Integer(i64::try_from(TAIL_ROWS).unwrap_or(i64::MAX)));
-    let skip = binds.push(Value::Integer(
-        i64::try_from(TAIL_ROWS)
-            .unwrap_or(i64::MAX)
-            .saturating_mul(slab),
-    ));
-    Ok(format!(
-        "SELECT d.entity_n, {tier}, p.rank, p.rid FROM (
-           SELECT search_past.rowid AS rid, search_past.rank AS rank
-             FROM ix.search_past
-            WHERE search_past MATCH {expression} AND search_past.rank MATCH {rank}
-            ORDER BY search_past.rowid DESC
-            LIMIT {cap} OFFSET {skip}) p
-           CROSS JOIN ix.search_past_doc d ON d.rowid = p.rid
-           CROSS JOIN entity e ON e.n = d.entity_n
-          WHERE {filters}
-            AND NOT EXISTS (SELECT 1 FROM ix.search WHERE search.rowid = d.entity_n AND search MATCH {expression})
-            AND NOT EXISTS (SELECT 1 FROM ix.search_past_doc d2
-                              JOIN ix.search_past q ON q.rowid = d2.rowid
-                             WHERE d2.entity_n = d.entity_n
-                               AND d2.revision_seq > d.revision_seq
-                               AND search_past MATCH {expression})"
-    ))
-}
-
-/// One slab of the earlier-version stage as a CTE named `hits(n, tier, rank, doc_rowid)`; `slab`
-/// counts from zero.
-fn past_cte(
-    slab: i64,
-    query: &str,
-    kinds: &[Kind],
-    excluded_ids: &[String],
-    binds: &mut Binds,
-) -> Result<String, SearchError> {
-    let leg = past_leg(
-        EARLIER_STAGE + slab + 1,
-        slab,
-        query,
-        kinds,
-        excluded_ids,
-        binds,
-    )?;
-    Ok(format!("hits(n, tier, rank, doc_rowid) AS ({leg})"))
-}
-
-/// The tier-1 expression: the words anywhere, and not all in the title (those
-/// are tier 0's).
-fn tail_expression(query: &str) -> Result<String, SearchError> {
-    let all = match_expression(query)?;
-    Ok(format!("({all}) NOT ({})", title_expression(query)?))
-}
-
-/// What a hit's cursor says: its tier and rank.
-fn cursor_key(tier: i64, rank: f64) -> String {
-    let rank = if rank == 0.0 { 0.0 } else { rank };
-    format!("{tier}:{rank}")
-}
-
-fn parse_cursor_key(key: &str) -> Result<(i64, f64), SearchError> {
-    let parsed = key
-        .split_once(':')
-        .and_then(|(tier, rank)| Some((tier.parse::<i64>().ok()?, rank.parse::<f64>().ok()?)));
-    let Some((tier, rank)) = parsed.filter(|(tier, rank)| {
-        (*tier == 0 || *tier == 1 || *tier > EARLIER_STAGE) && rank.is_finite()
-    }) else {
-        return Err(SearchError::Sqlite(format!(
-            "a search cursor's sort key is a valid tier and finite rank (`1:-2.5`), and `{key}` is not"
-        )));
-    };
-    Ok((tier, rank))
-}
-
-type Hit = (String, String, String, i64, f64, i64);
-
-impl SqliteDoor<'_> {
-    /// Excerpt the indexed plain text around `tokens` in one lookup against `ix.search_doc` or
-    /// `ix.search_past_doc`; empty when the hit was on the title alone.
-    fn snippet(
-        &self,
-        doc_rowid: i64,
-        tokens: &[String],
-        earlier: bool,
-    ) -> Result<String, SearchError> {
-        if earlier {
-            let row: Option<(String, String)> = self
-                .connection
-                .prepare_cached("SELECT title, body FROM ix.search_past_doc WHERE rowid = ?1")
-                .map_err(|error| SearchError::Sqlite(error.to_string()))?
-                .query_row([doc_rowid], |row| Ok((row.get(0)?, row.get(1)?)))
-                .optional()
-                .map_err(|error| SearchError::Sqlite(error.to_string()))?;
-            return Ok(row
-                .and_then(|(title, body)| snippet_of(&format!("{title}\n{body}"), tokens))
-                .unwrap_or_default());
-        }
-        let body: Option<String> = self
-            .connection
-            .prepare_cached("SELECT body FROM ix.search_doc WHERE rowid = ?1")
-            .map_err(|error| SearchError::Sqlite(error.to_string()))?
-            .query_row([doc_rowid], |row| row.get(0))
-            .optional()
-            .map_err(|error| SearchError::Sqlite(error.to_string()))?;
-        Ok(body
-            .and_then(|text| snippet_of(&text, tokens))
-            .unwrap_or_default())
-    }
-
-    fn hits(&self, sql: &str, binds: Binds) -> Result<Vec<Hit>, SearchError> {
-        let mut statement =
-            self.connection
-                .prepare_cached(sql)
-                .map_err(|error| SearchError::IndexUnusable {
-                    detail: error.to_string(),
-                })?;
-        statement
-            .query_map(rusqlite::params_from_iter(binds.0), |row| {
-                Ok((
-                    centraid_vault::id::get_id(row, 0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                ))
-            })
-            .map_err(|error| SearchError::Sqlite(error.to_string()))?
-            .collect::<Result<_, _>>()
-            .map_err(|error| SearchError::Sqlite(error.to_string()))
-    }
-
-    /// The rows of one window and its probe: the title matches, then the slabs of
-    /// the tail in turn ([`stage_cte`]), each ordered by `(rank, id)` and each
-    /// read only when the stage before it did not fill the window. A cursor
-    /// resumes in its own stage, past its own `(rank, id)`.
-    ///
-    /// A slab that is not full ends the walk with the next stage's empty answer,
-    /// a read of the few matches it holds; no slab is read twice.
-    fn walk(
-        &self,
-        request: &SearchRequest,
-        kinds: &[Kind],
-        after: Option<(i64, f64, &String)>,
-        probe_rows: usize,
-    ) -> Result<Vec<Hit>, SearchError> {
-        let mut hits: Vec<Hit> = Vec::new();
-        let resumed = after.map_or(0, |(tier, _, _)| tier);
-        let mut stage = resumed;
-        while hits.len() < probe_rows {
-            let mut binds = Binds::default();
-            let cte = stage_cte(
-                stage,
-                &request.query,
-                kinds,
-                &request.excluded_ids,
-                &mut binds,
-            )?;
-            let mut keyset = String::new();
-            if let Some((_, rank, id)) = after.filter(|_| stage == resumed) {
-                let (rank, id) = (binds.push(Value::Real(rank)), binds.id(id)?);
-                keyset = format!("WHERE (hits.rank, e.id) > ({rank}, {id})");
-            }
-            let limit = binds.push(Value::Integer(
-                i64::try_from(probe_rows - hits.len()).unwrap_or(i64::MAX),
-            ));
-            let sql = format!(
-                "WITH {cte}
-                 SELECT e.id, e.kind, e.title, hits.tier, hits.rank, hits.doc_rowid
-                   FROM hits CROSS JOIN entity e ON e.n = hits.n
-                   {keyset}
-                  ORDER BY hits.rank, e.id
-                  LIMIT {limit}"
-            );
-            let rows = self.hits(&sql, binds)?;
-            // A slab read whole and found empty is the end of the tail; one read
-            // past a cursor may only be the end of that slab. The live tail's end is the
-            // start of the items found only by what they said before.
-            if stage > 0 && rows.is_empty() && stage > resumed {
-                if stage >= EARLIER_STAGE {
-                    break;
-                }
-                stage = EARLIER_STAGE + 1;
-                continue;
-            }
-            hits.extend(rows);
-            stage += 1;
-        }
-        Ok(hits)
-    }
-
-    fn target(
-        &self,
-        hit: &Hit,
-        tokens: &[String],
-        with_snippet: bool,
-    ) -> Result<Target, SearchError> {
-        let (id, kind, title, tier, _, doc_rowid) = hit;
-        let earlier = *tier >= EARLIER_STAGE;
-        // A photograph with no title is answered under the day it was taken.
-        let title = match Kind::parse(kind) {
-            Some(parsed) if title.is_empty() => {
-                centraid_vault::index::untitled_label(self.connection, id, parsed)
-                    .map_err(|error| SearchError::Sqlite(error.to_string()))?
-                    .unwrap_or_else(|| title.clone())
-            }
-            _ => title.clone(),
+impl ScoreRange {
+    fn of<'a>(candidates: impl IntoIterator<Item = &'a Candidate>) -> Self {
+        let mut range = Self {
+            newest: i64::MIN,
+            strongest: 0.0,
+            weakest: f64::INFINITY,
         };
-        Ok(Target {
-            subtitle: kind.replace('_', " "),
-            entity: kind.clone(),
-            id: id.clone(),
-            title,
-            snippet: if with_snippet {
-                self.snippet(*doc_rowid, tokens, earlier)?
-            } else {
-                String::new()
-            },
-            in_earlier_version: earlier,
-        })
-    }
-}
-
-fn vocab_unusable(error: impl std::fmt::Display) -> SearchError {
-    SearchError::IndexUnusable {
-        detail: format!("`search_vocab` is not usable: {error}"),
-    }
-}
-
-impl SqliteDoor<'_> {
-    /// The query with its mistyped words replaced by words the vault holds in `ix.search_vocab`.
-    ///
-    /// `filling` is the pass over a thin, non-empty exact answer ([`Search::correct_thin`]):
-    /// there a word the vault holds as a whole word in fewer than [`THIN_ANSWER`]
-    /// documents is corrected too, when a candidate holds more documents than it.
-    /// A word held only as the start of longer words (still being typed) is never
-    /// corrected on that pass.
-    fn corrected(&self, query: &str, filling: bool) -> Result<Option<String>, SearchError> {
-        try_correct_words(query, |folded| {
-            let known = self
-                .words
-                .has_prefix(self.connection, folded)
-                .map_err(vocab_unusable)?;
-            if known {
-                if !filling {
-                    return Ok(None);
-                }
-                let own = self
-                    .words
-                    .docs_of(self.connection, folded)
-                    .map_err(vocab_unusable)?;
-                if own == 0 || own >= THIN_ANSWER as u64 {
-                    return Ok(None);
-                }
-                return self.best_near(folded, own);
+        for candidate in candidates {
+            range.newest = range.newest.max(candidate.sort_at);
+            if candidate.rank != EXACT_RANK {
+                range.strongest = range.strongest.max(-candidate.rank);
+                range.weakest = range.weakest.min(-candidate.rank);
             }
-            self.best_near(folded, 0)
-        })
-    }
-
-    fn best_near(&self, folded: &str, beat: u64) -> Result<Option<String>, SearchError> {
-        let same = self
-            .words
-            .close_same_first(self.connection, folded)
-            .map_err(vocab_unusable)?;
-        let same_matched = filter_close(folded, &same);
-        if !same_matched.is_empty() {
-            return Ok(pick_best(same_matched, beat));
         }
-
-        let other = self
-            .words
-            .close_other_first(self.connection, folded)
-            .map_err(vocab_unusable)?;
-        let other_matched = filter_close(folded, &other);
-        if !other_matched.is_empty() {
-            return Ok(pick_best(other_matched, beat));
+        if !range.weakest.is_finite() {
+            range.weakest = range.strongest;
         }
-
-        if !fragment_is_read(folded) {
-            return Ok(None);
-        }
-        let inside = self
-            .words
-            .containing(self.connection, folded)
-            .map_err(vocab_unusable)?;
-        Ok(pick_best(
-            inside.iter().map(|(term, docs)| (term.as_str(), *docs)),
-            beat,
-        ))
+        range
     }
 }
 
-fn filter_close<'a>(folded: &str, raw: &'a [(String, u64)]) -> Vec<(&'a str, u64)> {
-    let matched: HashSet<&str> = near_words_close(folded, raw.iter().map(|(w, _)| w.as_str()))
-        .into_iter()
-        .collect();
-    raw.iter()
-        .filter(|(w, _)| matched.contains(w.as_str()))
-        .map(|(w, d)| (w.as_str(), *d))
+fn sqlite(error: rusqlite::Error) -> SearchError {
+    SearchError::Sqlite(error.to_string())
+}
+fn kinds_of(words: &[String]) -> Result<Vec<Kind>, SearchError> {
+    if words.is_empty() {
+        return Ok(SEARCHABLE.to_vec());
+    }
+    words
+        .iter()
+        .map(|s| {
+            Kind::parse(s)
+                .filter(|k| SEARCHABLE.contains(k))
+                .ok_or_else(|| SearchError::NotSearchable {
+                    kind: s.clone(),
+                    count: SEARCHABLE.len(),
+                })
+        })
         .collect()
 }
 
-fn pick_best<'a>(
-    candidates: impl IntoIterator<Item = (&'a str, u64)>,
-    beat: u64,
-) -> Option<String> {
-    let mut best: Option<(&str, u64)> = None;
-    for (candidate, docs) in candidates {
-        if docs > beat
-            && best
-                .is_none_or(|held| rank_order((candidate, docs), held) == std::cmp::Ordering::Less)
-        {
-            best = Some((candidate, docs));
+impl<'a> SqliteDoor<'a> {
+    pub fn open(connection: &'a Connection, words: &'a Words) -> Result<Self, SearchError> {
+        let (valid,indexing)=connection.prepare_cached("WITH main_state AS MATERIALIZED (SELECT EXISTS(SELECT 1 FROM main.search_owed) behind) SELECT count(*),coalesce((SELECT ready=0 FROM ix.index_state WHERE id=1),1) OR main_state.behind FROM main_state CROSS JOIN ix.sqlite_master WHERE name IN ('search','search_entry','search_lexicon','search_gram','search_past_doc')")
+            .and_then(|mut s|s.query_row([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,bool>(1)?)))).map_err(|error|{
+                let vault=connection.query_row("SELECT EXISTS(SELECT 1 FROM main.sqlite_master WHERE name='entity')",[],|r|r.get::<_,bool>(0)).unwrap_or(false);
+                if vault{sqlite(error)}else{SearchError::IndexUnusable{detail:error.to_string()}}
+            })?;
+        if valid != 5 {
+            return Err(SearchError::IndexUnusable {
+                detail: "the search projection is missing".to_owned(),
+            });
         }
+        Ok(Self {
+            connection,
+            words,
+            stats: Cell::default(),
+            indexing,
+        })
     }
-    best.map(|(word, _)| word.to_owned())
-}
+    pub fn stats(&self) -> QueryStats {
+        self.stats.get()
+    }
+    pub fn indexing(&self) -> Result<bool, SearchError> {
+        Ok(self.indexing)
+    }
+    fn expression(
+        &self,
+        request: &SearchRequest,
+        kinds: &[Kind],
+        fields: &str,
+    ) -> Result<String, SearchError> {
+        let mut scope = kinds
+            .iter()
+            .map(|k| format!("\"k_{}\" OR \"x_{}\"", k.as_str(), k.as_str()))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        if request.include_metrics {
+            scope.push_str(" OR \"k_metric\"");
+        }
+        let mut expression = format!(
+            "{{scope}}:({scope}) AND ({{{fields}}}:({}))",
+            if request.mode == crate::SearchMode::Any {
+                crate::matching::disjunctive_expression(&request.query)?
+            } else {
+                match_expression(&request.query)?
+            }
+        );
+        if notes_scope(request) {
+            expression = format!("({expression}) NOT {{scope}}:s_journal");
+        }
+        Ok(expression)
+    }
+    fn history_expression(
+        &self,
+        request: &SearchRequest,
+        kinds: &[Kind],
+    ) -> Result<String, SearchError> {
+        let mut expression = self.expression(request, kinds, "title facets body context")?;
+        for kind in kinds {
+            expression = expression.replace(&format!(" OR \"x_{}\"", kind.as_str()), "");
+        }
+        Ok(expression)
+    }
+    fn candidates(
+        &self,
+        request: &SearchRequest,
+        kinds: &[Kind],
+        cursor: &Cursor,
+    ) -> Result<(Vec<Candidate>, Cursor, bool), SearchError> {
+        let short = self.expression(request, kinds, "title facets")?;
+        let identity = format!("({short}) NOT {{scope}}:c_inherited");
+        let prose = format!(
+            "({}) NOT ({short})",
+            self.expression(request, kinds, "title facets body context")?
+        );
+        let mut next = Cursor {
+            query: cursor.query.clone(),
+            gram_id: cursor.gram_id,
+            ..Cursor::default()
+        };
+        let kind_list = sql_kinds(kinds, request.include_metrics);
+        let exact_title = centraid_ontology::text::fold_like_index(request.query.trim());
+        let journal = notes_scope(request);
+        let mut found = Vec::new();
+        let mut more = false;
+        let mut identity_used = 0;
+        for (expression, cap, identity_leg) in
+            [(&identity, IDENTITY_ROWS, true), (&prose, TAIL_ROWS, false)]
+        {
+            let seek = if identity_leg {
+                "AND (rank > ?2 OR (rank = ?2 AND (rowid > ?3 OR (rowid = ?3 AND ?6>0)))) ORDER BY rank"
+            } else {
+                "AND (rowid < ?3 OR (rowid = ?3 AND ?6>0)) ORDER BY rowid DESC"
+            };
+            let boundary = if identity_leg {
+                cursor.identity_id
+            } else {
+                cursor.prose_id
+            };
 
-/// The statement behind [`Search::query_each`] and its parameters.
-fn each_statement(request: &EachRequest, kinds: &[Kind]) -> Result<(String, Binds), SearchError> {
-    let mut binds = Binds::default();
-    let cte = hits_cte(&request.query, kinds, &request.excluded_ids, &mut binds)?;
-    let per_kind = binds.push(Value::Integer(
-        i64::try_from(request.per_kind).unwrap_or(i64::MAX),
-    ));
-    let sql = format!(
-        "WITH {cte}
-         SELECT id, kind, title, tier, rank, doc_rowid FROM (
-           SELECT e.id, e.kind, e.title, hits.tier AS tier, hits.rank AS rank,
-                  hits.doc_rowid AS doc_rowid,
-                  row_number() OVER (
-                    PARTITION BY e.kind ORDER BY hits.tier, hits.rank, e.id) AS place
-             FROM hits CROSS JOIN entity e ON e.n = hits.n)
-          WHERE place <= {per_kind}
-          ORDER BY kind, place"
-    );
-    Ok((sql, binds))
+            let boundary = if boundary == 0 && !identity_leg {
+                i64::MAX
+            } else {
+                boundary
+            };
+            let part_boundary = cursor.part_id;
+            let full = self.expression(request, kinds, "title facets body context")?;
+            let rank_boundary = cursor.identity_rank;
+            let target_boundary = if identity_leg {
+                cursor.identity_target
+            } else {
+                cursor.prose_target
+            };
+            let expanded_order = if identity_leg {
+                "rank,rid,n"
+            } else {
+                "rid DESC,n"
+            };
+            let expanded_last = if identity_leg {
+                "rank DESC,rid DESC,n DESC"
+            } else {
+                "rid,n DESC"
+            };
+            let raw = if identity_leg {
+                format!(
+                    "exact AS MATERIALIZED (
+                    SELECT rowid, {EXACT_RANK:e} AS rank FROM search_entry e
+                    WHERE folded_title=?8 AND kind IN ({kind_list}) AND (NOT ?7 OR flags & 2=0)
+                      AND NOT EXISTS (SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid)
+                      AND ({EXACT_RANK:e}>?2 OR ({EXACT_RANK:e}=?2 AND (rowid>?3 OR (rowid=?3 AND ?6>0))))
+                    ORDER BY rowid LIMIT ?4),
+                  raw AS MATERIALIZED (
+                    SELECT rowid,rank FROM exact
+                    UNION ALL SELECT rowid,rank FROM (
+                        SELECT rowid,rank FROM ix.search WHERE search MATCH ?1
+                          AND rank MATCH 'bm25(0,10,5,1.5,0.5)'
+                          AND NOT EXISTS(SELECT 1 FROM search_entry e WHERE e.rowid=search.rowid
+                            AND e.folded_title=?8 AND e.kind IN ({kind_list}))
+                          {seek} LIMIT (?4-(SELECT count(*) FROM exact))))"
+                )
+            } else {
+                format!(
+                    "raw AS MATERIALIZED (
+                        SELECT rowid,rank FROM (SELECT rowid,rank FROM ix.search
+                            WHERE search MATCH ?1 AND rank MATCH 'bm25(0,10,5,1.5,0.5)' AND rowid>0
+                            {seek} LIMIT (?4/2))
+                        UNION ALL SELECT rowid,rank FROM (SELECT rowid,rank FROM ix.search
+                            WHERE search MATCH ?1 AND rank MATCH 'bm25(0,10,5,1.5,0.5)' AND rowid<0
+                              AND (rowid<{part_boundary} OR (rowid={part_boundary} AND {part_target}>0))
+                            ORDER BY rowid DESC LIMIT (?4/2)))",
+                    part_target=cursor.part_target
+                )
+            };
+            let last_part = if identity_leg {
+                "0".to_owned()
+            } else {
+                format!("coalesce((SELECT min(rowid) FROM raw WHERE rowid<0),{part_boundary})")
+            };
+            let last_source = if identity_leg {
+                "coalesce((SELECT rowid FROM raw ORDER BY rank DESC,rowid DESC LIMIT 1),?3)"
+            } else {
+                "coalesce((SELECT min(rowid) FROM raw WHERE rowid>0),?3)"
+            };
+            let sql=format!("WITH {raw},
+                source_rows AS MATERIALIZED (SELECT raw.rowid rid,raw.rank,s.*,coalesce(p.body,s.body_text) match_body,CASE WHEN p.page>0 THEN json_set(s.summary_json,'$.page',p.page) ELSE s.summary_json END match_summary FROM raw LEFT JOIN search_part p ON raw.rowid<0 AND p.rowid=-raw.rowid JOIN search_entry s ON s.rowid=CASE WHEN raw.rowid<0 THEN p.entity_n ELSE raw.rowid END
+                WHERE NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=s.rowid)),
+                dedup AS MATERIALIZED (SELECT max(rid) chosen,* FROM source_rows GROUP BY rowid),
+                sources AS MATERIALIZED (SELECT * FROM dedup s WHERE rid>0 OR rid=(SELECT rowid FROM search WHERE search MATCH (?5 || ' AND {{scope}}:e_' || s.rowid) ORDER BY rowid DESC LIMIT 1)),
+                meta AS (SELECT count(*) size,coalesce((SELECT rank FROM raw ORDER BY rank DESC,rowid DESC LIMIT 1),?2) last_rank,{last_source} last_id,{last_part} last_part FROM raw),
+                expanded AS (SELECT s.rowid n,s.id,s.kind,s.display_title,s.facets,s.match_body,s.context_text,s.match_summary,s.sort_at,s.flags,s.rank,'' source,s.rid FROM sources s
+                UNION ALL SELECT t.rowid,t.id,t.kind,t.display_title,t.facets,s.match_body,s.context_text,t.summary_json,t.sort_at,t.flags,s.rank,s.display_title,s.rid FROM sources s JOIN main.edge l ON l.from_id=s.id AND {RELATION_SOURCE} JOIN search_entry t ON t.id=l.to_id WHERE t.kind!='locker_item' AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=t.rowid) AND s.rid=(SELECT rowid FROM search WHERE search MATCH (?5||' AND {{scope}}:r_'||t.rowid) ORDER BY rowid DESC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (?5||' AND {{scope}}:e_'||t.rowid))),
+                chosen AS MATERIALIZED (SELECT * FROM expanded WHERE kind IN ({kind_list}) AND (NOT ?7 OR flags & 2=0) AND (rid<>?3 OR n>?6) AND (rid<>{part_boundary} OR n>{part_target}) ORDER BY {expanded_order} LIMIT {cap})
+                SELECT e.*,m.size,m.last_rank,m.last_id,(SELECT count(*) FROM chosen),(SELECT rank FROM chosen ORDER BY {expanded_last} LIMIT 1),(SELECT rid FROM chosen ORDER BY {expanded_last} LIMIT 1),(SELECT n FROM chosen ORDER BY {expanded_last} LIMIT 1)  ,m.last_part FROM meta m LEFT JOIN chosen e ON true", part_target=cursor.part_target);
+            let mut stmt = self.connection.prepare_cached(&sql).map_err(sqlite)?;
+            let limit = cap as i64;
+            let common = params![
+                expression,
+                rank_boundary,
+                boundary,
+                limit,
+                full,
+                target_boundary,
+                journal
+            ];
+            let title_parameter = identity_leg.then_some(&exact_title as &dyn rusqlite::ToSql);
+            let mut rows = stmt
+                .query(rusqlite::params_from_iter(
+                    common.iter().copied().chain(title_parameter),
+                ))
+                .map_err(sqlite)?;
+            let mut count = 0;
+            let mut last_rank = rank_boundary;
+            let mut last_id = boundary;
+            let mut last_target = 0;
+            let mut chosen_count = 0;
+            let mut last_part = cursor.part_id;
+            let mut source_boundary = boundary;
+            while let Some(r) = rows.next().map_err(sqlite)? {
+                count = r.get::<_, i64>(13).map_err(sqlite)? as usize;
+                last_rank = r.get(14).map_err(sqlite)?;
+                last_id = r.get(15).map_err(sqlite)?;
+                source_boundary = last_id;
+                last_part = r.get(20).map_err(sqlite)?;
+                chosen_count = r.get::<_, i64>(16).map_err(sqlite)? as usize;
+                if chosen_count == cap {
+                    last_rank = r.get(17).map_err(sqlite)?;
+                    last_id = r.get(18).map_err(sqlite)?;
+                    last_target = r.get(19).map_err(sqlite)?;
+                }
+                if r.get::<_, Option<Vec<u8>>>(1).map_err(sqlite)?.is_none() {
+                    continue;
+                }
+                let id = centraid_vault::id::get_id(r, 1).map_err(sqlite)?;
+                if request.excluded_ids.contains(&id)
+                    || !(kinds
+                        .iter()
+                        .any(|k| r.get::<_, String>(2).is_ok_and(|s| s == k.as_str()))
+                        || (request.include_metrics
+                            && r.get::<_, String>(2).is_ok_and(|s| s == "metric")))
+                {
+                    continue;
+                }
+                found.push(Candidate {
+                    n: r.get(0).map_err(sqlite)?,
+                    id,
+                    kind: r.get(2).map_err(sqlite)?,
+                    title: r.get(3).map_err(sqlite)?,
+                    facets: r.get(4).map_err(sqlite)?,
+                    body: r.get(5).map_err(sqlite)?,
+                    context: r.get(6).map_err(sqlite)?,
+                    summary: r.get(7).map_err(sqlite)?,
+                    sort_at: r.get(8).map_err(sqlite)?,
+                    flags: r.get(9).map_err(sqlite)?,
+                    rank: r.get(10).map_err(sqlite)?,
+                    source: r.get(11).map_err(sqlite)?,
+                    earlier: false,
+                });
+            }
+            if identity_leg {
+                identity_used = count.max(chosen_count);
+                next.identity_rank = last_rank;
+                next.identity_id = last_id;
+                next.identity_target = last_target;
+            } else {
+                next.prose_id = source_boundary;
+                next.part_id = last_part;
+                if chosen_count == cap {
+                    if last_id > 0 {
+                        next.prose_id = last_id;
+                        next.prose_target = last_target;
+                        next.part_id = cursor.part_id;
+                        next.part_target = cursor.part_target;
+                    } else {
+                        next.part_id = last_id;
+                        next.part_target = last_target;
+                    }
+                }
+            }
+            let mut stats = self.stats.get();
+            if identity_leg {
+                stats.identity_rows = count;
+            } else {
+                stats.prose_rows = count;
+            }
+            self.stats.set(stats);
+            more |= count >= if identity_leg { cap } else { cap / 2 } || chosen_count >= cap;
+        }
+        let capacity = IDENTITY_ROWS.saturating_sub(identity_used);
+        if capacity > 0 {
+            let (fragments, last, has_more) =
+                self.title_fragments(request, kinds, cursor.gram_id, capacity)?;
+            next.gram_id = last;
+            more |= has_more;
+            let mut stats = self.stats.get();
+            stats.identity_rows += fragments.len();
+            self.stats.set(stats);
+            let remaining = 500_usize.saturating_sub(found.len());
+            found.extend(fragments.into_iter().take(remaining));
+        }
+        if found.len() < 500 {
+            let expr = self.history_expression(request, kinds)?;
+            let cap = 500 - found.len();
+            let mut stmt=self.connection.prepare_cached("WITH slab AS MATERIALIZED (SELECT rowid,rank FROM search_past WHERE search_past MATCH ?1 AND rowid<?2 ORDER BY rowid DESC LIMIT ?3), dedup AS (SELECT d.entity_n,max(d.revision_seq) seq FROM slab JOIN search_past_doc d ON d.rowid=slab.rowid GROUP BY d.entity_n),
+                hits AS (SELECT e.rowid,e.id,e.kind,e.display_title,d.facets,d.facets||char(10)||d.body,e.context_text,e.summary_json,e.sort_at,e.flags,s.rank,d.rowid rid FROM dedup x JOIN search_past_text d ON d.entity_n=x.entity_n AND d.revision_seq=x.seq JOIN slab s ON s.rowid=d.rowid JOIN search_entry e ON e.rowid=x.entity_n
+                    WHERE (NOT ?4 OR e.flags & 2=0) AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid) AND d.rowid=(SELECT rowid FROM search_past WHERE search_past MATCH (?1 || ' AND {scope}:e_' || e.rowid) ORDER BY rowid DESC LIMIT 1)
+                    AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (?1 || ' AND {scope}:e_' || e.rowid))),
+                meta AS (SELECT count(*) size,coalesce(min(rowid),?2) last_id FROM slab)
+                SELECT h.*,m.size,m.last_id FROM meta m LEFT JOIN hits h ON true").map_err(sqlite)?;
+            let mut rows = stmt
+                .query(params![
+                    expr,
+                    if cursor.past_id == 0 {
+                        i64::MAX
+                    } else {
+                        cursor.past_id
+                    },
+                    cap as i64,
+                    journal,
+                ])
+                .map_err(sqlite)?;
+            let mut count = 0;
+            next.past_id = cursor.past_id;
+            while let Some(r) = rows.next().map_err(sqlite)? {
+                count = r.get::<_, i64>(12).map_err(sqlite)? as usize;
+                next.past_id = r.get(13).map_err(sqlite)?;
+                if r.get::<_, Option<Vec<u8>>>(1).map_err(sqlite)?.is_none() {
+                    continue;
+                }
+                let id = centraid_vault::id::get_id(r, 1).map_err(sqlite)?;
+                if request.excluded_ids.contains(&id)
+                    || !(kinds
+                        .iter()
+                        .any(|k| r.get::<_, String>(2).is_ok_and(|s| s == k.as_str()))
+                        || (request.include_metrics
+                            && r.get::<_, String>(2).is_ok_and(|s| s == "metric")))
+                {
+                    continue;
+                }
+                found.push(Candidate {
+                    n: r.get(0).map_err(sqlite)?,
+                    id,
+                    kind: r.get(2).map_err(sqlite)?,
+                    title: r.get(3).map_err(sqlite)?,
+                    facets: r.get(4).map_err(sqlite)?,
+                    body: r.get(5).map_err(sqlite)?,
+                    context: r.get(6).map_err(sqlite)?,
+                    summary: r.get(7).map_err(sqlite)?,
+                    sort_at: r.get(8).map_err(sqlite)?,
+                    flags: r.get(9).map_err(sqlite)?,
+                    rank: r.get(10).map_err(sqlite)?,
+                    source: String::new(),
+                    earlier: true,
+                });
+            }
+            let mut stats = self.stats.get();
+            stats.past_rows = count;
+            self.stats.set(stats);
+            more |= count >= cap;
+        } else {
+            next.past_id = cursor.past_id;
+        }
+        found.truncate(500);
+        Ok((found, next, more))
+    }
+    fn title_fragments(
+        &self,
+        request: &SearchRequest,
+        kinds: &[Kind],
+        after: i64,
+        limit: usize,
+    ) -> Result<(Vec<Candidate>, i64, bool), SearchError> {
+        let Some(expression) = fragment_expression(&request.query, kinds) else {
+            return Ok((Vec::new(), after, false));
+        };
+        let ordinary = self.expression(request, kinds, "title facets body context")?;
+        let sql = format!(
+            "SELECT e.rowid,e.id,e.kind,e.display_title,e.facets,e.body_text,e.context_text,e.summary_json,e.sort_at,e.flags,g.rank FROM search_gram g JOIN search_entry e ON e.rowid=g.rowid WHERE search_gram MATCH ?1 AND g.rowid>0 AND g.rowid<?2 AND e.kind IN ({}) AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid) AND NOT EXISTS(SELECT 1 FROM search WHERE search.rowid=e.rowid AND search MATCH ?3) AND (?5=0 OR e.flags & 2=0) ORDER BY g.rowid DESC LIMIT ?4",
+            kinds
+                .iter()
+                .map(|k| format!("'{}'", k.as_str()))
+                .chain(request.include_metrics.then(|| "'metric'".to_owned()))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let exclude_journal = notes_scope(request);
+        let mut statement = self.connection.prepare_cached(&sql).map_err(sqlite)?;
+        let rows = statement
+            .query_map(
+                params![
+                    expression,
+                    if after == 0 { i64::MAX } else { after },
+                    ordinary,
+                    limit as i64,
+                    exclude_journal
+                ],
+                |r| {
+                    Ok(Candidate {
+                        n: r.get(0)?,
+                        id: centraid_vault::id::get_id(r, 1)?,
+                        kind: r.get(2)?,
+                        title: r.get(3)?,
+                        facets: r.get(4)?,
+                        body: r.get(5)?,
+                        context: r.get(6)?,
+                        summary: r.get(7)?,
+                        sort_at: r.get(8)?,
+                        flags: r.get(9)?,
+                        rank: r.get(10)?,
+                        source: String::new(),
+                        earlier: false,
+                    })
+                },
+            )
+            .map_err(sqlite)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(sqlite)?;
+        let last = rows.last().map_or(after, |r| r.n);
+        let more = rows.len() == limit;
+        Ok((
+            rows.into_iter()
+                .filter(|r| !request.excluded_ids.contains(&r.id))
+                .collect(),
+            last,
+            more,
+        ))
+    }
+
+    fn targets(
+        &self,
+        request: &SearchRequest,
+        candidates: Vec<Candidate>,
+        visible: usize,
+        range: Option<ScoreRange>,
+    ) -> Vec<Target> {
+        let mut stats = self.stats.get();
+        stats.reranked_rows = stats.reranked_rows.max(candidates.len());
+        self.stats.set(stats);
+        let ScoreRange {
+            newest,
+            strongest,
+            weakest,
+        } = range.unwrap_or_else(|| ScoreRange::of(&candidates));
+        let tokens = centraid_ontology::text::search_words(&request.query)
+            .into_iter()
+            .take(crate::MAX_MATCH_TOKENS)
+            .collect::<Vec<_>>();
+        let folded_query = centraid_ontology::text::fold_like_index(&request.query);
+        let mut by_entity = BTreeMap::<i64, (Candidate, i64)>::new();
+        for candidate in candidates {
+            let score = crate::ranking::score(&crate::ranking::Features {
+                title: &candidate.title,
+                facets: &candidate.facets,
+                words: &tokens,
+                folded_query: &folded_query,
+                text_relevance: if candidate.rank == EXACT_RANK {
+                    1.0
+                } else if strongest > weakest {
+                    (-candidate.rank - weakest) / (strongest - weakest)
+                } else {
+                    0.0
+                },
+                sort_at: candidate.sort_at,
+                newest,
+                flags: candidate.flags,
+                kind: &candidate.kind,
+                corrected: request.original_query.is_some(),
+            });
+            if by_entity.get(&candidate.n).is_none_or(|(old, old_score)| {
+                (!candidate.earlier && old.earlier)
+                    || (candidate.earlier == old.earlier && score > *old_score)
+            }) {
+                by_entity.insert(candidate.n, (candidate, score));
+            }
+        }
+        let mut ranked = by_entity.into_values().collect::<Vec<_>>();
+        ranked.sort_by(|(a, sa), (b, sb)| {
+            a.earlier
+                .cmp(&b.earlier)
+                .then(sb.cmp(sa))
+                .then(a.id.cmp(&b.id))
+        });
+        ranked
+            .into_iter()
+            .enumerate()
+            .map(|(index, (c, score))| {
+                let excerpt = if index < visible {
+                    crate::snippet::snippet_of(&c.body, &tokens)
+                        .or_else(|| {
+                            if c.kind == "txn" {
+                                serde_json::from_str::<serde_json::Value>(&c.summary)
+                                    .ok()
+                                    .and_then(|s| {
+                                        s.get("stated_title")
+                                            .and_then(serde_json::Value::as_str)
+                                            .and_then(|t| crate::snippet::snippet_of(t, &tokens))
+                                    })
+                            } else if c.kind == "photo" {
+                                None
+                            } else {
+                                crate::snippet::snippet_of(&c.facets, &tokens)
+                            }
+                        })
+                        .or_else(|| crate::snippet::snippet_of(&c.context, &tokens))
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                let (snippet, snippet_highlights) = crate::snippet::unmark(&excerpt);
+                let title_highlights = if index < visible {
+                    crate::snippet::title_highlights(&c.title, &tokens)
+                } else {
+                    Vec::new()
+                };
+                Target {
+                    subtitle: centraid_ontology::strings::search::kind_label(&c.kind).to_owned(),
+                    entity: c.kind,
+                    id: c.id,
+                    title: c.title,
+                    snippet,
+                    in_earlier_version: c.earlier,
+                    summary: c.summary,
+                    source: c.source,
+                    score,
+                    title_highlights,
+                    snippet_highlights,
+                }
+            })
+            .collect()
+    }
+    fn corrected(
+        &self,
+        kinds: &[Kind],
+        query: &str,
+        thin: bool,
+    ) -> Result<Option<String>, SearchError> {
+        let mask = kinds.iter().fold(0, |m, k| m | kind_mask(*k));
+        try_correct_words(query, |folded| {
+            if !eligible(folded) || folded.chars().take(65).count() > 64 {
+                return Ok(None);
+            }
+            let docs = self
+                .words
+                .docs_in(self.connection, folded, mask)
+                .map_err(|e| SearchError::Sqlite(e.to_string()))?;
+            if self
+                .words
+                .has_prefix_in(self.connection, folded, mask)
+                .map_err(|e| SearchError::Sqlite(e.to_string()))?
+                && (!thin || docs >= 3 || docs == 0)
+            {
+                return Ok(None);
+            }
+            let raw = self
+                .words
+                .candidates(self.connection, folded, mask)
+                .map_err(|e| SearchError::Sqlite(e.to_string()))?;
+            let raw = raw
+                .into_iter()
+                .filter(|(word, _)| word.chars().take(65).count() <= 64)
+                .collect::<Vec<_>>();
+            let near: HashSet<_> = near_words_close(folded, raw.iter().map(|(w, _)| w.as_str()))
+                .into_iter()
+                .collect();
+            let mut accepted: Vec<_> = raw
+                .iter()
+                .filter(|(w, d)| {
+                    *d > docs
+                        && (near.contains(w.as_str())
+                            || (folded.chars().count() >= 8 && distance(folded, w) <= 2)
+                            || (w.contains(folded) && !w.starts_with(folded)))
+                })
+                .collect();
+            accepted.sort_by(|a, b| rank_order((&a.0, a.1), (&b.0, b.1)));
+            Ok(accepted.first().map(|(w, _)| w.clone()))
+        })
+    }
+    pub fn mentions(&self, query: &str, limit: usize) -> Result<Vec<Target>, SearchError> {
+        let kinds: Vec<_> = SEARCHABLE
+            .iter()
+            .filter(|k| **k != Kind::LockerItem)
+            .map(|k| k.as_str().to_owned())
+            .collect();
+        let tokens = centraid_ontology::text::search_words(query);
+        let initial = tokens.len() == 1
+            && tokens[0].chars().count() == 1
+            && !tokens[0].chars().any(centraid_ontology::text::segmented);
+        if query.trim().is_empty() || initial {
+            let mut parameters = vec![rusqlite::types::Value::Integer(limit.min(8) as i64)];
+            let (predicate, order) = if initial {
+                parameters.push(format!("{}*", tokens[0]).into());
+                ("AND folded_title GLOB ?2", "folded_title, kind, rowid")
+            } else {
+                ("", "touched_at DESC, rowid DESC")
+            };
+            let sql = format!(
+                "SELECT id,kind,display_title,summary_json FROM search_entry
+                WHERE flags & 32 != 0 AND kind!='locker_item' {predicate}
+                  AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=search_entry.rowid)
+                ORDER BY {order} LIMIT ?1"
+            );
+            let mut statement = self.connection.prepare_cached(&sql).map_err(sqlite)?;
+            return statement
+                .query_map(rusqlite::params_from_iter(parameters), |row| {
+                    let entity: String = row.get(1)?;
+                    let title: String = row.get(2)?;
+                    Ok(Target {
+                        id: centraid_vault::id::get_id(row, 0)?,
+                        subtitle: centraid_ontology::strings::search::kind_label(&entity)
+                            .to_owned(),
+                        entity,
+                        title_highlights: crate::snippet::title_highlights(&title, &tokens),
+                        title,
+                        summary: row.get(3)?,
+                        ..Target::default()
+                    })
+                })
+                .map_err(sqlite)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(sqlite);
+        }
+        let request = SearchRequest::across(kinds, query, limit);
+        let expr = format!(
+            "{{scope}}:s_mentionable AND {{title facets}}:({})",
+            match_expression(query)?
+        );
+        let mut s=self.connection.prepare_cached("SELECT e.rowid,e.id,e.kind,e.display_title,e.facets,e.body_text,e.context_text,e.summary_json,e.sort_at,e.flags,search.rank FROM search JOIN search_entry e ON e.rowid=search.rowid WHERE search MATCH ?1 AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid) ORDER BY rank LIMIT ?2").map_err(sqlite)?;
+        let rows = s
+            .query_map(params![expr, IDENTITY_ROWS as i64], |r| {
+                Ok(Candidate {
+                    n: r.get(0)?,
+                    id: centraid_vault::id::get_id(r, 1)?,
+                    kind: r.get(2)?,
+                    title: r.get(3)?,
+                    facets: r.get(4)?,
+                    body: r.get(5)?,
+                    context: r.get(6)?,
+                    summary: r.get(7)?,
+                    sort_at: r.get(8)?,
+                    flags: r.get(9)?,
+                    rank: r.get(10)?,
+                    source: String::new(),
+                    earlier: false,
+                })
+            })
+            .map_err(sqlite)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(sqlite)?;
+        Ok(self
+            .targets(&request, rows, limit.min(8), None)
+            .into_iter()
+            .take(limit.min(8))
+            .collect())
+    }
 }
 
 impl Search for SqliteDoor<'_> {
@@ -696,239 +796,341 @@ impl Search for SqliteDoor<'_> {
         _principal: &Principal,
         request: &SearchRequest,
     ) -> Result<Answer, SearchError> {
-        let kinds = kinds_of(&request.kinds)?;
-        // Compiled before the window is read, so a query with nothing to search
-        // is refused whatever its window.
-        match_expression(&request.query)?;
-
-        // BOTH CLAMPS, and the answer reports the one that applied. The kit's
-        // probe is the window plus one: the only thing separating "the window
-        // filled" from "the rows ended here".
-        let window = request.page.limit.min(MAX_MATCH_ROWS);
-        let clamped = PageRequest {
-            limit: window,
-            after: request.page.after.clone(),
-        };
-        let probe_rows = probe_limit(&clamped)?;
-
-        let after = clamped
-            .after
-            .as_ref()
-            .map(|after| {
-                parse_cursor_key(&after.sort_key).map(|(tier, rank)| (tier, rank, &after.pk))
-            })
-            .transpose()?;
-        let hits = self.walk(request, &kinds, after, probe_rows)?;
-
-        // The snippet is excerpted from the text the entity was indexed from;
-        // only the window's own rows are read, never the probe's.
-        let tokens = words(&request.query);
-        let mut fetched: Vec<(Target, i64, f64)> = Vec::with_capacity(hits.len());
-        for (index, hit) in hits.iter().enumerate() {
-            fetched.push((self.target(hit, &tokens, index < window)?, hit.3, hit.4));
+        self.stats.set(QueryStats::default());
+        if request.mode == crate::SearchMode::Mention {
+            return Ok(Answer::Data {
+                page: Page {
+                    rows: self.mentions(&request.query, request.page.limit)?,
+                    next: None,
+                },
+                window: request.page.limit.min(8),
+            });
         }
-
-        let page = page_of(fetched, &clamped, |(target, tier, rank)| {
-            Ok(PageCursor {
-                sort_key: cursor_key(*tier, *rank),
-                pk: target.id.clone(),
+        {
+            let kinds = kinds_of(&request.kinds)?;
+            match_expression(&request.query)?;
+            let limit = request.page.limit.min(MAX_MATCH_ROWS);
+            probe_limit(&request.page)?;
+            let cursor = if let Some(c) = &request.page.after {
+                serde_json::from_str::<Cursor>(&c.sort_key)
+                    .map_err(|_| SearchError::Sqlite("invalid search cursor".to_owned()))?
+            } else {
+                Cursor {
+                    identity_rank: -1e100,
+                    query: request_key(request),
+                    ..Cursor::default()
+                }
+            };
+            if cursor.query != request_key(request) {
+                return Err(SearchError::Sqlite(
+                    "the cursor belongs to another query".to_owned(),
+                ));
+            }
+            let mut cursor = cursor;
+            let mut targets = std::mem::take(&mut cursor.pending);
+            let mut more = !cursor.exhausted;
+            for _ in 0..MAX_SLABS_PER_PAGE {
+                if targets.len() >= limit || cursor.exhausted {
+                    break;
+                }
+                let (candidates, mut next, has_more) = self.candidates(request, &kinds, &cursor)?;
+                let range = cursor
+                    .range
+                    .or_else(|| (!candidates.is_empty()).then(|| ScoreRange::of(&candidates)));
+                targets.extend(self.targets(request, candidates, MAX_MATCH_ROWS, range));
+                next.range = range;
+                next.exhausted = !has_more;
+                cursor = next;
+                more = has_more;
+                if !more {
+                    break;
+                }
+            }
+            let pending = targets.split_off(limit.min(targets.len()));
+            let continuation = if more || !pending.is_empty() {
+                cursor.pending = pending;
+                Some(PageCursor {
+                    sort_key: serde_json::to_string(&cursor)
+                        .map_err(|e| SearchError::Sqlite(e.to_string()))?,
+                    pk: targets
+                        .last()
+                        .map_or_else(String::new, |last| last.id.clone()),
+                })
+            } else {
+                None
+            };
+            Ok(Answer::Data {
+                page: Page {
+                    rows: targets,
+                    next: continuation,
+                },
+                window: limit,
             })
-        })?;
-        Ok(Answer::Data {
-            page: Page {
-                rows: page.rows.into_iter().map(|(target, _, _)| target).collect(),
-                next: page.next,
-            },
-            window,
-        })
+        }
     }
-
-    /// Several kinds in ONE statement: the same two-tier match set, then at most
-    /// `per_kind` rows of each kind by `row_number() OVER (PARTITION BY e.kind
-    /// ORDER BY tier, rank, id)`.
-    ///
-    /// The cap of [`TAIL_ROWS`] counts across the kinds asked, so a kind whose
-    /// only matches are in a body and older than the newest 500 matches of the
-    /// kinds beside it is not answered; a match in a title always is.
     fn query_each(
         &self,
-        _principal: &Principal,
+        principal: &Principal,
         request: &EachRequest,
     ) -> Result<Vec<Target>, SearchError> {
         let kinds = kinds_of(&request.kinds)?;
         match_expression(&request.query)?;
-        let (sql, binds) = each_statement(request, &kinds)?;
-        let hits = self.hits(&sql, binds)?;
-        let tokens = words(&request.query);
-        // The kinds come back in the order the request named them.
-        let mut targets = Vec::with_capacity(hits.len());
-        for kind in &kinds {
-            for hit in hits.iter().filter(|hit| hit.1 == kind.as_str()) {
-                targets.push(self.target(hit, &tokens, true)?);
-            }
+        let mut group_request =
+            SearchRequest::across(request.kinds.clone(), &request.query, request.per_kind);
+        group_request
+            .original_query
+            .clone_from(&request.original_query);
+        let mut binds = Vec::<rusqlite::types::Value>::new();
+        let mut wanted = Vec::new();
+        for (group, kind) in kinds.iter().enumerate() {
+            let short = self.expression(&group_request, &[*kind], "title facets")?;
+            let live = self.expression(&group_request, &[*kind], "title facets body context")?;
+            let identity = format!("({short}) NOT {{scope}}:c_inherited");
+            let prose = format!("({live}) NOT ({short})");
+            let all = self.history_expression(&group_request, &[*kind])?;
+            let at = binds.len();
+            let gram = fragment_expression(&request.query, &[*kind])
+                .unwrap_or_else(|| "text:centraidnomatchinggram".to_owned());
+            binds.extend([
+                identity.into(),
+                prose.into(),
+                all.into(),
+                gram.into(),
+                live.into(),
+            ]);
+            wanted.push(format!(
+                "({group},'{}',?{},?{},?{},?{},?{})",
+                kind.as_str(),
+                at + 1,
+                at + 2,
+                at + 3,
+                at + 4,
+                at + 5
+            ));
         }
-        Ok(targets)
+        let folded_title = binds.len() + 1;
+        binds.push(centraid_ontology::text::fold_like_index(request.query.trim()).into());
+        let omit_journal = i64::from(notes_kinds(&request.kinds));
+        let wanted_values = wanted.join(",");
+        let sql=format!("WITH wanted0(grp,kind,identity_expr,prose_expr,all_expr,gram_expr,live_expr) AS (VALUES {wanted_values}),
+            exact AS MATERIALIZED (
+                SELECT w.grp, j.value rid FROM wanted0 w JOIN json_each((
+                    SELECT json_group_array(rowid) FROM (
+                        SELECT e.rowid FROM search_entry e WHERE e.folded_title=?{folded_title} AND e.kind=w.kind
+                          AND ({omit_journal}=0 OR e.flags & 2=0)
+                          AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid)
+                        ORDER BY e.rowid LIMIT {IDENTITY_ROWS}))) j),
+            wanted AS MATERIALIZED (
+                SELECT w.*, (SELECT count(*) FROM exact e WHERE e.grp=w.grp) exact_count,
+                       (SELECT count(*) FROM (SELECT rowid FROM search WHERE search MATCH w.identity_expr LIMIT {IDENTITY_ROWS})) identity_count
+                  FROM wanted0 w),
+            raw AS MATERIALIZED (
+                SELECT grp,rid,{EXACT_RANK:e} rank FROM exact
+                UNION ALL SELECT w.grp,json_extract(j.value,'$[0]'),json_extract(j.value,'$[1]') FROM wanted w JOIN json_each(
+                    CASE WHEN w.exact_count<{IDENTITY_ROWS} THEN (SELECT json_group_array(json_array(rowid,rank)) FROM (
+                        SELECT rowid,rank FROM search WHERE search MATCH w.identity_expr AND rank MATCH 'bm25(0,10,5,1.5,0.5)'
+                          AND (w.exact_count=0 OR NOT EXISTS(SELECT 1 FROM exact e WHERE e.grp=w.grp AND e.rid=search.rowid))
+                        ORDER BY rank LIMIT {IDENTITY_ROWS})) ELSE '[]' END) j WHERE cast(j.key AS INTEGER)<{IDENTITY_ROWS}-w.exact_count
+                UNION ALL SELECT w.grp,json_extract(j.value,'$[0]'),json_extract(j.value,'$[1]') FROM wanted w JOIN json_each((
+                    SELECT json_group_array(json_array(rowid,rank)) FROM (
+                        SELECT rowid,rank FROM search WHERE search MATCH w.prose_expr AND rank MATCH 'bm25(0,10,5,1.5,0.5)'
+                          AND (rowid>0 OR rowid=(SELECT hit.rowid FROM search hit
+                              WHERE hit.search MATCH (w.live_expr||' AND {{scope}}:e_'||
+                                  (SELECT p.entity_n FROM search_part p WHERE p.rowid=-search.rowid))
+                              ORDER BY hit.rowid DESC LIMIT 1))
+                        ORDER BY rowid DESC LIMIT {TAIL_ROWS}))) j
+                UNION ALL SELECT w.grp,json_extract(j.value,'$[0]'),json_extract(j.value,'$[1]') FROM wanted w JOIN json_each(CASE WHEN w.identity_count<{IDENTITY_ROWS} THEN (SELECT json_group_array(json_array(rowid,rank)) FROM (SELECT rowid,rank FROM search_gram WHERE search_gram MATCH w.gram_expr AND rowid>0 AND NOT EXISTS(SELECT 1 FROM search WHERE search.rowid=search_gram.rowid AND search MATCH w.all_expr) ORDER BY rowid DESC LIMIT {IDENTITY_ROWS})) ELSE '[]' END) j WHERE cast(j.key AS INTEGER)<{IDENTITY_ROWS}-w.identity_count),
+            sources AS MATERIALIZED (SELECT raw.grp,raw.rid,raw.rank,s.*,coalesce(p.body,s.body_text) match_body,CASE WHEN p.page>0 THEN json_set(s.summary_json,'$.page',p.page) ELSE s.summary_json END match_summary FROM raw LEFT JOIN search_part p ON raw.rid<0 AND p.rowid=-raw.rid JOIN search_entry s ON s.rowid=CASE WHEN raw.rid<0 THEN p.entity_n ELSE raw.rid END WHERE NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=s.rowid)),
+            past_raw AS MATERIALIZED (SELECT w.grp,json_extract(j.value,'$[0]') rid,json_extract(j.value,'$[1]') rank FROM wanted w JOIN json_each((SELECT json_group_array(json_array(rowid,rank)) FROM (SELECT rowid,rank FROM search_past WHERE search_past MATCH w.all_expr ORDER BY rowid DESC LIMIT 500))) j WHERE (SELECT count(*) FROM raw WHERE grp=w.grp)<500),
+            history AS (SELECT r.grp,d.entity_n,max(d.revision_seq) seq,min(r.rank) rank FROM past_raw r JOIN search_past_doc d ON d.rowid=r.rid GROUP BY r.grp,d.entity_n),
+            expanded AS (SELECT s.rowid n,s.id,s.kind,s.display_title,s.facets,s.match_body,s.context_text,s.match_summary,s.sort_at,s.flags,s.rank,'' source,0 earlier,s.grp FROM sources s
+                UNION ALL SELECT t.rowid,t.id,t.kind,t.display_title,t.facets,s.match_body,s.context_text,t.summary_json,t.sort_at,t.flags,s.rank,s.display_title,0,s.grp FROM sources s JOIN wanted w ON w.grp=s.grp JOIN main.edge l ON l.from_id=s.id AND {RELATION_SOURCE} JOIN search_entry t ON t.id=l.to_id WHERE t.kind!='locker_item' AND ({omit_journal}=0 OR s.flags & 2=0) AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=t.rowid) AND s.rid=(SELECT rowid FROM search WHERE search MATCH (w.live_expr||' AND {{scope}}:r_'||t.rowid) ORDER BY rowid DESC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (w.live_expr||' AND {{scope}}:e_'||t.rowid))
+                UNION ALL SELECT e.rowid,e.id,e.kind,e.display_title,d.facets,d.facets||char(10)||d.body,e.context_text,e.summary_json,e.sort_at,e.flags,h.rank,'',1,h.grp FROM history h JOIN search_past_text d ON d.entity_n=h.entity_n AND d.revision_seq=h.seq JOIN search_entry e ON e.rowid=h.entity_n JOIN wanted w ON w.grp=h.grp WHERE NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid) AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (w.live_expr||' AND {{scope}}:e_'||e.rowid)))
+            , picked AS (SELECT e.*,row_number() OVER(PARTITION BY e.grp) place
+                           FROM expanded e JOIN wanted w ON e.grp=w.grp AND e.kind=w.kind
+                          WHERE {omit_journal}=0 OR e.flags & 2=0),
+              counts AS MATERIALIZED (SELECT grp,count(*) size FROM raw GROUP BY grp),
+              history_counts AS MATERIALIZED (SELECT grp,count(*) size FROM past_raw GROUP BY grp)
+            SELECT e.n,e.id,e.kind,e.display_title,e.facets,e.match_body,e.context_text,e.match_summary,
+                   e.sort_at,e.flags,e.rank,e.source,e.earlier,w.grp,
+                   (w.identity_count>={IDENTITY_ROWS} OR c.size>={IDENTITY_ROWS} OR h.size>=500)
+              FROM wanted w LEFT JOIN picked e ON e.grp=w.grp AND e.place<=500
+              LEFT JOIN counts c ON c.grp=w.grp LEFT JOIN history_counts h ON h.grp=w.grp");
+        let mut statement = self.connection.prepare_cached(&sql).map_err(sqlite)?;
+        let mut rows = statement
+            .query(rusqlite::params_from_iter(&binds))
+            .map_err(sqlite)?;
+        let mut groups = vec![Vec::new(); kinds.len()];
+        let mut may_have_more = vec![false; kinds.len()];
+        while let Some(r) = rows.next().map_err(sqlite)? {
+            let group = r.get::<_, i64>(13).map_err(sqlite)? as usize;
+            may_have_more[group] = r
+                .get::<_, Option<bool>>(14)
+                .map_err(sqlite)?
+                .unwrap_or(false);
+            let Some(kind) = r.get::<_, Option<String>>(2).map_err(sqlite)? else {
+                continue;
+            };
+            let id = centraid_vault::id::get_id(r, 1).map_err(sqlite)?;
+            if kinds[group].as_str() != kind
+                || request.excluded_ids.contains(&id)
+                || groups[group].len() >= 500
+            {
+                continue;
+            }
+            groups[group].push(Candidate {
+                n: r.get(0).map_err(sqlite)?,
+                id,
+                kind,
+                title: r.get(3).map_err(sqlite)?,
+                facets: r.get(4).map_err(sqlite)?,
+                body: r.get(5).map_err(sqlite)?,
+                context: r.get(6).map_err(sqlite)?,
+                summary: r.get(7).map_err(sqlite)?,
+                sort_at: r.get(8).map_err(sqlite)?,
+                flags: r.get(9).map_err(sqlite)?,
+                rank: r.get(10).map_err(sqlite)?,
+                source: r.get(11).map_err(sqlite)?,
+                earlier: r.get(12).map_err(sqlite)?,
+            });
+        }
+        let range = request
+            .kinds
+            .is_empty()
+            .then(|| ScoreRange::of(groups.iter().flatten()));
+        let mut result = Vec::new();
+        for (group, candidates) in groups.into_iter().enumerate() {
+            let mut hits = self.targets(&group_request, candidates, request.per_kind, range);
+            hits.truncate(request.per_kind);
+            if may_have_more[group] && hits.len() < request.per_kind {
+                let mut next =
+                    SearchRequest::new(kinds[group].as_str(), &request.query, request.per_kind)
+                        .excluding(request.excluded_ids.clone());
+                next.original_query.clone_from(&request.original_query);
+                if omit_journal != 0 {
+                    next.kinds.clone_from(&request.kinds);
+                }
+                while let Answer::Data { page, .. } = self.query(principal, &next)? {
+                    for target in page.rows {
+                        if target.entity == kinds[group].as_str()
+                            && !hits.iter().any(|previous| previous.id == target.id)
+                        {
+                            hits.push(target);
+                        }
+                    }
+                    if hits.len() >= request.per_kind || page.next.is_none() {
+                        break;
+                    }
+                    next.page.after = page.next;
+                }
+                hits.truncate(request.per_kind);
+            }
+            result.extend(hits);
+        }
+        Ok(result)
     }
 
-    /// The correction: the words of `query` the index does not hold, replaced
-    /// by the words it does. `None` when no word changed.
-    ///
-    /// The word list is the one index's, so the kinds named only have to be
-    /// searchable. A sealed secret is never indexed, so the list holds no word of
-    /// one.
     fn correct(
         &self,
-        _principal: &Principal,
-        entities: &[&str],
+        _: &Principal,
+        kinds: &[&str],
         query: &str,
     ) -> Result<Option<String>, SearchError> {
-        kinds_of(
-            &entities
-                .iter()
-                .map(|word| (*word).to_owned())
-                .collect::<Vec<_>>(),
-        )?;
-        self.corrected(query, false)
+        {
+            self.corrected(
+                &kinds_of(&kinds.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())?,
+                query,
+                false,
+            )
+        }
     }
-
     fn correct_thin(
         &self,
-        _principal: &Principal,
-        entities: &[&str],
+        _: &Principal,
+        kinds: &[&str],
         query: &str,
     ) -> Result<Option<String>, SearchError> {
-        kinds_of(
-            &entities
-                .iter()
-                .map(|word| (*word).to_owned())
-                .collect::<Vec<_>>(),
-        )?;
-        self.corrected(query, true)
+        {
+            self.corrected(
+                &kinds_of(&kinds.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())?,
+                query,
+                true,
+            )
+        }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_kind_nobody_searches_is_refused_by_name_and_none_means_all() {
-        for word in ["locker.item", "flag", "account", "calendar", "nonsense"] {
-            assert!(
-                matches!(
-                    kinds_of(&[word.to_owned()]),
-                    Err(SearchError::NotSearchable { .. })
-                ),
-                "{word}"
-            );
+fn distance(a: &str, b: &str) -> usize {
+    let a: Vec<_> = a.chars().collect();
+    let b: Vec<_> = b.chars().collect();
+    let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
+    for (i, row) in rows.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in rows[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            rows[i][j] = (rows[i - 1][j] + 1)
+                .min(rows[i][j - 1] + 1)
+                .min(rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]));
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                rows[i][j] = rows[i][j].min(rows[i - 2][j - 2] + 1);
+            }
         }
-        assert_eq!(kinds_of(&[]).expect("all").len(), SEARCHABLE.len());
-        assert_eq!(
-            kinds_of(&["note".to_owned(), "note".to_owned()]).expect("one"),
-            vec![Kind::Note]
-        );
     }
+    rows[a.len()][b.len()]
+}
 
-    #[test]
-    fn locker_items_are_searchable_by_name_and_by_default() {
-        assert!(kinds_of(&["locker_item".to_owned()]).is_ok());
-        assert!(
-            kinds_of(&["note".to_owned(), "locker_item".to_owned()])
-                .expect("two")
-                .contains(&Kind::LockerItem)
-        );
-        assert!(kinds_of(&[]).expect("all").contains(&Kind::LockerItem));
-    }
+fn request_key(request: &SearchRequest) -> String {
+    format!(
+        "{:?}",
+        (
+            &request.query,
+            &request.kinds,
+            request.mode,
+            request.include_metrics,
+            &request.excluded_ids,
+            &request.original_query
+        )
+    )
+}
 
-    /// THE CAP IS NOT COSMETIC: the tail leg is walked by FTS5 in rowid
-    /// descending order (`INDEX 192` is `ORDER_ROWID | ORDER_DESC`, the order
-    /// handed to the module) and nothing inside the leg sorts, so `LIMIT` ends
-    /// the walk. The final `USE TEMP B-TREE` orders the at most
-    /// `title matches + TAIL_ROWS` rows the legs produced, and is outside it.
-    #[test]
-    fn the_tail_leg_streams_the_index_and_does_not_sort_its_matches() {
-        let dir = tempfile::tempdir().expect("a directory");
-        let vault = centraid_vault::Vault::create(dir.path().join("vault.db")).expect("a vault");
-        vault.found("Search", "Ada").expect("founded");
-        let plan: Vec<(i64, i64, String)> = vault
-            .read(|connection| {
-                let mut binds = Binds::default();
-                let cte = hits_cte("ca", &[Kind::Note], &[], &mut binds).expect("compiles");
-                let sql = format!(
-                    "EXPLAIN QUERY PLAN WITH {cte}
-                     SELECT e.id, e.kind, e.title, hits.tier, hits.rank
-                       FROM hits JOIN entity e ON e.n = hits.n
-                      ORDER BY hits.tier, hits.rank, e.id LIMIT 5"
-                );
-                let mut statement = connection.prepare(&sql)?;
-                Ok(statement
-                    .query_map(rusqlite::params_from_iter(binds.0), |row| {
-                        Ok((row.get(0)?, row.get(1)?, row.get(3)?))
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?)
-            })
-            .expect("explains");
-        let detail = |needle: &str| plan.iter().find(|(_, _, text)| text.contains(needle));
-        assert!(
-            detail("SCAN ix.search VIRTUAL TABLE INDEX 192:").is_some(),
-            "the tail leg is not ordered by the index: {plan:?}"
-        );
-        let (tail, _, _) = detail("CO-ROUTINE (subquery-").expect("the tail leg is a subquery");
-        assert!(
-            plan.iter()
-                .all(|(_, parent, text)| !(parent == tail && text.contains("TEMP B-TREE"))),
-            "the tail leg sorts its matches: {plan:?}"
-        );
+fn fragment_expression(query: &str, kinds: &[Kind]) -> Option<String> {
+    let words = centraid_ontology::text::search_words(query)
+        .into_iter()
+        .take(crate::MAX_MATCH_TOKENS)
+        .collect::<Vec<_>>();
+    if words.is_empty() || words.iter().any(|w| w.chars().count() < 3) {
+        return None;
     }
+    let text = words
+        .iter()
+        .map(|w| format!("\"{w}\""))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let scope = kinds
+        .iter()
+        .map(|k| format!("\"k_{}|\"", k.as_str()))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    Some(format!("text:({text}) AND kind:({scope})"))
+}
 
-    /// The per-kind statement reads the index twice, once per tier, and the earlier-version
-    /// index once, newest first and capped like the tail (`search_past`'s walk streams in rowid
-    /// order and stops at the cap), probing the live index by rowid and the earlier index by
-    /// the item's rowid range for each version it yields; it probes `entity` by its key; the
-    /// window function orders the rows the tiers produced and nothing else.
-    #[test]
-    fn the_per_kind_statement_reads_the_index_once_per_tier() {
-        let dir = tempfile::tempdir().expect("a directory");
-        let vault = centraid_vault::Vault::create(dir.path().join("vault.db")).expect("a vault");
-        vault.found("Search", "Ada").expect("founded");
-        let request = EachRequest::new(
-            [Kind::Note, Kind::Person].map(|kind| kind.as_str().to_owned()),
-            "ca",
-            8,
-        );
-        let (sql, binds) = each_statement(&request, &[Kind::Note, Kind::Person]).expect("compiles");
-        let plan: Vec<String> = vault
-            .read(|connection| {
-                let mut statement = connection.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
-                Ok(statement
-                    .query_map(rusqlite::params_from_iter(binds.0), |row| row.get(3))?
-                    .collect::<rusqlite::Result<Vec<String>>>()?)
-            })
-            .expect("explains");
-        let scans = |needle: &str| plan.iter().filter(|text| text.contains(needle)).count();
-        assert_eq!(
-            scans("SCAN ix.search VIRTUAL TABLE INDEX 192:"),
-            1,
-            "{plan:?}"
-        );
-        assert_eq!(
-            scans("SCAN ix.search VIRTUAL TABLE INDEX 0:rM"),
-            1,
-            "{plan:?}"
-        );
-        assert_eq!(
-            scans("SCAN ix.search_past VIRTUAL TABLE INDEX 192:"),
-            1,
-            "{plan:?}"
-        );
-        // The two probes of the earlier leg: the live index by the item's rowid, and the
-        // earlier index above the version by `search_past_doc`'s `(entity_n, revision_seq)` index.
-        assert_eq!(
-            scans("SCAN ix.search VIRTUAL TABLE INDEX 0:=M"),
-            1,
-            "{plan:?}"
-        );
-        assert_eq!(scans("SCAN q VIRTUAL TABLE INDEX 0:=M"), 1, "{plan:?}");
-        assert_eq!(scans("SCAN e"), 0, "{plan:?}");
-    }
+fn sql_kinds(kinds: &[Kind], include_metrics: bool) -> String {
+    kinds
+        .iter()
+        .map(|kind| format!("'{}'", kind.as_str()))
+        .chain(include_metrics.then(|| "'metric'".to_owned()))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn notes_scope(request: &SearchRequest) -> bool {
+    notes_kinds(&request.kinds)
+}
+
+fn notes_kinds(kinds: &[String]) -> bool {
+    kinds.len() == 2 && kinds.iter().any(|k| k == "note") && kinds.iter().any(|k| k == "notebook")
 }

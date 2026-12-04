@@ -299,6 +299,52 @@ fn share_doc(e: &mut Event<'_>, id: &str) -> Outcome {
     )
 }
 
+const PREVIEWED: &str = "previewed";
+
+/// The document itself in the phone's own viewer, from the path the vault keeps its bytes at.
+fn preview_doc(e: &mut Event<'_>, id: &str) -> Outcome {
+    let Ok(reader) = e.door.reader() else {
+        return Outcome::refuse(&shared::read_failed(EN));
+    };
+    let Some(doc) = reader
+        .run(&reads::BY_ID, &Args::new().text("id", id))
+        .ok()
+        .and_then(|answer| answer.rows.into_iter().next())
+    else {
+        return Outcome::refuse(&words::not_found(EN));
+    };
+    let located = e.door.call(&wire::Request {
+        kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+            refs: vec![wire::ContentRef {
+                content_id: doc.blob.clone(),
+                owner_type: "document".to_owned(),
+                owner_id: id.to_owned(),
+            }],
+        })),
+    });
+    let path = match located.map(|response| response.kind) {
+        Ok(Some(wire::response::Kind::ContentUrls(urls))) => urls
+            .urls
+            .into_iter()
+            .next()
+            .filter(|url| url.source == wire::ContentSource::Store as i32)
+            .and_then(|url| url.path)
+            .filter(|path| !path.is_empty()),
+        _ => None,
+    };
+    let Some(path) = path else {
+        return Outcome::refuse(&shared::original_unavailable(EN));
+    };
+    Outcome::effect(
+        PREVIEWED,
+        wire::shell_effect::Kind::PreviewFile(wire::ShellPreviewFile {
+            path,
+            name: doc.title,
+            media_type: doc.media_type,
+        }),
+    )
+}
+
 fn star_act(id: &str, starred: bool) -> Act {
     let verb = if starred {
         "flag.clear/starred"
@@ -439,6 +485,11 @@ fn build_doc_card(
         glyph: Some(blocks::glyph(mark, "docs")),
         selected,
         menu: (!selecting).then(|| doc_row_menu(sel, prefix, doc)),
+        thumb: kind.drawn_whole().then(|| wire::RoomThumb {
+            r#ref: id.clone(),
+            alt: doc.title.clone(),
+            hue_key: "docs".to_owned(),
+        }),
     }
 }
 
@@ -720,6 +771,7 @@ impl RoomScreen for DocsList {
         {
             return room(wire::RoomKind::AppPlace, DOCS)
                 .title(&words::recents_title(EN))
+                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }
@@ -795,16 +847,12 @@ impl RoomScreen for DocsList {
                 String::new()
             })
             .filter_select(&mut b.sel, filter_menu, b.ui);
-        let mut built = add_key(place, &mut b.sel, ADD_SHEET.to_owned())
+        add_key(place, &mut b.sel, ADD_SHEET.to_owned())
             .band(band)
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
-            .build();
-        if let Some(search) = built.search.as_mut() {
-            search_view::decorate(&mut b.sel, search, b.ui);
-        }
-        built
+            .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
@@ -1303,19 +1351,17 @@ pub fn registry() -> Registry {
                 }));
             }
             if let Some(rest) = key.strip_prefix("docs/doc/") {
-                if let Some(id) = rest.strip_suffix("/edit") {
-                    return Some(Box::new(TextDocForm::edit_doc(id.to_owned())));
-                }
-                if let Some(page) = super::versions::resolve_restoring(
+                if let Some(page) = super::timeline::resolve(
+                    super::timeline::Kind::Doc,
                     "docs/doc",
                     rest,
                     &words::title(EN),
-                    "document.restore_version",
                 ) {
                     return Some(page);
                 }
                 return Some(Box::new(DocDetail {
                     id: rest.to_owned(),
+                    editing: None,
                 }));
             }
             None
@@ -1596,72 +1642,35 @@ impl RoomScreen for TrashFolderConfirm {
     }
 }
 
+/// A new text document: a name and words, kept as a draft until Save. An existing one is edited
+/// in place on its page ([`DocDetail`]).
 struct TextDocForm {
-    id: Option<String>,
     folder_id: Option<String>,
     initialized: bool,
-    expected_rev: Option<i64>,
     error: Option<String>,
     dirty: bool,
-    body_dirty: bool,
     drafted: bool,
     confirm_discard: bool,
-    autosave_phase: wire::RoomAutosavePhase,
-    autosave_label: String,
-    no_text: bool,
-    markdown: bool,
-    version: i64,
-    stored: Option<(String, String)>,
 }
 
 impl TextDocForm {
     fn new_doc(folder_id: Option<String>) -> Self {
         Self {
-            id: None,
             folder_id,
             initialized: false,
-            expected_rev: None,
             error: None,
             dirty: false,
-            body_dirty: false,
             drafted: false,
             confirm_discard: false,
-            autosave_phase: wire::RoomAutosavePhase::Clean,
-            autosave_label: String::new(),
-            no_text: false,
-            markdown: false,
-            version: 0,
-            stored: None,
-        }
-    }
-
-    fn edit_doc(id: String) -> Self {
-        Self {
-            id: Some(id),
-            folder_id: None,
-            initialized: false,
-            expected_rev: None,
-            error: None,
-            dirty: false,
-            body_dirty: false,
-            drafted: false,
-            confirm_discard: false,
-            autosave_phase: wire::RoomAutosavePhase::Clean,
-            autosave_label: String::new(),
-            no_text: false,
-            markdown: false,
-            version: 0,
-            stored: None,
         }
     }
 }
 
 impl RoomScreen for TextDocForm {
     fn key(&self) -> String {
-        match (&self.id, &self.folder_id) {
-            (Some(id), _) => format!("docs/doc/{id}/edit"),
-            (None, Some(folder)) => format!("docs/new-text/in/{folder}"),
-            (None, None) => NEW_TEXT.to_owned(),
+        match &self.folder_id {
+            Some(folder) => format!("docs/new-text/in/{folder}"),
+            None => NEW_TEXT.to_owned(),
         }
     }
 
@@ -1687,23 +1696,7 @@ impl RoomScreen for TextDocForm {
         }
         if !self.initialized {
             self.initialized = true;
-            if let Some(id) = &self.id {
-                if let Ok(answer) = b.run(&reads::BY_ID, &Args::new().text("id", id))
-                    && let Some(doc) = answer.rows.into_iter().next()
-                {
-                    self.no_text = !doc.media_type.to_ascii_lowercase().starts_with("text/");
-                    self.markdown = is_markdown(&doc.media_type, &doc.title);
-                    let body = doc.body_text.unwrap_or_default();
-                    b.ui.fields.get_or("name", &doc.title);
-                    b.ui.fields.get_or("body", &body);
-                    self.stored = Some((doc.title, body));
-                }
-                if let Ok(answer) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))
-                {
-                    self.expected_rev = answer.rows.first().map(|row| row.seq);
-                    self.version = answer.rows.first().map_or(0, |row| row.count);
-                }
-            } else if let Some(key) = draft_key(b.door, "document")
+            if let Some(key) = draft_key(b.door, "document")
                 && let Some(raw) = b.door.device_get(&key)
                 && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
                 && let Some(fields) = val.get("fields")
@@ -1717,14 +1710,6 @@ impl RoomScreen for TextDocForm {
                 }
             }
         }
-        if self.no_text {
-            let name = b.ui.fields.value("name").unwrap_or("").to_owned();
-            return room(wire::RoomKind::Editor, &self.key())
-                .title(&name)
-                .back(&mut b.sel, &words::title(EN))
-                .ready(vec![blocks::prose(&words::no_text_to_edit(EN))])
-                .build();
-        }
         let mut name_field = form::text(
             &mut b.sel,
             &mut b.ui.fields,
@@ -1734,14 +1719,13 @@ impl RoomScreen for TextDocForm {
             "",
             MAX_NAME_CHARS,
         )
-        .required();
-        if self.id.is_none() {
-            name_field = name_field.focused();
-        }
+        .required()
+        .focused();
         if let Some(err) = &self.error {
             name_field = name_field.error(err);
         }
-        let mut body_field = form::text(
+        let body_sheet = super::mention::take(b, "body");
+        let body_field = form::text(
             &mut b.sel,
             &mut b.ui.fields,
             "body",
@@ -1749,50 +1733,30 @@ impl RoomScreen for TextDocForm {
             wire::RoomTextKind::Source,
             "",
             MAX_BODY_CHARS,
-        );
-        if self.markdown {
-            body_field = body_field.chip(blocks::chip(
-                &words::markdown_chip(EN),
-                wire::RoomTone::Accent,
-            ));
-        }
-        if self.id.is_some() {
-            body_field = body_field.note(&fill(
-                &words::version_label(EN),
-                &[("n", &(self.version + 1).to_string())],
-            ));
-        }
-        let save = if self.id.is_some() {
-            Save::Autosave(form::autosave(self.autosave_phase, &self.autosave_label))
-        } else {
-            let save_label = shared::kit_save(EN);
-            let cancel_label = shared::kit_cancel(EN);
-            let name_val = b.ui.fields.value("name").unwrap_or("");
-            Save::Explicit(form::explicit(
-                &mut b.sel,
-                Explicit {
-                    save_label: &save_label,
-                    cancel_label: &cancel_label,
-                    save_enabled: !name_val.trim().is_empty(),
-                    dirty: self.dirty,
-                    drafted: self.drafted,
-                    save: Handler::Tag("save".to_owned()),
-                    cancel: Handler::Tag("cancel".to_owned()),
-                },
-            ))
-        };
+        )
+        .mentions(body_sheet);
+        let save_label = shared::kit_save(EN);
+        let cancel_label = shared::kit_cancel(EN);
+        let name_val = b.ui.fields.value("name").unwrap_or("");
+        let save = Save::Explicit(form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &save_label,
+                cancel_label: &cancel_label,
+                save_enabled: !name_val.trim().is_empty(),
+                dirty: self.dirty,
+                drafted: self.drafted,
+                save: Handler::Tag("save".to_owned()),
+                cancel: Handler::Tag("cancel".to_owned()),
+            },
+        ));
         let block = form::form(
             vec![name_field.build(), body_field.build()],
             Vec::new(),
             save,
         );
-        let title = if self.id.is_some() {
-            words::edit_text_title(EN)
-        } else {
-            words::new_text_title(EN)
-        };
         room(wire::RoomKind::Editor, &self.key())
-            .title(&title)
+            .title(&words::new_text_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(vec![block])
             .build()
@@ -1819,13 +1783,8 @@ impl RoomScreen for TextDocForm {
             self.confirm_discard = false;
             return Outcome::default();
         }
-        if tag == "name" || tag == "body" {
-            if tag == "body" {
-                self.body_dirty = true;
-            }
-            if self.id.is_some() {
-                return self.autosave(e);
-            }
+        let picked = super::mention::pick(&mut e.ui.fields, "body", tag) == Some(true);
+        if picked || tag == "name" || tag == "body" {
             self.dirty = true;
             if let Some(key) = draft_key(e.door, "document") {
                 let payload = json!({
@@ -1854,6 +1813,7 @@ impl RoomScreen for TextDocForm {
                 "title": name,
                 "body_text": body,
                 "media_type": "text/plain",
+                "mentions": e.ui.fields.pins("body"),
             });
             if let Some(folder) = &self.folder_id {
                 input["folder_id"] = json!(folder);
@@ -1874,56 +1834,21 @@ impl RoomScreen for TextDocForm {
     }
 }
 
-impl TextDocForm {
-    fn autosave(&mut self, e: &mut Event<'_>) -> Outcome {
-        let Some(id) = &self.id else {
-            return Outcome::default();
-        };
-        let name = e.ui.fields.value("name").unwrap_or("").trim().to_owned();
-        if name.is_empty() {
-            self.error = Some(words::field_name_required(EN));
-            return Outcome::default();
-        }
-        self.error = None;
-        let body = e.ui.fields.value("body").unwrap_or("").to_owned();
-        if self
-            .stored
-            .as_ref()
-            .is_some_and(|(title, text)| *title == name && *text == body)
-        {
-            return Outcome::default();
-        }
-        let Some(expected_rev) = self.expected_rev else {
-            self.autosave_phase = wire::RoomAutosavePhase::Refused;
-            self.autosave_label = shared::autosave_not_saved(EN);
-            return Outcome::refuse(&shared::read_failed(EN));
-        };
-        let mut input = json!({ "id": id, "title": name, "expected_rev": expected_rev });
-        if self.body_dirty {
-            input["body_text"] = json!(body);
-        }
-        match e.door.act(&Act::new("document.edit", input).quiet()) {
-            Ok(done) => {
-                if let Some(rev) = done.output.as_ref().and_then(|value| value["rev"].as_i64()) {
-                    self.expected_rev = Some(rev);
-                }
-                self.body_dirty = false;
-                self.stored = Some((name, body));
-                self.autosave_phase = wire::RoomAutosavePhase::Saved;
-                self.autosave_label = shared::autosave_saved(EN);
-                Outcome::default()
-            }
-            Err(refused) => {
-                self.autosave_phase = wire::RoomAutosavePhase::Refused;
-                self.autosave_label = shared::autosave_not_saved(EN);
-                Outcome::refuse(&refused.0)
-            }
-        }
-    }
-}
-
+/// A document's page. A text document's words are edited in place, as a note's are: a tap on them
+/// opens the editor, each pause saves, and the vault folds a visit's saves into one version.
 struct DocDetail {
     id: String,
+    editing: Option<TextEdit>,
+}
+
+/// The words of a text document while they are being edited on its page.
+struct TextEdit {
+    body: String,
+    rev: u64,
+    expected_rev: Option<i64>,
+    autosave_phase: wire::RoomAutosavePhase,
+    trigger: Option<(String, String)>,
+    pins: Vec<(String, String)>,
 }
 
 /// A document whose text is Markdown, read as such; any other text is drawn as written.
@@ -1969,6 +1894,208 @@ impl DocDetail {
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }
+
+    /// The tap on the words: the page becomes their editor, from the words and version it holds.
+    fn start_editing(&mut self, e: &mut Event<'_>) -> Outcome {
+        let Ok(reader) = e.door.reader() else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        let doc = reader
+            .run(&reads::BY_ID, &Args::new().text("id", &self.id))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next());
+        let rev = reader
+            .run(
+                &entity_reads::REVISION_HEAD,
+                &Args::new().text("id", &self.id),
+            )
+            .ok()
+            .and_then(|answer| answer.rows.first().map(|row| row.seq));
+        let Some(doc) = doc.filter(|doc| doc.media_type.to_ascii_lowercase().starts_with("text/"))
+        else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        self.editing = Some(TextEdit {
+            body: doc.body_text.unwrap_or_default(),
+            rev: 0,
+            expected_rev: rev,
+            autosave_phase: wire::RoomAutosavePhase::Clean,
+            trigger: None,
+            pins: Vec::new(),
+        });
+        Outcome::default()
+    }
+
+    /// Save what the editor holds, as one more autosave of this visit.
+    fn autosave(&mut self, e: &mut Event<'_>) -> Outcome {
+        let Some(edit) = self.editing.as_mut() else {
+            return Outcome::default();
+        };
+        let Some(expected_rev) = edit.expected_rev else {
+            edit.autosave_phase = wire::RoomAutosavePhase::Refused;
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        let pins: Vec<serde_json::Value> = edit
+            .pins
+            .iter()
+            .map(|(title, id)| json!({ "title": title, "id": id }))
+            .collect();
+        let input = json!({
+            "id": self.id,
+            "body_text": edit.body,
+            "expected_rev": expected_rev,
+            "mentions": pins,
+        });
+        match e.door.act(&Act::new("document.edit", input).quiet()) {
+            Ok(done) => {
+                if let Some(rev) = done.output.as_ref().and_then(|value| value["rev"].as_i64()) {
+                    edit.expected_rev = Some(rev);
+                }
+                edit.autosave_phase = wire::RoomAutosavePhase::Saved;
+                Outcome::default()
+            }
+            Err(refused) => {
+                edit.autosave_phase = wire::RoomAutosavePhase::Refused;
+                Outcome::refuse(&refused.0)
+            }
+        }
+    }
+
+    /// The editor's events: an edit saves, a trigger opens the `@` sheet, a pick writes `[[Title]]`.
+    fn on_editor(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
+        let edit = self.editing.as_mut()?;
+        if tag == "editor" {
+            return Some(match input {
+                Input::Canvas(wire::room_canvas_event::Kind::NoteEdit(edited)) => {
+                    if edited.body == edit.body {
+                        return Some(Outcome::default());
+                    }
+                    edit.body = edited.body.clone();
+                    edit.rev = edited.seq;
+                    edit.trigger = None;
+                    self.autosave(e)
+                }
+                Input::Canvas(wire::room_canvas_event::Kind::NoteTrigger(trig)) => {
+                    edit.trigger = (!trig.trigger.is_empty())
+                        .then(|| (trig.trigger.clone(), trig.query.clone()));
+                    Outcome::default()
+                }
+                _ => Outcome::default(),
+            });
+        }
+        let picked = tag.strip_prefix("suggest:")?;
+        let Some((id, title)) = picked.split_once(':') else {
+            return Some(Outcome::refuse(&shared::read_failed(EN)));
+        };
+        let Some((trigger, query)) = edit.trigger.take() else {
+            return Some(Outcome::refuse(&shared::read_failed(EN)));
+        };
+        let needle = format!("{trigger}{query}");
+        let Some(start) = edit.body.rfind(&needle) else {
+            return Some(Outcome::refuse(&shared::read_failed(EN)));
+        };
+        edit.body
+            .replace_range(start..start + needle.len(), &format!("[[{title}]]"));
+        edit.pins.push((title.to_owned(), id.to_owned()));
+        edit.rev += 1;
+        Some(self.autosave(e))
+    }
+
+    /// The page while its words are being edited: the editor alone, with Done and the save's
+    /// state above it.
+    fn editing_room(
+        &mut self,
+        b: &mut Build<'_>,
+        base_rev: String,
+        menu: wire::RoomMenu,
+    ) -> Option<wire::Room> {
+        let (body, rev, phase, trigger) = {
+            let edit = self.editing.as_ref()?;
+            (
+                edit.body.clone(),
+                edit.rev,
+                edit.autosave_phase,
+                edit.trigger.clone(),
+            )
+        };
+        let suggest = trigger.map(|(trig, query)| super::mention::sheet(b, "suggest", trig, query));
+        let label = match phase {
+            wire::RoomAutosavePhase::Refused => shared::autosave_not_saved(EN),
+            wire::RoomAutosavePhase::Saving => shared::autosave_saving(EN),
+            _ => shared::autosave_saved(EN),
+        };
+        let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
+        let editor = blocks::note_editor(wire::RoomNoteEditor {
+            selector_id: editor_sel,
+            title: String::new(),
+            body,
+            rev,
+            base_revision_id: base_rev,
+            read_only: false,
+            focused: true,
+            autosave: None,
+            suggest,
+            assets: Vec::new(),
+            rich: Vec::new(),
+            body_only: true,
+        });
+        Some(
+            room(wire::RoomKind::Editor, &format!("{}/editing", self.key()))
+                .title(&label)
+                .back_to(
+                    &mut b.sel,
+                    &shared::kit_done(EN),
+                    Handler::Tag("done".to_owned()),
+                )
+                .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+                .ready(vec![editor])
+                .build(),
+        )
+    }
+}
+
+/// The document page's ••• menu, the same while its words are being edited.
+fn doc_menu(sel: &mut Sel, id: &str, starred: bool) -> wire::RoomMenu {
+    let star_label = if starred {
+        words::menu_unstar(EN)
+    } else {
+        words::menu_star(EN)
+    };
+    let mut trash = blocks::menu_item(
+        sel,
+        "header/menu/trash",
+        &shared::trash_move(EN),
+        Handler::Tag("trash".to_owned()),
+    );
+    trash.destructive = true;
+    let items = vec![
+        blocks::menu_item(
+            sel,
+            "header/menu/star",
+            &star_label,
+            Handler::Act(star_act(id, starred)),
+        ),
+        blocks::menu_item(
+            sel,
+            "header/menu/download",
+            &words::menu_download(EN),
+            Handler::Tag("download".to_owned()),
+        ),
+        blocks::menu_item(
+            sel,
+            "header/menu/versions",
+            &words::menu_versions(EN),
+            Handler::Open(format!("docs/doc/{id}/versions")),
+        ),
+        blocks::menu_item(
+            sel,
+            "header/menu/share",
+            &words::menu_share(EN),
+            Handler::Tag("share".to_owned()),
+        ),
+        trash,
+    ];
+    blocks::menu("header/menu", vec![blocks::menu_section("", items)], sel)
 }
 
 impl RoomScreen for DocDetail {
@@ -2000,11 +2127,47 @@ impl RoomScreen for DocDetail {
                 .build();
         };
 
+        if self.editing.is_some() {
+            let base_rev = b
+                .run(
+                    &entity_reads::REVISION_HEAD,
+                    &Args::new().text("id", &self.id),
+                )
+                .ok()
+                .and_then(|head| head.rows.first().map(|row| row.seq.to_string()))
+                .unwrap_or_default();
+            let menu = doc_menu(&mut b.sel, &self.id, doc.starred);
+            if let Some(editing) = self.editing_room(b, base_rev, menu) {
+                return editing;
+            }
+        }
+
         let mut content = Vec::new();
+        let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
+        if kind.drawn_whole() {
+            let media_kind = if kind == super::doc_kind::Kind::Image {
+                wire::RoomMediaKind::Image
+            } else {
+                wire::RoomMediaKind::File
+            };
+            let thumb = wire::RoomThumb {
+                r#ref: self.id.clone(),
+                alt: doc.title.clone(),
+                hue_key: "docs".to_owned(),
+            };
+            content.push(blocks::media_block(blocks::media(
+                &mut b.sel,
+                "doc/preview",
+                media_kind,
+                thumb,
+                Handler::Tag("preview".to_owned()),
+            )));
+        }
         let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
         let markdown = is_markdown(&doc.media_type, &doc.title);
-        if let Some(body) = doc.body_text.as_deref().filter(|s| !s.is_empty()) {
-            if markdown {
+        let body = doc.body_text.as_deref().unwrap_or_default();
+        if text_doc || !body.is_empty() {
+            let mut prose = if markdown && !body.is_empty() {
                 let mut check = |sel: &mut Sel, line: usize| -> String {
                     sel.on(
                         format!("check/{line}"),
@@ -2022,22 +2185,14 @@ impl RoomScreen for DocDetail {
                     },
                     text_doc.then_some(&mut check as rich_text::CheckSelector<'_>),
                 );
-                content.push(blocks::rich_prose(body, rich));
+                blocks::rich_prose(body, rich)
             } else {
-                content.push(blocks::prose(body));
+                blocks::prose(body)
+            };
+            if text_doc && let Some(wire::room_block::Kind::Prose(words)) = prose.kind.as_mut() {
+                words.edit_selector_id = b.sel.on("body/edit", Handler::Tag("edit".to_owned()));
             }
-        }
-        if text_doc {
-            content.push(
-                blocks::row(
-                    &mut b.sel,
-                    "body/edit",
-                    &words::menu_edit(EN),
-                    Handler::Open(format!("docs/doc/{}/edit", self.id)),
-                )
-                .mark(blocks::glyph_mark("FileEdit", "docs"))
-                .into_block(),
-            );
+            content.push(prose);
         }
 
         let day = when(b.door, &doc.updated_at);
@@ -2047,7 +2202,7 @@ impl RoomScreen for DocDetail {
             day
         };
         let changed = fill(&words::fact_changed(EN), &[("day", &day)]);
-        let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title).name(EN);
+        let kind = kind.name(EN);
         let mut facts = vec![blocks::fact(
             &fill(
                 &shared::footer_kind_size(EN),
@@ -2134,50 +2289,12 @@ impl RoomScreen for DocDetail {
         }
 
         let star_act = star_act(&self.id, doc.starred);
-        let mut menu_items = Vec::new();
         let star_label = if doc.starred {
             words::menu_unstar(EN)
         } else {
             words::menu_star(EN)
         };
-        menu_items.push(blocks::menu_item(
-            &mut b.sel,
-            "header/menu/star",
-            &star_label,
-            Handler::Act(star_act.clone()),
-        ));
-        menu_items.push(blocks::menu_item(
-            &mut b.sel,
-            "header/menu/download",
-            &words::menu_download(EN),
-            Handler::Tag("download".to_owned()),
-        ));
-        menu_items.push(blocks::menu_item(
-            &mut b.sel,
-            "header/menu/versions",
-            &words::menu_versions(EN),
-            Handler::Open(format!("docs/doc/{}/versions", self.id)),
-        ));
-        menu_items.push(blocks::menu_item(
-            &mut b.sel,
-            "header/menu/share",
-            &words::menu_share(EN),
-            Handler::Tag("share".to_owned()),
-        ));
-        let mut trash = blocks::menu_item(
-            &mut b.sel,
-            "header/menu/trash",
-            &shared::trash_move(EN),
-            Handler::Tag("trash".to_owned()),
-        );
-        trash.destructive = true;
-        menu_items.push(trash);
-
-        let menu = blocks::menu(
-            "header/menu",
-            vec![blocks::menu_section("", menu_items)],
-            &mut b.sel,
-        );
+        let menu = doc_menu(&mut b.sel, &self.id, doc.starred);
 
         let path = match doc.parent_id.as_deref() {
             Some(folder) => folder_path(b, folder),
@@ -2244,11 +2361,22 @@ impl RoomScreen for DocDetail {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = self.on_editor(e, tag, input) {
+            return outcome;
+        }
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
         if let Some(out) = super::export::handle(e, tag, input) {
             return out;
+        }
+        match tag {
+            "edit" => return self.start_editing(e),
+            "done" => {
+                self.editing = None;
+                return Outcome::default();
+            }
+            _ => {}
         }
         if let Some(line) = tag.strip_prefix("check:") {
             return self.toggle(e, line);
@@ -2269,6 +2397,13 @@ impl RoomScreen for DocDetail {
                 super::export::download_original(e, &doc.blob)
             }
             "share" => share_doc(e, &self.id),
+            "preview" => preview_doc(e, &self.id),
+            PREVIEWED => match super::export::effect_outcome(input) {
+                Some(wire::shell_effect_result::Outcome::Failed(failed)) if !failed.cancelled => {
+                    Outcome::refuse(&shared::original_unavailable(EN))
+                }
+                _ => Outcome::default(),
+            },
             "trash" => {
                 let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
                 match e.door.act(&act) {

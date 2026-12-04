@@ -38,6 +38,8 @@ struct RoomTextField: View {
     let label: String
     let hint: String
     var note: String = ""
+    var infoSelectorID: String = ""
+    var infoLabel: String = ""
     let error: String
     let focusedOnAppear: Bool
     let text: Centraid_Core_V1_RoomText
@@ -47,6 +49,9 @@ struct RoomTextField: View {
     @State private var typed = ""
     @State private var sync = RoomTextSync()
     @FocusState private var isFocused: Bool
+    @Environment(\.appAccent) private var accent
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var lastSent = ""
 
     private var spokenLabel: String {
         let visibleLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -74,9 +79,26 @@ struct RoomTextField: View {
                     }
                 }
             }
-            inputControl
-                .accessibilityLabel(spokenLabel)
-                .focused($isFocused)
+            HStack(spacing: 8) {
+                inputControl
+                    .accessibilityLabel(spokenLabel)
+                    .focused($isFocused)
+                    .submitLabel(text.submitSelectorID.isEmpty ? .return : .next)
+                    .onSubmit(submit)
+                if !infoSelectorID.isEmpty {
+                    Button {
+                        sendShown()
+                        onTap(infoSelectorID)
+                    } label: {
+                        CentraidIconView(iconKey: "Info", tint: accent.fill, size: 20)
+                            .frame(minWidth: 32, minHeight: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(infoLabel)
+                    .accessibilityIdentifier(infoSelectorID)
+                }
+            }
                 .kitType(.row)
                 .foregroundStyle(Surface.ink)
                 .padding(.horizontal, 12)
@@ -91,7 +113,7 @@ struct RoomTextField: View {
                         )
                 )
                 .accessibilityIdentifier(selectorID)
-            if text.hasSuggest, !text.suggest.candidates.isEmpty {
+            if text.hasSuggest, (!text.suggest.candidates.isEmpty || !text.suggest.unavailable.isEmpty) {
                 mentionSheet(text.suggest)
             }
             if !error.isEmpty {
@@ -108,6 +130,7 @@ struct RoomTextField: View {
         .onAppear {
             sync.resume(after: text.acceptedSeq)
             typed = text.value
+            lastSent = text.value
             if focusedOnAppear { isFocused = true }
         }
         .onChange(of: typed) { _, next in
@@ -117,8 +140,8 @@ struct RoomTextField: View {
                 return
             }
             if sync.isEcho(limited, remoteValue: text.value, acceptedSeq: text.acceptedSeq) { return }
-            let seq = sync.nextSeq()
-            onEdit(seq, limited)
+            lastSent = limited
+            onEdit(sync.nextSeq(), limited)
         }
         .onChange(of: text.value) { _, remote in
             if sync.shouldAdopt(remoteValue: remote, acceptedSeq: text.acceptedSeq, localText: typed) {
@@ -135,13 +158,38 @@ struct RoomTextField: View {
         }
     }
 
+    /// Return adds what was typed and keeps the keyboard up for the next one.
+    private func submit() {
+        guard !text.submitSelectorID.isEmpty else { return }
+        sendShown()
+        onTap(text.submitSelectorID)
+        DispatchQueue.main.async { isFocused = true }
+    }
+
+    /// A key that acts on the text sends what the field shows first, so a keystroke whose change
+    /// has not gone out yet is not left behind.
+    private func sendShown() {
+        guard typed != lastSent, typed != text.value else { return }
+        lastSent = typed
+        onEdit(sync.nextSeq(), typed)
+    }
+
     private func mentionSheet(_ suggest: Centraid_Core_V1_RoomNoteMentionSuggest) -> some View {
         VStack(spacing: 0) {
+            if !suggest.unavailable.isEmpty { Text(suggest.unavailable).kitType(.meta).foregroundStyle(Surface.meta).padding(12) }
             ForEach(suggest.candidates, id: \.selectorID) { candidate in
+                let tint = AppAccent(candidate.appKey)
                 Button { onTap(candidate.selectorID) } label: {
                     HStack(spacing: 12) {
+                        CentraidIconView(iconKey: candidate.icon, tint: tint.fill, size: 15)
+                            .frame(width: 30, height: 30)
+                            .background(
+                                tint.tint ?? tint.wash(dark: colorScheme == .dark),
+                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            )
                         Text(candidate.title)
                             .kitType(.row)
+                            .fontWeight(.medium)
                             .foregroundStyle(Surface.ink)
                             .lineLimit(1)
                         Spacer(minLength: 0)

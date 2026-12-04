@@ -48,12 +48,11 @@
 //! (`revision.body`, [`CONTENT`]). [`version_state`] puts both back, so there is one state and one
 //! place each fact is kept. A commit that leaves a note's words as they
 //! were (a title or notebook edit) copies none: that version carries no `note.body`, and a reader
-//! takes the words from the next newer version that holds them, else from the note itself. If a
-//! later body edit arrives in that quiet session, it starts a new version so the earlier version
-//! can still reconstruct the original words without mutating history. Later body saves in the
-//! session fold into that new version normally.
+//! takes the words from the next newer version that holds them, else from the note itself. A
+//! quiet save's version never leaves the words out, so a later body edit in its session folds
+//! into it: one editing session is one version whichever field the visit changes first.
 //!
-//! ## Quiet saves fold with one body-preservation boundary
+//! ## Quiet saves fold
 //!
 //! A QUIET save (an editor's autosave, which the caller says it is: `Command::quiet`, never
 //! inferred from a name) that continues the session of the newest version writes nothing: that
@@ -64,11 +63,7 @@
 //! cell changed. Any act that offers an Undo is not quiet, so it is a version of its own and ends
 //! the session on both sides; a restore is never quiet, whatever its caller said. An Undo
 //! (`history.restore_many` at the newest version) writes no version: it removes the version the
-//! undone change wrote (`unwind`). A fold moves
-//! `revision.touched_at` and nothing else. The
-//! exception for a note whose newest quiet version elides its body is deliberate: the first later
-//! body change starts a new version to preserve the words needed by the earlier state, and
-//! subsequent body saves fold into that new version.
+//! undone change wrote (`unwind`). A fold moves `revision.touched_at` and nothing else.
 //!
 //! A trashed record offers no "Earlier versions" entry ([`offered`]); its versions are kept and the
 //! entry returns with the record.
@@ -172,6 +167,8 @@ pub(crate) struct CommitTouched {
     pub stamp: BTreeSet<String>,
     /// Entities owed a search re-index and alert refresh.
     pub reindex: BTreeSet<String>,
+    pub occurrences: BTreeSet<(String, String)>,
+    pub search_metadata: BTreeSet<String>,
     /// Entities whose canonical history state may have changed (or that were born).
     pub history: BTreeSet<String>,
 }
@@ -207,22 +204,6 @@ fn read_touch_row(
             Ok((id, values))
         })
         .optional()?)
-}
-
-fn mark_edge(rel: &str, from_id: String, to_id: String, reindex: &mut BTreeSet<String>) {
-    match rel {
-        "contains" | "about" | "with" => {
-            reindex.insert(to_id);
-        }
-        "tagged" => {
-            reindex.insert(from_id);
-        }
-        "related" => {
-            reindex.insert(from_id);
-            reindex.insert(to_id);
-        }
-        _ => {}
-    }
 }
 
 /// Resolve row-level `update_hook` events recorded during a commit into `updated_at` stamps,
@@ -269,122 +250,98 @@ pub(crate) fn resolve_touched(
                     out.history.insert(id);
                 }
                 if events.updated {
-                    type EntityCols = (String, String, Option<String>, Option<i64>, Option<i64>);
+                    struct EntityCols {
+                        id: String,
+                        title: String,
+                        parent_id: Option<String>,
+                        deleted_at: Option<i64>,
+                        purge_at: Option<i64>,
+                        starred_at: Option<i64>,
+                        updated_at: i64,
+                    }
                     let query = |conn: &Connection| -> Result<Option<EntityCols>> {
                         Ok(conn
                             .prepare_cached(
-                                "SELECT id, title, parent_id, deleted_at, purge_at
+                                "SELECT id, title, parent_id, deleted_at, purge_at, starred_at, updated_at
                                    FROM entity WHERE rowid = ?1",
                             )?
                             .query_row([rowid], |row| {
-                                Ok((
-                                    crate::id::get_id(row, 0)?,
-                                    row.get(1)?,
-                                    crate::id::get_opt_id(row, 2)?,
-                                    row.get(3)?,
-                                    row.get(4)?,
-                                ))
+                                Ok(EntityCols {
+                                    id: crate::id::get_id(row, 0)?,
+                                    title: row.get(1)?,
+                                    parent_id: crate::id::get_opt_id(row, 2)?,
+                                    deleted_at: row.get(3)?,
+                                    purge_at: row.get(4)?,
+                                    starred_at: row.get(5)?,
+                                    updated_at: row.get(6)?,
+                                })
                             })
                             .optional()?)
                     };
                     match (query(snapshot)?, query(writer)?) {
                         (Some(s), Some(w)) => {
-                            if s.1 != w.1 || s.2 != w.2 {
-                                out.history.insert(w.0.clone());
-                                out.stamp.insert(w.0.clone());
-                                out.reindex.insert(w.0);
-                            } else if s.3 != w.3 || s.4 != w.4 {
-                                out.reindex.insert(w.0);
+                            if s.title != w.title || s.parent_id != w.parent_id {
+                                out.history.insert(w.id.clone());
+                                out.stamp.insert(w.id.clone());
+                                out.reindex.insert(w.id);
+                            } else if s.deleted_at != w.deleted_at || s.purge_at != w.purge_at {
+                                out.reindex.insert(w.id);
+                            } else if s.starred_at != w.starred_at || s.updated_at != w.updated_at {
+                                out.search_metadata.insert(w.id);
                             }
                         }
                         (None, Some(w)) => {
-                            born.insert(w.0.clone());
-                            out.reindex.insert(w.0.clone());
-                            out.history.insert(w.0);
+                            born.insert(w.id.clone());
+                            out.reindex.insert(w.id.clone());
+                            out.history.insert(w.id);
                         }
                         (Some(s), None) => {
-                            out.reindex.insert(s.0.clone());
-                            out.history.insert(s.0);
+                            out.reindex.insert(s.id.clone());
+                            out.history.insert(s.id);
                         }
                         (None, None) => {}
                     }
                 }
             }
-            "edge" => {
-                type EdgeRow = (String, String, String, String);
-                let query = |conn: &Connection| -> Result<Option<EdgeRow>> {
-                    Ok(conn
-                        .prepare_cached(
-                            "SELECT rel, from_id, to_id, label_id FROM edge WHERE rowid = ?1",
-                        )?
-                        .query_row([rowid], |row| {
-                            Ok((
-                                row.get(0)?,
-                                crate::id::get_id(row, 1)?,
-                                crate::id::get_id(row, 2)?,
-                                crate::id::get_label_id(row, 3)?,
-                            ))
-                        })
-                        .optional()?)
-                };
-                if events.inserted
-                    && let Some((rel, from_id, to_id, _)) = query(writer)?
-                {
-                    mark_edge(&rel, from_id, to_id, &mut out.reindex);
-                }
-                if events.deleted
-                    && let Some((rel, from_id, to_id, _)) = query(snapshot)?
-                {
-                    mark_edge(&rel, from_id, to_id, &mut out.reindex);
-                }
-                if events.updated
-                    && let (Some(s), Some(w)) = (query(snapshot)?, query(writer)?)
-                    && w.0 == "related"
-                    && s.3 != w.3
-                {
-                    out.reindex.insert(w.1);
-                    out.reindex.insert(w.2);
-                }
-            }
             "occurrence" => {
-                if (events.inserted || events.updated)
-                    && let Some(id) = read_entity_id(
-                        writer,
-                        "SELECT series_id FROM occurrence WHERE rowid = ?1",
-                        rowid,
-                    )?
+                for conn in [
+                    (events.inserted || events.updated, writer),
+                    (events.deleted || events.updated, snapshot),
+                ]
+                .into_iter()
+                .filter_map(|(changed, conn)| changed.then_some(conn))
                 {
-                    out.reindex.insert(id);
-                }
-                if (events.deleted || events.updated)
-                    && let Some(id) = read_entity_id(
-                        snapshot,
-                        "SELECT series_id FROM occurrence WHERE rowid = ?1",
-                        rowid,
-                    )?
-                {
-                    out.reindex.insert(id);
+                    if let Some((series, start)) = conn
+                        .prepare_cached(
+                            "SELECT series_id, original_start FROM occurrence WHERE rowid = ?1",
+                        )?
+                        .query_row([rowid], |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)))
+                        .optional()?
+                    {
+                        out.reindex.insert(series.clone());
+                        out.occurrences.insert((series, start));
+                    }
                 }
             }
             "source" => {
-                type SourceRow = (Option<String>, Option<i64>, Option<String>);
+                type SourceRow = (Option<String>, Option<i64>, Option<String>, Option<String>);
                 let query = |conn: &Connection| -> Result<Option<SourceRow>> {
                     Ok(conn
                         .prepare_cached(
-                            "SELECT stated, gone_at, entity_id FROM source WHERE rowid = ?1",
+                            "SELECT stated, gone_at, entity_id, stated_title FROM source WHERE rowid = ?1",
                         )?
                         .query_row([rowid], |row| {
-                            Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?))
+                            Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?,row.get(3)?))
                         })
                         .optional()?)
                 };
                 if events.inserted
-                    && let Some((_, _, Some(eid))) = query(writer)?
+                    && let Some((_, _, Some(eid), _)) = query(writer)?
                 {
                     out.reindex.insert(eid);
                 }
                 if events.deleted
-                    && let Some((_, _, Some(eid))) = query(snapshot)?
+                    && let Some((_, _, Some(eid), _)) = query(snapshot)?
                 {
                     out.reindex.insert(eid);
                 }
@@ -603,9 +560,7 @@ pub const SESSION_CAP_MS: i64 = 60 * 60 * 1000;
 /// act that offers one in between has ended the session on both sides) by the same actor (and,
 /// for a store, the same origin), the command is not the history's own, no secret was sealed
 /// anew, the last commit of the session was at most [`SESSION_IDLE_MS`] ago and its first at most
-/// [`SESSION_CAP_MS`] ago. A note body that would become unrecoverable starts a new version; the
-/// immutable earlier revision keeps using the newer revision's body as its source. Only
-/// `touched_at` moves on the version a save folds into.
+/// [`SESSION_CAP_MS`] ago. Only `touched_at` moves on the version a save folds into.
 pub(crate) fn folds(
     connection: &Connection,
     id: &str,
@@ -673,9 +628,9 @@ pub(crate) fn folds(
     Ok(true)
 }
 
-/// A note's body can be elided from a title-only version because the live note still has those
-/// words. If a later body edit tried to fold into that session, the body would no longer be live
-/// and could not be reconstructed. Keep that edit as a new version instead.
+/// A version a quiet save wrote before quiet versions kept their words may have left them out: if
+/// a later body edit folded into it, the words would no longer be live and could not be
+/// reconstructed, so that edit is a version of its own.
 fn note_body_would_be_lost(before: &Json, after: &Json, body_elided: bool) -> bool {
     if !body_elided {
         return false;
@@ -751,7 +706,7 @@ pub(crate) fn keep(
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let origin_bytes = crate::id::parse_opt_id_bytes(settling.actor.origin_id())?;
     let mut parsed = state.clone();
-    let words_unchanged = {
+    let words_unchanged = !settling.quiet && {
         let now_words = after.pointer("/note/body");
         now_words.is_some() && parsed.pointer("/note/body") == now_words
     };

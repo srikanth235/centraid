@@ -9,16 +9,7 @@
 //! Locale data is a small table (separators and symbol placement for the
 //! languages the product speaks), not a CLDR dependency.
 
-/// The ISO 4217 minor-unit exponent for the codes a member plausibly holds; an unlisted code is 2.
-pub fn minor_units(code: &str) -> u8 {
-    match code {
-        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
-        | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
-        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
-        "CLF" | "UYW" => 4,
-        _ => 2,
-    }
-}
+pub use centraid_ontology::money::minor_units;
 
 /// An amount as the vault states it: minor units, an ISO 4217 code and the
 /// code's exponent.

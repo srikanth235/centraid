@@ -480,7 +480,7 @@ fn notes_list_editor_notebooks_journal_and_tag_merge() {
             kind: Some(wire::room_canvas_event::Kind::NoteTrigger(
                 wire::RoomNoteTriggered {
                     trigger: "@".to_owned(),
-                    query: "Pri".to_owned(),
+                    query: "Tri".to_owned(),
                 },
             )),
         }),
@@ -502,6 +502,7 @@ fn notes_list_editor_notebooks_journal_and_tag_merge() {
                     body: "Updated body text.".to_owned(),
                     seq: 1,
                     base_revision_id: String::new(),
+                    caret: 0,
                 },
             )),
         }),
@@ -735,27 +736,21 @@ fn docs_boards_band_filters_folder_path_detail_and_editor() {
         "{pdf_detail}"
     );
 
-    let no_text = open(
-        &handle,
-        &format!("docs/doc/{DOC_FOLDER_ID}/edit"),
-        "docs",
-        false,
-    );
-    let no_text = snapshot::render(no_text.room.as_ref().expect("no text"));
-    assert!(
-        no_text.contains("This document has no text to edit."),
-        "{no_text}"
-    );
+    assert!(!pdf_detail.contains("body/edit"), "{pdf_detail}");
 
-    let editor = open(
-        &handle,
-        &format!("docs/doc/{DOC_TOP_ID}/edit"),
-        "docs",
-        false,
+    let page = open(&handle, &format!("docs/doc/{DOC_TOP_ID}"), "docs", false);
+    let page_text = snapshot::render(page.room.as_ref().expect("text page"));
+    assert!(page_text.contains("body/edit"), "{page_text}");
+    assert!(!page_text.contains("row \"Edit\""), "{page_text}");
+    let editing = send(&handle, page.instance, tap("body/edit"));
+    let editing = snapshot::render(
+        editing
+            .last()
+            .and_then(|shown| shown.room.as_ref())
+            .expect("editing page"),
     );
-    let editor_text = snapshot::render(editor.room.as_ref().expect("editor"));
-    assert!(editor_text.contains("title=\"Edit\""), "{editor_text}");
-    assert!(editor_text.contains("Version 2"), "{editor_text}");
+    assert!(editing.contains("title=\"Saved\""), "{editing}");
+    assert!(editing.contains("back \"Done\""), "{editing}");
 }
 
 #[test]
@@ -820,7 +815,7 @@ fn photos_s12_zoom_viewer_slideshow_albums_places_and_unbacked_warning() {
     let viewer_room = viewer.room.expect("photo viewer");
     let viewer_text = snapshot::render(&viewer_room);
     assert!(
-        viewer_text.contains(&format!("previous={PHOTO_VIDEO_ID:?}")),
+        viewer_text.contains(&format!("next={PHOTO_VIDEO_ID:?}")),
         "viewer neighbours are owner photo IDs, not blob hashes:\n{viewer_text}"
     );
     assert!(
@@ -975,7 +970,7 @@ fn photo_grid_and_viewer_refs_resolve_through_content_urls() {
     let grid = ready_blocks(&library_room)
         .iter()
         .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid),
+            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid.as_ref()),
             _ => None,
         })
         .expect("photo grid");
@@ -1000,7 +995,7 @@ fn photo_grid_and_viewer_refs_resolve_through_content_urls() {
     let viewer_grid = ready_blocks(viewer.room.as_ref().unwrap())
         .iter()
         .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid),
+            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid.as_ref()),
             _ => None,
         })
         .expect("photo viewer grid");
@@ -1072,16 +1067,16 @@ fn note_menu_carries_attachments_and_links_as_counted_sheets() {
         "the menu offers Linked to:\n{text}"
     );
     assert!(
-        text.contains(r#"item "Earlier versions" secondary="1""#),
-        "the menu counts earlier versions:\n{text}"
+        text.contains(r#"item "History" secondary="1""#),
+        "the menu counts the versions in History:\n{text}"
     );
     assert!(
         !text.contains("attachments \"Attachments"),
         "attachments and links live behind the menu, not in the editor body:\n{text}"
     );
     assert!(
-        text.contains(r#"earlier_versions "1 earlier version" count=1"#),
-        "the page carries the shared Earlier versions block, as every app's item page does:\n{text}"
+        !text.contains("earlier_versions"),
+        "a note's history is a row of its menu, not a row in the page:\n{text}"
     );
 
     let sheet = open(
@@ -1169,6 +1164,7 @@ fn autosave_says_saved_without_a_status_line() {
                     body: "New words.".to_owned(),
                     seq: 1,
                     base_revision_id: String::new(),
+                    caret: 0,
                 },
             )),
         }),
@@ -1343,4 +1339,310 @@ fn a_note_about_someone_says_so_and_filters_by_it() {
         "{}",
         header.subtitle
     );
+}
+
+#[test]
+fn an_at_typed_after_an_edit_still_suggests() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_all(&handle);
+    let shown = open(
+        &handle,
+        &format!("notes/note/{NOTE_STARRED_ID}"),
+        "home",
+        false,
+    );
+    let canvas = |kind| {
+        wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+            selector_id: "editor".to_owned(),
+            kind: Some(kind),
+        })
+    };
+    send(
+        &handle,
+        shown.instance,
+        canvas(wire::room_canvas_event::Kind::NoteEdit(
+            wire::RoomNoteEdited {
+                title: "Trip Plan".to_owned(),
+                body: "See [[Trip Plan]]. Ask @Tri".to_owned(),
+                seq: 1,
+                base_revision_id: String::new(),
+                caret: 0,
+            },
+        )),
+    );
+    let after = send(
+        &handle,
+        shown.instance,
+        canvas(wire::room_canvas_event::Kind::NoteTrigger(
+            wire::RoomNoteTriggered {
+                trigger: "@".to_owned(),
+                query: "Tri".to_owned(),
+            },
+        )),
+    );
+    let text = after
+        .iter()
+        .filter_map(|shown| shown.room.as_ref())
+        .map(snapshot::render)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+    assert!(text.contains("Trip Plan"), "{text}");
+    let pick = find_selector(&text, "suggest/");
+    let picked = send(&handle, shown.instance, tap(&pick));
+    let text = picked
+        .iter()
+        .filter_map(|shown| shown.room.as_ref())
+        .map(snapshot::render)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+    assert!(
+        text.contains("See [[Trip Plan]]. Ask [[Trip Plan]]"),
+        "{text}"
+    );
+}
+
+#[test]
+fn every_at_query_keeps_the_editor_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_all(&handle);
+    for n in 0..25 {
+        cmd(
+            &handle,
+            "person.add",
+            json!({ "id": format!("01900000-0000-7000-8000-0000000097{n:02}"), "title": format!("Lia {n:02}") }),
+            &format!("seed-lia-{n}"),
+        );
+    }
+    let shown = open(
+        &handle,
+        &format!("notes/note/{NOTE_STARRED_ID}"),
+        "home",
+        false,
+    );
+    let canvas = |kind| {
+        wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+            selector_id: "editor".to_owned(),
+            kind: Some(kind),
+        })
+    };
+    for (seq, query) in ["", "L", "Li"].into_iter().enumerate() {
+        send(
+            &handle,
+            shown.instance,
+            canvas(wire::room_canvas_event::Kind::NoteEdit(
+                wire::RoomNoteEdited {
+                    title: "Trip Plan".to_owned(),
+                    body: format!("Ask @{query}"),
+                    seq: seq as u64 + 1,
+                    base_revision_id: String::new(),
+                    caret: 0,
+                },
+            )),
+        );
+        let after = send(
+            &handle,
+            shown.instance,
+            canvas(wire::room_canvas_event::Kind::NoteTrigger(
+                wire::RoomNoteTriggered {
+                    trigger: "@".to_owned(),
+                    query: query.to_owned(),
+                },
+            )),
+        );
+        let text = after
+            .iter()
+            .filter_map(|shown| shown.room.as_ref())
+            .map(snapshot::render)
+            .collect::<Vec<_>>()
+            .join("\n---\n");
+        assert!(!text.contains("Couldn't read"), "query {query:?}:\n{text}");
+        assert!(text.contains("suggest"), "query {query:?}:\n{text}");
+    }
+}
+
+#[test]
+fn a_pdf_shows_itself_on_its_card_and_page_and_opens_full_screen() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let _video_hash = seed_all(&handle);
+
+    let recents = open(&handle, "docs", "home", true);
+    let cards: Vec<&wire::RoomDocCard> = ready_blocks(recents.room.as_ref().expect("recents"))
+        .iter()
+        .flat_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Section(section)) => section.blocks.iter().collect(),
+            _ => vec![block],
+        })
+        .filter_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::DocCards(cards)) => Some(&cards.cards),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(
+        cards.iter().any(|card| card.title.ends_with(".pdf")),
+        "recents draws a PDF's card"
+    );
+    for card in &cards {
+        let pdf = card.title.ends_with(".pdf");
+        assert_eq!(
+            card.thumb.is_some(),
+            pdf,
+            "{}: {:?}",
+            card.title,
+            card.thumb
+        );
+    }
+
+    let detail = open(&handle, &format!("docs/doc/{DOC_FOLDER_ID}"), "docs", false);
+    let media = match ready_blocks(detail.room.as_ref().expect("pdf detail"))
+        .first()
+        .and_then(|block| block.kind.as_ref())
+    {
+        Some(wire::room_block::Kind::Media(media)) => media.clone(),
+        other => panic!("the page leads with the document itself: {other:?}"),
+    };
+    assert_eq!(media.kind, wire::RoomMediaKind::File as i32);
+    assert_eq!(
+        media.thumb.as_ref().map(|thumb| thumb.r#ref.as_str()),
+        Some(DOC_FOLDER_ID)
+    );
+
+    let opened = room_response(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: detail.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(tap(&media.selector_id)),
+            }),
+        }),
+    );
+    let Some(wire::shell_effect::Kind::PreviewFile(preview)) = opened
+        .effects
+        .first()
+        .and_then(|effect| effect.kind.clone())
+    else {
+        panic!("a tap asks the phone's viewer: {:?}", opened.effects);
+    };
+    assert_eq!(preview.name, "W-2 Form.pdf");
+    assert_eq!(preview.media_type, "application/pdf");
+    assert!(
+        std::path::Path::new(&preview.path).is_file(),
+        "{}",
+        preview.path
+    );
+
+    let text = open(&handle, &format!("docs/doc/{DOC_TOP_ID}"), "docs", false);
+    assert!(
+        !ready_blocks(text.room.as_ref().expect("text detail"))
+            .iter()
+            .any(|block| matches!(block.kind, Some(wire::room_block::Kind::Media(_)))),
+        "a text document draws its words, not a preview"
+    );
+}
+
+fn rendered(shown: &[wire::RoomShown]) -> String {
+    shown
+        .iter()
+        .filter_map(|shown| shown.room.as_ref())
+        .map(snapshot::render)
+        .collect::<Vec<_>>()
+        .join("\n---\n")
+}
+
+#[test]
+fn a_persons_prose_takes_a_mention_and_their_name_does_not() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_all(&handle);
+    let ada = "01900000-0000-7000-8000-000000009801";
+    cmd(
+        &handle,
+        "person.add",
+        json!({ "id": ada, "title": "Ada Lindell" }),
+        "seed-ada",
+    );
+    let editor = open(&handle, &format!("person/{ada}/edit"), "home", false);
+
+    let named = rendered(&send(
+        &handle,
+        editor.instance,
+        text_change("field/name", 1, "Ada @Pri"),
+    ));
+    assert!(!named.contains("mention:"), "{named}");
+    send(
+        &handle,
+        editor.instance,
+        text_change("field/name", 2, "Ada Lindell"),
+    );
+
+    let typed = rendered(&send(
+        &handle,
+        editor.instance,
+        text_change("field/role", 1, "Friend of @Pri"),
+    ));
+    let pick = find_selector(&typed, "mention:role/");
+    assert!(typed.contains("Priya Nair"), "{typed}");
+    let picked = rendered(&send(&handle, editor.instance, tap(&pick)));
+    assert!(picked.contains("Friend of [[Priya Nair]]"), "{picked}");
+    assert!(!picked.contains("mention:role/"), "{picked}");
+    send(&handle, editor.instance, tap("form/save"));
+
+    let priya = open(&handle, &format!("person/{PERSON_ID}"), "home", false);
+    let page = snapshot::render(priya.room.as_ref().expect("person page"));
+    assert!(page.contains("Ada Lindell"), "{page}");
+}
+
+#[test]
+fn a_text_document_is_edited_in_place_and_its_words_take_a_mention() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_all(&handle);
+    let page = open(&handle, &format!("docs/doc/{DOC_TOP_ID}"), "docs", false);
+    let editing = send(&handle, page.instance, tap("body/edit"));
+    let text = rendered(&editing);
+    assert!(text.contains("body_only"), "{text}");
+    let canvas = |kind| {
+        wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+            selector_id: "editor".to_owned(),
+            kind: Some(kind),
+        })
+    };
+    send(
+        &handle,
+        page.instance,
+        canvas(wire::room_canvas_event::Kind::NoteEdit(
+            wire::RoomNoteEdited {
+                title: String::new(),
+                body: "Monthly rent due on the first. Ask @Pri".to_owned(),
+                seq: 1,
+                base_revision_id: String::new(),
+                caret: 0,
+            },
+        )),
+    );
+    let sheet = rendered(&send(
+        &handle,
+        page.instance,
+        canvas(wire::room_canvas_event::Kind::NoteTrigger(
+            wire::RoomNoteTriggered {
+                trigger: "@".to_owned(),
+                query: "Pri".to_owned(),
+            },
+        )),
+    ));
+    let pick = find_selector(&sheet, "suggest/");
+    let picked = rendered(&send(&handle, page.instance, tap(&pick)));
+    assert!(
+        picked.contains("Ask [[Priya Nair]]"),
+        "the pick is saved in the words: {picked}"
+    );
+    let done = rendered(&send(&handle, page.instance, tap("back")));
+    assert!(done.contains("#body/edit"), "{done}");
+
+    let priya = open(&handle, &format!("person/{PERSON_ID}"), "home", false);
+    let person_page = snapshot::render(priya.room.as_ref().expect("person page"));
+    assert!(person_page.contains("Lease Summary"), "{person_page}");
 }

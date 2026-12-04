@@ -562,7 +562,7 @@ fn photo_picker_saves_an_edited_copy_with_source_moment_place_and_cancel_safety(
         .blocks
         .iter()
         .filter_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid),
+            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid.as_ref()),
             _ => None,
         })
         .flat_map(|grid| grid.sections.iter())

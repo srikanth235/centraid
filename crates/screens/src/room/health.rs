@@ -190,7 +190,7 @@ fn quantity_pref(units: Units) -> crate::kit::quantity::UnitsPref {
     }
 }
 
-fn metric_label(metric: &str) -> String {
+pub(crate) fn metric_label(metric: &str) -> String {
     match metric {
         "steps" => words::metric_steps(EN),
         "sleep_min" => words::metric_sleep(EN),
@@ -469,78 +469,18 @@ fn summary_failed(b: &mut Build<'_>, refused: &str) -> wire::Room {
     room(wire::RoomKind::AppPlace, HEALTH)
         .title(&words::tab_summary(EN))
         .band(health_band(b, HEALTH))
+        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
         .failed(&mut b.sel, refused, &shared::kit_retry(EN))
         .build()
 }
 
 /// Summary's in-place search: the metrics whose names match, then the matching workouts.
 fn summary_search(b: &mut Build<'_>, query: &str) -> wire::Room {
-    if let Err(sentence) = search_view::load(b.ui, b.door, &["workout"], query) {
+    if let Err(sentence) = search_view::load(b.ui, b.door, &["workout", "metric"], query) {
         return summary_failed(b, &sentence);
     }
-    let needle = query.to_lowercase();
-    let mut rows: Vec<wire::RoomBlock> = SUMMARY_METRICS
-        .iter()
-        .filter(|metric| metric_label(metric).to_lowercase().contains(&needle))
-        .map(|metric| {
-            blocks::row(
-                &mut b.sel,
-                &format!("search/metric/{metric}"),
-                &metric_label(metric),
-                Handler::Open(format!("health/metric/{metric}")),
-            )
-            .mark(blocks::glyph_mark(metric_icon(metric), "app.health"))
-            .trailing(&words::search_kind_metric(EN), wire::RoomTone::Neutral)
-            .chevron()
-            .into_block()
-        })
-        .collect();
-    let workout_word = super::home::kind_label("workout");
-    for target in b.ui.search_hits().to_vec() {
-        let (meta, open) = if target.in_earlier_version {
-            (
-                shared::search_in_earlier_version(EN),
-                super::home::route_for_versions(&target.entity, &target.id),
-            )
-        } else {
-            (
-                String::new(),
-                super::home::route_for_entity(&target.entity, &target.id),
-            )
-        };
-        let workout = b
-            .run(&reads::WORKOUT_BY_ID, &Args::new().text("id", &target.id))
-            .ok()
-            .and_then(|answer| answer.rows.into_iter().next());
-        let title = match workout {
-            Some(workout) => {
-                let kind = b
-                    .run(
-                        &entity_reads::META_BY_ID,
-                        &Args::new().text("id", &workout.type_id),
-                    )
-                    .ok()
-                    .and_then(|answer| answer.rows.into_iter().next())
-                    .map_or_else(|| target.title.clone(), |meta| meta.title);
-                workout_name(b.door, &workout.title, &kind, &workout.starts)
-            }
-            None => target.title.clone(),
-        };
-        rows.push(
-            blocks::row(
-                &mut b.sel,
-                &format!("search/hit/{}", target.id),
-                &title,
-                Handler::Open(open),
-            )
-            .meta(&meta)
-            .mark(blocks::glyph_mark("Gym", "app.health"))
-            .trailing(&workout_word, wire::RoomTone::Neutral)
-            .chevron()
-            .into_block(),
-        );
-    }
-    let content = if rows.is_empty() {
+    let rows = search_view::rows(&mut b.sel, b.ui, false);
+    let content = if rows.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
         vec![blocks::empty(
             glyph("Search", "app.health"),
             &words::empty_search_title(EN),
@@ -548,22 +488,14 @@ fn summary_search(b: &mut Build<'_>, query: &str) -> wire::Room {
             None,
         )]
     } else {
-        let mut section = blocks::section(&mut b.sel, "search/results", "").blocks(rows);
-        if b.ui.search_next().is_some() {
-            section = section.next_page(&mut b.sel, "search/more");
-        }
-        vec![section.into_block()]
+        rows
     };
-    let mut built = room(wire::RoomKind::AppPlace, HEALTH)
+    room(wire::RoomKind::AppPlace, HEALTH)
         .title(&words::tab_summary(EN))
         .band(health_band(b, HEALTH))
         .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
         .ready(content)
-        .build();
-    if let Some(search) = built.search.as_mut() {
-        search_view::decorate(&mut b.sel, search, b.ui);
-    }
-    built
+        .build()
 }
 
 impl RoomScreen for SummaryRoom {
@@ -1965,6 +1897,7 @@ impl RoomScreen for WorkoutsRoom {
                 return room(wire::RoomKind::AppPlace, WORKOUTS)
                     .title(&words::workouts_title(EN))
                     .band(health_band(b, WORKOUTS))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
@@ -1988,7 +1921,7 @@ impl RoomScreen for WorkoutsRoom {
             let unstar = workout_search_unstar(b, &picked);
             let actions = workout_selection_actions(&mut b.sel, &picked, unstar);
             let selected_count = shared::selected_count(EN, picked.len() as u64);
-            let mut built = room(wire::RoomKind::AppPlace, WORKOUTS)
+            return room(wire::RoomKind::AppPlace, WORKOUTS)
                 .title(&words::workouts_title(EN))
                 .key(
                     &mut b.sel,
@@ -2003,10 +1936,6 @@ impl RoomScreen for WorkoutsRoom {
                 .selection(&mut b.sel, b.ui, &selected_count, actions)
                 .ready(content)
                 .build();
-            if let Some(search) = built.search.as_mut() {
-                search_view::decorate(&mut b.sel, search, b.ui);
-            }
-            return built;
         }
         let units = member_units(b.door);
         let page = match b.reload(&reads::WORKOUTS, &Args::new(), self.page_size()) {
@@ -2178,6 +2107,7 @@ impl RoomScreen for WorkoutsRoom {
                 Handler::Open(NEW_WORKOUT.to_owned()),
             )
             .band(health_band(b, WORKOUTS))
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &selected_count, selection)
             .ready(blocks_out)
             .build()
@@ -3560,6 +3490,7 @@ impl RoomScreen for ReadingForm {
             )
             .build()
         });
+        let context_sheet = super::mention::take(b, "context");
         form_fields.push(
             form::text(
                 &mut b.sel,
@@ -3570,6 +3501,7 @@ impl RoomScreen for ReadingForm {
                 "",
                 120,
             )
+            .mentions(context_sheet)
             .build(),
         );
 
@@ -3599,6 +3531,10 @@ impl RoomScreen for ReadingForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if super::mention::pick(&mut e.ui.fields, "context", tag).is_some() {
+            self.dirty = true;
+            return Outcome::default();
+        }
         if tag == "reading:cancel" {
             if self.dirty || self.drafted {
                 self.confirm_discard = true;
@@ -3696,6 +3632,7 @@ impl RoomScreen for ReadingForm {
         } else if self.id.is_some() {
             obj.insert("context".to_owned(), Value::Null);
         }
+        obj.insert("mentions".to_owned(), e.ui.fields.pins("context"));
         let act = if let Some(id) = &self.id {
             obj.insert("id".to_owned(), Value::String(id.clone()));
             let Some(rev) = self.expected_rev else {

@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,13 +16,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -35,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.Room
+import centraid.core.v1.RoomBack
 import centraid.core.v1.RoomBand
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomCalendarView
@@ -72,6 +73,7 @@ import centraid.core.v1.RoomFilterMenu
 import centraid.core.v1.RoomHeader
 import centraid.core.v1.RoomKey
 import centraid.core.v1.RoomKeyRole
+import centraid.core.v1.RoomMenuItem
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomSearch
 import centraid.core.v1.RoomSelection
@@ -86,6 +88,9 @@ import dev.centraid.android.kit.BandSearchKey
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.FailureView
 import dev.centraid.android.kit.IconKey
+import dev.centraid.android.kit.InkButton
+import centraid.core.v1.RoomPhotoZoom
+import centraid.core.v1.RoomPhotoZoomed
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitLink
 import dev.centraid.android.kit.KitPillButton
@@ -118,7 +123,37 @@ import androidx.compose.runtime.CompositionLocalProvider
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+
+internal val LocalSearchPhotoPaths = compositionLocalOf { emptyMap<String, String>() }
+
+@Composable
+private fun rememberSearchPhotoPaths(room: Room): Map<String, String> {
+    val search = room.search
+    if (search == null || !search.open_ || search.term.isBlank()) return emptyMap()
+    val blocks = room.ready?.blocks.orEmpty()
+    // The resolver accepts only the latest lookup in a room, so all result sections share a batch.
+    val refs = remember(blocks) {
+        blocks.asSequence()
+            .flatMap { it.section?.blocks.orEmpty().asSequence() }
+            .mapNotNull { it.row?.mark?.thumb?.ref }
+            .filter(::shouldResolvePhotoReference)
+            .distinct()
+            .toList()
+    }
+    val resolver = LocalRoomPhotoContentResolver.current
+    var paths by remember(resolver.scopeKey) { mutableStateOf(emptyMap<String, String>()) }
+    LaunchedEffect(resolver.scopeKey, refs) {
+        val retained = paths.filterKeys(refs.toSet()::contains)
+        val missing = refs.filterNot(retained::containsKey)
+        paths = if (resolver.scopeKey.isNotEmpty() && missing.isNotEmpty()) {
+            retained + resolver.resolve(missing)
+        } else {
+            retained
+        }
+    }
+    return paths
+}
 
 @Composable
 internal fun RoomView(
@@ -135,6 +170,7 @@ internal fun RoomView(
         if (canCaptureBackdrop) HazeState(initialBlurEnabled = true) else null
     }
     CompositionLocalProvider(
+        LocalSearchPhotoPaths provides rememberSearchPhotoPaths(room),
         LocalAppAccentId provides room.hue_key,
         LocalBandHazeState provides hazeState,
         LocalBandOpaqueFallback provides room.secure,
@@ -175,7 +211,22 @@ private fun RoomStandardLayout(
     val isEditor = room.kind == RoomKind.ROOM_KIND_EDITOR
     val showBand = !isEditor && room.band != null && room.selection?.on != true && room.search?.open_ != true
     val listState = rememberLazyListState()
+    val photoAway = remember(room.key) { mutableStateOf(false) }
+    val photoDate = remember(room.key) { mutableStateOf("") }
+    val photoLibrary = room.ready?.blocks?.firstOrNull()?.photo_grid?.let { it.library && it.viewer == null } == true
     val readyBlocks = room.ready?.blocks.orEmpty()
+    val search = room.search?.takeIf { it.open_ }
+    val recents = search?.recent.orEmpty()
+    val containers = search?.containers.orEmpty()
+    val ask = search?.ask
+    val anchors = remember(recents, containers, readyBlocks, ask?.selector_id) {
+        buildList {
+            recents.mapTo(this) { it.selector_id }
+            containers.mapTo(this) { it.selector_id }
+            readyBlocks.mapTo(this) { it.selectorIdOf() }
+            ask?.let { add(it.selector_id) }
+        }
+    }
     var footerHeightPx by remember(room.key) { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val fullWidthCanvas = readyBlocks.any { block ->
@@ -183,53 +234,71 @@ private fun RoomStandardLayout(
             (block.calendar_grid != null && block.calendar_grid!!.view != RoomCalendarView.ROOM_CALENDAR_VIEW_LIST)
     }
 
-    LaunchedEffect(room.restore) {
+    LaunchedEffect(room.restore, anchors) {
         val place = room.restore ?: return@LaunchedEffect
         if (place.anchor_selector_id.isEmpty()) return@LaunchedEffect
-        val index = readyBlocks.indexOfFirst { it.selectorIdOf() == place.anchor_selector_id }
+        val index = anchors.indexOf(place.anchor_selector_id)
         if (index >= 0) {
-            listState.scrollToItem(index, 0)
+            listState.scrollToItem(index)
+            if (place.anchor_fraction_milli > 0) {
+                val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == place.anchor_selector_id }
+                if (item != null) {
+                    val offset = item.size.toLong() * place.anchor_fraction_milli.coerceAtMost(999) / 1000
+                    listState.scrollToItem(index, offset.toInt())
+                }
+            }
         }
     }
 
-    LaunchedEffect(listState, readyBlocks) {
-        snapshotFlow { listState.isScrollInProgress }
+    LaunchedEffect(listState, anchors) {
+        snapshotFlow {
+            if (listState.isScrollInProgress) return@snapshotFlow null
+            val index = listState.firstVisibleItemIndex
+            val selector = anchors.getOrNull(index)?.takeIf(String::isNotEmpty) ?: return@snapshotFlow null
+            val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index && it.key == selector }
+                ?: return@snapshotFlow null
+            val offset = listState.firstVisibleItemScrollOffset.coerceIn(0, item.size)
+            val fraction = offset.toLong() * 1000 / item.size.coerceAtLeast(1)
+            selector to fraction.coerceAtMost(999).toInt()
+        }
+            .filterNotNull()
             .distinctUntilChanged()
-            .filter { !it }
-            .collect {
-                val first = listState.layoutInfo.visibleItemsInfo.firstOrNull() ?: return@collect
-                val selector = readyBlocks.getOrNull(first.index)?.selectorIdOf().orEmpty()
-                if (selector.isNotEmpty()) {
-                    val fraction = if (first.size > 0) {
-                        ((-first.offset).coerceIn(0, first.size) * 1000) / first.size
-                    } else {
-                        0
-                    }
-                    onScrolled(selector, fraction.coerceIn(0, 999))
-                }
-            }
+            .collect { (selector, fraction) -> onScrolled(selector, fraction) }
     }
 
+    CompositionLocalProvider(
+        LocalPhotoScrollAway provides photoAway,
+        LocalPhotoScrollDate provides photoDate,
+        LocalOverMedia provides photoLibrary,
+    ) {
     Column(
         modifier
             .fillMaxSize()
             .background(Surface.page)
             .testTag("room-${room.key.ifEmpty { room.kind.name.lowercase() }}"),
     ) {
-        val viewerOwnsChrome = room.ready?.blocks?.firstOrNull()?.photo_grid?.viewer?.title?.isNotEmpty() == true
+        val viewerOwnsChrome = room.ready?.blocks?.firstOrNull()?.photo_grid?.viewer?.owns_chrome == true
         val headerSave = if (isEditor) explicitSaveOf(readyBlocks) else null
-        room.header_?.takeIf { !viewerOwnsChrome }?.let { header ->
-            if (headerSave != null) {
-                RoomSheetHeader(header.title, headerSave, header.back?.selector_id.orEmpty(), onTap)
-            } else {
-                RoomHeaderSlot(
-                    kind = room.kind,
-                    header = room.selection?.takeIf { it.on && it.done_selector_id.isNotEmpty() }
-                        ?.let { selectingHeader(header, it) } ?: header,
-                    onTap = onTap,
-                )
+        val headerContent: @Composable () -> Unit = {
+            room.header_?.takeIf { !viewerOwnsChrome }?.let { header ->
+                if (headerSave != null) {
+                    RoomSheetHeader(header.title, headerSave, header.back?.selector_id.orEmpty(), onTap)
+                } else {
+                    val shown = room.selection?.takeIf { it.on && it.done_selector_id.isNotEmpty() }
+                        ?.let { selectingHeader(header, it) } ?: header
+                    RoomHeaderSlot(
+                        kind = room.kind,
+                        header = if (photoLibrary && photoAway.value && photoDate.value.isNotEmpty()) {
+                            shown.copy(subtitle = photoDate.value)
+                        } else {
+                            shown
+                        },
+                        onTap = onTap,
+                    )
+                }
             }
         }
+        if (!photoLibrary) headerContent()
 
         Box(
             Modifier
@@ -249,7 +318,6 @@ private fun RoomStandardLayout(
                     )
                 }
                 else -> {
-                    val search = room.search
                     LazyColumn(
                         state = listState,
                         contentPadding = PaddingValues(
@@ -262,14 +330,18 @@ private fun RoomStandardLayout(
                             .testTag("room-scroll-content")
                             .then(LocalBandHazeState.current?.let { Modifier.hazeSource(it) } ?: Modifier),
                     ) {
-                        if (search != null && search.open_ && search.containers.isNotEmpty()) {
-                            itemsIndexed(
-                                search.containers,
-                                key = { idx, row -> row.selector_id.ifEmpty { "search-container-$idx" } },
-                            ) { idx, row ->
-                                Box(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
-                                    RoomRowBlock(row, onTap, hairline = false)
-                                }
+                        itemsIndexed(
+                            recents,
+                            key = { idx, row -> row.selector_id.ifEmpty { "search-recent-$idx" } },
+                        ) { _, row ->
+                            RoomRowBlock(row, onTap, hairline = false)
+                        }
+                        itemsIndexed(
+                            containers,
+                            key = { idx, row -> row.selector_id.ifEmpty { "search-container-$idx" } },
+                        ) { _, row ->
+                            Box(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
+                                RoomRowBlock(row, onTap, hairline = false)
                             }
                         }
                         itemsIndexed(
@@ -289,15 +361,27 @@ private fun RoomStandardLayout(
                                 )
                             }
                         }
-                        if (search != null && search.open_ && search.ask != null) {
-                            item(key = "search-ask") {
+                        if (ask != null) {
+                            item(key = ask.selector_id.ifEmpty { "search-ask" }) {
                                 Box(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
-                                    RoomRowBlock(search.ask!!, onTap, hairline = false)
+                                    RoomRowBlock(ask, onTap, hairline = false)
                                 }
                             }
                         }
                     }
                 }
+            }
+            if (photoLibrary) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.3f), Color.Transparent),
+                            ),
+                        ),
+                ) { headerContent() }
             }
             Column(
                 Modifier
@@ -314,10 +398,26 @@ private fun RoomStandardLayout(
                 when {
                     room.selection?.on == true -> RoomSelectionSlot(room.selection!!, onTap)
                     room.search?.open_ == true -> RoomSearchSlot(room.search!!, onTap, onChange)
-                    showBand -> RoomBandSlot(room.band!!, onTap)
+                    room.foot != null -> InkButton(
+                        label = room.foot!!.label,
+                        enabled = room.foot!!.enabled,
+                        testTag = room.foot!!.selector_id,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        onPress = { onTap(room.foot!!.selector_id) },
+                    )
+                    showBand -> {
+                        val zoom = room.ready?.blocks?.firstOrNull()?.photo_grid
+                            ?.takeIf { it.viewer == null && it.zoom != RoomPhotoZoom.ROOM_PHOTO_ZOOM_UNSPECIFIED }?.zoom
+                        if (photoAway.value && zoom != null) {
+                            RoomCollapsedPhotosBand(room.band!!, zoom, onTap, onCanvas)
+                        } else {
+                            RoomBandSlot(room.band!!, onTap)
+                        }
+                    }
                 }
             }
         }
+    }
     }
 }
 
@@ -425,6 +525,9 @@ internal fun RoomSheetBody(
     }
 }
 
+/** The header is drawn over photographs, so its title and subtitle are white. */
+internal val LocalOverMedia = androidx.compose.runtime.compositionLocalOf { false }
+
 @Composable
 internal fun RoomHeaderSlot(
     kind: RoomKind,
@@ -450,13 +553,17 @@ internal fun RoomHeaderSlot(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         header.back?.let { back ->
-            IconKey(
-                iconKey = if (kind == RoomKind.ROOM_KIND_EDITOR) "X" else "ChevronLeft",
-                label = KitWords.backTo(back.label),
-                testTag = back.selector_id.ifEmpty { "room-back" },
-                bordered = false,
-                onPress = { onTap(back.selector_id) },
-            )
+            if (kind != RoomKind.ROOM_KIND_EDITOR && back.shown.isNotEmpty()) {
+                RoomNamedBack(back, onTap)
+            } else {
+                IconKey(
+                    iconKey = if (kind == RoomKind.ROOM_KIND_EDITOR) "X" else "ChevronLeft",
+                    label = KitWords.backTo(back.label),
+                    testTag = back.selector_id.ifEmpty { "room-back" },
+                    bordered = false,
+                    onPress = { onTap(back.selector_id) },
+                )
+            }
         }
         val lockup = header.lockup
         val lead = header.lead
@@ -465,18 +572,19 @@ internal fun RoomHeaderSlot(
         } else if (lead != null) {
             Box(Modifier.weight(1f)) { RoomLeadChip(lead, onTap) }
         } else Column(Modifier.weight(1f)) {
+            val overMedia = LocalOverMedia.current
             if (header.title.isNotEmpty()) {
                 KitText(
                     header.title,
                     if (inline) KitType.Section else KitType.Title,
-                    Surface.ink,
+                    if (overMedia) Color.White else Surface.ink,
                     Modifier.semantics { heading() },
                     maxLines = if (inline) 1 else 2,
                 )
             }
             if (header.subtitle.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    KitText(header.subtitle, KitType.Meta, Surface.meta, maxLines = 1)
+                    KitText(header.subtitle, KitType.Meta, if (overMedia) Color.White else Surface.meta, maxLines = 1)
                     if (header.subtitle_clear_selector_id.isNotEmpty()) {
                         IconKey(
                             iconKey = "X",
@@ -581,7 +689,7 @@ internal fun RoomFilterSlot(
             }
             Box(Modifier.size(38.dp).then(plate), contentAlignment = Alignment.Center) {
                 CentraidIcon(
-                    iconKey = "Filter",
+                    iconKey = filter.icon.ifEmpty { "Filter" },
                     tint = if (filter.filtering) accent.onFill else Surface.ink,
                     size = 18.dp,
                     solid = filter.filtering,
@@ -634,6 +742,43 @@ internal fun RoomFilterSlot(
                     )
                 }
             }
+        }
+    }
+}
+
+/** Scrolled away from the newest photo: the tabs fold into the current tab's key, the zoom switch sits beside it. */
+@Composable
+private fun RoomCollapsedPhotosBand(
+    band: RoomBand,
+    zoom: RoomPhotoZoom,
+    onTap: (String) -> Unit,
+    onCanvas: (RoomCanvasEvent) -> Unit,
+) {
+    val current = band.tabs.firstOrNull { it.selected } ?: band.tabs.firstOrNull()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = BandPolicy.BAND_INSET.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (current != null) {
+            IconKey(current.icon, current.label, current.selector_id) { onTap(current.selector_id) }
+        }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            PhotoZoomBar(zoom) { chosen ->
+                if (chosen != zoom) {
+                    onCanvas(
+                        RoomCanvasEvent(
+                            selector_id = "photo-grid-zoom",
+                            photo_zoom = RoomPhotoZoomed(zoom = chosen),
+                        ),
+                    )
+                }
+            }
+        }
+        if (band.search_selector_id.isNotEmpty()) {
+            IconKey("Search", KitWords.SEARCH, band.search_selector_id) { onTap(band.search_selector_id) }
         }
     }
 }
@@ -767,6 +912,9 @@ internal fun RoomSearchSlot(
             .testTag("room-search"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (search.feedback.isNotEmpty()) {
+            KitText(search.feedback, KitType.Meta, Surface.meta, Modifier.padding(start = 12.dp).testTag("search-feedback"))
+        }
         if (search.corrected.isNotEmpty()) {
             KitText(
                 search.corrected,
@@ -791,6 +939,9 @@ internal fun RoomSearchSlot(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CentraidIcon("Search", tint = Surface.meta, size = 16.dp)
+                if (search.scope_label.isNotEmpty()) {
+                    KitText(search.scope_label, KitType.Meta, Surface.meta, Modifier.testTag("search-scope"))
+                }
                 Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     if (term.isEmpty() && search.placeholder.isNotEmpty()) {
                         KitText(search.placeholder, KitType.Row, Surface.meta, maxLines = 1)
@@ -827,7 +978,7 @@ internal fun RoomSearchSlot(
 
 /** While selecting, the count takes the subtitle's place and the keys are "…" (Select all) and Done. */
 private fun selectingHeader(header: RoomHeader, selection: RoomSelection): RoomHeader = header.copy(
-    subtitle = selection.label.ifEmpty { header.subtitle },
+    subtitle = selection.label.takeIf { it.isNotEmpty() && it != header.title } ?: header.subtitle,
     filter = null,
     keys = listOfNotNull(
         selection.more?.let { more ->
@@ -842,7 +993,8 @@ private fun selectingHeader(header: RoomHeader, selection: RoomSelection): RoomH
         },
         RoomKey(
             selector_id = selection.done_selector_id,
-            role = RoomKeyRole.ROOM_KEY_ROLE_VERB,
+            role = if (selection.icon_bar) RoomKeyRole.ROOM_KEY_ROLE_TOOL else RoomKeyRole.ROOM_KEY_ROLE_VERB,
+            icon = if (selection.icon_bar) "X" else "",
             label = KitWords.DONE,
             enabled = true,
         ),
@@ -855,52 +1007,86 @@ internal fun RoomSelectionSlot(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (selection.icon_bar) {
+        Row(
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = BandPolicy.BAND_INSET.dp, vertical = 6.dp)
+                .bandFloor()
+                .testTag("room-selection"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val first = selection.actions.firstOrNull()
+            if (first != null) {
+                IconKey(first.icon, first.label, first.selector_id, enabled = first.enabled) { onTap(first.selector_id) }
+            } else {
+                Spacer(Modifier.size(KitGeometry.ROW_MIN))
+            }
+            Text(
+                selection.label,
+                style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
+                color = Surface.ink,
+                maxLines = 1,
+            )
+            val last = selection.actions.takeIf { it.size > 1 }?.last()
+            if (last != null) {
+                IconKey(last.icon, last.label, last.selector_id, enabled = last.enabled) { onTap(last.selector_id) }
+            } else {
+                Spacer(Modifier.size(KitGeometry.ROW_MIN))
+            }
+        }
+        return
+    }
+    // The count is the header's scope line, so the bar holds verbs only: each its glyph over its
+    // word, the kept ones leading and Move to trash apart at the trailing edge.
     Row(
         modifier
             .fillMaxWidth()
             .padding(horizontal = BandPolicy.BAND_INSET.dp, vertical = 6.dp)
             .bandFloor()
             .bandGround(RoundedCornerShape(BandPolicy.BAND_RADIUS.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
             .testTag("room-selection"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            selection.label,
-            style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-            color = Surface.ink,
-            maxLines = 1,
-        )
-        Row(
-            Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-        ) {
-            selection.actions.forEach { action ->
-                val tint = if (action.destructive) StateColor.Red.text else Surface.ink
-                Box(
-                    Modifier
-                        .heightIn(min = KitGeometry.ROW_MIN)
-                        .clip(CircleShape)
-                        .background(Surface.card, CircleShape)
-                        .border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape)
-                        .clickable(enabled = action.enabled) { onTap(action.selector_id) }
-                        .semantics { role = Role.Button }
-                        .testTag(action.selector_id),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        action.label,
-                        style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-                        color = if (action.enabled) tint else Surface.meta,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-                }
-            }
+        val (away, keep) = selection.actions.partition { it.destructive }
+        keep.forEach { SelectionVerb(it, onTap) }
+        Spacer(Modifier.weight(1f))
+        away.forEach { SelectionVerb(it, onTap) }
+    }
+}
+
+@Composable
+private fun SelectionVerb(action: RoomMenuItem, onTap: (String) -> Unit) {
+    val tint = when {
+        !action.enabled -> Surface.meta
+        action.destructive -> StateColor.Red.text
+        else -> Surface.ink
+    }
+    Column(
+        Modifier
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .widthIn(min = KitGeometry.ROW_MIN)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+            .semantics { role = Role.Button }
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .testTag(action.selector_id),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        if (action.icon.isNotEmpty()) {
+            CentraidIcon(iconKey = action.icon, tint = tint, size = BandPolicy.BAND_ICON_SIZE.dp)
         }
+        Text(
+            action.label,
+            style = centraidType("band", scales = false),
+            color = tint,
+            maxLines = 1,
+            modifier = Modifier.padding(top = BandPolicy.BAND_LABEL_GAP.dp),
+        )
     }
 }
 
@@ -916,4 +1102,25 @@ private fun RoomBlock.selectorIdOf(): String = when {
     note_editor != null -> note_editor!!.selector_id
     chart != null -> chart!!.selector_id
     else -> ""
+}
+
+@Composable
+private fun RoomNamedBack(back: RoomBack, onTap: (String) -> Unit) {
+    Row(
+        Modifier
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .clip(RoundedCornerShape(percent = 50))
+            .clickable { onTap(back.selector_id) }
+            .padding(start = 8.dp, end = 12.dp)
+            .testTag(back.selector_id.ifEmpty { "room-back" })
+            .clearAndSetSemantics {
+                contentDescription = KitWords.backTo(back.label)
+                role = Role.Button
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        CentraidIcon("ChevronLeft", tint = Surface.ink, size = 20.dp)
+        KitText(back.shown, KitType.Row, Surface.ink, maxLines = 1)
+    }
 }

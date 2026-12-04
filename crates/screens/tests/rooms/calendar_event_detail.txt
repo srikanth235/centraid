@@ -11,7 +11,7 @@ room pushed_page key="calendar/event/01900000-0000-7000-8000-000000000102"
           item "Move to trash" destructive #menu/trash
           item "Move or tag" #menu/organize
   ready
-    hero "Morning standup" noun="Event" chips="Repeats weekly":accent
+    hero "Morning standup" noun="Event" chips="Repeats weekly":accent leading
       line "Monday 15 June · 09:00–09:30"
     facts
       fact "Calendar" "Family" kind=text

@@ -200,6 +200,19 @@ impl Fields {
         )
     }
 
+    /// The picks of every field of `names`, as the one `mentions` a save of them all carries.
+    #[must_use]
+    pub fn pins_of(&self, names: &[&str]) -> serde_json::Value {
+        serde_json::Value::Array(
+            names
+                .iter()
+                .filter_map(|name| self.pins.get(*name))
+                .flatten()
+                .map(|(title, id)| serde_json::json!({ "title": title, "id": id }))
+                .collect(),
+        )
+    }
+
     /// The most characters field `name` keeps (0 for no limit), as its builder declared.
     pub fn limit(&mut self, name: &str, max_chars: usize) {
         self.limits.insert(name.to_owned(), max_chars);

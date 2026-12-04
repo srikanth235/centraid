@@ -738,7 +738,7 @@ public enum CentraidGeometry {
     public static let widgetAndroidRadiusLarge: CGFloat = 28
     public static let widgetAndroidRadiusSmall: CGFloat = 24
     public static let widgetAndroidRowFloor: CGFloat = 80
-    public static let widgetColumns: CGFloat = 4
+    public static let widgetColumns: CGFloat = 6
     public static let widgetGap: CGFloat = 14
     public static let widgetInset: CGFloat = 20
     public static let widgetMosaicGap: CGFloat = 2

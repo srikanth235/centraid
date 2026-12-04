@@ -13,13 +13,28 @@
 <style>
 body{margin:0}
 button{font:inherit;color:inherit}
+.recent-terms{max-height:134px;overflow-y:auto}
+.recent-terms > div{box-sizing:border-box;min-height:44px;padding:12px 16px;border-bottom:1px solid var(--surface-line)}
 </style>
 </helmet>
 <div data-theme="dark" style="width: 390px; box-sizing: border-box; position: relative; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink); padding: 56px 0 28px;">
   <div style="padding: 0 16px 4px; font-size: 20px; font-weight: 700;">Search</div>
-  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">The field, the containers a term matched, and the Ask row.</div>
+  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">Search feedback, recent terms and matched containers. Locker has no Ask row.</div>
+  <div style="padding: 12px 16px; font-size: 13px; color: var(--text-meta);">Still indexing. Some items may not show yet.</div>
+  <div style="padding: 12px 16px; font-size: 13px; color: var(--text-meta);">Searching…</div>
+  <div style="padding: 12px 16px; font-size: 13px; color: var(--text-meta);">Search is unavailable right now. Try again.</div>
+  <div style="padding: 12px 16px; font-size: 15px;"><span style="display: inline-block; border-radius: 12px; padding: 4px 8px; background: var(--surface-card); color: var(--app-notes);">Notes</span> lisbon</div>
+  <div class="recent-terms" role="region" aria-label="Recent searches" tabindex="0">
+    <div style="font-size: 15px;">Recent searches <button style="float: right; border: 0; background: var(--surface-page);">Clear</button></div>
+    <div>lisbon</div>
+    <div>march 2024</div>
+    <div>Priya</div>
+    <div>packing list</div>
+  </div>
+  <div role="searchbox" aria-label="Search Notes" style="margin: 8px 16px 12px; padding: 12px 16px; border-radius: 24px; background: var(--glass-bar); color: var(--text-meta);">Search Notes</div>
+  <div style="padding: 12px 16px; font-size: 16px;">Priya · in “Lunch at <strong>Lisbon</strong>”</div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">FIELD WITH A TERM</div>
-  <div>
+  <div style="position: relative; height: 96px;">
     <!-- variant:field -->
     <div style="position: absolute; left: 16px; right: 16px; bottom: 24px; display: flex; align-items: center; gap: 8px;">
       <div style="flex-grow: 1; height: 56px; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; gap: 10px; padding: 0 16px; box-sizing: border-box;">
@@ -44,6 +59,7 @@ button{font:inherit;color:inherit}
     </div>
     <!-- /variant -->
   </div>
+  <button aria-label="Show more matched containers" style="width: 100%; min-height: 44px; border: 0; background: none; font-weight: 600;">Show more</button>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ASK ROW</div>
   <div>
     <!-- variant:ask -->

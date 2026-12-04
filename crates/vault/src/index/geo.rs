@@ -106,20 +106,3 @@ pub(super) fn forget(connection: &Connection, n: i64) -> Result<()> {
         .execute([n])?;
     Ok(())
 }
-
-/// Populate `geo` for every live photo and place with coordinates in two set-based queries.
-pub(super) fn rebuild_all(connection: &Connection) -> Result<()> {
-    connection.execute_batch(
-        "INSERT INTO geo (n, min_lon, max_lon, min_lat, max_lat)
-         SELECT e.n, p.lon, p.lon, p.lat, p.lat
-           FROM entity e JOIN photo p ON p.id = e.id
-          WHERE e.kind = 'photo' AND e.deleted_at IS NULL
-            AND p.lat IS NOT NULL AND p.lon IS NOT NULL;
-         INSERT INTO geo (n, min_lon, max_lon, min_lat, max_lat)
-         SELECT e.n, p.lon, p.lon, p.lat, p.lat
-           FROM entity e JOIN place p ON p.id = e.id
-          WHERE e.kind = 'place' AND e.deleted_at IS NULL
-            AND p.lat IS NOT NULL AND p.lon IS NOT NULL;",
-    )?;
-    Ok(())
-}

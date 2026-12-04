@@ -128,7 +128,7 @@ fn a_label_of_many_members_leaves_the_rest_owed_and_draining_it_equals_a_rebuild
         !vault.index_owed().expect("asks"),
         "a small label owes nothing"
     );
-    assert_eq!(hits(vault, "search", "zebrafish"), members as i64);
+    assert_eq!(hits(vault, "search", "zebrafish"), members as i64 + 1);
 
     // Trashing the list takes its words from every member; only a piece lands in the commit.
     go(vault, &registry, "entity.trash", json!({"id": club}));
@@ -152,7 +152,7 @@ fn a_label_of_many_members_leaves_the_rest_owed_and_draining_it_equals_a_rebuild
     go(vault, &registry, "entity.restore", json!({"id": club}));
     assert!(vault.index_owed().expect("asks"));
     drain(vault);
-    assert_eq!(hits(vault, "search", "zebrafish"), members as i64);
+    assert_eq!(hits(vault, "search", "zebrafish"), members as i64 + 1);
     assert_equals_a_rebuild(scratch.dir(), "drained after the label was restored");
 }
 
@@ -182,7 +182,11 @@ fn after_any_run_of_creates_edits_renames_trashes_restores_and_purges_the_index_
         json!({"from": pantry, "rel": "contains", "to": cook}),
     );
     check("after a list holds a person");
-    assert_eq!(hits(vault, "search", "pantry"), 1, "found by its list");
+    assert_eq!(
+        hits(vault, "search", "pantry"),
+        2,
+        "the list and its member"
+    );
 
     edit(vault, &a, "apples and dates");
     check("after an edit dropped a word");
@@ -201,7 +205,7 @@ fn after_any_run_of_creates_edits_renames_trashes_restores_and_purges_the_index_
     );
     check("after the label was renamed");
     assert_eq!(hits(vault, "search", "pantry"), 0);
-    assert_eq!(hits(vault, "search", "larder"), 1);
+    assert_eq!(hits(vault, "search", "larder"), 2);
 
     go(vault, &registry, "entity.trash", json!({"id": b}));
     check("after a note was trashed");
@@ -274,7 +278,7 @@ fn a_purge_removes_every_row_of_the_entity_and_its_number_is_never_given_again()
         .read(|c| {
             Ok(c.query_row(
                 "SELECT (SELECT count(*) FROM search_past_doc WHERE entity_n = ?1)
-                      + (SELECT count(*) FROM search_doc WHERE rowid = ?1)
+                      + (SELECT count(*) FROM search_entry WHERE rowid = ?1)
                       + (SELECT count(*) FROM geo WHERE n = ?1)",
                 [n],
                 |r| r.get(0),
@@ -491,4 +495,45 @@ fn a_word_an_edit_removed_is_not_current_but_remains_searchable_in_earlier_versi
     assert_eq!(listed, held);
     assert_eq!(hits(vault, "search", "medlars"), 0);
     assert_eq!(hits(vault, "search_past", "medlars"), 1);
+}
+
+#[test]
+fn reopening_before_onboarding_upgrades_the_physical_index_schema() {
+    let dir = tempfile::tempdir().expect("directory");
+    let path = dir.path().join("vault.db");
+    drop(Vault::create(&path).expect("unfounded vault"));
+    let index = centraid_vault::index::index_file_for(&path);
+    std::fs::remove_file(&index).expect("replace the sidecar with rung one");
+    let old = rusqlite::Connection::open(&index).expect("old index");
+    old.execute_batch(centraid_vault::migrations::INDEX_BASELINE_SQL)
+        .expect("old schema");
+    old.pragma_update(
+        None,
+        "application_id",
+        centraid_vault::format::INDEX_APPLICATION_ID,
+    )
+    .expect("sidecar type");
+    old.pragma_update(None, "user_version", 1)
+        .expect("rung one");
+    drop(old);
+    let vault = Vault::open(&path).expect("reopen");
+    vault.found("Home", "Owner").expect("complete onboarding");
+    common::insert_note_with(&vault, "Camellia", "garden").expect("note");
+    vault
+        .read(|c| {
+            assert_eq!(
+                c.query_row("PRAGMA ix.user_version", [], |r| r.get::<_, i64>(0))?,
+                centraid_vault::migrations::index_head_version()
+            );
+            assert_eq!(
+                c.query_row(
+                    "SELECT count(*) FROM search_entry WHERE folded_title='camellia'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                1
+            );
+            Ok(())
+        })
+        .expect("current sidecar");
 }

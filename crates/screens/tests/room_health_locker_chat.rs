@@ -594,10 +594,17 @@ fn task_form_parent_list_chooser_pages_past_five_hundred_lists() {
     let target_id = target.id.clone();
     let target_title = target.title.clone();
 
+    let task = door.ok("task.add", json!({ "title": "Unfiled" }));
+    let task_id = task["id"].as_str().expect("task id").to_owned();
     let mut rooms = Rooms::new(shell::registry());
     let form = rooms
-        .open(&door, "reminders/new", "home", true)
-        .expect("new task form opens");
+        .open(
+            &door,
+            &format!("reminders/task/{task_id}/edit"),
+            "home",
+            true,
+        )
+        .expect("the task editor opens");
     let initial = snapshot::render(&form.room);
     assert!(initial.contains("option "), "first page options: {initial}");
     assert!(!initial.contains(&target_title));
@@ -657,12 +664,9 @@ fn task_form_parent_list_chooser_pages_past_five_hundred_lists() {
         .unwrap()
         .last()
         .cloned()
-        .expect("task.add action recorded");
-    assert_eq!(saved_input.0, "task.add");
-    assert_eq!(
-        saved_input.1["parent_id"].as_str(),
-        Some(target_id.as_str())
-    );
+        .expect("entity.move action recorded");
+    assert_eq!(saved_input.0, "entity.move");
+    assert_eq!(saved_input.1["parent"].as_str(), Some(target_id.as_str()));
 
     let tasks = door
         .reader()
@@ -682,65 +686,6 @@ fn task_form_parent_list_chooser_pages_past_five_hundred_lists() {
 }
 
 #[test]
-fn task_draft_cold_resume_keeps_its_parent_list_route() {
-    let door = TestDoor::new("reminders-scoped-task-draft");
-    let created = door.ok(
-        "container.create",
-        json!({ "kind": "task_list", "title": "Project list" }),
-    );
-    let list_id = created["id"].as_str().expect("created list id").to_owned();
-    let route = format!("reminders/new/list/{list_id}");
-
-    let mut rooms = Rooms::new(shell::registry());
-    let form = rooms.open(&door, &route, "home", true).unwrap();
-    rooms
-        .event(
-            &door,
-            form.instance,
-            &text_change("field/title", 1, "Review build"),
-        )
-        .unwrap();
-    let draft: Value = serde_json::from_str(
-        &door
-            .device_get("draft.v1.task")
-            .expect("task draft is stored"),
-    )
-    .unwrap();
-    assert_eq!(draft["v"], 1);
-    assert_eq!(draft["kind"], "task");
-    assert_eq!(draft["fields"]["route"], route);
-    assert_eq!(draft["fields"]["parent_id"], list_id);
-    assert!(
-        door.actions
-            .lock()
-            .unwrap()
-            .iter()
-            .all(|(name, _)| name != "task.add")
-    );
-
-    let mut resumed_rooms = Rooms::new(shell::registry());
-    let resumed = resumed_rooms.open(&door, &route, "home", true).unwrap();
-    let rendered = snapshot::render(&resumed.room);
-    assert!(
-        rendered.contains("option \"Project list\" selected"),
-        "the parent list remains selected after resume: {rendered}"
-    );
-    resumed_rooms
-        .event(&door, resumed.instance, &tap("form/save"))
-        .unwrap();
-    assert!(door.device_get("draft.v1.task").is_none());
-    let saved = door
-        .actions
-        .lock()
-        .unwrap()
-        .last()
-        .cloned()
-        .expect("explicit Save dispatched task.add");
-    assert_eq!(saved.0, "task.add");
-    assert_eq!(saved.1["parent_id"].as_str(), Some(list_id.as_str()));
-}
-
-#[test]
 fn primary_reminder_and_health_picker_read_failures_render_retry_state() {
     let door = TestDoor::new("primary-picker-read-failure");
     let database = door.vault.path().to_owned();
@@ -749,8 +694,13 @@ fn primary_reminder_and_health_picker_read_failures_render_retry_state() {
 
     let mut rooms = Rooms::new(shell::registry());
     let reminder_form = rooms
-        .open(&door, "reminders/new", "home", true)
-        .expect("new reminder route still opens its failure state");
+        .open(
+            &door,
+            "reminders/task/01900000-0000-7000-8000-0000000000ff/edit",
+            "home",
+            true,
+        )
+        .expect("the reminder editor still opens its failure state");
     assert!(matches!(
         reminder_form.room.state,
         Some(wire::room::State::Failed(_))
@@ -1784,21 +1734,23 @@ fn reminders_common_date_words_do_not_block_save_or_clear_explicit_due() {
         "Save persists the title while preserving the explicit existing due date"
     );
 
-    let new = rooms
-        .open(&door, "reminders/new", "home", true)
-        .expect("new task form opens");
+    let inbox = rooms
+        .open(&door, "reminders/inbox", "home", true)
+        .expect("the Inbox opens");
+    rooms
+        .event(&door, inbox.instance, &tap("key/add"))
+        .expect("the inline row opens");
     rooms
         .event(
             &door,
-            new.instance,
-            &text_change("field/title", 1, "Plan next sprint"),
+            inbox.instance,
+            &text_change("field/quick", 1, "Plan next sprint"),
         )
-        .expect("title event")
-        .expect("title change rebuilds form");
+        .expect("title event");
     let saved = rooms
-        .event(&door, new.instance, &tap("form/save"))
-        .expect("save event")
-        .expect("save response");
+        .event(&door, inbox.instance, &tap("capture/return"))
+        .expect("Return event")
+        .expect("Return response");
     assert!(
         saved
             .room
@@ -1812,9 +1764,16 @@ fn reminders_common_date_words_do_not_block_save_or_clear_explicit_due() {
         ("Choose Monday or Tuesday", "Choose Monday or Tuesday"),
         ("Plan next May", "Plan next May"),
     ] {
+        let placeholder = door.ok("task.add", json!({ "title": "Placeholder" }));
+        let placeholder = placeholder["id"].as_str().expect("task id");
         let ambiguous = rooms
-            .open(&door, "reminders/new", "home", true)
-            .expect("ambiguous quick-add form opens");
+            .open(
+                &door,
+                &format!("reminders/task/{placeholder}/edit"),
+                "home",
+                true,
+            )
+            .expect("ambiguous title editor opens");
         let changed = rooms
             .event(
                 &door,
@@ -1844,19 +1803,29 @@ fn reminders_common_date_words_do_not_block_save_or_clear_explicit_due() {
         let persisted = Reader::open(door.vault.path())
             .expect("typed reader opens")
             .run(
-                &centraid_domain::apps::entity::TITLE_MATCHES_BY_KIND_PAGE,
-                &Args::new().text("kind", "task").text("query", query),
+                &centraid_domain::apps::entity::TITLES_BY_KIND_PAGE,
+                &Args::new().text("kind", "task"),
             )
             .expect("typed task lookup after refused save");
         assert!(
-            persisted.rows.is_empty(),
+            !persisted
+                .rows
+                .iter()
+                .any(|r| r.title.to_lowercase().contains(query)),
             "refused ambiguity leaves no task in Vault: {persisted:?}"
         );
     }
 
+    let placeholder = door.ok("task.add", json!({ "title": "Placeholder" }));
+    let placeholder = placeholder["id"].as_str().expect("task id");
     let invalid = rooms
-        .open(&door, "reminders/new", "home", true)
-        .expect("invalid-date task form opens");
+        .open(
+            &door,
+            &format!("reminders/task/{placeholder}/edit"),
+            "home",
+            true,
+        )
+        .expect("invalid-date task editor opens");
     rooms
         .event(
             &door,

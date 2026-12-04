@@ -752,7 +752,7 @@ public object CentraidGeometry {
     public const val WIDGET_ANDROID_RADIUS_LARGE: Int = 28
     public const val WIDGET_ANDROID_RADIUS_SMALL: Int = 24
     public const val WIDGET_ANDROID_ROW_FLOOR: Int = 80
-    public const val WIDGET_COLUMNS: Int = 4
+    public const val WIDGET_COLUMNS: Int = 6
     public const val WIDGET_GAP: Int = 14
     public const val WIDGET_INSET: Int = 20
     public const val WIDGET_MOSAIC_GAP: Int = 2

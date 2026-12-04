@@ -5,6 +5,7 @@ catalog! {
     plain new_note_title = ("New note", "New note");
     plain new_notebook_title = ("New notebook", "New notebook");
     plain rename_tag_title = ("Rename tag", "Rename tag");
+    plain rename_notebook_title = ("Rename notebook", "Rename notebook");
 
     plain tab_notes = ("Notes", "Notes");
     plain tab_notebooks = ("Notebooks", "Notebooks");
@@ -46,7 +47,8 @@ catalog! {
     plain empty_journal_title = ("No journal entries yet", "No journal entries yet");
     plain empty_journal_body = ("A mood and a few lines about your day.", "A mood and a few lines about your day.");
     plain empty_tags_title = ("No tags yet", "No tags yet");
-    plain empty_tags_body = ("Tag a note to group ideas across notebooks.", "Tag a note to group ideas across notebooks.");
+    plain empty_tags_body = ("Open a note and choose Tags in its … menu, or select notes and choose Move or tag.", "Open a note and choose Tags in its … menu, or select notes and choose Move or tag.");
+    plain empty_tags_action = ("Select notes to tag", "Select notes to tag");
     plain empty_tag_notes_title = ("No notes with this tag", "No notes with this tag");
     plain empty_tag_notes_body = ("Tag a note to see it here.", "Tag a note to see it here.");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
@@ -57,13 +59,30 @@ catalog! {
     plain tag_not_found = ("This tag isn't here.", "This tag isn't here.");
 
     plain row_edited = ("Edited {day}", "Edited {day}");
+    plain saved_edited = ("Saved · Edited {when}", "Saved · Edited {when}");
+
+    plain history_subtitle = ("One version for each time you edit", "One version for each time you edit");
+    plain history_started = ("Started the note", "Started the note");
+    plain history_edited = ("Edited the note", "Edited the note");
+    plain history_added = ("Added “{text}”", "Added “{text}”");
+    plain history_removed = ("Removed “{text}”", "Removed “{text}”");
+    plain history_ticked = ("Ticked “{text}”", "Ticked “{text}”");
+    plain history_unticked = ("Unticked “{text}”", "Unticked “{text}”");
+    plain history_changed = ("Changed “{text}”", "Changed “{text}”");
+    plain history_changed_dates = ("Changed the dates", "Changed the dates");
+    plain history_renamed = ("Renamed from “{title}”", "Renamed from “{title}”");
+    counted history_more = ("{summary} and 1 more", "{summary} and {n} more");
+    plain version_legend = ("Changes since the version before", "Changes since the version before");
+    plain version_mark_added = ("Added", "Added");
+    plain version_mark_removed = ("Removed", "Removed");
+    plain version_copy = ("Copy text", "Copy text");
+    plain version_copied = ("Copied", "Copied");
     plain row_tally = ("{done} of {total} done", "{done} of {total} done");
     counted notes_count = ("1 note", "{n} notes");
     counted notebooks_count = ("1 notebook", "{n} notebooks");
     counted entries_count = ("1 entry", "{n} entries");
     counted tags_count = ("1 tag", "{n} tags");
     counted selected_count = ("1 selected", "{n} selected");
-    counted versions_summary = ("1 earlier version", "{n} earlier versions");
 
     plain menu_more = ("More", "More");
     plain menu_open = ("Open", "Open");
@@ -73,9 +92,11 @@ catalog! {
     plain menu_merge = ("Merge", "Merge");
     plain menu_share = ("Share", "Share");
     plain menu_select = ("Select", "Select");
-    plain menu_versions = ("Earlier versions", "Earlier versions");
+    plain menu_versions = ("History", "History");
     plain menu_attachments = ("Attachments", "Attachments");
     plain menu_linked = ("Linked to", "Linked to");
+    plain menu_tags = ("Tags", "Tags");
+    plain menu_delete_tag = ("Delete tag", "Delete tag");
     plain missing_title = ("No note called {title}", "No note called {title}");
     plain missing_create = ("Create note", "Create note");
 
@@ -104,6 +125,8 @@ catalog! {
     plain note_created = ("Note created", "Note created");
     plain notebook_created = ("Notebook created", "Notebook created");
     plain tag_renamed = ("Tag renamed", "Tag renamed");
+    plain tag_deleted = ("Tag deleted", "Tag deleted");
+    plain notebook_renamed = ("Notebook renamed", "Notebook renamed");
     plain tag_merged = ("Tags merged", "Tags merged");
     plain shared = ("Ready to share", "Ready to share");
     plain import_note = ("Choose Markdown files to import.", "Choose Markdown files to import.");
@@ -115,6 +138,9 @@ catalog! {
     plain trash_notebook_empty_body = ("“{title}” moves to trash.", "“{title}” moves to trash.");
     plain trash_notebook_confirm = ("Move to trash", "Move to trash");
 
+    plain delete_tag_title = ("Delete tag?", "Delete tag?");
+    plain delete_tag_body = ("“{title}” comes off every note that has it. The notes stay. This cannot be undone.", "“{title}” comes off every note that has it. The notes stay. This cannot be undone.");
+
     plain merge_tag_title = ("Merge tag", "Merge tag");
     plain merge_pick_heading = ("Merge “{title}” into", "Merge “{title}” into");
     plain merge_empty_title = ("No other tags", "No other tags");
@@ -123,8 +149,4 @@ catalog! {
     plain merge_confirm_body = ("Everything tagged “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.", "Everything tagged “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.");
     plain merge_confirm_action = ("Merge tags", "Merge tags");
 
-    plain noun_note = ("note", "note");
-    plain noun_person = ("person", "person");
-    plain noun_document = ("document", "document");
-    plain noun_item = ("item", "item");
 }

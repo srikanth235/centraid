@@ -86,6 +86,7 @@ use Place::{Device, Files, Keychain, Settings};
 use Shape::{Json, Opaque};
 
 pub const DEVICE_KEYS: &[KeyDecl] = &[
+    family("search.recent.", "D3", Core, Device, Json(1)),
     family("draft.", "D1", Core, Device, Json(1)),
     key("share-in", "D2", Shell, Files, Opaque),
     family("view.", "D3", Core, Device, Json(1)),

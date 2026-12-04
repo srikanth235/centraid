@@ -415,7 +415,7 @@ fn category_icon(category_id: &str) -> &'static str {
 }
 
 /// The merchant's first letter, as main's Money rows wear it: `?` for a blank title.
-fn merchant_initial(title: &str) -> String {
+pub(super) fn merchant_initial(title: &str) -> String {
     title
         .chars()
         .find(|c| c.is_alphanumeric())
@@ -917,27 +917,20 @@ impl RoomScreen for ActivityRoom {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let query = b.ui.search_term().trim().to_owned();
         if !query.is_empty() {
-            if let Err(sentence) = search_view::load(b.ui, b.door, &["txn"], &query) {
+            if let Err(sentence) = search_view::load(b.ui, b.door, &["txn", "account"], &query) {
                 return room(wire::RoomKind::AppPlace, MONEY)
                     .title(&words::title(EN))
                     .band(money_band(&mut b.sel, MONEY))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
-            let extra_search_rows = match search_view::unindexed_title_rows(b, &["account"], &query)
-            {
-                Ok(rows) => rows,
-                Err(sentence) => {
-                    return room(wire::RoomKind::AppPlace, MONEY)
-                        .title(&words::title(EN))
-                        .band(money_band(&mut b.sel, MONEY))
-                        .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
-                        .build();
-                }
-            };
-            let has_extra_search_rows = !extra_search_rows.is_empty();
             let mut content = search_view::rows(&mut b.sel, b.ui, false);
-            if content.is_empty() && !has_extra_search_rows {
+            if content.is_empty()
+                && b.ui.search_hits().is_empty()
+                && !b.ui.search_pending
+                && !b.ui.search_indexing
+            {
                 content.push(blocks::empty(
                     glyph("Coin", "app.money"),
                     &words::empty_search_title(EN),
@@ -945,17 +938,12 @@ impl RoomScreen for ActivityRoom {
                     None,
                 ));
             }
-            let mut built = room(wire::RoomKind::AppPlace, MONEY)
+            return room(wire::RoomKind::AppPlace, MONEY)
                 .title(&words::title(EN))
                 .band(money_band(&mut b.sel, MONEY))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .ready(content)
                 .build();
-            if let Some(search) = built.search.as_mut() {
-                search_view::decorate(&mut b.sel, search, b.ui);
-                search.containers.extend(extra_search_rows);
-            }
-            return built;
         }
         let accounts = match read_all_app_pages(b, &reads::ACCOUNTS) {
             Ok(rows) => rows,

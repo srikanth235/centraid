@@ -3,6 +3,14 @@ import XCTest
 @testable import CentraidApp
 
 final class CanvasTests: XCTestCase {
+    func testAMonthCellNamesItsEventsUntilTheLargestTextSizes() {
+        XCTAssertTrue(CalendarGridMath.monthCellNamesEvents(.large))
+        XCTAssertTrue(CalendarGridMath.monthCellNamesEvents(.xxLarge))
+        XCTAssertFalse(CalendarGridMath.monthCellNamesEvents(.xxxLarge))
+        XCTAssertFalse(CalendarGridMath.monthCellNamesEvents(.accessibility3))
+        XCTAssertLessThan(KitType.cell.size, KitType.meta.size)
+    }
+
     // MARK: - ChartCanvasView
 
     func testUnsetRoomMomentDoesNotParseAsToday() {
@@ -43,6 +51,23 @@ final class CanvasTests: XCTestCase {
         XCTAssertTrue(twelveHour[13].localizedCaseInsensitiveContains("PM"))
         XCTAssertEqual(twentyFourHour.count, 24)
         XCTAssertTrue(twentyFourHour[13].contains("13"))
+    }
+
+    func testCalendarHourMarksReadLikeApplesCalendar() {
+        let zone = TimeZone(secondsFromGMT: 0)!
+        let us = CalendarGridMath.hourMarks(locale: Locale(identifier: "en_US"), timeZone: zone)
+        XCTAssertEqual(us[0], CalendarHourMark(hour: "12", ampm: "AM"))
+        XCTAssertEqual(us[5], CalendarHourMark(hour: "5", ampm: "AM"))
+        XCTAssertEqual(us[12], CalendarHourMark(hour: "Noon", ampm: ""))
+        XCTAssertEqual(us[17], CalendarHourMark(hour: "5", ampm: "PM"))
+        let au = CalendarGridMath.hourMarks(locale: Locale(identifier: "en_AU"), timeZone: zone)
+        XCTAssertEqual(au[12].hour, "Midday")
+        let gb = CalendarGridMath.hourMarks(locale: Locale(identifier: "en_GB"), timeZone: zone)
+        XCTAssertEqual(gb[5], CalendarHourMark(hour: "05:00", ampm: ""))
+        XCTAssertEqual(gb[12], CalendarHourMark(hour: "12:00", ampm: ""))
+        XCTAssertFalse(KitType.hour.caps)
+        XCTAssertFalse(KitType.ampm.caps)
+        XCTAssertLessThan(KitType.ampm.size, KitType.hour.size)
     }
 
     func testChartLayoutStackedAndGroupedBars() {
@@ -242,7 +267,7 @@ final class CanvasTests: XCTestCase {
             })
         }
 
-        let groups = CalendarGridMath.groupDaysByMonth(days)
+        let groups = CalendarGridMath.groupDaysByMonth(days, firstWeekday: 1)
         XCTAssertEqual(groups.count, 12)
         XCTAssertEqual(groups.map(\.days.count).reduce(0, +), 365)
         XCTAssertEqual(groups.first?.title, "Jan")
@@ -251,6 +276,13 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(CalendarGridMath.yearCellLabel(groups[0].days[0]), "1")
         XCTAssertEqual(CalendarGridMath.monthTargetDay(groups[0]), "2026-01-01")
         XCTAssertEqual(CalendarGridMath.monthAccessibilityLabel(groups[0]), "Jan 2026")
+    }
+
+    func testYearMonthsStartOnTheGridsFirstWeekday() {
+        XCTAssertEqual(CalendarGridMath.leadingBlankCount(for: "2026-01-01", firstWeekday: 1), 3)
+        XCTAssertEqual(CalendarGridMath.leadingBlankCount(for: "2026-01-01", firstWeekday: 7), 4)
+        XCTAssertEqual(CalendarGridMath.leadingBlankCount(for: "2026-11-01", firstWeekday: 7), 0)
+        XCTAssertEqual(CalendarGridMath.leadingBlankCount(for: "2026-11-01", firstWeekday: 6), 1)
     }
 
     // MARK: - NoteEditorCanvasView
@@ -301,6 +333,16 @@ final class CanvasTests: XCTestCase {
         )
     }
 
+    func testCaretLandsAfterAPickedMention() {
+        let before = "Ask @Li"
+        let after = "Ask [[Lia Moreno]]"
+        let caret = NoteCaret.after(replacing: before, with: after)
+        XCTAssertEqual(caret, (after as NSString).length)
+        XCTAssertNil(NoteTriggerDetector.detect(in: after, cursor: caret))
+        let middle = NoteCaret.after(replacing: "Ask @Li then go", with: "Ask [[Lia]] then go")
+        XCTAssertEqual(middle, ("Ask [[Lia]]" as NSString).length)
+    }
+
     func testNoteTriggerDetector() {
         XCTAssertEqual(
             NoteTriggerDetector.detect(in: "See [[Lisbon"),
@@ -317,6 +359,15 @@ final class CanvasTests: XCTestCase {
         )
         XCTAssertNil(NoteTriggerDetector.detect(in: "Email ana@example.com"))
         XCTAssertNil(NoteTriggerDetector.detect(in: "Ask @Ana\nNext line"))
+        XCTAssertEqual(
+            NoteTriggerDetector.detect(in: "Ask @Ana\nNext line", cursor: 8),
+            NoteTriggerDetector.Match(trigger: "@", query: "Ana")
+        )
+        XCTAssertEqual(
+            NoteTriggerDetector.detect(in: "Ask @Pri\n", cursor: 8),
+            NoteTriggerDetector.Match(trigger: "@", query: "Pri")
+        )
+        XCTAssertNil(NoteTriggerDetector.detect(in: "Ask @Pri\n", cursor: 3))
     }
 
     func testNoteMarkdownFormatActions() {

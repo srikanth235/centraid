@@ -12,101 +12,95 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertEqual(PhotoGridMath.aspectRatio(for: 6000), 2.5, accuracy: 0.001)
     }
 
-    func testEveryJustifiedRowFillsTheContainerWidth() {
-        var tiles: [Centraid_Core_V1_RoomPhotoTile] = []
-        for idx in 0..<5 {
-            var tile = Centraid_Core_V1_RoomPhotoTile()
-            tile.selectorID = "photo-\(idx)"
-            tile.kind = idx == 1 ? .video : .photo
-            tile.aspectMilli = idx % 2 == 0 ? 1500 : 1000
-            tile.durationLabel = idx == 1 ? "0:42" : ""
-            tile.starred = idx == 0
-            tiles.append(tile)
+    private func tiles(_ count: Int) -> [Centraid_Core_V1_RoomPhotoTile] {
+        (0..<count).map { index in
+            Centraid_Core_V1_RoomPhotoTile.with { $0.selectorID = "photo-\(index)" }
         }
-
-        let width: CGFloat = 390
-        let rows = PhotoGridMath.justify(tiles: tiles, containerWidth: width, zoom: .all)
-        XCTAssertGreaterThanOrEqual(rows.count, 2)
-
-        let firstRow = rows[0]
-        let firstRowGaps = PhotoGridMath.tileGap * CGFloat(max(firstRow.items.count - 1, 0))
-        let firstRowSum = firstRow.items.reduce(CGFloat(0)) { $0 + $1.width } + firstRowGaps
-        XCTAssertEqual(firstRowSum, width, accuracy: 0.5)
-        XCTAssertGreaterThanOrEqual(firstRow.height, PhotoGridMath.minRowHeight)
-        XCTAssertLessThanOrEqual(firstRow.height, PhotoGridMath.maxRowHeight)
-
-        let lastRow = rows[rows.count - 1]
-        XCTAssertLessThanOrEqual(lastRow.height, PhotoGridMath.targetRowHeight(for: .all))
-        let lastRowGaps = PhotoGridMath.tileGap * CGFloat(max(lastRow.items.count - 1, 0))
-        let lastRowSum = lastRow.items.reduce(CGFloat(0)) { $0 + $1.width } + lastRowGaps
-        XCTAssertEqual(lastRowSum, width, accuracy: 0.5, "a short last row fills the width too")
     }
 
-    func testZoomLevelsAdjustTargetRowDensity() {
-        var tiles: [Centraid_Core_V1_RoomPhotoTile] = []
-        for idx in 0..<12 {
-            var tile = Centraid_Core_V1_RoomPhotoTile()
-            tile.selectorID = "tile-\(idx)"
-            tile.aspectMilli = 1000
-            tiles.append(tile)
-        }
+    func testEveryTileIsTheSameSquare() {
+        let rows = PhotoGridMath.squareRows(tiles: tiles(9), containerWidth: 390, zoom: .all)
+        XCTAssertEqual(rows.map(\.items.count), [4, 4, 1])
+        let sides = Set(rows.flatMap { $0.items.map(\.side) })
+        XCTAssertEqual(sides.count, 1)
+        let side = sides.first ?? 0
+        XCTAssertLessThanOrEqual(side * 4 + PhotoGridMath.tileGap * 3, 390)
+    }
 
-        let yearsRows = PhotoGridMath.justify(tiles: tiles, containerWidth: 390, zoom: .years)
-        let monthsRows = PhotoGridMath.justify(tiles: tiles, containerWidth: 390, zoom: .months)
-        let allRows = PhotoGridMath.justify(tiles: tiles, containerWidth: 390, zoom: .all)
-
-        XCTAssertLessThanOrEqual(yearsRows.count, monthsRows.count)
-        XCTAssertLessThanOrEqual(monthsRows.count, allRows.count)
-        XCTAssertEqual(PhotoGridMath.justify(tiles: tiles, containerWidth: 0, zoom: .all).count, 0)
-        XCTAssertEqual(PhotoGridMath.justify(tiles: [], containerWidth: 390, zoom: .all).count, 0)
+    func testZoomLevelsChangeTheColumnCount() {
+        let all = PhotoGridMath.squareRows(tiles: tiles(14), containerWidth: 390, zoom: .all)
+        let months = PhotoGridMath.squareRows(tiles: tiles(14), containerWidth: 390, zoom: .months)
+        let years = PhotoGridMath.squareRows(tiles: tiles(14), containerWidth: 390, zoom: .years)
+        XCTAssertEqual([all, months, years].map { $0[0].items.count }, [4, 5, 7])
+        XCTAssertGreaterThan(all.count, months.count)
+        XCTAssertGreaterThan(months.count, years.count)
+        XCTAssertEqual(PhotoGridMath.squareRows(tiles: tiles(3), containerWidth: 0, zoom: .all).count, 0)
+        XCTAssertEqual(PhotoGridMath.squareRows(tiles: [], containerWidth: 390, zoom: .all).count, 0)
     }
 
     func testBuildSectionsPreservesHeadingsAndSelectors() {
-        var tile = Centraid_Core_V1_RoomPhotoTile()
-        tile.selectorID = "photo-nov-1"
-        tile.aspectMilli = 1333
-
         var section = Centraid_Core_V1_RoomPhotoSection()
         section.heading = "November 2026"
-        section.tiles = [tile]
+        section.tiles = tiles(1)
 
         let layouts = PhotoGridMath.buildSections([section], containerWidth: 390, zoom: .months)
         XCTAssertEqual(layouts.count, 1)
         XCTAssertEqual(layouts[0].heading, "November 2026")
         XCTAssertEqual(layouts[0].rows.count, 1)
-        XCTAssertEqual(layouts[0].rows[0].items[0].id, "photo-nov-1")
+        XCTAssertEqual(layouts[0].rows[0].items[0].id, "photo-0")
     }
 
-    func testAppendingPhotoPageReusesCompletedRowsAndMatchesFullLayout() {
-        let initialTiles = (0..<5).map { index in
-            Centraid_Core_V1_RoomPhotoTile.with {
-                $0.selectorID = "photo-\(index)"
-                $0.aspectMilli = 1000
-            }
-        }
-        let appendedTiles = (5..<8).map { index in
-            Centraid_Core_V1_RoomPhotoTile.with {
-                $0.selectorID = "photo-\(index)"
-                $0.aspectMilli = 1000
-            }
-        }
-        let initial = Centraid_Core_V1_RoomPhotoSection.with {
-            $0.heading = "November"
-            $0.tiles = initialTiles
-        }
-        let updated = Centraid_Core_V1_RoomPhotoSection.with {
-            $0.heading = "November"
-            $0.tiles = initialTiles + appendedTiles
-        }
-        let before = PhotoGridMath.buildSections([initial], containerWidth: 390, zoom: .all)
-        let incremental = PhotoGridMath.buildSections(
-            [updated], containerWidth: 390, zoom: .all, previous: before
-        )
-        let rebuilt = PhotoGridMath.buildSections([updated], containerWidth: 390, zoom: .all)
+    func testSectionsAreKeyedByDateSoPagingOlderPhotosKeepsTheirIds() {
+        var recent = Centraid_Core_V1_RoomPhotoSection()
+        recent.date = "26 Nov 2026"
+        recent.tiles = tiles(1)
+        var older = Centraid_Core_V1_RoomPhotoSection()
+        older.date = "8 Aug 2012"
+        older.tiles = tiles(1)
 
-        XCTAssertEqual(incremental, rebuilt)
-        XCTAssertEqual(incremental[0].rows.first?.id, before[0].rows.first?.id)
-        XCTAssertTrue(before[0].rows.first?.isComplete == true)
+        let first = PhotoGridMath.buildSections([recent], containerWidth: 390, zoom: .all)
+        let paged = PhotoGridMath.buildSections([older, recent], containerWidth: 390, zoom: .all)
+        XCTAssertEqual(paged.last?.id, first.first?.id)
+        XCTAssertEqual(paged.first?.date, "8 Aug 2012")
+        XCTAssertEqual(paged.first?.heading, "")
+    }
+
+    func testAllPacksTheWholeLibraryAsOneRunOfFullRows() {
+        let all = (0..<45).map { index in
+            var tile = Centraid_Core_V1_RoomPhotoTile()
+            tile.selectorID = "tile/\(index)"
+            tile.thumb.ref = "photo-\(index)"
+            return (index, tile)
+        }
+        let sections = (0..<20).map { day -> Centraid_Core_V1_RoomPhotoSection in
+            var section = Centraid_Core_V1_RoomPhotoSection()
+            section.date = "\(day + 1) Aug 2012"
+            section.tiles = all.filter { $0.0 % 20 == day }.map(\.1)
+            return section
+        }
+        let layouts = PhotoGridMath.buildSections(sections, containerWidth: 390, zoom: .all, library: true)
+        let counts = layouts.map { $0.rows.flatMap(\.items).count }
+        XCTAssertEqual(counts.count, 12)
+        XCTAssertEqual(counts.filter { $0 == 4 }.count, 11)
+        XCTAssertEqual(counts.first, 1, "the partial row is the oldest, at the top")
+        XCTAssertTrue(layouts.allSatisfy { $0.heading.isEmpty })
+    }
+
+    func testTheIndicatorStandsForTheWholeLibrary() {
+        XCTAssertEqual(PhotoIndicatorMath.libraryIndex(fraction: 0, total: 100), 0)
+        XCTAssertEqual(PhotoIndicatorMath.libraryIndex(fraction: 1, total: 100), 99)
+        XCTAssertEqual(PhotoIndicatorMath.libraryIndex(fraction: 0.5, total: 0), 0)
+        let thumb = PhotoIndicatorMath.thumb(topIndex: 10, visible: 20, total: 1_000, unloaded: 890)
+        XCTAssertEqual(thumb.top, 0.9, accuracy: 0.001)
+        XCTAssertEqual(thumb.height, 0.02, accuracy: 0.001)
+    }
+
+    func testTheSectionUnderTheTopOfTheViewIsTheLastOneStartedAboveIt() {
+        let tops: [(Int, CGFloat)] = [(0, -900), (1, -400), (2, 120)]
+        XCTAssertEqual(PhotoIndicatorMath.sectionAtTop(tops: tops, inset: 30), 1)
+        XCTAssertEqual(PhotoIndicatorMath.sectionAtTop(tops: [(0, 80)], inset: 30), 0)
+        XCTAssertNil(PhotoIndicatorMath.sectionAtTop(tops: [], inset: 30))
+        XCTAssertEqual(PhotoIndicatorMath.within(top: -50, inset: 30, height: 160), 0.5, accuracy: 0.001)
     }
 
     func testViewerZoomPanAndPagingMath() {

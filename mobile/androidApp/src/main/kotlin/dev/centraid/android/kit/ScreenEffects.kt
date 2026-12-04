@@ -112,6 +112,8 @@ internal fun HostScreenEffects(
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { saving.answer(it) }
     val scanDoor = remember { CodeScanDoor() }
     scanDoor.Host()
+    val previewDoor = remember { DocumentPreviewDoor() }
+    previewDoor.Host()
 
     val host = remember(session) {
         object : UiHost {
@@ -170,6 +172,7 @@ internal fun HostScreenEffects(
                     val checked = OwnerPrompt.check(context, check)
                     shellOwnerAnswer(requested.cancel, checked)
                 }
+                effect.preview_file != null -> previewDoor.show(effect.preview_file!!)
                 effect.save_file != null -> saveRoomFile(context, effect.save_file!!, saving.ask { saver.launch(effect.save_file!!.name) })
                 effect.pick_file != null -> {
                     val pick = effect.pick_file!!

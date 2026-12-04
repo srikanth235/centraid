@@ -1,0 +1,9 @@
+room pushed_page key="notes/note/165b5baf-0f2b-7e68-8fff-4ffd15905dfc/versions"
+  header title="History" subtitle="One version for each time you edit"
+    back "Notes" #back
+  ready
+    section #section/day/0 "Today" style=day
+      row #version/current "Renamed from “Trip plan”" meta="Current version" trailing="10:00" chevron
+      row #version/3 "Added “Ask Ana Díaz to water the plants”" trailing="10:00" chevron
+      row #version/2 "Ticked “Book the flights”" trailing="10:00" chevron
+      row #version/1 "Started the note" trailing="10:00" chevron

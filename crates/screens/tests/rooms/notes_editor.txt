@@ -1,5 +1,5 @@
 room editor key="notes/note/01900000-0000-7000-8000-000000001020"
-  header title="Trip Plan" subtitle="Field Notes · Edited today"
+  header title="Trip Plan" subtitle="Field Notes"
     back "Notes" #back
     key menu sym="MoreHoriz" "More" #header/more
       menu title="Trip Plan" sheet #header/menu
@@ -7,7 +7,8 @@ room editor key="notes/note/01900000-0000-7000-8000-000000001020"
           item "Unstar" sym="Star" #header/menu/star
           item "Attachments" secondary="2" sym="Paperclip" chevron #header/menu/attachments
           item "Linked to" sym="Link" chevron #header/menu/linked
-          item "Earlier versions" secondary="1" sym="History" chevron #header/menu/versions
+          item "Tags" secondary="1" sym="Tag" chevron #header/menu/tags
+          item "History" secondary="1" sym="History" chevron #header/menu/versions
         section
           item "Share" sym="Share" #header/menu/share
           item "Move to trash" sym="Trash" destructive #header/menu/trash
@@ -18,5 +19,4 @@ room editor key="notes/note/01900000-0000-7000-8000-000000001020"
           text "Pack boots, map, and call "
           mention "Priya Nair" hue=people #link/01900000-0000-7000-8000-000000001050
           text "."
-      autosave clean
-    earlier_versions "1 earlier version" count=1 #earlier
+      autosave clean "Saved · Edited 10:00"

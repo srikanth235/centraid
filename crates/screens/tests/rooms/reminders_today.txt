@@ -4,6 +4,8 @@ room pushed_page key="reminders/smart/today"
     key add sym="Plus" "New reminder" #key/add
     filter clear=#filter/clear
       menu title="Filter and sort" #reminders-filter-menu
+        section
+          item "Select" #filter/select
         section "Show"
           item "Completed" checked #reminders-filter-show-completed
         section "Sort"

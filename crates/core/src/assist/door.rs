@@ -1085,6 +1085,24 @@ mod tests {
     }
 
     #[test]
+    fn grounding_finds_a_single_character_surname() {
+        let (_dir, handle) = open_test_core();
+        let id = "01900000-0000-7000-8000-000000009998";
+        handle
+            .command(
+                "person.add",
+                &serde_json::json!({"id": id, "title": "王"}),
+                "add-surname",
+            )
+            .expect("person added");
+        let (hits, _) = handle
+            .assist_door()
+            .grounding("find 王", &SessionState::default())
+            .expect("grounding");
+        assert!(hits.iter().any(|hit| hit.entity_id == id && hit.exact));
+    }
+
+    #[test]
     fn locker_queries_are_refused_and_deleted_entities_are_revalidated() {
         let (_dir, handle) = open_test_core();
         let door = handle.assist_door();

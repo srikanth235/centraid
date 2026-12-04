@@ -325,6 +325,18 @@ pub struct DerivedContact {
     pub note: Option<String>,
 }
 
+impl DerivedContact {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            event: row.get("event_at")?,
+            payment: row.get("payment_on")?,
+            photo: opt_instant(row, "photo_at")?,
+            note: opt_instant(row, "note_at")?,
+        })
+    }
+}
+
 pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
     ReadDecl {
         name: "people.derived_contacts",
@@ -362,15 +374,52 @@ pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
         bound: 200,
         cursor: &[],
     },
-    |row| {
-        Ok(DerivedContact {
-            id: id(row, "id")?,
-            event: row.get("event_at")?,
-            payment: row.get("payment_on")?,
-            photo: opt_instant(row, "photo_at")?,
-            note: opt_instant(row, "note_at")?,
-        })
+    DerivedContact::of,
+);
+
+pub const RECONNECT_PEOPLE: Read<(RosterPerson, DerivedContact)> = read(
+    ReadDecl {
+        name: "people.reconnect_people",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id AS id, e.title AS title, p.role AS role, e.starred_at AS starred_at, p.cadence_days AS cadence_days, e.created_at AS created_at, p.last_touch_at AS last_touch, \
+                     (SELECT MAX(v.starts) \
+                        FROM event_guest g INDEXED BY event_guest_by_person \
+                        JOIN event v ON v.id = g.event_id \
+                        JOIN entity ve ON ve.id = v.id AND ve.deleted_at IS NULL \
+                       WHERE g.person_id = e.id AND g.role <> 'non-participant' \
+                         AND g.status <> 'declined' AND v.starts <= :now_text) AS event_at, \
+                     (SELECT MAX(t.posted_on) \
+                        FROM edge x JOIN txn t ON t.id = x.from_id \
+                        JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL \
+                       WHERE x.to_id = e.id AND x.rel = 'with' AND t.posted_on <= :today) AS payment_on, \
+                     (SELECT MAX(h.effective_at) \
+                        FROM edge x JOIN photo h ON h.id = x.from_id \
+                        JOIN entity he ON he.id = h.id AND he.deleted_at IS NULL \
+                       WHERE x.to_id = e.id AND x.rel = 'depicts' \
+                         AND h.effective_at <= :now) AS photo_at, \
+                     (SELECT MAX(ne.created_at) \
+                        FROM edge x JOIN entity ne ON ne.id = x.from_id \
+                       WHERE x.to_id = e.id AND x.rel = 'about' AND ne.kind = 'note' \
+                         AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at \
+              FROM entity e INDEXED BY entity_by_title_nocase JOIN person p ON p.id=e.id \
+              WHERE e.kind = 'person' AND e.deleted_at IS NULL AND p.cadence_days > 0 \
+                 AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
+        params: &[
+            param("now", ParamTy::Int),
+            param("now_text", ParamTy::Text),
+            param("today", ParamTy::Day),
+        ],
+        reads: &["person", "event_guest", "edge"],
+        across: &["entity", "event", "txn", "photo"],
+        bound: 200,
+        cursor: &[
+            asc("title", "a"),
+            asc_int("created_at", "b"),
+            asc_id("id", "c"),
+        ],
     },
+    |row| Ok((RosterPerson::of(row)?, DerivedContact::of(row)?)),
 );
 
 /// Dates with a reminder on whose month-day (`MM-DD`) falls in `[:from_md, :to_md]`, for Touch's
@@ -784,6 +833,7 @@ pub const TRASH: Read<Trashed> = trash!("people.trash", "'person', 'touch'");
 pub const READS: &[ReadDecl] = &[
     ROSTER.decl,
     DERIVED_CONTACTS.decl,
+    RECONNECT_PEOPLE.decl,
     UPCOMING_DATES.decl,
     RECENT_TOUCHES.decl,
     LIST.decl,

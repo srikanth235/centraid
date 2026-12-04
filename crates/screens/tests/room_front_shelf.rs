@@ -1,6 +1,8 @@
 //! Room navigation stays on the shelf core while app reads and writes reach
 //! the real foreground vault core.
 
+#[path = "support/search.rs"]
+mod search_support;
 mod vault_support;
 
 use centraid_api_proto::core_v1 as wire;
@@ -40,19 +42,37 @@ fn tap(handle: &centraid_core::Handle, instance: u64, selector_id: &str) -> wire
     .expect("a successful navigation shows its destination")
 }
 
-fn search(
-    handle: &centraid_core::Handle,
-    instance: u64,
-    selector_id: &str,
-    term: &str,
-) -> wire::RoomShown {
+fn open_home(handle: &centraid_core::Handle) -> wire::RoomShown {
+    call_room(
+        handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "home".to_owned(),
+            tab: "home".to_owned(),
+            root: true,
+            ..Default::default()
+        }),
+    )
+    .shown
+    .into_iter()
+    .last()
+    .expect("Home opens on the shelf")
+}
+
+fn search_home(handle: &centraid_core::Handle, term: &str) -> wire::RoomShown {
+    let searching = tap(handle, open_home(handle).instance, "search");
+    let selector = &searching
+        .room
+        .as_ref()
+        .and_then(|room| room.search.as_ref())
+        .expect("Home shows its search field")
+        .selector_id;
     call_room(
         handle,
         wire::room_request::Kind::Send(wire::RoomSend {
-            instance,
+            instance: searching.instance,
             event: Some(wire::RoomEvent {
                 kind: Some(wire::room_event::Kind::Change(wire::RoomChange {
-                    selector_id: selector_id.to_owned(),
+                    selector_id: selector.to_owned(),
                     seq: 1,
                     value: Some(wire::room_change::Value::Text(term.to_owned())),
                 })),
@@ -88,16 +108,7 @@ fn front_shelf_keeps_room_navigation_local_and_reads_the_foreground_vault() {
     // child is a vault core and deliberately has no RoomHost of its own.
     handle.attach_rooms(std::sync::Arc::new(RoomRuntime::new(shell::registry())));
 
-    let opened = call_room(
-        &handle,
-        wire::room_request::Kind::Open(wire::RoomOpen {
-            key: "home".to_owned(),
-            tab: "home".to_owned(),
-            root: true,
-            ..Default::default()
-        }),
-    );
-    let mut home = opened.shown.into_iter().last().expect("Home opens locally");
+    let mut home = open_home(&handle);
     if home.room.as_ref().is_some_and(|room| room.key == "welcome") {
         home = tap(&handle, home.instance, "welcome/start");
     }
@@ -114,21 +125,10 @@ fn front_shelf_keeps_room_navigation_local_and_reads_the_foreground_vault() {
         "the People room reads the foreground child vault"
     );
 
-    let home = call_room(
-        &handle,
-        wire::room_request::Kind::Open(wire::RoomOpen {
-            key: "home".to_owned(),
-            tab: "home".to_owned(),
-            root: true,
-            ..Default::default()
-        }),
-    )
-    .shown
-    .into_iter()
-    .last()
-    .expect("Home reopens on the front core");
+    let home = open_home(&handle);
     let money = tap(&handle, home.instance, "tile/money");
     assert_eq!(money.room.as_ref().unwrap().key, "money");
+    search_home(&handle, "Person");
 
     // Switching the shelf must keep room navigation on its attached front
     // runtime while commands and typed reads follow the new child.
@@ -146,19 +146,7 @@ fn front_shelf_keeps_room_navigation_local_and_reads_the_foreground_vault() {
         .expect("the command follows the newly foregrounded child");
     assert_eq!(added.status, centraid_vault::CommandStatus::Executed);
 
-    let home = call_room(
-        &handle,
-        wire::room_request::Kind::Open(wire::RoomOpen {
-            key: "home".to_owned(),
-            tab: "home".to_owned(),
-            root: true,
-            ..Default::default()
-        }),
-    )
-    .shown
-    .into_iter()
-    .last()
-    .expect("Home opens after the shelf switch");
+    let home = open_home(&handle);
     assert_eq!(home.room.as_ref().unwrap().key, "home");
     let people = tap(&handle, home.instance, "tile/people");
     let people_room = people.room.as_ref().expect("People opens after the switch");
@@ -167,33 +155,32 @@ fn front_shelf_keeps_room_navigation_local_and_reads_the_foreground_vault() {
     assert!(rendered.contains("Second Vault Person"), "{rendered}");
     assert!(!rendered.contains("Foreground Person"), "{rendered}");
 
-    let home = call_room(
-        &handle,
-        wire::room_request::Kind::Open(wire::RoomOpen {
-            key: "home".to_owned(),
-            tab: "home".to_owned(),
-            root: true,
-            ..Default::default()
-        }),
-    )
-    .shown
-    .into_iter()
-    .last()
-    .expect("Home reopens for search");
-    let searching = tap(&handle, home.instance, "search");
-    let search_selector = searching
-        .room
-        .as_ref()
-        .and_then(|room| room.search.as_ref())
-        .map(|search| search.selector_id.as_str())
-        .expect("Home exposes the current search selector");
-    let results = search(
-        &handle,
-        searching.instance,
-        search_selector,
-        "Second Vault Person",
+    let results = search_support::settle(&handle, search_home(&handle, "Person"));
+    let room = results.room.expect("settled Home search");
+    let rendered = snapshot::render(&room);
+    assert!(
+        rendered.contains(&format!("search/hit/{second_person_id}")),
+        "{rendered}"
     );
-    let search_slot = results.room.as_ref().unwrap().search.as_ref().unwrap();
-    assert_eq!(search_slot.term, "Second Vault Person");
-    assert!(snapshot::render(results.room.as_ref().unwrap()).contains("Second Vault Person"));
+    assert!(rendered.contains("Second Vault Person"), "{rendered}");
+    assert!(!rendered.contains(person_id), "{rendered}");
+
+    let foreground = handle.vaults().unwrap().foreground_core().unwrap();
+    foreground
+        .with_vault(|vault| {
+            vault.commit(|tx| centraid_vault::index::owe_everything(tx.connection()))?;
+            assert!(vault.index_owed()?);
+            Ok(())
+        })
+        .expect("queue the foreground vault for indexing");
+    let mut events = std::iter::repeat_with(|| {
+        handle
+            .next_event(std::time::Duration::from_secs(60))
+            .expect("shelf event queue")
+            .expect("the foreground index drain publishes its completion")
+    })
+    .take(10_000);
+    assert!(events.any(|event| {
+        matches!(event.kind, Some(wire::event::Kind::Change(change)) if change.table == "search_index")
+    }));
 }

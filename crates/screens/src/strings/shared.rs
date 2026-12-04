@@ -5,6 +5,17 @@
 //! sentence adds it here in its own block.
 
 catalog! {
+    plain search_unavailable = ("Search is unavailable right now. Try again.", "Search is unavailable right now. Try again.");
+    plain search_indexing = ("Still indexing. Some items may not show yet.", "Still indexing. Some items may not show yet.");
+    plain search_searching = ("Searching…", "Searching…");
+    plain search_top_hit = ("Top hit", "Top hit");
+    plain search_see_all = ("See all", "See all");
+    plain search_recent = ("Recent searches", "Recent searches");
+    plain search_clear_recent = ("Clear", "Clear");
+    plain search_page = ("Page {page}", "Page {page}");
+    plain search_source = ("in “{title}”", "in “{title}”");
+
+    counted search_matches = ("1 match", "{n} matches");
     counted selected_count = ("1 selected", "{n} selected");
     plain selection_limit = ("Select no more than 500 items at once.", "Select no more than 500 items at once.");
     plain menu_select = ("Select", "Select");
@@ -245,6 +256,9 @@ catalog! {
     plain versions_title = ("Earlier versions", "Earlier versions");
     plain empty_versions_title = ("No earlier versions", "No earlier versions");
     plain empty_versions_body = ("Changes kept for this item will appear here.", "Changes kept for this item will appear here.");
+    plain history_title = ("History", "History");
+    plain history_current = ("Current version", "Current version");
+    plain history_restore_line = ("Restoring saves a new version, so it can be undone.", "Restoring saves a new version, so it can be undone.");
     plain restore_version = ("Restore", "Restore");
     plain version_current = ("Current", "Current");
     plain version_title = ("Earlier version", "Earlier version");

@@ -21,7 +21,7 @@ catalog! {
     plain add_to_album = ("Add to album", "Add to album");
 
     plain verb_info = ("Info", "Info");
-    plain fact_caption = ("Caption", "Caption");
+    plain caption_field = ("Add a caption", "Add a caption");
     plain verb_edit = ("Edit", "Edit");
     plain verb_send_copy = ("Send a copy", "Send a copy");
     plain verb_archive = ("Archive", "Archive");
@@ -54,6 +54,11 @@ catalog! {
     plain count_empty = ("Empty", "Empty");
     plain section_places = ("Places", "Places");
     plain section_photos = ("Photos", "Photos");
+    plain on_this_day = ("On this day", "On this day");
+    counted years_ago = ("A year ago", "{n} years ago");
+    plain scrub_a11y = ("Scrub by date", "Scrub by date");
+    plain selection_send_copies = ("Send copies", "Send copies");
+    plain send_copies_too_big = ("A send carries up to {size}. Choose fewer photos.", "A send carries up to {size}. Choose fewer photos.");
     plain section_events = ("Events", "Events");
     plain section_workouts = ("Workouts", "Workouts");
     plain section_touches = ("Catch-ups", "Catch-ups");
@@ -82,6 +87,7 @@ catalog! {
     plain scan_chip = ("Scan", "Scan");
     counted photos_count = ("1 photo", "{n} photos");
     counted selected_count = ("1 selected", "{n} selected");
+    plain selection_none = ("Select items", "Select items");
 
     plain menu_more = ("More", "More");
     plain menu_star = ("Star", "Star");
@@ -97,8 +103,19 @@ catalog! {
     plain menu_details = ("Details", "Details");
 
     plain fact_taken = ("Taken", "Taken");
-    plain fact_captured = ("Captured", "Captured");
-    plain fact_camera = ("Camera", "Camera");
+    plain chip_focal = ("{mm} mm", "{mm} mm");
+    plain chip_aperture = ("ƒ/{f}", "ƒ/{f}");
+    plain chip_shutter = ("1/{n} s", "1/{n} s");
+    plain chip_shutter_long = ("{s} s", "{s} s");
+    plain chip_iso = ("ISO {n}", "ISO {n}");
+    plain when_adjust = ("Adjust", "Adjust");
+    plain spec_megapixels = ("{n} MP", "{n} MP");
+    plain chip_ev = ("{n} ev", "{n} ev");
+    plain when_title = ("Adjust date and time", "Adjust date and time");
+    plain when_field = ("Date and time", "Date and time");
+    plain when_invalid = ("Enter a valid date and time.", "Enter a valid date and time.");
+    plain when_saved = ("Date and time changed", "Date and time changed");
+    counted photos_here = ("1 photo here", "{n} photos here");
     plain fact_albums = ("Albums", "Albums");
     plain fact_tags = ("Tags", "Tags");
     plain place_change = ("Change", "Change");
@@ -161,8 +178,8 @@ catalog! {
     plain free_up_space_review = ("Review the next eligible photos", "Review the next eligible photos");
     plain free_up_space_done = ("Freed {size} from this phone.", "Freed {size} from this phone.");
     plain free_up_space_failed = ("Couldn't free up space. Try again.", "Couldn't free up space. Try again.");
-    plain keep_photos_on_phone = ("Keep photos on this phone", "Keep photos on this phone");
-    plain kept_out_of_free_up_space = ("Kept out of Free up space", "Kept out of Free up space");
+    plain keep_section = ("Always keep on this phone", "Always keep on this phone");
+    plain keep_section_note = ("Photos in these albums stay on this phone.", "Photos in these albums stay on this phone.");
 
     plain unbacked_up_warning_one = ("This photo isn't backed up yet. No backup device can bring it back.", "This photo isn't backed up yet. No backup device can bring it back.");
     counted unbacked_up_warning_many = ("1 of these photos isn't backed up yet. No backup device can bring it back.", "{n} of these photos aren't backed up yet. No backup device can bring them back.");
