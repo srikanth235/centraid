@@ -1534,6 +1534,8 @@ impl RoomScreen for JournalEntryForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let mood_sheet = super::mention::take(b, "mood");
+        let entry_sheet = super::mention::take(b, "entry");
         let mood = form::text(
             &mut b.sel,
             &mut b.ui.fields,
@@ -1544,7 +1546,8 @@ impl RoomScreen for JournalEntryForm {
             MAX_NAME_CHARS,
         )
         .required()
-        .focused();
+        .focused()
+        .mentions(mood_sheet);
         let mut entry = form::text(
             &mut b.sel,
             &mut b.ui.fields,
@@ -1554,7 +1557,8 @@ impl RoomScreen for JournalEntryForm {
             "",
             60_000,
         )
-        .required();
+        .required()
+        .mentions(entry_sheet);
         if let Some(err) = &self.error {
             entry = entry.error(err);
         }
@@ -1592,6 +1596,7 @@ impl RoomScreen for JournalEntryForm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag != "save" {
+            super::mention::pick_any(&mut e.ui.fields, &["mood", "entry"], tag);
             return Outcome::default();
         }
         let mood = e.ui.fields.value("mood").unwrap_or("").trim().to_owned();
@@ -1607,6 +1612,7 @@ impl RoomScreen for JournalEntryForm {
                 "body": entry,
                 "journal_on": self.day,
                 "mood": mood,
+                "mentions": e.ui.fields.pins_of(&["mood", "entry"]),
             }),
         );
         match e.door.act(&act) {
@@ -1849,6 +1855,7 @@ impl RoomScreen for NoteEditor {
             suggest,
             assets: assets_blocks,
             rich,
+            body_only: false,
         });
 
         let mut blocks_out = vec![editor_block];

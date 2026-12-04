@@ -3560,6 +3560,7 @@ impl RoomScreen for ReadingForm {
             )
             .build()
         });
+        let context_sheet = super::mention::take(b, "context");
         form_fields.push(
             form::text(
                 &mut b.sel,
@@ -3570,6 +3571,7 @@ impl RoomScreen for ReadingForm {
                 "",
                 120,
             )
+            .mentions(context_sheet)
             .build(),
         );
 
@@ -3599,6 +3601,10 @@ impl RoomScreen for ReadingForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if super::mention::pick(&mut e.ui.fields, "context", tag).is_some() {
+            self.dirty = true;
+            return Outcome::default();
+        }
         if tag == "reading:cancel" {
             if self.dirty || self.drafted {
                 self.confirm_discard = true;
@@ -3696,6 +3702,7 @@ impl RoomScreen for ReadingForm {
         } else if self.id.is_some() {
             obj.insert("context".to_owned(), Value::Null);
         }
+        obj.insert("mentions".to_owned(), e.ui.fields.pins("context"));
         let act = if let Some(id) = &self.id {
             obj.insert("id".to_owned(), Value::String(id.clone()));
             let Some(rev) = self.expected_rev else {

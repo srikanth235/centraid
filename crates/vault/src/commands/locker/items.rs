@@ -83,6 +83,9 @@ pub(super) fn add_item() -> CommandDefinition {
             field_schema!(),
             r#" },
             "#,
+            crate::commands::mention::pins_property!(),
+            r#",
+            "#,
             arrival::arrived_property!(),
             r#"
           }
@@ -105,6 +108,7 @@ pub(super) fn add_item() -> CommandDefinition {
                 ],
             )?;
             let written = write_all(ctx, &input.item_id, &input.item_type, &fields)?;
+            crate::commands::mention::stage_item_pins(ctx, &input.item_id, Kind::LockerItem)?;
             arrival::record(ctx, &input.item_id, Kind::LockerItem)?;
             Ok(serde_json::json!({
                 "item_id": input.item_id.clone(),
@@ -223,7 +227,10 @@ pub(super) fn edit_item() -> CommandDefinition {
             "fields": { "type": "array", "maxItems": 200, "items": "#,
             field_schema!(),
             r#" },
-            "remove": { "type": "array", "maxItems": 200, "items": { "type": "string", "minLength": 1 } }
+            "remove": { "type": "array", "maxItems": 200, "items": { "type": "string", "minLength": 1 } },
+            "#,
+            crate::commands::mention::pins_property!(),
+            r#"
           }
         }"#
         ),
@@ -256,6 +263,7 @@ pub(super) fn edit_item() -> CommandDefinition {
                 )?;
             }
             let written = write_all(ctx, &input.item_id, &item_type, &fields)?;
+            crate::commands::mention::stage_item_pins(ctx, &input.item_id, Kind::LockerItem)?;
             ctx.touch(&input.item_id)?;
             with_rev(
                 ctx,

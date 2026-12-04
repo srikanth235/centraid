@@ -2,9 +2,12 @@
 //!
 //! ## The words are the source; `mention` is their compilation
 //!
-//! A `[[title]]` in a note's body, an event's or an occurrence's description, a task's
-//! description, a touch's or a workout's notes or a transaction's memo is one `mention` row,
-//! `(source, slot, ordinal, words, target)`. Nothing else lives in the table: every `about` the
+//! A `[[title]]` in any prose an item keeps ([`FIELDS`]: a note's body or mood, an event's
+//! description or location, an occurrence's description, a task's description, a touch's or a
+//! workout's notes, a transaction's memo, a person's role, organisation, nickname or how you met,
+//! a reading's context, a text document's words, a Locker item's notes) is one `mention` row,
+//! `(source, slot, ordinal, words, target)`. The slot names the field: `""` for an item's main
+//! words, the field's name for another, an occurrence's `original_start` for its description. Nothing else lives in the table: every `about` the
 //! member made is an `edge` (it may carry an anchor), a hand link is a `link`. `[[Alex]]` twice
 //! keeps two rows; two live items titled Alex keep one row each. A title nothing carries keeps its
 //! row with no target, and **creating or renaming any linkable item** ([`resolve_waiting`]) points
@@ -45,10 +48,8 @@ pub const MAX_MENTIONS: i64 = 200;
 /// The most `mentions` pins one command may carry.
 pub const MAX_PINS: usize = 200;
 
-/// `mentions`: the schema fragment of a command whose text takes `@` picks. A property of
-/// `note.create`, `note.edit`, `event.create`, `event.edit`, `event.set_occurrence`,
-/// `task.create`, `task.edit`, `touch.create`, `touch.edit`, `workout.create`, `workout.edit`,
-/// `txn.create` and `txn.edit`.
+/// `mentions`: the schema fragment of a command whose text takes `@` picks, a property of each
+/// command that writes one of [`FIELDS`].
 macro_rules! pins_property {
     () => {
         r#""mentions": {
@@ -63,15 +64,68 @@ macro_rules! pins_property {
 }
 pub(crate) use pins_property;
 
-/// The columns a kind's words live in: `(table, column)`.
-const FIELDS: [(Kind, &str, &str); 6] = [
-    (Kind::Note, "note", "body"),
-    (Kind::Event, "event", "description"),
-    (Kind::Task, "task", "description"),
-    (Kind::Touch, "touch", "notes"),
-    (Kind::Workout, "workout", "notes"),
-    (Kind::Txn, "txn", "memo"),
+/// Where one field's words are kept.
+#[derive(Clone, Copy)]
+enum Store {
+    Column(&'static str, &'static str),
+    DocumentText,
+    LockerNotes,
+}
+
+/// Every prose field that takes mentions, by kind and slot. Titles, names and structured values
+/// are never here (owner, 2026-12-04).
+const FIELDS: [(Kind, &str, Store); 15] = [
+    (Kind::Note, "", Store::Column("note", "body")),
+    (Kind::Note, "mood", Store::Column("note", "mood")),
+    (Kind::Event, "", Store::Column("event", "description")),
+    (Kind::Event, "location", Store::Column("event", "location")),
+    (Kind::Task, "", Store::Column("task", "description")),
+    (Kind::Touch, "", Store::Column("touch", "notes")),
+    (Kind::Workout, "", Store::Column("workout", "notes")),
+    (Kind::Txn, "", Store::Column("txn", "memo")),
+    (Kind::Person, "role", Store::Column("person", "role")),
+    (Kind::Person, "org", Store::Column("person", "org")),
+    (
+        Kind::Person,
+        "nickname",
+        Store::Column("person", "nickname"),
+    ),
+    (Kind::Person, "met", Store::Column("person", "met")),
+    (
+        Kind::Reading,
+        "context",
+        Store::Column("reading", "context"),
+    ),
+    (Kind::Document, "", Store::DocumentText),
+    (Kind::LockerItem, "notes", Store::LockerNotes),
 ];
+
+/// Every text of an item, read in one statement: its kind, then one column per [`FIELDS`] row in
+/// order (each `NULL` unless the item is of that row's kind), then whether it holds rows.
+const TEXTS: &str = "SELECT e.kind,
+        n.body, n.mood, ev.description, ev.location, t.description, tc.notes, w.notes, x.memo,
+        p.role, p.org, p.nickname, p.met, r.context,
+        (SELECT d.text FROM document doc
+           JOIN derivative d ON d.blob = doc.blob AND d.variant = 'text'
+          WHERE doc.id = e.id AND doc.media_type LIKE 'text/%'),
+        (SELECT f.value_text FROM locker_item_field f
+          WHERE f.item_id = e.id AND f.field_key = 'notes' AND f.single = 1 AND f.kind = 'text'),
+        EXISTS (SELECT 1 FROM mention m WHERE m.source_id = e.id)
+   FROM entity e
+   LEFT JOIN note n ON n.id = e.id
+   LEFT JOIN event ev ON ev.id = e.id
+   LEFT JOIN task t ON t.id = e.id
+   LEFT JOIN touch tc ON tc.id = e.id
+   LEFT JOIN workout w ON w.id = e.id
+   LEFT JOIN txn x ON x.id = e.id
+   LEFT JOIN person p ON p.id = e.id
+   LEFT JOIN reading r ON r.id = e.id
+  WHERE e.id = ?1";
+
+/// Whether a kind keeps words a mention can live in.
+fn has_words(kind: Kind) -> bool {
+    FIELDS.iter().any(|(k, _, _)| *k == kind)
+}
 
 /// A pin the member's pick staged on this commit.
 #[derive(Debug, Clone)]
@@ -80,6 +134,18 @@ pub struct StagedPin {
     pub slot: String,
     pub title: String,
     pub target: String,
+}
+
+/// Stage the pins `ctx.input.mentions` carries for every field of `source`, a `kind`: a pick is
+/// a title and an item, and it binds wherever in the item's words that title is written.
+///
+/// # Errors
+/// Whatever SQLite refused.
+pub fn stage_item_pins(ctx: &CommandCtx<'_, '_>, source: &str, kind: Kind) -> Result<()> {
+    for (_, slot, _) in FIELDS.iter().filter(|(k, _, _)| *k == kind) {
+        stage_pins(ctx, source, slot)?;
+    }
+    Ok(())
 }
 
 /// Stage the pins `ctx.input.mentions` carries for the words of `source` in `slot` (`""` for the
@@ -200,26 +266,48 @@ fn unwikilink(body: &str, titles: &HashSet<String>) -> String {
     out
 }
 
+/// Every text of an entity by slot, whether or not it holds a `[[`, its kind, and whether it
+/// holds mention rows already.
+fn texts(connection: &Connection, id: &[u8]) -> Result<(String, BTreeMap<String, String>, bool)> {
+    let row = connection
+        .prepare_cached(TEXTS)?
+        .query_row([id], |row| {
+            let kind: String = row.get(0)?;
+            let mut found = BTreeMap::new();
+            for (at, (field_kind, slot, _)) in FIELDS.iter().enumerate() {
+                if field_kind.as_str() == kind
+                    && let Some(text) = row.get::<_, Option<String>>(at + 1)?
+                {
+                    found.insert((*slot).to_owned(), text);
+                }
+            }
+            Ok((kind, found, row.get(FIELDS.len() + 1)?))
+        })
+        .optional()?;
+    Ok(row.unwrap_or_default())
+}
+
+/// The descriptions of an event's occurrences that hold a `[[`, by slot.
+fn occurrence_words(connection: &Connection, id: &[u8]) -> Result<BTreeMap<String, String>> {
+    let mut found = BTreeMap::new();
+    let mut occurrences = connection.prepare_cached(
+        "SELECT original_start, description FROM occurrence
+          WHERE series_id = ?1 AND description LIKE '%[[%'",
+    )?;
+    for row in occurrences.query_map([id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })? {
+        let (slot, text) = row?;
+        found.insert(slot, text);
+    }
+    Ok(found)
+}
+
 /// Every text of an entity, by slot, whether or not it holds a `[[`.
 fn words_all(connection: &Connection, id: &[u8]) -> Result<(BTreeMap<String, String>, bool)> {
-    let (mut found, held) = words(connection, id)?;
-    let text: Option<String> = connection
-        .prepare_cached(
-            "SELECT COALESCE(n.body, ev.description, t.description, tc.notes, w.notes, x.memo)
-               FROM entity e
-               LEFT JOIN note n ON n.id = e.id
-               LEFT JOIN event ev ON ev.id = e.id
-               LEFT JOIN task t ON t.id = e.id
-               LEFT JOIN touch tc ON tc.id = e.id
-               LEFT JOIN workout w ON w.id = e.id
-               LEFT JOIN txn x ON x.id = e.id
-              WHERE e.id = ?1",
-        )?
-        .query_row([id], |row| row.get(0))
-        .optional()?
-        .flatten();
-    if let Some(text) = text {
-        found.insert(String::new(), text);
+    let (kind, mut found, held) = texts(connection, id)?;
+    if kind == Kind::Event.as_str() {
+        found.extend(occurrence_words(connection, id)?);
     }
     Ok((found, held))
 }
@@ -227,38 +315,10 @@ fn words_all(connection: &Connection, id: &[u8]) -> Result<(BTreeMap<String, Str
 /// What an entity's words are now, by slot: only a text with a `[[` in it can compile to a row.
 /// Also whether the entity holds mention rows already.
 fn words(connection: &Connection, id: &[u8]) -> Result<(BTreeMap<String, String>, bool)> {
-    let (kind, text, held): (String, Option<String>, bool) = connection
-        .prepare_cached(
-            "SELECT e.kind,
-                    COALESCE(n.body, ev.description, t.description, tc.notes, w.notes, x.memo),
-                    EXISTS (SELECT 1 FROM mention m WHERE m.source_id = e.id)
-               FROM entity e
-               LEFT JOIN note n ON n.id = e.id
-               LEFT JOIN event ev ON ev.id = e.id
-               LEFT JOIN task t ON t.id = e.id
-               LEFT JOIN touch tc ON tc.id = e.id
-               LEFT JOIN workout w ON w.id = e.id
-               LEFT JOIN txn x ON x.id = e.id
-              WHERE e.id = ?1",
-        )?
-        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-        .optional()?
-        .unwrap_or_default();
-    let mut found = BTreeMap::new();
-    if let Some(text) = text.filter(|text| text.contains("[[")) {
-        found.insert(String::new(), text);
-    }
+    let (kind, mut found, held) = texts(connection, id)?;
+    found.retain(|_, text| text.contains("[["));
     if kind == Kind::Event.as_str() {
-        let mut occurrences = connection.prepare_cached(
-            "SELECT original_start, description FROM occurrence
-              WHERE series_id = ?1 AND description LIKE '%[[%'",
-        )?;
-        for row in occurrences.query_map([id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })? {
-            let (slot, text) = row?;
-            found.insert(slot, text);
-        }
+        found.extend(occurrence_words(connection, id)?);
     }
     Ok((found, held))
 }
@@ -437,7 +497,7 @@ fn pre_remove_mention(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         Err(sentence) => return Ok(Some(sentence)),
         Ok(found) => found,
     };
-    if !FIELDS.iter().any(|(kind, _, _)| *kind == source.kind) {
+    if !has_words(source.kind) {
         return Ok(Some(format!(
             "A {} has no words to mention anything in.",
             source.kind.noun()
@@ -619,23 +679,37 @@ fn set_words(
     text: &str,
 ) -> Result<bool> {
     let connection = ctx.connection();
-    if !slot.is_empty() {
-        return Ok(connection.execute(
-            "UPDATE occurrence SET description = ?3 WHERE series_id = ?1 AND original_start = ?2",
-            rusqlite::params![id_bytes, slot, text],
-        )? > 0);
-    }
     let kind: String =
         connection.query_row("SELECT kind FROM entity WHERE id = ?1", [id_bytes], |row| {
             row.get(0)
         })?;
-    let Some((_, table, column)) = FIELDS.iter().find(|(k, _, _)| k.as_str() == kind) else {
-        return Ok(false);
+    let Some((_, _, store)) = FIELDS
+        .iter()
+        .find(|(k, s, _)| k.as_str() == kind && *s == slot)
+    else {
+        return Ok(kind == Kind::Event.as_str()
+            && connection.execute(
+                "UPDATE occurrence SET description = ?3 WHERE series_id = ?1 AND original_start = ?2",
+                rusqlite::params![id_bytes, slot, text],
+            )? > 0);
     };
-    let changed = connection.execute(
-        &format!("UPDATE {table} SET {column} = ?2 WHERE id = ?1 AND {column} <> ?2"),
-        rusqlite::params![id_bytes, text],
-    )? > 0;
+    let changed = match *store {
+        Store::Column(table, column) => {
+            connection.execute(
+                &format!("UPDATE {table} SET {column} = ?2 WHERE id = ?1 AND {column} <> ?2"),
+                rusqlite::params![id_bytes, text],
+            )? > 0
+        }
+        Store::DocumentText => crate::commands::document::set_text(ctx, id, text)?,
+        Store::LockerNotes => {
+            connection.execute(
+                "UPDATE locker_item_field SET value_text = ?2, updated_at = ?3
+                  WHERE item_id = ?1 AND field_key = 'notes' AND single = 1 AND kind = 'text'
+                    AND value_text <> ?2",
+                rusqlite::params![id_bytes, text, ctx.now_ms],
+            )? > 0
+        }
+    };
     if changed && kind == Kind::Note.as_str() {
         crate::commands::note::sync_sort_title(connection, id)?;
     }

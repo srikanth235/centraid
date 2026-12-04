@@ -729,14 +729,17 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 out.line(
                     depth,
                     "prose",
-                    &[(
-                        "mark",
-                        prose
-                            .mark
-                            .as_ref()
-                            .map(|mark| mark_of(Some(mark)))
-                            .unwrap_or_default(),
-                    )],
+                    &[
+                        (
+                            "mark",
+                            prose
+                                .mark
+                                .as_ref()
+                                .map(|mark| mark_of(Some(mark)))
+                                .unwrap_or_default(),
+                        ),
+                        ("", sel(&prose.edit_selector_id)),
+                    ],
                 );
                 rich_of(out, depth + 1, &prose.rich);
                 return;
@@ -754,6 +757,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             .map(|mark| mark_of(Some(mark)))
                             .unwrap_or_default(),
                     ),
+                    ("", sel(&prose.edit_selector_id)),
                 ],
             );
             for span in &prose.spans {
@@ -1451,6 +1455,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("base", q(&editor.base_revision_id)),
                     ("read_only", flag(editor.read_only)),
                     ("focused", flag(editor.focused)),
+                    ("body_only", flag(editor.body_only)),
                 ],
             );
             out.line(depth + 1, "body", &[("", q(&editor.body))]);
@@ -1459,25 +1464,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 autosave_of(out, depth + 1, autosave);
             }
             if let Some(suggest) = &editor.suggest {
-                out.line(
-                    depth + 1,
-                    "suggest",
-                    &[
-                        ("trigger", q(&suggest.trigger)),
-                        ("query", q(&suggest.query)),
-                    ],
-                );
-                for candidate in &suggest.candidates {
-                    out.line(
-                        depth + 2,
-                        "candidate",
-                        &[
-                            ("", q(&candidate.title)),
-                            ("noun", q(&candidate.noun)),
-                            ("", sel(&candidate.selector_id)),
-                        ],
-                    );
-                }
+                suggest_of(out, depth + 1, suggest);
             }
             for asset in &editor.assets {
                 media_of(out, depth + 1, asset);
@@ -1673,6 +1660,28 @@ fn rich_of(out: &mut Out, depth: usize, lines: &[wire::RoomRichLine]) {
     }
 }
 
+fn suggest_of(out: &mut Out, depth: usize, suggest: &wire::RoomNoteMentionSuggest) {
+    out.line(
+        depth,
+        "suggest",
+        &[
+            ("trigger", q(&suggest.trigger)),
+            ("query", q(&suggest.query)),
+        ],
+    );
+    for candidate in &suggest.candidates {
+        out.line(
+            depth + 1,
+            "candidate",
+            &[
+                ("", q(&candidate.title)),
+                ("noun", q(&candidate.noun)),
+                ("", sel(&candidate.selector_id)),
+            ],
+        );
+    }
+}
+
 fn autosave_of(out: &mut Out, depth: usize, autosave: &wire::RoomAutosave) {
     let phase = wire::RoomAutosavePhase::try_from(autosave.phase)
         .map(|phase| lower(phase.as_str_name(), "ROOM_AUTOSAVE_PHASE_"))
@@ -1759,8 +1768,13 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
                 );
             }
         }
-        Some(I::Text(text)) if !text.chips.is_empty() => {
-            out.line(depth + 1, "chips", &[("", chips_of(&text.chips))]);
+        Some(I::Text(text)) => {
+            if !text.chips.is_empty() {
+                out.line(depth + 1, "chips", &[("", chips_of(&text.chips))]);
+            }
+            if let Some(suggest) = &text.suggest {
+                suggest_of(out, depth + 1, suggest);
+            }
         }
         _ => {}
     }

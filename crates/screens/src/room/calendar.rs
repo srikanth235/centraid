@@ -4707,6 +4707,7 @@ impl RoomScreen for EventForm {
                 .build(),
             );
         }
+        let location_sheet = super::mention::take(b, "location");
         fields.push(
             form::text(
                 &mut b.sel,
@@ -4718,6 +4719,7 @@ impl RoomScreen for EventForm {
                 MAX_TEXT,
             )
             .hint(&words::field_location_hint(EN))
+            .mentions(location_sheet)
             .build(),
         );
         let mut reminder = form::choice(
@@ -4838,6 +4840,13 @@ impl RoomScreen for EventForm {
         if let Some(picked) = super::mention::pick(&mut e.ui.fields, "notes", tag) {
             if picked {
                 self.notes_changed = true;
+                self.save_draft(e);
+            }
+            return Outcome::default();
+        }
+        if let Some(picked) = super::mention::pick(&mut e.ui.fields, "location", tag) {
+            if picked {
+                self.location_changed = true;
                 self.save_draft(e);
             }
             return Outcome::default();
@@ -5211,7 +5220,10 @@ impl RoomScreen for EventForm {
                         },
                     );
                 }
-                payload.insert("mentions".to_owned(), e.ui.fields.pins("notes"));
+                payload.insert(
+                    "mentions".to_owned(),
+                    e.ui.fields.pins_of(&["notes", "location"]),
+                );
                 let notes = e.ui.fields.value("notes").unwrap_or("").trim();
                 if self.editing_id.is_none() && !notes.is_empty() {
                     payload.insert("description".to_owned(), Value::String(notes.to_owned()));

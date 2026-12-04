@@ -734,27 +734,21 @@ fn docs_boards_band_filters_folder_path_detail_and_editor() {
         "{pdf_detail}"
     );
 
-    let no_text = open(
-        &handle,
-        &format!("docs/doc/{DOC_FOLDER_ID}/edit"),
-        "docs",
-        false,
-    );
-    let no_text = snapshot::render(no_text.room.as_ref().expect("no text"));
-    assert!(
-        no_text.contains("This document has no text to edit."),
-        "{no_text}"
-    );
+    assert!(!pdf_detail.contains("body/edit"), "{pdf_detail}");
 
-    let editor = open(
-        &handle,
-        &format!("docs/doc/{DOC_TOP_ID}/edit"),
-        "docs",
-        false,
+    let page = open(&handle, &format!("docs/doc/{DOC_TOP_ID}"), "docs", false);
+    let page_text = snapshot::render(page.room.as_ref().expect("text page"));
+    assert!(page_text.contains("body/edit"), "{page_text}");
+    assert!(!page_text.contains("row \"Edit\""), "{page_text}");
+    let editing = send(&handle, page.instance, tap("body/edit"));
+    let editing = snapshot::render(
+        editing
+            .last()
+            .and_then(|shown| shown.room.as_ref())
+            .expect("editing page"),
     );
-    let editor_text = snapshot::render(editor.room.as_ref().expect("editor"));
-    assert!(editor_text.contains("title=\"Edit\""), "{editor_text}");
-    assert!(editor_text.contains("Version 2"), "{editor_text}");
+    assert!(editing.contains("title=\"Saved\""), "{editing}");
+    assert!(editing.contains("back \"Done\""), "{editing}");
 }
 
 #[test]
@@ -1542,4 +1536,107 @@ fn a_pdf_shows_itself_on_its_card_and_page_and_opens_full_screen() {
             .any(|block| matches!(block.kind, Some(wire::room_block::Kind::Media(_)))),
         "a text document draws its words, not a preview"
     );
+}
+
+fn rendered(shown: &[wire::RoomShown]) -> String {
+    shown
+        .iter()
+        .filter_map(|shown| shown.room.as_ref())
+        .map(snapshot::render)
+        .collect::<Vec<_>>()
+        .join("\n---\n")
+}
+
+#[test]
+fn a_persons_prose_takes_a_mention_and_their_name_does_not() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_all(&handle);
+    let ada = "01900000-0000-7000-8000-000000009801";
+    cmd(
+        &handle,
+        "person.add",
+        json!({ "id": ada, "title": "Ada Lindell" }),
+        "seed-ada",
+    );
+    let editor = open(&handle, &format!("person/{ada}/edit"), "home", false);
+
+    let named = rendered(&send(
+        &handle,
+        editor.instance,
+        text_change("field/name", 1, "Ada @Pri"),
+    ));
+    assert!(!named.contains("mention:"), "{named}");
+    send(
+        &handle,
+        editor.instance,
+        text_change("field/name", 2, "Ada Lindell"),
+    );
+
+    let typed = rendered(&send(
+        &handle,
+        editor.instance,
+        text_change("field/role", 1, "Friend of @Pri"),
+    ));
+    let pick = find_selector(&typed, "mention:role/");
+    assert!(typed.contains("Priya Nair"), "{typed}");
+    let picked = rendered(&send(&handle, editor.instance, tap(&pick)));
+    assert!(picked.contains("Friend of [[Priya Nair]]"), "{picked}");
+    assert!(!picked.contains("mention:role/"), "{picked}");
+    send(&handle, editor.instance, tap("form/save"));
+
+    let priya = open(&handle, &format!("person/{PERSON_ID}"), "home", false);
+    let page = snapshot::render(priya.room.as_ref().expect("person page"));
+    assert!(page.contains("Ada Lindell"), "{page}");
+}
+
+#[test]
+fn a_text_document_is_edited_in_place_and_its_words_take_a_mention() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_all(&handle);
+    let page = open(&handle, &format!("docs/doc/{DOC_TOP_ID}"), "docs", false);
+    let editing = send(&handle, page.instance, tap("body/edit"));
+    let text = rendered(&editing);
+    assert!(text.contains("body_only"), "{text}");
+    let canvas = |kind| {
+        wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+            selector_id: "editor".to_owned(),
+            kind: Some(kind),
+        })
+    };
+    send(
+        &handle,
+        page.instance,
+        canvas(wire::room_canvas_event::Kind::NoteEdit(
+            wire::RoomNoteEdited {
+                title: String::new(),
+                body: "Monthly rent due on the first. Ask @Pri".to_owned(),
+                seq: 1,
+                base_revision_id: String::new(),
+            },
+        )),
+    );
+    let sheet = rendered(&send(
+        &handle,
+        page.instance,
+        canvas(wire::room_canvas_event::Kind::NoteTrigger(
+            wire::RoomNoteTriggered {
+                trigger: "@".to_owned(),
+                query: "Pri".to_owned(),
+            },
+        )),
+    ));
+    let pick = find_selector(&sheet, "suggest/");
+    let picked = rendered(&send(&handle, page.instance, tap(&pick)));
+    assert!(
+        picked.contains("Ask [[Priya Nair]]"),
+        "the pick is saved in the words: {picked}"
+    );
+    let done = rendered(&send(&handle, page.instance, tap("back")));
+    assert!(done.contains("#body/edit"), "{done}");
+
+    let priya = open(&handle, &format!("person/{PERSON_ID}"), "home", false);
+    let person_page = snapshot::render(priya.room.as_ref().expect("person page"));
+    assert!(person_page.contains("Lease Summary"), "{person_page}");
 }
