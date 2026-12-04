@@ -1,63 +1,114 @@
 import SwiftUI
 
-/// An explicit-save form's header (`PartHeader` `sheet`): X to cancel, the title, Save. It sits above the
-/// form, outside its scroll, so the keyboard never covers the way out.
 struct RoomSheetHeader: View {
     let title: String
     let save: Centraid_Core_V1_RoomExplicitSave
     let cancelFallback: String
     let onTap: (String) -> Void
 
-    @Environment(\.appAccent) private var accent
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var cancelID: String {
         save.cancelSelectorID.isEmpty ? cancelFallback : save.cancelSelectorID
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            HStack {
-                if !cancelID.isEmpty {
-                    KitIconKey(
-                        iconKey: "X",
-                        label: save.cancelLabel.isEmpty ? KitWords.DISMISS : save.cancelLabel,
-                        framed: true,
-                        round: true,
-                        identifier: cancelID,
-                        action: { onTap(cancelID) }
-                    )
-                }
-                Spacer(minLength: 0)
-            }
-            .frame(minWidth: 76)
-            Text(title)
-                .kitType(.row)
-                .fontWeight(.semibold)
-                .foregroundStyle(Surface.ink)
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-            HStack {
-                Spacer(minLength: 0)
-                if !save.saveLabel.isEmpty {
-                    Button { onTap(save.saveSelectorID) } label: {
-                        Text(save.saveLabel)
-                            .kitType(.row)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(save.saveEnabled ? AppAccent.shell.onFill : Surface.meta)
-                            .padding(.horizontal, 18)
-                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                            .background(save.saveEnabled ? AppAccent.shell.fill : Surface.border, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!save.saveEnabled)
-                    .accessibilityIdentifier(save.saveSelectorID)
+        Group {
+            if dynamicTypeSize >= .xxxLarge {
+                expandedHeader
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    compactHeader
+                    expandedHeader
                 }
             }
-            .frame(minWidth: 76)
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.top, 14)
         .padding(.bottom, 8)
+    }
+
+    private var compactHeader: some View {
+        HStack(spacing: 8) {
+            HStack {
+                cancelButton
+                Spacer(minLength: 0)
+            }
+            .frame(minWidth: 76)
+            headerTitle.fixedSize()
+            HStack {
+                Spacer(minLength: 0)
+                saveButton
+            }
+            .frame(minWidth: 76)
+        }
+    }
+
+    private var expandedHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            headerTitle
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 12) {
+                cancelButton
+                Spacer(minLength: 0)
+                saveButton
+            }
+        }
+    }
+
+    private var headerTitle: some View {
+        Text(title)
+            .kitType(.row)
+            .fontWeight(.semibold)
+            .foregroundStyle(Surface.ink)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private var cancelButton: some View {
+        if !cancelID.isEmpty {
+            KitIconKey(
+                iconKey: "X",
+                label: save.cancelLabel.isEmpty ? KitWords.DISMISS : save.cancelLabel,
+                framed: true,
+                round: true,
+                identifier: cancelID,
+                action: { onTap(cancelID) }
+            )
+        }
+    }
+
+    @ViewBuilder private var saveButton: some View {
+        if !save.saveLabel.isEmpty {
+            Button { onTap(save.saveSelectorID) } label: {
+                Text(save.saveLabel)
+                    .kitType(.row)
+                    .fontWeight(.semibold)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: CentraidGeometry.targetMinCoarse)
+            }
+            .buttonStyle(RoomSheetSaveStyle())
+            .disabled(!save.saveEnabled)
+            .accessibilityIdentifier(save.saveSelectorID)
+        }
+    }
+}
+
+private struct RoomSheetSaveStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorScheme) private var scheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(enabled ? AppAccent.shell.onFill : Surface.body)
+            .background(
+                enabled
+                    ? (configuration.isPressed ? Theme.color("accentInkHover", scheme) : AppAccent.shell.fill)
+                    : Surface.border,
+                in: Capsule()
+            )
     }
 }
 
