@@ -672,9 +672,12 @@ fn cargo_subcommand_available(root: &Path, subcommand: &str) -> bool {
 /// both; 240 s of test time back to back under `cargo test`, a 69 s run under
 /// nextest).
 fn run_tests(ctx: &Ctx) -> Result<Outcome> {
-    crate::model_pin::verify_recorded_adapters()?;
     if ctx.profile != Profile::Local {
+        crate::model_pin::verify_recorded_adapters()?;
         return run_whole_workspace_tests(ctx);
+    }
+    if ctx.lane.as_deref() == Some("test") {
+        crate::model_pin::verify_recorded_adapters()?;
     }
     let plan = select::for_local(&ctx.root);
     let banner = plan.describe();
