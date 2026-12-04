@@ -970,6 +970,8 @@ message RoomProse {
   repeated RoomRichLine rich = 3;
   // A mark leading the text in a card of its own (Health's Highlights); `rich` carries a bold span.
   RoomMark mark = 5;
+  // A tap on the words opens them for editing in place (a text document's page). Empty: read only.
+  string edit_selector_id = 6;
 }
 
 enum RoomRichLineKind {
@@ -1635,6 +1637,8 @@ message RoomNoteEditor {
   RoomNoteMentionSuggest suggest = 9;
   repeated RoomMedia assets = 10;
   repeated RoomRichLine rich = 11;
+  // The words alone, with no title line (a text document, whose name is its file's).
+  bool body_only = 12;
 }
 
 enum RoomChartMark {

@@ -293,6 +293,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 .filter(|context| !context.is_empty()),
         ],
     )?;
+    crate::commands::mention::stage_item_pins(ctx, &id, Kind::Reading)?;
     Ok(serde_json::json!({ "id": id, "reading_id": id }))
 }
 
@@ -386,6 +387,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         )?;
     }
     ctx.touch(&input.id)?;
+    crate::commands::mention::stage_item_pins(ctx, &input.id, Kind::Reading)?;
     with_rev(
         ctx,
         &input.id,
@@ -533,7 +535,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "reading.add",
             "reading",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["metric", "at", "value"],
               "additionalProperties": false,
@@ -544,9 +547,13 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "at": { "type": "string", "minLength": 1 },
                 "value": { "type": "number" },
                 "value2": { "type": ["number", "null"] },
-                "context": { "type": "string", "minLength": 1 }
+                "context": { "type": "string", "minLength": 1 },
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#"
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Once,
             ADD,
             add,
@@ -554,7 +561,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "reading.edit",
             "reading",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["id"],
               "additionalProperties": false,
@@ -564,9 +572,13 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "value": { "type": "number" },
                 "value2": { "type": ["number", "null"] },
                 "context": { "type": ["string", "null"] },
-                "expected_rev": { "type": "integer", "minimum": 0 }
+                "expected_rev": { "type": "integer", "minimum": 0 },
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#"
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Idempotent,
             EDIT,
             edit,

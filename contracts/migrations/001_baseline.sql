@@ -301,10 +301,12 @@ CREATE TRIGGER edge_label_cascade_delete AFTER DELETE ON entity
 
 -- A5, K6 (amended), D1: the `[[title]]` links of an item's own words, and nothing else. The item owns its
 -- rows and rebuilds them whenever its words change, so the table must not hold what the member set by hand:
--- every `about`, anchored or not, is an `edge` (an anchored one wears `edge.anchor`). The words live in a note's
--- body, an event's or an occurrence's description, a task's description, a touch's or a workout's notes and a
--- transaction's memo; `source_id` is that item, `slot` is '' for its own words and the occurrence's
--- `original_start` for an occurrence's. `wikilink` holds the words; `to_id` is the item it resolves to, or NULL
+-- every `about`, anchored or not, is an `edge` (an anchored one wears `edge.anchor`). The words live in any
+-- prose field of an item (a note's body or mood, an event's description or location, an occurrence's
+-- description, a task's description, a touch's or a workout's notes, a transaction's memo, a person's role,
+-- organisation, nickname or how you met, a reading's context, a text document's words, a Locker item's notes);
+-- `source_id` is that item, `slot` is '' for its main words, the field's name for another field and the
+-- occurrence's `original_start` for an occurrence's. `wikilink` holds the words; `to_id` is the item it resolves to, or NULL
 -- while nothing carries the title (creating or renaming an item resolves the waiting mentions; purging a target
 -- turns its mentions back into unresolved ones, as the text reads). `pin_id` is set when the member picked the
 -- item from the `@` sheet: the row then means that item, whatever else carries the title, and survives the

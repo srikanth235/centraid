@@ -1610,7 +1610,9 @@ struct RoomProseBlock: View {
     @Environment(\.proseCard) private var card
 
     var body: some View {
-        if prose.hasMark {
+        if !prose.editSelectorID.isEmpty {
+            editableWords
+        } else if prose.hasMark {
             HStack(alignment: .center, spacing: 12) {
                 RoomMarkView(mark: prose.mark, onTap: onTap, size: 32)
                 content
@@ -1632,6 +1634,30 @@ struct RoomProseBlock: View {
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .padding(.vertical, 6)
         }
+    }
+
+    private var editableWords: some View {
+        Group {
+            if !prose.rich.isEmpty {
+                KitRichText(lines: prose.rich, onTap: onTap)
+            } else {
+                Text(prose.text)
+                    .kitType(.row)
+                    .foregroundStyle(Surface.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 20)
+        .background(Surface.card, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture { onTap(prose.editSelectorID) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(prose.editSelectorID)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 8)
     }
 
     private var content: some View {
