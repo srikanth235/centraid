@@ -53,6 +53,8 @@ message Room {
   string hue_key = 13;
   // A detail page's floating row of verbs at the foot (Docs' share, star, organize, trash).
   RoomActionBar action_bar = 60;
+  // The page's one verb as a full-width ink button pinned under the scrolling blocks (Photos' Free up space).
+  RoomAction foot = 61;
 }
 
 message RoomActionBar {
@@ -662,9 +664,11 @@ message RoomRow {
   // (a calendar's tick, a reminder being typed); `info_label` is what a screen reader says.
   string info_selector_id = 68;
   string info_label = 69;
+  // The title in state red: the row's tap ends something, behind a confirm (Disconnect Photos).
+  bool destructive = 70;
   // `snippet` in runs, the words a search matched bold (Notes' search: "…the **zebra** crossed…").
   // Empty: `snippet` is drawn plain.
-  repeated RoomRichSpan snippet_spans = 70;
+  repeated RoomRichSpan snippet_spans = 71;
 }
 
 message RoomSection {
@@ -969,6 +973,8 @@ message RoomProse {
   repeated RoomRichLine rich = 3;
   // A mark leading the text in a card of its own (Health's Highlights); `rich` carries a bold span.
   RoomMark mark = 5;
+  // A tap on the words opens them for editing in place (a text document's page). Empty: read only.
+  string edit_selector_id = 6;
 }
 
 enum RoomRichLineKind {
@@ -1634,6 +1640,8 @@ message RoomNoteEditor {
   RoomNoteMentionSuggest suggest = 9;
   repeated RoomMedia assets = 10;
   repeated RoomRichLine rich = 11;
+  // The words alone, with no title line (a text document, whose name is its file's).
+  bool body_only = 12;
 }
 
 enum RoomChartMark {

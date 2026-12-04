@@ -1,6 +1,21 @@
 import SwiftUI
 import UIKit
 
+enum NoteCaret {
+    /// Where the caret goes when the core's words replace the shown ones: right after the run that
+    /// changed, so a picked `[[Title]]` leaves it past the `]]` and no trigger reads open.
+    static func after(replacing old: String, with new: String) -> Int {
+        let a = Array(old.utf16)
+        let b = Array(new.utf16)
+        var prefix = 0
+        while prefix < a.count, prefix < b.count, a[prefix] == b[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < a.count - prefix, suffix < b.count - prefix,
+              a[a.count - 1 - suffix] == b[b.count - 1 - suffix] { suffix += 1 }
+        return b.count - suffix
+    }
+}
+
 struct NoteEditorSync: Equatable, Sendable {
     private(set) var lastSentSeq: UInt64 = 0
 
@@ -335,7 +350,12 @@ struct NoteEditorCanvasView: View {
         .modifier(OptionalIdentifier(identifier: editor.selectorID))
         .onAppear {
             if editor.focused && !editor.readOnly {
-                if localTitle.isEmpty { focusedField = .title } else { bodyEditing = true }
+                if localTitle.isEmpty && !editor.bodyOnly {
+                    focusedField = .title
+                } else {
+                    if editor.bodyOnly { bodySelection = NSRange(location: (localBody as NSString).length, length: 0) }
+                    bodyEditing = true
+                }
             }
         }
         .onChange(of: localTitle) { _, _ in
@@ -361,7 +381,7 @@ struct NoteEditorCanvasView: View {
 
     private var readOnlyContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !localTitle.isEmpty {
+            if !localTitle.isEmpty && !editor.bodyOnly {
                 Text(localTitle)
                     .kitType(.hero)
                     .foregroundStyle(Surface.ink)
@@ -384,16 +404,18 @@ struct NoteEditorCanvasView: View {
 
     private var editableContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextField("", text: $localTitle, axis: .vertical)
-                .focused($focusedField, equals: .title)
-                .kitType(.hero)
-                .foregroundStyle(Surface.ink)
-                .submitLabel(.next)
-                .onSubmit { bodyEditing = true }
-                .accessibilityLabel(KitWords.NOTE_EDITOR_TITLE)
-                .accessibilityIdentifier("\(editor.selectorID)-title")
+            if !editor.bodyOnly {
+                TextField("", text: $localTitle, axis: .vertical)
+                    .focused($focusedField, equals: .title)
+                    .kitType(.hero)
+                    .foregroundStyle(Surface.ink)
+                    .submitLabel(.next)
+                    .onSubmit { bodyEditing = true }
+                    .accessibilityLabel(KitWords.NOTE_EDITOR_TITLE)
+                    .accessibilityIdentifier("\(editor.selectorID)-title")
 
-            KitHairline()
+                KitHairline()
+            }
 
             if !bodyEditing && !editor.rich.isEmpty && localBody == editor.body {
                 KitRichText(lines: editor.rich, onTap: onTap)
@@ -560,9 +582,11 @@ struct NoteEditorCanvasView: View {
             localTitle: localTitle,
             localBody: localBody
         ) else { return }
+        let caret = NoteCaret.after(replacing: localBody, with: editor.body)
         lastEmittedTitle = editor.title
         lastEmittedBody = editor.body
         localTitle = editor.title
+        bodySelection = NSRange(location: caret, length: 0)
         localBody = editor.body
     }
 

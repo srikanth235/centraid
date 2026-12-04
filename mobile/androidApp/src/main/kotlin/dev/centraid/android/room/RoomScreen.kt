@@ -87,6 +87,7 @@ import dev.centraid.android.kit.BandSearchKey
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.FailureView
 import dev.centraid.android.kit.IconKey
+import dev.centraid.android.kit.InkButton
 import centraid.core.v1.RoomPhotoZoom
 import centraid.core.v1.RoomPhotoZoomed
 import dev.centraid.android.kit.KitGeometry
@@ -345,6 +346,13 @@ private fun RoomStandardLayout(
                 when {
                     room.selection?.on == true -> RoomSelectionSlot(room.selection!!, onTap)
                     room.search?.open_ == true -> RoomSearchSlot(room.search!!, onTap, onChange)
+                    room.foot != null -> InkButton(
+                        label = room.foot!!.label,
+                        enabled = room.foot!!.enabled,
+                        testTag = room.foot!!.selector_id,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        onPress = { onTap(room.foot!!.selector_id) },
+                    )
                     showBand -> {
                         val zoom = room.ready?.blocks?.firstOrNull()?.photo_grid
                             ?.takeIf { it.viewer == null && it.zoom != RoomPhotoZoom.ROOM_PHOTO_ZOOM_UNSPECIFIED }?.zoom

@@ -47,6 +47,12 @@ pub fn field_sheet(b: &mut Build<'_>, field: &str) -> Option<wire::RoomNoteMenti
     Some(sheet(b, &format!("mention:{field}"), trigger, query))
 }
 
+/// Field `field` takes mentions: its sheet while one is being typed in it.
+pub fn take(b: &mut Build<'_>, field: &str) -> Option<wire::RoomNoteMentionSuggest> {
+    b.ui.fields.takes_mentions(field);
+    field_sheet(b, field)
+}
+
 /// [`field_sheet`] for a room that keeps its own [`super::field::Fields`].
 pub fn field_sheet_in(
     b: &mut Build<'_>,
@@ -84,6 +90,11 @@ pub fn sheet(
         query,
         candidates,
     }
+}
+
+/// A tap on a sheet row of any of `names`: `Some(true)` when it was a pick that changed a field.
+pub fn pick_any(fields: &mut super::field::Fields, names: &[&str], tag: &str) -> Option<bool> {
+    names.iter().find_map(|name| pick(fields, name, tag))
 }
 
 /// A tap on a sheet row of field `field`: `Some(true)` when it was a pick that changed the field.

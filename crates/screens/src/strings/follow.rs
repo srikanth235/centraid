@@ -1,5 +1,6 @@
 //! What a More sheet says about connecting a phone store (app-plane §16): one row to connect it, one
-//! to disconnect, and the state when the phone said no. A store's own noun is `store_*`, the phone
+//! naming a connected store that opens its page (where it is disconnected), and the state when the
+//! phone said no. A store's own noun is `store_*`, the phone
 //! app's own name.
 
 catalog! {
@@ -12,7 +13,9 @@ catalog! {
         "From Health Connect. Changes on your phone come in. Nothing here is written back.",
         "From Health Connect. Changes on your phone come in. Nothing here is written back."
     );
-    plain following_row = ("{store} connected", "{store} connected");
+    plain connected = ("Connected", "Connected");
+    plain not_connected = ("Not connected", "Not connected");
+    plain status_label = ("Status", "Status");
     plain following_meta = ("Changes on your phone come in.", "Changes on your phone come in.");
     plain stop_row = ("Disconnect {store}", "Disconnect {store}");
     plain stopped_status = ("{store} disconnected. What’s here stays.", "{store} disconnected. What’s here stays.");

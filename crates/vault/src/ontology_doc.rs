@@ -88,7 +88,7 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     (
         "kernel",
         "mention",
-        "The `[[title]]` links of an item's own words (a note, an event, a task, a touch, a workout, a transaction), rebuilt when the words change: the words, the item they resolve to once something carries that title, and the item the member picked when they chose one from the `@` sheet.",
+        "The `[[title]]` links of an item's own prose (a note, an event, a task, a touch, a workout, a transaction, a person, a reading, a text document, a Locker item's notes), one slot per field, rebuilt when the words change: the words, the item they resolve to once something carries that title, and the item the member picked when they chose one from the `@` sheet.",
     ),
     (
         "kernel",

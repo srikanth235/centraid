@@ -178,8 +178,8 @@ catalog! {
     plain free_up_space_review = ("Review the next eligible photos", "Review the next eligible photos");
     plain free_up_space_done = ("Freed {size} from this phone.", "Freed {size} from this phone.");
     plain free_up_space_failed = ("Couldn't free up space. Try again.", "Couldn't free up space. Try again.");
-    plain keep_photos_on_phone = ("Keep photos on this phone", "Keep photos on this phone");
-    plain kept_out_of_free_up_space = ("Kept out of Free up space", "Kept out of Free up space");
+    plain keep_section = ("Always keep on this phone", "Always keep on this phone");
+    plain keep_section_note = ("Photos in these albums stay on this phone.", "Photos in these albums stay on this phone.");
 
     plain unbacked_up_warning_one = ("This photo isn't backed up yet. No backup device can bring it back.", "This photo isn't backed up yet. No backup device can bring it back.");
     counted unbacked_up_warning_many = ("1 of these photos isn't backed up yet. No backup device can bring it back.", "{n} of these photos aren't backed up yet. No backup device can bring them back.");

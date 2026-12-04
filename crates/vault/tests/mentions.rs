@@ -1,5 +1,6 @@
-//! `@` mentions in every text field (#1219 D1): the words of a note, an event, an occurrence, a
-//! task, a touch, a workout and a transaction compile to `mention` rows at the commit door; a pick
+//! `@` mentions in every prose field (#1219 D1): the words of a note, an event, an occurrence, a
+//! task, a touch, a workout, a transaction, a person, a reading, a text document and a Locker item
+//! compile to `mention` rows at the commit door, one slot per field; a pick
 //! from the sheet is pinned to the item; a pin survives a rename, an unrelated edit and an Undo of
 //! nothing it names; a Locker item is pinned like any item; and `link.remove_mention` writes the plain
 //! title back in whichever field holds the words.
@@ -288,9 +289,10 @@ fn removing_a_mention_writes_the_title_back_in_whichever_field_holds_it() {
         "Ana"
     );
     // An item with no words of its own says so rather than doing nothing.
+    let list = w.made(Kind::TaskList, "Home");
     let sentence = w.refused(
         "link.remove_mention",
-        json!({ "source": &ana, "target": &event }),
+        json!({ "source": &list, "target": &event }),
     );
     assert!(sentence.contains("no words"), "{sentence}");
 }
@@ -410,4 +412,118 @@ fn a_pin_survives_an_undo_a_restored_version_and_a_trash_restore() {
     w.ok("entity.trash", json!({ "ids": [&second] }));
     w.ok("entity.restore", json!({ "ids": [&second] }));
     assert_eq!(pinned(&w), [Some(second)], "Trash and restore keep the pin");
+}
+
+#[test]
+fn every_prose_field_of_an_item_takes_a_pin_in_its_own_slot() {
+    let mut w = World::new("mention_prose_fields");
+    w.scratch = common::Scratch::founded_with_blobs("mention_prose_fields_blobs").expect("a vault");
+    let first = person(&w, "Lia");
+    let lia = person(&w, "Lia");
+    let pin = json!([{ "title": "Lia", "id": &lia }]);
+
+    let ada = id_of(
+        &w.ok(
+            "person.save",
+            json!({ "create": true, "title": "Ada", "role": "Friend of [[Lia]]",
+                    "org": "Maths club", "met": "Through [[Lia]]", "nickname": "A",
+                    "contacts": [], "dates": [], "mentions": pin }),
+        ),
+        "id",
+    );
+    let held = rows(&w, &ada);
+    assert_eq!(
+        held.iter()
+            .map(|r| (r.0.as_str(), r.3.as_deref()))
+            .collect::<Vec<_>>(),
+        [("met", Some(lia.as_str())), ("role", Some(lia.as_str()))],
+        "{held:?}"
+    );
+
+    let note = id_of(
+        &w.ok(
+            "note.create",
+            json!({ "title": "", "body": "A good day", "journal_on": "2026-03-02",
+                    "mood": "Glad for [[Lia]]", "mentions": pin }),
+        ),
+        "id",
+    );
+    assert_eq!(rows(&w, &note)[0].0, "mood");
+    assert_eq!(rows(&w, &note)[0].3.as_deref(), Some(lia.as_str()));
+
+    let event = id_of(
+        &w.ok(
+            "event.propose",
+            json!({ "title": "Dinner", "starts": "2026-03-02T19:00", "zone": "Europe/Paris",
+                    "location": "At [[Lia]]'s", "mentions": pin }),
+        ),
+        "id",
+    );
+    assert_eq!(rows(&w, &event)[0].0, "location");
+    assert_eq!(rows(&w, &event)[0].3.as_deref(), Some(lia.as_str()));
+
+    let reading = id_of(
+        &w.ok(
+            "reading.add",
+            json!({ "metric": "weight_kg", "at": "2026-03-04T07:00:00Z", "value": 72.4,
+                    "context": "After a run with [[Lia]]", "mentions": pin }),
+        ),
+        "id",
+    );
+    assert_eq!(rows(&w, &reading)[0].0, "context");
+    assert_eq!(rows(&w, &reading)[0].3.as_deref(), Some(lia.as_str()));
+
+    let doc = id_of(
+        &w.ok(
+            "document.create_text",
+            json!({ "title": "Packing", "body_text": "Ask [[Lia]]", "mentions": pin }),
+        ),
+        "id",
+    );
+    assert_eq!(rows(&w, &doc)[0].0, "");
+    assert_eq!(rows(&w, &doc)[0].3.as_deref(), Some(lia.as_str()));
+    w.ok(
+        "document.edit",
+        json!({ "id": &doc, "body_text": "Ask [[Lia]] and [[Lia]]" }),
+    );
+    assert_eq!(
+        rows(&w, &doc).len(),
+        2,
+        "the pick holds for the words typed again"
+    );
+    w.ok(
+        "link.remove_mention",
+        json!({ "source": &doc, "target": &lia }),
+    );
+    assert!(rows(&w, &doc).is_empty());
+    assert_eq!(
+        w.one::<String>(
+            "SELECT d.text FROM document doc JOIN derivative d ON d.blob = doc.blob
+              AND d.variant = 'text' WHERE doc.id = ?1",
+            &[&doc]
+        ),
+        "Ask Lia and Lia"
+    );
+
+    let item = w.mint();
+    w.ok(
+        "locker.add_item",
+        json!({ "item_id": &item, "type": "note", "title": "Spare key",
+                "fields": [{ "field_key": "notes", "kind": "text", "value": "Left with [[Lia]]" }],
+                "mentions": pin }),
+    );
+    assert_eq!(rows(&w, &item)[0].0, "notes");
+    assert_eq!(rows(&w, &item)[0].3.as_deref(), Some(lia.as_str()));
+    w.ok(
+        "link.remove_mention",
+        json!({ "source": &item, "target": &lia }),
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT value_text FROM locker_item_field WHERE item_id = ?1 AND field_key = 'notes'",
+            &[&item]
+        ),
+        "Left with Lia"
+    );
+    let _ = first;
 }

@@ -490,13 +490,24 @@ fn no_op_note_autosave_does_not_borrow_an_unrelated_undo_status() {
             .collect::<Vec<_>>()
     );
 
-    let document = push(&handle, format!("docs/doc/{document_id}/edit"));
-    let changed_name = send(
+    let page = push(&handle, format!("docs/doc/{document_id}"));
+    let document = edit_words(&handle, &page);
+    let unchanged = send(&handle, &document, body_edit("", 1));
+    let document = unchanged.shown.last().expect("document editor");
+    let done = document
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .and_then(|header| header.back.as_ref())
+        .expect("document done control");
+    let page = send(
         &handle,
-        &document,
-        text_change("field/name", "Existing document"),
+        document,
+        wire::room_event::Kind::Tap(wire::RoomTap {
+            selector_id: done.selector_id.clone(),
+        }),
     );
-    let document = changed_name.shown.last().expect("document edit form");
+    let document = page.shown.last().expect("document page after done");
     let back = document
         .room
         .as_ref()
@@ -544,6 +555,7 @@ fn no_op_note_autosave_does_not_borrow_an_unrelated_undo_status() {
             .is_empty()
     );
     assert_eq!(doc_detail(&handle, document_id).title, "Existing document");
+    assert_eq!(doc_detail(&handle, document_id).body_text, None);
     assert!(undone.shown.last().is_some());
 }
 
@@ -838,7 +850,7 @@ fn mention_suggestion_replaces_the_typed_trigger_in_place() {
 }
 
 #[test]
-fn document_title_only_save_does_not_replace_missing_text_derivative_with_empty_content() {
+fn opening_words_with_no_text_derivative_and_leaving_them_writes_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
     let id = "01900000-0000-7000-8000-000000000401";
@@ -865,18 +877,49 @@ fn document_title_only_save_does_not_replace_missing_text_derivative_with_empty_
     assert_eq!(original.blob, original_blob);
     assert_eq!(original.body_text, None);
 
-    let editor = open(&handle, format!("docs/doc/{id}/edit"));
-    let saved = send(&handle, &editor, text_change("field/name", "Renamed only"));
+    let page = open(&handle, format!("docs/doc/{id}"));
+    let editor = edit_words(&handle, &page);
+    send(&handle, &editor, body_edit("", 1));
     let stored = doc_detail(&handle, id);
-    assert_eq!(stored.title, "Renamed only");
+    assert_eq!(stored.title, "Original document");
     assert_eq!(stored.blob, original_blob);
     assert_eq!(stored.body_text, None);
-    let rendered = saved
-        .shown
-        .iter()
-        .filter_map(|shown| shown.room.as_ref().map(snapshot::render))
-        .collect::<String>();
-    assert!(rendered.contains("autosave saved"), "{rendered}");
+}
+
+/// The page's words opened for editing in place: the tap on them.
+fn edit_words(handle: &Handle, page: &wire::RoomShown) -> wire::RoomShown {
+    let response = send(
+        handle,
+        page,
+        wire::room_event::Kind::Tap(wire::RoomTap {
+            selector_id: "body/edit".to_owned(),
+        }),
+    );
+    let editor = response.shown.last().expect("the editing page").clone();
+    assert!(
+        editor
+            .room
+            .as_ref()
+            .is_some_and(|room| room.key.ends_with("/editing")),
+        "{}",
+        snapshot::render(editor.room.as_ref().expect("a room"))
+    );
+    editor
+}
+
+fn body_edit(body: &str, seq: u64) -> wire::room_event::Kind {
+    wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+        selector_id: "editor".to_owned(),
+        kind: Some(wire::room_canvas_event::Kind::NoteEdit(
+            wire::RoomNoteEdited {
+                title: String::new(),
+                body: body.to_owned(),
+                seq,
+                base_revision_id: String::new(),
+                caret: 0,
+            },
+        )),
+    })
 }
 
 fn text_document(handle: &Handle, id: &str, title: &str, body: &str) {
@@ -927,16 +970,12 @@ fn text_document_body_edit_autosaves_without_a_save_action() {
     let id = "01900000-0000-7000-8000-000000000402";
     text_document(&handle, id, "Trip plan", "Lisbon, 12 December.");
 
-    let editor = open(&handle, format!("docs/doc/{id}/edit"));
+    let editor = edit_words(&handle, &open(&handle, format!("docs/doc/{id}")));
     let before = editor_text(&editor);
     assert!(!before.contains("explicit"), "{before}");
     assert!(!before.contains("form/save"), "{before}");
 
-    let edited = send(
-        &handle,
-        &editor,
-        text_change("field/body", "Lisbon, 12 to 18 December."),
-    );
+    let edited = send(&handle, &editor, body_edit("Lisbon, 12 to 18 December.", 1));
     let stored = doc_detail(&handle, id);
     assert_eq!(stored.title, "Trip plan");
     assert_eq!(
@@ -944,26 +983,20 @@ fn text_document_body_edit_autosaves_without_a_save_action() {
         Some("Lisbon, 12 to 18 December.")
     );
     let after = editor_text(edited.shown.last().expect("editor after body edit"));
-    assert!(after.contains("autosave saved"), "{after}");
+    assert!(after.contains("title=\"Saved\""), "{after}");
     assert!(!after.contains("form/save"), "{after}");
 }
 
 #[test]
-fn text_document_editor_says_nothing_until_an_edit() {
+fn text_document_editor_writes_nothing_until_an_edit() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
     let id = "01900000-0000-7000-8000-000000000403";
     text_document(&handle, id, "Trip plan", "Lisbon, 12 December.");
     let head = revision_head(&handle, id);
 
-    let editor = open(&handle, format!("docs/doc/{id}/edit"));
-    let unchanged = send(
-        &handle,
-        &editor,
-        text_change("field/body", "Lisbon, 12 December."),
-    );
-    let after = editor_text(unchanged.shown.last().expect("editor after a no-op change"));
-    assert!(!after.contains("autosave saved"), "{after}");
+    let editor = edit_words(&handle, &open(&handle, format!("docs/doc/{id}")));
+    send(&handle, &editor, body_edit("Lisbon, 12 December.", 1));
     assert_eq!(revision_head(&handle, id), head);
 }
 
@@ -974,13 +1007,9 @@ fn text_document_autosave_keeps_earlier_versions() {
     let id = "01900000-0000-7000-8000-000000000403";
     text_document(&handle, id, "Packing list", "Passport");
 
-    let editor = open(&handle, format!("docs/doc/{id}/edit"));
+    let editor = edit_words(&handle, &open(&handle, format!("docs/doc/{id}")));
     let before = revision_head(&handle, id);
-    send(
-        &handle,
-        &editor,
-        text_change("field/body", "Passport, charger"),
-    );
+    send(&handle, &editor, body_edit("Passport, charger", 1));
     assert!(revision_head(&handle, id) > before);
 }
 
@@ -991,7 +1020,7 @@ fn a_typing_session_keeps_one_earlier_version_not_one_per_save() {
     let id = "01900000-0000-7000-8000-000000000405";
     text_document(&handle, id, "Packing list", "Passport");
 
-    let editor = open(&handle, format!("docs/doc/{id}/edit"));
+    let editor = edit_words(&handle, &open(&handle, format!("docs/doc/{id}")));
     let before = revision_count(&handle, id);
     let bodies = [
         "Passport,",
@@ -1000,12 +1029,7 @@ fn a_typing_session_keeps_one_earlier_version_not_one_per_save() {
         "Passport, charger, socks",
     ];
     for (seq, body) in (1_u64..).zip(bodies) {
-        let change = wire::room_event::Kind::Change(wire::RoomChange {
-            selector_id: "field/body".to_owned(),
-            seq,
-            value: Some(wire::room_change::Value::Text(body.to_owned())),
-        });
-        send(&handle, &editor, change);
+        send(&handle, &editor, body_edit(body, seq));
     }
     assert_eq!(
         doc_detail(&handle, id).body_text.as_deref(),
@@ -1020,7 +1044,7 @@ fn text_document_autosave_refuses_a_stale_editor_without_overwriting_newer_words
     let handle = phone(dir.path());
     let id = "01900000-0000-7000-8000-000000000404";
     text_document(&handle, id, "Shared list", "Original words");
-    let editor = open(&handle, format!("docs/doc/{id}/edit"));
+    let editor = edit_words(&handle, &open(&handle, format!("docs/doc/{id}")));
     command(
         &handle,
         "document.edit",
@@ -1028,11 +1052,11 @@ fn text_document_autosave_refuses_a_stale_editor_without_overwriting_newer_words
         "concurrent-document-edit",
     );
 
-    let response = send(&handle, &editor, text_change("field/body", "Stale words"));
+    let response = send(&handle, &editor, body_edit("Stale words", 1));
     assert_eq!(
         doc_detail(&handle, id).body_text.as_deref(),
         Some("Newer words")
     );
     let after = editor_text(response.shown.last().expect("editor after stale edit"));
-    assert!(after.contains("autosave refused"), "{after}");
+    assert!(after.contains("title=\"Not saved\""), "{after}");
 }

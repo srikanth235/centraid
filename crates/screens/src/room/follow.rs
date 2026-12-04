@@ -242,30 +242,24 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
                 tag("settings"),
             ));
         }
-    } else if status.enrolled {
-        let label = if system == "files" {
-            words::following_files_row(EN)
-        } else {
-            with_store(words::following_row(EN))
-        };
+    } else if status.enrolled && system == "files" {
         let mut row = blocks::menu_item(
             &mut b.sel,
             &format!("more/follow-{slug}"),
-            &label,
+            &words::following_files_row(EN),
             tag("note"),
         );
         row.secondary = partial(&status, system).unwrap_or_else(|| words::following_meta(EN));
         rows.push(row);
-        if system != "files" {
-            let mut stop = blocks::menu_item(
-                &mut b.sel,
-                &format!("more/follow-{slug}-stop"),
-                &with_store(words::stop_row(EN)),
-                Handler::Open(format!("follow/stop/{system}")),
-            );
-            stop.destructive = true;
-            rows.push(stop);
-        }
+    } else if status.enrolled {
+        let mut row = blocks::menu_item(
+            &mut b.sel,
+            &format!("more/follow-{slug}"),
+            &name,
+            Handler::Open(format!("{STORE}{system}")),
+        );
+        row.secondary = partial(&status, system).unwrap_or_else(|| words::connected(EN));
+        rows.push(row);
     } else {
         let mut row = blocks::menu_item(
             &mut b.sel,
@@ -334,10 +328,16 @@ pub fn handle(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     Some(outcome)
 }
 
-/// The confirm a stop asks first: `follow/stop/<store>`, or `follow/stop/files:<ref>` for one folder.
+/// A connected store's page, `follow/store/<store>`, and the confirm a stop asks first:
+/// `follow/stop/<store>`, or `follow/stop/files:<ref>` for one folder.
 #[must_use]
 pub fn registry() -> Registry {
     Registry::new().with(Box::new(|key| {
+        if let Some(system) = key.strip_prefix(STORE) {
+            return Some(Box::new(StorePage {
+                system: system.to_owned(),
+            }) as Box<dyn RoomScreen>);
+        }
         let rest = key.strip_prefix("follow/stop/")?;
         let (system, origin) = match rest.split_once(':') {
             Some((system, origin)) => (system, Some(origin.to_owned())),
@@ -348,6 +348,84 @@ pub fn registry() -> Registry {
             origin,
         }) as Box<dyn RoomScreen>)
     }))
+}
+
+const STORE: &str = "follow/store/";
+
+/// One connected store: whether it is connected, what the last pass left, and the way to stop.
+struct StorePage {
+    system: String,
+}
+
+impl RoomScreen for StorePage {
+    fn key(&self) -> String {
+        format!("{STORE}{}", self.system)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        b.watch(&[WATCH]);
+        let system = self.system.as_str();
+        let status = status(b.door, system).unwrap_or_default();
+        let name = store(b.door, system);
+        let with_store = |template: String| sentence(fill(&template, &[("store", &name)]));
+        let state = if status.enrolled {
+            words::connected(EN)
+        } else {
+            words::not_connected(EN)
+        };
+        let mut content = vec![blocks::inline_facts(vec![blocks::fact(
+            &words::status_label(EN),
+            &state,
+            wire::RoomFactKind::Text,
+        )])];
+        if status.enrolled
+            && let Some(line) = partial(&status, system)
+        {
+            content.push(blocks::prose(&line));
+        }
+        content.push(blocks::prose(&words::follow_meta(EN)));
+        let verb = if status.enrolled {
+            blocks::row(
+                &mut b.sel,
+                "store/stop",
+                &with_store(words::stop_row(EN)),
+                Handler::Open(format!("follow/stop/{system}")),
+            )
+            .destructive()
+        } else {
+            blocks::row(
+                &mut b.sel,
+                "store/enrol",
+                &with_store(words::follow_row(EN)),
+                Handler::Tag(format!("follow:enrol:{system}")),
+            )
+        };
+        content.push(
+            blocks::section(&mut b.sel, "section/store", "")
+                .block(verb.into_block())
+                .into_block(),
+        );
+        room(wire::RoomKind::PushedPage, &self.key())
+            .title(&name)
+            .back(&mut b.sel, &parent(system))
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        handle(e, tag).unwrap_or_default()
+    }
+}
+
+fn parent(system: &str) -> String {
+    use crate::strings::{calendar, health, people, photos, reminders};
+    match system {
+        "contacts" => people::title(EN),
+        "calendar" => calendar::app_title(EN),
+        "reminders" => reminders::app_title(EN),
+        "health" => health::title(EN),
+        _ => photos::collections_title(EN),
+    }
 }
 
 struct StopConfirm {

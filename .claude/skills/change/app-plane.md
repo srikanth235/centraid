@@ -489,7 +489,7 @@ The iOS and Android follow adapters are implemented. They request and read their
 3. **One ask in flight per store.** Triggers during it set one `queued` bit; the answer sends one more ask. A tap supersedes whatever is in flight. There is no clock: the machine is driven by triggers and answers, and tests count asks.
 4. **The cursor is the origin's.** For Health and camera-roll asks, Core reads the enrolled store origins with `entity.followed_stores`, then takes the cursor from the non-retired origin for this install (`device_id`). If there is no matching origin, the ask is complete. The answer's command input carries the new one in `origin.cursor` with this install's `device_id`, which Core sets itself, so it moves in the same commit as the records. A shell keeps none.
 5. **A stop never erases.** `follow.stop` per origin, then the habit goes; the rows the follow filled stay. Following again revives the same origin.
-6. **State is words from core.** The rows say "Contacts connected", "Contacts is off", "Only part of your phone's contacts was readable" from the same report the pass left (`Follower::report`); the room reloads when it changes (the `follow` watch, as the backup ledger's).
+6. **State is words from core.** The rows say "Contacts · Connected", "Contacts is off", "Only part of your phone's contacts was readable" from the same report the pass left (`Follower::report`); the room reloads when it changes (the `follow` watch, as the backup ledger's).
 
 **D13: the enrolment key.** `follow.<store>` (`contacts`, `calendar`, `reminders`, `files`, `health`, `camera_roll`): `{"v":1,"on":true,"chosen":[…]}` (`chosen` is Health's types), core-owned, in the device store beside the vault.
 

@@ -333,6 +333,16 @@ final class CanvasTests: XCTestCase {
         )
     }
 
+    func testCaretLandsAfterAPickedMention() {
+        let before = "Ask @Li"
+        let after = "Ask [[Lia Moreno]]"
+        let caret = NoteCaret.after(replacing: before, with: after)
+        XCTAssertEqual(caret, (after as NSString).length)
+        XCTAssertNil(NoteTriggerDetector.detect(in: after, cursor: caret))
+        let middle = NoteCaret.after(replacing: "Ask @Li then go", with: "Ask [[Lia]] then go")
+        XCTAssertEqual(middle, ("Ask [[Lia]]" as NSString).length)
+    }
+
     func testNoteTriggerDetector() {
         XCTAssertEqual(
             NoteTriggerDetector.detect(in: "See [[Lisbon"),
