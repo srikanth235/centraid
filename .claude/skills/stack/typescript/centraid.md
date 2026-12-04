@@ -11,7 +11,7 @@ bun run docs:smoke
 cargo xtask design --check
 ```
 
-The gate's `sites` step runs `bun install --frozen-lockfile && bun run docs:build && bun run docs:smoke` in `nightly` and `release`, and in `pr` whenever `docs/**`, `contracts/schema/**`, or `scripts/*-site/**` changed.
+The gate's `sites` step runs `bun install --frozen-lockfile && bun run docs:build && bun run docs:smoke` in `nightly`, and in `pr` whenever `docs/**`, `contracts/schema/**`, or `scripts/*-site/**` changed.
 
 ## Site constraints
 

@@ -25,7 +25,7 @@ The workflow has `concurrency: group: gate-<PR number, or the ref>` with `cancel
 - It is the `ci-policy` and `lockfile` steps of the gate.
 - `action_pins` reads every `.yml` under `.github/`. Every `uses:` that is not a local `./` path must end in a 40-hex commit SHA. A tag or branch is a finding with the file and line. Keep the trailing `# vX.Y.Z` comment.
 - `ci-policy` then runs `actionlint`. It is a `SKIP` locally if the binary is missing, and a `FAIL` in CI.
-- `lockfile` checks `bun.lock` (no plain `http:` package URL, integrity markers present) and `Cargo.lock` (every registry package has a `checksum`, and the source is crates.io or an https git URL).
+- `lockfile` checks `bun.lock` (no plain `http:` package URL, integrity markers present). `cargo-deny` enforces Cargo dependency sources.
 
 ## Where the failure detail lives
 
