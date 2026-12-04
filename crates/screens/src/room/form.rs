@@ -74,6 +74,7 @@ pub fn text_with_selector(sel: &mut Sel, fields: &mut Fields, entry: TextEntry<'
             max_chars: u32::try_from(entry.max_chars).unwrap_or(u32::MAX),
             chips: Vec::new(),
             suggest: None,
+            submit_selector_id: String::new(),
         }),
     )
 }
@@ -230,6 +231,23 @@ impl Field {
     #[must_use]
     pub fn required(mut self) -> Self {
         self.0.required = true;
+        self
+    }
+
+    /// Return taps `handler` and leaves the keyboard up.
+    #[must_use]
+    pub fn on_return(mut self, sel: &mut Sel, id: &str, handler: Handler) -> Self {
+        if let Some(I::Text(text)) = &mut self.0.input {
+            text.submit_selector_id = sel.on(id, handler);
+        }
+        self
+    }
+
+    /// A trailing (i) that opens what the field holds in full; `label` is what a screen reader says.
+    #[must_use]
+    pub fn info_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
+        self.0.info_selector_id = sel.on(id, handler);
+        self.0.info_label = label.to_owned();
         self
     }
 

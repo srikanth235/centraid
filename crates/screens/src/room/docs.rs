@@ -299,6 +299,52 @@ fn share_doc(e: &mut Event<'_>, id: &str) -> Outcome {
     )
 }
 
+const PREVIEWED: &str = "previewed";
+
+/// The document itself in the phone's own viewer, from the path the vault keeps its bytes at.
+fn preview_doc(e: &mut Event<'_>, id: &str) -> Outcome {
+    let Ok(reader) = e.door.reader() else {
+        return Outcome::refuse(&shared::read_failed(EN));
+    };
+    let Some(doc) = reader
+        .run(&reads::BY_ID, &Args::new().text("id", id))
+        .ok()
+        .and_then(|answer| answer.rows.into_iter().next())
+    else {
+        return Outcome::refuse(&words::not_found(EN));
+    };
+    let located = e.door.call(&wire::Request {
+        kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+            refs: vec![wire::ContentRef {
+                content_id: doc.blob.clone(),
+                owner_type: "document".to_owned(),
+                owner_id: id.to_owned(),
+            }],
+        })),
+    });
+    let path = match located.map(|response| response.kind) {
+        Ok(Some(wire::response::Kind::ContentUrls(urls))) => urls
+            .urls
+            .into_iter()
+            .next()
+            .filter(|url| url.source == wire::ContentSource::Store as i32)
+            .and_then(|url| url.path)
+            .filter(|path| !path.is_empty()),
+        _ => None,
+    };
+    let Some(path) = path else {
+        return Outcome::refuse(&shared::original_unavailable(EN));
+    };
+    Outcome::effect(
+        PREVIEWED,
+        wire::shell_effect::Kind::PreviewFile(wire::ShellPreviewFile {
+            path,
+            name: doc.title,
+            media_type: doc.media_type,
+        }),
+    )
+}
+
 fn star_act(id: &str, starred: bool) -> Act {
     let verb = if starred {
         "flag.clear/starred"
@@ -439,6 +485,11 @@ fn build_doc_card(
         glyph: Some(blocks::glyph(mark, "docs")),
         selected,
         menu: (!selecting).then(|| doc_row_menu(sel, prefix, doc)),
+        thumb: kind.drawn_whole().then(|| wire::RoomThumb {
+            r#ref: id.clone(),
+            alt: doc.title.clone(),
+            hue_key: "docs".to_owned(),
+        }),
     }
 }
 
@@ -2001,6 +2052,26 @@ impl RoomScreen for DocDetail {
         };
 
         let mut content = Vec::new();
+        let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
+        if kind.drawn_whole() {
+            let media_kind = if kind == super::doc_kind::Kind::Image {
+                wire::RoomMediaKind::Image
+            } else {
+                wire::RoomMediaKind::File
+            };
+            let thumb = wire::RoomThumb {
+                r#ref: self.id.clone(),
+                alt: doc.title.clone(),
+                hue_key: "docs".to_owned(),
+            };
+            content.push(blocks::media_block(blocks::media(
+                &mut b.sel,
+                "doc/preview",
+                media_kind,
+                thumb,
+                Handler::Tag("preview".to_owned()),
+            )));
+        }
         let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
         let markdown = is_markdown(&doc.media_type, &doc.title);
         if let Some(body) = doc.body_text.as_deref().filter(|s| !s.is_empty()) {
@@ -2047,7 +2118,7 @@ impl RoomScreen for DocDetail {
             day
         };
         let changed = fill(&words::fact_changed(EN), &[("day", &day)]);
-        let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title).name(EN);
+        let kind = kind.name(EN);
         let mut facts = vec![blocks::fact(
             &fill(
                 &shared::footer_kind_size(EN),
@@ -2269,6 +2340,13 @@ impl RoomScreen for DocDetail {
                 super::export::download_original(e, &doc.blob)
             }
             "share" => share_doc(e, &self.id),
+            "preview" => preview_doc(e, &self.id),
+            PREVIEWED => match super::export::effect_outcome(input) {
+                Some(wire::shell_effect_result::Outcome::Failed(failed)) if !failed.cancelled => {
+                    Outcome::refuse(&shared::original_unavailable(EN))
+                }
+                _ => Outcome::default(),
+            },
             "trash" => {
                 let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
                 match e.door.act(&act) {

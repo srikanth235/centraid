@@ -113,8 +113,11 @@ message RoomLockup {
 }
 
 message RoomBack {
+  // The parent's name, spoken as "Back to {label}".
   string label = 1;
   string selector_id = 2;
+  // The words drawn beside the chevron: the parent's name when it is short, empty for the chevron alone.
+  string shown = 3;
 }
 
 enum RoomKeyRole {
@@ -586,6 +589,8 @@ enum RoomCheckState {
 message RoomCheck {
   string selector_id = 1;
   RoomCheckState state = 2;
+  // A colour key the tick is drawn in (a calendar's colour on Calendars); empty draws the app's.
+  string hue_key = 3;
 }
 
 message RoomMark {
@@ -653,6 +658,10 @@ message RoomRow {
   // is `remove_selector_id`, and `remove_label` is what a screen reader says ("Remove link").
   string remove_selector_id = 66;
   string remove_label = 67;
+  // A trailing (i) key that opens the row's details while the row's own tap does something else
+  // (a calendar's tick, a reminder being typed); `info_label` is what a screen reader says.
+  string info_selector_id = 68;
+  string info_label = 69;
 }
 
 message RoomSection {
@@ -775,6 +784,8 @@ message RoomText {
   uint64 accepted_seq = 6;
   // The @ sheet while the member types `@` or `[[` at the end of this text (#1219 D1): rows tap to pin a mention.
   RoomNoteMentionSuggest suggest = 7;
+  // Return taps this and keeps the keyboard up (Reminders' inline row: Return adds it and opens the next).
+  string submit_selector_id = 8;
 }
 
 message RoomMoney {
@@ -832,6 +843,9 @@ message RoomField {
   // A line under the field while it holds text: what Save will do with it ("Review before adding ·
   // due Friday"), the version it writes. `hint` is the placeholder of an empty field.
   string note = 60;
+  // A trailing (i) key beside the field that opens what is being typed in full; `info_label` is spoken.
+  string info_selector_id = 61;
+  string info_label = 62;
   oneof input {
     RoomText text = 10;
     RoomMoney money = 11;
@@ -1344,6 +1358,9 @@ message RoomCalendarDay {
   // Calendar colours that have something on this day: the dots under a week strip day.
   repeated string dot_hue_keys = 12;
   bool weekend = 13;
+  // Month: "+3" when the cell's lines cannot hold every item; the cell then draws `month_shown` items and this.
+  string more_label = 14;
+  uint32 month_shown = 15;
 }
 
 message RoomCalendarGrid {
@@ -1357,7 +1374,7 @@ message RoomCalendarGrid {
   string create_selector_id = 8;
   // Finished weekday initials in column order: the Month grid's header row.
   repeated string weekday_header = 9;
-  // The anchor's week, Monday first: Day's week strip. Week's own `days` carry their initials.
+  // The anchor's week, from the region's first weekday: Day's week strip. Week's own `days` carry their initials.
   repeated RoomCalendarDay strip = 10;
   // Month, Year and List: the view pill ("Month") and its menu, beside previous and next.
   string view_label = 11;
@@ -1372,6 +1389,8 @@ message RoomCalendarGrid {
   // Day on today: the reminders already due, oldest first ("3 days ago"), under their heading ("Overdue 3").
   string overdue_label = 19;
   repeated RoomCalendarItem overdue = 20;
+  // The ISO weekday (1 Monday … 7 Sunday) every week in this grid starts on: Year's blank leading cells.
+  uint32 first_weekday = 21;
 }
 
 enum RoomPhotoZoom {
@@ -1497,6 +1516,9 @@ message RoomDocCard {
   string a11y_label = 6;
   bool selected = 7;
   RoomMenu menu = 8;
+  // The document itself, small (a PDF's first page, an image), named by the document's id for the
+  // shell to resolve; absent draws `glyph`.
+  RoomThumb thumb = 9;
 }
 
 message RoomPhotoShelf {
@@ -1812,6 +1834,8 @@ message RoomOpen {
   // What the phone unlocks with, as its shell reads it: `face`, `fingerprint`, `optic` or `passcode`.
   // Locker's wall words follow it. Empty keeps the last one told.
   string biometry = 9;
+  // The region's first day of the week as an ISO weekday (1 Monday … 7 Sunday). 0 keeps the last one told.
+  uint32 first_weekday = 10;
 }
 
 message RoomSend {
@@ -1924,6 +1948,7 @@ message ShellEffect {
     ShellOpenScreen open_screen = 16;
     ShellRenderEdit render_edit = 17;
     ShellOpenUrl open_url = 40;
+    ShellPreviewFile preview_file = 41;
     ShellModelDownloadPause model_download_pause = 18;
     DeleteModelFile delete_model_file = 19;
   }
@@ -1935,6 +1960,15 @@ message ShellEffect {
 message ShellModelDownloadPause {
   string name = 1;
   string models_dir = 2;
+}
+
+// Show the document at `path`, a file the vault holds, full screen in the phone's own viewer (Quick
+// Look on iOS; on Android the shell's own page viewer, which never hands the original to another
+// app). `name` titles it and `media_type` says what it is. Answered with `ShellDone` when it closes.
+message ShellPreviewFile {
+  string path = 1;
+  string name = 2;
+  string media_type = 3;
 }
 
 // Open an address in the phone's own app (browser, Mail, Calendar). The shell opens only `https`,

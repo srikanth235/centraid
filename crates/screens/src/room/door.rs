@@ -207,6 +207,11 @@ pub trait Door {
         None
     }
 
+    /// The ISO weekday (1 Monday … 7 Sunday) the phone's region starts its weeks on.
+    fn first_weekday(&self) -> u32 {
+        1
+    }
+
     fn today(&self) -> String {
         let zone = self
             .time_zone()

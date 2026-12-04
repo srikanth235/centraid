@@ -36,6 +36,7 @@ catalog! {
     plain empty_search_body = ("No reminder matches “{term}”.", "No reminder matches “{term}”.");
     plain add_task = ("New reminder", "New reminder");
     plain add_subtask = ("Add subtask", "Add subtask");
+    plain capture_details = ("Details", "Details");
     plain add_list = ("New list", "New list");
     plain edit_task = ("Edit reminder", "Edit reminder");
     plain more_export = ("Export", "Export");

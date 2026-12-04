@@ -112,6 +112,18 @@ internal val LocalRoomPhotoContentResolver = staticCompositionLocalOf {
     RoomPhotoContentResolver("", { emptyMap() })
 }
 
+/** The file a room's thumb names, resolved through the room's content door; null until it comes. */
+@Composable
+internal fun rememberResolvedPath(ref: String?): String? {
+    val resolver = LocalRoomPhotoContentResolver.current
+    val wanted = ref?.takeIf(::shouldResolvePhotoReference)
+    var path by remember(resolver.scopeKey, wanted) { mutableStateOf<String?>(null) }
+    LaunchedEffect(resolver.scopeKey, wanted) {
+        if (resolver.scopeKey.isNotEmpty() && wanted != null) path = resolver.resolve(listOf(wanted))[wanted]
+    }
+    return path
+}
+
 internal val LocalRoomPhotoGridStateHolder = compositionLocalOf<SaveableStateHolder?> { null }
 
 /** Keeps only photo-grid scroll state for instances that remain on a Rust-owned room stack. */

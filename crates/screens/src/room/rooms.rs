@@ -94,7 +94,6 @@ const RESUMABLE_DRAFTS: &[(&str, &str)] = &[
     ("folder", "docs/folders/new"),
     ("document", "docs/new-text"),
     ("person", "people/new"),
-    ("task", "reminders/new"),
     ("event", "calendar/new"),
     ("calendar", "calendar/calendars/new"),
     ("txn", "money/new"),
@@ -160,12 +159,6 @@ fn draft_route(kind: &str, fields: &serde_json::Map<String, serde_json::Value>) 
                         .strip_prefix("docs/new-text/in/")
                         .is_some_and(one_route_segment)
             }
-            "task" => {
-                route == *base
-                    || route
-                        .strip_prefix("reminders/new/list/")
-                        .is_some_and(one_route_segment)
-            }
             "event" => {
                 route == *base
                     || route
@@ -183,12 +176,6 @@ fn draft_route(kind: &str, fields: &serde_json::Map<String, serde_json::Value>) 
         }
     }
     match kind {
-        "task" => fields
-            .get("parent_id")
-            .and_then(serde_json::Value::as_str)
-            .filter(|id| one_route_segment(id))
-            .map(|id| format!("reminders/new/list/{id}"))
-            .or_else(|| Some((*base).to_owned())),
         // A checkpoint editor belongs to one account. Never open the incomplete route family
         // root when a saved draft has lost its account context.
         "checkpoint" => fields

@@ -961,6 +961,22 @@
       "x": 0,
       "y": 3480
     },
+    "CalendarCalendars.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "9 · Calendars, shown and hidden",
+      "w": 390,
+      "x": 3290,
+      "y": 3480
+    },
+    "CalendarCalendarsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "9 · Calendars, shown and hidden · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 3480
+    },
     "CalendarDark.dc.html": {
       "h": 844,
       "page": "dark",
@@ -1680,6 +1696,22 @@
       "w": 390,
       "x": 3290,
       "y": 70840
+    },
+    "DocPreview.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A document, full screen",
+      "w": 390,
+      "x": 1410,
+      "y": 6960
+    },
+    "DocPreviewDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A document, full screen · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 6960
     },
     "DocVersion.dc.html": {
       "h": 844,
@@ -6460,6 +6492,7 @@
     "Docs.dc.html",
     "DocsFolder.dc.html",
     "DocViewer.dc.html",
+    "DocPreview.dc.html",
     "Health.dc.html",
     "HealthWorkoutsSelection.dc.html",
     "HealthMetric.dc.html",

@@ -1159,9 +1159,14 @@ private struct RoomBackItem: ToolbarContent {
     let round: Bool
     let onTap: (String) -> Void
 
+    private var words: String {
+        if round { return back.shown }
+        return back.label.isEmpty ? KitWords.BACK : back.label
+    }
+
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            if round {
+            if words.isEmpty {
                 ToolbarIcon(
                     iconKey: "ChevronLeft",
                     label: KitWords.backTo(parent: back.label),
@@ -1174,7 +1179,7 @@ private struct RoomBackItem: ToolbarContent {
                 } label: {
                     HStack(spacing: 4) {
                         CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
-                        Text(back.label.isEmpty ? KitWords.BACK : back.label)
+                        Text(words)
                             .kitType(.row)
                             .foregroundStyle(Surface.ink)
                             .lineLimit(1)

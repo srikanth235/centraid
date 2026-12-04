@@ -308,7 +308,7 @@ fn decode_hash(hex: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-fn effect_outcome(input: &Input) -> Option<&wire::shell_effect_result::Outcome> {
+pub(super) fn effect_outcome(input: &Input) -> Option<&wire::shell_effect_result::Outcome> {
     let Input::Effect(result) = input else {
         return None;
     };

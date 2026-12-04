@@ -3,6 +3,10 @@ catalog! {
     plain create_event_at_time = ("Create event on {day} at {time}", "Create event on {day} at {time}");
     plain calendar_day_summary = ("{day}. {items}{more}", "{day}. {items}{more}");
     counted calendar_more_items = (" and 1 more", " and {n} more");
+    plain month_more = ("+{n}", "+{n}");
+    plain calendars_show_all = ("Show all", "Show all");
+    plain calendars_hide_all = ("Hide all", "Hide all");
+    plain calendar_info = ("{name} details", "{name} details");
     plain year_hint = ("Tap a month to open it", "Tap a month to open it");
     plain calendar_item_a11y_template = ("{title}{timing}{state}", "{title}{timing}{state}");
     plain calendar_state_tentative = ("Tentative", "Tentative");

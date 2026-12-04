@@ -1461,4 +1461,84 @@ fn every_at_query_keeps_the_editor_readable() {
         assert!(!text.contains("Couldn't read"), "query {query:?}:\n{text}");
         assert!(text.contains("suggest"), "query {query:?}:\n{text}");
     }
+
+#[test]
+fn a_pdf_shows_itself_on_its_card_and_page_and_opens_full_screen() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let _video_hash = seed_all(&handle);
+
+    let recents = open(&handle, "docs", "home", true);
+    let cards: Vec<&wire::RoomDocCard> = ready_blocks(recents.room.as_ref().expect("recents"))
+        .iter()
+        .flat_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Section(section)) => section.blocks.iter().collect(),
+            _ => vec![block],
+        })
+        .filter_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::DocCards(cards)) => Some(&cards.cards),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(
+        cards.iter().any(|card| card.title.ends_with(".pdf")),
+        "recents draws a PDF's card"
+    );
+    for card in &cards {
+        let pdf = card.title.ends_with(".pdf");
+        assert_eq!(
+            card.thumb.is_some(),
+            pdf,
+            "{}: {:?}",
+            card.title,
+            card.thumb
+        );
+    }
+
+    let detail = open(&handle, &format!("docs/doc/{DOC_FOLDER_ID}"), "docs", false);
+    let media = match ready_blocks(detail.room.as_ref().expect("pdf detail"))
+        .first()
+        .and_then(|block| block.kind.as_ref())
+    {
+        Some(wire::room_block::Kind::Media(media)) => media.clone(),
+        other => panic!("the page leads with the document itself: {other:?}"),
+    };
+    assert_eq!(media.kind, wire::RoomMediaKind::File as i32);
+    assert_eq!(
+        media.thumb.as_ref().map(|thumb| thumb.r#ref.as_str()),
+        Some(DOC_FOLDER_ID)
+    );
+
+    let opened = room_response(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: detail.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(tap(&media.selector_id)),
+            }),
+        }),
+    );
+    let Some(wire::shell_effect::Kind::PreviewFile(preview)) = opened
+        .effects
+        .first()
+        .and_then(|effect| effect.kind.clone())
+    else {
+        panic!("a tap asks the phone's viewer: {:?}", opened.effects);
+    };
+    assert_eq!(preview.name, "W-2 Form.pdf");
+    assert_eq!(preview.media_type, "application/pdf");
+    assert!(
+        std::path::Path::new(&preview.path).is_file(),
+        "{}",
+        preview.path
+    );
+
+    let text = open(&handle, &format!("docs/doc/{DOC_TOP_ID}"), "docs", false);
+    assert!(
+        !ready_blocks(text.room.as_ref().expect("text detail"))
+            .iter()
+            .any(|block| matches!(block.kind, Some(wire::room_block::Kind::Media(_)))),
+        "a text document draws its words, not a preview"
+    );
 }

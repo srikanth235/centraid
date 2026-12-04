@@ -92,6 +92,7 @@ import centraid.core.v1.RoomWall
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.CentraidRow
 import dev.centraid.android.kit.ConfirmSheet
+import dev.centraid.android.kit.ContentImage
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitChip
@@ -271,7 +272,7 @@ private fun RoomCheckView(
     modifier: Modifier = Modifier,
 ) {
     val ink = appAccent("")
-    val accent = ink.fill
+    val accent = if (check.hue_key.isEmpty()) ink.fill else hueColor(check.hue_key)
     val shape = CircleShape
     Box(
         modifier
@@ -598,6 +599,18 @@ internal fun RoomRowBlock(
                     size = 14.dp,
                     modifier = Modifier.padding(end = 12.dp),
                 )
+            }
+            if (row.info_selector_id.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .size(KitGeometry.ROW_MIN)
+                        .clickable(role = Role.Button) { onTap(row.info_selector_id) }
+                        .semantics { contentDescription = row.info_label }
+                        .testTag(row.info_selector_id),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CentraidIcon("Info", tint = appAccent("").fill, size = 20.dp)
+                }
             }
             if (row.remove_selector_id.isNotEmpty()) {
                 Box(
@@ -1246,6 +1259,7 @@ internal fun RoomMediaBlock(
     modifier: Modifier = Modifier,
 ) {
     val ratio = (media.aspect_milli.takeIf { it > 0 } ?: 1500) / 1000f
+    val path = rememberResolvedPath(media.thumb?.ref)
     val icon = when (media.kind) {
         RoomMediaKind.ROOM_MEDIA_KIND_VIDEO -> "Play"
         RoomMediaKind.ROOM_MEDIA_KIND_SCAN, RoomMediaKind.ROOM_MEDIA_KIND_FILE -> "FileText"
@@ -1258,32 +1272,42 @@ internal fun RoomMediaBlock(
             .testTag(media.selector_id.ifEmpty { "block-media" }),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
+        val tap = if (media.selector_id.isNotEmpty()) {
             Modifier
-                .fillMaxWidth()
-                .aspectRatio(ratio.coerceIn(0.5f, 3f))
-                .clip(RoundedCornerShape(CentraidScale.cardRadius.dp))
-                .background(Surface.fill)
-                .then(
-                    if (media.selector_id.isNotEmpty()) {
-                        Modifier.clickable { onTap(media.selector_id) }.semantics { role = Role.Button }
-                    } else {
+                .clickable { onTap(media.selector_id) }
+                .semantics {
+                    role = Role.Button
+                    media.thumb?.alt?.takeIf { it.isNotEmpty() }?.let { contentDescription = it }
+                }
+        } else {
+            Modifier
+        }
+        if (path != null) {
+            Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).then(tap), contentAlignment = Alignment.Center) {
+                ContentImage(path = path, fit = true)
+            }
+        } else {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(ratio.coerceIn(0.5f, 3f))
+                    .clip(RoundedCornerShape(CentraidScale.cardRadius.dp))
+                    .background(Surface.fill)
+                    .then(tap),
+                contentAlignment = Alignment.Center,
+            ) {
+                CentraidIcon(iconKey = icon, tint = Surface.meta, size = 32.dp)
+                if (media.duration_label.isNotEmpty()) {
+                    Box(
                         Modifier
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            CentraidIcon(iconKey = icon, tint = Surface.meta, size = 32.dp)
-            if (media.duration_label.isNotEmpty()) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(10.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(centraidColor("stage").copy(alpha = 0.72f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                ) {
-                    KitText(media.duration_label, KitType.Badge, Color.White)
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(centraidColor("stage").copy(alpha = 0.72f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        KitText(media.duration_label, KitType.Badge, Color.White)
+                    }
                 }
             }
         }
