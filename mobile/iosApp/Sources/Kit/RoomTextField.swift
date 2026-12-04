@@ -81,6 +81,7 @@ struct RoomTextField: View {
             }
             HStack(spacing: 8) {
                 inputControl
+                    .accessibilityIdentifier(selectorID)
                     .accessibilityLabel(spokenLabel)
                     .focused($isFocused)
                     .submitLabel(text.submitSelectorID.isEmpty ? .return : .next)
@@ -112,7 +113,6 @@ struct RoomTextField: View {
                             lineWidth: CentraidGeometry.hairline
                         )
                 )
-                .accessibilityIdentifier(selectorID)
             if text.hasSuggest, (!text.suggest.candidates.isEmpty || !text.suggest.unavailable.isEmpty) {
                 mentionSheet(text.suggest)
             }

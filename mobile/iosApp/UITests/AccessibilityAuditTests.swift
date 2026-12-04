@@ -136,6 +136,11 @@ final class AccessibilityAuditTests: XCTestCase {
             }
             audit(app, mode: mode, screen: root.name)
             if root.more, app.el("band/more").exists {
+                let rootHeader = app.el("kit-header-title")
+                let rootTitle = root.name == "Calendar" ? "" : rootHeader.label
+                if root.name != "Calendar" {
+                    XCTAssertFalse(rootTitle.isEmpty, "\(root.name) root has a title before opening More")
+                }
                 app.el("band/more").tap()
                 let moreTitle = app.el("kit-sheet-title")
                 guard moreTitle.waitForExistence(timeout: 10) else {
@@ -151,14 +156,11 @@ final class AccessibilityAuditTests: XCTestCase {
                 }
                 audit(app, mode: mode, screen: "\(root.name) More")
                 dismissSheet(app)
-                // The Calendar's Day, Week and List drop the app title for the month chip (`header/month`;
-                // behaviour.md, Calendar header), so its root is known by that chip; every other root
-                // keeps its title.
                 XCTAssertTrue(
                     waitUntil(timeout: 10) {
-                        root.name == "Calendar"
+                        !moreTitle.exists && (root.name == "Calendar"
                             ? app.el("header/month").exists
-                            : app.el("kit-header-title").exists && app.el("kit-header-title").label == root.name
+                            : rootHeader.exists && rootHeader.label == rootTitle)
                     },
                     "dismissing \(root.name) More returns to the \(root.name) root"
                 )
@@ -781,7 +783,6 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("tile/people").waitForExistence(timeout: 60), "back on Home after a relaunch")
     }
 
-    /// Ends the sheet that is up: its own close key, else a drag down from its top.
     @MainActor @discardableResult private func dismissSheet(_ app: XCUIApplication) -> Bool {
         let pushed = app.el("back")
         if app.hittable(pushed) { pushed.tap(); return true }
@@ -789,9 +790,15 @@ final class AccessibilityAuditTests: XCTestCase {
             let key = app.buttons[label].firstMatch
             if app.hittable(key) { key.tap(); return true }
         }
-        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
-        top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
-        return true
+        let title = app.el("kit-sheet-title")
+        guard title.exists else { return false }
+        let frame = title.frame
+        let window = app.frame
+        guard !frame.isEmpty, window.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return false }
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: frame.midX, dy: window.maxY - 8)))
+        return waitUntil(timeout: 5) { !title.exists }
     }
 
     /// What the system has on screen over the app, for a log line when an audit finds no app.

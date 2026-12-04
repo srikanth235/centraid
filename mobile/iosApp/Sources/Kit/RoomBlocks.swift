@@ -559,6 +559,7 @@ struct RoomSectionBlock: View {
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
         .modifier(OptionalIdentifier(identifier: section.selectorID))
     }
 
@@ -615,6 +616,7 @@ struct RoomSectionBlock: View {
                 .onAppear { callbacks.tap(section.nextPageSelectorID) }
             }
         }
+        .accessibilityElement(children: .contain)
         .modifier(OptionalIdentifier(identifier: section.selectorID))
     }
 }
