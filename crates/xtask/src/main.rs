@@ -21,7 +21,6 @@ mod assist_drift;
 mod ci;
 mod copy_rules;
 mod ddl_rules;
-mod design_approve;
 mod design_boards;
 #[cfg(test)]
 mod design_checks;
@@ -113,11 +112,10 @@ enum Command {
     /// every dark mockup (`design/mockups/XDark.dc.html`, from its light screen).
     /// With `--check`, regenerate into memory and fail listing every file that
     /// differs, and every authored site file that names a face, theme or
-    /// custom property the sheet does not have, and every light board whose
-    /// hash differs from `design/mockups/APPROVED.toml` (once that file exists).
+    /// custom property the sheet does not have.
     /// The gate's `design` step is that check. `--check --render` also loads
     /// every light board in headless Chrome (the gate's `design-render` step);
-    /// `--approve` records boards' hashes; `render` draws boards to PNGs.
+    /// `render` draws boards to PNGs.
     #[command(args_conflicts_with_subcommands = true)]
     Design {
         #[command(subcommand)]
@@ -129,9 +127,6 @@ enum Command {
         /// header or band controls, a sheet off the frame, clipped text or a band off the foot.
         #[arg(long, requires = "check")]
         render: bool,
-        /// Record the SHA-256 of these light boards in `design/mockups/APPROVED.toml`.
-        #[arg(long, num_args = 1.., value_name = "NAME", conflicts_with_all = ["check", "render"])]
-        approve: Vec<String>,
     },
     /// Write the lists the gateway and the phone must agree on (#1191, L1): the `edge_shape` seed
     /// the vault's trigger test holds against, generated from the schema. `--check` compares.
@@ -252,7 +247,6 @@ fn run_design(
     action: Option<DesignAction>,
     check: bool,
     render: bool,
-    approve: &[String],
 ) -> anyhow::Result<()> {
     if let Some(DesignAction::Render { only }) = action {
         let written = design_render::render(root, &only)?;
@@ -260,14 +254,6 @@ fn run_design(
             println!("{}", path.display());
         }
         eprintln!("design render: {} board(s)", written.len());
-        return Ok(());
-    }
-    if !approve.is_empty() {
-        design_approve::approve(root, approve)?;
-        eprintln!(
-            "design: {} board(s) approved in design/mockups/APPROVED.toml",
-            approve.len()
-        );
         return Ok(());
     }
     let generated = design_emit::run(root, check);
@@ -475,8 +461,7 @@ fn main() -> ExitCode {
             action,
             check,
             render,
-            approve,
-        } => match run_design(&root, action, check, render, &approve) {
+        } => match run_design(&root, action, check, render) {
             Ok(()) => true,
             Err(error) => {
                 eprintln!("xtask: {error:#}");

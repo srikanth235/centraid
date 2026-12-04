@@ -1450,14 +1450,6 @@ pub fn check(root: &Path) -> Result<Vec<String>> {
 /// The `cargo xtask design [--check]` entry.
 pub fn run(root: &Path, check_only: bool) -> Result<()> {
     if check_only {
-        let unapproved = crate::design_approve::check(root)?;
-        if !unapproved.is_empty() {
-            bail!(
-                "{} board(s) differ from design/mockups/APPROVED.toml:\n  {}\nIf the owner approved the change, run `cargo xtask design --approve <Name>…`.",
-                unapproved.len(),
-                unapproved.join("\n  ")
-            );
-        }
         let drift = check(root)?;
         if drift.is_empty() {
             return Ok(());

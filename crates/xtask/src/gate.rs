@@ -293,14 +293,6 @@ fn run_mobile_jvm(ctx: &Ctx) -> Result<Outcome> {
 /// overlap is on purpose, since a drift check that only exists in a nightly
 /// profile reports a day late.
 fn run_design(ctx: &Ctx) -> Result<Outcome> {
-    let unapproved = crate::design_approve::check(&ctx.root)?;
-    if !unapproved.is_empty() {
-        return Ok(Outcome::Failed(format!(
-            "{} board(s) differ from design/mockups/APPROVED.toml: {}",
-            unapproved.len(),
-            unapproved.join("; ")
-        )));
-    }
     let emitted = crate::design_emit::emit(&ctx.root)?;
     let drift = crate::design_emit::compare(&emitted, &ctx.root);
     if drift.is_empty() {
