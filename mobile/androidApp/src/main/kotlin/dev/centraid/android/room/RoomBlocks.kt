@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -122,6 +123,7 @@ import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.kitCard
+import dev.centraid.android.kit.kitSwitchColors
 import dev.centraid.android.kit.kitTextStyle
 import dev.centraid.android.kit.menuTestIds
 import dev.centraid.android.theme.centraidColor
@@ -603,12 +605,23 @@ internal fun RoomRowBlock(
                 trailingTone = row.trailing_tone,
                 chips = row.chips,
                 dimmed = row.dimmed,
+                destructive = row.destructive,
                 pending = row.pending,
                 a11y = row.a11y_label,
                 testTag = row.selector_id.ifEmpty { "block-row" },
                 onTap = if (swipeActions.isEmpty()) tap else null,
                 hairline = hairline,
                 modifier = Modifier.weight(1f),
+                accessory = row.toggle?.let { toggle ->
+                    {
+                        Switch(
+                            checked = toggle.on,
+                            onCheckedChange = { onTap(row.selector_id) },
+                            colors = kitSwitchColors(),
+                            modifier = Modifier.testTag("${row.selector_id}-toggle"),
+                        )
+                    }
+                },
             )
             if ((chevron || row.chevron) && tap != null && !row.selected && row.mark?.check == null) {
                 CentraidIcon(
@@ -1162,8 +1175,17 @@ internal fun RoomProseBlock(
             }
         }
     }
+    val editSelector = prose.edit_selector_id
+    val tag = editSelector.ifEmpty { "block-prose" }
+    val editTap = if (editSelector.isEmpty()) {
+        Modifier
+    } else {
+        Modifier
+            .heightIn(min = if (prose.text.isEmpty()) 120.dp else 0.dp)
+            .clickable(onClickLabel = KitWords.OPEN, role = Role.Button) { onTap(editSelector) }
+    }
     if (prose.mark == null && prose.rich.any { line -> line.spans.any { it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_ADDED || it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED } }) {
-        RoomMarkedLines(prose.rich, modifier)
+        RoomMarkedLines(prose.rich, modifier.then(editTap), tag)
         return
     }
     prose.mark?.let { mark ->
@@ -1182,8 +1204,9 @@ internal fun RoomProseBlock(
                 .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Surface.card)
+                .then(editTap)
                 .padding(14.dp)
-                .testTag("block-prose"),
+                .testTag(tag),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -1206,8 +1229,9 @@ internal fun RoomProseBlock(
                 .padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(Surface.card)
+                .then(editTap)
                 .padding(16.dp)
-                .testTag("block-prose"),
+                .testTag(tag),
         )
         return
     }
@@ -1217,13 +1241,14 @@ internal fun RoomProseBlock(
         color = Surface.body,
         modifier = modifier
             .fillMaxWidth()
+            .then(editTap)
             .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
-            .testTag("block-prose"),
+            .testTag(tag),
     )
 }
 
 @Composable
-private fun RoomMarkedLines(lines: List<RoomRichLine>, modifier: Modifier = Modifier) {
+private fun RoomMarkedLines(lines: List<RoomRichLine>, modifier: Modifier = Modifier, tag: String = "block-prose") {
     val addedInk = StateColor.Green.text
     val addedWash = StateColor.Green.tint
     val removedInk = Surface.meta
@@ -1231,7 +1256,7 @@ private fun RoomMarkedLines(lines: List<RoomRichLine>, modifier: Modifier = Modi
         modifier
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
-            .testTag("block-prose"),
+            .testTag(tag),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         lines.forEach { line ->

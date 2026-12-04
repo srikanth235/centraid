@@ -6,7 +6,6 @@ Everything durable a Centraid phone knows about a vault is in one SQLite file, a
 cargo test -p centraid-vault
 cargo run -p centraid-vault --bin export-ladder-ddl > contracts/schema/vault-ddl.sql
 cargo run -p centraid-vault --bin export-commands > contracts/schema/vault-commands.txt
-cargo run -p centraid-vault --bin export-ontology-page   # the published page's schema section
 ```
 
 ## The map
@@ -20,7 +19,6 @@ cargo run -p centraid-vault --bin export-ontology-page   # the published page's 
 | `commands`, `action_key`, `model`, `index` | `Principal`, `CommandDefinition`, `Registry`, the gate order and the shared verbs (`entity`, `tag`, `flag`, `edge`, `container`, `blob`, `person`, `follow`), which serve a Locker item as they serve every kind, and Locker's own (`locker.*`: what involves a secret or Locker's structure); the key an executed `act` leaves so a retried one is not applied twice, and the write counter on the `vault` row; `Kind`, `Rel`, `Flag` and `fold_label`; the re-index at commit into the one `search` table. |
 | `history` | **Every record's earlier values** (#1185): temp triggers record an entity's state before a commit changes it, `settle` keeps it as one `revision` row only when the state differs, and `earlier_versions` / `history.restore_version` / `history.undo` read and restore it. `TABLES`, `OMITTED`, `BLOB_SLOTS` and `CONTENT` are the one classification; `tests/history.rs` fails on a table, kind, blob column or `OMITTED` column it does not cover. See the module's docs for how a Locker item's sealed cells are kept (as ciphertext, masked on read). |
 | `bootstrap` | `Vault::found`: the vault row and its owner. |
-| `ontology_doc` | The published ontology page's schema section, rendered from a founded vault (`export-ontology-page`), and the sentence each table has on it; `tests/ontology_page.rs` holds the page to it. |
 | `page`, `testdoor` | Wire keyset-paged reads (`keyset_page_reading_only`), kind counts (`count_kind`) enforcing the sealed-column wall, and the questions a test asks of a copy. |
 | `bytes`, `blob`, `originals` | The byte door (`BlobStore`, `Located`, and `FsBlobStore` over a plain directory); claiming bytes (`blob`, `derivative`), where they are, and garbage collection from `PRAGMA foreign_key_list`; the originals this device holds and the albums whose originals stay. |
 | `custody` | The one sealed-value format (the Locker `lk1:` cell) and the phone's Locker doors (a sealed item cell, a sealed field's value, a custom one-time-code field's seed); no key material — see [`src/custody/README.md`](src/custody/README.md). A custom field of kind `sealed` or `otp` holds its value only in `value_sealed` (`otp` keeps its kind so a page shows a rolling code): the schema forbids `value_text` for both and requires a sealed value for `otp`. A file founded before those CHECKs has another schema digest and is refused whole at open, never read, indexed or backed up. |

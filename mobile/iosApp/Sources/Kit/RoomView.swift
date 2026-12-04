@@ -512,9 +512,16 @@ struct RoomView: View {
                 RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
             }
             if room.hasSelection, room.selection.on {
-                RoomSelectionBar(selection: room.selection, showsLabel: room.selection.label != room.header.title, onTap: callbacks.tap)
+                RoomSelectionBar(selection: room.selection, onTap: callbacks.tap)
             } else if room.hasActionBar {
                 RoomActionBarView(bar: room.actionBar, onTap: callbacks.tap)
+            } else if room.hasFoot {
+                KitInkButton(label: room.foot.label, identifier: room.foot.selectorID) {
+                    callbacks.tap(room.foot.selectorID)
+                }
+                .disabled(!room.foot.enabled)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.vertical, 12)
             } else if room.hasSearch, room.search.open {
                 RoomSearchBar(search: room.search, callbacks: callbacks)
                     .id(room.search.selectorID)
@@ -961,24 +968,7 @@ private struct RoomSearchBar: View {
 
 private struct RoomSelectionBar: View {
     let selection: Centraid_Core_V1_RoomSelection
-    let showsLabel: Bool
     let onTap: (String) -> Void
-
-    private var pills: some View {
-        HStack(spacing: 8) {
-            ForEach(selection.actions, id: \.selectorID) { action in
-                KitOutlineButton(
-                    label: action.label,
-                    tone: action.destructive ? "net" : "text",
-                    iconKey: action.icon,
-                    action: { onTap(action.selectorID) }
-                )
-                .disabled(!action.enabled)
-                .accessibilityIdentifier(action.selectorID)
-            }
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
 
     private func circle(_ action: Centraid_Core_V1_RoomMenuItem) -> some View {
         Button { onTap(action.selectorID) } label: {
@@ -1021,25 +1011,43 @@ private struct RoomSelectionBar: View {
         }
     }
 
-    private var barBody: some View {
-        HStack(spacing: 10) {
-            if showsLabel {
-                Text(selection.label)
-                    .kitType(.meta)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(Surface.ink)
+    /// One verb: its glyph over its word, a 44pt target. The count is the header's scope line, so
+    /// the bar holds verbs only; Move to trash stands apart at the trailing edge.
+    private func verb(_ action: Centraid_Core_V1_RoomMenuItem) -> some View {
+        let ink = !action.enabled ? Surface.meta : (action.destructive ? StateColor.red.text : Surface.ink)
+        return Button { onTap(action.selectorID) } label: {
+            VStack(spacing: BandMetrics.labelGap) {
+                if !action.icon.isEmpty {
+                    CentraidIconView(iconKey: action.icon, tint: ink, size: BandMetrics.iconSize)
+                        .frame(width: BandMetrics.markSize, height: BandMetrics.markSize)
+                }
+                Text(action.label)
+                    .centraidType("band", scales: false)
+                    .foregroundStyle(ink)
                     .lineLimit(1)
                     .fixedSize()
             }
-            ViewThatFits(in: .horizontal) {
-                pills
-                ScrollView(.horizontal, showsIndicators: false) { pills }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.horizontal, 8)
+            .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.vertical, 10)
-        .bandGround(RoundedRectangle(cornerRadius: 28, style: .continuous), solid: "bgElev")
+        .buttonStyle(.plain)
+        .disabled(!action.enabled)
+        .accessibilityLabel(action.label)
+        .accessibilityIdentifier(action.selectorID)
+    }
+
+    private var barBody: some View {
+        let keep = selection.actions.filter { !$0.destructive }
+        let away = selection.actions.filter { $0.destructive }
+        return HStack(spacing: 4) {
+            ForEach(keep, id: \.selectorID) { verb($0) }
+            Spacer(minLength: 16)
+            ForEach(away, id: \.selectorID) { verb($0) }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .bandGround(RoundedRectangle(cornerRadius: 32, style: .continuous), solid: "bgElev")
         .padding(.horizontal, BandMetrics.inset)
         .padding(.bottom, BandMetrics.floorPadding)
     }

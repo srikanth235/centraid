@@ -301,10 +301,12 @@ CREATE TRIGGER edge_label_cascade_delete AFTER DELETE ON entity
 
 -- A5, K6 (amended), D1: the `[[title]]` links of an item's own words, and nothing else. The item owns its
 -- rows and rebuilds them whenever its words change, so the table must not hold what the member set by hand:
--- every `about`, anchored or not, is an `edge` (an anchored one wears `edge.anchor`). The words live in a note's
--- body, an event's or an occurrence's description, a task's description, a touch's or a workout's notes and a
--- transaction's memo; `source_id` is that item, `slot` is '' for its own words and the occurrence's
--- `original_start` for an occurrence's. `wikilink` holds the words; `to_id` is the item it resolves to, or NULL
+-- every `about`, anchored or not, is an `edge` (an anchored one wears `edge.anchor`). The words live in any
+-- prose field of an item (a note's body or mood, an event's description or location, an occurrence's
+-- description, a task's description, a touch's or a workout's notes, a transaction's memo, a person's role,
+-- organisation, nickname or how you met, a reading's context, a text document's words, a Locker item's notes);
+-- `source_id` is that item, `slot` is '' for its main words, the field's name for another field and the
+-- occurrence's `original_start` for an occurrence's. `wikilink` holds the words; `to_id` is the item it resolves to, or NULL
 -- while nothing carries the title (creating or renaming an item resolves the waiting mentions; purging a target
 -- turns its mentions back into unresolved ones, as the text reads). `pin_id` is set when the member picked the
 -- item from the `@` sheet: the row then means that item, whatever else carries the title, and survives the
@@ -424,6 +426,9 @@ CREATE TABLE origin (
   -- Stop following RETIRES an origin instead of deleting it: it keeps its `fills` and its sources,
   -- so following the same `ref` again finds them. A retired origin is followed by nobody.
   retired_at INTEGER CHECK (retired_at IS NULL OR retired_at >= 0),
+  -- When the last pass over the store finished: a moment, never a claim the store is followed
+  -- all the time. A retired origin has none, so a store followed again says nothing until read.
+  read_at    INTEGER CHECK (read_at IS NULL OR read_at >= 0),
   retired INTEGER GENERATED ALWAYS AS (CASE WHEN retired_at IS NOT NULL THEN 1 END) VIRTUAL,
   bound   INTEGER GENERATED ALWAYS AS (CASE WHEN device_id  IS NOT NULL THEN 1 END) VIRTUAL,
   UNIQUE (system, ref),
@@ -431,6 +436,7 @@ CREATE TABLE origin (
   CHECK ((fills IS NULL) = (fills_kind IS NULL)),
   CHECK (cursor IS NULL OR device_id IS NOT NULL),
   CHECK (cursor IS NULL OR retired_at IS NULL),
+  CHECK (read_at IS NULL OR retired_at IS NULL),
   FOREIGN KEY (system, fills_kind) REFERENCES origin_system(code, fills_kind) ON DELETE NO ACTION,
   FOREIGN KEY (system, retired)    REFERENCES origin_system(code, can_retire) ON DELETE NO ACTION,
   FOREIGN KEY (system, bound)      REFERENCES origin_system(code, on_device)  ON DELETE NO ACTION,

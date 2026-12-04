@@ -910,23 +910,20 @@ fn photos_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
 }
 
 /// The last section of Collections, holding what other apps keep in More, in More's order: the
-/// camera roll's connect row, the app's own rows, Export, Trash, and the disconnect row last.
+/// camera roll's row, the app's own rows, Export and Trash.
 fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
-    let (stop, following): (Vec<_>, Vec<_>) = super::follow::items(b, "camera_roll")
-        .into_iter()
-        .partition(|item| item.destructive);
+    let following = super::follow::items(b, "camera_roll");
     let roll_gone = roll_gone_rows(b).len();
     let free_space = b.door.photo_delete_supported();
     let sel = &mut b.sel;
     let follow_row = |item: wire::RoomMenuItem| {
         let key = super::more::follow_icon(&item);
-        let chevron = !item.destructive;
         blocks::block(wire::room_block::Kind::Row(wire::RoomRow {
             selector_id: item.selector_id,
             title: item.label,
             meta: item.secondary,
             mark: Some(blocks::glyph_mark(key, "slate")),
-            chevron,
+            chevron: true,
             ..wire::RoomRow::default()
         }))
     };
@@ -981,7 +978,6 @@ fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
         .chevron()
         .into_block(),
     );
-    rows.extend(stop.into_iter().map(follow_row));
     blocks::section(sel, "section/utilities", &words::section_utilities(EN))
         .style(wire::RoomSectionStyle::Title)
         .blocks(rows)
@@ -2418,16 +2414,6 @@ impl RoomScreen for AlbumDetail {
                 )])
                 .build();
         };
-        let kept = match kept_album_ids(b.door) {
-            Ok(kept) => kept.contains(&self.id),
-            Err(_) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::section_albums(EN))
-                    .back(&mut b.sel, &words::collections_title(EN))
-                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                    .build();
-            }
-        };
         let members = match reload_pages(
             b,
             &reads::ALBUM_MEMBERS,
@@ -2447,25 +2433,6 @@ impl RoomScreen for AlbumDetail {
         let add_route = format!("photos/album/{}/add", self.id);
         let count_str = words::photos_count(EN, members.rows.len() as u64);
         let mut content = Vec::new();
-        let keep_selector = b.sel.on(
-            "album/keep-originals",
-            Handler::Tag("album:keep-originals".to_owned()),
-        );
-        let keep_field = wire::RoomField {
-            selector_id: keep_selector,
-            label: words::keep_photos_on_phone(EN),
-            hint: words::kept_out_of_free_up_space(EN),
-            input: Some(wire::room_field::Input::Toggle(wire::RoomToggle {
-                on: kept,
-            })),
-            ..wire::RoomField::default()
-        };
-        content.push(blocks::block(wire::room_block::Kind::Form(
-            wire::RoomForm {
-                fields: vec![keep_field],
-                ..wire::RoomForm::default()
-            },
-        )));
         if members.rows.is_empty() {
             let add = blocks::action(
                 &mut b.sel,
@@ -2536,15 +2503,7 @@ impl RoomScreen for AlbumDetail {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if tag == "album:keep-originals"
-            && let Input::Flag(keep) = input
-        {
-            return match set_album_kept(e.door, &self.id, *keep) {
-                Ok(()) => Outcome::default(),
-                Err(_) => Outcome::refuse(&shared::read_failed(EN)),
-            };
-        }
+    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
         }
@@ -3858,6 +3817,50 @@ impl RoomScreen for MergePlaceConfirm {
     }
 }
 
+/// "Always keep on this phone": a switch per album; a kept album's photos are never in a batch.
+fn keep_section(b: &mut Build<'_>) -> Result<Vec<wire::RoomBlock>, String> {
+    let kept = kept_album_ids(b.door)?;
+    let failed = |_| words::free_up_space_failed(EN);
+    let albums = b.run(&reads::ALBUMS, &Args::new()).map_err(failed)?.rows;
+    if albums.is_empty() {
+        return Ok(Vec::new());
+    }
+    let counts = b
+        .run(&reads::ALBUM_COUNTS, &Args::new())
+        .map_err(failed)?
+        .rows;
+    let rows: Vec<wire::RoomBlock> = albums
+        .iter()
+        .map(|album| {
+            let count = counts
+                .iter()
+                .find(|tally| tally.album == album.id)
+                .map_or(0, |tally| tally.count);
+            let meta = if count == 0 {
+                words::count_empty(EN)
+            } else {
+                words::photos_count(EN, count as u64)
+            };
+            blocks::row(
+                &mut b.sel,
+                &format!("free-space/keep/{}", album.id),
+                &album.title,
+                Handler::Tag(format!("free-space:keep:{}", album.id)),
+            )
+            .meta(&meta)
+            .toggle(kept.contains(&album.id))
+            .into_block()
+        })
+        .collect();
+    Ok(vec![
+        blocks::section(&mut b.sel, "section/keep", &words::keep_section(EN))
+            .style(wire::RoomSectionStyle::Title)
+            .blocks(rows)
+            .into_block(),
+        blocks::prose(&words::keep_section_note(EN)),
+    ])
+}
+
 #[derive(Default)]
 struct FreeSpaceReview {
     pending: Option<Vec<wire::Releasable>>,
@@ -3942,13 +3945,30 @@ impl RoomScreen for FreeSpaceReview {
             .map(|item| item.os_ref.split('#').next().unwrap_or(&item.os_ref))
             .collect::<std::collections::BTreeSet<_>>()
             .len();
-        let content = if items.is_empty() {
-            vec![blocks::empty(
-                glyph("Image", "photos"),
-                &words::free_up_space_empty(EN),
-                &words::free_up_space_eligibility(EN),
-                None,
-            )]
+        let Ok(keep) = keep_section(b) else {
+            return room(wire::RoomKind::PushedPage, FREE_SPACE)
+                .title(&words::free_up_space_title(EN))
+                .back(&mut b.sel, &words::title(EN))
+                .failed(
+                    &mut b.sel,
+                    &words::free_up_space_failed(EN),
+                    &shared::kit_retry(EN),
+                )
+                .build();
+        };
+        let page = room(wire::RoomKind::PushedPage, FREE_SPACE)
+            .title(&words::free_up_space_title(EN))
+            .back(&mut b.sel, &words::title(EN));
+        let (mut content, page) = if items.is_empty() {
+            (
+                vec![blocks::empty(
+                    glyph("Image", "photos"),
+                    &words::free_up_space_empty(EN),
+                    &words::free_up_space_eligibility(EN),
+                    None,
+                )],
+                page,
+            )
         } else {
             let count = words::photos_count(EN, photo_count as u64);
             let size_label = format_bytes(size);
@@ -3956,29 +3976,37 @@ impl RoomScreen for FreeSpaceReview {
                 &words::free_up_space_batch(EN),
                 &[("count", &count), ("size", &size_label)],
             );
-            let action = blocks::action(
+            let mut action = blocks::action(
                 &mut b.sel,
                 "free-space/delete",
                 &words::free_up_space_title(EN),
-                "Trash",
+                "",
                 Handler::Tag("free-space:delete".to_owned()),
             );
-            vec![
-                blocks::hero(&words::free_up_space_title(EN))
-                    .line(&words::free_up_space_eligibility(EN))
-                    .line(&summary)
-                    .primary(action)
-                    .block(),
-            ]
+            action.primary = true;
+            (
+                vec![
+                    blocks::prose(&words::free_up_space_eligibility(EN)),
+                    blocks::prose(&summary),
+                ],
+                page.foot(action),
+            )
         };
-        room(wire::RoomKind::PushedPage, FREE_SPACE)
-            .title(&words::free_up_space_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(content)
-            .build()
+        content.extend(keep);
+        page.ready(content).build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(album) = tag.strip_prefix("free-space:keep:") {
+            let keep = match kept_album_ids(e.door) {
+                Ok(kept) => !kept.contains(album),
+                Err(sentence) => return Outcome::refuse(&sentence),
+            };
+            return match set_album_kept(e.door, album, keep) {
+                Ok(()) => Outcome::default(),
+                Err(sentence) => Outcome::refuse(&sentence),
+            };
+        }
         let effect_result = tag == "photos:delete-originals";
         if !effect_result && tag != "free-space:delete" {
             return Outcome::default();

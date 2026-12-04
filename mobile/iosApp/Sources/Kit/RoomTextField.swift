@@ -50,6 +50,7 @@ struct RoomTextField: View {
     @State private var sync = RoomTextSync()
     @FocusState private var isFocused: Bool
     @Environment(\.appAccent) private var accent
+    @Environment(\.colorScheme) private var colorScheme
     @State private var lastSent = ""
 
     private var spokenLabel: String {
@@ -177,10 +178,18 @@ struct RoomTextField: View {
         VStack(spacing: 0) {
             if !suggest.unavailable.isEmpty { Text(suggest.unavailable).kitType(.meta).foregroundStyle(Surface.meta).padding(12) }
             ForEach(suggest.candidates, id: \.selectorID) { candidate in
+                let tint = AppAccent(candidate.appKey)
                 Button { onTap(candidate.selectorID) } label: {
                     HStack(spacing: 12) {
+                        CentraidIconView(iconKey: candidate.icon, tint: tint.fill, size: 15)
+                            .frame(width: 30, height: 30)
+                            .background(
+                                tint.tint ?? tint.wash(dark: colorScheme == .dark),
+                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            )
                         Text(candidate.title)
                             .kitType(.row)
+                            .fontWeight(.medium)
                             .foregroundStyle(Surface.ink)
                             .lineLimit(1)
                         Spacer(minLength: 0)

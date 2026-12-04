@@ -397,3 +397,52 @@ fn a_statement_is_an_accounts_one_origin_names_no_device_and_is_never_stopped() 
     assert!(sentence.contains("no end"), "{sentence}");
     assert_eq!(f.count("SELECT COUNT(*) FROM source", &[]), 2);
 }
+
+#[test]
+fn a_finished_pass_stamps_its_live_origins_and_stopping_forgets_when_it_was_read() {
+    let f = Follow::new("retire_read_at");
+    let first = f.pass(
+        CONTACTS,
+        contacts_origin("icloud", "phone-1"),
+        &[("c1", json!({ "title": "Ada" }))],
+        true,
+    )["origin"]
+        .as_str()
+        .expect("an origin")
+        .to_owned();
+    let second = f.pass(
+        CONTACTS,
+        contacts_origin("gmail", "phone-1"),
+        &[("c2", json!({ "title": "Grace" }))],
+        true,
+    )["origin"]
+        .as_str()
+        .expect("an origin")
+        .to_owned();
+    let read_at =
+        |origin: &str| f.maybe::<i64>("SELECT read_at FROM origin WHERE id = ?1", &[origin]);
+    assert_eq!(read_at(&first), None, "a page alone is not a finished pass");
+
+    f.ok(
+        "follow.stop",
+        json!({ "system": "contacts", "ref": "gmail" }),
+    );
+    let out = f.ok("follow.mark_read", json!({ "system": "contacts" }));
+    assert_eq!(out["read"].as_i64(), Some(1), "{out}");
+    assert!(read_at(&first).is_some(), "the live origin says when");
+    assert_eq!(read_at(&second), None, "a retired origin was not read");
+
+    f.ok(
+        "follow.stop",
+        json!({ "system": "contacts", "ref": "icloud" }),
+    );
+    assert_eq!(
+        read_at(&first),
+        None,
+        "a store followed again says nothing until a pass reads it"
+    );
+    assert!(
+        f.refused("follow.mark_read", json!({ "system": "statement" }))
+            .contains("account")
+    );
+}

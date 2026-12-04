@@ -10,8 +10,7 @@ room pushed_page key="docs/doc/01900000-0000-7000-8000-000000002030"
           item "Share" #header/menu/share
           item "Move to trash" destructive #header/menu/trash
   ready
-    prose "Monthly rent due on the first. Renewal in May."
-    row #body/edit "Edit" mark=glyph:FileEdit
+    prose "Monthly rent due on the first. Renewal in May." #body/edit
     facts inline
       fact "Document · 1 KB" "Changed today" kind=text
     section #section/details "Details"

@@ -64,6 +64,8 @@ public fun CentraidRow(
     meta: String = "",
     /** One line of the body under the title, above [meta] (Notes). */
     snippet: String = "",
+    /** The title in state red: the row's tap ends something, behind a confirm (Disconnect Photos). */
+    destructive: Boolean = false,
     trailing: String = "",
     trailingFigure: Boolean = false,
     trailingNote: String = "",
@@ -86,7 +88,11 @@ public fun CentraidRow(
     hairline: Boolean = true,
     accessory: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    val titleInk = if (dimmed) Surface.meta else Surface.ink
+    val titleInk = when {
+        destructive -> StateColor.Red.text
+        dimmed -> Surface.meta
+        else -> Surface.ink
+    }
     val softInk = Surface.meta
     val line = Surface.line
     // A CHIP ALONE goes under the title too (#1202): beside it the subtitle was left a sliver and cut.

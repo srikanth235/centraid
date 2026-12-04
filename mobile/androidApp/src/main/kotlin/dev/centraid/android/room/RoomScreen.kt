@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,13 +16,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -74,6 +73,7 @@ import centraid.core.v1.RoomFilterMenu
 import centraid.core.v1.RoomHeader
 import centraid.core.v1.RoomKey
 import centraid.core.v1.RoomKeyRole
+import centraid.core.v1.RoomMenuItem
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomSearch
 import centraid.core.v1.RoomSelection
@@ -88,6 +88,7 @@ import dev.centraid.android.kit.BandSearchKey
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.FailureView
 import dev.centraid.android.kit.IconKey
+import dev.centraid.android.kit.InkButton
 import centraid.core.v1.RoomPhotoZoom
 import centraid.core.v1.RoomPhotoZoomed
 import dev.centraid.android.kit.KitGeometry
@@ -395,12 +396,15 @@ private fun RoomStandardLayout(
                     RoomStatusLineSlot(statusLine, onTap)
                 }
                 when {
-                    room.selection?.on == true -> RoomSelectionSlot(
-                        room.selection!!,
-                        onTap,
-                        showsLabel = room.selection!!.label != room.header_?.title,
-                    )
+                    room.selection?.on == true -> RoomSelectionSlot(room.selection!!, onTap)
                     room.search?.open_ == true -> RoomSearchSlot(room.search!!, onTap, onChange)
+                    room.foot != null -> InkButton(
+                        label = room.foot!!.label,
+                        enabled = room.foot!!.enabled,
+                        testTag = room.foot!!.selector_id,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        onPress = { onTap(room.foot!!.selector_id) },
+                    )
                     showBand -> {
                         val zoom = room.ready?.blocks?.firstOrNull()?.photo_grid
                             ?.takeIf { it.viewer == null && it.zoom != RoomPhotoZoom.ROOM_PHOTO_ZOOM_UNSPECIFIED }?.zoom
@@ -1002,7 +1006,6 @@ internal fun RoomSelectionSlot(
     selection: RoomSelection,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
-    showsLabel: Boolean = true,
 ) {
     if (selection.icon_bar) {
         Row(
@@ -1035,54 +1038,55 @@ internal fun RoomSelectionSlot(
         }
         return
     }
+    // The count is the header's scope line, so the bar holds verbs only: each its glyph over its
+    // word, the kept ones leading and Move to trash apart at the trailing edge.
     Row(
         modifier
             .fillMaxWidth()
             .padding(horizontal = BandPolicy.BAND_INSET.dp, vertical = 6.dp)
             .bandFloor()
             .bandGround(RoundedCornerShape(BandPolicy.BAND_RADIUS.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
             .testTag("room-selection"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (showsLabel) {
-            Text(
-                selection.label,
-                style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-                color = Surface.ink,
-                maxLines = 1,
-            )
+        val (away, keep) = selection.actions.partition { it.destructive }
+        keep.forEach { SelectionVerb(it, onTap) }
+        Spacer(Modifier.weight(1f))
+        away.forEach { SelectionVerb(it, onTap) }
+    }
+}
+
+@Composable
+private fun SelectionVerb(action: RoomMenuItem, onTap: (String) -> Unit) {
+    val tint = when {
+        !action.enabled -> Surface.meta
+        action.destructive -> StateColor.Red.text
+        else -> Surface.ink
+    }
+    Column(
+        Modifier
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .widthIn(min = KitGeometry.ROW_MIN)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+            .semantics { role = Role.Button }
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .testTag(action.selector_id),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        if (action.icon.isNotEmpty()) {
+            CentraidIcon(iconKey = action.icon, tint = tint, size = BandPolicy.BAND_ICON_SIZE.dp)
         }
-        Row(
-            Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-        ) {
-            selection.actions.forEach { action ->
-                val tint = if (action.destructive) StateColor.Red.text else Surface.ink
-                Box(
-                    Modifier
-                        .heightIn(min = KitGeometry.ROW_MIN)
-                        .clip(CircleShape)
-                        .background(Surface.card, CircleShape)
-                        .border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape)
-                        .clickable(enabled = action.enabled) { onTap(action.selector_id) }
-                        .semantics { role = Role.Button }
-                        .testTag(action.selector_id),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        action.label,
-                        style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-                        color = if (action.enabled) tint else Surface.meta,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-                }
-            }
-        }
+        Text(
+            action.label,
+            style = centraidType("band", scales = false),
+            color = tint,
+            maxLines = 1,
+            modifier = Modifier.padding(top = BandPolicy.BAND_LABEL_GAP.dp),
+        )
     }
 }
 

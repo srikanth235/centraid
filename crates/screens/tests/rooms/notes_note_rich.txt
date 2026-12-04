@@ -7,6 +7,7 @@ room editor key="notes/note/01900000-0000-7000-8000-000000004030"
           item "Star" sym="Star" #header/menu/star
           item "Attachments" sym="Paperclip" chevron #header/menu/attachments
           item "Linked to" sym="Link" chevron #header/menu/linked
+          item "Tags" sym="Tag" chevron #header/menu/tags
           item "History" sym="History" chevron #header/menu/versions
         section
           item "Share" sym="Share" #header/menu/share

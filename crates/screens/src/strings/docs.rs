@@ -3,7 +3,6 @@ catalog! {
     plain followed_title = ("Connected folders", "Connected folders");
     plain new_folder_title = ("New folder", "New folder");
     plain new_text_title = ("New text document", "New text document");
-    plain edit_text_title = ("Edit", "Edit");
 
     plain recents_title = ("Recents", "Recents");
     plain browse_title = ("Browse", "Browse");
@@ -76,7 +75,6 @@ catalog! {
 
     plain menu_more = ("More", "More");
     plain menu_open = ("Open", "Open");
-    plain menu_edit = ("Edit", "Edit");
     plain menu_star = ("Star", "Star");
     plain menu_unstar = ("Unstar", "Unstar");
     plain menu_share = ("Share", "Share");
@@ -89,9 +87,6 @@ catalog! {
     plain fact_format = ("Format", "Format");
     plain format_text = ("Text document", "Text document");
     plain format_markdown = ("Markdown document", "Markdown document");
-    plain no_text_to_edit = ("This document has no text to edit.", "This document has no text to edit.");
-    plain markdown_chip = ("Markdown", "Markdown");
-    plain version_label = ("Version {n}", "Version {n}");
     plain kind_pdf = ("PDF", "PDF");
     plain kind_image = ("Image", "Image");
     plain kind_video = ("Video", "Video");

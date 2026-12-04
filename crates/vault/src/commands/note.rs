@@ -256,7 +256,7 @@ pub fn found(ctx: &CommandCtx<'_, '_>, new: &Founding<'_>) -> Result<String> {
             new.mood.map(str::trim),
         ],
     )?;
-    crate::commands::mention::stage_pins(ctx, &id, "")?;
+    crate::commands::mention::stage_item_pins(ctx, &id, Kind::Note)?;
     Ok(id)
 }
 
@@ -338,8 +338,8 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let mut changed = false;
     if let Some(body) = input.body.as_deref() {
         changed |= set_body(ctx, &input.id, body)?;
-        crate::commands::mention::stage_pins(ctx, &input.id, "")?;
     }
+    crate::commands::mention::stage_item_pins(ctx, &input.id, Kind::Note)?;
     if let Some(format) = input.format.as_deref() {
         changed |= ctx.connection().execute(
             "UPDATE note SET format = ?2 WHERE id = ?1 AND format <> ?2",

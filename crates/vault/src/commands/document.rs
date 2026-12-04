@@ -359,6 +359,7 @@ fn create_text(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         input.media_type.as_deref().unwrap_or("text/plain"),
         input.folder_id.as_deref(),
     )?;
+    crate::commands::mention::stage_item_pins(ctx, &id, Kind::Document)?;
     Ok(serde_json::json!({ "id": id }))
 }
 
@@ -369,14 +370,20 @@ struct EditDocumentInput {
     title: Option<String>,
 }
 
+/// A text document's words written anew, keeping its media type. Whether they changed.
+pub(crate) fn set_text(ctx: &CommandCtx<'_, '_>, id: &str, words: &str) -> Result<bool> {
+    let hash = write_words(ctx, words)?;
+    let media_type = media_type_of(ctx, id)?.unwrap_or_default();
+    set_content(ctx, id, &hash, &media_type)
+}
+
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: EditDocumentInput = ctx.parse_input()?;
     let mut changed = false;
     if let Some(words) = input.body_text.as_deref() {
-        let hash = write_words(ctx, words)?;
-        let media_type = media_type_of(ctx, &input.id)?.unwrap_or_default();
-        changed |= set_content(ctx, &input.id, &hash, &media_type)?;
+        changed |= set_text(ctx, &input.id, words)?;
     }
+    crate::commands::mention::stage_item_pins(ctx, &input.id, Kind::Document)?;
     if let Some(title) = input.title.as_deref() {
         changed |= entity::rename(ctx, &input.id, title.trim())?;
     }
@@ -585,7 +592,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "document.create_text",
             "document",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["title"],
               "additionalProperties": false,
@@ -594,9 +602,13 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "title": { "type": "string", "maxLength": 1000 },
                 "body_text": { "type": "string" },
                 "media_type": { "type": "string", "enum": ["text/plain", "text/markdown"] },
-                "folder_id": { "type": ["string", "null"] }
+                "folder_id": { "type": ["string", "null"] },
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#"
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Once,
             CREATE_TEXT,
             create_text,
@@ -604,7 +616,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "document.edit",
             "document",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["id"],
               "additionalProperties": false,
@@ -612,9 +625,13 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "id": { "type": "string", "minLength": 1 },
                 "body_text": { "type": "string" },
                 "title": { "type": "string", "maxLength": 1000 },
-                "expected_rev": { "type": "integer", "minimum": 0 }
+                "expected_rev": { "type": "integer", "minimum": 0 },
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#"
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Idempotent,
             EDIT,
             edit,

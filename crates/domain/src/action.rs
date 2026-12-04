@@ -98,7 +98,7 @@ pub const ACTION_VERBS: [&str; 85] = [
 ];
 
 /// The verbs only core services and followers call.
-pub const SYSTEM_VERBS: [&str; 22] = [
+pub const SYSTEM_VERBS: [&str; 23] = [
     "advance_cursor",
     "calendar",
     "camera_roll",
@@ -109,6 +109,7 @@ pub const SYSTEM_VERBS: [&str; 22] = [
     "files",
     "health",
     "health_readings",
+    "mark_read",
     "mark_unlock_failed",
     "mark_unlocked",
     "mark_used",

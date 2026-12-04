@@ -1074,6 +1074,45 @@ fn a_reminder_added_from_the_inbox_is_filed_in_the_inbox() {
 }
 
 #[test]
+fn home_calendar_widget_words_timed_and_all_day_events() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    cmd(
+        &handle,
+        "event.propose",
+        json!({
+            "id": EV_STANDUP,
+            "title": "Dentist",
+            "starts": "2026-06-15T17:30",
+            "ends": "2026-06-15T18:15",
+            "timing": "floating"
+        }),
+        "seed-timed",
+    );
+    cmd(
+        &handle,
+        "event.propose",
+        json!({
+            "id": EV_INVITE,
+            "title": "Rent due",
+            "starts": "2026-06-15",
+            "ends": "2026-06-15",
+            "timing": "all-day"
+        }),
+        "seed-all-day",
+    );
+    let home = snapshot::render(room_of(&open(&handle, "home", "home", true)));
+    assert!(
+        home.contains("\"Dentist\" span=\"17:30 – 18:15\""),
+        "a timed event reads from – to: {home}"
+    );
+    assert!(
+        home.contains("\"Rent due\" span=\"All day\""),
+        "an all-day event says All day: {home}"
+    );
+}
+
+#[test]
 fn the_home_reminders_widget_counts_what_today_counts() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());

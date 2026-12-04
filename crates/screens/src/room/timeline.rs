@@ -501,7 +501,7 @@ impl RoomScreen for HistoryPage {
             Err(error) => {
                 return room(wire::RoomKind::PushedPage, &self.key)
                     .title(&shared::history_title(EN))
-                    .back(&mut b.sel, &self.parent_title)
+                    .back_from(b, &self.parent_title)
                     .failed(&mut b.sel, &error, &shared::kit_retry(EN))
                     .build();
             }
@@ -547,7 +547,7 @@ impl RoomScreen for HistoryPage {
         room(wire::RoomKind::PushedPage, &self.key)
             .title(&shared::history_title(EN))
             .subtitle(&subtitle)
-            .back(&mut b.sel, &self.parent_title)
+            .back_from(b, &self.parent_title)
             .ready(content)
             .build()
     }
@@ -736,7 +736,7 @@ impl RoomScreen for VersionPage {
             Err(error) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&shared::history_title(EN))
-                    .back(&mut b.sel, &shared::history_title(EN))
+                    .back_from(b, &shared::history_title(EN))
                     .failed(&mut b.sel, &error, &shared::kit_retry(EN))
                     .build();
             }
@@ -799,7 +799,7 @@ impl RoomScreen for VersionPage {
         }
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&page_title(b.door, &entry.ended))
-            .back(&mut b.sel, &shared::history_title(EN))
+            .back_from(b, &shared::history_title(EN))
             .ready(content)
             .build()
     }

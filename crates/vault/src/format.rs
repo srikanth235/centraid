@@ -32,7 +32,7 @@ pub const EARLIER_APPLICATION_ID: i64 = 0x4345_4e31;
 
 /// The digest of the schema this build founds: see [`schema_digest`]. Updated with every change
 /// to the baseline, and held to the founded file by a test.
-pub const SCHEMA_DIGEST: &str = "a9d97905c8a852abcf8808c911defc590919efb9bc4c8e393cc9af8922418d8e";
+pub const SCHEMA_DIGEST: &str = "1b28945d73a3a874549b2c53cdccd5494d56fdf9cac4fdf812fe594b310740d9";
 
 /// BLAKE3, in hex, over the file's canonical structural metadata:
 /// - each table's columns (`PRAGMA table_xinfo`), foreign keys (`PRAGMA foreign_key_list`), and

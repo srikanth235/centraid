@@ -18,8 +18,7 @@
 
    The one step beyond the product ramp is `--t-chapter-size`, which scales
    the display ROLE for a chapter opener; it is registered in
-   the site token layer. The ontology route keeps its own sheet
-   (src/content/ontology-style.css) and drinks from the same tokens. */
+   the site token layer. */
 
 :root {
   --rail-w: 224px;
@@ -579,9 +578,7 @@ body.has-rail main {
 }
 /* Section wraps fill the column (rather than re-centering on their own axis)
    so prose lines up under the header nav and the full-bleed .dark bands span
-   the column. This bounded width also lets the ontology page's internal
-   scroll containers (.mapscroll/.colscroll/.mxscroll) contain their wide
-   diagrams instead of blowing the column out. */
+   the column. */
 body.has-rail main .wrap {
   max-width: none;
   margin-inline: 0;
@@ -603,12 +600,6 @@ body.has-rail .site-foot .wrap {
   margin-right: var(--shell-left);
   padding-inline: var(--col-pad);
 }
-/* The ontology page carries its own section padding and full-bleed bands, so
-   drop the chapter column's inner padding — it would double-indent the
-   section headings otherwise. */
-body.ontology-page main .wrap {
-  padding-inline: 0;
-}
 @media (max-width: 1120px) {
   .rail {
     display: none;
@@ -622,9 +613,6 @@ body.ontology-page main .wrap {
     max-width: var(--max);
     margin-inline: auto;
     padding-inline: var(--shell-pad);
-  }
-  body.ontology-page main .wrap {
-    padding-inline: 0;
   }
 }
 
@@ -746,64 +734,58 @@ pre code {
    opaque ground and its ink, the same literal in both themes (design/mockups/DesignRules.dc.html,
    "Colors"). The stage carries exactly two ink rungs, so a band has two, and
    no third one is invented here. */
-body:not(.ontology-page) section.dark {
+section.dark {
   background: var(--stage);
   color: var(--on-stage);
   padding: clamp(var(--sp-band), 9vh, var(--sp-band-lg)) 0;
 }
-body:not(.ontology-page) section.dark ::selection {
+section.dark ::selection {
   background: var(--stage-sunken);
   color: var(--on-stage);
 }
-/* Every rule in this block — and every `section.dark` rule further down —
-   is scoped away from the ontology page, which themes its own bands to the
-   PAGE rather than pinning a stage (its diagram vocabulary is hue, and a hue
-   solved against the page reads wrong on near-black). Scoping per-rule is how
-   this block used to work, and it is how `section.dark h3` ended up painting
-   stage ink onto a page-coloured band. */
-body:not(.ontology-page) section.dark .eyebrow {
+section.dark .eyebrow {
   color: var(--on-stage-soft);
 }
-body:not(.ontology-page) section.dark .eyebrow::after {
+section.dark .eyebrow::after {
   background: var(--stage-line);
 }
-body:not(.ontology-page) section.dark h1,
-body:not(.ontology-page) section.dark h2 {
+section.dark h1,
+section.dark h2 {
   color: var(--on-stage-soft);
 }
-body:not(.ontology-page) section.dark h1 em,
-body:not(.ontology-page) section.dark h2 em,
-body:not(.ontology-page) section.dark h3 {
+section.dark h1 em,
+section.dark h2 em,
+section.dark h3 {
   color: var(--on-stage);
 }
-body:not(.ontology-page) section.dark .lede,
-body:not(.ontology-page) section.dark .prose p {
+section.dark .lede,
+section.dark .prose p {
   color: var(--on-stage-soft);
 }
-body:not(.ontology-page) section.dark .lede b,
-body:not(.ontology-page) section.dark .prose b {
+section.dark .lede b,
+section.dark .prose b {
   color: var(--on-stage);
 }
-body:not(.ontology-page) section.dark .note {
+section.dark .note {
   color: var(--on-stage-soft);
 }
-body:not(.ontology-page) section.dark code,
-body:not(.ontology-page) section.dark .k {
+section.dark code,
+section.dark .k {
   color: var(--on-stage);
   background: var(--stage-sunken);
   border-color: var(--stage-line);
 }
-body:not(.ontology-page) section.dark .aside {
+section.dark .aside {
   color: var(--on-stage-soft);
   border-left-color: var(--stage-line);
 }
 /* `--link` is solved against the page, not against near-black, so on the
    stage a link keeps its underline and takes the stage's own ink. */
-body:not(.ontology-page) section.dark .aside a,
-body:not(.ontology-page) section.dark .note a,
-body:not(.ontology-page) section.dark .prose a,
-body:not(.ontology-page) section.dark .lede a,
-body:not(.ontology-page) section.dark .u {
+section.dark .aside a,
+section.dark .note a,
+section.dark .prose a,
+section.dark .lede a,
+section.dark .u {
   color: var(--on-stage);
 }
 
@@ -838,15 +820,15 @@ body:not(.ontology-page) section.dark .u {
   padding: var(--sp-4) var(--sp-4) var(--sp-5);
   overflow-x: auto;
 }
-body:not(.ontology-page) section.dark .artifact {
+section.dark .artifact {
   background: var(--stage-sunken);
   border-color: var(--stage-line);
 }
-body:not(.ontology-page) section.dark .artifact-head {
+section.dark .artifact-head {
   border-color: var(--stage-line);
   color: var(--on-stage-soft);
 }
-body:not(.ontology-page) section.dark .artifact-head .tag {
+section.dark .artifact-head .tag {
   color: var(--on-stage);
 }
 
@@ -875,15 +857,15 @@ body:not(.ontology-page) section.dark .artifact-head .tag {
 .t-msg .nl {
   display: block;
 }
-body:not(.ontology-page) section.dark .t-who,
-body:not(.ontology-page) section.dark .t-who.you,
-body:not(.ontology-page) section.dark .t-who.agent {
+section.dark .t-who,
+section.dark .t-who.you,
+section.dark .t-who.agent {
   color: var(--on-stage-soft);
 }
-body:not(.ontology-page) section.dark .t-msg {
+section.dark .t-msg {
   color: var(--on-stage);
 }
-body:not(.ontology-page) section.dark .t-msg .dim {
+section.dark .t-msg .dim {
   color: var(--on-stage-soft);
 }
 /* Chip: a bounded label at the micro rung, over a code payload. */
@@ -897,7 +879,7 @@ body:not(.ontology-page) section.dark .t-msg .dim {
   padding: 1px var(--sp-2);
   margin: var(--sp-1) 0;
 }
-body:not(.ontology-page) section.dark .tool-chip {
+section.dark .tool-chip {
   color: var(--on-stage-soft);
   border-color: var(--stage-line);
 }
@@ -1032,21 +1014,21 @@ a.card {
   display: block;
   text-decoration: none;
 }
-body:not(.ontology-page) section.dark .card {
+section.dark .card {
   background: var(--stage-sunken);
   border-color: var(--stage-line);
 }
-body:not(.ontology-page) section.dark .card:hover {
+section.dark .card:hover {
   border-color: var(--on-stage-soft);
   background: var(--stage-sunken);
 }
-body:not(.ontology-page) section.dark .card .c-no {
+section.dark .card .c-no {
   color: var(--on-stage-soft);
 }
-body:not(.ontology-page) section.dark .card h3 {
+section.dark .card h3 {
   color: var(--on-stage);
 }
-body:not(.ontology-page) section.dark .card p {
+section.dark .card p {
   color: var(--on-stage-soft);
 }
 
@@ -1071,7 +1053,7 @@ body:not(.ontology-page) section.dark .card p {
   background: transparent;
   color: var(--attention);
 }
-body:not(.ontology-page) section.dark .pill {
+section.dark .pill {
   background: var(--stage-sunken);
   border-color: var(--stage-line);
   color: var(--on-stage);
@@ -1127,18 +1109,18 @@ body:not(.ontology-page) section.dark .pill {
 .step .term {
   margin-top: var(--sp-3);
 }
-body:not(.ontology-page) section.dark .step {
+section.dark .step {
   border-color: var(--stage-line);
 }
-body:not(.ontology-page) section.dark .step .dot {
+section.dark .step .dot {
   background: var(--stage-sunken);
   border-color: var(--stage-line);
   color: var(--on-stage-soft);
 }
-body:not(.ontology-page) section.dark .step h3 {
+section.dark .step h3 {
   color: var(--on-stage);
 }
-body:not(.ontology-page) section.dark .step p {
+section.dark .step p {
   color: var(--on-stage-soft);
 }
 
@@ -1183,22 +1165,22 @@ table.dt {
   color: var(--text);
   white-space: nowrap;
 }
-body:not(.ontology-page) section.dark .dt-scroll {
+section.dark .dt-scroll {
   background: var(--stage-sunken);
   border-color: var(--stage-line);
 }
-body:not(.ontology-page) section.dark .dt th,
-body:not(.ontology-page) section.dark .dt td {
+section.dark .dt th,
+section.dark .dt td {
   border-color: var(--stage-line);
 }
-body:not(.ontology-page) section.dark .dt thead th {
+section.dark .dt thead th {
   background: var(--stage);
   color: var(--on-stage-soft);
 }
-body:not(.ontology-page) section.dark .dt td {
+section.dark .dt td {
   color: var(--on-stage-soft);
 }
-body:not(.ontology-page) section.dark .dt td:first-child {
+section.dark .dt td:first-child {
   color: var(--on-stage);
 }
 
@@ -1306,15 +1288,15 @@ body:not(.ontology-page) section.dark .dt td:first-child {
   color: var(--text-inv);
   border-color: var(--accent-fill);
 }
-body:not(.ontology-page) section.dark .chip {
+section.dark .chip {
   border-color: var(--stage-line);
   color: var(--on-stage-soft);
 }
-body:not(.ontology-page) section.dark .chip:hover {
+section.dark .chip:hover {
   border-color: var(--on-stage-soft);
   color: var(--on-stage);
 }
-body:not(.ontology-page) section.dark .chip[aria-pressed="true"] {
+section.dark .chip[aria-pressed="true"] {
   background: var(--on-stage);
   color: var(--stage);
   border-color: var(--on-stage);

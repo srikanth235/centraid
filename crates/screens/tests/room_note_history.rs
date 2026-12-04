@@ -147,6 +147,7 @@ fn note_edit(title: &str, body: &str, seq: u64) -> wire::room_event::Kind {
                 body: body.to_owned(),
                 seq,
                 base_revision_id: String::new(),
+                caret: 0,
             },
         )),
     })

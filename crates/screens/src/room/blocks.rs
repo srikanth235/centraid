@@ -452,6 +452,12 @@ impl Row {
     }
 
     #[must_use]
+    pub fn destructive(mut self) -> Self {
+        self.0.destructive = true;
+        self
+    }
+
+    #[must_use]
     pub fn dimmed(mut self) -> Self {
         self.0.dimmed = true;
         self

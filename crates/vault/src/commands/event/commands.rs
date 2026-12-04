@@ -347,7 +347,7 @@ fn propose(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         },
     )?;
     crate::commands::arrival::record(ctx, &id, Kind::Event)?;
-    crate::commands::mention::stage_pins(ctx, &id, "")?;
+    crate::commands::mention::stage_item_pins(ctx, &id, Kind::Event)?;
     let invited = input.guests.unwrap_or_default();
     guests::set_guests(ctx, &id, &invited)?;
     Ok(json!({ "id": id, "guests": invited.len() }))
@@ -395,7 +395,7 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
     let connection = ctx.connection();
     let id = input.id.as_str();
     let id_bytes = crate::id::parse_id_bytes(id)?;
-    crate::commands::mention::stage_pins(ctx, id, "")?;
+    crate::commands::mention::stage_item_pins(ctx, id, Kind::Event)?;
     let before = row_of(connection, id)?;
     let rule_after = match &input.rule {
         Some(rule) => rule.as_deref().map(rrule::canonicalize),

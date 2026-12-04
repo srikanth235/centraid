@@ -37,7 +37,6 @@ const REQUIRED = [
   "backups/index.html",
   "privacy/index.html",
   "terms/index.html",
-  "ontology/index.html",
   "404.html",
   "_headers",
   "assets/docs.css",
@@ -227,7 +226,7 @@ if (/https:\/\/docs\.centraid\.dev/u.test(homeHtml)) {
   fail("home-site index.html: production docs links must stay under /docs/");
 }
 if (
-  /href="\/docs\/(?:start|data|apps|devices|backups|ontology)\.html(?:#.*?)?"/u.test(
+  /href="\/docs\/(?:start|data|apps|devices|backups)\.html(?:#.*?)?"/u.test(
     homeHtml
   )
 ) {

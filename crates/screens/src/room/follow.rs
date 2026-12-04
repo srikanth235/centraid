@@ -242,30 +242,24 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
                 tag("settings"),
             ));
         }
-    } else if status.enrolled {
-        let label = if system == "files" {
-            words::following_files_row(EN)
-        } else {
-            with_store(words::following_row(EN))
-        };
+    } else if status.enrolled && system == "files" {
         let mut row = blocks::menu_item(
             &mut b.sel,
             &format!("more/follow-{slug}"),
-            &label,
+            &words::following_files_row(EN),
             tag("note"),
         );
         row.secondary = partial(&status, system).unwrap_or_else(|| words::following_meta(EN));
         rows.push(row);
-        if system != "files" {
-            let mut stop = blocks::menu_item(
-                &mut b.sel,
-                &format!("more/follow-{slug}-stop"),
-                &with_store(words::stop_row(EN)),
-                Handler::Open(format!("follow/stop/{system}")),
-            );
-            stop.destructive = true;
-            rows.push(stop);
-        }
+    } else if status.enrolled {
+        let mut row = blocks::menu_item(
+            &mut b.sel,
+            &format!("more/follow-{slug}"),
+            &name,
+            Handler::Open(format!("{STORE}{system}")),
+        );
+        row.secondary = partial(&status, system).unwrap_or_else(|| words::connected(EN));
+        rows.push(row);
     } else {
         let mut row = blocks::menu_item(
             &mut b.sel,
@@ -334,10 +328,16 @@ pub fn handle(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     Some(outcome)
 }
 
-/// The confirm a stop asks first: `follow/stop/<store>`, or `follow/stop/files:<ref>` for one folder.
+/// A connected store's page, `follow/store/<store>`, and the confirm a stop asks first:
+/// `follow/stop/<store>`, or `follow/stop/files:<ref>` for one folder.
 #[must_use]
 pub fn registry() -> Registry {
     Registry::new().with(Box::new(|key| {
+        if let Some(system) = key.strip_prefix(STORE) {
+            return Some(Box::new(StorePage {
+                system: system.to_owned(),
+            }) as Box<dyn RoomScreen>);
+        }
         let rest = key.strip_prefix("follow/stop/")?;
         let (system, origin) = match rest.split_once(':') {
             Some((system, origin)) => (system, Some(origin.to_owned())),
@@ -348,6 +348,209 @@ pub fn registry() -> Registry {
             origin,
         }) as Box<dyn RoomScreen>)
     }))
+}
+
+const STORE: &str = "follow/store/";
+
+/// One connected store: what the vault holds from it, when a pass last read it, and the way to stop.
+struct StorePage {
+    system: String,
+}
+
+impl RoomScreen for StorePage {
+    fn key(&self) -> String {
+        format!("{STORE}{}", self.system)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        b.watch(&[WATCH]);
+        let system = self.system.as_str();
+        let status = status(b.door, system).unwrap_or_default();
+        let name = store(b.door, system);
+        let with_store = |template: String| sentence(fill(&template, &[("store", &name)]));
+        let mut content = Vec::new();
+        if status.enrolled {
+            match held(b, system) {
+                Ok(facts) => content.push(blocks::inline_facts(facts)),
+                Err(error) => {
+                    return room(wire::RoomKind::PushedPage, &self.key())
+                        .title(&name)
+                        .back(&mut b.sel, &parent(system))
+                        .failed(&mut b.sel, &error, &shared::kit_retry(EN))
+                        .build();
+                }
+            }
+            if let Some(line) = partial(&status, system) {
+                content.push(blocks::prose(&line));
+            }
+        } else {
+            content.push(blocks::inline_facts(vec![blocks::fact(
+                &words::status_label(EN),
+                &words::not_connected(EN),
+                wire::RoomFactKind::Text,
+            )]));
+        }
+        content.push(blocks::prose(&words::follow_meta(EN)));
+        let verb = if status.enrolled {
+            blocks::row(
+                &mut b.sel,
+                "store/stop",
+                &with_store(words::stop_row(EN)),
+                Handler::Open(format!("follow/stop/{system}")),
+            )
+            .destructive()
+        } else {
+            blocks::row(
+                &mut b.sel,
+                "store/enrol",
+                &with_store(words::follow_row(EN)),
+                Handler::Tag(format!("follow:enrol:{system}")),
+            )
+        };
+        content.push(
+            blocks::section(&mut b.sel, "section/store", "")
+                .block(verb.into_block())
+                .into_block(),
+        );
+        room(wire::RoomKind::PushedPage, &self.key())
+            .title(&name)
+            .back(&mut b.sel, &parent(system))
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        handle(e, tag).unwrap_or_default()
+    }
+}
+
+/// The vault's own `origin.system` for a store.
+fn origin_system(system: &str) -> &str {
+    if system == "reminders" {
+        "phone_reminders"
+    } else {
+        system
+    }
+}
+
+fn held_count(b: &mut Build<'_>, origin: &str, kind: &str) -> Result<i64, String> {
+    use centraid_domain::read::Args;
+    let answer = b
+        .run(
+            &centraid_domain::apps::entity::STORE_HELD,
+            &Args::new().text("system", origin).text("kind", kind),
+        )
+        .map_err(|error| error.0)?;
+    Ok(answer.rows.first().map_or(0, |row| row.count))
+}
+
+fn held_parts(
+    b: &mut Build<'_>,
+    origin: &str,
+    read: &centraid_domain::read::Read<centraid_domain::apps::entity::StoreHeld>,
+) -> Result<Vec<(String, i64)>, String> {
+    let answer = b
+        .run(
+            read,
+            &centraid_domain::read::Args::new().text("system", origin),
+        )
+        .map_err(|error| error.0)?;
+    Ok(answer
+        .rows
+        .into_iter()
+        .map(|row| (row.part, row.count))
+        .collect())
+}
+
+fn figure(label: &str, n: i64) -> wire::RoomFact {
+    blocks::fact(
+        label,
+        &crate::kit::quantity::grouped(n),
+        wire::RoomFactKind::Text,
+    )
+}
+
+/// What the vault holds from `system`'s live origins, one fact per thing it counts, then when a pass
+/// last read the store. A store no pass has read yet has no "Last read".
+fn held(b: &mut Build<'_>, system: &str) -> Result<Vec<wire::RoomFact>, String> {
+    use centraid_domain::apps::entity as reads;
+    let origin = origin_system(system);
+    let origins = b
+        .run(
+            &reads::FOLLOWED_STORES,
+            &centraid_domain::read::Args::new().text("system", origin),
+        )
+        .map_err(|error| error.0)?
+        .rows;
+    let live: Vec<_> = origins
+        .into_iter()
+        .filter(|row| row.retired_at.is_none())
+        .collect();
+    let homes = i64::try_from(live.len()).unwrap_or(i64::MAX);
+    let mut facts = match system {
+        "contacts" => vec![figure(
+            &words::held_contacts(EN),
+            held_count(b, origin, "person")?,
+        )],
+        "calendar" => vec![
+            figure(&words::held_events(EN), held_count(b, origin, "event")?),
+            figure(&words::held_calendars(EN), homes),
+        ],
+        "reminders" => vec![
+            figure(&words::held_reminders(EN), held_count(b, origin, "task")?),
+            figure(&words::held_lists(EN), homes),
+        ],
+        "health" => {
+            let mut facts = vec![figure(
+                &words::held_workouts(EN),
+                held_count(b, origin, "workout")?,
+            )];
+            facts.extend(
+                held_parts(b, origin, &reads::STORE_READING_METRICS)?
+                    .into_iter()
+                    .map(|(metric, n)| figure(&super::health::metric_label(&metric), n)),
+            );
+            facts
+        }
+        _ => {
+            let forms = held_parts(b, origin, &reads::STORE_PHOTO_FORMS)?;
+            let of = |form: &str| {
+                forms
+                    .iter()
+                    .find(|(part, _)| part == form)
+                    .map_or(0, |(_, n)| *n)
+            };
+            let mut facts = vec![figure(&words::held_photos(EN), of("photo"))];
+            for (form, label) in [
+                ("video", words::held_videos(EN)),
+                ("scan", words::held_scans(EN)),
+            ] {
+                if of(form) > 0 {
+                    facts.push(figure(&label, of(form)));
+                }
+            }
+            facts
+        }
+    };
+    if let Some(read_at) = live.iter().filter_map(|row| row.read_at.as_deref()).max() {
+        facts.push(blocks::fact(
+            &words::last_read(EN),
+            &super::said::moment(EN, b.door, read_at),
+            wire::RoomFactKind::Text,
+        ));
+    }
+    Ok(facts)
+}
+
+fn parent(system: &str) -> String {
+    use crate::strings::{calendar, health, people, photos, reminders};
+    match system {
+        "contacts" => people::title(EN),
+        "calendar" => calendar::app_title(EN),
+        "reminders" => reminders::app_title(EN),
+        "health" => health::title(EN),
+        _ => photos::collections_title(EN),
+    }
 }
 
 struct StopConfirm {

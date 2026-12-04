@@ -238,22 +238,8 @@ internal fun RoomTextField(
                     .border(KitGeometry.HAIRLINE, Surface.border, shape),
             ) {
                 if (suggest.unavailable.isNotEmpty()) KitText(suggest.unavailable, KitType.Meta, Surface.meta, Modifier.padding(12.dp))
-                suggest.candidates.forEach { candidate ->
-                    androidx.compose.foundation.layout.Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = KitGeometry.ROW_MIN)
-                            .clickable { onTap(candidate.selector_id) }
-                            .padding(horizontal = 12.dp)
-                            .testTag(candidate.selector_id),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        KitText(candidate.title, KitType.Row, Surface.ink)
-                        if (candidate.noun.isNotEmpty()) {
-                            KitText(candidate.noun, KitType.Meta, Surface.meta)
-                        }
-                    }
+                suggest.candidates.forEachIndexed { idx, candidate ->
+                    MentionCandidateRow(candidate, "${field.selector_id}-suggest-$idx", 12.dp, onTap)
                 }
             }
         }

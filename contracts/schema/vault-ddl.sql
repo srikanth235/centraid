@@ -883,6 +883,9 @@ CREATE TABLE origin (
   -- Stop following RETIRES an origin instead of deleting it: it keeps its `fills` and its sources,
   -- so following the same `ref` again finds them. A retired origin is followed by nobody.
   retired_at INTEGER CHECK (retired_at IS NULL OR retired_at >= 0),
+  -- When the last pass over the store finished: a moment, never a claim the store is followed
+  -- all the time. A retired origin has none, so a store followed again says nothing until read.
+  read_at    INTEGER CHECK (read_at IS NULL OR read_at >= 0),
   retired INTEGER GENERATED ALWAYS AS (CASE WHEN retired_at IS NOT NULL THEN 1 END) VIRTUAL,
   bound   INTEGER GENERATED ALWAYS AS (CASE WHEN device_id  IS NOT NULL THEN 1 END) VIRTUAL,
   UNIQUE (system, ref),
@@ -890,6 +893,7 @@ CREATE TABLE origin (
   CHECK ((fills IS NULL) = (fills_kind IS NULL)),
   CHECK (cursor IS NULL OR device_id IS NOT NULL),
   CHECK (cursor IS NULL OR retired_at IS NULL),
+  CHECK (read_at IS NULL OR retired_at IS NULL),
   FOREIGN KEY (system, fills_kind) REFERENCES origin_system(code, fills_kind) ON DELETE NO ACTION,
   FOREIGN KEY (system, retired)    REFERENCES origin_system(code, can_retire) ON DELETE NO ACTION,
   FOREIGN KEY (system, bound)      REFERENCES origin_system(code, on_device)  ON DELETE NO ACTION,

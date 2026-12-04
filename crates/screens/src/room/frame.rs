@@ -57,6 +57,14 @@ impl Frame {
         self.back_to(sel, label, Handler::Back)
     }
 
+    /// Back to the page this one was opened from, named by its title; `fallback` names it when
+    /// this page was opened alone.
+    #[must_use]
+    pub fn back_from(self, b: &mut super::screen::Build<'_>, fallback: &str) -> Self {
+        let label = b.parent_or(fallback);
+        self.back(&mut b.sel, &label)
+    }
+
     #[must_use]
     pub fn back_to(mut self, sel: &mut Sel, label: &str, handler: Handler) -> Self {
         self.header().back = Some(wire::RoomBack {
@@ -109,6 +117,13 @@ impl Frame {
                 )
                 .collect(),
         });
+        self
+    }
+
+    /// The page's one verb, pinned under the scrolling blocks.
+    #[must_use]
+    pub fn foot(mut self, action: wire::RoomAction) -> Self {
+        self.0.foot = Some(action);
         self
     }
 

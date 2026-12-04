@@ -312,11 +312,21 @@ fn a_tap_asks_the_phone_once_and_a_granted_read_is_followed_and_said() {
     assert_eq!(shell.watches, [("contacts".to_owned(), true)]);
 
     assert!(
-        shell.labels().contains(&"Contacts connected".to_owned()),
-        "{:?}",
+        shell.labels().contains(&"Contacts".to_owned()),
+        "a connected store is one row named for it: {:?}",
         shell.labels()
     );
-    assert!(shell.labels().contains(&"Disconnect Contacts".to_owned()));
+    assert!(!shell.labels().contains(&"Disconnect Contacts".to_owned()));
+    shell.tap("Contacts");
+    let page = shell.rendered();
+    assert!(
+        page.contains("fact \"Contacts\" \"2\"")
+            && page.contains("fact \"Last read\" \"Today · ")
+            && !page.contains("Status")
+            && page.contains("Nothing here is written back")
+            && page.contains("Disconnect Contacts"),
+        "the row opens the store's page: what the vault holds, when it was read, the disconnect:\n{page}"
+    );
     let status = shell
         .verb(wire::FollowVerb::Status, "contacts")
         .status
@@ -564,7 +574,8 @@ fn stopping_keeps_what_was_read_forgets_the_enrolment_and_ends_passes() {
     let mut shell = Shell::new(&handle);
     people_enrolled(&mut shell);
 
-    shell.tap("Disconnect Contacts");
+    shell.tap("Contacts");
+    shell.tap_id("store/stop");
     let sheet = shell.rendered();
     assert!(
         sheet.contains("Disconnect Contacts?") && sheet.contains("What’s here stays"),
@@ -586,10 +597,16 @@ fn stopping_keeps_what_was_read_forgets_the_enrolment_and_ends_passes() {
             .enrolled,
         "cancel stops nothing"
     );
-    shell.tap("Disconnect Contacts");
+    shell.tap_id("store/stop");
     shell.tap_id("confirm/yes");
     shell.pump();
     assert_eq!(shell.watches.last(), Some(&("contacts".to_owned(), false)));
+    assert!(
+        shell.rendered().contains("Not connected"),
+        "{}",
+        shell.rendered()
+    );
+    shell.open("people");
     assert!(
         shell.labels().contains(&"Connect Contacts".to_owned()),
         "{:?}",
@@ -696,6 +713,14 @@ fn health_pass_merges_workouts_readings_and_daily_totals_together() {
     assert!(
         status.read && status.incomplete && status.count == 3,
         "{status:?}"
+    );
+    let page = open_text(&handle, "follow/store/health");
+    assert!(
+        page.contains("fact \"Workouts\" \"1\"")
+            && page.contains("fact \"Weight\" \"1\"")
+            && page.contains("Last read")
+            && page.contains("Only part of"),
+        "Health counts its workouts and each metric it read:\n{page}"
     );
 }
 

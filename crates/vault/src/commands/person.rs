@@ -767,6 +767,7 @@ fn save_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 
     ctx.touch(&id)?;
     let after = crate::history::current_state(connection, &id)?;
+    crate::commands::mention::stage_item_pins(ctx, &id, Kind::Person)?;
     let changed = before.as_ref() != after.as_ref();
     let mut output = json!({
         "id": id,
@@ -2139,7 +2140,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "person.save",
             "person",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["create", "title", "contacts", "dates"],
               "additionalProperties": false,
@@ -2182,9 +2184,13 @@ pub fn definitions() -> Vec<CommandDefinition> {
                       "label": { "type": ["string", "null"], "maxLength": 200 }
                     }
                   }
-                }
+                },
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#"
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Idempotent,
             &[
                 entity::STALE_GUARD[0],

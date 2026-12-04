@@ -2456,6 +2456,9 @@ fn valid_person_date(value: &str) -> bool {
     }
 }
 
+/// The person's fields that take `@` mentions: prose, never the name.
+const PROSE: [&str; 4] = ["role", "org", "nickname", "met"];
+
 struct PersonForm {
     editing: Option<String>,
     expected_rev: Option<i64>,
@@ -2749,6 +2752,7 @@ impl RoomScreen for PersonForm {
             name_field = name_field.error(&self.name_error);
         }
 
+        let role_sheet = super::mention::take(b, "role");
         let mut fields = vec![
             name_field.build(),
             form::text(
@@ -2760,9 +2764,11 @@ impl RoomScreen for PersonForm {
                 "",
                 MAX_META_CHARS,
             )
+            .mentions(role_sheet)
             .build(),
         ];
         if self.has_org {
+            let org_sheet = super::mention::take(b, "org");
             fields.push(
                 form::text(
                     &mut b.sel,
@@ -2773,9 +2779,12 @@ impl RoomScreen for PersonForm {
                     "",
                     MAX_META_CHARS,
                 )
+                .mentions(org_sheet)
                 .build(),
             );
         }
+        let nickname_sheet = super::mention::take(b, "nickname");
+        let met_sheet = super::mention::take(b, "met");
         fields.extend([
             form::text(
                 &mut b.sel,
@@ -2786,6 +2795,7 @@ impl RoomScreen for PersonForm {
                 "",
                 MAX_META_CHARS,
             )
+            .mentions(nickname_sheet)
             .build(),
             form::text(
                 &mut b.sel,
@@ -2796,6 +2806,7 @@ impl RoomScreen for PersonForm {
                 "",
                 MAX_META_CHARS,
             )
+            .mentions(met_sheet)
             .build(),
             {
                 let current = b.ui.fields.get_or("cadence", "").value().trim().to_owned();
@@ -2999,6 +3010,10 @@ impl RoomScreen for PersonForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if super::mention::pick_any(&mut e.ui.fields, &PROSE, tag).is_some() {
+            self.persist_draft(e);
+            return Outcome::default();
+        }
         match tag {
             "cp:add" => {
                 let slot = self.next_slot;
@@ -3164,6 +3179,7 @@ impl RoomScreen for PersonForm {
                     );
                 }
                 payload.insert("cadence_days".to_owned(), cadence);
+                payload.insert("mentions".to_owned(), e.ui.fields.pins_of(&PROSE));
                 payload.insert("contacts".to_owned(), Value::Array(contacts));
                 payload.insert("dates".to_owned(), Value::Array(dates));
                 let done = match e.door.act(&Act::new("person.save", Value::Object(payload))) {

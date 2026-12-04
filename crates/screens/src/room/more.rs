@@ -38,11 +38,9 @@ pub(crate) fn trash(sel: &mut Sel, handler: Handler) -> wire::RoomMenuItem {
     )
 }
 
-/// The glyph a `follow::items` row wears: stop, the phone's settings, or connect.
+/// The glyph a `follow::items` row wears: the phone's settings, or the store itself.
 pub(crate) fn follow_icon(item: &wire::RoomMenuItem) -> &'static str {
-    if item.destructive {
-        "Stop"
-    } else if item.label == follow_words::open_settings_row(EN) {
+    if item.label == follow_words::open_settings_row(EN) {
         "Settings"
     } else {
         "Refresh"
@@ -56,15 +54,15 @@ pub(crate) fn sheet(
     follow: Vec<wire::RoomMenuItem>,
     rows: Vec<wire::RoomMenuItem>,
 ) -> wire::RoomMenu {
-    let (stop, following): (Vec<_>, Vec<_>) = follow
+    let items = follow
         .into_iter()
         .map(|mut item| {
             item.icon = follow_icon(&item).to_owned();
-            item.chevron = !item.destructive;
+            item.chevron = true;
             item
         })
-        .partition(|item| item.destructive);
-    let items = following.into_iter().chain(rows).chain(stop).collect();
+        .chain(rows)
+        .collect();
     let mut menu = blocks::menu("band/more/menu", vec![blocks::menu_section("", items)], sel);
     menu.title = title.to_owned();
     menu.sheet = true;
