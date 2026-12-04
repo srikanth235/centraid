@@ -182,7 +182,7 @@ fn keep_manifest(env: &Env<'_>, name: &Name, manifest: sealed::BlobManifest) -> 
     })
 }
 
-fn keep_excluded_local_chunk(
+fn keep_local_chunk(
     env: &Env<'_>,
     name: &Name,
     hash: &PlaintextHash,
@@ -401,13 +401,18 @@ pub fn collect(env: &Env<'_>, store: &dyn Store) -> Result<Collected> {
                         }
                     }
                     Err(StoreError::Missing(_)) => {
-                        if env
+                        if let Some(manifest) = env
+                            .state
+                            .verified_blob_manifest(env.keys, &hash)?
+                            .filter(|manifest| manifest.total_size == size)
+                        {
+                            manifest
+                        } else if env
                             .state
                             .blob_row(&hash)?
-                            .is_some_and(|row| !row.must_backup && row.size == size)
+                            .is_some_and(|row| !row.gateway_confirmed && row.size == size)
                         {
-                            // Protect every possible chunk before sweeping, even when the manifest never arrived.
-                            return keep_excluded_local_chunk(env, &name, &hash, size);
+                            return keep_local_chunk(env, &name, &hash, size);
                         } else {
                             return Ok(Collected::Doubt(
                                 "a kept large blob has no authenticated manifest".into(),

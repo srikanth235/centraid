@@ -220,7 +220,9 @@ pub fn backup_status(
         },
         wire::ClassStatus {
             class: wire::BackupClass::Thumbnails as i32,
-            backed_up: checkpoint && previews.held == previews.total,
+            backed_up: checkpoint
+                && counts.discovery_pending == 0
+                && previews.held == previews.total,
             owed: previews.total.saturating_sub(previews.held),
             total: previews.total,
             held: if paired { previews.held } else { 0 },
@@ -228,7 +230,9 @@ pub fn backup_status(
         },
         wire::ClassStatus {
             class: wire::BackupClass::Originals as i32,
-            backed_up: checkpoint && originals_held == originals_total,
+            backed_up: checkpoint
+                && counts.discovery_pending == 0
+                && originals_held == originals_total,
             owed: originals_total.saturating_sub(originals_held),
             total: originals_total,
             held: if paired { originals_held } else { 0 },

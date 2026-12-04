@@ -169,6 +169,12 @@ pub trait Target {
     async fn at_rest(&mut self) -> Result<Vec<u8>, String>;
 
     async fn info(&mut self) -> Result<Info, Failure>;
+    async fn catalog(
+        &mut self,
+        token: &Token,
+        vault: &VaultId,
+        known: Option<crate::rules::wire::CatalogVersion>,
+    ) -> Result<crate::rules::wire::CatalogView, Failure>;
     async fn pair(&mut self, request: &PairRequest) -> Result<Paired, Failure>;
     async fn head(&mut self, token: &Token, vault: &VaultId) -> Result<HeadView, Failure>;
     async fn set_head(
@@ -297,7 +303,7 @@ pub trait Target {
 
 /// Every case, by name, in the order [`run`] runs them. A target's test
 /// asserts its report names exactly these, so a dropped case is a failure.
-pub const CASES: [&str; 68] = [
+pub const CASES: [&str; 69] = [
     "info/answers-before-anything-is-paired",
     "pair/a-secret-admits-one-new-vault-once",
     "pair/a-known-vault-is-refused-and-the-secret-is-not-spent",
@@ -366,6 +372,7 @@ pub const CASES: [&str; 68] = [
     "delete/a-delete-is-bound-to-the-head-it-was-computed-under",
     "delete/a-delete-computed-under-a-newer-head-is-refused-after-a-rollback",
     "delete/young-healthy-objects-survive-collection",
+    "catalog/continuity-is-authenticated-atomic-bounded-and-invalidated-by-damage",
 ];
 
 /// **The names tests.md gives, and the case each runs.** `tests/conformance.rs`
@@ -753,6 +760,9 @@ async fn run_named<T: Target>(target: &mut T, only: Option<&str>) -> Report {
             CASES[67],
             Box::pin(young_objects_survive_delete(target)).await,
         );
+    }
+    if only.is_none_or(|case| case == CASES[68]) {
+        report.record(CASES[68], Box::pin(catalog_continuity(target)).await);
     }
     report
 }
@@ -4819,4 +4829,96 @@ async fn young_objects_survive_delete<T: Target>(target: &mut T) -> Outcome {
         ok(target.held(&phone.token, &vault, None, 100).await, "held")?.len() == names.len(),
         || "mature orphans were not held".to_owned(),
     )
+}
+
+async fn catalog_continuity<T: Target>(target: &mut T) -> Outcome {
+    target.reset().await?;
+    let key = identity(1);
+    let phone = paired(target, &key).await?;
+    let vault = vault_of(&key);
+    let initial = ok(target.catalog(&phone.token, &vault, None).await, "catalog")?.version;
+    let other = paired(target, &identity(2)).await?;
+    refused(
+        target.catalog(&other.token, &vault, None).await,
+        Code::Unauthorized,
+        "foreign catalog",
+    )?;
+    let first = object("catalog first object");
+    store(target, &phone, &vault, &first).await?;
+    let stored = ok(
+        target.catalog(&phone.token, &vault, Some(initial)).await,
+        "committed catalog",
+    )?;
+    ensure(
+        stored.agrees && stored.version.sequence == initial.sequence + 1,
+        || format!("{stored:?}"),
+    )?;
+    ok(
+        target
+            .put(
+                &phone.token,
+                &vault,
+                &first.0,
+                &Digest::of(&first.1),
+                &first.1,
+            )
+            .await,
+        "retrying a committed upload",
+    )?;
+    let retried = ok(
+        target
+            .catalog(&phone.token, &vault, Some(stored.version))
+            .await,
+        "retried catalog",
+    )?;
+    ensure(retried.agrees && retried.version == stored.version, || {
+        format!("{retried:?}")
+    })?;
+    let reader = ok(pair_read(target, &key).await, "read grant")?;
+    ensure(
+        ok(
+            target
+                .catalog(&reader.token, &vault, Some(stored.version))
+                .await,
+            "read-only catalog",
+        )?
+        .agrees,
+        || "read grant cannot verify continuity".to_owned(),
+    )?;
+    for index in 0..65 {
+        store(
+            target,
+            &phone,
+            &vault,
+            &object(&format!("catalog history {index}")),
+        )
+        .await?;
+    }
+    let old = ok(
+        target.catalog(&phone.token, &vault, Some(initial)).await,
+        "old catalog",
+    )?;
+    ensure(!old.agrees, || {
+        "unretained history authorized continuity".to_owned()
+    })?;
+    let current = old.version;
+    target.corrupt(&vault, &first.0).await?;
+    target.scrub().await?;
+    let damaged = ok(
+        target.catalog(&phone.token, &vault, Some(current)).await,
+        "damaged catalog",
+    )?;
+    ensure(!damaged.agrees && damaged.version.id != current.id, || {
+        format!("{damaged:?}")
+    })?;
+    ok(
+        target.revoke(&reader.token, &vault).await,
+        "revoke read grant",
+    )?;
+    refused(
+        target.catalog(&reader.token, &vault, None).await,
+        Code::Unauthorized,
+        "revoked catalog",
+    )?;
+    Ok(())
 }

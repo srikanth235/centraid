@@ -151,6 +151,59 @@ fn check_shared_still(references: [&str; 2], check_page: bool) {
         assert!(page.items.len() < released.items.len());
         assert_eq!(page.total_bytes, released.total_bytes);
     }
+    let checked_head = ledger.gateways().unwrap()[0].checked_head;
+    for n in 0..67 {
+        command(
+            &phone,
+            "note.create",
+            &serde_json::json!({"title":format!("Unrelated note {n}"),"body":"unrelated","format":"plain"}),
+            &format!("unrelated-note-{n}"),
+        );
+        drain(
+            &phone,
+            wire::DrainRequest {
+                records_only: true,
+                ..at_home()
+            },
+        );
+    }
+    assert_ne!(
+        ledger.gateways().unwrap()[0].conf.map(|c| c.0),
+        checked_head
+    );
+    let after_edits = releasable(&phone);
+    assert_eq!(after_edits.items, released.items);
+    assert_eq!(after_edits.total_bytes, released.total_bytes);
+    let checked = ledger.gateways().unwrap().remove(0);
+    let checked_root = checked.checked_head.unwrap();
+    let unknown_root = centraid_media::sealed::Name::from_bytes([0x5a; 32]);
+    ledger
+        .set_checked(
+            &checked.gateway_id,
+            &unknown_root,
+            checked.checked_bytes,
+            NOW,
+        )
+        .unwrap();
+    assert!(releasable(&phone).items.is_empty());
+    ledger
+        .set_checked(
+            &checked.gateway_id,
+            &checked_root,
+            checked.checked_bytes,
+            NOW - 7 * 86_400_000 - 1,
+        )
+        .unwrap();
+    assert!(releasable(&phone).items.is_empty());
+    ledger
+        .set_checked(
+            &checked.gateway_id,
+            &checked_root,
+            checked.checked_bytes,
+            NOW,
+        )
+        .unwrap();
+    assert_eq!(releasable(&phone).items, released.items);
     ledger
         .mark_blob_confirmed(&motion_hash, false)
         .expect("withdraw motion receipt again");
@@ -158,6 +211,10 @@ fn check_shared_still(references: [&str; 2], check_page: bool) {
         releasable(&phone).items.is_empty(),
         "a present locator alone never confirms a Live Photo"
     );
+    ledger.mark_blob_confirmed(&motion_hash, true).unwrap();
+    assert_eq!(releasable(&phone).items, released.items);
+    ledger.clear_check(&checked.gateway_id).unwrap();
+    assert!(releasable(&phone).items.is_empty());
 }
 
 #[test]

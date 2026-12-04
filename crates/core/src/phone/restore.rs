@@ -303,6 +303,7 @@ fn run_controlled(
         cancellation,
         use_older: request.use_older,
         confirm_unproven: request.confirm_unproven,
+        consents: &request.consents,
         credentials: request.credentials.as_ref(),
         only,
         owner,
@@ -347,6 +348,7 @@ fn run_controlled(
                     Checked::Offer {
                         newest_ms,
                         offered_ms,
+                        consent,
                     } => {
                         offers.push(wire::OlderOffer {
                             index,
@@ -354,6 +356,7 @@ fn run_controlled(
                             newest_taken_at_ms: newest_ms,
                             offered_taken_at_ms: offered_ms,
                             device: pair::label_of(&payload),
+                            consent: Some(consent),
                         });
                         true
                     }
@@ -532,6 +535,7 @@ struct Scan<'a> {
     cancellation: Option<crate::handle::Cancellation>,
     use_older: bool,
     confirm_unproven: bool,
+    consents: &'a [wire::RestoreConsent],
     credentials: Option<&'a wire::WriterCredentials>,
     only: Option<&'a Path>,
     owner: Option<&'a crate::handle::HandleState>,
@@ -544,7 +548,11 @@ enum Checked {
     Unproven(wire::UnprovenNewest),
     Staged(Box<Staged>),
     HeldIsNewer,
-    Offer { newest_ms: i64, offered_ms: i64 },
+    Offer {
+        newest_ms: i64,
+        offered_ms: i64,
+        consent: wire::RestoreConsent,
+    },
 }
 
 fn held_is_newer(
@@ -745,7 +753,24 @@ impl Scan<'_> {
         store.set_cancellation(self.cancellation.clone());
         let incarnation = centraid_vault::backup::store::Store::incarnation(&store)
             .map_err(super::store_error)?;
-        if !self.confirm_unproven && !self.use_older {
+        let consent = |selected: &[u8]| wire::RestoreConsent {
+            index,
+            vault_id: keyring.vault_hex(),
+            newest_root: head.name.as_bytes().to_vec(),
+            selected_root: selected.to_vec(),
+        };
+        let accepted = self
+            .consents
+            .iter()
+            .find(|c| c.index == index && c.vault_id == keyring.vault_hex());
+        let same_offer = if self.consents.is_empty() {
+            true
+        } else {
+            accepted.is_some_and(|c| c.newest_root.as_slice() == head.name.as_bytes())
+        };
+        let confirmed = self.confirm_unproven && same_offer;
+        let use_older = self.use_older && same_offer;
+        if !confirmed && !use_older {
             let name = Name::from_bytes(*head.name.as_bytes());
             match Restore::open(&keyring.backup, &[&store], &name)
                 .map_err(RestoreError::from)
@@ -757,6 +782,7 @@ impl Scan<'_> {
                         vault_id: keyring.vault_hex(),
                         taken_at_ms: i64::try_from(restore.root.taken_at_ms).unwrap_or(i64::MAX),
                         label: pair::label_of(self.payload),
+                        consent: Some(consent(head.name.as_bytes())),
                     }));
                 }
                 Err(error @ CoreError::BackupUnreadable { .. }) => {
@@ -777,6 +803,7 @@ impl Scan<'_> {
                                     newest_ms: head.set_at_ms,
                                     offered_ms: i64::try_from(entry.taken_at_ms)
                                         .unwrap_or(i64::MAX),
+                                    consent: consent(entry.name.as_bytes()),
                                 });
                             }
                             Err(CoreError::BackupUnreadable { .. }) => {}
@@ -799,7 +826,10 @@ impl Scan<'_> {
             Err(CoreError::BackupUnreadable { detail }) => {
                 match self.newest_that_opens(&store, &keyring, &head, &file, index) {
                     Ok(Some((entry, restored))) => {
-                        if !self.use_older {
+                        if !use_older
+                            || accepted
+                                .is_some_and(|c| c.selected_root.as_slice() != entry.0.as_bytes())
+                        {
                             discard(&file);
                             if let Some(dir) = &made {
                                 let _ = std::fs::remove_dir_all(dir);
@@ -807,6 +837,7 @@ impl Scan<'_> {
                             return Ok(Checked::Offer {
                                 newest_ms: self.taken_at_of(&store, &head),
                                 offered_ms: entry.1,
+                                consent: consent(entry.0.as_bytes()),
                             });
                         }
                         older = Some(entry);
@@ -820,7 +851,7 @@ impl Scan<'_> {
         };
         match laid {
             Ok(restored) => {
-                if older.is_none() && !self.confirm_unproven {
+                if older.is_none() && !confirmed {
                     let taken_at_ms =
                         i64::try_from(restored.manifest.taken_at_ms).unwrap_or(i64::MAX);
                     discard(&file);
@@ -832,6 +863,7 @@ impl Scan<'_> {
                         vault_id: keyring.vault_hex(),
                         taken_at_ms,
                         label: pair::label_of(self.payload),
+                        consent: Some(consent(head.name.as_bytes())),
                     }));
                 }
                 let held = dir.join(HELD);
@@ -1067,6 +1099,12 @@ impl Scan<'_> {
                     return Ok(restored);
                 }
                 ClaimAnswer::Conflict { epoch, head } => {
+                    if !self.consents.is_empty() && head != Some(staged.head) {
+                        return Err(ClaimFailure::Claim(CoreError::Unavailable {
+                            reason: "the backup changed; restore again to review its checkpoint"
+                                .to_owned(),
+                        }));
+                    }
                     staged.epoch = epoch;
                     let Some(head) = head else {
                         return Err(ClaimFailure::Claim(CoreError::Invariant {

@@ -68,6 +68,7 @@ async fn missing_state_db_with_intact_pack_enters_recovery_and_rebuilds_catalog(
         .await
         .expect("sets head");
 
+    let catalog_before = phone.catalog(&vault, None).await.unwrap().version;
     drop(gateway);
 
     // Delete state.db (and any WAL/SHM sidecars), leaving identity + packs/ + state.journal intact.
@@ -106,6 +107,16 @@ async fn missing_state_db_with_intact_pack_enters_recovery_and_rebuilds_catalog(
     assert_eq!(report.objects_damaged, 0);
     assert_eq!(report.heads_restored, 1);
     assert!(!reopened.is_recovery_mode());
+
+    let catalog_after = reopened
+        .rules(|gw| Ok(gw.state.vault(&vault)?.unwrap().catalog))
+        .unwrap();
+    assert_ne!(catalog_before.id, catalog_after.id);
+    rebuild_catalog(&reopened).unwrap();
+    let catalog_rebuilt_again = reopened
+        .rules(|gw| Ok(gw.state.vault(&vault)?.unwrap().catalog))
+        .unwrap();
+    assert_ne!(catalog_after.id, catalog_rebuilt_again.id);
 
     // Both objects and the signed head are now back in state.db.
     reopened

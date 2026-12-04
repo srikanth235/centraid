@@ -39,6 +39,10 @@ pub struct RpcRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum RpcOp {
+    Catalog {
+        vault: VaultId,
+        known: Option<CatalogVersion>,
+    },
     Info,
     Nonce,
     Pair {
@@ -115,6 +119,19 @@ pub enum RpcOp {
         slot: u8,
         packet: Vec<u8>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogVersion {
+    pub id: crate::rules::ids::Incarnation,
+    pub sequence: u64,
+    pub hash: Digest,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogView {
+    pub version: CatalogVersion,
+    pub agrees: bool,
 }
 
 /// One RPC response header sent as `u32be(json_len) || json` at the start of

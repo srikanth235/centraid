@@ -22,8 +22,21 @@ struct Watching<'a> {
     inner: &'a MemoryStore,
     bundle: BundleObserver<'a>,
     head: HeadObserver<'a>,
+    catalog: Option<Box<dyn Fn() + 'a>>,
 }
 impl Store for Watching<'_> {
+    fn catalog(
+        &self,
+        known: Option<centraid_gateway::rules::wire::CatalogVersion>,
+    ) -> Result<Option<centraid_gateway::rules::wire::CatalogView>, StoreError> {
+        let Some(callback) = &self.catalog else {
+            return Ok(None);
+        };
+        let answer = self.inner.catalog(known)?;
+        callback();
+        Ok(answer)
+    }
+
     fn incarnation(&self) -> Result<[u8; 16], StoreError> {
         self.inner.incarnation()
     }
@@ -110,6 +123,7 @@ fn producer_reads_next_bundle_before_ack_and_records_preempt_at_that_boundary() 
     let note_writes = Cell::new(0u64);
     let ack_at_bundle = Cell::new(None);
     let watched = Watching {
+        catalog: None,
         inner: &store,
         bundle: Box::new(|parts| {
             bundles.set(bundles.get() + 1);
@@ -185,6 +199,7 @@ fn thirty_two_small_files_share_one_bundle() {
     let env = rig.env(T0);
     let bundles = Cell::new(0);
     let watched = Watching {
+        catalog: None,
         inner: &store,
         bundle: Box::new(|parts| {
             bundles.set(bundles.get() + 1);
@@ -549,6 +564,7 @@ fn the_largest_manifest_metadata_leaves_room_for_native_bytes_and_records() {
     let env = rig.env(T0);
     let media_bundles = Cell::new(0);
     let watched = Watching {
+        catalog: None,
         inner: &store,
         bundle: Box::new(|parts| {
             media_bundles.set(media_bundles.get() + 1);
@@ -720,6 +736,7 @@ fn a_priority_boundary_yields_without_partially_reserving_contended_memory() {
     drop(paused_memory);
     let sent = Cell::new(0);
     let watched = Watching {
+        catalog: None,
         inner: &store,
         bundle: Box::new(|parts| {
             sent.set(sent.get() + 1);
@@ -920,6 +937,7 @@ fn a_restart_during_the_manifest_ack_cannot_confirm_a_rolled_back_prefix() {
     let restarted = Cell::new(false);
     let manifest = sealed::manifest_name(&rig.keys, &hash);
     let watched = Watching {
+        catalog: None,
         inner: &store,
         bundle: Box::new(|parts| {
             if !restarted.get() && parts.iter().any(|part| part.name == manifest) {
@@ -1143,6 +1161,7 @@ fn an_invalid_final_wal_harvest_invalidates_the_incremental_baseline() {
     rig.grow(2, "before");
     let changed = Cell::new(false);
     let watched = Watching {
+        catalog: None,
         inner: &store,
         bundle: Box::new(|parts| {
             if changed.get() {
@@ -1215,4 +1234,220 @@ fn an_invalid_final_wal_harvest_invalidates_the_incremental_baseline() {
         centraid_vault::backup::drill::dump(&centraid_vault::Vault::open(path).unwrap()).unwrap(),
         centraid_vault::backup::drill::dump(rig.vault()).unwrap(),
     );
+}
+
+#[test]
+fn collection_preserves_pending_file_chunks_without_reporting_damage() {
+    use centraid_vault::backup::retention::{self, Collected};
+    let _serial = PIPELINE_TEST.lock().expect("test serialization");
+    let rig = Rig::new("pending original collection");
+    let store = MemoryStore::new("desk");
+    store.set_clock_ms(T0);
+    rig.pair(&store);
+    rig.add_original(&bytes(3, 17));
+    rig.snapshot(T0);
+    {
+        let mut env = rig.env(T0);
+        env.policy.manual = true;
+        finish(&mut GatewayPass::new(&env, &store).unwrap());
+    }
+    let later = T0 + 25 * 60 * 60 * 1000;
+    store.set_clock_ms(later);
+    for _ in 0..1000 {
+        match retention::collect(&rig.env(later), &store).unwrap() {
+            Collected::Pending { .. } => (),
+            Collected::Doubt(why) => panic!("{why}"),
+            Collected::Done { .. } => return,
+        }
+    }
+    panic!("pending content blocked collection")
+}
+
+#[test]
+fn verified_native_manifest_protects_excluded_bytes_without_opening_a_provider() {
+    use centraid_media::sealed::{BlobManifest, PlaintextHash};
+    use centraid_vault::backup::{
+        engine::{Env, Policy},
+        retention::{self, Collected},
+    };
+    let _serial = PIPELINE_TEST.lock().expect("test serialization");
+    let rig = Rig::new("excluded native collection");
+    let store = MemoryStore::new("desk");
+    store.set_clock_ms(T0);
+    rig.pair(&store);
+    let body = bytes(2, 17);
+    let hash = rig.add_original(&body);
+    rig.snapshot(T0);
+    {
+        let mut env = rig.env(T0);
+        env.policy.manual = true;
+        finish(&mut GatewayPass::new(&env, &store).unwrap());
+    }
+    rig.state
+        .put_verified_blob_manifest(
+            &rig.keys,
+            &BlobManifest {
+                blob_hash: hash,
+                total_size: body.len() as u64,
+                chunk_hashes: body.chunks(CHUNK_BYTES).map(PlaintextHash::of).collect(),
+            },
+        )
+        .unwrap();
+    rig.state
+        .connection()
+        .execute(
+            "UPDATE blob_state SET source_kind=1,must_backup=0 WHERE hash=?1",
+            [hash.as_bytes().as_slice()],
+        )
+        .unwrap();
+    let later = T0 + 25 * 60 * 60 * 1000;
+    store.set_clock_ms(later);
+    let env = Env::from_sources(
+        rig.vault().path(),
+        None,
+        &rig.keys,
+        &rig.state,
+        Policy::WIFI,
+        later,
+    );
+    for _ in 0..1000 {
+        match retention::collect(&env, &store).unwrap() {
+            Collected::Pending { .. } => (),
+            Collected::Doubt(why) => panic!("{why}"),
+            Collected::Done { .. } => {
+                assert_eq!(env.source_reads(), 0);
+                return;
+            }
+        }
+    }
+    panic!("excluded native content blocked collection")
+}
+
+#[test]
+fn clean_restarts_preserve_receipts_but_same_head_rollbacks_withdraw_them() {
+    use centraid_media::sealed::{self, PlaintextHash};
+    let _serial = PIPELINE_TEST.lock().expect("test serialization");
+    let rig = Rig::new("catalog continuity");
+    let store = MemoryStore::new("desk");
+    store.set_clock_ms(T0);
+    rig.pair(&store);
+    let bytes = bytes(0, 12000);
+    let hash = rig.add_original(&bytes);
+    rig.snapshot(T0);
+    {
+        let mut env = rig.env(T0);
+        env.policy.manual = true;
+        finish(&mut GatewayPass::new(&env, &store).unwrap());
+    }
+    let before_media = store.checkpoint();
+    let head = store.head().unwrap();
+    finish(&mut GatewayPass::new(&rig.env(T0), &store).unwrap());
+    assert!(rig.state.blob_confirmed(&hash).unwrap());
+    let clean = store.checkpoint();
+    store.roll_back(&clean);
+    assert!(
+        !rig.state
+            .observe_gateway_store(&store, &store.incarnation().unwrap())
+            .unwrap()
+    );
+    let exists = store.counts().exists;
+    finish(&mut GatewayPass::new(&rig.env(T0), &store).unwrap());
+    assert_eq!(store.counts().exists, exists);
+    assert!(rig.state.blob_confirmed(&hash).unwrap());
+    store.roll_back(&before_media);
+    assert_eq!(store.head().unwrap(), head);
+    assert!(
+        rig.state
+            .observe_gateway_store(&store, &store.incarnation().unwrap())
+            .unwrap()
+    );
+    assert!(!rig.state.blob_confirmed(&hash).unwrap());
+    assert!(
+        rig.state
+            .gateway(store.gateway_id())
+            .unwrap()
+            .unwrap()
+            .conf
+            .is_none()
+    );
+    assert_eq!(
+        store
+            .exists(&[sealed::chunk_name(&rig.keys, &PlaintextHash::of(&bytes))])
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn equal_catalog_sequences_from_different_histories_do_not_preserve_receipts() {
+    use centraid_media::sealed;
+    let _serial = PIPELINE_TEST.lock().unwrap();
+    let rig = Rig::new("divergent catalog");
+    let store = MemoryStore::new("desk");
+    store.set_clock_ms(T0);
+    rig.pair(&store);
+    rig.snapshot(T0);
+    finish(&mut GatewayPass::new(&rig.env(T0), &store).unwrap());
+    let before = store.checkpoint();
+    let first = sealed::seal_blob_chunk(&rig.keys, b"first branch").unwrap();
+    store
+        .bundle(&[Outgoing::of(first.name, first.object)])
+        .unwrap();
+    let observed = store.catalog(None).unwrap().unwrap().version;
+    store.roll_back(&before);
+    let other = sealed::seal_blob_chunk(&rig.keys, b"other branch").unwrap();
+    store
+        .bundle(&[Outgoing::of(other.name, other.object)])
+        .unwrap();
+    let current = store.catalog(Some(observed)).unwrap().unwrap();
+    assert_eq!(current.version.sequence, observed.sequence);
+    assert_ne!(current.version.hash, observed.hash);
+    assert!(!current.agrees);
+}
+
+#[test]
+fn an_old_catalog_reply_cannot_replace_a_newer_phone_observation() {
+    use centraid_media::sealed;
+    let _serial = PIPELINE_TEST.lock().unwrap();
+    let rig = Rig::new("concurrent catalog observations");
+    let store = MemoryStore::new("desk");
+    store.set_clock_ms(T0);
+    rig.pair(&store);
+    let hash = rig.add_original(&bytes(0, 12000));
+    rig.snapshot(T0);
+    finish(&mut GatewayPass::new(&rig.env(T0), &store).unwrap());
+    let before = store.checkpoint();
+    let once = Cell::new(false);
+    let watched = Watching {
+        inner: &store,
+        bundle: Box::new(|_| {}),
+        head: Box::new(|_| {}),
+        catalog: Some(Box::new(|| {
+            if once.replace(true) {
+                return;
+            }
+            let next =
+                sealed::seal_blob_chunk(&rig.keys, b"a concurrent committed mutation").unwrap();
+            store
+                .bundle(&[Outgoing::of(next.name, next.object)])
+                .unwrap();
+            let state = centraid_vault::backup::state::DeviceState::open(rig.state.path()).unwrap();
+            state
+                .observe_gateway_store(&store, &store.incarnation().unwrap())
+                .unwrap();
+        })),
+    };
+    assert!(
+        rig.state
+            .observe_gateway_store(&watched, &store.incarnation().unwrap())
+            .is_err()
+    );
+    store.roll_back(&before);
+    assert!(
+        rig.state
+            .observe_gateway_store(&store, &store.incarnation().unwrap())
+            .unwrap()
+    );
+    assert!(!rig.state.blob_confirmed(&hash).unwrap());
 }

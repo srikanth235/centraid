@@ -167,6 +167,17 @@ pub struct ChunkSealer {
     _activity: Option<StreamActivity>,
 }
 
+fn reserve_hash_window(capacity: usize) -> Result<MemoryBudget> {
+    let bytes = capacity * std::mem::size_of::<PlaintextHash>();
+    if capacity <= 128 {
+        MemoryBudget::acquire(bytes).map_err(crate::phone::plane_error)
+    } else {
+        MemoryBudget::try_acquire(bytes)
+            .map_err(crate::phone::plane_error)?
+            .ok_or_else(|| invalid("the backup stream could not reserve its hash window"))
+    }
+}
+
 impl ChunkSealer {
     fn new(mut into: SealInto, begin: &wire::StageBegin) -> Result<(Self, u64)> {
         let confirmed = into.upload.is_some();
@@ -238,9 +249,9 @@ impl ChunkSealer {
         } else {
             saved_memory
         };
-        let memory = MemoryBudget::acquire(count * std::mem::size_of::<PlaintextHash>())
-            .map_err(crate::phone::plane_error)?;
-        chunk_hashes.reserve_exact(count - chunk_hashes.len());
+        let capacity = chunk_hashes.len().max(128).min(count);
+        let memory = reserve_hash_window(capacity)?;
+        chunk_hashes.reserve_exact(capacity - chunk_hashes.len());
         let chunk_hashes =
             ChunkHashes::new(chunk_hashes, memory).map_err(crate::phone::plane_error)?;
         drop(saved_memory);
@@ -310,9 +321,16 @@ impl ChunkSealer {
             self.first_64k_hash = Some(*blake3::hash(&chunk[..64 * 1024]).as_bytes());
         }
         let hash = PlaintextHash::of(&chunk);
-        self.chunk_hashes
+        let hashes = self
+            .chunk_hashes
             .as_mut()
-            .expect("an active stream has its hashes")
+            .expect("an active stream has its hashes");
+        if hashes.len() * std::mem::size_of::<PlaintextHash>() == hashes.bytes() {
+            hashes
+                .grow_to((hashes.len().max(64) * 2).min(self.hash_capacity))
+                .map_err(crate::phone::plane_error)?;
+        }
+        hashes
             .push(hash)
             .map_err(|_| invalid("this file exceeds its declared backup chunk count"))?;
         let boundary = (chunk.len() == CHUNK_BYTES)
@@ -487,10 +505,9 @@ impl ChunkSealer {
             .as_ref()
             .ok_or_else(|| invalid("the paused stream has no metadata source"))?;
         let (mut hashes, old_memory) = (store.load)()?;
-        let memory =
-            MemoryBudget::acquire(self.hash_capacity * std::mem::size_of::<PlaintextHash>())
-                .map_err(crate::phone::plane_error)?;
-        hashes.reserve_exact(self.hash_capacity - hashes.len());
+        let capacity = hashes.len().max(128).min(self.hash_capacity);
+        let memory = reserve_hash_window(capacity)?;
+        hashes.reserve_exact(capacity - hashes.len());
         self.chunk_hashes =
             Some(ChunkHashes::new(hashes, memory).map_err(crate::phone::plane_error)?);
         drop(old_memory);

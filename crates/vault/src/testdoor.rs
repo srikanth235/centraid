@@ -825,3 +825,28 @@ pub fn seed_backup_files(vault: &crate::Vault, count: u32) -> crate::Result<()> 
     })?;
     Ok(())
 }
+
+pub fn interrupt_backup_edit_tracking(
+    state: &crate::backup::state::DeviceState,
+    interrupt: bool,
+) -> crate::backup::Result<()> {
+    if interrupt {
+        state.connection().execute_batch("CREATE TRIGGER test_lost_backup_edit BEFORE INSERT ON entity_backup_edit BEGIN SELECT RAISE(ABORT,'lost ledger commit'); END;")?;
+    } else {
+        state
+            .connection()
+            .execute_batch("DROP TRIGGER test_lost_backup_edit")?;
+    }
+    Ok(())
+}
+
+pub fn remove_backup_blob_tracking(
+    state: &crate::backup::state::DeviceState,
+    hash: &crate::backup::naming::PlaintextHash,
+) -> crate::backup::Result<()> {
+    state.connection().execute(
+        "DELETE FROM blob_state WHERE hash=?1",
+        [hash.as_bytes().as_slice()],
+    )?;
+    Ok(())
+}

@@ -409,6 +409,17 @@ impl GatewayStore {
 }
 
 impl Store for GatewayStore {
+    fn catalog(
+        &self,
+        known: Option<centraid_gateway::rules::wire::CatalogVersion>,
+    ) -> std::result::Result<Option<centraid_gateway::rules::wire::CatalogView>, StoreError> {
+        self.check_transfer()?;
+        self.runtime
+            .block_on(self.client.catalog(&self.vault, known))
+            .map(Some)
+            .map_err(|error| self.store_error(error))
+    }
+
     fn incarnation(&self) -> std::result::Result<[u8; 16], StoreError> {
         self.check_transfer()?;
         let info = self.runtime.block_on(self.probe())?;
@@ -929,9 +940,23 @@ pub fn reach_all_capped(
             time_ms,
             incarnation,
         } => {
-            state
-                .observe_gateway_incarnation(&gateway.gateway_id, &incarnation)
-                .map_err(super::plane_error)?;
+            if tokens.contains_key(&gateway.gateway_id)
+                && let Err(error) = state.observe_gateway_store(&store, &incarnation)
+            {
+                if let centraid_vault::backup::PlaneError::Store(StoreError::Moved { epoch }) =
+                    &error
+                {
+                    state
+                        .set_reach(
+                            &gateway.gateway_id,
+                            Reach::Moved,
+                            Some(*epoch),
+                            super::now_ms(),
+                        )
+                        .map_err(super::plane_error)?;
+                }
+                return Err(super::plane_error(error));
+            }
             state
                 .set_reach(&gateway.gateway_id, Reach::Ok, None, super::now_ms())
                 .map_err(super::plane_error)?;

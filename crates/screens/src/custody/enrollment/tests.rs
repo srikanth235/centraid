@@ -717,6 +717,12 @@ fn an_older_backup_is_an_offer_and_the_yes_asks_for_it() {
     let mut phone = Phone::new();
     phone.answer = Some(RestoreAnswer {
         offers: vec![door::OfferAt {
+            consent: Some(wire::RestoreConsent {
+                index: 0,
+                vault_id: "ab".repeat(32),
+                newest_root: vec![1; 32],
+                selected_root: vec![2; 32],
+            }),
             index: 0,
             newest_taken_at_ms: 2_000,
             offered_taken_at_ms: 1_000,
@@ -745,6 +751,12 @@ fn an_unproven_newest_is_an_ask_and_the_yes_goes_ahead() {
     let mut phone = Phone::new();
     phone.answer = Some(RestoreAnswer {
         unproven: vec![door::UnprovenAt {
+            consent: Some(wire::RestoreConsent {
+                index: 0,
+                vault_id: "ab".repeat(32),
+                newest_root: vec![1; 32],
+                selected_root: vec![2; 32],
+            }),
             index: 0,
             taken_at_ms: 1_000,
             label: "Office Mac".to_owned(),
@@ -774,6 +786,12 @@ fn a_held_restore_offers_an_older_or_unproven_backup_and_the_yes_asks_for_it() {
     phone.arrive_by_sync(&seed);
     phone.answer = Some(RestoreAnswer {
         offers: vec![door::OfferAt {
+            consent: Some(wire::RestoreConsent {
+                index: 0,
+                vault_id: "ab".repeat(32),
+                newest_root: vec![1; 32],
+                selected_root: vec![2; 32],
+            }),
             index: 0,
             newest_taken_at_ms: 2_000,
             offered_taken_at_ms: 1_000,
@@ -799,6 +817,12 @@ fn a_held_restore_offers_an_older_or_unproven_backup_and_the_yes_asks_for_it() {
     phone.arrive_by_sync(&seed);
     phone.answer = Some(RestoreAnswer {
         unproven: vec![door::UnprovenAt {
+            consent: Some(wire::RestoreConsent {
+                index: 0,
+                vault_id: "ab".repeat(32),
+                newest_root: vec![1; 32],
+                selected_root: vec![2; 32],
+            }),
             index: 0,
             taken_at_ms: 1_000,
             label: "Office Mac".to_owned(),

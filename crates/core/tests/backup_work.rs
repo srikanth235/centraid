@@ -889,15 +889,14 @@ fn review_lost_delta() {
             .entity_complete(&owner)
             .expect("complete photo")
     );
-    let db = rusqlite::Connection::open(state(phone.path()).path()).unwrap();
-    db.execute_batch("CREATE TRIGGER review_lag BEFORE INSERT ON entity_backup_edit BEGIN SELECT RAISE(ABORT,'simulate lost ledger commit'); END;").unwrap();
+    centraid_vault::testdoor::interrupt_backup_edit_tracking(&state(phone.path()), true).unwrap();
     command(
         &phone,
         "photo.edit",
         &json!({"id":id,"lat":10.0,"lon":20.0}),
         "change-backed-up-photo-place",
     );
-    db.execute_batch("DROP TRIGGER review_lag").unwrap();
+    centraid_vault::testdoor::interrupt_backup_edit_tracking(&state(phone.path()), false).unwrap();
     let state = state(phone.path());
     assert!(
         phone
@@ -1025,12 +1024,7 @@ fn reconciliation_recovers_a_library_source_before_retrying_upload() {
     followed_library_photo(&handle, "reconciled-os", "image/jpeg", &bytes);
     let hash = PlaintextHash::of(&bytes);
     let ledger = state(handle.path());
-    let db = rusqlite::Connection::open(ledger.path()).unwrap();
-    db.execute(
-        "DELETE FROM blob_state WHERE hash=?1",
-        [hash.as_bytes().as_slice()],
-    )
-    .unwrap();
+    centraid_vault::testdoor::remove_backup_blob_tracking(&ledger, &hash).unwrap();
     handle
         .with_vault(|v| {
             Ok(ledger
@@ -1055,4 +1049,103 @@ fn reconciliation_recovers_a_library_source_before_retrying_upload() {
         &bytes,
     );
     assert!(ledger.blob_confirmed(&hash).unwrap());
+}
+
+#[test]
+fn rendition_metadata_protects_every_native_part_from_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let home = gateway();
+    pair(&handle, &home);
+    discovered_video_or_photo(&handle, "edited", 20, 100, false);
+    let ledger = state(handle.path());
+    let mut candidate = ledger.discovery_candidates(1).unwrap().remove(0);
+    candidate.paired_roles=json!([{"role":"original","os_ref":"edited#r123","media_type":"image/jpeg","size_hint":100}]).to_string();
+    ledger.put_discovery_candidates(&[candidate]).unwrap();
+    let need = drain(&handle, at_home()).need_bytes.remove(0);
+    assert_eq!(need.os_ref, "edited#r123");
+    let mut reader = NativeReader::open(&handle, &need);
+    reader.advance(&handle, 100);
+    stage_frame(
+        &handle,
+        wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: reader.id,
+        }),
+    );
+    assert!(
+        ledger
+            .latest_local_for_ref("edited#r123")
+            .unwrap()
+            .unwrap()
+            .edited
+    );
+}
+
+#[test]
+fn incomplete_discovery_cannot_report_empty_media_classes_as_backed_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let home = gateway();
+    pair(&handle, &home);
+    drain(&handle, at_home());
+    discovered_video_or_photo(&handle, "not-yet-hashed", 20, 100, false);
+    let status = status(&handle);
+    assert!(status.discovery_pending > 0);
+    for class in status
+        .classes
+        .iter()
+        .filter(|c| c.class != wire::BackupClass::Records as i32)
+    {
+        assert!(!class.backed_up, "{class:?}");
+    }
+}
+
+#[test]
+fn a_reverted_pending_asset_replaces_its_cursor_and_partial_before_later_items_progress() {
+    for version in ["v2-reverted", "v3-metadata"] {
+        let home = gateway();
+        let dir = tempfile::tempdir().unwrap();
+        let phone = phone(dir.path());
+        pair(&phone, &home);
+        let size = CHUNK_BYTES as u64 + 1000;
+        discovered_video_or_photo(&phone, "changed", 20, size, false);
+        discovered_video_or_photo(&phone, "later", 1, 100, false);
+        let first = drain(&phone, at_home()).need_bytes.remove(0);
+        let mut prior = NativeReader::open(&phone, &first);
+        prior.advance(&phone, CHUNK_BYTES as u64);
+        prior.pause(&phone);
+        let ledger = state(phone.path());
+        let mut candidate = ledger
+            .candidate_by_source_key(&first.source_key)
+            .unwrap()
+            .unwrap();
+        candidate.version_token = version.to_owned();
+        let mut metadata: serde_json::Value =
+            serde_json::from_str(&candidate.metadata_json).unwrap();
+        metadata["record"]["version_token"] = json!(version);
+        candidate.metadata_json = metadata.to_string();
+        ledger.put_discovery_candidates(&[candidate]).unwrap();
+        let next = drain(&phone, at_home()).need_bytes.remove(0);
+        assert_eq!(next.os_ref, "changed");
+        assert_eq!(next.version_token, version);
+        assert_eq!(next.resume_offset, 0);
+        assert!(
+            try_ask(
+                &phone,
+                wire::request::Kind::Stage(wire::StageRequest {
+                    kind: Some(wire::stage_request::Kind::Pause(wire::StagePause {
+                        staging_id: prior.id
+                    })),
+                    ..Default::default()
+                })
+            )
+            .is_err()
+        );
+        let mut replacement = NativeReader::open(&phone, &next);
+        replacement.advance(&phone, size);
+        replacement.finish(&phone);
+        let later = drain(&phone, at_home()).need_bytes.remove(0);
+        assert_eq!(later.os_ref, "later");
+        assert_eq!(later.resume_offset, 0);
+    }
 }

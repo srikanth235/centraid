@@ -83,6 +83,15 @@ fn the_suite_catches_a_target_that_lies() {
         async fn pair(&mut self, request: &PairRequest) -> Result<Paired, Failure> {
             self.0.pair(request).await
         }
+        async fn catalog(
+            &mut self,
+            token: &Token,
+            vault: &VaultId,
+            known: Option<centraid_gateway::rules::wire::CatalogVersion>,
+        ) -> Result<centraid_gateway::rules::wire::CatalogView, Failure> {
+            self.0.catalog(token, vault, known).await
+        }
+
         async fn head(&mut self, token: &Token, vault: &VaultId) -> Result<HeadView, Failure> {
             self.0.head(token, vault).await
         }

@@ -1,5 +1,5 @@
 //! The store the plane writes to and restores from: one destination, through
-//! one synchronous trait (#1080, gateway protocol 2, revised in #1243).
+//! one synchronous trait (#1080, gateway protocol 3, revised in #1243).
 //!
 //! [`Store`] is the protocol's object and head routes as Rust calls, so the
 //! snapshot, retention, restore and drill code runs unchanged against the real
@@ -210,6 +210,13 @@ impl Write for BoundedObject {
 pub trait Store {
     /// The gateway this store reaches. Confirmations are filed under it.
     fn gateway_id(&self) -> &str;
+    fn catalog(
+        &self,
+        _known: Option<centraid_gateway::rules::wire::CatalogVersion>,
+    ) -> Result<Option<centraid_gateway::rules::wire::CatalogView>, StoreError> {
+        Ok(None)
+    }
+
     fn incarnation(&self) -> Result<[u8; 16], StoreError>;
 
     /// Whether this store is currently reaching the gateway through a relay rather than a direct
@@ -1255,6 +1262,17 @@ impl MemoryStore {
 }
 
 impl Store for MemoryStore {
+    fn catalog(
+        &self,
+        known: Option<centraid_gateway::rules::wire::CatalogVersion>,
+    ) -> Result<Option<centraid_gateway::rules::wire::CatalogView>, StoreError> {
+        self.lock()
+            .gateway
+            .catalog(&self.vault, &self.token, known.as_ref())
+            .map(Some)
+            .map_err(|fault| fault_error(fault, None))
+    }
+
     fn incarnation(&self) -> Result<[u8; 16], StoreError> {
         let shared = self.lock();
         Ok(*shared.gateway.info(shared.now_ms()).incarnation.as_bytes())

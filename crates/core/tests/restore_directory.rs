@@ -154,3 +154,46 @@ fn an_unreachable_only_gateway_claims_nothing_and_restore_retries_once() {
     let old = try_drain(&phone, at_home()).expect_err("the old phone is fenced");
     assert_eq!(old.code(), wire::ErrorCode::VaultMoved);
 }
+
+#[test]
+fn accepting_a_changed_checkpoint_requires_a_new_confirmation() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let original = phone(dir.path());
+    pair(&original, &home);
+    note(&original, "First checkpoint");
+    drain(&original, at_home());
+    let dest = tempfile::tempdir().unwrap();
+    let first = restore_as_asked(dest.path(), restore_request(home.payload(), false));
+    let consent = first.unproven_newest[0].consent.clone().unwrap();
+    note(&original, "Changed checkpoint");
+    drain(&original, at_home());
+    let epoch = home.writer(&vault_id()).0;
+    let retry = restore_as_asked(
+        dest.path(),
+        wire::RestoreRequest {
+            consents: vec![consent.clone()],
+            ..restore_request(home.payload(), true)
+        },
+    );
+    assert!(retry.vaults.is_empty());
+    assert_eq!(retry.unproven_newest.len(), 1);
+    assert_ne!(
+        retry.unproven_newest[0]
+            .consent
+            .as_ref()
+            .unwrap()
+            .newest_root,
+        consent.newest_root
+    );
+    assert_eq!(home.writer(&vault_id()).0, epoch);
+    let current = retry.unproven_newest[0].consent.clone().unwrap();
+    let took = restore_as_asked(
+        dest.path(),
+        wire::RestoreRequest {
+            consents: vec![current],
+            ..restore_request(home.payload(), true)
+        },
+    );
+    assert_eq!(took.vaults.len(), 1);
+}

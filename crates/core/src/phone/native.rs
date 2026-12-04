@@ -47,6 +47,7 @@ pub(crate) struct Drr {
     credit: [i64; 2],
     spent: [u64; 2],
     fresh_in_oldest: bool,
+    displaced: Option<String>,
 }
 
 impl Default for Drr {
@@ -57,11 +58,16 @@ impl Default for Drr {
             credit: QUANTA,
             spent: [0; 2],
             fresh_in_oldest: false,
+            displaced: None,
         }
     }
 }
 
 impl Drr {
+    pub fn take_displaced(&mut self) -> Option<String> {
+        self.displaced.take()
+    }
+
     pub fn schedule(&mut self, schedule: centraid_vault::backup::state::LibrarySchedule) {
         if !schedule.oldest {
             self.fresh_in_oldest = false;
@@ -203,7 +209,27 @@ impl Drr {
                 .work
                 .iter()
                 .position(|work| work.as_ref().is_some_and(|work| work.same(priority)));
-            if let Some(at) = existing.or_else(|| self.work.iter().position(Option::is_none)) {
+            let replace = if existing.is_none() && self.work.iter().all(Option::is_some) {
+                self.work
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, held)| {
+                        held.as_ref()
+                            .filter(|held| held.paused && held.priority > priority.priority)
+                            .map(|held| (at, held.priority))
+                    })
+                    .max_by_key(|(at, priority)| (*priority, *at))
+                    .map(|(at, _)| at)
+            } else {
+                None
+            };
+            if let Some(at) = existing
+                .or_else(|| self.work.iter().position(Option::is_none))
+                .or(replace)
+            {
+                if replace == Some(at) {
+                    self.displaced = self.work[at].take().and_then(|work| work.session);
+                }
                 if existing.is_none() {
                     self.work[at] = Some(priority.clone());
                 }
@@ -287,5 +313,52 @@ impl Drr {
             return Some(work.clone());
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn work(id: &str, priority: u8) -> Work {
+        let mut work = Work::new(
+            wire::NeedBytes {
+                os_ref: id.to_owned(),
+                size: CHUNK,
+                ..Default::default()
+            },
+            Planned {
+                h: centraid_media::sealed::PlaintextHash::of(id.as_bytes()),
+                len: CHUNK,
+                owed: None,
+                unknown: false,
+                asked: false,
+            },
+            priority,
+            0,
+        );
+        work.session = Some(format!("session-{id}"));
+        work.paused = true;
+        work
+    }
+
+    #[test]
+    fn priority_work_replaces_one_paused_lower_priority_reader() {
+        let mut drr = Drr::default();
+        drr.work = [
+            Some(work("newest", 2)),
+            Some(work("oldest", 2)),
+            Some(work("boost", 2)),
+        ];
+        let priority = work("required-document", 1);
+        let selected = drr.select(std::slice::from_ref(&priority), &[]).unwrap();
+        assert_eq!(selected.need.os_ref, "required-document");
+        assert_eq!(selected.need.stream_lane, 0);
+        assert_eq!(selected.need.quantum_bytes, CHUNK);
+        assert_eq!(drr.take_displaced().as_deref(), Some("session-boost"));
+        assert!(drr.take_displaced().is_none());
+        assert_eq!(drr.work.iter().flatten().count(), 3);
+        assert!(drr.work[0].as_ref().unwrap().paused);
+        assert!(drr.work[1].as_ref().unwrap().paused);
     }
 }

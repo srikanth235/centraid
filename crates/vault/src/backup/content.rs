@@ -320,6 +320,22 @@ impl ChunkHashes {
         self.values.push(hash);
         Ok(())
     }
+    pub fn grow_to(&mut self, capacity: usize) -> Result<()> {
+        if capacity <= self.values.capacity() {
+            return Ok(());
+        }
+        if capacity > sealed::MAX_MANIFEST_CHUNKS {
+            return Err(super::invariant("a hash roster exceeds the manifest limit"));
+        }
+        let memory = MemoryBudget::try_acquire(capacity * std::mem::size_of::<PlaintextHash>())?
+            .ok_or_else(|| super::invariant("a stream cannot reserve its next hash window"))?;
+        let mut values = Vec::with_capacity(capacity);
+        values.extend_from_slice(&self.values);
+        self.values = values;
+        self.memory = memory;
+        Ok(())
+    }
+
     pub fn truncate(&mut self, len: usize) {
         self.values.truncate(len);
     }

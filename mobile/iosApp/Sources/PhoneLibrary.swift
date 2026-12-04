@@ -154,8 +154,6 @@ enum PhoneLibrary {
             // ADDED OR EDITED, THEN DELETED inside the window: nothing to offer. A deletion is
             // never mirrored (R-1127-4): the vault is the backup.
             guard let asset = byID[id] else { continue }
-            // A METADATA-ONLY UPDATE IS NOT AN EDIT. The cursor still moves past it.
-            guard changes.inserted.contains(id) || asset.hasAdjustments else { continue }
             let after = "\(tokenWalk)\(field)\(token)\(field)\(offered + at + 1)"
             assets.append(await describe(asset, cursor: KeysetCursor(epochMillis: epochMillis(of: asset), localID: id), after: after))
         }

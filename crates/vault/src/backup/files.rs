@@ -104,7 +104,7 @@ pub fn content_files_on(connection: &rusqlite::Connection) -> Result<Vec<Content
         let len = u64::try_from(size)
             .map_err(|_| invariant(format!("blob `{hash}` has a negative size")))?;
         let (media_type, variant, _) = read_as(media_type, variant, sealed);
-        let video = forbid_metered && !sealed;
+        let video = forbid_metered;
         out.push(ContentFile {
             h,
             len,
@@ -131,8 +131,7 @@ fn select_files() -> String {
                   (SELECT max(created_at) FROM derivative WHERE out=b.hash),
                   (SELECT max(priority_ts_ms) FROM all_owners WHERE hash=b.hash)),
          EXISTS(SELECT 1 FROM all_owners WHERE hash=b.hash AND is_sealed=1),
-         EXISTS(SELECT 1 FROM all_owners WHERE hash=b.hash AND is_video=1)
-          AND NOT EXISTS(SELECT 1 FROM all_owners WHERE hash=b.hash AND (is_video=0 OR is_sealed=1))
+         EXISTS(SELECT 1 FROM all_owners WHERE hash=b.hash AND is_video=1 AND is_sealed=0)
         FROM blob b")
 }
 
@@ -549,10 +548,13 @@ pub struct BlobPolicy {
 }
 
 pub fn policy_for_owners(owners: &[BlobOwner], exclude_videos: bool) -> BlobPolicy {
-    let forbid_metered = !owners.is_empty()
-        && owners
+    let forbid_metered = owners
+        .iter()
+        .any(|owner| owner.is_video && !owner.is_sealed);
+    let required = owners.is_empty()
+        || owners
             .iter()
-            .all(|owner| owner.is_video && !owner.is_sealed);
+            .any(|owner| owner.owner_kind != 2 || !owner.is_video || owner.is_sealed);
     BlobPolicy {
         tier: owners
             .iter()
@@ -563,7 +565,7 @@ pub fn policy_for_owners(owners: &[BlobOwner], exclude_videos: bool) -> BlobPoli
             })
             .min()
             .unwrap_or(1),
-        must_backup: !exclude_videos || !forbid_metered,
+        must_backup: !exclude_videos || required,
         forbid_metered,
         priority_ts_ms: owners
             .iter()

@@ -41,7 +41,7 @@ use crate::rules::signing::{
 };
 use crate::rules::state::{
     ClaimRecord, DiscoveryPacketRecord, Fault, GrantReceipt, HeadRecord, Hold, ObjectRecord,
-    RevokedToken, SecretRecord, SnapshotRecord, State, TokenRecord, VaultRecord,
+    RevokedToken, SecretRecord, SnapshotRecord, State, StoreFault, TokenRecord, VaultRecord,
 };
 use crate::rules::wire::{
     CheckRequest, CheckState, Checked, ClaimView, DeleteAnswer, DeleteRequest, HeadView, HeldEntry,
@@ -242,6 +242,29 @@ impl<S: State> Gateway<S> {
             time_ms: now_ms,
             label: self.label.clone(),
         }
+    }
+
+    pub fn catalog(
+        &self,
+        vault: &VaultId,
+        token: &Token,
+        known: Option<&crate::rules::wire::CatalogVersion>,
+    ) -> Result<crate::rules::wire::CatalogView, Fault> {
+        authorize(&self.state, vault, token, Access::Read)?;
+        let version = self
+            .state
+            .vault(vault)?
+            .ok_or(Refusal::Unauthorized)?
+            .catalog;
+        let agrees = match known {
+            None => true,
+            Some(known) => {
+                known.id == version.id
+                    && known.sequence <= version.sequence
+                    && self.state.catalog_hash(vault, known.sequence)? == Some(known.hash)
+            }
+        };
+        Ok(crate::rules::wire::CatalogView { version, agrees })
     }
 
     /// The operator's `pair` verb: admit one new vault, once, for a day. At
@@ -501,6 +524,7 @@ impl<S: State> Gateway<S> {
             record.generation = request.generation;
             record.writes = request.writes;
             state.put_vault(&record)?;
+            advance_catalog(state, vault, request.signature.as_bytes())?;
             Ok(view(&head, standing_claim(state, vault)?))
         })
     }
@@ -607,6 +631,13 @@ impl<S: State> Gateway<S> {
             if !unheld.is_empty() {
                 // A rebuilt catalog must never resurrect a hold lifted by this transaction.
                 unhold(&unheld)?;
+                let mut mutation = blake3::Hasher::new();
+                for arrival in arrivals {
+                    mutation.update(arrival.name.as_bytes());
+                    mutation.update(arrival.digest.as_bytes());
+                    mutation.update(&arrival.size.to_be_bytes());
+                }
+                advance_catalog(state, vault, mutation.finalize().as_bytes())?;
             }
             Ok(answers)
         })
@@ -837,6 +868,7 @@ impl<S: State> Gateway<S> {
             }
             record.generation = request.generation;
             state.put_vault(&record)?;
+            advance_catalog(state, vault, request.signature.as_bytes())?;
             Ok(answer)
         })
     }
@@ -901,6 +933,7 @@ impl<S: State> Gateway<S> {
             if found == CheckState::Damaged && object.damaged_at_ms.is_none() {
                 object.damaged_at_ms = Some(now_ms);
                 state.put_object(vault, &object)?;
+                invalidate_catalog(state, vault, object.name.as_bytes())?;
             }
             Ok(Checked { state: found })
         })?;
@@ -970,6 +1003,7 @@ impl<S: State> Gateway<S> {
             };
             record.generation = request.generation;
             state.put_vault(&record)?;
+            advance_catalog(state, vault, request.signature.as_bytes())?;
             unhold()?;
             Ok(Undone { undone })
         })
@@ -1142,6 +1176,9 @@ impl<S: State> Gateway<S> {
             if damaged != object.damaged_at_ms {
                 object.damaged_at_ms = damaged;
                 state.put_object(vault, &object)?;
+                if damaged.is_some() {
+                    invalidate_catalog(state, vault, object.name.as_bytes())?;
+                }
             }
             Ok(())
         })
@@ -1668,6 +1705,51 @@ fn authenticate<S: State>(
     }
 }
 
+pub(crate) fn invalidate_catalog<S: State>(
+    state: &mut S,
+    vault: &VaultId,
+    cause: &[u8],
+) -> Result<(), Fault> {
+    let mut record = state.vault(vault)?.ok_or(Refusal::Unauthorized)?;
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"centraid catalog invalidation v1");
+    hash.update(&state.catalog_origin()?);
+    hash.update(vault.as_bytes());
+    hash.update(record.catalog.id.as_bytes());
+    hash.update(record.catalog.hash.as_bytes());
+    hash.update(cause);
+    let digest = hash.finalize();
+    record.catalog.id = crate::rules::ids::Incarnation::from_bytes(
+        digest.as_bytes()[..16]
+            .try_into()
+            .map_err(|_| StoreFault::new("catalog damage identity"))?,
+    );
+    record.catalog.hash = Digest::from_bytes(*digest.as_bytes());
+    record.catalog.sequence = 0;
+    state.put_vault(&record)?;
+    state.put_catalog_hash(vault, 0, &record.catalog.hash)?;
+    Ok(())
+}
+
+fn advance_catalog<S: State>(state: &mut S, vault: &VaultId, mutation: &[u8]) -> Result<(), Fault> {
+    let mut record = state.vault(vault)?.ok_or(Refusal::Unauthorized)?;
+    record.catalog.sequence = record
+        .catalog
+        .sequence
+        .checked_add(1)
+        .ok_or_else(|| StoreFault::new("catalog sequence exhausted"))?;
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"centraid catalog continuity v1");
+    hash.update(record.catalog.id.as_bytes());
+    hash.update(record.catalog.hash.as_bytes());
+    hash.update(&record.catalog.sequence.to_be_bytes());
+    hash.update(mutation);
+    record.catalog.hash = Digest::from_bytes(*hash.finalize().as_bytes());
+    state.put_vault(&record)?;
+    state.put_catalog_hash(vault, record.catalog.sequence, &record.catalog.hash)?;
+    Ok(())
+}
+
 /// A secret admits a vault the gateway has never seen, at epoch 1, **to a
 /// phone that proves it holds the vault key**: the nonce is spent (by the
 /// caller), then the secret is checked, then the signature over the secret's
@@ -1696,7 +1778,17 @@ fn pair_by_secret<S: State>(
     record.used_at_ms = Some(now_ms);
     record.used_by = Some(request.vault_id);
     state.put_secret(&record)?;
-    state.put_vault(&VaultRecord::founded(request.vault_id, now_ms))?;
+    let mut vault = VaultRecord::founded(request.vault_id, now_ms);
+    let mut identity = blake3::Hasher::new();
+    identity.update(&state.catalog_origin()?);
+    identity.update(request_sig.as_bytes());
+    vault.catalog.id = crate::rules::ids::Incarnation::from_bytes(
+        identity.finalize().as_bytes()[..16]
+            .try_into()
+            .map_err(|_| StoreFault::new("catalog identity"))?,
+    );
+    state.put_vault(&vault)?;
+    state.put_catalog_hash(&request.vault_id, 0, &vault.catalog.hash)?;
     mint(state, gateway, request, request_sig, 1, now_ms)
 }
 
@@ -1762,6 +1854,7 @@ fn pair_by_claim<S: State>(
     vault.generation = 0;
     vault.writes = 0;
     state.put_vault(&vault)?;
+    advance_catalog(state, &request.vault_id, request_sig.as_bytes())?;
     mint(state, gateway, request, request_sig, claim.epoch, now_ms)
 }
 

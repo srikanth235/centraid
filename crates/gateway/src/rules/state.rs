@@ -50,6 +50,7 @@ pub enum Fault {
 /// One paired vault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VaultRecord {
+    pub catalog: crate::rules::wire::CatalogVersion,
     pub vault: VaultId,
     /// Only a token at this epoch writes. Starts at 1; a claim moves it on.
     pub writer_epoch: u64,
@@ -71,6 +72,11 @@ impl VaultRecord {
     #[must_use]
     pub const fn founded(vault: VaultId, now_ms: i64) -> Self {
         Self {
+            catalog: crate::rules::wire::CatalogVersion {
+                id: crate::rules::ids::Incarnation::from_bytes([0; 16]),
+                sequence: 0,
+                hash: Digest::from_bytes([0; 32]),
+            },
             vault,
             writer_epoch: 1,
             paired_at_ms: now_ms,
@@ -245,6 +251,15 @@ pub trait State {
     /// Whatever `op` returns, or a store fault from beginning or committing.
     fn atomically<T>(&mut self, op: impl FnOnce(&mut Self) -> Result<T, Fault>)
     -> Result<T, Fault>;
+
+    fn catalog_origin(&self) -> Result<[u8; 16], StoreFault>;
+    fn catalog_hash(&self, vault: &VaultId, sequence: u64) -> Result<Option<Digest>, StoreFault>;
+    fn put_catalog_hash(
+        &mut self,
+        vault: &VaultId,
+        sequence: u64,
+        hash: &Digest,
+    ) -> Result<(), StoreFault>;
 
     /// One vault, or `None`.
     ///

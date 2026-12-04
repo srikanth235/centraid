@@ -213,6 +213,18 @@ impl Target for WireTarget {
         self.stranger().pair(request).await.map_err(failure)
     }
 
+    async fn catalog(
+        &mut self,
+        token: &Token,
+        vault: &VaultId,
+        known: Option<centraid_gateway::rules::wire::CatalogVersion>,
+    ) -> Result<centraid_gateway::rules::wire::CatalogView, Failure> {
+        self.phone(token)
+            .catalog(vault, known)
+            .await
+            .map_err(failure)
+    }
+
     async fn head(&mut self, token: &Token, vault: &VaultId) -> Result<HeadView, Failure> {
         self.phone(token).head(vault).await.map_err(failure)
     }

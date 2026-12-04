@@ -129,6 +129,7 @@ async fn delete_vault_needs_a_frozen_vault_and_removes_everything() {
     .expect("stores");
     let shared = gateway.shared();
     let vault = operator::resolve(shared, &member.vault.hex()[..8]).expect("resolves");
+    let catalog_before = member.phone.catalog(&vault, None).await.unwrap().version;
 
     let no = operator::run(shared, &vault, Verb::DeleteVault, false).expect_err("needs --yes");
     assert!(no.0.contains("--yes"));
@@ -166,6 +167,21 @@ async fn delete_vault_needs_a_frozen_vault_and_removes_everything() {
         member.phone.objects(&member.vault, None, 10).await.is_err(),
         "its token is gone with it"
     );
+    let paired = pair_secret(
+        &gateway.first_contact(),
+        &member.key,
+        "a replacement phone",
+        gateway.mint_pairing_secret(),
+    )
+    .await
+    .unwrap();
+    let recreated = gateway
+        .client(paired.token)
+        .catalog(&vault, Some(catalog_before))
+        .await
+        .unwrap();
+    assert!(!recreated.agrees);
+    assert_ne!(recreated.version.id, catalog_before.id);
     gateway.shutdown().await;
 }
 

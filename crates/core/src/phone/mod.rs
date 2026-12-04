@@ -1288,23 +1288,29 @@ pub fn releasable(
     let state = plane.state()?;
     let _proof = state.check_read_snapshot().map_err(plane_error)?;
     let now = u64::try_from(vault.clock().now_ms()).unwrap_or(0);
-    let checked = state
+    let gateway = state
         .gateways()
         .map_err(plane_error)?
         .into_iter()
-        .find(|gateway| gateway.moved_epoch.is_none())
-        .is_some_and(|gateway| {
-            gateway.checked_head.is_some()
-                && gateway.checked_head == gateway.conf.map(|head| head.0)
-                && gateway.checked_ms.is_some_and(|time| {
-                    i64::try_from(now)
-                        .unwrap_or(i64::MAX)
-                        .checked_sub(time)
-                        .is_some_and(|age| {
-                            (0..=centraid_gateway::rules::limits::GRACE_MS).contains(&age)
-                        })
-                })
+        .find(|gateway| gateway.moved_epoch.is_none());
+    let checked = if let Some(gateway) = gateway {
+        let fresh = gateway.checked_ms.is_some_and(|time| {
+            i64::try_from(now)
+                .unwrap_or(i64::MAX)
+                .checked_sub(time)
+                .is_some_and(|age| (0..=centraid_gateway::rules::limits::GRACE_MS).contains(&age))
         });
+        fresh
+            && if let (Some(checked), Some((current, _))) = (gateway.checked_head, gateway.conf) {
+                state
+                    .checkpoint_follows(&keys.backup, &checked, &current)
+                    .map_err(plane_error)?
+            } else {
+                false
+            }
+    } else {
+        false
+    };
     if !checked {
         return Ok(wire::ReleasableResponse::default());
     }
@@ -1408,7 +1414,6 @@ pub fn releasable(
             }
         }
     }
-    let _ = keys;
     let items: Vec<_> = selected.into_values().flatten().collect();
     Ok(wire::ReleasableResponse { items, total_bytes })
 }

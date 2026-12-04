@@ -7,7 +7,15 @@
 -- and its own clock. No plaintext, no plaintext hash and no key has a column
 -- to arrive in.
 
+CREATE TABLE catalog_origin (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  identity BLOB NOT NULL CHECK(length(identity)=16)
+) STRICT;
+
 CREATE TABLE vault (
+  catalog_id BLOB NOT NULL CHECK(length(catalog_id)=16),
+  catalog_sequence INTEGER NOT NULL CHECK(catalog_sequence>=0),
+  catalog_hash BLOB NOT NULL CHECK(length(catalog_hash)=32),
   vault         BLOB    PRIMARY KEY CHECK (length(vault) = 32),
   writer_epoch  INTEGER NOT NULL CHECK (writer_epoch >= 1),
   paired_at_ms  INTEGER NOT NULL,
@@ -16,6 +24,13 @@ CREATE TABLE vault (
   writes        INTEGER NOT NULL DEFAULT 0 CHECK (writes >= 0),
   frozen_at_ms  INTEGER
 ) STRICT;
+
+CREATE TABLE catalog_history (
+  vault BLOB NOT NULL REFERENCES vault(vault) ON DELETE CASCADE,
+  sequence INTEGER NOT NULL CHECK(sequence>=0),
+  hash BLOB NOT NULL CHECK(length(hash)=32),
+  PRIMARY KEY(vault,sequence)
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE token (
   token_hash    BLOB    PRIMARY KEY CHECK (length(token_hash) = 32),

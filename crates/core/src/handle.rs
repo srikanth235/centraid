@@ -3212,8 +3212,18 @@ impl HandleState {
                 begin.media_type.starts_with("video/") && begin.paired_role != "motion"
             };
             let asked = planned.as_ref().is_some_and(|plan| plan.asked);
-            let admitted = crate::phone::drive::Conditions::remembered(&self.plane, asked)
-                .admits(centraid_media::sealed::Class::Originals, video);
+            let conditions = crate::phone::drive::Conditions::remembered(&self.plane, asked);
+            let admitted = if let Some(plan) = planned.as_ref().filter(|plan| !plan.unknown) {
+                state
+                    .blob_row(&plan.h)
+                    .map_err(crate::phone::plane_error)?
+                    .is_some_and(|row| row.must_backup)
+                    && conditions
+                        .policy()
+                        .allows(centraid_media::sealed::Class::Originals, video)
+            } else {
+                conditions.admits(centraid_media::sealed::Class::Originals, video)
+            };
             let gateway = state
                 .gateways()
                 .map_err(crate::phone::plane_error)?
@@ -3255,7 +3265,7 @@ impl HandleState {
                                 centraid_vault::backup::state::DeviceState::open(&checked_path)
                                     .map_err(crate::phone::plane_error)?;
                             state
-                                .observe_gateway_incarnation(&checked_gateway, &incarnation)
+                                .observe_gateway_store(checked_store.as_ref(), &incarnation)
                                 .map_err(crate::phone::plane_error)?;
                             let mut proof = checked_session
                                 .lock()
@@ -3795,17 +3805,29 @@ impl HandleState {
                         hash: h,
                         source: centraid_vault::backup::state::LocalSource::Os,
                         os_ref: Some(os_ref.clone()),
-                        edited,
+                        edited: edited
+                            || ledger
+                                .discovery_is_edited(&source_key, &version_token)
+                                .map_err(crate::phone::plane_error)?,
                     })
                     .map_err(crate::phone::plane_error)?;
                 if let Some(sealed) = sealed {
                     if len > centraid_media::sealed::CHUNK_BYTES as u64 {
                         ledger
-                            .put_blob_manifest(&centraid_media::sealed::BlobManifest {
-                                blob_hash: h,
-                                total_size: len,
-                                chunk_hashes: sealed.chunk_hashes,
-                            })
+                            .put_verified_blob_manifest(
+                                &self
+                                    .keys
+                                    .as_ref()
+                                    .ok_or_else(|| CoreError::Invariant {
+                                        context: "a library manifest has no vault keys".to_owned(),
+                                    })?
+                                    .backup,
+                                &centraid_media::sealed::BlobManifest {
+                                    blob_hash: h,
+                                    total_size: len,
+                                    chunk_hashes: sealed.chunk_hashes,
+                                },
+                            )
                             .map_err(crate::phone::plane_error)?;
                     }
                     if sealed.confirmed

@@ -6,6 +6,21 @@ import XCTest
 final class StageCursorTests: XCTestCase {
     private let mib: UInt64 = 1024 * 1024
 
+    func testUnexpectedChunkRepliesCloseTheReaderBeforeAnotherRead() async {
+        for answer in [CursorTestCore.ChunkAnswer.empty, .aborted] {
+            let source = CursorSource(id: "unexpected", size: mib)
+            await source.core.setChunkAnswer(answer)
+            guard let cursor = await source.open() else { XCTFail("cursor"); return }
+            let step = await cursor.advance(quantumBytes: 4 * mib)
+            if case .refused = step {} else { XCTFail("unexpected acknowledgement") }
+            XCTAssertEqual(source.bytesRead, UInt64(StageCursor.sliceBytes))
+            XCTAssertEqual(source.closes, 1)
+            let counts = await source.core.counts()
+            XCTAssertEqual(counts.ends, 0)
+            XCTAssertEqual(counts.aborts, 1)
+        }
+    }
+
     func testInvalidLaneOrQuantumDoesNotOpenOrReadTheProvider() async {
         let cursors = LibraryCursors()
         let source = CursorSource(id: "invalid", size: mib)
@@ -392,6 +407,10 @@ private final class CursorSource {
 }
 
 private actor CursorTestCore: ScreenCore {
+    enum ChunkAnswer: Sendable { case accepted, empty, aborted }
+    private var chunkAnswer = ChunkAnswer.accepted
+    func setChunkAnswer(_ answer: ChunkAnswer) { chunkAnswer = answer }
+
     struct Counts: Sendable {
         var begins = 0
         var ends = 0
@@ -427,7 +446,11 @@ private actor CursorTestCore: ScreenCore {
             XCTAssertEqual(chunk.seq, sequence)
             sequence += 1
             tally.bytes += UInt64(chunk.payload.count)
-            response.kind = .chunked(.init())
+            switch chunkAnswer {
+            case .accepted: response.kind = .chunked(.init())
+            case .empty: response.kind = nil
+            case .aborted: response.kind = .aborted(.init())
+            }
         case .pause(let pause)?:
             tally.pauses += 1
             guard sidValid else { throw CocoaError(.fileReadUnknown) }

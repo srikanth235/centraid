@@ -188,7 +188,7 @@ internal object LibraryRoll {
             context.contentResolver.query(files, PROJECTION,
                 query.getString(ContentResolver.QUERY_ARG_SQL_SELECTION),
                 query.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS),
-                query.getString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER))
+                "${query.getString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER)} LIMIT ${limit + 1}")
         }
         read.requireStoreRead().use { cursor ->
             while (cursor.moveToNext()) {

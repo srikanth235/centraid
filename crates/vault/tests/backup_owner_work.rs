@@ -126,7 +126,7 @@ fn shared_owners_and_derivatives_keep_their_policy_and_notes_skip_owner_lookups(
     let original_policy = files::policy_for_owners(&owners(&vault, &still), true);
     assert_eq!(original_policy.tier, 1);
     assert!(original_policy.must_backup);
-    assert!(!original_policy.forbid_metered);
+    assert!(original_policy.forbid_metered);
     assert_eq!(
         files::policy_for_owners(&owners(&vault, &thumb), true).tier,
         0
@@ -174,4 +174,45 @@ fn shared_owners_and_derivatives_keep_their_policy_and_notes_skip_owner_lookups(
         )
     );
     assert!(updated_policy.priority_ts_ms >= original_policy.priority_ts_ms);
+}
+
+#[test]
+fn required_owners_and_video_metering_are_independent() {
+    use centraid_vault::backup::files::BlobOwner;
+    let owner = |kind, is_video, is_sealed, slot: &str| BlobOwner {
+        owner_id: [1; 16],
+        slot: slot.to_owned(),
+        hash: PlaintextHash::of(b"shared"),
+        owner_kind: kind,
+        media_type: "application/octet-stream".to_owned(),
+        is_video,
+        is_sealed,
+        priority_ts_ms: 0,
+    };
+    let photo_video = owner(2, true, false, "blob");
+    let note_video = owner(1, true, false, "asset:1");
+    let document_video = owner(0, true, false, "blob");
+    let motion = owner(2, false, false, "motion");
+    let sealed = owner(3, false, true, "field:1");
+    let revision = owner(6, true, false, "revision:1:asset:1");
+    for (owners, must_backup, forbid_metered) in [
+        (vec![photo_video.clone()], false, true),
+        (vec![note_video], true, true),
+        (vec![document_video], true, true),
+        (vec![revision], true, true),
+        (vec![motion.clone()], true, false),
+        (vec![sealed.clone()], true, false),
+        (vec![photo_video.clone(), motion], true, true),
+        (vec![photo_video, sealed], true, true),
+    ] {
+        for exclude_videos in [true, false] {
+            let policy = files::policy_for_owners(&owners, exclude_videos);
+            assert_eq!(
+                policy.must_backup,
+                !exclude_videos || must_backup,
+                "{owners:?}"
+            );
+            assert_eq!(policy.forbid_metered, forbid_metered, "{owners:?}");
+        }
+    }
 }

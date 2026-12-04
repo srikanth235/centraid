@@ -233,6 +233,17 @@ pub async fn handle_stream(
 
     let token = request.token;
     match request.op {
+        RpcOp::Catalog { vault, known } => {
+            let outcome = async {
+                let token = require_token(token)?;
+                blocking(&shared, move |gateway| {
+                    gateway.catalog(&vault, &token, known.as_ref())
+                })
+                .await
+            }
+            .await;
+            let _ = write_response_header(&mut send, &cable, &ok_response(&shared, outcome)).await;
+        }
         RpcOp::Info => {
             let now = shared.now();
             let outcome = blocking(&shared, move |gateway| Ok(gateway.info(now))).await;

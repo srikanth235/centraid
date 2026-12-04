@@ -3758,3 +3758,25 @@ mod moving_the_key {
         assert_eq!(state.action_label, "Check my backup");
     }
 }
+
+#[test]
+fn discovery_keeps_partial_media_counts_visible() {
+    let class = wire::ClassStatus {
+        class: wire::BackupClass::Originals as i32,
+        total: 1000,
+        held: 500,
+        owed: 500,
+        ..Default::default()
+    };
+    let mut status = status(vec![wire::Destination {
+        classes: vec![class.clone()],
+        ..home_laptop()
+    }]);
+    status.classes = vec![class];
+    status.discovery_pending = 200;
+    let rows = super::classes::rows(EN, &reading(&status), NOW);
+    let originals = rows.iter().find(|row| row.app_id == "originals").unwrap();
+    assert!(originals.detail.contains("500"), "{originals:?}");
+    assert!(originals.detail.contains("1,000"), "{originals:?}");
+    assert!(originals.waiting);
+}

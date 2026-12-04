@@ -94,7 +94,7 @@ final class StageCursor {
                     $0.payload = slice
                 }
                 let response = await StageDoor.send(core, owner: owner, .chunk(chunk))
-                if case .failure = response {
+                guard case .success(.chunked?) = response else {
                     await close()
                     return .refused
                 }

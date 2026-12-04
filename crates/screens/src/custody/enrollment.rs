@@ -610,6 +610,15 @@ impl Job {
         Self::restoring(words, payload, false, true)
     }
 
+    pub fn with_consents(mut self, consents: Vec<wire::RestoreConsent>) -> Self {
+        match &mut self.0 {
+            Flow::Restore(job) => job.consents = consents,
+            Flow::Held(job) => job.consents = consents,
+            _ => {}
+        }
+        self
+    }
+
     fn restoring(
         words: Vec<String>,
         payload: &str,
@@ -617,6 +626,7 @@ impl Job {
         confirm_unproven: bool,
     ) -> Self {
         Self(Flow::Restore(Box::new(RestoreJob {
+            consents: Vec::new(),
             use_older,
             confirm_unproven,
             words,
@@ -652,6 +662,7 @@ impl Job {
 
     fn holding(payload: &str, use_older: bool, confirm_unproven: bool) -> Self {
         Self(Flow::Held(Box::new(Held {
+            consents: Vec::new(),
             use_older,
             confirm_unproven,
             asking: None,
@@ -835,6 +846,7 @@ enum RestoreStage {
 }
 
 struct RestoreJob {
+    consents: Vec<wire::RestoreConsent>,
     /// The member took the older backup that was offered.
     use_older: bool,
     /// The member went ahead without proof of the newest.
@@ -879,6 +891,7 @@ impl RestoreJob {
                     let mut request = request;
                     request.use_older = self.use_older;
                     request.confirm_unproven = self.confirm_unproven;
+                    request.consents = self.consents.clone();
                     self.stage = RestoreStage::Asked;
                     return Step::Ask(Ask::Restore(request));
                 }
@@ -989,6 +1002,7 @@ enum HeldStage {
 }
 
 struct Held {
+    consents: Vec<wire::RestoreConsent>,
     use_older: bool,
     confirm_unproven: bool,
     /// An older backup offered, or a newest unproven: the member decides before anything lands.
@@ -1055,6 +1069,7 @@ impl Held {
                     };
                     request.use_older = self.use_older;
                     request.confirm_unproven = self.confirm_unproven;
+                    request.consents = self.consents.clone();
                     self.stage = HeldStage::Asked;
                     return Step::Ask(Ask::Restore(request));
                 }

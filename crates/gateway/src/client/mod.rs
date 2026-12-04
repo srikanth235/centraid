@@ -505,6 +505,21 @@ impl Client {
 
     // ─── the routes ──────────────────────────────────────────────────────────
 
+    pub async fn catalog(
+        &self,
+        vault: &VaultId,
+        known: Option<crate::rules::wire::CatalogVersion>,
+    ) -> Result<crate::rules::wire::CatalogView, ClientError> {
+        self.call_idem(
+            RpcOp::Catalog {
+                vault: *vault,
+                known,
+            },
+            true,
+        )
+        .await
+    }
+
     /// `Info`. Needs no token. Refuses gateways below [`REQUIRED_PROTOCOL`].
     ///
     /// # Errors

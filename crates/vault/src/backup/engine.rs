@@ -355,11 +355,8 @@ impl<'e, 's> GatewayPass<'e, 's> {
             .state
             .gateway(&id)?
             .ok_or_else(|| invariant("the gateway is not paired"))?;
-        env.state.refresh_transfer_conditions(
-            env.policy.link == Link::Metered,
-            env.policy.photos_on_cellular,
-            store.is_relayed() && !gateway.relay_custom,
-        )?;
+        env.state
+            .refresh_transfer_conditions(env.policy, store.is_relayed() && !gateway.relay_custom)?;
         let target = env
             .newest()?
             .ok_or_else(|| invariant("there is no snapshot to back up"))?;
@@ -489,7 +486,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
         }
         self.env
             .state
-            .observe_gateway_incarnation(&self.id, incarnation)
+            .observe_gateway_store(self.store, incarnation)
     }
 
     pub fn recheck_head(&mut self) -> Result<Step> {
@@ -706,13 +703,30 @@ impl<'e, 's> GatewayPass<'e, 's> {
             return Err(invariant("records remain unacknowledged before SetHead"));
         }
         let root = tree::root_of(self.env, &self.target)?;
-        match self.store.set_head(
-            &self.target.name,
-            self.head.as_ref().map(|h| &h.name),
-            root.taken_at_ms,
-            root.writes,
-        ) {
+        let already_current = self.head.is_some_and(|head| head.name == self.target.name);
+        let committed = if already_current {
+            match self.store.head() {
+                Ok(Some(head)) if Some(head) == self.head => Ok(head),
+                Ok(_) => {
+                    self.phase = Phase::Start;
+                    self.stats.restarts += 1;
+                    return Ok(Step::Restarted);
+                }
+                Err(error) => Err(error),
+            }
+        } else {
+            self.store.set_head(
+                &self.target.name,
+                self.head.as_ref().map(|h| &h.name),
+                root.taken_at_ms,
+                root.writes,
+            )
+        };
+        match committed {
             Ok(head) => {
+                if !self.refresh_after_ack()? {
+                    return Ok(self.stop.clone().map_or(Step::Restarted, Step::Stopped));
+                }
                 self.env.state.confirm_records_writes(
                     &self.id,
                     &head.name,
@@ -721,7 +735,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
                 )?;
                 self.env.state.set_generation(&self.id, head.generation)?;
                 self.head = Some(head);
-                self.stats.heads_set += 1;
+                self.stats.heads_set += u64::from(!already_current);
                 self.phase = Phase::Blobs;
                 Ok(Step::Worked)
             }
@@ -880,7 +894,9 @@ impl<'e, 's> GatewayPass<'e, 's> {
         let hash_bytes = count as usize * std::mem::size_of::<PlaintextHash>();
         let mut metadata_memory = self.memory(2 * hash_bytes)?;
         let mut manifest = if row.size > sealed::CHUNK_BYTES as u64 {
-            self.env.state.blob_manifest(&row.hash)?
+            self.env
+                .state
+                .verified_blob_manifest(self.env.keys, &row.hash)?
         } else {
             None
         };
@@ -893,7 +909,9 @@ impl<'e, 's> GatewayPass<'e, 's> {
                     if let Ok(held) =
                         sealed::open_blob_manifest_owned(self.env.keys, &row.hash, row.size, object)
                     {
-                        self.env.state.put_blob_manifest(&held)?;
+                        self.env
+                            .state
+                            .put_verified_blob_manifest(self.env.keys, &held)?;
                         manifest = Some(held);
                     } else {
                         let _ = self.store.check_name(&name);
@@ -1143,7 +1161,9 @@ impl<'e, 's> GatewayPass<'e, 's> {
                 total_size: upload.row.size,
                 chunk_hashes,
             };
-            self.env.state.put_blob_manifest(&manifest)?;
+            self.env
+                .state
+                .put_verified_blob_manifest(self.env.keys, &manifest)?;
             if !self.chunk_hashes_held(&manifest.chunk_hashes)? {
                 return Ok(Step::Worked);
             }
@@ -1453,7 +1473,8 @@ impl<'e, 's> GatewayPass<'e, 's> {
                 self.env.state.set_blob_wait(&hash, 3, 0)?;
                 return Ok(());
             }
-            self.env.state.put_blob_manifest_hashes(
+            self.env.state.put_verified_blob_manifest_hashes(
+                self.env.keys,
                 &hash,
                 upload.row.size,
                 upload.hashes.values(),

@@ -81,7 +81,7 @@ class CameraRollMetadataTest {
     }
 
     @Test
-    @Config(sdk = [28])
+    @Config(sdk = [24, 28])
     fun newlyIndexedFileWithOldModificationDateIsDiscovered() {
         val context = RuntimeEnvironment.getApplication()
         val provider = MetadataProvider()
@@ -93,6 +93,34 @@ class CameraRollMetadataTest {
         provider.rows += Row(2, 70)
         val next = LibraryRoll.metadataPage(context, first.nextCursor, 500, "fixture", 110)
         assertEquals(listOf("image:2"), next.assets.map { it.ref })
+    }
+
+    @Test
+    @Config(sdk = [24, 28])
+    fun legacyInsertionPagesAlsoRevisitTheBoundarySecondForEarlierEdits() {
+        val context = RuntimeEnvironment.getApplication()
+        val provider = MetadataProvider()
+        provider.attachInfo(context, ProviderInfo().apply { authority = "media" })
+        ShadowContentResolver.registerProviderInternal("media", provider)
+        provider.rows += Row(1, 80)
+        val first = LibraryRoll.metadataPage(context, "", 2, "fixture", 100)
+        provider.rows += (2L..6L).map { Row(it, 70) }
+        var page = LibraryRoll.metadataPage(context, first.nextCursor, 2, "fixture", 120)
+        val inserted = page.assets.map { it.ref }.toMutableList()
+        provider.rows[0] = Row(1, 120)
+        while (!page.exhausted) {
+            page = LibraryRoll.metadataPage(context, page.nextCursor, 2, "fixture", 120)
+            inserted += page.assets.map { it.ref }
+        }
+        assertEquals((2..6).map { "image:$it" }, inserted)
+        val boundary = LibraryRoll.metadataPage(context, page.nextCursor, 2, "fixture", 121)
+        assertEquals(listOf("image:1"), boundary.assets.map { it.ref })
+        val replay = LibraryRoll.metadataPage(context, boundary.nextCursor, 2, "fixture", 122)
+        assertEquals(boundary.assets.single().versionToken, replay.assets.single().versionToken)
+        val quiet = LibraryRoll.metadataPage(context, replay.nextCursor, 2, "fixture", 123)
+        assertTrue(quiet.assets.isEmpty())
+        assertEquals(0, provider.fileOpens)
+        assertTrue(provider.limits.all { it == 3 })
     }
 
     private data class Row(val id: Long, val generation: Long)
@@ -113,7 +141,10 @@ class CameraRollMetadataTest {
             error("Metadata discovery must not open an original")
         }
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
-            error("Expected the bounded MediaStore query")
+            query(uri, projection, Bundle().apply {
+                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
+                putInt(ContentResolver.QUERY_ARG_LIMIT, requireNotNull(sortOrder).substringAfterLast("LIMIT ").toInt())
+            }, null)
         override fun query(uri: Uri, projection: Array<out String>?, queryArgs: Bundle?, cancellationSignal: CancellationSignal?): Cursor {
             queries += 1
             val args = requireNotNull(queryArgs)

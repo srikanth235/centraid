@@ -1,5 +1,8 @@
 
 CREATE TABLE gateway (
+  catalog_id BLOB CHECK(catalog_id IS NULL OR length(catalog_id)=16),
+  catalog_sequence INTEGER NOT NULL DEFAULT 0 CHECK(catalog_sequence>=0),
+  catalog_hash BLOB CHECK(catalog_hash IS NULL OR length(catalog_hash)=32),
   gateway_id      TEXT PRIMARY KEY CHECK (length(gateway_id) BETWEEN 1 AND 64),
   addrs           TEXT NOT NULL,
   relay_url       TEXT CHECK (relay_url IS NULL OR length(relay_url) > 0),
@@ -106,6 +109,8 @@ CREATE TABLE sync_meta (
  exclude_videos INTEGER NOT NULL DEFAULT 0 CHECK (exclude_videos IN (0,1)),
  discovery_pending INTEGER NOT NULL DEFAULT 0 CHECK (discovery_pending >= 0),
  discovery_video_pending INTEGER NOT NULL DEFAULT 0 CHECK(discovery_video_pending>=0),
+ policy_manual INTEGER CHECK(policy_manual IS NULL OR policy_manual IN(0,1)),
+ policy_asked INTEGER CHECK(policy_asked IS NULL OR policy_asked IN(0,1)),
  policy_metered INTEGER CHECK(policy_metered IS NULL OR policy_metered IN(0,1)),
  policy_photos_cellular INTEGER CHECK(policy_photos_cellular IS NULL OR policy_photos_cellular IN(0,1)),
  policy_public_relay INTEGER CHECK(policy_public_relay IS NULL OR policy_public_relay IN(0,1)),
@@ -243,6 +248,7 @@ CREATE TABLE range_state (
  range_tag BLOB CHECK(range_tag IS NULL OR length(range_tag)=32)
 ) STRICT;
 CREATE TABLE blob_manifest_cache (
+ integrity_name BLOB CHECK(integrity_name IS NULL OR length(integrity_name)=32),
  hash BLOB PRIMARY KEY CHECK(length(hash)=32),
  total_size INTEGER NOT NULL CHECK(total_size>4194304),
  chunk_hashes BLOB NOT NULL CHECK(length(chunk_hashes)>32 AND length(chunk_hashes)%32=0 AND length(chunk_hashes)<=4194240)

@@ -439,6 +439,14 @@ message RestoreRequest {
   bool confirm_unproven = 8;
   // Echo the durably stored credentials for every gateway involved in this restore.
   WriterCredentials credentials = 9;
+  repeated RestoreConsent consents = 10;
+}
+
+message RestoreConsent {
+  uint32 index = 1;
+  string vault_id = 2;
+  bytes newest_root = 3;
+  bytes selected_root = 4;
 }
 
 // One vault a restore brought back.
@@ -533,6 +541,7 @@ message UnprovenNewest {
   int64 taken_at_ms = 3;
   // A short label for the backup (its snapshot's name as the member sees it).
   string label = 4;
+  RestoreConsent consent = 5;
 }
 
 // The newest older backup that passes, for one vault whose newest does not (`RestoreResponse.older_offers`).
@@ -548,6 +557,7 @@ message OlderOffer {
   int64 offered_taken_at_ms = 4;
   // The backup device it is on, as the pairing code names it.
   string device = 5;
+  RestoreConsent consent = 6;
 }
 
 // One vault a restore checked and could not claim (`RestoreResponse.unclaimed`).

@@ -255,12 +255,7 @@ fn a_check_uses_every_owner_and_preserves_unrelated_media_receipts() {
     );
     let excluded = bytes_of("a standalone note video", 48_000);
     let excluded_stage = stage(&phone, owned("video/mp4", &excluded), &excluded);
-    command(
-        &phone,
-        "note.asset_add",
-        &json!({"id":note,"blob":excluded_stage.content_hash,"name":"excluded.mp4","media_type":"video/mp4"}),
-        "attach-excluded-video",
-    );
+    add_asset(&phone, &excluded_stage, "video");
     let gateway_id = pair(&phone, &gateway)
         .destination
         .expect("paired gateway")
@@ -451,5 +446,33 @@ fn a_check_pages_every_signed_blob_and_keeps_its_sample_bounded() {
         ledger
             .blob_confirmed(&PlaintextHash::of(&500_u32.to_be_bytes()))
             .expect("intact receipt")
+    );
+}
+
+#[test]
+fn a_clean_gateway_restart_preserves_the_successful_check_and_media_receipts() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    pair(&handle, &home);
+    let body = bytes_of("durable original", 24000);
+    let staged = stage(&handle, owned("image/jpeg", &body), &body);
+    add_asset(&handle, &staged, "photo");
+    drain(&handle, at_home());
+    let answer = check(&handle, at_home_check());
+    assert_eq!(only(&answer).verdict, Verdict::Opens as i32);
+    let ledger = state(handle.path());
+    let before = ledger.gateways().unwrap().remove(0);
+    let home = home.restart();
+    drain(&handle, at_home());
+    let after = ledger.gateways().unwrap().remove(0);
+    assert_eq!(after.conf, before.conf);
+    assert_eq!(after.checked_head, before.checked_head);
+    assert_eq!(after.checked_ms, before.checked_ms);
+    assert!(ledger.blob_confirmed(&PlaintextHash::of(&body)).unwrap());
+    assert_eq!(home.spawned.shared().store().knobs().exists_asked(), (0, 0));
+    assert!(
+        home.spawned.shared().store().knobs().get_names().len()
+            <= centraid_vault::backup::engine::SAMPLE_CHUNKS
     );
 }

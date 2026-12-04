@@ -122,6 +122,12 @@ impl SqliteState {
             .busy_timeout(std::time::Duration::from_secs(10))
             .map_err(fault)?;
         climb(&connection)?;
+        connection
+            .execute(
+                sql::CATALOG_ORIGIN_INSERT,
+                params![super::os_random::<16>()?.as_slice()],
+            )
+            .map_err(fault)?;
         Ok(Self {
             connection,
             begun: std::sync::atomic::AtomicU64::new(0),
@@ -265,6 +271,11 @@ fn vault_record(row: &Row<'_>) -> Result<VaultRecord, StoreFault> {
         generation: unsigned(row.get(4).map_err(fault)?)?,
         writes: unsigned(row.get(5).map_err(fault)?)?,
         frozen_at_ms: row.get(6).map_err(fault)?,
+        catalog: crate::rules::wire::CatalogVersion {
+            id: crate::rules::ids::Incarnation::from_bytes(blob(row, 7)?),
+            sequence: unsigned(row.get(8).map_err(fault)?)?,
+            hash: Digest::from_bytes(blob(row, 9)?),
+        },
     })
 }
 
@@ -677,6 +688,13 @@ impl SqliteState {
             if damaged != current.damaged_at_ms {
                 current.damaged_at_ms = damaged;
                 state.put_object(vault, &current)?;
+                if damaged.is_some() {
+                    crate::rules::engine::invalidate_catalog(
+                        state,
+                        vault,
+                        current.name.as_bytes(),
+                    )?;
+                }
             }
             Ok(true)
         })
@@ -707,6 +725,43 @@ impl State for SqliteState {
         }
     }
 
+    fn catalog_origin(&self) -> Result<[u8; 16], StoreFault> {
+        self.connection
+            .query_row(sql::CATALOG_ORIGIN_SELECT, [], |r| r.get::<_, Vec<u8>>(0))
+            .map_err(fault)?
+            .try_into()
+            .map_err(|_| StoreFault::new("a catalog identity has the wrong length"))
+    }
+    fn catalog_hash(&self, vault: &VaultId, sequence: u64) -> Result<Option<Digest>, StoreFault> {
+        Ok(rows(
+            &self.connection,
+            sql::CATALOG_HASH_SELECT,
+            params![vault.as_bytes(), signed(sequence)?],
+            |r| Ok(Digest::from_bytes(blob(r, 0)?)),
+        )?
+        .pop())
+    }
+    fn put_catalog_hash(
+        &mut self,
+        vault: &VaultId,
+        sequence: u64,
+        hash: &Digest,
+    ) -> Result<(), StoreFault> {
+        self.run(
+            sql::CATALOG_HASH_INSERT,
+            params![vault.as_bytes(), signed(sequence)?, hash.as_bytes()],
+        )?;
+        self.run(
+            sql::CATALOG_HASH_PRUNE,
+            params![
+                vault.as_bytes(),
+                signed(sequence.saturating_sub(64))?,
+                signed(sequence)?
+            ],
+        )?;
+        Ok(())
+    }
+
     fn vault(&self, vault: &VaultId) -> Result<Option<VaultRecord>, StoreFault> {
         Ok(rows(
             &self.connection,
@@ -728,6 +783,9 @@ impl State for SqliteState {
                 signed(record.generation)?,
                 signed(record.writes)?,
                 record.frozen_at_ms,
+                record.catalog.id.as_bytes(),
+                signed(record.catalog.sequence)?,
+                record.catalog.hash.as_bytes(),
             ],
         )?;
         Ok(())
@@ -1443,6 +1501,7 @@ mod tests {
         let mut state = SqliteState::in_memory().expect("opens");
         let vault = VaultId::from_bytes([1; 32]);
         let record = VaultRecord {
+            catalog: VaultRecord::founded(vault, 10).catalog,
             vault,
             writer_epoch: 3,
             paired_at_ms: 10,

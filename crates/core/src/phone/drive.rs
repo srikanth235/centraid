@@ -220,7 +220,7 @@ fn native_precedes_store(state: &DeviceState, conditions: &Conditions) -> Result
             .iter()
             .any(|row| {
                 row.source_kind == 0
-                    && conditions.admits(
+                    && conditions.policy().allows(
                         if tier == 0 {
                             Class::Thumbnails
                         } else {
@@ -243,7 +243,10 @@ fn native_precedes_store(state: &DeviceState, conditions: &Conditions) -> Result
         .ready_os_blobs_ordered(oldest, 32)
         .map_err(plane_error)?
     {
-        if !conditions.admits(Class::Originals, row.forbid_metered) {
+        if !conditions
+            .policy()
+            .allows(Class::Originals, row.forbid_metered)
+        {
             continue;
         }
         if row.tier < 2 {
@@ -265,7 +268,10 @@ fn native_precedes_store(state: &DeviceState, conditions: &Conditions) -> Result
         .map_err(plane_error)?
         .into_iter()
         .find(|row| {
-            row.source_kind == 0 && conditions.admits(Class::Originals, row.forbid_metered)
+            row.source_kind == 0
+                && conditions
+                    .policy()
+                    .allows(Class::Originals, row.forbid_metered)
         });
     Ok(local.is_none_or(|row| {
         if oldest {
@@ -878,7 +884,7 @@ pub(crate) fn run_cancellable(
             keyring,
             runtime,
             cancellation.clone(),
-            &|video| conditions.admits(Class::Originals, video),
+            &|video| conditions.policy().allows(Class::Originals, video),
             &|| deadline.is_some_and(|limit| started.elapsed() >= limit),
             ORIGINALS_PER_PASS,
         )?
@@ -1011,7 +1017,9 @@ fn need_bytes(
                     .is_some_and(|row| {
                         !row.gateway_confirmed
                             && row.source_kind == 1
-                            && conditions.admits(Class::Originals, row.forbid_metered)
+                            && conditions
+                                .policy()
+                                .allows(Class::Originals, row.forbid_metered)
                     })
         } else {
             state
@@ -1028,6 +1036,7 @@ fn need_bytes(
         }
     }
     let selected = drr.select(&newest, &oldest);
+    aborted.extend(drr.take_displaced());
     drop(drr);
     for session in aborted {
         handle.abort_library_session(&session);
@@ -1044,7 +1053,11 @@ fn need_bytes(
                 .map_err(plane_error)?
                 .is_some_and(|row| row.forbid_metered)
         };
-        work.need.allow_network = conditions.admits(Class::Originals, video);
+        work.need.allow_network = if work.plan.unknown {
+            conditions.admits(Class::Originals, video)
+        } else {
+            conditions.policy().allows(Class::Originals, video)
+        };
         work.plan.asked = conditions.asked;
         return Ok((
             vec![work.need.clone()],
@@ -1182,7 +1195,10 @@ fn candidate_needs(
                 .map_err(plane_error)?;
             continue;
         }
-        if !conditions.admits(Class::Originals, row.forbid_metered) {
+        if !conditions
+            .policy()
+            .allows(Class::Originals, row.forbid_metered)
+        {
             continue;
         }
         plans.insert(

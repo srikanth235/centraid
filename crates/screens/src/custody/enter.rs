@@ -370,6 +370,17 @@ impl Enter {
         if self.phase == Phase::Offer {
             let typed = self.cells.clone();
             let unproven = !self.unproven.is_empty();
+            let consents = if unproven {
+                self.unproven
+                    .iter()
+                    .filter_map(|offer| offer.consent.clone())
+                    .collect()
+            } else {
+                self.offers
+                    .iter()
+                    .filter_map(|offer| offer.consent.clone())
+                    .collect()
+            };
             self.work();
             let held = self.purpose == Purpose::RestoreHeld;
             let job = match (held, unproven) {
@@ -378,7 +389,7 @@ impl Enter {
                 (false, true) => Job::restore_unproven(typed, &self.endpoint),
                 (false, false) => Job::restore_older(typed, &self.endpoint),
             };
-            return self.begin(job, ctx);
+            return self.begin(job.with_consents(consents), ctx);
         }
         if !self.entering() {
             return Vec::new();

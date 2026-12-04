@@ -205,6 +205,25 @@ fn owner_insert(connection: &Connection, owner: &BlobOwner) -> Result<()> {
     Ok(())
 }
 
+fn manifest_integrity(
+    keys: &centraid_media::sealed::BackupKeys,
+    blob_hash: &PlaintextHash,
+    size: u64,
+    chunks: &[PlaintextHash],
+) -> centraid_media::sealed::Name {
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"centraid verified manifest cache v1");
+    hash.update(blob_hash.as_bytes());
+    hash.update(&size.to_be_bytes());
+    for chunk in chunks {
+        hash.update(chunk.as_bytes());
+    }
+    centraid_media::sealed::chunk_name(
+        keys,
+        &PlaintextHash::from_bytes(*hash.finalize().as_bytes()),
+    )
+}
+
 fn refresh_policy(connection: &Connection, hash: &PlaintextHash) -> Result<()> {
     connection.execute(
         "UPDATE blob_state SET
@@ -212,9 +231,8 @@ fn refresh_policy(connection: &Connection, hash: &PlaintextHash) -> Result<()> {
                          FROM blob_owner WHERE hash=?1),1),
           must_backup=CASE WHEN (SELECT exclude_videos FROM sync_meta WHERE id=1)=0 THEN 1
                        ELSE NOT EXISTS(SELECT 1 FROM blob_owner WHERE hash=?1)
-                         OR EXISTS(SELECT 1 FROM blob_owner WHERE hash=?1 AND (is_video=0 OR is_sealed=1)) END,
-          forbid_metered=EXISTS(SELECT 1 FROM blob_owner WHERE hash=?1)
-                         AND NOT EXISTS(SELECT 1 FROM blob_owner WHERE hash=?1 AND (is_video=0 OR is_sealed=1)),
+                         OR EXISTS(SELECT 1 FROM blob_owner WHERE hash=?1 AND (is_video=0 OR is_sealed=1 OR owner_kind<>2)) END,
+          forbid_metered=EXISTS(SELECT 1 FROM blob_owner WHERE hash=?1 AND is_video=1 AND is_sealed=0),
           priority_ts_ms=COALESCE((SELECT max(priority_ts_ms) FROM blob_owner WHERE hash=?1),0)
          WHERE hash=?1",
         [hash.as_bytes().as_slice()],
@@ -584,6 +602,38 @@ impl DeviceState {
         Ok(out)
     }
 
+    pub fn checkpoint_follows(
+        &self,
+        keys: &centraid_media::sealed::BackupKeys,
+        checked: &centraid_media::sealed::Name,
+        current: &centraid_media::sealed::Name,
+    ) -> Result<bool> {
+        use crate::backup::tree::{self, LineageOrder, Node};
+        if checked == current {
+            return Ok(true);
+        }
+        let Some(_memory) = crate::backup::content::MemoryBudget::try_acquire(768 * 1024)? else {
+            return Ok(false);
+        };
+        let load = |name: &centraid_media::sealed::Name| -> Result<Option<tree::Root>> {
+            let Some(plain) = self.get_node(name)? else {
+                return Ok(None);
+            };
+            centraid_media::sealed::records_ref(keys, name, &plain)?;
+            Ok(match Node::decode(&plain)? {
+                Node::Root(root) => Some(*root),
+                _ => None,
+            })
+        };
+        let (Some(prior), Some(root)) = (load(checked)?, load(current)?) else {
+            return Ok(false);
+        };
+        Ok(matches!(
+            tree::compare_lineage_with(current, &root, checked, &prior, load)?,
+            LineageOrder::Same | LineageOrder::FirstNewer
+        ))
+    }
+
     pub fn entity_complete(&self, owner: &[u8; 16]) -> Result<bool> {
         Ok(self.connection.query_row(
           "SELECT EXISTS(SELECT 1 FROM gateway WHERE acked_writes>=max(COALESCE((SELECT writes FROM entity_backup_edit WHERE owner_id=?1),0),(SELECT reconciled_writes_floor FROM sync_meta WHERE id=1)) AND conf IS NOT NULL)
@@ -689,6 +739,63 @@ impl DeviceState {
         Ok(Some((manifest, memory)))
     }
 
+    pub fn verified_blob_manifest(
+        &self,
+        keys: &centraid_media::sealed::BackupKeys,
+        hash: &PlaintextHash,
+    ) -> Result<Option<BlobManifest>> {
+        let Some(manifest) = self.blob_manifest(hash)? else {
+            return Ok(None);
+        };
+        let expected: Option<Vec<u8>> = self.connection.query_row(
+            "SELECT integrity_name FROM blob_manifest_cache WHERE hash=?1",
+            [hash.as_bytes().as_slice()],
+            |r| r.get(0),
+        )?;
+        Ok(expected
+            .filter(|name| {
+                name.as_slice()
+                    == manifest_integrity(
+                        keys,
+                        &manifest.blob_hash,
+                        manifest.total_size,
+                        &manifest.chunk_hashes,
+                    )
+                    .as_bytes()
+            })
+            .map(|_| manifest))
+    }
+
+    pub fn put_verified_blob_manifest(
+        &self,
+        keys: &centraid_media::sealed::BackupKeys,
+        manifest: &BlobManifest,
+    ) -> Result<()> {
+        manifest.validate()?;
+        self.put_verified_blob_manifest_hashes(
+            keys,
+            &manifest.blob_hash,
+            manifest.total_size,
+            &manifest.chunk_hashes,
+        )
+    }
+
+    pub fn put_verified_blob_manifest_hashes(
+        &self,
+        keys: &centraid_media::sealed::BackupKeys,
+        hash: &PlaintextHash,
+        size: u64,
+        chunks: &[PlaintextHash],
+    ) -> Result<()> {
+        let integrity = manifest_integrity(keys, hash, size, chunks);
+        self.put_blob_manifest_hashes(hash, size, chunks)?;
+        self.connection.execute(
+            "UPDATE blob_manifest_cache SET integrity_name=?2 WHERE hash=?1",
+            params![hash.as_bytes().as_slice(), integrity.as_bytes().as_slice()],
+        )?;
+        Ok(())
+    }
+
     pub fn put_blob_manifest(&self, manifest: &BlobManifest) -> Result<()> {
         manifest.validate()?;
         self.put_blob_manifest_hashes(
@@ -712,7 +819,7 @@ impl DeviceState {
         }
         let _memory = super::super::content::MemoryBudget::acquire(METADATA_IO_BYTES)?;
         let tx = self.connection.unchecked_transaction()?;
-        tx.execute("INSERT INTO blob_manifest_cache(hash,total_size,chunk_hashes) VALUES(?1,?2,?3) ON CONFLICT(hash) DO UPDATE SET total_size=excluded.total_size,chunk_hashes=excluded.chunk_hashes", params![hash.as_bytes().as_slice(),signed(size),rusqlite::blob::ZeroBlob(u64::try_from(hashes.len()*32).map_err(|_| invariant("a manifest length overflows"))?)])?;
+        tx.execute("INSERT INTO blob_manifest_cache(hash,total_size,chunk_hashes) VALUES(?1,?2,?3) ON CONFLICT(hash) DO UPDATE SET total_size=excluded.total_size,chunk_hashes=excluded.chunk_hashes,integrity_name=NULL", params![hash.as_bytes().as_slice(),signed(size),rusqlite::blob::ZeroBlob(u64::try_from(hashes.len()*32).map_err(|_| invariant("a manifest length overflows"))?)])?;
         let rowid = tx.query_row(
             "SELECT rowid FROM blob_manifest_cache WHERE hash=?1",
             [hash.as_bytes().as_slice()],
@@ -1363,6 +1470,28 @@ impl DeviceState {
         Ok(())
     }
 
+    pub fn discovery_is_edited(&self, source_key: &str, version: &str) -> Result<bool> {
+        let Some(candidate) = self.candidate_by_source_key(source_key)? else {
+            return Ok(false);
+        };
+        if candidate.version_token != version {
+            return Ok(false);
+        }
+        let roles: serde_json::Value = serde_json::from_str(&candidate.paired_roles)
+            .map_err(|_| invariant("the discovered photo roles are invalid"))?;
+        let prefix = format!("{}#r", candidate.external_id);
+        Ok(roles.as_array().into_iter().flatten().any(|role| {
+            role.get("role").and_then(serde_json::Value::as_str) == Some("camera_original")
+                || role
+                    .get("os_ref")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|reference| reference.strip_prefix(&prefix))
+                    .is_some_and(|stamp| {
+                        !stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit())
+                    })
+        }))
+    }
+
     pub fn discovery_sources_for_hash(
         &self,
         hash: &PlaintextHash,
@@ -1633,17 +1762,32 @@ impl DeviceState {
 impl DeviceState {
     pub fn refresh_transfer_conditions(
         &self,
-        metered: bool,
-        photos_cellular: bool,
+        policy: crate::backup::engine::Policy,
         public_relay: bool,
     ) -> Result<()> {
-        let prior:(Option<bool>,Option<bool>,Option<bool>)=self.connection.query_row("SELECT policy_metered,policy_photos_cellular,policy_public_relay FROM sync_meta WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-        if prior == (Some(metered), Some(photos_cellular), Some(public_relay)) {
+        type Conditions = (
+            Option<bool>,
+            Option<bool>,
+            Option<bool>,
+            Option<bool>,
+            Option<bool>,
+        );
+        let prior:Conditions=self.connection.query_row("SELECT policy_metered,policy_photos_cellular,policy_public_relay,policy_manual,policy_asked FROM sync_meta WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+        let metered = policy.link == crate::backup::engine::Link::Metered;
+        if prior
+            == (
+                Some(metered),
+                Some(policy.photos_on_cellular),
+                Some(public_relay),
+                Some(policy.manual),
+                Some(policy.asked),
+            )
+        {
             return Ok(());
         }
         self.transaction(|state| {
             state.connection.execute("UPDATE blob_state SET wait_reason=0,retry_after_ms=0 WHERE wait_reason IN(10,11)",[])?;
-            state.connection.execute("UPDATE sync_meta SET policy_metered=?1,policy_photos_cellular=?2,policy_public_relay=?3 WHERE id=1",params![metered,photos_cellular,public_relay])?;
+            state.connection.execute("UPDATE sync_meta SET policy_metered=?1,policy_photos_cellular=?2,policy_public_relay=?3,policy_manual=?4,policy_asked=?5 WHERE id=1",params![metered,policy.photos_on_cellular,public_relay,policy.manual,policy.asked])?;
             Ok(())
         })
     }
@@ -2038,6 +2182,63 @@ impl DeviceState {
 }
 
 impl DeviceState {
+    pub fn observe_gateway_store(
+        &self,
+        store: &dyn crate::backup::store::Store,
+        incarnation: &[u8; 16],
+    ) -> Result<bool> {
+        use centraid_gateway::rules::{
+            ids::{Digest, Incarnation},
+            wire::CatalogVersion,
+        };
+        type SavedCatalog = (Option<Vec<u8>>, u64, Option<Vec<u8>>, Option<Vec<u8>>);
+        let read_saved = |state: &Self| -> Result<SavedCatalog> {
+            Ok(state.connection.query_row(
+                "SELECT catalog_id,catalog_sequence,catalog_hash,incarnation FROM gateway WHERE gateway_id=?1",
+                [store.gateway_id()],
+                |r| Ok((r.get(0)?, unsigned(r.get(1)?), r.get(2)?, r.get(3)?)),
+            )?)
+        };
+        let saved = read_saved(self)?;
+        let known = match (&saved.0, saved.1, &saved.2) {
+            (Some(id), sequence, Some(hash)) => Some(CatalogVersion {
+                id: Incarnation::from_bytes(
+                    id.as_slice()
+                        .try_into()
+                        .map_err(|_| invariant("a saved catalog identity is invalid"))?,
+                ),
+                sequence,
+                hash: Digest::from_bytes(
+                    hash.as_slice()
+                        .try_into()
+                        .map_err(|_| invariant("a saved catalog hash is invalid"))?,
+                ),
+            }),
+            _ => None,
+        };
+        let Some(view) = store.catalog(known)? else {
+            return self.observe_gateway_incarnation(store.gateway_id(), incarnation);
+        };
+        self.transaction(|state| {
+            if read_saved(state)? != saved {
+                return Err(invariant("the gateway changed during catalog verification"));
+            }
+            let changed=if known.is_some() && view.agrees {
+                state.connection.execute("UPDATE gateway SET incarnation=?2 WHERE gateway_id=?1",params![store.gateway_id(),incarnation.as_slice()])?;
+                false
+            } else {
+                let changed=state.observe_gateway_incarnation(store.gateway_id(),incarnation)?;
+                if known.is_some() && !view.agrees {
+                    state.withdraw(store.gateway_id())?;
+                    true
+                } else {changed}
+            };
+            state.connection.execute("UPDATE gateway SET catalog_id=?2,catalog_sequence=?3,catalog_hash=?4 WHERE gateway_id=?1",
+                params![store.gateway_id(),view.version.id.as_bytes(),signed(view.version.sequence),view.version.hash.as_bytes()])?;
+            Ok(changed)
+        })
+    }
+
     pub fn observe_gateway_incarnation(
         &self,
         gateway_id: &str,
