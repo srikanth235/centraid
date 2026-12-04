@@ -25,6 +25,6 @@
 | iOS | Wire types | `swift-protobuf` | Generated in Xcode pre-build phase |
 | Both | End-to-end flows | Maestro (`MAESTRO_VERSION=2.6.1`) | Shared flows under `mobile/maestro/flows/` |
 
-## Static sites (pinned in `package.json` / `bun.lock`)
+## Static sites
 
-Only the two static web sites (`scripts/docs-site`, `scripts/home-site`) use JavaScript packages: `astro`, `jsdom`, and `pagefind`. No formatter, linter, test runner or TypeScript toolchain is installed for repository tooling; see [toolchain.md](toolchain.md).
+The landing site and blank docs route (`scripts/home-site`, `scripts/docs-site`) have no JavaScript package dependencies. No formatter, linter, test runner or TypeScript toolchain is installed for repository tooling; see [toolchain.md](toolchain.md).

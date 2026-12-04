@@ -1,4 +1,0 @@
-# Keep the repository's hoisted dependency layout for the Astro documentation
-# and home-site scripts that run through Node.
-[install]
-linker = "hoisted"

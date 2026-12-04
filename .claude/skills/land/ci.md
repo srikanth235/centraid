@@ -22,14 +22,13 @@ The workflow has `concurrency: group: gate-<PR number, or the ref>` with `cancel
 
 ## `crates/xtask/src/ci.rs`
 
-- It is the `ci-policy` and `lockfile` steps of the gate.
+- It implements the gate's `ci-policy` step.
 - `action_pins` reads every `.yml` under `.github/`. Every `uses:` that is not a local `./` path must end in a 40-hex commit SHA. A tag or branch is a finding with the file and line. Keep the trailing `# vX.Y.Z` comment.
 - `ci-policy` then runs `actionlint`. It is a `SKIP` locally if the binary is missing, and a `FAIL` in CI.
-- `lockfile` checks `bun.lock` (no plain `http:` package URL, integrity markers present). `cargo-deny` enforces Cargo dependency sources.
 
 ## Where the failure detail lives
 
-1. The job log shows the one line per step and, for a failed step, the last line of stderr and the artifact directory. A step that runs a command buffers its output and prints none of it. The `rules`, `doc-links`, `design` and `lockfile` steps, and the pin check of `ci-policy`, do print their findings.
+1. The job log shows the one line per step and, for a failed step, the last line of stderr and the artifact directory. A step that runs a command buffers its output and prints none of it. The `rules`, `doc-links` and `design` steps, and the pin check of `ci-policy`, do print their findings.
 2. When the `gate` job fails it uploads the artifact **`gate-pr-artifacts`** (`target/xtask/**`, kept 7 days). Inside, the paths start at the profile: `pr/test/stderr.log` for the test step, and `pr/<step>/command.txt`, `stdout.log` and `stderr.log` for any command step. `findings.txt` is the evidence for the internal steps. If xtask itself fails to compile there is no artifact: read the job log.
 3. Download it with `gh run download <run-id> -n gate-pr-artifacts`.
 4. `ios` uploads `ios-review` (readable logs and exported screenshots) and `ios-verification` (the full evidence, including `.xcresult` bundles) every time. The separate review archive keeps screenshots accessible without downloading the raw result bundles. `engine` uploads nothing, so its detail is the job log. `android` uploads `android-room-review-<run-id>` every time with Core Room fixtures, review renderings, capture provenance, and the preserved unit-test JUnit results.

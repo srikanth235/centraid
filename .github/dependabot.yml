@@ -30,37 +30,6 @@ updates:
       actions:
         patterns: ["*"]
 
-  # ------------------------------------------------------------ javascript --
-  # The root manifest and bun.lock cover the docs-site toolchain.
-  - package-ecosystem: bun
-    directory: /
-    schedule:
-      interval: weekly
-      day: monday
-      time: "05:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 10
-    # `prefix-development` is deliberately not set: it is documented for the
-    # older ecosystems and its behaviour on `bun` is unverified, and a rejected
-    # key disables the whole config rather than just that line. The dev/prod
-    # split below already separates the two streams.
-    commit-message:
-      prefix: "chore(deps)"
-    groups:
-      # Toolchain churn (lint/format/test/build) is noisy and low-risk to batch.
-      dev-toolchain:
-        dependency-type: development
-        patterns: ["*"]
-      production:
-        dependency-type: production
-        patterns: ["*"]
-        # #587 E25 — Dependabot still proposes every major production update,
-        # but each major gets an attributable PR and the full test suite gets
-        # to accept or reject it. The grouped #565 bump hid several independent
-        # mobile breakages in one lockfile diff; patch/minor updates retain the
-        # low-noise batch.
-        update-types: ["minor", "patch"]
-
   # ----------------------------------------------------------------- cargo --
   # One workspace; Cargo.lock lives at the repository root.
   - package-ecosystem: cargo
