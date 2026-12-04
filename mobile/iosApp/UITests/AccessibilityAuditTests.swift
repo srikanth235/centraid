@@ -246,6 +246,7 @@ final class AccessibilityAuditTests: XCTestCase {
         switch screen {
         case "People Add": fieldIdentifier = "field/name"
         case "Reminders Add": fieldIdentifier = "field/quick"
+        case "Money Add": fieldIdentifier = "field/amount"
         default: fieldIdentifier = "field/title"
         }
         let primaryField = app.el(fieldIdentifier)
