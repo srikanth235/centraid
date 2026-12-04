@@ -128,11 +128,6 @@ const SHA256_ALLOWED: &[(&str, &str)] = &[
          key. It names nothing inside a vault and GitHub's cache is not ours",
     ),
     (
-        "xtask/src/ci.rs",
-        "reads Subresource Integrity markers (`sha512-`, `sha256-`) out of \
-         `bun.lock`. SRI's spelling is the W3C's",
-    ),
-    (
         "assist/src/bundle.rs",
         "the bundle manifest pins each model file by the SHA-256 its publisher states for it (`AssetPin.sha256`), and the adapter lineage carries that base digest; same reason as `core/src/assist/asset.rs`. It hashes nothing inside a vault",
     ),
