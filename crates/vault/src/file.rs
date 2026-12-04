@@ -84,7 +84,7 @@ enum IndexFile {
     Missing,
     /// This build's index file, whole.
     Current,
-    /// Blank, damaged or from an older rung: derived data, so it is founded again.
+    /// Blank, damaged or from a different rung: derived data, so it is founded again.
     Stale,
     /// A database that is not ours: refused, never overwritten.
     Foreign(i64),
