@@ -68,12 +68,14 @@ pub fn content_files(vault: &Vault) -> Result<Vec<ContentFile>> {
 /// # Errors
 /// As [`content_files`].
 pub fn content_files_on(connection: &rusqlite::Connection) -> Result<Vec<ContentFile>> {
+    validate_renters(connection)?;
     type Row = (
         Vec<u8>,
         i64,
         Option<String>,
         Option<String>,
         Option<i64>,
+        bool,
         bool,
     );
     let rows: Vec<Row> = (|| -> rusqlite::Result<Vec<Row>> {
@@ -89,18 +91,20 @@ pub fn content_files_on(connection: &rusqlite::Connection) -> Result<Vec<Content
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
+                row.get(6)?,
             ))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
     })()?;
     let mut out = Vec::with_capacity(rows.len());
-    for (hash_bytes, size, variant, media_type, created_at_ms, sealed) in rows {
+    for (hash_bytes, size, variant, media_type, created_at_ms, sealed, forbid_metered) in rows {
         let hash = crate::blob::encode_hash(&hash_bytes);
         let h = PlaintextHash::from_hex(&hash)
             .map_err(|_| invariant(format!("a blob's hash `{hash}` cannot be named")))?;
         let len = u64::try_from(size)
             .map_err(|_| invariant(format!("blob `{hash}` has a negative size")))?;
-        let (media_type, variant, video) = read_as(media_type, variant, sealed);
+        let (media_type, variant, _) = read_as(media_type, variant, sealed);
+        let video = forbid_metered;
         out.push(ContentFile {
             h,
             len,
@@ -119,26 +123,16 @@ pub fn content_files_on(connection: &rusqlite::Connection) -> Result<Vec<Content
 /// The query behind [`content_files_on`]: one row per blob,
 /// `(hash, size, variant, media type, taken, sealed)`.
 fn select_files() -> String {
-    format!(
-        "SELECT b.hash, b.size,
-                (SELECT variant FROM derivative WHERE out = b.hash LIMIT 1) AS variant,
-                COALESCE((SELECT media_type FROM derivative WHERE out = b.hash LIMIT 1),
-                         (SELECT media_type FROM photo WHERE blob = b.hash LIMIT 1),
-                         (SELECT media_type FROM document WHERE blob = b.hash LIMIT 1),
-                         (SELECT media_type FROM revision_blob WHERE blob = b.hash AND media_type IS NOT NULL LIMIT 1)),
-                COALESCE((SELECT p.taken_at FROM derivative dv JOIN photo p ON p.blob = dv.blob
-                           WHERE dv.out = b.hash LIMIT 1),
-                         (SELECT created_at FROM derivative WHERE out = b.hash LIMIT 1),
-                         (SELECT COALESCE(p.taken_at, e.created_at) FROM photo p JOIN entity e ON e.id = p.id
-                           WHERE p.blob = b.hash LIMIT 1),
-                         (SELECT e.created_at FROM document d JOIN entity e ON e.id = d.id
-                           WHERE d.blob = b.hash LIMIT 1),
-                         (SELECT r.at FROM revision_blob rb JOIN revision r ON r.entity_id = rb.entity_id AND r.seq = rb.seq
-                           WHERE rb.blob = b.hash LIMIT 1)),
-                {sealed}
-           FROM blob b",
-        sealed = crate::blob::sealed_condition("b.hash"),
-    )
+    format!("{OWNER_CTE}
+        SELECT b.hash,b.size,
+         (SELECT variant FROM derivative WHERE out=b.hash LIMIT 1) AS variant,
+         COALESCE((SELECT media_type FROM all_owners WHERE hash=b.hash ORDER BY is_sealed DESC,owner_kind DESC LIMIT 1),'application/octet-stream'),
+         COALESCE((SELECT max(p.taken_at) FROM derivative d JOIN photo p ON p.blob=d.blob OR p.motion_blob=d.blob WHERE d.out=b.hash),
+                  (SELECT max(created_at) FROM derivative WHERE out=b.hash),
+                  (SELECT max(priority_ts_ms) FROM all_owners WHERE hash=b.hash)),
+         EXISTS(SELECT 1 FROM all_owners WHERE hash=b.hash AND is_sealed=1),
+         EXISTS(SELECT 1 FROM all_owners WHERE hash=b.hash AND is_video=1 AND is_sealed=0)
+        FROM blob b")
 }
 
 /// What the vault reads a file as. A sealed file is read as opaque bytes whatever else names its
@@ -379,4 +373,220 @@ mod tests {
         assert_eq!(files[2].h, moon_thumb);
         assert_eq!(files[2].created_at, "1969-07-20T20:17:40.000Z");
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobOwner {
+    pub owner_id: [u8; 16],
+    pub slot: String,
+    pub hash: PlaintextHash,
+    pub owner_kind: u8,
+    pub media_type: String,
+    pub is_video: bool,
+    pub is_sealed: bool,
+    pub priority_ts_ms: i64,
+}
+
+const OWNER_CTE: &str = "WITH owners AS (
+ SELECT d.id owner_id,'blob' slot,d.blob hash,0 owner_kind,d.media_type media_type,
+        lower(d.media_type) LIKE 'video/%' is_video,0 is_sealed,e.created_at priority_ts_ms
+ FROM document d JOIN entity e ON e.id=d.id
+ UNION ALL
+ SELECT n.note_id,'asset:'||lower(hex(n.id)),n.blob,1,n.media_type,
+        lower(n.media_type) LIKE 'video/%',0,e.created_at
+ FROM note_asset n JOIN entity e ON e.id=n.note_id
+ UNION ALL
+ SELECT p.id,'blob',p.blob,2,p.media_type,p.form='video',0,COALESCE(p.taken_at,e.created_at)
+ FROM photo p JOIN entity e ON e.id=p.id
+ UNION ALL
+ SELECT p.id,'motion',p.motion_blob,2,'image/live-photo',0,0,COALESCE(p.taken_at,e.created_at)
+ FROM photo p JOIN entity e ON e.id=p.id WHERE p.motion_blob IS NOT NULL
+ UNION ALL
+ SELECT f.item_id,'field:'||lower(hex(f.id)),f.value_blob,3,'application/octet-stream',0,1,e.created_at
+ FROM locker_item_field f JOIN entity e ON e.id=f.item_id WHERE f.value_blob IS NOT NULL
+ UNION ALL
+ SELECT p.id,'avatar',p.avatar,4,'image/jpeg',0,0,e.created_at
+ FROM person p JOIN entity e ON e.id=p.id WHERE p.avatar IS NOT NULL
+ UNION ALL
+ SELECT a.thread_id,'message:'||a.ordinal||':'||a.position,a.thumb,5,'image/jpeg',0,0,e.created_at
+ FROM message_attachment a JOIN entity e ON e.id=a.thread_id WHERE a.thumb IS NOT NULL
+ UNION ALL
+ SELECT r.entity_id,'revision:'||r.seq||':'||r.slot,r.blob,6,
+        CASE WHEN r.slot LIKE 'field:%' THEN 'application/octet-stream' ELSE COALESCE(r.media_type,'application/octet-stream') END,
+        r.slot NOT LIKE 'field:%' AND r.slot NOT LIKE '%motion%' AND lower(COALESCE(r.media_type,'')) LIKE 'video/%',
+        r.slot LIKE 'field:%',v.at
+ FROM revision_blob r JOIN revision v ON v.entity_id=r.entity_id AND v.seq=r.seq
+), all_owners AS (
+ SELECT * FROM owners
+ UNION ALL
+ SELECT o.owner_id,'preview:'||o.slot||':'||d.variant,d.out,7,COALESCE(d.media_type,'image/jpeg'),0,0,o.priority_ts_ms
+ FROM derivative d JOIN owners o ON o.hash=d.blob WHERE d.out IS NOT NULL AND o.is_sealed=0
+)
+";
+const OWNER_SELECT: &str = "SELECT owner_id,slot,hash,owner_kind,media_type,is_video,is_sealed,priority_ts_ms FROM all_owners";
+
+fn read_owner(row: &rusqlite::Row<'_>) -> rusqlite::Result<BlobOwner> {
+    let owner: Vec<u8> = row.get(0)?;
+    let hash: Vec<u8> = row.get(2)?;
+    let conversion = |column| {
+        rusqlite::Error::InvalidColumnType(
+            column,
+            "blob identity".into(),
+            rusqlite::types::Type::Blob,
+        )
+    };
+    Ok(BlobOwner {
+        owner_id: owner.as_slice().try_into().map_err(|_| conversion(0))?,
+        slot: row.get(1)?,
+        hash: PlaintextHash::from_bytes(hash.as_slice().try_into().map_err(|_| conversion(2))?),
+        owner_kind: row.get(3)?,
+        media_type: row.get(4)?,
+        is_video: row.get(5)?,
+        is_sealed: row.get(6)?,
+        priority_ts_ms: row.get(7)?,
+    })
+}
+
+pub fn owners_for_hash(
+    connection: &rusqlite::Connection,
+    hash: &PlaintextHash,
+) -> Result<Vec<BlobOwner>> {
+    let mut statement = connection.prepare(&owners_for_hash_query())?;
+    Ok(statement
+        .query_map([hash.as_bytes().as_slice()], read_owner)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn owners_for_hash_query() -> String {
+    let mut query = format!("{OWNER_CTE}{OWNER_SELECT}");
+    for (needle, column, has_where) in [
+        (
+            "FROM document d JOIN entity e ON e.id=d.id",
+            "d.blob",
+            false,
+        ),
+        (
+            "FROM note_asset n JOIN entity e ON e.id=n.note_id",
+            "n.blob",
+            false,
+        ),
+        (
+            "FROM photo p JOIN entity e ON e.id=p.id\n UNION ALL",
+            "p.blob",
+            false,
+        ),
+        (
+            "FROM photo p JOIN entity e ON e.id=p.id WHERE p.motion_blob IS NOT NULL",
+            "p.motion_blob",
+            true,
+        ),
+        (
+            "FROM locker_item_field f JOIN entity e ON e.id=f.item_id WHERE f.value_blob IS NOT NULL",
+            "f.value_blob",
+            true,
+        ),
+        (
+            "FROM person p JOIN entity e ON e.id=p.id WHERE p.avatar IS NOT NULL",
+            "p.avatar",
+            true,
+        ),
+        (
+            "FROM message_attachment a JOIN entity e ON e.id=a.thread_id WHERE a.thumb IS NOT NULL",
+            "a.thumb",
+            true,
+        ),
+        (
+            "FROM revision_blob r JOIN revision v ON v.entity_id=r.entity_id AND v.seq=r.seq",
+            "r.blob",
+            false,
+        ),
+    ] {
+        let conjunction = if has_where { "AND" } else { "WHERE" };
+        let predicate = format!(
+            "{conjunction} ({column}=?1 OR {column} IN(SELECT blob FROM derivative WHERE out=?1))"
+        );
+        if needle.ends_with("\n UNION ALL") {
+            let base = needle.trim_end_matches("\n UNION ALL");
+            query = query.replace(needle, &format!("{base} {predicate}\n UNION ALL"));
+        } else {
+            query = query.replace(needle, &format!("{needle} {predicate}"));
+        }
+    }
+    query = query
+        .replace(" JOIN entity e ON", " CROSS JOIN entity e ON")
+        .replace(" JOIN revision v ON", " CROSS JOIN revision v ON");
+    format!("{query} WHERE hash=?1")
+}
+
+pub fn all_owners(connection: &rusqlite::Connection) -> Result<Vec<BlobOwner>> {
+    validate_renters(connection)?;
+    let mut statement = connection.prepare(&format!("{OWNER_CTE}{OWNER_SELECT}"))?;
+    Ok(statement
+        .query_map([], read_owner)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn visit_owners(
+    connection: &rusqlite::Connection,
+    mut visit: impl FnMut(BlobOwner) -> Result<()>,
+) -> Result<()> {
+    validate_renters(connection)?;
+    let mut statement = connection.prepare(&format!("{OWNER_CTE}{OWNER_SELECT}"))?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        visit(read_owner(row)?)?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlobPolicy {
+    pub tier: u8,
+    pub must_backup: bool,
+    pub forbid_metered: bool,
+    pub priority_ts_ms: i64,
+}
+
+pub fn policy_for_owners(owners: &[BlobOwner], exclude_videos: bool) -> BlobPolicy {
+    let forbid_metered = owners
+        .iter()
+        .any(|owner| owner.is_video && !owner.is_sealed);
+    let required = owners.is_empty()
+        || owners
+            .iter()
+            .any(|owner| owner.owner_kind != 2 || !owner.is_video || owner.is_sealed);
+    BlobPolicy {
+        tier: owners
+            .iter()
+            .map(|owner| match owner.owner_kind {
+                7 => 0,
+                2 => 2,
+                _ => 1,
+            })
+            .min()
+            .unwrap_or(1),
+        must_backup: !exclude_videos || required,
+        forbid_metered,
+        priority_ts_ms: owners
+            .iter()
+            .map(|owner| owner.priority_ts_ms)
+            .max()
+            .unwrap_or(0),
+    }
+}
+
+pub fn validate_renters(connection: &rusqlite::Connection) -> Result<()> {
+    let mut supported = RENTERS
+        .iter()
+        .map(|(table, column, _)| (table.to_string(), column.to_string()))
+        .collect::<std::collections::BTreeSet<_>>();
+    supported.insert(("derivative".to_owned(), "out".to_owned()));
+    for (table, column) in renting_columns(connection)? {
+        if !supported.contains(&(table.clone(), column.clone())) {
+            return Err(invariant(format!(
+                "backup has no owner for {table}.{column}"
+            )));
+        }
+    }
+    Ok(())
 }

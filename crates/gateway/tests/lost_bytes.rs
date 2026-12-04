@@ -1,4 +1,4 @@
-//! A ROW WHOSE BYTES ARE GONE (`CGW4`, #1080, #1212).
+//! A ROW WHOSE BYTES ARE GONE (`CGW5`, #1080, #1212).
 //!
 //! The object index lives in `state.db` and the bytes in `packs/`, so the two
 //! can disagree behind the gateway's back: a member removing a `.pack` file, a

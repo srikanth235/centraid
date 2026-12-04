@@ -49,16 +49,15 @@ centraid-identity = { path = "../identity" }
 # THE VAULT IDENTITY KEY'S TYPE, which signs every head, delete, undo, claim
 # and pairing (#1191, E1). Already linked through `centraid-identity`.
 ed25519-dalek.workspace = true
-# THE PHONE'S HALF OF THE GATEWAY PROTOCOL (#1080, #1191): the pinned HTTPS client
+# THE PHONE'S HALF OF THE GATEWAY PROTOCOL (#1080, #1191): the authenticated QUIC client
 # and the rules' own vocabulary — the pairing payload's parser, the claim's
 # preimage, the refusal codes — so a phone and a gateway cannot disagree about
 # either. The client feature alone: a phone links no listener, no SQLite of the
-# gateway's and no certificate minting.
+# gateway's.
 centraid-gateway = { path = "../gateway", default-features = false, features = [
   "client",
 ] }
-# THE SEALED FORMAT (#1080, `centraid-sealed/2`): a part is sealed straight
-# into the spool, and a fetched one opened and checked against its hash.
+# Backup objects are sealed in bounded memory and authenticated before use.
 centraid-media = { path = "../media" }
 # A library item is hashed as it streams through the stage door; BLAKE3 is the
 # one hash (D-1025-S4-1).
@@ -66,7 +65,7 @@ blake3.workspace = true
 sha2.workspace = true
 # A vault id is hex in the ledger and on the wire.
 hex.workspace = true
-# The staging area's budget is a tenth of the free space on its volume (`statvfs`).
+# Export temporary files use the volume's free-space budget (`statvfs`).
 rustix.workspace = true
 # A bundle frame's bytes, handed to the gateway client from memory.
 bytes.workspace = true
@@ -95,6 +94,7 @@ zeroize = "1"
 tracing.workspace = true
 
 [dev-dependencies]
+centraid-vault = { path = "../vault", features = ["backup-test-support"] }
 rusqlite.workspace = true
 serde_json.workspace = true
 jiff.workspace = true

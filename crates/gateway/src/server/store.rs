@@ -1,4 +1,4 @@
-//! THE OBJECTS, AS APPEND-ONLY PACKFILES (`CGW4`, #1212, spec §4).
+//! THE OBJECTS, AS APPEND-ONLY PACKFILES (`CGW5`, #1212, spec §4).
 //!
 //! `packs/<vault hex>/<pack hex>.pack`: sealed objects appended sequentially
 //! into per-vault packfiles, addressed by `(pack_id, pack_offset, size)` in
@@ -847,7 +847,7 @@ impl PackStaging {
         }
         self.committed_len = payload_offset.saturating_add(active.written);
         #[cfg(feature = "test-harness")]
-        self.knobs.staged(active.written);
+        self.knobs.staged(active.written).await;
         Ok(Some((computed, active.written, payload_offset)))
     }
 

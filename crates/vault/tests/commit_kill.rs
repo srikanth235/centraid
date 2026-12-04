@@ -120,5 +120,36 @@ fn a_process_killed_mid_commit_loses_the_commit_and_opens_clean() {
         ROWS,
         "a commit that returned is whole after the kill"
     );
+    let vault = Vault::open(dir.join("vault.db")).expect("opens durable commit");
+    let ledger =
+        centraid_vault::backup::state::DeviceState::open_beside(vault.path()).expect("ledger");
+    let writes = vault
+        .read(centraid_vault::clock::writes_and_written_at)
+        .expect("vault writes")
+        .0 as u64;
+    assert!(
+        ledger.applied_vault_writes().expect("ledger writes") < writes,
+        "SIGKILL hit after vault commit and before ledger commit"
+    );
+    assert!(
+        ledger
+            .reconcile_from_vault(&vault)
+            .expect("repairs interrupted ledger commit")
+    );
+    assert_eq!(
+        ledger.applied_vault_writes().expect("applied writes"),
+        writes
+    );
+    let reads =
+        centraid_vault::testdoor::backup_blob_read_probe(&vault).expect("guards blob scans");
+    assert!(
+        !ledger
+            .reconcile_from_vault(&vault)
+            .expect("the next normal wake is incremental")
+    );
+    assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 0);
+    centraid_vault::testdoor::clear_backup_blob_read_probe(&vault).expect("removes guard");
+    drop(ledger);
+    vault.finish().expect("closes repaired vault");
     let _ = std::fs::remove_dir_all(&dir);
 }

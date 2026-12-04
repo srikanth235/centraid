@@ -1,5 +1,8 @@
 package dev.centraid.android.screens.words
 
+import centraid.core.v1.WordsDismissed
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.DisposableEffect
 import dev.centraid.android.kit.SecureWindow
 import android.Manifest
 import android.content.pm.PackageManager
@@ -41,6 +44,14 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 internal fun WordsEnterPage(state: WordsEnterState, onEvent: (WordsEnterEvent) -> Unit) {
+    val latestState = rememberUpdatedState(state)
+    val latestEvent = rememberUpdatedState(onEvent)
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!latestState.value.finished) latestEvent.value(WordsEnterEvent(dismissed = WordsDismissed()))
+        }
+    }
+
     SecureWindow(state.secure)
     NoAutofill()
     val context = LocalContext.current

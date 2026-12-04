@@ -17,6 +17,16 @@ message NeededBytes {
   uint64 size = 3;
   // The BLAKE3 the staged bytes must match, 64 hex characters.
   string content_hash = 4;
+  string source_key = 5;
+  string version_token = 6;
+  string paired_role = 7;
+  uint64 resume_offset = 8;
+  bytes prefix_hash = 9;
+  bytes boundary_hash = 10;
+  bool allow_network = 11;
+  uint64 quantum_bytes = 12;
+  uint32 stream_lane = 13;
+  bool derivatives_only = 14;
 }
 
 // ---------------------------------------------------------------------------
@@ -41,7 +51,7 @@ message RollPage {
 
 // OPEN ONE RESOURCE FROM THE LIBRARY AND STREAM IT THROUGH THE STAGE DOOR, with
 // `source = OS_LIBRARY` and its `ref` as `os_ref` (no second copy: the core hashes
-// and, when a gateway is paired and the spool has room, seals in the same stream).
+// and seals admitted chunks through the bounded in-memory upload pipeline).
 // `allow_network` lets an original that lives only in iCloud be downloaded. When
 // `changed_in_place`, BEFORE staging the shell asks the core which asset the ref was
 // last backed up as (`library_assets`) and answers it as `prior_*`. Answer
@@ -54,6 +64,14 @@ message LibraryStage {
   // ordinary walk, when the library may not know the length before it is read.
   string media_type = 4;
   uint64 byte_size = 5;
+  string source_key = 6;
+  string version_token = 7;
+  string paired_role = 8;
+  uint64 resume_offset = 9;
+  bytes prefix_hash = 10;
+  bytes boundary_hash = 11;
+  uint64 quantum_bytes = 12;
+  uint32 stream_lane = 13;
 }
 
 // RENDER the thumbnail and preview of the original `ref` names as the platform draws
@@ -73,4 +91,6 @@ message StreamLibrary {
 
 message LibraryStreamed {
   uint32 landed = 1;
+  // Bytes delivered during this call, including a yielded unfinished file.
+  uint64 progressed_bytes = 2;
 }

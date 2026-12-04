@@ -831,7 +831,7 @@ impl Backup {
         // cannot help, so the page's one action is the way back, pairing it again. The same pairing
         // page as "Add backup device", worded for what it does here.
         let all_pair_again = !destinations.is_empty() && destinations.iter().all(|d| d.pair_again);
-        let add_label = if frozen {
+        let add_label = if frozen || (!destinations.is_empty() && !all_pair_again) {
             String::new()
         } else if all_pair_again {
             words::backup_dest_pair_again(locale)

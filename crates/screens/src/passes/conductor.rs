@@ -1,45 +1,3 @@
-//! THE CONDUCTOR: when a pass runs, over which vaults, in which rounds, and what
-//! the shell is asked to do around it (#1080 "The phone core"; #1135).
-//!
-//! A pass is one `drain` through the core: it takes a snapshot if one is due,
-//! then runs the engine over every reachable gateway under the member's rule
-//! until the deadline, and answers what the gateways confirmed and which bundle
-//! files the OS is to upload (#1209). Everything about WHEN is here, as a state
-//! machine with no I/O: each input (a trigger, a finished call, a timer) returns
-//! the [`Action`]s the pass service performs, and the service feeds the answers
-//! back. The Backup screen reads [`Facts`] from the same object.
-//!
-//! ## Two rules it keeps that are not obvious
-//!
-//! * **A second pass on a vault whose pass is running is REFUSED, not queued**
-//!   ([`Pass::Busy`]). The triggers fire together all the time (the app becomes
-//!   active while a background window is still running) and a pass already
-//!   running moves what the second would have. It is also the core's own rule
-//!   (`phone.proto`). The one exception is a pass that is OWED a snapshot
-//!   (`Reason::wants_snapshot`): it waits for the running one, inside its
-//!   budget, because a lost snapshot is a promise not kept.
-//! * **The next window is asked for on every path**, refusals included: a
-//!   `BGTaskRequest` is one-shot, and a pass that only resubmitted on success
-//!   would stop for good the first time the gateway was off.
-//!
-//! ## One vault
-//!
-//! A phone holds one vault in v0 (#1209, R1). The conductor drives the first
-//! held vault that can be drained: a RESTING holding (no core) and a FROZEN one
-//! (moved to another phone) are skipped, because waking one opens SQLite inside
-//! a background window and the gateway refuses the other's writes. "No
-//! deadline" (`0`) is passed through.
-//!
-//! ## A pass may take more than one round
-//!
-//! When the core names items whose bytes only the OS library holds
-//! ([`Answer::need_bytes`]), the shell streams them in ([`Action::Stream`]) and
-//! the pass runs again inside the same budget, and only while the ask changes or
-//! the last round moved objects, so a library that will not produce a photograph
-//! cannot spin. A scheduled or background window still ends at [`MAX_ROUNDS`];
-//! `"Back up now"` loops across as many distinct batches as the library has,
-//! capping only identical repeating asks at [`MAX_ROUNDS`].
-
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -50,26 +8,11 @@ use super::conditions::{Conditions, Link, Reason};
 use super::rule::Rules;
 use crate::strings::{self, Locale};
 
-/// No deadline: the member is watching and the pass runs until the spool is empty.
 pub const FOREGROUND_DEADLINE_MS: u64 = 0;
-/// Five seconds: a burst of typing is one pass, and a member who writes
-/// something and locks the phone has it moving before they put it down. A
-/// commit or a link change inside the window arms ONE timer for its end, so the
-/// last of a burst is moved without a pass per keystroke.
-pub const DEBOUNCE: Duration = Duration::from_secs(5);
-/// Passes (the first and its rounds of "stream what was asked, pass again") a
-/// bounded window or a stalled identical ask may take.
-pub const MAX_ROUNDS: u32 = 8;
-/// Safety ceiling on total rounds inside a single `"Back up now"` run so a
-/// pathological core cannot loop forever even with changing asks.
-const MAX_BACK_UP_NOW_ROUNDS: u32 = 100_000;
-/// Below this much budget a further round would be killed mid-part.
+pub const DEBOUNCE: Duration = Duration::from_millis(1_500);
+pub const MAX_STALENESS: Duration = Duration::from_secs(10);
 pub const MIN_ROUND_MS: u64 = 2_000;
-/// What the app is granted after leaving the screen: under the ~30 seconds iOS
-/// grants a background task, with room for the part in flight to finish.
 pub const BACKGROUND_GRACE_MS: u64 = 20_000;
-/// The window name the shell is told ended when the pass of a background entry
-/// ends, so it can release the grace it holds.
 pub const BACKGROUND_WINDOW: &str = "entered-background";
 /// What an unanswered count of the OS's unfinished tasks is read as: full, so nothing is enqueued
 /// on a guess.
@@ -131,6 +74,7 @@ pub struct Answer {
     pub confirmed_parts: u32,
     pub waiting_bytes_parts: u32,
     pub need_bytes: Vec<wire::NeedBytes>,
+    pub restore_more: bool,
     /// When the gateway says the vault moved; set only with [`Stopped::Moved`].
     pub moved_at_ms: Option<i64>,
 }
@@ -139,7 +83,15 @@ impl Answer {
     /// Whether this pass left the spool empty.
     #[must_use]
     pub fn drained(&self) -> bool {
-        self.stopped == Stopped::Empty
+        self.stopped == Stopped::Empty && !self.restore_more
+    }
+
+    fn streamable(&self) -> impl Iterator<Item = &wire::NeedBytes> {
+        self.need_bytes.iter().filter(|need| {
+            self.stopped == Stopped::Empty
+                || (!need.source_key.is_empty()
+                    && !matches!(self.stopped, Stopped::Deadline | Stopped::Moved))
+        })
     }
 }
 
@@ -200,9 +152,15 @@ impl Drained {
                     need_bytes: response
                         .need_bytes
                         .iter()
-                        .filter(|need| need.content_hash.len() == 32)
+                        .filter(|need| {
+                            need.content_hash.len() == 32
+                                || (need.content_hash.is_empty()
+                                    && !need.source_key.is_empty()
+                                    && !need.os_ref.is_empty())
+                        })
                         .cloned()
                         .collect(),
+                    restore_more: response.restore_more,
                     moved_at_ms: None,
                 })
             }
@@ -213,6 +171,7 @@ impl Drained {
                 confirmed_parts: 0,
                 waiting_bytes_parts: 0,
                 need_bytes: Vec::new(),
+                restore_more: false,
                 moved_at_ms: Some(*at_ms),
             }),
             Self::Unavailable => Pass::Unavailable,
@@ -286,7 +245,7 @@ impl Registration {
 /// strings**: the Backup screen words them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Facts {
-    /// A "Back up now" run is in progress (the walk of the roll included).
+    /// A "Back up now" run is in progress.
     pub backing_up: bool,
     /// Any run is in progress.
     pub running: bool,
@@ -307,11 +266,12 @@ pub struct Facts {
 /// Work the pass service performs for the conductor.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    /// Walk the camera roll to its end (`CameraRoll{IMPORT_NOW}`), then
-    /// [`Conductor::walked`].
-    Walk,
     /// One `drain` on `vault`, then [`Conductor::drained`].
     Drain {
+        vault: String,
+        request: wire::DrainRequest,
+    },
+    FlushRecords {
         vault: String,
         request: wire::DrainRequest,
     },
@@ -348,8 +308,7 @@ pub enum Action {
 enum Stage {
     /// About to take the vault's turn.
     Start,
-    /// A snapshot is owed and a pass is running: waiting for it.
-    Idle,
+    Records,
     /// A pass is in flight.
     Draining,
     /// Waiting for the stream lane / the OS library.
@@ -360,10 +319,7 @@ enum Stage {
 struct Cur {
     vault: String,
     started: u64,
-    asked: BTreeSet<Vec<u8>>,
-    rounds: u32,
-    same_ask_rounds: u32,
-    no_progress_rounds: u32,
+    recent_asks: VecDeque<BTreeSet<(Vec<u8>, String, String)>>,
     stage: Stage,
     /// The latest outcome of this vault's run: the one that is reported.
     outcome: Option<Pass>,
@@ -377,7 +333,6 @@ struct Run {
     vaults: Vec<String>,
     at: usize,
     each: u64,
-    walking: bool,
     cur: Option<Cur>,
     outcomes: Vec<Outcome>,
 }
@@ -396,10 +351,9 @@ struct Inner {
     moved: BTreeSet<String>,
     registration: Option<Registration>,
     last_commit: Option<u64>,
-    commit_armed: bool,
+    dirty_since: Option<u64>,
     last_link: Option<u64>,
     link_armed: bool,
-    walking: bool,
     streaming: Option<u64>,
     stream_queue: VecDeque<u64>,
     inbox: VecDeque<wire::pass_asked::Ask>,
@@ -450,10 +404,9 @@ impl Conductor {
                 moved: BTreeSet::new(),
                 registration: None,
                 last_commit: None,
-                commit_armed: false,
+                dirty_since: None,
                 last_link: None,
                 link_armed: false,
-                walking: false,
                 streaming: None,
                 stream_queue: VecDeque::new(),
                 inbox: VecDeque::new(),
@@ -649,9 +602,17 @@ impl Conductor {
         {
             return out;
         }
+        if reason.wants_snapshot() && inner.dirty_since.take().is_some() {
+            inner.last_commit = None;
+            out.push(Action::CancelTimer {
+                name: COMMIT_TIMER.to_owned(),
+            });
+            out.push(Action::CancelTimer {
+                name: MAX_STALENESS_TIMER.to_owned(),
+            });
+        }
         let id = inner.next_run;
         inner.next_run += 1;
-        let walking = reason.walks_first();
         inner.runs.insert(
             id,
             Run {
@@ -661,7 +622,6 @@ impl Conductor {
                 vaults: Vec::new(),
                 at: 0,
                 each: 0,
-                walking,
                 cur: None,
                 outcomes: Vec::new(),
             },
@@ -670,61 +630,35 @@ impl Conductor {
             out.push(Action::LongRun(true));
         }
         out.push(Action::Changed);
-        if walking {
-            // THE ROLL FIRST: "Back up now" means the photograph the member just
-            // took, and the asked pass is what lets its original through. A walk
-            // already running serves every run that asked while it ran.
-            if !inner.walking {
-                inner.walking = true;
-                out.push(Action::Walk);
-            }
-        } else {
-            inner.begin(id, &mut out);
-        }
+        inner.begin(id, &mut out);
         out
     }
 
-    /// The camera roll's walk ended (or failed: the pass runs either way).
-    #[must_use]
-    pub fn walked(&self) -> Vec<Action> {
-        let mut inner = self.lock();
-        let mut out = Vec::new();
-        inner.walking = false;
-        let waiting: Vec<u64> = inner
-            .runs
-            .iter()
-            .filter(|(_, run)| run.walking)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in waiting {
-            if let Some(run) = inner.runs.get_mut(&id) {
-                run.walking = false;
-            }
-            inner.begin(id, &mut out);
-        }
-        out
-    }
-
-    /// A commit landed. **Debounced**: the first runs, one inside the window
-    /// arms one timer for its end.
     #[must_use]
     pub fn commit_landed(&self) -> Vec<Action> {
         let mut inner = self.lock();
         let now = inner.now();
-        let window = u64::try_from(inner.debounce.as_millis()).unwrap_or(u64::MAX);
-        if let Some(last) = inner.last_commit.filter(|last| now - last < window) {
-            if inner.commit_armed {
-                return Vec::new();
-            }
-            inner.commit_armed = true;
-            return vec![Action::Timer {
-                name: COMMIT_TIMER.to_owned(),
-                after: Duration::from_millis(window - (now - last)),
-            }];
-        }
+        let first = inner.dirty_since.is_none();
+        inner.dirty_since.get_or_insert(now);
         inner.last_commit = Some(now);
-        drop(inner);
-        self.trigger(Reason::AfterCommit, FOREGROUND_DEADLINE_MS)
+        let debounce = inner.debounce;
+        if debounce.is_zero() {
+            inner.dirty_since = None;
+            inner.last_commit = None;
+            drop(inner);
+            return self.trigger(Reason::AfterCommit, FOREGROUND_DEADLINE_MS);
+        }
+        let mut actions = vec![Action::Timer {
+            name: COMMIT_TIMER.to_owned(),
+            after: debounce,
+        }];
+        if first {
+            actions.push(Action::Timer {
+                name: MAX_STALENESS_TIMER.to_owned(),
+                after: MAX_STALENESS,
+            });
+        }
+        actions
     }
 
     /// The radio moved. Only a link that is UP is worth a pass, and a link that
@@ -762,10 +696,38 @@ impl Conductor {
         let mut inner = self.lock();
         match name {
             COMMIT_TIMER => {
-                inner.commit_armed = false;
-                inner.last_commit = Some(inner.now());
+                if inner.dirty_since.is_none() {
+                    return Vec::new();
+                }
+                let now = inner.now();
+                let elapsed = now.saturating_sub(inner.last_commit.unwrap_or(now));
+                let window = u64::try_from(inner.debounce.as_millis()).unwrap_or(u64::MAX);
+                if elapsed < window {
+                    return vec![Action::Timer {
+                        name: COMMIT_TIMER.to_owned(),
+                        after: Duration::from_millis(window - elapsed),
+                    }];
+                }
+                inner.dirty_since = None;
+                inner.last_commit = None;
                 drop(inner);
-                self.trigger(Reason::AfterCommit, FOREGROUND_DEADLINE_MS)
+                let mut actions = vec![Action::CancelTimer {
+                    name: MAX_STALENESS_TIMER.to_owned(),
+                }];
+                actions.extend(self.trigger(Reason::AfterCommit, FOREGROUND_DEADLINE_MS));
+                actions
+            }
+            MAX_STALENESS_TIMER => {
+                if inner.dirty_since.take().is_none() {
+                    return Vec::new();
+                }
+                inner.last_commit = None;
+                drop(inner);
+                let mut actions = vec![Action::CancelTimer {
+                    name: COMMIT_TIMER.to_owned(),
+                }];
+                actions.extend(self.trigger(Reason::AfterCommit, FOREGROUND_DEADLINE_MS));
+                actions
             }
             LINK_TIMER => {
                 inner.link_armed = false;
@@ -773,26 +735,7 @@ impl Conductor {
                 drop(inner);
                 self.trigger(Reason::Connectivity, FOREGROUND_DEADLINE_MS)
             }
-            _ => {
-                let Some(id) = name
-                    .strip_prefix(IDLE_TIMER)
-                    .and_then(|id| id.parse::<u64>().ok())
-                else {
-                    return Vec::new();
-                };
-                // THE BUDGET RAN OUT WAITING: the running pass is the answer.
-                let mut out = Vec::new();
-                let waiting = inner
-                    .runs
-                    .get(&id)
-                    .and_then(|run| run.cur.as_ref())
-                    .is_some_and(|cur| matches!(cur.stage, Stage::Idle));
-                if waiting {
-                    inner.end_vault(id, Pass::Busy, &mut out);
-                    inner.advance(id, &mut out);
-                }
-                out
-            }
+            _ => Vec::new(),
         }
     }
 
@@ -815,25 +758,40 @@ impl Conductor {
         };
         let pass = drained.pass();
         inner.after_pass(id, pass, &mut out);
-        // A pass that is OWED a snapshot was waiting for this one.
-        inner.wake_idle(vault, &mut out);
         out
     }
 
-    /// The items the core asked for were streamed in; `landed` is how many.
     #[must_use]
-    pub fn streamed(&self, landed: u32) -> Vec<Action> {
+    pub fn records_flushed(&self, vault: &str, drained: &Drained) -> Vec<Action> {
+        let mut inner = self.lock();
+        let mut out = vec![Action::Schedule];
+        let Some(id) = inner.runs.iter().find_map(|(id, run)| {
+            run.cur
+                .as_ref()
+                .is_some_and(|cur| cur.vault == vault && matches!(cur.stage, Stage::Records))
+                .then_some(*id)
+        }) else {
+            return out;
+        };
+        inner.end_vault(id, drained.pass(), &mut out);
+        inner.advance(id, &mut out);
+        out
+    }
+
+    /// A native effect yielded or reached EOF. Byte progress permits the same request again.
+    #[must_use]
+    pub fn streamed(&self, _landed: u32, progressed_bytes: u64) -> Vec<Action> {
         let mut inner = self.lock();
         let mut out = Vec::new();
         let Some(id) = inner.streaming.take() else {
             return out;
         };
-        if landed == 0 {
-            // A FEED THAT LANDED NOTHING ENDS THE PASS AT ONCE.
-            inner.finish_cur(id, &mut out);
-        } else {
-            inner.next_round(id, &mut out);
+        if progressed_bytes > 0
+            && let Some(cur) = inner.runs.get_mut(&id).and_then(|run| run.cur.as_mut())
+        {
+            cur.recent_asks.clear();
         }
+        inner.next_round(id, &mut out);
         inner.pump_stream(&mut out);
         out
     }
@@ -848,7 +806,7 @@ impl Conductor {
 
 pub(crate) const COMMIT_TIMER: &str = "commit";
 pub(crate) const LINK_TIMER: &str = "link";
-pub(crate) const IDLE_TIMER: &str = "idle:";
+pub(crate) const MAX_STALENESS_TIMER: &str = "records-max-age";
 
 impl Inner {
     fn now(&self) -> u64 {
@@ -886,8 +844,7 @@ impl Inner {
         }
     }
 
-    /// The run starts its vaults (after the walk, when it walks): the held list
-    /// is read now, and the budget is divided over it.
+    /// The run reads the held list and divides its budget.
     fn begin(&mut self, id: u64, out: &mut Vec<Action>) {
         let vaults = self.drainable();
         let Some(run) = self.runs.get_mut(&id) else {
@@ -909,7 +866,7 @@ impl Inner {
             Again,
             Finish,
             EndBusy,
-            Idle(u64),
+            FlushRecords(String, wire::DrainRequest),
             Drain(String, wire::DrainRequest),
         }
         loop {
@@ -919,9 +876,6 @@ impl Inner {
                 let Some(run) = self.runs.get_mut(&id) else {
                     return;
                 };
-                if run.walking {
-                    return;
-                }
                 match run.cur.as_mut() {
                     None => match run.vaults.get(run.at).cloned() {
                         None => Step::Finish,
@@ -929,10 +883,7 @@ impl Inner {
                             run.cur = Some(Cur {
                                 vault,
                                 started: now,
-                                asked: BTreeSet::new(),
-                                rounds: 0,
-                                same_ask_rounds: 0,
-                                no_progress_rounds: 0,
+                                recent_asks: VecDeque::new(),
                                 stage: Stage::Start,
                                 outcome: None,
                             });
@@ -942,20 +893,22 @@ impl Inner {
                     Some(cur) => match cur.stage {
                         Stage::Start => {
                             let vault = cur.vault.clone();
-                            if self.busy.contains(&vault) {
+                            if self.busy.contains(&vault) || self.streaming.is_some() {
                                 if run.reason.wants_snapshot() {
-                                    cur.stage = Stage::Idle;
-                                    Step::Idle(run.each)
+                                    cur.stage = Stage::Records;
+                                    Step::FlushRecords(
+                                        vault,
+                                        conditions.request(run.each, run.reason),
+                                    )
                                 } else {
                                     Step::EndBusy
                                 }
                             } else {
                                 cur.stage = Stage::Draining;
-                                cur.rounds = 1;
                                 Step::Drain(vault, conditions.request(run.each, run.reason))
                             }
                         }
-                        Stage::Idle | Stage::Draining | Stage::Streaming => Step::Return,
+                        Stage::Records | Stage::Draining | Stage::Streaming => Step::Return,
                     },
                 }
             };
@@ -967,13 +920,9 @@ impl Inner {
                     return;
                 }
                 Step::EndBusy => self.end_vault(id, Pass::Busy, out),
-                Step::Idle(each) => {
-                    if each > 0 {
-                        out.push(Action::Timer {
-                            name: format!("{IDLE_TIMER}{id}"),
-                            after: Duration::from_millis(each),
-                        });
-                    }
+                Step::FlushRecords(vault, mut request) => {
+                    request.records_only = true;
+                    out.push(Action::FlushRecords { vault, request });
                     return;
                 }
                 Step::Drain(vault, request) => {
@@ -991,7 +940,6 @@ impl Inner {
         let Some(run) = self.runs.get_mut(&id) else {
             return;
         };
-        let reason = run.reason;
         let each = run.each;
         let Some(cur) = run.cur.as_mut() else {
             return;
@@ -1001,47 +949,31 @@ impl Inner {
             self.finish_cur(id, out);
             return;
         };
-        if answer.stopped != Stopped::Empty || answer.need_bytes.is_empty() {
-            self.finish_cur(id, out);
-            return;
-        }
-        let ask: BTreeSet<Vec<u8>> = answer
-            .need_bytes
-            .iter()
-            .map(|need| need.content_hash.clone())
+        let ask: BTreeSet<(Vec<u8>, String, String)> = answer
+            .streamable()
+            .map(|need| {
+                (
+                    need.content_hash.clone(),
+                    need.os_ref.clone(),
+                    need.version_token.clone(),
+                )
+            })
             .collect();
-        if answer.confirmed_parts == 0 {
-            cur.no_progress_rounds += 1;
-        } else {
-            cur.no_progress_rounds = 0;
-        }
-        // THE SAME ASK TWICE IS NO PROGRESS: the library would not produce those
-        // bytes, and asking again would spin the window away, unless the round
-        // moved parts. An original larger than the spool is asked for again, for
-        // its next window, once the last one moved (R-1080-C39), up to MAX_ROUNDS.
-        if ask == cur.asked {
-            if answer.confirmed_parts == 0 {
+        if ask.is_empty() || (answer.confirmed_parts == 0 && cur.recent_asks.contains(&ask)) {
+            if answer.restore_more
+                && answer.stopped == Stopped::Empty
+                && (each == 0 || remaining(each, cur.started, now) > MIN_ROUND_MS)
+            {
+                self.next_round(id, out);
+            } else {
                 self.finish_cur(id, out);
-                return;
             }
-            cur.same_ask_rounds += 1;
-        } else {
-            cur.same_ask_rounds = 1;
-        }
-        let rounds_left = if reason == Reason::BackUpNow {
-            cur.same_ask_rounds < MAX_ROUNDS
-                && cur.no_progress_rounds < MAX_ROUNDS
-                && cur.rounds < MAX_BACK_UP_NOW_ROUNDS
-        } else {
-            cur.rounds < MAX_ROUNDS
-                && cur.same_ask_rounds < MAX_ROUNDS
-                && cur.no_progress_rounds < MAX_ROUNDS
-        };
-        if !rounds_left {
-            self.finish_cur(id, out);
             return;
         }
-        cur.asked = ask;
+        if cur.recent_asks.len() == 8 {
+            cur.recent_asks.pop_front();
+        }
+        cur.recent_asks.push_back(ask);
         let started = cur.started;
         if each > 0 && remaining(each, started, now) <= MIN_ROUND_MS {
             self.finish_cur(id, out);
@@ -1062,7 +994,7 @@ impl Inner {
                 continue;
             };
             let needs = match &cur.outcome {
-                Some(Pass::Ran(answer)) => answer.need_bytes.clone(),
+                Some(Pass::Ran(answer)) => answer.streamable().cloned().collect(),
                 _ => Vec::new(),
             };
             self.streaming = Some(id);
@@ -1093,9 +1025,7 @@ impl Inner {
             return;
         }
         cur.stage = Stage::Draining;
-        cur.rounds += 1;
         let mut request = conditions.request(remaining(each, cur.started, now), reason);
-        // THE SNAPSHOT WAS TAKEN IN THE FIRST ROUND.
         request.wants_snapshot = false;
         self.busy.insert(vault.clone());
         out.push(Action::Drain { vault, request });
@@ -1149,48 +1079,6 @@ impl Inner {
             out.push(Action::LongRun(false));
         }
         out.push(Action::Changed);
-    }
-
-    fn wake_idle(&mut self, vault: &str, out: &mut Vec<Action>) {
-        let now = self.now();
-        let waiting = self.runs.iter().find_map(|(id, run)| {
-            run.cur
-                .as_ref()
-                .is_some_and(|cur| cur.vault == vault && matches!(cur.stage, Stage::Idle))
-                .then_some(*id)
-        });
-        let Some(id) = waiting else {
-            return;
-        };
-        if self.busy.contains(vault) {
-            return;
-        }
-        out.push(Action::CancelTimer {
-            name: format!("{IDLE_TIMER}{id}"),
-        });
-        let conditions = self.conditions();
-        let Some(run) = self.runs.get_mut(&id) else {
-            return;
-        };
-        let each = run.each;
-        let reason = run.reason;
-        let Some(cur) = run.cur.as_mut() else {
-            return;
-        };
-        if each > 0 && remaining(each, cur.started, now) <= MIN_ROUND_MS {
-            // TOO LITTLE LEFT to start a pass that would be killed mid-part.
-            self.end_vault(id, Pass::Busy, out);
-            self.advance(id, out);
-            return;
-        }
-        cur.stage = Stage::Draining;
-        cur.rounds = 1;
-        let request = conditions.request(remaining(each, cur.started, now), reason);
-        self.busy.insert(vault.to_owned());
-        out.push(Action::Drain {
-            vault: vault.to_owned(),
-            request,
-        });
     }
 }
 

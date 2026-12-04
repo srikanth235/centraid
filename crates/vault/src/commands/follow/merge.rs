@@ -424,6 +424,7 @@ struct Tally {
     updated_ids: std::collections::BTreeSet<String>,
 }
 
+#[derive(Clone)]
 struct Record {
     external_id: String,
     device_id: Option<String>,
@@ -575,7 +576,27 @@ fn add(
     origin: &OriginRow,
     record: &Record,
     new_home: Option<&str>,
+    edited_from: Option<&str>,
 ) -> Result<String> {
+    let mut inherited = None;
+    if let Some(source) = edited_from {
+        let source = current(ctx.connection(), map, source)?;
+        let mut rendition = record.clone();
+        for name in [
+            "title",
+            "taken_at",
+            "effective_at",
+            "offset_min",
+            "lat",
+            "lon",
+        ] {
+            if let Some(value) = source.get(name) {
+                rendition.fields.insert(name.to_owned(), value.clone());
+            }
+        }
+        inherited = Some(rendition);
+    }
+    let record = inherited.as_ref().unwrap_or(record);
     // A kind that may not be named (a reading) states no title: the row's is empty, and the
     // table says whether that is allowed.
     let title = record
@@ -637,6 +658,12 @@ fn add(
         ),
         rusqlite::params_from_iter(values),
     )?;
+    if let Some(source) = edited_from {
+        ctx.connection().execute(
+            "UPDATE photo SET edited_from=?2, place_id=(SELECT place_id FROM photo WHERE id=?2) WHERE id=?1",
+            rusqlite::params![id_bytes.as_slice(), crate::id::parse_id_bytes(source)?.as_slice()],
+        )?;
+    }
     (map.settle)(ctx, &id)?;
     merge_children(ctx, map, &id, None, &record.fields)?;
     (map.named)(ctx, &id)?;
@@ -1120,6 +1147,21 @@ fn merge_record(
     let connection = ctx.connection();
     let Some((source_id, entity_id, stated, gone_at)) = source_of(connection, &origin.id, record)?
     else {
+        if map.system == "camera_roll"
+            && let Some(reference) = record.external_id.strip_suffix("#camera")
+        {
+            let original = Record {
+                external_id: reference.to_owned(),
+                ..record.clone()
+            };
+            if let Some((_, Some(id), _, _)) = source_of(connection, &origin.id, &original)?
+                && current(connection, map, &id)?.get("blob") == record.fields.get("blob")
+            {
+                link(ctx, map, origin, record, &id)?;
+                tally.matched += 1;
+                return Ok(());
+            }
+        }
         // A record the vault has not seen: match it conservatively to a prior-device row first,
         // then to another phone's tombstone fingerprint, and only then add one.
         if let Some(id) = match_existing(connection, map, origin, record, ambiguous_in_batch)? {
@@ -1174,7 +1216,16 @@ fn merge_record(
             }
             tally.unchanged += 1;
         } else {
-            let id = add(ctx, map, origin, record, new_home)?;
+            let edited_from = if map.system == "camera_roll" {
+                let camera = Record {
+                    external_id: format!("{}#camera", record.external_id),
+                    ..record.clone()
+                };
+                source_of(connection, &origin.id, &camera)?.and_then(|(_, entity, _, _)| entity)
+            } else {
+                None
+            };
+            let id = add(ctx, map, origin, record, new_home, edited_from.as_deref())?;
             link(ctx, map, origin, record, &id)?;
             tally.added += 1;
             tally.added_ids.insert(id);
@@ -1214,6 +1265,48 @@ fn merge_record(
         tally.restored += 1;
     }
     let now = current(connection, map, &entity_id)?;
+    if map.system == "camera_roll"
+        && ["blob", "motion_blob"]
+            .into_iter()
+            .any(|name| !same(now.get(name), record.fields.get(name)))
+    {
+        let hash = record
+            .fields
+            .get("blob")
+            .and_then(Json::as_str)
+            .unwrap_or_default();
+        let hash = blob::require_hash("blob", hash)?;
+        let motion = record
+            .fields
+            .get("motion_blob")
+            .and_then(Json::as_str)
+            .map(|hash| blob::require_hash("motion_blob", hash))
+            .transpose()?;
+        let ancestor: Option<String> = connection.query_row(
+            "WITH RECURSIVE lineage(id,edited_from,blob,motion_blob) AS (
+                SELECT id,edited_from,blob,motion_blob FROM photo WHERE id=?1
+                UNION ALL
+                SELECT p.id,p.edited_from,p.blob,p.motion_blob FROM photo p JOIN lineage l ON p.id=l.edited_from
+             ) SELECT id FROM lineage WHERE blob=?2 AND motion_blob IS ?3 LIMIT 1",
+            rusqlite::params![crate::id::parse_id_bytes(&entity_id)?.as_slice(), hash.as_slice(), motion.as_ref().map(<[u8;32]>::as_slice)],
+            |row| crate::id::get_id(row, 0),
+        ).optional()?;
+        let target = if let Some(id) = ancestor {
+            tally.matched += 1;
+            id
+        } else {
+            let id = add(ctx, map, origin, record, new_home, Some(&entity_id))?;
+            tally.added += 1;
+            tally.added_ids.insert(id.clone());
+            id
+        };
+        let statement = Json::Object(statement_fields(connection, map, None, &record.fields)?);
+        connection.execute(
+            "UPDATE source SET entity_id=?2,stated=?3,stated_title=?4,seen_at=?5,gone_at=NULL WHERE id=?1",
+            rusqlite::params![crate::id::parse_id_bytes(&source_id)?.as_slice(),crate::id::parse_id_bytes(&target)?.as_slice(),statement.to_string(),stated_title(&statement),ctx.now_ms],
+        )?;
+        return Ok(());
+    }
     let mut writes: Vec<(&str, &Json)> = Vec::new();
     for (name, new) in record
         .fields

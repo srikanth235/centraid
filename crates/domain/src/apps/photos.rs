@@ -6,7 +6,8 @@ use crate::read::{
 };
 
 use super::{
-    Held, Titled, Trashed, blob_hash, id, instant, instant_or_text, opt_id, opt_instant, trash,
+    Held, Titled, Trashed, blob_hash, id, instant, instant_or_text, opt_blob_hash, opt_id,
+    opt_instant, trash,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +70,7 @@ pub struct PhotoDetail {
     pub arrived_via: Option<String>,
     pub arrived_label: Option<String>,
     pub blob: String,
+    pub motion_blob: Option<String>,
     pub media_type: String,
     pub form: String,
     pub taken_at: Option<String>,
@@ -99,6 +101,7 @@ impl PhotoDetail {
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
             blob: blob_hash(row, "blob")?,
+            motion_blob: opt_blob_hash(row, "motion_blob")?,
             media_type: row.get("media_type")?,
             form: row.get("form")?,
             taken_at: opt_instant(row, "taken_at")?,
@@ -204,6 +207,7 @@ impl RollGone {
 pub struct TrashedPhoto {
     pub id: String,
     pub blob: String,
+    pub motion_blob: Option<String>,
     pub deleted_at: String,
     pub n: i64,
 }
@@ -213,6 +217,7 @@ impl TrashedPhoto {
         Ok(Self {
             id: id(row, "id")?,
             blob: blob_hash(row, "blob")?,
+            motion_blob: opt_blob_hash(row, "motion_blob")?,
             deleted_at: instant(row, "deleted_at")?,
             n: row.get("n")?,
         })
@@ -432,7 +437,7 @@ pub const BY_ID: Read<PhotoDetail> = read(
         shape: Shape::ByKey,
         sql: "SELECT entity.id, entity.title, entity.created_at, entity.starred_at IS NOT NULL AS starred, \
                      entity.archived_at IS NOT NULL AS archived, \
-                     entity.arrived_via, entity.arrived_label, photo.blob, photo.media_type, photo.form, \
+                     entity.arrived_via, entity.arrived_label, photo.blob, photo.motion_blob, photo.media_type, photo.form, \
                      photo.taken_at, photo.offset_min, photo.width, photo.height, photo.duration_s, \
                      photo.lat, photo.lon, photo.exif, \
                      photo.place_id, photo.edited_from, \
@@ -743,11 +748,27 @@ pub const UNPLACED: Read<PhotoTile> = read(
 );
 
 /// The photos in trash with their files: what a delete forever asks the backup about.
+pub const TRASHED_BY_ID: Read<TrashedPhoto> = read(
+    ReadDecl {
+        name: "photos.trashed_by_id",
+        shape: Shape::ByKey,
+        sql: "SELECT entity.id, photo.blob, photo.motion_blob, entity.deleted_at, entity.n
+              FROM entity INDEXED BY sqlite_autoindex_entity_1 JOIN photo ON photo.id=entity.id
+              WHERE entity.id=:id AND entity.deleted_at IS NOT NULL AND entity.trashed_by IS NULL",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["entity", "photo"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    TrashedPhoto::of,
+);
+
 pub const TRASH_PHOTOS: Read<TrashedPhoto> = read(
     ReadDecl {
         name: "photos.trash_photos",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, p.blob, e.deleted_at, e.n \
+        sql: "SELECT e.id, p.blob, p.motion_blob, e.deleted_at, e.n \
               FROM entity e INDEXED BY entity_trashed JOIN photo p ON p.id = e.id \
               WHERE e.deleted_at IS NOT NULL AND e.trashed_by IS NULL AND e.kind = 'photo' \
                 AND (e.deleted_at, e.n) < (:a, :b) \
@@ -813,6 +834,7 @@ pub const READS: &[ReadDecl] = &[
     PLACE_COUNTS.decl,
     UNPLACED_COUNT.decl,
     UNPLACED.decl,
+    TRASHED_BY_ID.decl,
     TRASH_PHOTOS.decl,
     TRASH.decl,
 ];

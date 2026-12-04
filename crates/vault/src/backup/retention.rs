@@ -1,24 +1,11 @@
-//! Which snapshots to keep and which names are garbage (spec §6.2 step 7,
-//! [#1209](https://github.com/srikanth235/centraid/issues/1209)).
-//!
-//! **Retention** is 7 daily, 4 weekly and 6 monthly snapshots, plus the
-//! newest. **Collection** lists a gateway's names, works out the union of what
-//! the kept trees reach, and deletes the rest with one head-bound signed
-//! delete: the keep set is computed at the head it names, so a gateway whose
-//! head is any other (rolled back, or moved by another writer) refuses it.
-//!
-//! The union is the head, `conf`, `troot`, `oroot`, every kept snapshot, the
-//! newest snapshot, and anything an Undo restored this week. **A kept root
-//! whose nodes will not open stops collection: doubt never deletes.** The
-//! gateway is listed before the union is worked out, so an object that lands
-//! meanwhile is never judged.
-
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read as _;
 
-use centraid_media::sealed::{self, Class, Name, Ref};
+use centraid_media::sealed::{self, Class, Name, PlaintextHash, RecordsRef as Ref};
+use rusqlite::OptionalExtension as _;
 
 use super::engine::{Env, UNDO_KEEP_MS};
-use super::store::{SnapshotEntry, Store, StoreError, delete_all, list_all};
+use super::store::{NAMES_PER_CALL, SnapshotEntry, Store, StoreError, delete_all};
 use super::tree::{self, Node, NodeSource};
 use super::{Result, invariant};
 
@@ -86,134 +73,435 @@ pub fn keep(snapshots: &[SnapshotEntry]) -> BTreeSet<Name> {
     keep_at(snapshots, u64::MAX)
 }
 
-/// What a collection did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Collected {
-    /// Names listed, names kept, names deleted.
+    Pending {
+        processed: usize,
+    },
     Done {
         listed: usize,
         kept: usize,
         deleted: usize,
     },
-    /// A kept root's nodes would not open, or the gateway moved: nothing was deleted.
     Doubt(String),
 }
 
-/// A node source that falls back to the gateway for nodes the cache does not hold, and caches
-/// what it fetches, so a kept snapshot's tree can be walked.
-struct Fetching<'a> {
-    env: &'a Env<'a>,
-    store: &'a dyn Store,
+const GC_WORK: usize = 32;
+
+fn keep_name(state: &super::state::DeviceState, name: &Name) -> Result<()> {
+    state.connection().execute(
+        "INSERT INTO gc_keep(name) VALUES(?1) ON CONFLICT(name) DO NOTHING",
+        [name.as_bytes().as_slice()],
+    )?;
+    Ok(())
 }
 
-impl NodeSource for Fetching<'_> {
-    fn plaintext(&self, name: &Name) -> Result<Option<Vec<u8>>> {
-        if let Some(plaintext) = self.env.state.get_node(name)? {
-            return Ok(Some(plaintext));
-        }
-        let mut object = Vec::new();
-        match self.store.get(name, &mut object) {
-            Ok(_) => {}
-            Err(StoreError::Missing(_)) => return Ok(None),
-            Err(error) => return Err(error.into()),
-        }
-        let Ok(plaintext) =
-            sealed::open_checked(self.env.keys, name, Class::Records, None, None, &object)
-        else {
-            return Ok(None);
-        };
-        // A node is only worth keeping if it decodes.
-        if Node::decode(&plaintext).is_err() && !looks_like_directory(&plaintext) {
-            return Ok(None);
-        }
-        self.env.state.put_node(name, &plaintext)?;
-        Ok(Some(plaintext))
+fn enqueue(state: &super::state::DeviceState, reference: &Ref) -> Result<()> {
+    keep_name(state, &reference.name)?;
+    state.connection().execute(
+        "INSERT INTO gc_queue(name,reference) VALUES(?1,?2) ON CONFLICT(name) DO NOTHING",
+        rusqlite::params![
+            reference.name.as_bytes().as_slice(),
+            reference.encode().as_slice()
+        ],
+    )?;
+    Ok(())
+}
+
+fn root_reference(
+    env: &Env<'_>,
+    store: &dyn Store,
+    name: &Name,
+    memory: &std::sync::Arc<super::content::MemoryPool>,
+) -> Result<Ref> {
+    if let Some(plaintext) = env.state.get_node(name)? {
+        return Ok(sealed::records_ref(env.keys, name, &plaintext)?.try_into()?);
     }
+    let _memory = memory.acquire(2 * sealed::MAX_OBJECT_BYTES)?;
+    let object = store.get_owned(name)?;
+    let plaintext = sealed::open_checked(env.keys, name, Class::Records, None, None, &object)?;
+    let reference = sealed::records_ref(env.keys, name, &plaintext)?.try_into()?;
+    env.state.put_node(name, &plaintext)?;
+    Ok(reference)
 }
 
-fn looks_like_directory(plaintext: &[u8]) -> bool {
-    plaintext.first() == Some(&b'{')
+fn keep_partial(env: &Env<'_>) -> Result<()> {
+    env.state.connection().execute("INSERT INTO gc_keep(name) SELECT name FROM ingest_pending_name WHERE 1 ON CONFLICT(name) DO NOTHING",[])?;
+    env.state.connection().execute("INSERT INTO gc_keep(name) SELECT substr(range_ref,1,32) FROM snapshot_range WHERE 1 ON CONFLICT(name) DO NOTHING",[])?;
+    env.state.connection().execute("INSERT INTO gc_keep(name) SELECT name FROM undone WHERE until_ms>?1 ON CONFLICT(name) DO NOTHING",[i64::try_from(env.now_ms).unwrap_or(i64::MAX)])?;
+    for table in ["partial_ingest", "native_pause"] {
+        let mut statement = env.state.connection().prepare(&format!(
+            "SELECT rowid,length(chunk_hashes) FROM {table} ORDER BY rowid"
+        ))?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let rowid: i64 = row.get(0)?;
+            let bytes: i64 = row.get(1)?;
+            let bytes = usize::try_from(bytes)
+                .map_err(|_| invariant("an ingest hash length is negative"))?;
+            if !bytes.is_multiple_of(32) || bytes > sealed::MAX_MANIFEST_CHUNKS * 32 {
+                return Err(invariant("an ingest hash roster is malformed"));
+            }
+            let mut blob = env.state.connection().blob_open(
+                rusqlite::MAIN_DB,
+                table,
+                "chunk_hashes",
+                rowid,
+                true,
+            )?;
+            let mut window = [0_u8; 64 * 1024];
+            let mut remaining = bytes;
+            while remaining > 0 {
+                let count = remaining.min(window.len());
+                blob.read_exact(&mut window[..count])?;
+                for bytes in window[..count].chunks_exact(32) {
+                    let hash = centraid_media::sealed::PlaintextHash::from_bytes(
+                        bytes
+                            .try_into()
+                            .map_err(|_| invariant("an ingest hash is malformed"))?,
+                    );
+                    keep_name(env.state, &sealed::chunk_name(env.keys, &hash))?;
+                }
+                remaining -= count;
+            }
+        }
+    }
+    Ok(())
 }
 
-/// Collect `store`: delete every name no kept root reaches.
-///
-/// # Errors
-/// The state's refusal, or a store error that is not an answer about this delete.
+fn keep_manifest(env: &Env<'_>, name: &Name, manifest: sealed::BlobManifest) -> Result<()> {
+    env.state.transaction(|state| {
+        for hash in manifest.chunk_hashes {
+            keep_name(state, &sealed::chunk_name(env.keys, &hash))?;
+        }
+        state.connection().execute(
+            "UPDATE gc_queue SET done=1,local_frontier=NULL WHERE name=?1",
+            [name.as_bytes().as_slice()],
+        )?;
+        Ok(())
+    })
+}
+
+fn keep_local_chunk(
+    env: &Env<'_>,
+    name: &Name,
+    hash: &PlaintextHash,
+    size: u64,
+) -> Result<Collected> {
+    use super::content::frontier::Frontier;
+    let saved: Option<Vec<u8>> = env.state.connection().query_row(
+        "SELECT local_frontier FROM gc_queue WHERE name=?1",
+        [name.as_bytes().as_slice()],
+        |row| row.get(0),
+    )?;
+    let mut frontier = saved
+        .as_deref()
+        .map(Frontier::decode)
+        .transpose()?
+        .unwrap_or_default();
+    let chunk_bytes = sealed::CHUNK_BYTES as u64;
+    let remaining = size.saturating_sub(frontier.len());
+    let Some(chunk) = env
+        .read_local_chunk(hash, frontier.len() / chunk_bytes)?
+        .filter(|chunk| chunk.len() as u64 == remaining.min(chunk_bytes) && remaining != 0)
+    else {
+        return Ok(Collected::Doubt(
+            "a kept file has no readable copy".to_owned(),
+        ));
+    };
+    let chunk_hash = frontier.push_chunk(&chunk)?;
+    let done = frontier.len() == size;
+    if done && frontier.finalize() != *hash.as_bytes() {
+        env.state.connection().execute(
+            "UPDATE gc_queue SET local_frontier=NULL WHERE name=?1",
+            [name.as_bytes().as_slice()],
+        )?;
+        return Ok(Collected::Doubt(
+            "a kept file no longer matches its hash".to_owned(),
+        ));
+    }
+    env.state.transaction(|state| {
+        keep_name(state, &sealed::chunk_name(env.keys, &chunk_hash))?;
+        state.connection().execute(
+            "UPDATE gc_queue SET done=?2,local_frontier=?3 WHERE name=?1",
+            rusqlite::params![
+                name.as_bytes().as_slice(),
+                done,
+                if done { None } else { Some(frontier.encode()?) }
+            ],
+        )?;
+        Ok(())
+    })?;
+    Ok(Collected::Pending { processed: 1 })
+}
+
 pub fn collect(env: &Env<'_>, store: &dyn Store) -> Result<Collected> {
-    let id = store.gateway_id().to_owned();
-    let Some(gateway) = env.state.gateway(&id)? else {
+    let Some(gateway) = env.state.gateway(store.gateway_id())? else {
         return Err(invariant("collecting an unpaired gateway"));
     };
-    // The head the keep set is computed at, and the only head the delete is bound to.
     let Some(head) = store.head()? else {
-        return Ok(Collected::Doubt("the gateway has no head".to_owned()));
+        return Ok(Collected::Doubt("the gateway has no head".into()));
     };
-    let snapshots = store.snapshots()?;
-    let kept = keep_at(&snapshots, env.now_ms);
-    let listing = list_all(store)?;
-
-    let source = Fetching { env, store };
-    let mut roots: BTreeSet<Name> = kept;
-    roots.insert(head.name);
-    for pointer in [gateway.conf, gateway.troot, gateway.oroot]
-        .into_iter()
-        .flatten()
-    {
-        roots.insert(pointer.0);
-    }
-    if let Some((newest, _)) = env.state.device()?.newest {
-        roots.insert(newest);
-    }
-    for pinned in env.state.pinned_checkpoints(&id)? {
-        roots.insert(pinned);
-    }
-    let mut keep_names: BTreeSet<Name> = env.state.undone_names(&id, env.now_ms)?;
-    let mut visited_nodes: BTreeSet<Name> = BTreeSet::new();
-    for name in &roots {
-        // The root's own ref: from the cache, or resealed from what the gateway holds.
-        let reference = match env.state.get_node(name)? {
-            Some(plaintext) => sealed::records_ref(env.keys, name, &plaintext)?,
-            None => match source.plaintext(name)? {
-                Some(plaintext) => sealed::records_ref(env.keys, name, &plaintext)?,
-                None => {
-                    return Ok(Collected::Doubt(format!(
-                        "the kept root {name} will not open"
-                    )));
-                }
-            },
+    let Some(memory) = super::content::MemoryPool::try_new(8 * 1024 * 1024 + 768 * 1024)? else {
+        return Ok(Collected::Pending { processed: 0 });
+    };
+    let _io_memory = memory.acquire(576 * 1024)?;
+    let target: Option<(Vec<u8>, u8)> = env
+        .state
+        .connection()
+        .query_row("SELECT target,phase FROM gc_meta WHERE id=1", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?;
+    if target.as_ref().is_none_or(|(target, phase)| {
+        target.as_slice() != head.name.as_bytes().as_slice() || *phase == 2
+    }) {
+        let mut roots = keep_at(&store.snapshots()?, env.now_ms);
+        roots.insert(head.name);
+        if let Some((name, _)) = gateway.conf {
+            roots.insert(name);
+        }
+        if let Some((name, _)) = env.state.device()?.newest {
+            roots.insert(name);
+        }
+        roots.extend(env.state.pinned_checkpoints(store.gateway_id())?);
+        let references = roots
+            .iter()
+            .map(|name| root_reference(env, store, name, &memory))
+            .collect::<Result<Vec<_>>>();
+        let references = match references {
+            Ok(refs) => refs,
+            Err(error) => return Ok(Collected::Doubt(error.to_string())),
         };
-        if let Err(error) =
-            tree::collect_everything_into(&source, &reference, &mut visited_nodes, &mut keep_names)
-        {
-            return Ok(Collected::Doubt(format!(
-                "the kept root {name} will not open: {error}"
-            )));
+        env.state.transaction(|state| {
+            state
+                .connection()
+                .execute_batch("DELETE FROM gc_queue;DELETE FROM gc_keep;DELETE FROM gc_meta;")?;
+            state.connection().execute(
+                "INSERT INTO gc_meta(id,target,phase) VALUES(1,?1,0)",
+                [head.name.as_bytes().as_slice()],
+            )?;
+            for reference in references {
+                enqueue(state, &reference)?;
+            }
+            for name in state.undone_names(store.gateway_id(), env.now_ms)? {
+                keep_name(state, &name)?;
+            }
+            Ok(())
+        })?;
+    }
+    let phase: u8 =
+        env.state
+            .connection()
+            .query_row("SELECT phase FROM gc_meta WHERE id=1", [], |r| r.get(0))?;
+    if phase == 2 {
+        env.state.connection().execute("DELETE FROM gc_meta", [])?;
+        return collect(env, store);
+    }
+    if phase == 0 {
+        type Pending = (Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>, Option<i64>);
+        let work: Vec<Pending> = {
+            let mut statement=env.state.connection().prepare("SELECT name,reference,blob_hash,blob_size FROM gc_queue WHERE done=0 ORDER BY name LIMIT ?1")?;
+            statement
+                .query_map([GC_WORK as i64], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        if work.is_empty() {
+            env.state.transaction(|state| {
+                keep_partial(env)?;
+                state
+                    .connection()
+                    .execute("UPDATE gc_meta SET phase=1 WHERE id=1", [])?;
+                Ok(())
+            })?;
+            return Ok(Collected::Pending { processed: 0 });
+        }
+        let processed = work.len();
+        for (name, reference, hash, size) in work {
+            let name = Name::from_bytes(
+                name.try_into()
+                    .map_err(|_| invariant("a collection name is malformed"))?,
+            );
+            if let Some(reference) = reference {
+                let reference = Ref::decode(&reference)?;
+                let cached = env.state.get_node(&name)?;
+                let _memory = memory.acquire(if cached.is_some() {
+                    768 * 1024
+                } else {
+                    2 * sealed::MAX_OBJECT_BYTES
+                })?;
+                let plaintext = match cached {
+                    Some(plaintext) => {
+                        if plaintext.len() > tree::MAX_NODE_PLAINTEXT_BYTES {
+                            return Ok(Collected::Doubt(
+                                "a cached tree node exceeds its bound".into(),
+                            ));
+                        }
+                        let rebuilt: Ref = match sealed::records_ref(env.keys, &name, &plaintext)
+                            .and_then(Ref::try_from)
+                        {
+                            Ok(reference) => reference,
+                            Err(error) => return Ok(Collected::Doubt(error.to_string())),
+                        };
+                        if rebuilt != reference {
+                            return Ok(Collected::Doubt(
+                                "a cached tree node disagrees with its reference".into(),
+                            ));
+                        }
+                        plaintext
+                    }
+                    None => {
+                        let object = match store.get_owned(&name) {
+                            Ok(object) => object,
+                            Err(error) => return Ok(Collected::Doubt(error.to_string())),
+                        };
+                        match sealed::open_records(env.keys, &reference, &object) {
+                            Ok(plaintext) => plaintext,
+                            Err(error) => return Ok(Collected::Doubt(error.to_string())),
+                        }
+                    }
+                };
+                let node = match Node::decode(&plaintext) {
+                    Ok(node) => node,
+                    Err(error) => return Ok(Collected::Doubt(error.to_string())),
+                };
+                env.state.transaction(|state| {
+                    match node {
+                        Node::Root(root)=> {enqueue(state,&root.range_root)?;enqueue(state,&root.blob_set_root)?;},
+                        Node::Branch(branch)=>for leaf in branch.leaves {enqueue(state,&leaf)?;},
+                        Node::Leaf(leaf)=>for range in leaf.ranges {keep_name(state,&range.name)?;},
+                        Node::BlobSet(node)=>match node.body {
+                            tree::BlobSetBody::Children(children)=>for(_,child)in children {enqueue(state,&child)?;},
+                            tree::BlobSetBody::Entries(entries)=>for blob in entries {
+                                if blob.size<=sealed::CHUNK_BYTES as u64 {keep_name(state,&sealed::chunk_name(env.keys,&blob.h))?;}
+                                else {
+                                    let name=sealed::manifest_name(env.keys,&blob.h);keep_name(state,&name)?;
+                                    state.connection().execute("INSERT INTO gc_queue(name,blob_hash,blob_size) VALUES(?1,?2,?3) ON CONFLICT(name) DO NOTHING",rusqlite::params![name.as_bytes().as_slice(),blob.h.as_bytes().as_slice(),i64::try_from(blob.size).map_err(|_|invariant("a blob is too large"))?])?;
+                                }
+                            },
+                        },
+                    }
+                    state.connection().execute("UPDATE gc_queue SET done=1 WHERE name=?1",[name.as_bytes().as_slice()])?;
+                    Ok(())
+                })?;
+            } else if let (Some(hash), Some(size)) = (hash, size) {
+                let _memory = memory.acquire(2 * sealed::MAX_OBJECT_BYTES)?;
+                let hash = centraid_media::sealed::PlaintextHash::from_bytes(
+                    hash.try_into()
+                        .map_err(|_| invariant("a collection blob hash is malformed"))?,
+                );
+                let size = u64::try_from(size).map_err(|_| invariant("a blob size is negative"))?;
+                let manifest = match store.get_owned(&name) {
+                    Ok(object) => {
+                        match sealed::open_blob_manifest_owned(env.keys, &hash, size, object) {
+                            Ok(manifest) => manifest,
+                            Err(error) => return Ok(Collected::Doubt(error.to_string())),
+                        }
+                    }
+                    Err(StoreError::Missing(_)) => {
+                        if let Some(manifest) = env
+                            .state
+                            .verified_blob_manifest(env.keys, &hash)?
+                            .filter(|manifest| manifest.total_size == size)
+                        {
+                            manifest
+                        } else if env
+                            .state
+                            .blob_row(&hash)?
+                            .is_some_and(|row| !row.gateway_confirmed && row.size == size)
+                        {
+                            return keep_local_chunk(env, &name, &hash, size);
+                        } else {
+                            return Ok(Collected::Doubt(
+                                "a kept large blob has no authenticated manifest".into(),
+                            ));
+                        }
+                    }
+                    Err(StoreError::Damaged(_)) => {
+                        return Ok(Collected::Doubt(
+                            "a kept large blob has a damaged manifest".into(),
+                        ));
+                    }
+                    Err(error) => return Err(error.into()),
+                };
+                keep_manifest(env, &name, manifest)?;
+            }
+        }
+        return Ok(Collected::Pending { processed });
+    }
+    keep_partial(env)?;
+    let cursor: Option<Vec<u8>> = env.state.connection().query_row(
+        "SELECT object_cursor FROM gc_meta WHERE id=1",
+        [],
+        |r| r.get(0),
+    )?;
+    let cursor = cursor
+        .map(|v| {
+            v.try_into()
+                .map(Name::from_bytes)
+                .map_err(|_| invariant("a collection cursor is malformed"))
+        })
+        .transpose()?;
+    let listing = store.list(cursor.as_ref(), NAMES_PER_CALL)?;
+    if listing.is_empty() {
+        let (listed, deleted): (i64, i64) = env.state.connection().query_row(
+            "SELECT listed,deleted FROM gc_meta WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let kept: i64 =
+            env.state
+                .connection()
+                .query_row("SELECT count(*) FROM gc_keep", [], |r| r.get(0))?;
+        env.state
+            .connection()
+            .execute("UPDATE gc_meta SET phase=2 WHERE id=1", [])?;
+        return Ok(Collected::Done {
+            listed: listed as usize,
+            kept: kept as usize,
+            deleted: deleted as usize,
+        });
+    }
+    let mut garbage = Vec::new();
+    for entry in &listing {
+        if env.now_ms.saturating_sub(entry.created_at_ms) < 86_400_000 {
+            continue;
+        }
+        let kept: bool = env.state.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM gc_keep WHERE name=?1)",
+            [entry.name.as_bytes().as_slice()],
+            |r| r.get(0),
+        )?;
+        if !kept {
+            garbage.push(entry.name);
         }
     }
-    let garbage: Vec<Name> = listing
-        .iter()
-        .map(|entry| entry.name)
-        .filter(|name| !keep_names.contains(name))
-        .collect();
     let bound = if env.bugs.unbound_delete() {
-        // THE PLANTED BUG: bound to whatever head stands when the delete is sent.
         store.head()?.map(|head| head.name)
     } else {
         Some(head.name)
     };
     let deleted = match delete_all(store, &garbage, bound.as_ref()) {
-        Ok(deleted) => deleted,
+        Ok(deleted) => deleted.deleted.len() + deleted.freed.len(),
         Err(StoreError::HeadConflict { .. }) => {
-            return Ok(Collected::Doubt(
-                "the head moved while the keep set was computed".to_owned(),
-            ));
+            return Ok(Collected::Doubt("the head moved while collecting".into()));
         }
         Err(error) => return Err(error.into()),
     };
-    Ok(Collected::Done {
-        listed: listing.len(),
-        kept: keep_names.len(),
-        deleted: deleted.deleted.len() + deleted.freed.len(),
+    if let Some(last) = listing.last() {
+        env.state.connection().execute(
+            "UPDATE gc_meta SET object_cursor=?1,listed=listed+?2,deleted=deleted+?3 WHERE id=1",
+            rusqlite::params![
+                last.name.as_bytes().as_slice(),
+                listing.len() as i64,
+                deleted as i64
+            ],
+        )?;
+    }
+    Ok(Collected::Pending {
+        processed: listing.len(),
     })
 }
 
@@ -233,10 +521,9 @@ pub fn undo(env: &Env<'_>, store: &dyn Store, names: &[Name]) -> Result<u64> {
 /// # Errors
 /// A missing node.
 pub fn reachable(source: &dyn NodeSource, roots: &[Ref]) -> Result<BTreeMap<Name, ()>> {
-    let mut visited_nodes = BTreeSet::new();
     let mut names = BTreeSet::new();
     for root in roots {
-        tree::collect_everything_into(source, root, &mut visited_nodes, &mut names)?;
+        tree::collect_everything_into(source, root, &mut names)?;
     }
     Ok(names.into_iter().map(|name| (name, ())).collect())
 }

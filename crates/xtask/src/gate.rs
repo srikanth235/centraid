@@ -202,6 +202,7 @@ pub fn steps(profile: Profile) -> Vec<Step> {
         // The device end-to-end lanes are the phone's; there is no desktop or
         // extension end-to-end (#1029 §6).
         step("device-lanes", run_device_lanes),
+        step("backup-volume", run_backup_volume),
     ]);
     if profile == Profile::Nightly {
         return nightly;
@@ -572,11 +573,29 @@ fn run_restore_drill(ctx: &Ctx) -> Result<Outcome> {
         return Ok(outcome);
     }
     Ok(Outcome::Ok(
-        "back a vault up, lose it with its device state and staging, and restore it \
+        "back a vault up, lose it with its device state, and restore it \
          row for row; then lose the PHONE, restore from 24 words across the \
          real gateway, and freeze the old one"
             .to_owned(),
     ))
+}
+
+fn run_backup_volume(ctx: &Ctx) -> Result<Outcome> {
+    process(
+        ctx,
+        "backup-volume",
+        "cargo",
+        &[
+            "test",
+            "-p",
+            "centraid-core",
+            "--test",
+            "backup_volume",
+            "--",
+            "--ignored",
+            "--test-threads=1",
+        ],
+    )
 }
 
 /// Run a command, buffered. On failure the whole output is written under
@@ -2396,6 +2415,21 @@ INSTALL
                 );
             }
         }
+    }
+
+    #[test]
+    fn backup_volume_selects_the_real_nightly_step_without_a_device_runner() {
+        for profile in [Profile::Nightly, Profile::Release] {
+            let selected = select(profile, Some("backup-volume")).expect("volume lane");
+            assert_eq!(
+                selected.iter().map(|step| step.name).collect::<Vec<_>>(),
+                ["backup-volume"]
+            );
+        }
+        for profile in [Profile::Local, Profile::Pr, Profile::MobileJvm] {
+            assert!(select(profile, Some("backup-volume")).is_err());
+        }
+        assert!(!DEVICE_LANES.contains(&"backup-volume"));
     }
 
     #[test]

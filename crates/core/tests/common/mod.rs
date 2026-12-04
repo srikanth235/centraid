@@ -239,6 +239,48 @@ pub fn state(path: &Path) -> DeviceState {
     DeviceState::open_beside(path).expect("the device state opens")
 }
 
+pub fn discovered_video_or_photo(
+    phone: &centraid_core::Handle,
+    id: &str,
+    taken: i64,
+    size: u64,
+    video: bool,
+) {
+    let media_type = if video { "video/mp4" } else { "image/jpeg" };
+    let roles = serde_json::json!([{
+        "role": "original",
+        "os_ref": id,
+        "media_type": media_type,
+        "size_hint": size
+    }]);
+    let metadata = serde_json::json!({
+        "origin": { "ref": "camera-roll", "label": "Camera roll" },
+        "record": {
+            "external_id": id,
+            "version_token": "v1",
+            "fields": {
+                "form": if video { "video" } else { "photo" },
+                "media_type": media_type,
+                "taken_at": centraid_vault::clock::format_iso_ms(taken)
+            }
+        }
+    });
+    state(phone.path())
+        .put_discovery_candidates(&[centraid_vault::backup::state::DiscoveryCandidate {
+            origin_id: [0x71; 16],
+            external_id: id.to_owned(),
+            version_token: "v1".to_owned(),
+            media_type: media_type.to_owned(),
+            is_video: video,
+            size_hint: Some(size),
+            taken_at_ms: taken,
+            paired_roles: roles.to_string(),
+            metadata_json: metadata.to_string(),
+            ..Default::default()
+        }])
+        .expect("metadata discovery candidate");
+}
+
 pub fn try_ask(
     handle: &Handle,
     kind: wire::request::Kind,
@@ -349,7 +391,8 @@ pub fn stage_frame(handle: &Handle, kind: wire::stage_request::Kind) -> wire::st
 
 pub fn stage(handle: &Handle, begin: wire::StageBegin, bytes: &[u8]) -> wire::StageHandle {
     let send = |kind| stage_frame(handle, kind);
-    let wire::stage_response::Kind::Begun(begun) = send(wire::stage_request::Kind::Begin(begin))
+    let wire::stage_response::Kind::Begun(begun) =
+        send(wire::stage_request::Kind::Begin(begin.into()))
     else {
         panic!("begun");
     };
@@ -521,6 +564,7 @@ pub fn at_home() -> wire::DrainRequest {
         wants_snapshot: true,
         exclude_videos: false,
         asked: false,
+        records_only: false,
     }
 }
 
@@ -720,7 +764,8 @@ pub fn records_at(path: &Path, root: &Name) -> BTreeSet<Name> {
         .expect("the tree is cached");
     let reference = sealed::seal(&keys().backup, Class::Records, &plaintext)
         .expect("seals")
-        .reference();
+        .records_reference()
+        .expect("records reference");
     centraid_vault::backup::tree::records_of(&state, &reference)
         .expect("the tree reads")
         .into_keys()

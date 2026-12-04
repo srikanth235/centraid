@@ -22,6 +22,17 @@ class RollDeletionsTest {
     private val known: suspend (String) -> Pair<List<String>, String>? = { after -> pages[after] }
 
     @Test
+    fun aFailedProviderReadDoesNotCompleteTheDeletionWatermark() = kotlinx.coroutines.runBlocking {
+        val failed = RollDeletions.scan(
+            fullAccess = true,
+            known = { listOf("image:1") to "" },
+            present = { throw java.io.IOException("fixture read failure") },
+        )
+        assertFalse(failed.complete)
+        assertTrue(failed.gone.isEmpty())
+    }
+
+    @Test
     fun onlyRefsTheLibraryPositivelyLacksAreReported() = runBlocking {
         val gone = RollDeletions.absent(true, known) { refs -> refs.filter { it != "image:2" && it != "video:3" }.toSet() }
 
@@ -54,6 +65,23 @@ class RollDeletionsTest {
     }
 
     @Test
+    fun aLargeLibraryResumesAfterTheAcceptedBatch() = runBlocking {
+        val refs = (1..605).map { "image:%03d".format(it) }
+        val known: suspend (String) -> Pair<List<String>, String> = { after ->
+            val page = refs.filter { it > after }.take(100)
+            page to if (page.size < 100) "" else page.last()
+        }
+        val first = RollDeletions.scan(true, known, present = { it.toSet() })
+        assertFalse(first.complete)
+        assertEquals("image:500", first.next)
+        val second = RollDeletions.scan(true, known,
+            present = { it.filter { ref -> ref != "image:605" }.toSet() },
+            start = requireNotNull(first.next))
+        assertTrue(second.complete)
+        assertEquals(listOf("image:605"), second.gone)
+    }
+
+    @Test
     fun fullAccessMeansTheWholeLibraryNotASelection() {
         val granted = setOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
         assertTrue(RollDeletions.hasFullAccess(34) { it in granted })
@@ -65,10 +93,10 @@ class RollDeletionsTest {
     @Test
     fun theSnapshotCarriesTheGoneListOnlyWhenThereIsOne() {
         val page = RollPageResult(assets = emptyList(), nextCursor = "next", exhausted = true)
-        val without = JSONObject(CameraRollFollowReader.snapshotJson(page, emptyList()))
+        val without = JSONObject(CameraRollFollowReader.snapshotJson(page))
         assertFalse(without.has("gone"))
 
-        val with = JSONObject(CameraRollFollowReader.snapshotJson(page, emptyList(), gone = listOf("image:9")))
+        val with = JSONObject(CameraRollFollowReader.snapshotJson(page, gone = listOf("image:9")))
         assertEquals("image:9", with.getJSONArray("gone").getString(0))
     }
 }

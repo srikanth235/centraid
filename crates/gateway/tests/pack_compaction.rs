@@ -1,4 +1,4 @@
-//! SPARSE PACKFILE COMPACTION AND SMALL-PACK COALESCING (`CGW4`, #1212, spec §4).
+//! SPARSE PACKFILE COMPACTION AND SMALL-PACK COALESCING (`CGW5`, #1212, spec §4).
 //!
 //! When ≥ 50% of a packfile's bytes belong to purged objects (`live_bytes * 2 <= file_len`),
 //! or when ≥ 2 small packfiles (`< 16 MiB`) exist for an unfrozen vault,
@@ -82,6 +82,11 @@ async fn sparse_pack_compaction_after_purge_rewrites_live_slices_and_unlinks_old
         pack_magic + 4 * (entry_hdr + 128 * 1024)
     );
 
+    gateway.advance_clock(centraid_gateway::rules::limits::MIN_COLLECT_AGE_MS);
+    assert_eq!(
+        gateway.purge_now().await.expect("watches pre-delete time"),
+        0
+    );
     // Soft-delete frames[0] and frames[2] (256 KiB = 50% of 512 KiB).
     member.generation += 1;
     let deleted_names = vec![frames[0].name, frames[2].name];

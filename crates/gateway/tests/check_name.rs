@@ -137,6 +137,7 @@ async fn an_intact_part_is_left_exactly_as_it_was() {
         member.check(&name).await.expect("checks"),
         CheckState::Intact
     );
+    gateway.advance_clock(centraid_gateway::rules::limits::MIN_COLLECT_AGE_MS);
     // IT IS STILL LIVE: a signed delete holds it (and does not free it).
     let answer = member.delete(&name).await;
     assert_eq!(answer.deleted, vec![name]);

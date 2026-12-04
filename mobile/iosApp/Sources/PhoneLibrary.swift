@@ -20,12 +20,14 @@ struct RollResourceRecord {
     enum Role { case cameraOriginal, original, pairedVideo }
     let ref: String
     let role: Role
+    var mediaType = ""
 }
 
 struct RollAssetRecord {
     var localIdentifier = ""
     var after = ""
     var video = false
+    var versionToken = ""
     var capturedAt = ""
     var offsetMinutes = 0
     var captureGroup = ""
@@ -52,6 +54,8 @@ struct LibraryStageOutcome {
     var alreadyHeld = false
     var derivativesHeld: [String] = []
     var handle: Centraid_Core_V1_StageHandle?
+    var yielded = false
+    var progressedBytes: UInt64 = 0
 }
 
 struct LibraryHashOutcome: Sendable {
@@ -89,24 +93,6 @@ enum PhoneLibrary {
             return await keysetPage(from: KeysetCursor.parse(rest), token: fields[1].isEmpty ? nil : fields[1], limit: limit)
         }
         return await keysetPage(from: nil, token: ChangeTokens.current(), limit: limit)
-    }
-
-    /// Rebuild a bounded set of previously deferred records from their stable PhotoKit IDs.
-    /// Missing IDs are omitted: the member deleted those assets from Photos, which is not a
-    /// request to delete the vault's copy.
-    static func assets(localIdentifiers: [String]) async -> [RollAssetRecord] {
-        guard !localIdentifiers.isEmpty else { return [] }
-        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: localIdentifiers, options: nil)
-        var byID: [String: PHAsset] = [:]
-        fetched.enumerateObjects { asset, _, _ in byID[asset.localIdentifier] = asset }
-        var assets: [RollAssetRecord] = []
-        assets.reserveCapacity(byID.count)
-        for identifier in localIdentifiers {
-            guard let asset = byID[identifier] else { continue }
-            let cursor = KeysetCursor(epochMillis: epochMillis(of: asset), localID: identifier)
-            assets.append(await describe(asset, cursor: cursor, after: cursor.encoded))
-        }
-        return assets
     }
 
     /// The first walk: `creationDate` keyset. **The predicate is `>=`, and the overlap is skipped
@@ -168,8 +154,6 @@ enum PhoneLibrary {
             // ADDED OR EDITED, THEN DELETED inside the window: nothing to offer. A deletion is
             // never mirrored (R-1127-4): the vault is the backup.
             guard let asset = byID[id] else { continue }
-            // A METADATA-ONLY UPDATE IS NOT AN EDIT. The cursor still moves past it.
-            guard changes.inserted.contains(id) || asset.hasAdjustments else { continue }
             let after = "\(tokenWalk)\(field)\(token)\(field)\(offered + at + 1)"
             assets.append(await describe(asset, cursor: KeysetCursor(epochMillis: epochMillis(of: asset), localID: id), after: after))
         }
@@ -200,7 +184,7 @@ enum PhoneLibrary {
         rolled.after = after
         rolled.video = asset.mediaType == .video
         rolled.capturedAt = iso(epochMillis: cursor.epochMillis)
-        rolled.offsetMinutes = await captureOffset(of: asset)
+        rolled.versionToken = metadataVersion(of: asset)
         rolled.captureGroup = live || edited ? identifier : ""
         // WHAT THE LIBRARY KNOWS (#1146 D5): the pixel box, a movie's length and where it was taken,
         // each only when Photos has it (a coordinate pair or nothing).
@@ -212,20 +196,27 @@ enum PhoneLibrary {
             rolled.longitude = coordinate.longitude
         }
         if camera {
-            rolled.resources.append(resource(LibraryRefs.camera(identifier), .cameraOriginal))
+            if let original = cameraOf(resources) {
+                rolled.resources.append(resource(LibraryRefs.camera(identifier), .cameraOriginal, original))
+            }
         }
-        rolled.resources.append(resource(
-            edited ? LibraryRefs.rendition(identifier, modifiedMillis: modifiedMillis(of: asset)) : identifier,
-            .original
+        rolled.resources.append(RollResourceRecord(
+            ref: edited ? LibraryRefs.rendition(identifier, modifiedMillis: modifiedMillis(of: asset)) : identifier,
+            role: .original,
+            mediaType: originalOf(resources).map { mime(of: $0.uniformTypeIdentifier) }
+                ?? (rolled.video ? "video/quicktime" : "image/heic")
         ))
         if live {
-            rolled.resources.append(resource(LibraryRefs.pairedVideo(identifier), .pairedVideo))
+            rolled.resources.append(RollResourceRecord(
+                ref: LibraryRefs.pairedVideo(identifier), role: .pairedVideo,
+                mediaType: pairedVideoOf(resources).map { mime(of: $0.uniformTypeIdentifier) } ?? "video/quicktime"
+            ))
         }
         return rolled
     }
 
-    private static func resource(_ ref: String, _ role: RollResourceRecord.Role) -> RollResourceRecord {
-        RollResourceRecord(ref: ref, role: role)
+    private static func resource(_ ref: String, _ role: RollResourceRecord.Role, _ resource: PHAssetResource) -> RollResourceRecord {
+        RollResourceRecord(ref: ref, role: role, mediaType: mime(of: resource.uniformTypeIdentifier))
     }
 
     // MARK: One resource, into the stage door
@@ -240,6 +231,10 @@ enum PhoneLibrary {
             return staged
         }
         let mediaType = asked.mediaType.isEmpty ? mime(of: resource.uniformTypeIdentifier) : asked.mediaType
+        guard let sourceAsset = asset(for: asked.ref) else { staged.outcome = .gone; return staged }
+        let sourceVersion = metadataVersion(of: sourceAsset)
+        guard asked.versionToken.isEmpty || asked.versionToken == sourceVersion else { return staged }
+        let captureOffset = asked.pairedRole == "original" ? await captureOffset(of: sourceAsset) : nil
         let stream = libraryStream(resource: resource, allowNetwork: asked.allowNetwork)
         defer { stream.close() }
         switch await stream.first() {
@@ -257,12 +252,23 @@ enum PhoneLibrary {
         }
         var begin = StageDoor.Begin(mediaType: mediaType, byteSize: asked.byteSize)
         begin.osRef = asked.ref
-        begin.osEdited = LibraryRefs.witness(of: asked.ref) != nil
+        begin.sourceKey = asked.sourceKey
+        begin.versionToken = asked.versionToken
+        begin.pairedRole = asked.pairedRole
+        begin.captureOffsetMinutes = captureOffset
+        begin.captureLatitude = sourceAsset.location?.coordinate.latitude
+        begin.captureLongitude = sourceAsset.location?.coordinate.longitude
         begin.ownerVaultID = ownerVaultID
         let stageOutcome = await withTaskCancellationHandler {
             await StageDoor.stage(core, begin, read: { max in
                 try Task.checkCancellation()
-                return try await stream.read(max: max)
+                let slice = try await stream.read(max: max)
+                if slice.isEmpty {
+                    guard let current = asset(for: asked.ref), metadataVersion(of: current) == sourceVersion else {
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                }
+                return slice
             })
         } onCancel: {
             stream.close()
@@ -281,6 +287,85 @@ enum PhoneLibrary {
             staged.outcome = .failed
         }
         return staged
+    }
+
+    @MainActor
+    static func retainedStage(
+        _ asked: Centraid_Core_V1_LibraryStage,
+        core: any ScreenCore,
+        ownerVaultID: String,
+        expectedHash: String,
+        cursors: LibraryCursors
+    ) async -> LibraryStageOutcome {
+        var openingFailure = LibraryStageOutcome.Outcome.failed
+        let step = await cursors.advance(lane: asked.streamLane,
+            key: LibraryCursors.key(owner: ownerVaultID, source: asked.sourceKey, ref: asked.ref,
+                version: asked.versionToken, role: asked.pairedRole, expectedHash: expectedHash), quantumBytes: asked.quantumBytes) {
+            let opened = await retainedCursor(asked, core: core, ownerVaultID: ownerVaultID, cursors: cursors)
+            if let cursor = opened.cursor { return cursor }
+            openingFailure = opened.failure
+            return nil
+        }
+        var result = LibraryStageOutcome()
+        switch step {
+        case .paused(let bytes):
+            result.yielded = true
+            result.progressedBytes = bytes
+        case let .finished(handle, bytes):
+            result.outcome = .ready
+            result.progressedBytes = bytes
+            result.mediaType = asked.mediaType
+            result.contentHash = handle.contentHash
+            result.byteSize = handle.byteSize
+            result.alreadyHeld = handle.alreadyHeld
+            result.derivativesHeld = handle.derivativesHeld
+            result.handle = handle
+        case .refused:
+            result.outcome = openingFailure
+        }
+        return result
+    }
+
+    @MainActor
+    private static func retainedCursor(
+        _ asked: Centraid_Core_V1_LibraryStage,
+        core: any ScreenCore,
+        ownerVaultID: String,
+        cursors: LibraryCursors
+    ) async -> (cursor: StageCursor?, failure: LibraryStageOutcome.Outcome) {
+        guard let resource = resource(for: asked.ref), let sourceAsset = asset(for: asked.ref) else { return (nil, .gone) }
+        let version = metadataVersion(of: sourceAsset)
+        guard asked.versionToken.isEmpty || asked.versionToken == version else { return (nil, .failed) }
+        // PhotoKit can wait for its resource buffer to drain before answering a metadata request.
+        let offset = asked.pairedRole == "original" ? await captureOffset(of: sourceAsset) : nil
+        let stream = libraryStream(resource: resource, allowNetwork: asked.allowNetwork)
+        cursors.opening { stream.close() }
+        defer { cursors.opening(nil) }
+        switch await stream.first() {
+        case .data: break
+        case .inCloud: stream.close(); return (nil, .inCloud)
+        case .nothing: stream.close(); return (nil, .gone)
+        case .failed, .cancelled: stream.close(); return (nil, .failed)
+        }
+        var begin = StageDoor.Begin(mediaType: asked.mediaType.isEmpty ? mime(of: resource.uniformTypeIdentifier) : asked.mediaType,
+            byteSize: asked.byteSize)
+        begin.ownerVaultID = ownerVaultID
+        begin.osRef = asked.ref
+        begin.sourceKey = asked.sourceKey
+        begin.versionToken = asked.versionToken
+        begin.pairedRole = asked.pairedRole
+        begin.quantumBytes = asked.quantumBytes
+        begin.streamLane = asked.streamLane
+        begin.captureOffsetMinutes = offset
+        begin.captureLatitude = sourceAsset.location?.coordinate.latitude
+        begin.captureLongitude = sourceAsset.location?.coordinate.longitude
+        let cursor = await StageCursor.open(core: core, begin: begin,
+            read: { max in try await stream.read(max: max) }, closeSource: { stream.close() },
+            current: {
+                guard let current = asset(for: asked.ref) else { return false }
+                return metadataVersion(of: current) == version
+            }, yieldStage: { stagingID in await StageDoor.pause(core, owner: ownerVaultID, stagingID: stagingID) })
+        return (cursor, .failed)
     }
 
     /// Hash one current PhotoKit resource through the non-mutating StageDoor path. This deliberately
@@ -496,15 +581,26 @@ enum PhoneLibrary {
 
     /// RENDER the tiers the core lacks, drawn by Photos from the current edit, and stage each as
     /// a derivative of the original. A tier that fails costs nothing but itself.
-    static func derivatives(_ asked: Centraid_Core_V1_LibraryDerivatives, core: any ScreenCore) async {
-        guard let asset = asset(for: asked.ref) else { return }
+    @discardableResult
+    static func derivatives(
+        _ asked: Centraid_Core_V1_LibraryDerivatives,
+        core: any ScreenCore,
+        ownerVaultID: String = "",
+        version: String = ""
+    ) async -> Bool {
+        guard let asset = asset(for: asked.ref), version.isEmpty || metadataVersion(of: asset) == version else { return false }
+        var staged = false
         for tier in asked.tiers {
             guard let edge = tierEdges[tier], let bytes = await render(asset, edge: edge) else { continue }
+            guard !Task.isCancelled, let current = Self.asset(for: asked.ref),
+                  version.isEmpty || metadataVersion(of: current) == version else { return staged }
             var begin = StageDoor.Begin(mediaType: "image/jpeg")
+            begin.ownerVaultID = ownerVaultID
             begin.forHash = asked.forHash
             begin.tier = tier
-            _ = await StageDoor.stage(core, bytes: bytes, begin)
+            if case .staged = await StageDoor.stage(core, bytes: bytes, begin) { staged = true }
         }
+        return staged
     }
 
     /// The long edge of each tier, as the core's own renditions draw them.
@@ -587,6 +683,10 @@ enum PhoneLibrary {
         return Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
     }
 
+    private static func metadataVersion(of asset: PHAsset) -> String {
+        "\(modifiedMillis(of: asset)):\(asset.pixelWidth):\(asset.pixelHeight)"
+    }
+
     static func modifiedMillis(of asset: PHAsset) -> Int64 {
         guard let date = asset.modificationDate else { return 0 }
         return Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
@@ -602,29 +702,21 @@ enum PhoneLibrary {
         return formatter.string(from: Date(timeIntervalSince1970: Double(epochMillis) / 1000))
     }
 
-    /// THE CAPTURE'S ZONE OFFSET, minutes east of UTC, from the file's own EXIF
-    /// `OffsetTimeOriginal` (D-1025-S7-77): `PHAsset` states none. Zero for everything that
-    /// cannot be read without a download (a video, an original only in iCloud, a file with no
-    /// tag) and never the reader's zone. `OffsetTime` is the zone of the last change and is not
-    /// read.
-    private static func captureOffset(of asset: PHAsset) async -> Int {
-        guard asset.mediaType == .image else { return 0 }
+    private static func captureOffset(of asset: PHAsset) async -> Int? {
+        guard asset.mediaType == .image else { return nil }
         let options = PHContentEditingInputRequestOptions()
         options.isNetworkAccessAllowed = false
         return await withCheckedContinuation { continuation in
-            // THE TAG IS READ INSIDE THE HANDLER: the input's URL is only good while it lives.
-            // ImageIO reads the header and not the pixels.
             asset.requestContentEditingInput(with: options) { input, _ in
                 guard let url = input?.fullSizeImageURL,
                       let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                       let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
-                      let tag = exif[kCGImagePropertyExifOffsetTimeOriginal] as? String
-                else {
-                    continuation.resume(returning: 0)
+                      let tag = exif[kCGImagePropertyExifOffsetTimeOriginal] as? String else {
+                    continuation.resume(returning: nil)
                     return
                 }
-                continuation.resume(returning: offsetMinutes(tag) ?? 0)
+                continuation.resume(returning: offsetMinutes(tag))
             }
         }
     }
@@ -788,7 +880,7 @@ private enum ChangeTokens {
 /// stage door hashes and seals. [close] cancels the request, so a stage refused half way leaves no
 /// Photos queue waiting on nobody.
 final class LibraryStream: @unchecked Sendable {
-    enum First {
+    enum First: Sendable {
         case data
         case inCloud
         case nothing
@@ -799,12 +891,20 @@ final class LibraryStream: @unchecked Sendable {
     /// `PHPhotosError.networkAccessRequired`: the original is only in iCloud and the request said
     /// not to download it.
     private static let networkAccessRequired = 3164
-    private static let buffered = 4
+    private static let buffered = 1
+    static let sliceBytes = 512 * 1024
 
     var cancel: () -> Void = {}
 
     private let condition = NSCondition()
     private var chunks: [Data] = []
+    private var peakBytes = 0
+
+    var peakQueuedBytes: Int {
+        condition.lock()
+        defer { condition.unlock() }
+        return peakBytes
+    }
     private var first: First?
     private var ended = false
     private var broken = false
@@ -817,10 +917,16 @@ final class LibraryStream: @unchecked Sendable {
         condition.lock()
         defer { condition.unlock() }
         if first == nil { first = .data }
-        while chunks.count >= Self.buffered, !closed { condition.wait() }
-        guard !closed else { return }
-        chunks.append(Data(data))
-        condition.broadcast()
+        var offset = 0
+        while offset < data.count {
+            while chunks.count >= Self.buffered, !closed { condition.wait() }
+            guard !closed else { return }
+            let end = min(offset + Self.sliceBytes, data.count)
+            chunks.append(data.subdata(in: offset..<end))
+            peakBytes = max(peakBytes, chunks.reduce(0) { $0 + $1.count })
+            offset = end
+            condition.broadcast()
+        }
     }
 
     /// Photos' completion handler: the end, or why there is no more. A read that BROKE fails the
@@ -864,7 +970,7 @@ final class LibraryStream: @unchecked Sendable {
             if pending.isEmpty { return Data() }
         }
         let slice = pending.prefix(max)
-        pending = pending.dropFirst(slice.count)
+        pending = slice.count == pending.count ? Data() : pending.dropFirst(slice.count)
         return Data(slice)
     }
 
@@ -894,6 +1000,7 @@ final class LibraryStream: @unchecked Sendable {
         condition.lock()
         let wasClosed = closed
         closed = true
+        chunks.removeAll()
         condition.broadcast()
         let shouldCancel = !wasClosed && !ended
         condition.unlock()

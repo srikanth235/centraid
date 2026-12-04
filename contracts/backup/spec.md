@@ -1,150 +1,204 @@
-# Backup plane spec (#1209, #1212)
+# Centraid Sync v0 (#1243)
 
-The one design document for the sovereign backup plane ([#1209](https://github.com/srikanth235/centraid/issues/1209), redesigned in [#1212](https://github.com/srikanth235/centraid/issues/1212)). v0 has nothing to stay compatible with: no reading old backups, no upgrade path.
+The whole-vault backup and recovery plane for one phone vault and one blind gateway. The [owner rulings in #1243](https://github.com/srikanth235/centraid/issues/1243) supersede #1212 and draft #1242. This is a clean pre-v0 format break: CSB5 objects, Root v7, CBS3 phone state and CGW5 gateway state, with no earlier-format reader or migration path. The vault founding schema and schema digest stay unchanged.
 
-The decisions that outlive this design (E1 to E14: keys and signed records, ordering, takeover, held deletes, the directory, sampling, token storage, housekeeping) live in the [`backup` skill](../../.claude/skills/backup/SKILL.md), cited here by their old numbers.
+The [backup skill](../../.claude/skills/backup/SKILL.md) holds the enduring product, phone, gateway and screen rules. The structural proofs and required gates are listed in [tests.md](tests.md).
 
-## 1. Rulings
+Gateway protocol 3 retains the public runtime incarnation and adds an authenticated per-vault catalog proof. The durable catalog identity, write sequence and hash history survive ordinary restarts. The phone validates its prior proof before writing and retains confirmations only when that history agrees. Catalog rollback, rebuild, recreation, observed damage or uncertain history withdraws proof. Runtime incarnations still fence in-flight acknowledgements. The catalog response proves the phone's previously saved identity, sequence and chain hash against at most 65 retained versions. An unknown or older history withdraws confirmation. Committed object stores and lifts, head changes, delete/undo and writer changes advance that chain inside their SQLite transaction. Duplicate bundles do not advance it. A lost reply is retried idempotently; proof is refreshed after acknowledgement before receipts are committed. The phone rejects an observation if another connection changed its saved proof during the request. Rebuild and observed damage rotate the affected identity, including when rebuilding an existing catalog. A recreated catalog starts from a newly minted database origin. Protocol 3 requires both peers to be updated; pre-v0 founding schemas carry these fields and have no released upgrade compatibility promise.
 
-- **R1. One vault per phone in v0.** Everything stays vault-scoped so a second vault later is a feature, not a migration: the vault id is in every key derivation, device-state file, token, gateway namespace, packfile directory and route; sealing keys are per vault; nothing deduplicates across vaults. Restore on v0 probes vault index `0` directly instead of scanning `GAP = 20` derived indices.
-- **R2. A chunk is at most 4 MiB** (`CHUNK_BYTES = 4,194,304`). Vault ranges are 64 KiB (`RANGE_BYTES = 65,536`).
-- **R3. Restore order:** records first (the vault opens), then thumbnails (the library is browsable), then originals, newest first (by `COALESCE(photo.taken_at, entity.created_at)`), streamed in the background or on open.
-- **R4. Warn before deleting a photo no gateway holds whole.** The member can still delete. "Holds whole" is tested in `O(depth)` via `tree::lookup_entry` over each non-superseded gateway's `oroot` (§6.6).
-- **R5. The core owns checkpoints.** Automatic checkpointing is off (`wal_autocheckpoint = 0`, structural rule enforced) on every connection to the vault file; the core checkpoints after a snapshot, and folds oversized WALs into the persistent `dirty_range` set when unpaired or offline (§5).
-- **R6. Sealing is deterministic, length-padded, and class-aware** (§2, `centraid-sealed/4`).
-- **R7. Only the engine confirms.** Nothing an OS transport reports marks anything stored, and neither `troot` nor `oroot` confirms while any in-scope entry of its class lacks sealed chunk refs.
-- **R8. Assert on counts, never durations.**
+## Owner rulings (2026-12-03)
 
-## 2. Objects: `centraid-sealed/4` (`CSB4`)
+1. **R1 — One vault, one gateway in v0 (`1 vault ↔ 1 gateway`).**
+   - Supersedes the earlier "more than one gateway from day one" line in `backup/product.md`.
+   - Delete multi-gateway round-robin fan-out, peer-to-peer chunk repair (`Env::with_peers`), `Directory v2` secondary claim fan-out, and 7 of the 8 Pkarr `CD2` slots (keep **slot `0`** derived deterministically from `K_backup`, plus QR / `XXXX-XXXX` short code).
+   - Keep `vault_id`, `gateway_id` (32B Ed25519 `EndpointId`), `writer_epoch`, and cryptographic `compare_lineage` + `pinned_checkpoint` intact so lost-phone takeover is provably split-brain-safe and post-v0 multi-gateway support would be additive rather than a wire migration.
 
-Every stored object (vault range, tree node, thumbnail chunk, original chunk) is one sealed chunk of at most `CHUNK_BYTES` plaintext.
+2. **R2 — Clean-sheet v0 format break (`CSB5` + `Root v7` + `CBS3` + `CGW5`); zero pre-v0 compatibility.**
+   - Centraid is pre-v0; there are no live member vaults or gateways to migrate. Drop `published-v0-6c58ef23.bin` and reset `state.db` (`CBS3`) and `centraid-gateway` (`CGW5`) ladders to a single clean `001_founding.sql` rung.
+   - Adopt **keyed deterministic content addressing (`CSB5`)** so any `<= 4 MiB` blob chunk's gateway `Name` is a keyed PRF of its `BLAKE3` plaintext hash (`PRF(K_name, chunk_hash)`), and any `> 4 MiB` blob has one small sealed `BlobManifest` at `PRF(K_name, blob_hash)`.
+   - Strip mutable upload state (`original: [Ref]`, `thumbnail: [Ref]`, `unheld_*`, `EntryKind`, `media_type`, `taken_at_ms`) out of `Root`'s blob tree. `Root` holds only the physical SQLite `RangeTree`, a rolling homomorphic `db_accumulator`, and a canonical 40-byte `BlobSet(hash, size)` mirroring `SELECT hash, size FROM blob`. **Uploading media never mutates `Root` and never calls `SetHead`.**
 
-Keys (per vault: `root_key` is `seed / vault'(i) / root'` from the 24 words, so two vaults never share a key; `BackupKeys::from_root` kept):
+3. **R3 — Live Photos (`still + motion_blob`) are a single paired photo unit.**
+   - `photo.motion_blob` is paired with its parent `photo` (`slot = 'motion'`, inheriting `COALESCE(photo.taken_at, entity.created_at)`).
+   - It follows the **photo** transfer policy (eligible over cellular when the member enables cellular for photos) and is **never** excluded by `exclude_videos`.
+   - A Live Photo is never counted complete or eligible for `"Free up space"` until **both** `photo.blob` and `photo.motion_blob` are confirmed on the gateway.
+   - Video exclusions and metered-link video blocks apply strictly to standalone videos (`photo.form = 'video'`) and `video/*` attachments/documents (`note_asset`, `document`), never to Locker sealed blobs (`locker_item_field.value_blob`, `revision_blob` `field:*`).
 
-```
-K_backup = derive_key("centraid backup v2 root",   root_key)
-K_name   = derive_key("centraid backup v2 name",   K_backup)
-K_obj    = derive_key("centraid backup v4 object", K_backup)
-K_nonce  = derive_key("centraid backup v4 nonce",  K_backup)
-```
+4. **R4 — Delete the `.staging/` disk spool; stream in bounded RAM (`<= 16 MiB`).**
+   - Neither SQLite range snapshots nor OS-library / `ByteStore` uploads stage 4 MiB ciphertext files into `<stem>.staging/` on flash storage.
+   - `PinnedPages` (`sqlite_dbpage`), `ByteStore`, and native `PhotoKit`/`MediaStore` readers stream directly through a phone-wide bounded `16 MiB` in-memory pipeline to `iroh` QUIC `RpcOp::Bundle`.
 
-For a chunk's plaintext `p` (`len(p) <= CHUNK_BYTES`), class byte `c` (`1 = records`, `2 = thumbnails`, `3 = originals`), and encoding profile `prof` (`0 = Raw`, `1 = Zstd157L3`; `Records` defaults to `Zstd157L3`, media classes require `Raw`):
+5. **R5 — Decouple Plane A (SQLite Records) from Plane B (Blobs), and metadata scan from byte reads.**
+   - Native camera-roll discovery (`PhotoKit` / `MediaStore`) enumerates **metadata only** into `state.db` (500-item pages, 180 pages for 90k items, zero file bytes read during discovery).
+   - Plane A (`Records`) has reserved QUIC stream priority (`1.5s` coalesce debounce, `10s` max-staleness cap during continuous writes, `0ms` immediate flush on `"Back up now"` and app backgrounding). A 1 GiB video upload on Plane B cannot delay a 64 KiB note edit beyond a single chunk boundary.
 
-```
-name         = blake3_keyed(K_name, "obj4" ‖ c ‖ prof ‖ p)                     32 bytes
-(body, flags)= if c == 1 && prof == 1 && len(zstd_3(p)) < len(p)
-                   { (zstd_3(p), 0x01) }
-               else
-                   { (p,         0x00) }
-inner_len    = 7 + len(body)
-padded_len   = padme_len(inner_len)                                            64 ..= 7 + CHUNK_BYTES
-padded_inner = flags (1) ‖ c (1) ‖ prof (1) ‖ u32be(len(body)) (4) ‖ body ‖ 0x00 * (padded_len - inner_len)
-aad          = "CSB4" ‖ u8(4) ‖ c ‖ name                                       38 bytes
-nonce        = blake3_keyed(K_nonce, aad ‖ blake3(padded_inner))[0..24]        24 bytes
-object       = "CSB4" ‖ u8(4) ‖ nonce ‖ XChaCha20-Poly1305(K_obj, nonce, aad, padded_inner)
-digest       = blake3(object)                                                  32 bytes
-```
+6. **R6 — Race-free gateway garbage collection (`MIN_COLLECT_AGE_MS = 24h`).**
+   - `centraid-gateway` protects any healthy live object with `now_ms - created_at_ms < 86_400_000` (24 hours) from orphan `Hold` during `Delete`, eliminating races when Plane B streams chunks of a 1 GiB file before `vault.db` commits and publishes the referencing `Root`.
 
-Where `padme_len(L)` (Padmé length padding, ≤ 12% overhead on small objects above `MIN_INNER_BYTES = 64`, ≤ 3% on multi-kilobyte objects, and 0% at full `CHUNK_BYTES`):
+7. **R7 — Start cleanly from `main` (`6c58ef23`), superseding #1242.**
+   - Create a fresh branch off `main`. Do not build on `codex/single-gateway-progress` (whose `CBS2` rungs `004..006`, `phone/stream.rs`, and `tree::replace_entries` are superseded here). Close #1242 once superseded; only isolated test ideas (e.g., PhotoKit boundary-deletion test cases) may be ported cleanly if useful.
 
-- If `L <= 64`: `64`.
-- Else: `e = ilog2(L)`, `s = ilog2(e) + 1`, `last_bits = e - s`, `mask = (1 << last_bits) - 1`, `((L + mask) & !mask).min(7 + CHUNK_BYTES)`.
+8. **R8 — Assert on counts, rows, bytes, and query plans — never durations.**
+   - Per owner ruling of 2026-11-04 ([`AGENTS.md`](../../AGENTS.md)), no test or gate asserts on wall-clock seconds.
 
-Properties and strict verification:
 
-- Outer wire header is `"CSB4" (4) ‖ u8(4) (1) ‖ nonce (24)` = 29 clear bytes (`OUTER_HEADER_BYTES = 29`, `INNER_HEADER_BYTES = 7`, `TAG_BYTES = 16`). Neither `flags`, `class`, nor `profile` appears in clear on the wire; exact file lengths are hidden in Padmé buckets.
-- Minimum object length is `MIN_OBJECT_BYTES = 29 + 64 + 16 = 109` bytes; maximum object length is `MAX_OBJECT_BYTES = CHUNK_BYTES + 52 = 4,194,356` bytes (`OVERHEAD_BYTES = 52` in `centraid_media::sealed`, mirrored as `SEAL_OVERHEAD_BYTES = 52` in `centraid_gateway::rules::limits`).
-- Class-aware compression & byte-exact repair: `Class::Thumbnails` and `Class::Originals` (already entropy-coded JPEG/HEIC/WebP/MP4/PDF) require `EncodingProfile::Raw` and never run `zstd` (`flags` must be `0x00`). `Class::Records` uses `EncodingProfile::Zstd157L3` (`zstd` level 3 when strictly shorter, `flags = 0x01`) or `EncodingProfile::Raw`. Binding `profile` into `name`, AEAD `aad` (via `name`), inner header, and `Ref` lets older checkpoints repair byte-for-byte across future encoder upgrades.
-- Same `p`, `c`, and `prof` in the same vault always give the same `name`, `object`, and `digest`.
-- `contracts/crypto/sealed4-vectors.json` and `contracts/crypto/chunk-digest-vectors.json` pin derived keys, profiles, Padmé lengths, names, nonces, objects, and digests.
-- `open(keys, ref, object)` checks in order: `object.len() == ref.len` within `[MIN_OBJECT_BYTES, MAX_OBJECT_BYTES]`; `blake3(object) == ref.digest`; magic `"CSB4"` and version `4`; AEAD tag under `(K_obj, nonce, aad)` with `aad` built from `ref.class` and `ref.name`; unknown `flags` bits refused; `inner_class == ref.class`; `inner_profile == ref.profile` (and `Raw` for media classes); `flags == 0` when `ref.class != Records` or `ref.profile == Raw`; `body_len <= CHUNK_BYTES` and `padded_inner.len() == padme_len(7 + body_len)`; every padding byte in `padded_inner[7 + body_len..]` equal to `0`; SIV `nonce == blake3_keyed(K_nonce, aad ‖ blake3(padded_inner))[0..24]`; bounded decompression when `FLAG_ZSTD` is set with `len(plaintext) > body_len` enforced; recomputed `name_of_with_profile == ref.name`. Any mismatch returns `Damaged`.
-- A ref to an object is `{name: 32, digest: 32, len: u32 (sealed length), class: u8, profile: u8}` (`REF_BYTES = 70` bytes).
+## Architecture
 
-## 3. The tree (manifest v6)
+Drawn from **Litestream v0.5 (LTX)** (physical WAL range snapshots + homomorphic rolling DB checksum + max-staleness flush), **Immich** (fast metadata-only mobile enumeration + monotonic watermarks), **Ente** (decoupled streaming chunk AEAD + stuck/video bypass), **Syncthing** (bounded in-memory pipeline semaphore + block holdings exchange), and **Kopia** (256 MiB packfiles + 24h young-object GC protection).
 
-Tree nodes are objects of class `records`. Encoding: the signing scheme's canonical form (`u32be(len) ‖ bytes` per field, unsigned integers `u64be`, signed timestamps `i64be`, lists prefixed with `u32be(count)`), first field a node-kind tag and `u8(6)`.
-
-```
-Root        writes, user_version, page_size, page_count, taken_at_ms (u64),
-            census (table → rows), db_hash (or none: §5), range_leaves: [Ref],
-            blobs: Ref, directory: Ref, parent_root: Option<Name>,
-            ancestors: [Name] (≤ MAX_ANCESTORS = 64)
-RangeLeaf   first_range_index, [Ref] (≤ 1024 ranges, 64 KiB each, class records)
-BlobsNode   depth, prefix, stats: BlobsStats,
-            either children: [(u8, Ref)] / [Ref] (≤ 256, by the next byte of h)
-            or entries: [Entry] (≤ 256, sorted by h); a leaf over 256 splits by the next byte
-BlobsStats  orig_files, orig_bytes, thumb_files, thumb_bytes,
-            unheld_orig_files, unheld_orig_bytes,
-            unheld_thumb_files, unheld_thumb_bytes,
-            excluded_orig_files, excluded_orig_bytes (all u64)
-Entry       h (content hash, 32B), kind: EntryKind (u8: 1=Original, 2=Thumbnail, 3=ExcludedOriginal),
-            size (u64), media_type (utf8), taken_at_ms (i64be, signed),
-            original: [Ref] (class originals), thumbnail: [Ref] (class thumbnails)
-Directory   v2 as the skill's E8 (phone.md, "Restore"; gateways by 32-byte Ed25519 EndpointId, optional relay_url, relay_custom, direct addrs, labels; no cert/pin, never a token)
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│                        VAULT.DB (Single Source of Truth)                   │
+│  Entities, Notes, Docs, Photos (blob, motion_blob), Derivatives (thumb),   │
+│  Locker (sealed), Revisions (revision_blob), Trash  ──►  blob(hash, size)  │
+└───────────────┬───────────────────────────────────────────┬────────────────┘
+                │ WAL frames -> dirty 64 KiB ranges         │ CommitBackupDelta
+                ▼                                           ▼ (vault.writes = W)
+┌───────────────────────────────────────┐   ┌────────────────────────────────┐
+│   PLANE A: RECORDS (Reserved Priority)│   │  PLANE B: BLOBS (Async Stream) │
+│ • PinnedPages streams dirty 64 KiB    │   │ • Partial-indexed state.db     │
+│   ranges -> zstd+AEAD -> QUIC         │   │   queue (Tier 0 -> 1 -> 2 DRR) │
+│ • Updates 2-level RangeTree +         │   │ • 1-pass read -> BLAKE3 + seal │
+│   db_accumulator + BlobSet(hash,size) │   │   4 MiB chunks -> QUIC stream  │
+│ • Publishes signed SetHead (CAS)      │   │ • > 4 MiB: 1 BlobManifest (8K) │
+│ • Debounce 1.5s, max-age 10s, bg 0ms  │   │ • NEVER rewrites Root/SetHead! │
+└───────────────────┬───────────────────┘   └───────────────┬────────────────┘
+                    │                                       │
+                    ▼                                       ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│                 BLIND GATEWAY (iroh QUIC + CGW5 Packfiles)                 │
+│  • Signed Head -> Root v7 { db_meta, db_acc, range_tree, blob_set }        │
+│  • Keyed Content-Addressed Pack Store (24h MIN_COLLECT_AGE_MS lease):      │
+│      - Records/Tree nodes:   PRF(K_name, "node"     || prof || blake3(p))  │
+│      - Blob Chunks (<=4MiB): PRF(K_name, "chunk"    || chunk_blake3)       │
+│      - Large Manifest(>4MiB):PRF(K_name, "manifest" || blob_blake3)        │
+└────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Immutable checkpoint ancestry:** `Root` carries `parent_root` (the immediate predecessor checkpoint root name) and a bounded deduplicated `ancestors` list (up to `MAX_ANCESTORS = 64` earlier ancestor checkpoint names) so lineage remains verifiable even after intermediate unkept snapshots are pruned. `tree::compare_lineage(a_name, a, b_name, b) -> LineageOrder` (`Same`, `FirstNewer`, `SecondNewer`, `Divergent`) orders checkpoints by cryptographic ancestry rather than relying on `(epoch, generation, writes)`.
-- Every `BlobsNode` carries rolled-up `BlobsStats` equal to the exact sum of its children's or entries' stats; `Node::decode` verifies leaf `BlobsStats` against its entries, and full tree traversal (`entries_of`) verifies internal branch `BlobsStats` against their children so counts are structural.
-- Sublinear Merkle operations over `NodeSource`:
-  - `stats_of(source, blobs_ref) -> BlobsStats`: `O(1)` (1 node read).
-  - `lookup_entry(source, blobs_ref, h) -> Option<Entry>`: `O(depth)` radix walk by bytes of `h` (1–3 node reads at 90,000 photos).
-  - `diff_entries(source, old_blobs, new_blobs)` and `assemble_incremental`: skips identical `Ref` subtrees in `O(Δ log N)`.
-  - `reachable_names(source, roots, visited_nodes)`: memoizes visited tree node `Name`s across snapshots so retention over kept and pinned roots visits shared subtrees once.
-- Capture-time ordering: `Entry.taken_at_ms` is signed `i64` (preserving pre-1970 EXIF timestamps) sourced from `COALESCE(photo.taken_at, entity.created_at)` for photos and photo derivatives.
+### 1. Sealed Object Format: `centraid-sealed/5` (`CSB5`) & `BlobManifest`
 
-## 4. Gateway protocol & storage (`CGW4`, protocol 1)
+Per-vault keys from `root_key = seed / vault'(i) / root'`:
+```text
+K_backup = derive_key("centraid backup v5 root",   root_key)
+K_name   = derive_key("centraid backup v5 name",   K_backup)
+K_obj    = derive_key("centraid backup v5 object", K_backup)
+K_nonce  = derive_key("centraid backup v5 nonce",  K_backup)
+```
 
-Transport is **`iroh 1.5.0` QUIC** (`ALPN = "centraid-backup/1"`). A gateway's long-lived identity is a 32-byte Ed25519 key (`endpoint.key`, mode `0600`) whose public key IS both its iroh `EndpointId` and its protocol `GatewayId` (64 lowercase hex); iroh's TLS 1.3 handshake authenticates `GatewayId` directly with no X.509 certificate or separate pin. `Info` answers `protocol: 1` and includes `label: String` (the gateway's configured `--name` or clean hostname). One namespace per vault id.
+Object classes (`u8`) and deterministic `Name` derivation (`32 bytes`, opaque to gateway):
+- **`KindTag = 1` (`RecordsNode` — SQLite 64 KiB ranges, `Root`, `RangeNode`, `BlobSetNode`):**
+  - `prof`: `1 = Zstd157L3` (used when `zstd_3(p).len() < p.len()`, else `flags = 0`), `0 = Raw`.
+  - `p_hash = blake3(p)`
+  - `name = blake3_keyed(K_name, "csb5-node" || u8(prof) || p_hash)`
+- **`KindTag = 2` (`BlobChunk` — any file `<= 4 MiB`, or any `4 MiB` slice of a file `> 4 MiB`):**
+  - `prof = 0` (`Raw` only; never compressed).
+  - `chunk_hash = blake3(chunk_plaintext)` (`len <= CHUNK_BYTES = 4,194,304`).
+  - `name = blake3_keyed(K_name, "csb5-chunk" || chunk_hash)`
+  - **Key property:** For any blob in `vault.db` with `blob.size <= CHUNK_BYTES`, `chunk_hash == blob.hash`! Its gateway `Name` is computed in `O(1)` directly from `blob.hash` and `K_name` with zero tree lookups and zero stored `Ref`s.
+- **`KindTag = 3` (`BlobManifest` — required iff `blob.size > CHUNK_BYTES`):**
+  - `prof = 0` (`Raw`).
+  - Plaintext body: `"CBM1" (4B) || blob_hash (32B) || u64be(total_size) (8B) || u32be(chunk_count) (4B) || [chunk_hash_i (32B); chunk_count]`. (For a 1 GiB file = 256 chunks = `8,240` bytes; supports `floor((4 MiB - 48) / 32)` chunks, just under 512 GiB, in a single manifest object.)
+  - `name = blake3_keyed(K_name, "csb5-manifest" || blob_hash)`
 
-- **Framed bidirectional QUIC RPC:** each call opens one bidirectional QUIC stream carrying `u32be(header_len) ‖ json(RpcRequest)` and answering `u32be(header_len) ‖ json(RpcResponse)`. `RpcOp::Bundle` streams raw `rules::bundle` frames `name (32) ‖ digest (32) ‖ u32be(len) ‖ object` up to `MAX_BUNDLE_BYTES` (256 MiB) immediately after the request header; `RpcResponse::Object` streams raw object bytes and `RpcResponse::FetchStream` streams `rules::bundle` frames after the response header.
-- **`MAX_OBJECT_BYTES`** = `CHUNK_BYTES + 52` (`4,194,356` bytes).
-- **Client-generated bearer tokens & status-aware retry:** the phone generates its 32-byte `Token`, saves it to the device secret store and reads it back before sending `Pair`, and binds `token_hash = blake3(token)` into `pair_preimage` / `claim_preimage` and `PairRequest`. `Paired` returns `token_hash` (never the raw bearer token). An exact retry of `Pair` returns the token's current status: `Paired` if active (without bumping `writer_epoch`), `Moved` carrying the standing claim if superseded, or `Unauthorized` if revoked.
-- **Append-only packfile store, journal & catalog rebuild (`CGW4`)**:
-  - Gateway `state.db` carries `application_id = CGW4`. `head` is normalized to `(vault, name, set_at_ms)` joining `snapshot`, and the `object` table records `(vault_id, name, digest, size, pack_id, pack_pos, state, created_at_ms, held_at_ms, purge_after_ms)`.
-  - Accepted `Head`, `Claim`, `Hold`, and `Unhold` transitions are mirrored to a signed append-only `state.journal` alongside the packfiles.
-  - Bundle arrivals append sequentially into staged packfiles under `staging/<pack_id>.pack` and promote into `packs/<vault_id>/<pack_id>.pack` (rotating around 256 MiB). On bundle stream completion or early disconnect, the staged packfile is `fsync`ed once, atomically renamed, and all completed frames commit in one SQLite `BEGIN IMMEDIATE … COMMIT` transaction; any truncated trailing frame is truncated/ignored before commit so no `object` row ever points past durable bytes.
-  - `GetObject`, ranged `GetObject`, and `Fetch` serve slices directly by `(pack_id, pack_pos, size)` via `pread` / positioned read without per-object `open`/`close` storms.
-  - Scrub hashes pack regions sequentially, and the housekeeping sweep compacts sparse packfiles once ≥ 50% of a packfile's bytes belong to purged objects (rewriting live objects to a new packfile, `fsync`ing, atomically remapping `object` rows in SQLite, and unlinking the old packfile).
-  - **Read-only recovery mode & rebuild:** if the catalog database is missing or corrupt on startup, the gateway enters read-only recovery mode (`is_recovery_mode`), refusing mutations and pausing destructive sweeps while still serving reads and `PairKind::Read` grants until the operator runs `centraid-gateway rebuild-catalog` to reconstruct `catalog.db` from packfiles and `state.journal`.
-- **Three-tier `--relay` policy & reachability**:
-  - `centraid-gateway serve`, `pair`, and `install` accept `--relay <default|url|off>`: `default` uses the public iroh relay + Pkarr for NAT traversal and hole punching; `--relay <https://...>` pins a member-run custom relay (`relay_custom = true`); `--relay off` disables relays for LAN-direct-only operation.
-  - `serve` and `pair` also accept `--name <label>` (persisted/used as default label, falling back to clean hostname) and repeatable `--announce <host:port>` (appended to advertised direct UDP/QUIC address hints).
-  - Address discovery ranks RFC1918 LAN (`192.168.0.0/16`, `10.0.0.0/8`) and Tailscale CGNAT (`100.64.0.0/10`) ahead of `172.16.0.0/12` Docker bridges, and `refresh_destination` preserves DNS/`.local` hostnames alongside discovered IP literals.
-- **Pairing (`PairPayload` v3, short codes) & per-gateway blind Pkarr discovery slots (`CD2`)**:
-  - `PairPayload` v3 carries `{"v":3,"gw":"<64 hex>","relay"?,"addrs":[...],"secret","exp_ms","label"?}` (no `pin` or certificate DER; `addrs` may be empty when `relay` is set).
-  - Universal 8-character Crockford Base32 short pairing codes (`XXXX-XXXX`, 40-bit random secret) deterministically derive a single-use Pkarr rendezvous Ed25519 keypair and XChaCha20-Poly1305 key/nonce sealing `PairPayload` v3 in a `"CP1"` envelope, published over encrypted Pkarr with LAN mDNS fallback so a member can pair from anywhere without scanning a QR.
-  - **Per-gateway blind Pkarr discovery slots (`"CD2"`, `MAX_DISCOVERY_SLOTS = 8`):** the phone derives `8` independent Pkarr keypairs and encryption keys from `K_backup` (slots `0..8`), encodes each gateway's compact binary + base64url record (`< 1,000` bytes, `MAX_DISCOVERY_PACKET_BYTES = 1_000`; never tokens or secrets), signs the Pkarr packet on the phone, and pushes it to that gateway via `RpcOp::PutDiscoveryPacket`. Non-`--relay off` gateways republish their own opaque signed packet hourly without ever holding `K_backup`, vault decryption keys, or discovery signing keys; LAN-only `--relay off` gateways use the recovery QR instead. Restore probes all discovered candidates (`0..8` slots ∪ QR ∪ Directory v2) for verified heads before choosing.
+Framing & AEAD (`Padmé` length hiding kept from `CSB4`, `MIN_INNER_BYTES = 64`, `CHUNK_BYTES = 4,194,304`):
+```text
+inner_header = flags (1) || kind_tag (1) || prof (1) || u32be(len(body)) (4)     // 7 bytes
+padded_inner = inner_header || body || 0x00 * (padme_len(7 + len(body)) - (7 + len(body)))
+aad          = "CSB5" || u8(5) || vault_id (32) || kind_tag (1) || name (32)     // 70 bytes (binds vault_id!)
+nonce        = blake3_keyed(K_nonce, aad || blake3(padded_inner))[0..24]         // 24B SIV nonce
+object       = "CSB5" || u8(5) || nonce (24) || XChaCha20-Poly1305(K_obj, nonce, aad, padded_inner)
+digest       = blake3(object)
+```
+Strict verification on `open`: verify magic `"CSB5"` & version `5`, AEAD tag with `vault_id`-bound `aad`, zero padding bytes, deterministic SIV `nonce`, `BLAKE3(plaintext) == expected_chunk_hash` (for `BlobChunk`) or internal `blob_hash` + `total_size` match (for `BlobManifest`), or `RecordsRef { name, digest, len, prof }` match (for `RecordsNode`). Pin vectors in `contracts/crypto/sealed5-vectors.json`.
 
-A restored catalog with a pending deletion that the retention journal canceled starts in read-only recovery mode. Rebuilding removes the stale deletion hold before cleanup can run.
+---
 
-## 5. Snapshot & WAL ownership
+### 2. Snapshot Tree (`Root v7` = `RangeTree` + `db_accumulator` + `BlobSet`)
 
-- **Lock-free read pin:** `snapshot::take_at_path` opens `PinnedPages` (`SQLITE_OPEN_READ_ONLY`) directly on the vault path **without** holding `handle.vault.lock()`, runs `quick_check`, census, `user_version`, `history`, live blob discovery (`content_files`), dirty-range sealing, `blob_chunks` lookup, and Merkle tree v6 assembly (populating `parent_root` and bounded `ancestors`). Only the brief post-pin `wal_checkpoint(TRUNCATE)` acquires `vault.with_exclusive_connection`.
-- **Bounded WAL folding when unpaired or offline:** Every vault connection sets `wal_autocheckpoint = 0`. Whenever the phone is unpaired or no paired gateway is reachable and `-wal` exceeds `WAL_FOLD_FRAMES` (4,096 frames, ~16 MiB), `fold_wal_if_needed` harvests `wal::dirty_ranges` into `state.db`'s persistent `dirty_range` table, runs `PRAGMA wal_checkpoint(TRUNCATE)`, and updates `disk_mark`. The next snapshot unions `dirty_range` with live WAL frames and clears `dirty_range` once recorded.
-- **Periodic full read & write-behind guard:** Every 4th snapshot, at least daily, on `fresh_open`, or whenever `disk_mark` differs from the post-checkpoint mark, every range is read and `db_hash` is set.
-- **Durable `blob_chunks`, checkpoints & discovery state (`CBS2`):**
-  - `state.db` (`STATE_APPLICATION_ID = CBS2`, no `os_bundle` table) stores `gateway` rows with `(gateway_id, addrs, relay_url, relay_custom, label, epoch, discovery_slot, discovery_dirty, claim_owed, checked_head, checked_bytes, checked_ms, …)` (no certificate DER or pin), `pinned_checkpoint` (divergent checkpoint roots preserved from retention), and `blob_chunk(hash, class, idx, name, digest, len, profile)` for every sealed blob (populated on stream-in in `stage.rs`, on snapshot sealing, and hydrated from the gateway's standing `head` on `VAULT_KNOWN` re-pair before any snapshot runs).
-  - Toggling `exclude_videos` switches video entries between `EntryKind::ExcludedOriginal` and `EntryKind::Original` using `blob_chunks` without erasing known chunk refs.
-  - `Env::rebuild` checks local `Staging`, `ByteStore`, and finally peer gateways (`peer_stores`) so a newly paired second gateway repairs cloud-only ("Free up space") originals from Gateway 1.
+Every node in `Root v7` is `KindTag::RecordsNode`:
+- **`Root`:**
+  - `writes: u64`, `user_version: u64`, `page_size: u64`, `page_count: u64`, `schema_digest: [u8; 32]`, `taken_at_ms: u64`
+  - `db_accumulator: [u8; 32]` — homomorphic rolling tag over all SQLite ranges `0..range_count`:
+    - Define per-range tag `tag(i, range_bytes) = blake3("centraid-db-range-v1" || u64be(i) || range_bytes)` interpreted as `[u64; 4]` little-endian.
+    - `db_accumulator` is the lane-wise wrapping `u64` sum (`wrapping_add` / `wrapping_sub`) over `i in 0..range_count`. Updated in `O(dirty ranges)` on every incremental snapshot (`acc = acc - tag(i, old_hash_seed) + tag(i, new_bytes)` by storing `range_tag: [u8; 32]` per range in `state.db`!). Verified on **every** restore.
+  - `range_root: RecordsRef` — root of the 2-level 1024-way `RangeTree` (`RangeBranch` -> `RangeLeaf` of up to 1024 `RecordsRef`s of 64 KiB each; 1 leaf covers 64 MiB, 2 levels cover 64 GiB).
+  - `blob_set_root: RecordsRef` — root of the canonical 256-way Radix tree of **`(hash: [u8; 32], size: u64)`** (`LEAF_MAX = 256` splits by next byte of `hash`; canonical collapse to a leaf when subtree total `<= 256`, including every `<= 64` subtree, so shape is history-independent and matches full rebuild byte-for-byte). Each `BlobSetNode` carries `BlobSetStats { blob_count: u64, total_bytes: u64 }`.
+  - `parent_root: Option<Name>`, `ancestors: Vec<Name>` (`<= 64`).
 
-## 6. The phone engine, restore & mobile driver
+---
 
-- **Lineage & divergence guard (`compare_lineage` + `pinned_checkpoint`):** checkpoint precedence is determined by `tree::compare_lineage` (`Same | FirstNewer | SecondNewer | Divergent`) rather than `(epoch, generation, writes)` alone. Divergent checkpoints are recorded in `pinned_checkpoint` so retention always includes them in the keep set and no unique edits are silently overwritten. Offline gateways during restore/takeover record `claim_owed` and have their standing head inspected and preserved before claiming on reconnect.
-- **Unheld media guard:** `enter_media` adds `unheld_orig_files` (for `Originals`) or `unheld_thumb_files` (for `Thumbnails`) to `phase.skipped`, preventing `oroot`/`troot` confirmation until every in-scope file has sealed refs and every ref is confirmed on the gateway.
-- **Explicit `SelectedPath` & `relay_custom`:** transport path selection is typed as `SelectedPath::{Unknown, Direct, PublicRelay, CustomRelay}` and re-evaluated between upload bundles, with `relay_custom` carried end-to-end. Over `SelectedPath::PublicRelay`, the engine still confirms records and thumbnails so the vault stays current away from home, while holding heavy originals (`WaitReason::Relayed`) until a direct P2P/LAN path (`SelectedPath::Direct`) upgrades or a custom `--relay <url>` (`SelectedPath::CustomRelay`) is used.
-- **Records-first resumable batched restore:** `Restore::open` fetches only `Node::Root`, `root.range_leaves`, and an optional `root.directory` (`Restore::directory()` returns `None` if missing/unreadable without blocking records recovery), deferring `root.blobs` traversal until `Restore::entries()` / media phases run after `vault.db` opens. `Restore::records` fetches 64 ranges per batch across all provided gateways (`Store::fetch_batch`), persists verified range indices to a sibling `.restore-partial` checkpoint file beside the target path for resume across interruptions (cleaning it up on completion), and runs a post-restore bidirectional semantic check verifying every `entity` row matches its `Kind::host()` row before returning `Ok`.
-- **`Check my backup` coverage & `"Free up space"` gating:** `Check my backup` samples chunks across all file sizes (including `> 8 MiB` files) plus rotated whole large originals, records `(checked_head, checked_bytes, checked_ms)` per gateway in `state.db`, and `"Free up space"` (`releasable`) is gated on verification of the current checkpoint, at most seven days old, at every fed gateway. A release acknowledgement identifies the content hash and the exact OS library locator.
-- **Persistent `GatewayNotes`:** `collected_ms`, `held_count`, `held_purge_at_ms`, `refusal`, `damaged`, `sample_checked`, and `manifest_unreadable` live as typed columns on `gateway` in `state.db` (`CBS2`) so `retention::collect` (every 6 hours, preserving `pinned_checkpoint` roots) and status notes survive mobile process suspension/termination, and `held_count` pages through all held rows without truncating at 200.
-- **Concurrent multi-gateway pass & in-process mobile execution:** Reachable gateways run upload bundles concurrently in `drive::run_pass`; `"Back up now"` loops until debt is cleared or a gateway refuses/stalls (no 8-round cliff); `bring_originals` loops batches until all due originals are fetched or the pass budget/cancellation triggers. Both shells run passes in-process over the iroh QUIC client (no `URLSession` background uploader or `os_bundles` handoff): iOS uses `beginBackgroundTask` (foreground departure), `BGContinuedProcessingTask` (iOS 26+ user-initiated `"Back up now"`), and `BGProcessingTask` / `BGAppRefreshTask` (overnight and periodic windows), while Android uses WorkManager; iOS `VaultFileProtection` applies `completeUntilFirstUserAuthentication` on top-level vault directories rather than walking every file in `vault.bytes/` on launch.
+### 3. Plane A: SQLite Snapshot, WAL Discipline, and Restore
 
-## 7. Invariants and simulation
+1. **Zero-Spool Pinned Capture:**
+   - Open `PinnedPages` (`SQLITE_OPEN_READ_ONLY`, `wal_autocheckpoint = 0`).
+   - Compute `dirty_ranges` = `wal::frames_after(last_consumed_wal_offset)` $\cup$ `state.dirty_range` $\cup$ tail growth/truncation ranges.
+   - Load **only** touched `RangeLeaf` nodes (`dirty_idx / 1024`) from `state.db`, read dirty 64 KiB ranges via `sqlite_dbpage`, update `db_accumulator`, seal new range chunks + touched `RangeLeaf`s + `Root`, and stream missing `RecordsNode`s directly over Plane A's QUIC stream (`<= 4 MiB` RAM buffer).
+   - If an initial full upload on a slow link holds `PinnedPages` while concurrent writes push `-wal` past `32 MiB`, abort the pass cleanly (all uploaded range chunks stay live on the gateway under their `24h` lease), fold WAL into `dirty_range`, re-pin, skip already-held ranges via `Exists`, and finish.
+2. **Persistent `disk_mark` Across Wakes (No Cold-Wake Full Scan):**
+   - `disk_mark` hashes `(dev, ino, main_len, mtime_ns, ctime_ns, page_1_bytes[0..4096])` (which includes SQLite's file change counter at bytes `24..28`).
+   - On `Vault` open (`fresh_open`), if `live_disk_mark == state.saved_disk_mark`, **trust incremental WAL tracking** — never force a full DB or blob scan on background wakes! Force a full range verify only when `saved_disk_mark` is `None` or mismatches `live_disk_mark`, or during explicit `"Check my backup"`.
+3. **Non-Blocking Checkpoints:**
+   - Use `PRAGMA wal_checkpoint(PASSIVE)` after ordinary snapshots (tracking exact WAL salt + frame offset consumed so uncheckpointed frames before the offset are not re-read, and active readers never trigger `busy` fallbacks).
+   - Run `PRAGMA wal_checkpoint(TRUNCATE)` only when `-wal >= 16 MiB` (`4,096` frames); if `busy != 0`, keep `dirty_range` durable and retry `TRUNCATE` on a later idle turn without clearing `disk_mark` or re-parsing already-folded frames on every commit!
+4. **Restore (`R3` Order):**
+   - Fetch `Root`, its range branch and one lazy range leaf at a time; stream 64 ranges/batch into `<target>.restore-partial`. A bounded bitmap records completed ranges and the private restore CBS3 cache holds verified metadata. Verify `page_size`, `page_count`, `db_accumulator`, `PRAGMA quick_check`, `SCHEMA_DIGEST`, and bidirectional `entity` ↔ host row consistency before installation. Quiesce the live writer, recheck local edits, atomically install `vault.db`, reopen retained handles and rebuild `<stem>.index.db`.
+   - With `vault.db` open locally, restore previews/thumbnails (`derivative.out`) via `PRF(K_name, out_hash)`, user-tapped documents/attachments/photos on demand, and remaining originals newest-first in the background.
 
-`crates/vault/tests/backup_sim.rs` verifies truthful status (including unstreamed OS-only photos never claiming `"Backed up"`), the commit rule, never deleting needed data (including freed-up cloud-only originals across `state.db` reset + re-pair, `exclude_videos` toggles, and `pinned_checkpoint` roots), convergence (including peer-repair to a second gateway), bounded work, and vault isolation across all planted bugs.
+---
 
-## Incremental first setup and committed deletion
+### 4. Incremental Change Capture & Unified Sync Ledger (`CBS3`)
 
-The phone publishes records before reading new media payloads. Local media chunk refs are prepared after records acknowledgement and then included in a subsequent immutable checkpoint. The last attempted records target is persisted per gateway. Every restarted records transfer checks candidate objects with `exists` before sending them. The pinned overflow source is the real vault, and a changed range must match its checkpoint ref before upload.
+1. **Hook inside `Vault::commit` (`crates/vault/src/log/guard.rs`):**
+   - Zero extra tables in `vault.db` (`001_baseline.sql` and `SCHEMA_DIGEST` stay untouched).
+   - Inside `Vault::commit`, record `CommitBackupDelta { writes: u64, blobs_added: Vec<([u8; 32], u64)>, blobs_removed: Vec<[u8; 32]>, touched_entities: Vec<[u8; 16]> }` from the transaction's mutations on `blob`, `derivative`, `RENTERS`, `entity`, and `revision_blob`.
+   - Immediately after `vault.db` `COMMIT`, apply `CommitBackupDelta` to `state.db` in one transaction advancing `applied_vault_writes = writes`.
+   - **Crash recovery:** On `Core` open (or before snapshot), compare `SELECT writes FROM vault WHERE id = 1` against `state.applied_vault_writes`. If equal (every normal wake), `0` vault scan queries run. If unequal (process killed in the microsecond window between `vault.db` `COMMIT` and `state.db` `COMMIT`), run `reconcile_from_vault()` (streaming merge over `blob` and `RENTERS`) and set `applied_vault_writes = vault.writes`.
 
-Per-file `media_receipt` rows record completed resources under the acknowledged records root and gateway. Whole-class pointers remain available for completed classes. A receipt is derived device state and is reconstructed from gateway holdings after loss. Gateway publication and the encrypted blobs tree make each completed file independently discoverable by a fresh phone.
+2. **`state.db` (`CBS3`) tables and indexes:**
+   - The authoritative schema is [`001_founding.sql`](../../crates/vault/src/backup/state_ladder/001_founding.sql). `gateway_singleton` enforces one gateway; `sync_meta` carries applied vault writes, the current physical checkpoint, disk mark, WAL cursor, accumulator, policy and discovery counters.
+   - `blob_owner` covers every renter and derivative output. `blob_state` carries size, tier, folded policy, source, retry state, and independent gateway confirmation. Partial ready and retry indexes select bounded pages; small assets have their own indexed queue.
+   - `local_bytes` records actual ByteStore and OS locations. ByteStore availability takes precedence over a stale OS locator, so a shared Note/Document asset cannot be wedged by a deleted camera-roll reference.
+   - `discovery_candidate` persists metadata and paired roles before the native cursor advances. `blob_manifest_cache` stores ordered chunk hashes for large files. `partial_ingest` keeps at most 64 verified resume records, including prefix/boundary proofs and a bounded BLAKE3 frontier.
+   - Range tags, pending range references, dirty ranges, and authenticated node cache support incremental records capture. `gc_meta`, `gc_queue`, and `gc_keep` persist a bounded head-bound collection walk.
 
-Trash eligibility follows committed references. Crossing `purge_at` alone removes no media from a snapshot. Committed purge and reference collection remove the file from subsequent manifests, while retained checkpoints continue protecting their own references. Staging chunks may be evicted after one reachable gateway holds them, with peer repair feeding additional gateways. OS-original release continues requiring every fed gateway and checkpoint-bound verification.
+---
+
+### 5. Two-Stage Native Discovery & Unified Rust Pipeline (Plane B)
+
+1. **Stage 1 — Fast Native Metadata Enumeration (`PhotoKit` & `MediaStore`):**
+   - `RoomStore.swift` and `CameraRollFollowReader.kt` enumerate asset metadata **only** (pages of 500, zero file byte reads, no 128 MiB page byte cap).
+   - Persist `discovery_candidate` rows into `state.db` *before* advancing `PHPersistentChangeToken` / `MediaStore` cursor. Handle PhotoKit boundary disappearance and Android generation tokens cleanly; partial/limited permission never implies deletion (`gone_at` rules from #1219 preserved).
+2. **Stage 2 — Single-Pass Ingest + Seal + Upload (`1.0x` File Read):**
+   - The shared Rust content pipeline and engine drive ByteStore and native streams. The screen conductor coalesces records separately from media work; no ciphertext staging directory or per-gateway fan-out remains.
+   - **Phone-wide `16 MiB` memory bound:** Rust reservations are capped at 13 MiB, leaving room for native frames. Records reservations take priority over new media allocations.
+     - A producer streams a file from `ByteStore` or native `StreamAsset`, accumulates a 4 MiB slice, computes `chunk_hash = BLAKE3(slice)`, updates whole-file `BLAKE3` and seals `CSB5` in memory. Native C-ABI frames are bounded at 256 KiB; PhotoKit's producer queue is bounded at 512 KiB.
+     - Groups up to `32` small chunks or `2` x `4 MiB` chunks (`<= 8 MiB` bundle) -> runs `RpcOp::Exists` -> streams missing frames in `RpcOp::Bundle` **while the producer prepares the next chunk**. Owned buffers retain their memory permits through transport acknowledgement; up to three large chunk allocations fit the shared budget.
+     - For new camera-roll items, once original + paired `motion_blob` (if Live Photo) + thumbnail finish streaming, commit the complete paired candidate atomically into `vault.db` (`follow.camera_roll`). Offline imports hash + generate thumbnail into `vault.db` and cache `blob_manifest_cache` in `state.db` so later Wi-Fi upload skips re-hashing metadata. Derivative requests use the hash of the staged original and back off failed renders, so a failed preview cannot force another original-byte read. Local discovery stays eligible when no gateway can accept uploads. Disconnect retires pending discovery and cancels in-flight readers.
+   - **Fair Scheduling & Preemption (evaluated at every `8 MiB` bundle boundary):**
+     1. **Plane A (`Records`)** runs over its own QUIC stream when the member's network rule permits it; explicit `Back up now` permits Records on a metered link while originals still follow their transfer policy. Plane B yields at a chunk boundary for an urgent Records flush.
+     2. **`Tier 0` (Thumbnails/Previews)** -> **`Tier 1` (Notes, Docs, Locker, Avatars)**, prioritizing `size <= 4 MiB` first so a small attachment added during a 1 GiB PDF upload finishes at the next 8 MiB boundary.
+     3. **`Tier 2` (Camera Roll):** **80/20 Deficit Round-Robin** — `64 MiB` byte quantum to newest-first (`taken_at_ms DESC`), `16 MiB` byte quantum to oldest-first (`taken_at_ms ASC`) so old 1 GiB videos make steady progress without starving recent photos.
+   - The byte quanta are shared by ByteStore and native sources. Pausing retains native source identity, cursor and staging id across aligned quanta, so preemption does not reread the prefix. Two paused readers and one active reader fit the phone-wide native allowance. Cold restarts still verify the durable prefix and boundary proofs before seeking.
+3. **Verified Restart (`partial_ingest` + `blob_manifest_cache`):**
+   - For files with known `chunk_hashes` (`ByteStore` or previously hashed files): check `Exists` on gateway; seek directly to `first_missing_chunk * 4 MiB` on seekable sources, verify `BLAKE3(slice) == expected_chunk_hash`, seal, and upload.
+   - For interrupted first-time reads of `> 4 MiB` OS files: sequential providers (`PhotoKit`) replay from offset 0, hash 4 MiB slices, skip AEAD sealing & upload for gateway-held slices, and resume sending at the unheld suffix; seekable descriptors (`MediaStore` / local file) verify `(version_token, declared_size)` + `first_64k_hash` + `boundary_64k_hash` at `offset - 64 KiB` before seeking and restoring `blake3_frontier` (falling back to offset 0 on any mismatch).
+
+---
+
+### 6. Gateway (`CGW5`), Retention GC, Check, and Honest Status
+
+1. **Gateway (`crates/gateway`):**
+   - Reset ladder to clean `CGW5` `001_founding.sql`.
+   - Enforce **`MIN_COLLECT_AGE_MS = 86_400_000` (24h)**: `Delete` skips putting live healthy objects (`damaged_at_ms IS NULL`) with `now_ms.saturating_sub(created_at_ms) < MIN_COLLECT_AGE_MS` into `Hold` (returning them as `ProtectedYoung` / ignored rather than failing the batch), and `Objects` includes `created_at_ms` so the phone's GC skips young objects upfront.
+   - Fix `state.journal`: append `JournalEntry::Unhold` in both `PutOutcome::Lifted` (`rpc.rs`) and `operator_undo` (`operator.rs`), tested via `rebuild-catalog` round-trip.
+   - Simplify `CD2` discovery table/RPC to slot `0` only.
+2. **Phone Retention & Verification:**
+   - Resumable GC walk in `state.db` binds to `target = head.name` (resetting if `head` advances) and unions `kept_roots` (`7 daily, 4 weekly, 6 monthly + head + pinned_checkpoint`) with all `partial_ingest` and uncommitted chunk names.
+   - Routine collection has a six-hour maintenance interval. A completed walk starts a fresh bounded cycle when next due, even if the Records head is unchanged, so young orphan objects can age into collection after media-only work.
+   - `"Check my backup"` restores `Root` + `RangeTree` into `<stem>.scratch/`, runs full DB checks, checks `Exists` on all `must_backup = 1` `BlobSet` hashes (and `BlobManifest`s), and reads back random sampled chunks + rotated whole large originals.
+3. **Honest Item-Level Status (`crates/core/src/phone/status.rs`, `crates/screens/src/backup/`):**
+   - Records recoverable iff `gateway.acked_writes >= vault.writes` (explicitly surface pending local edits when `vault.writes > acked_writes`, and incomplete discovery when `discovery_candidate` has unprocessed items).
+   - Item complete iff `acked_writes` covers the item's latest edit **and** every required `blob_owner` hash (`still + motion_blob` for Live Photos; all attachments for Notes/Docs; all `value_blob`s for Locker) has `gateway_confirmed = 1`.
+   - Batch `HeldWholeRequest` queries `blob_state.gateway_confirmed == 1` directly in `O(k)` indexed lookups.
+
+---

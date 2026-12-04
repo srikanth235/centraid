@@ -375,6 +375,13 @@ pub struct SettledEntity {
     pub edit_version: i64,
 }
 
+struct PreparedCommit<T> {
+    value: T,
+    settled_entities: Vec<SettledEntity>,
+    released_blobs: Vec<String>,
+    backup_delta: crate::backup::state::CommitBackupDelta,
+}
+
 /// What the hook fills and the guard reads: the tables and the row count.
 ///
 /// The signed per-table delta that moved a running row census stood here
@@ -442,7 +449,7 @@ impl Vault {
         };
 
         *self.pending.borrow_mut() = Pending::default();
-        let outcome = (|| -> Result<(T, Vec<SettledEntity>, Vec<String>, bool)> {
+        let outcome = (|| -> Result<PreparedCommit<T>> {
             let connection = self.connection();
             let tx = CommitTx {
                 connection: &connection,
@@ -570,14 +577,25 @@ impl Vault {
                 .iter()
                 .cloned()
                 .collect();
-            Ok((value, settled_entities, released_blobs, auto.purge_changed))
+            let backup_delta = crate::backup::state::capture_commit_delta(&connection)?;
+            Ok(PreparedCommit {
+                value,
+                settled_entities,
+                released_blobs,
+                backup_delta,
+            })
         })();
 
         self.depth.set(0);
         *self.pending.borrow_mut() = Pending::default();
 
         match outcome {
-            Ok((value, settled_entities, released_blobs, purge_changed)) => {
+            Ok(PreparedCommit {
+                value,
+                settled_entities,
+                released_blobs,
+                backup_delta,
+            }) => {
                 if let Err(error) = crate::stage::reached(crate::stage::Stage::BeforeCommit) {
                     let _ = self.connection().execute_batch("ROLLBACK");
                     let _ = hook.take(&census);
@@ -610,19 +628,13 @@ impl Vault {
                 // before it would be a screen redrawn from a transaction that
                 // could still roll back.
                 let tally = hook.take(&census)?;
-                if purge_changed
-                    || tally.tables.iter().any(|table| {
-                        table == "blob"
-                            || table == "derivative"
-                            || crate::backup::files::RENTERS
-                                .iter()
-                                .any(|(renter, _, _)| *renter == table.as_str())
-                    })
-                {
-                    self.bump_blob_generation();
-                }
                 // The index file is written from what the commit queued. The hook is off, so
                 // none of it is a screen's change, and it never fails a commit that is durable.
+                if let Ok(state) = crate::backup::state::DeviceState::open_beside(self.path())
+                    && let Err(error) = state.apply_backup_delta(&backup_delta)
+                {
+                    tracing::warn!(%error,"backup ledger will reconcile");
+                }
                 crate::index::after_commit(&self.connection(), self.clock().now_ms());
                 let rows = tally.rows;
                 let tables: Vec<String> = tally.tables.into_iter().collect();
@@ -745,6 +757,7 @@ pub(crate) fn install_without_rowid_census(connection: &Connection) -> Result<()
             ))?;
         }
     }
+    crate::backup::state::install_commit_capture(connection)?;
     Ok(())
 }
 

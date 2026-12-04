@@ -237,36 +237,27 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(payload["gone"] as? [String], ["asset-1", "asset-2"])
     }
 
-    func testCameraRollPageUsesCursorAndStagedHashAndDoesNotInferDeletions() throws {
-        let record: [String: Any] = [
-            "external_id": "asset-local-id",
-            "size": 4096,
-            "fields": [
-                "blob": String(repeating: "a", count: 64),
-                "media_type": "image/heic",
-                "taken_at": "2026-11-27T10:20:30Z",
-                "width": 1600,
-                "height": 1200,
-            ],
-        ]
+    func testCameraRollPageUsesMetadataAndDoesNotReadOrNameFileBytes() throws {
+        let asset = RollAssetRecord(
+            localIdentifier: "asset-local-id", after: "after", video: false,
+            versionToken: "version-1", capturedAt: "2026-11-27T10:20:30Z",
+            width: 1600, height: 1200,
+            resources: [RollResourceRecord(ref: "asset-local-id", role: .original, mediaType: "image/heic")]
+        )
         let json = try XCTUnwrap(RoomStore.cameraRollInputJSON(
             cursor: "k|opaque-next|asset-local-id",
-            records: [record],
-            complete: false,
-            hasMore: true
+            records: [RoomStore.cameraRollMetadata(asset)], complete: false, hasMore: true
         ))
         let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         let origin = try XCTUnwrap(payload["origin"] as? [String: Any])
-        XCTAssertEqual(origin["ref"] as? String, "camera-roll")
         XCTAssertEqual(origin["cursor"] as? String, "k|opaque-next|asset-local-id")
-        XCTAssertEqual(payload["complete"] as? Bool, false)
+        XCTAssertEqual(payload["metadata_only"] as? Bool, true)
         XCTAssertEqual(payload["has_more"] as? Bool, true)
         XCTAssertNil(payload["gone"])
-        let rows = try XCTUnwrap(payload["records"] as? [[String: Any]])
-        XCTAssertEqual(rows.first?["external_id"] as? String, "asset-local-id")
-        XCTAssertEqual((rows.first?["size"] as? NSNumber)?.intValue, 4096)
-        let fields = try XCTUnwrap(rows.first?["fields"] as? [String: Any])
-        XCTAssertEqual(fields["blob"] as? String, String(repeating: "a", count: 64))
+        let row = try XCTUnwrap((payload["records"] as? [[String: Any]])?.first)
+        let fields = try XCTUnwrap(row["fields"] as? [String: Any])
+        XCTAssertEqual(row["version_token"] as? String, "version-1")
+        XCTAssertNil(fields["blob"])
         XCTAssertEqual(fields["media_type"] as? String, "image/heic")
     }
 
@@ -338,9 +329,9 @@ final class RoomStoreTests: XCTestCase {
         )
     }
 
-    func testCameraRollDeferredRetryPageIsIncompleteWithoutImmediateContinuation() throws {
+    func testCameraRollPartialMetadataPageDoesNotRequestAnImmediateHotLoop() throws {
         let json = try XCTUnwrap(RoomStore.cameraRollInputJSON(
-            cursor: "ios2:opaque-deferred-cursor",
+            cursor: "k|opaque-partial-cursor",
             records: [],
             complete: false,
             hasMore: false
@@ -351,35 +342,33 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertTrue((payload["records"] as? [Any] ?? []).isEmpty)
     }
 
-    func testCameraRollCursorDefersFailedAssetWhileAdvancingToLaterItemsThenRetries() throws {
-        var cursor = CameraRollCursor(scan: "scan-start", deferred: [])
-        XCTAssertTrue(cursor.rememberFailure("cloud-only", advancingTo: "after-cloud"))
-        cursor.scan = "after-good-photo"
-        let encoded = try XCTUnwrap(cursor.encoded)
-        XCTAssertLessThanOrEqual(encoded.utf8.count, CameraRollCursor.encodedLimit)
-
-        var resumed = try XCTUnwrap(CameraRollCursor.decode(encoded))
-        XCTAssertEqual(resumed.scan, "after-good-photo")
-        XCTAssertEqual(resumed.deferred, ["cloud-only"])
-        resumed.resolved("cloud-only")
-        XCTAssertEqual(resumed.deferred, [])
-    }
-
-    func testCameraRollPageBudgetDefersLargeAssetWithoutBlockingLaterSmallAsset() {
-        let tooLargeForPage = UInt64(200 * 1024 * 1024)
-        XCTAssertEqual(CameraRollCursor.stagedPageTotal(current: 0, incoming: tooLargeForPage), tooLargeForPage)
-        XCTAssertEqual(CameraRollCursor.stagedPageTotal(current: 0, incoming: 2 * 1024 * 1024), 2 * 1024 * 1024)
-    }
-
-    func testCameraRollDeferredCursorKeepsItsBoundAndSchedulesARescan() {
-        var cursor = CameraRollCursor(
-            scan: "before-33rd-failure",
-            deferred: (0..<CameraRollCursor.deferredLimit).map { "asset-\($0)" }
+    func testCameraRollMetadataKeepsTheLivePhotoAsOnePairedPhoto() throws {
+        let asset = RollAssetRecord(
+            localIdentifier: "capture", versionToken: "version-2",
+            resources: [
+                RollResourceRecord(ref: "capture", role: .original, mediaType: "image/heic"),
+                RollResourceRecord(ref: "capture::paired", role: .pairedVideo, mediaType: "video/quicktime"),
+            ]
         )
-        XCTAssertTrue(cursor.rememberFailure("asset-overflow", advancingTo: "after-overflow"))
-        XCTAssertEqual(cursor.scan, "after-overflow")
-        XCTAssertEqual(cursor.rescan, true)
-        XCTAssertEqual(cursor.deferred.count, CameraRollCursor.deferredLimit)
+        let row = RoomStore.cameraRollMetadata(asset)
+        let fields = try XCTUnwrap(row["fields"] as? [String: Any])
+        let roles = try XCTUnwrap(fields["paired_roles"] as? [[String: Any]])
+        XCTAssertEqual(fields["form"] as? String, "image")
+        XCTAssertEqual(roles.compactMap { $0["role"] as? String }, ["original", "motion"])
+        XCTAssertNil(fields["motion_blob"])
+    }
+
+    func testFiveHundredMetadataRowsFitOnePageWithoutAFileByteBudget() throws {
+        let rows = (0..<500).map { index in
+            RoomStore.cameraRollMetadata(RollAssetRecord(
+                localIdentifier: "asset-\(index)", versionToken: "version-1",
+                resources: [RollResourceRecord(ref: "asset-\(index)", role: .original, mediaType: "image/heic")]
+            ))
+        }
+        let json = try XCTUnwrap(RoomStore.cameraRollInputJSON(cursor: "next", records: rows, complete: false, hasMore: true))
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual((payload["records"] as? [Any])?.count, 500)
+        XCTAssertNil(RoomStore.cameraRollInputJSON(cursor: "next", records: rows + [rows[0]], complete: false))
     }
 
     func testCameraRollPageRejectsUnstagedOrMalformedRecords() {

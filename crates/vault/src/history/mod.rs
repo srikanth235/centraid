@@ -171,8 +171,6 @@ pub(crate) struct CommitTouched {
     pub search_metadata: BTreeSet<String>,
     /// Entities whose canonical history state may have changed (or that were born).
     pub history: BTreeSet<String>,
-    /// Whether any `entity` row was deleted or had its `purge_at` changed.
-    pub purge_changed: bool,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -244,14 +242,12 @@ pub(crate) fn resolve_touched(
                     out.reindex.insert(id.clone());
                     out.history.insert(id);
                 }
-                if events.deleted {
-                    out.purge_changed = true;
-                    if let Some(id) =
+                if events.deleted
+                    && let Some(id) =
                         read_entity_id(snapshot, "SELECT id FROM entity WHERE rowid = ?1", rowid)?
-                    {
-                        out.reindex.insert(id.clone());
-                        out.history.insert(id);
-                    }
+                {
+                    out.reindex.insert(id.clone());
+                    out.history.insert(id);
                 }
                 if events.updated {
                     struct EntityCols {
@@ -284,9 +280,6 @@ pub(crate) fn resolve_touched(
                     };
                     match (query(snapshot)?, query(writer)?) {
                         (Some(s), Some(w)) => {
-                            if s.purge_at != w.purge_at {
-                                out.purge_changed = true;
-                            }
                             if s.title != w.title || s.parent_id != w.parent_id {
                                 out.history.insert(w.id.clone());
                                 out.stamp.insert(w.id.clone());
@@ -303,7 +296,6 @@ pub(crate) fn resolve_touched(
                             out.history.insert(w.id);
                         }
                         (Some(s), None) => {
-                            out.purge_changed = true;
                             out.reindex.insert(s.id.clone());
                             out.history.insert(s.id);
                         }

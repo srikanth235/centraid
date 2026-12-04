@@ -700,9 +700,6 @@ pub fn pair(
     // R-1080-C17).
     ledger.remove_gateway(&gateway_id).map_err(plane_error)?;
     ledger.add_gateway(&destination).map_err(plane_error)?;
-    // When taking over an existing vault on VAULT_KNOWN, hydrate `blob_chunk` from the standing
-    // head before the next snapshot runs so freed-up cloud-only originals keep their chunk refs
-    // after a `state.db` reset (spec §5).
     if let Some(head_name) = head {
         match super::link::GatewayStore::for_gateway(
             &destination,
@@ -719,30 +716,13 @@ pub fn pair(
                     &root_name,
                 ) {
                     Ok(restore) => {
-                        restore.entries().map_err(plane_error)?;
-                        for node_name in
-                            centraid_vault::backup::tree::nodes_of(&restore, &restore.root_ref)
-                                .unwrap_or_default()
-                        {
-                            if let Ok(Some(plain)) =
-                                centraid_vault::backup::tree::NodeSource::plaintext(
-                                    &restore, &node_name,
-                                )
-                            {
-                                let _ = ledger.put_node(&node_name, &plain);
-                            }
-                        }
-                        centraid_vault::backup::snapshot::hydrate_blob_chunks_from_root(
-                            &ledger,
-                            &restore.root_ref,
-                        )
-                        .map_err(plane_error)?;
+                        restore.cache_range_metadata(&ledger).map_err(plane_error)?;
                     }
                     Err(error) => {
                         tracing::warn!(
                             %error,
                             gateway = %gateway_id,
-                            "standing head did not open during re-pair; skipping blob_chunk hydration"
+                            "standing head did not open during re-pair"
                         );
                     }
                 }
@@ -751,16 +731,10 @@ pub fn pair(
                 tracing::warn!(
                     %error,
                     gateway = %gateway_id,
-                    "gateway store did not open during re-pair; skipping blob_chunk hydration"
+                    "gateway store did not open during re-pair"
                 );
             }
         }
-    }
-    // THE DIRECTORY OF GATEWAYS CHANGED (E8): every gateway owes a snapshot that writes it.
-    for gateway in ledger.gateways().map_err(plane_error)? {
-        ledger
-            .set_directory_dirty(&gateway.gateway_id, true)
-            .map_err(plane_error)?;
     }
     plane.set_snapshot_owed(true);
     plane.set_tokens({

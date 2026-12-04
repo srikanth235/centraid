@@ -38,12 +38,13 @@ fn library_stream_frames_name_the_vault_that_requested_them() {
             &source,
             wire::request::Kind::Stage(wire::StageRequest {
                 owner_vault_id: "another-vault".to_owned(),
-                kind: Some(wire::stage_request::Kind::Begin(begin.clone())),
+                kind: Some(wire::stage_request::Kind::Begin(begin.clone().into())),
             })
         )
         .is_err()
     );
-    let wire::stage_response::Kind::Begun(begun) = send(wire::stage_request::Kind::Begin(begin))
+    let wire::stage_response::Kind::Begun(begun) =
+        send(wire::stage_request::Kind::Begin(begin.into()))
     else {
         panic!("begun");
     };
@@ -63,12 +64,10 @@ fn library_stream_frames_name_the_vault_that_requested_them() {
 }
 
 #[test]
-fn first_database_larger_than_staging_restores_on_a_fresh_phone() {
+fn first_database_streams_without_a_spool_and_restores_on_a_fresh_phone() {
     let home = gateway();
     let original = tempfile::tempdir().expect("old phone");
-    let source = phone_with(original.path(), |config| {
-        config.with_staging_ceiling(150 * 1024)
-    });
+    let source = phone(original.path());
     for index in 0..160 {
         let body = bytes_of(&format!("database range {index}"), 32 * 1024);
         command(
@@ -83,7 +82,7 @@ fn first_database_larger_than_staging_restores_on_a_fresh_phone() {
     assert!(first.acked_at_ms.is_some(), "{first:?}");
     assert!(
         source.walks_taken().1 > 10,
-        "the database exceeds its staging window"
+        "the database contains multiple range bundles"
     );
     let before = rows(&original.path().join("vault.db"));
     source.close();
@@ -151,16 +150,11 @@ fn first_setup_records_restore_on_a_fresh_phone_while_media_waits() {
 }
 
 #[test]
-fn video_larger_than_staging_finishes_with_an_offline_replica_and_restores_on_a_fresh_phone() {
-    let (home, away) = (gateway(), gateway());
+fn a_large_library_video_streams_without_a_spool_and_restores_on_a_fresh_phone() {
+    let home = gateway();
     let original = tempfile::tempdir().expect("old phone");
-    let ceiling = CHUNK_BYTES as u64 + 4096;
-    let source = phone_with(original.path(), |config| {
-        config.with_staging_ceiling(ceiling)
-    });
+    let source = phone(original.path());
     pair(&source, &home);
-    pair(&source, &away);
-    away.cable().cut();
     let video = bytes_of("camera roll video", 3 * CHUNK_BYTES);
     followed_library_photo(&source, "movie", "video/mp4", &video);
     for _ in 0..5 {
@@ -173,7 +167,8 @@ fn video_larger_than_staging_finishes_with_an_offline_replica_and_restores_on_a_
             library("video/mp4", "movie", &video, false),
             &video,
         );
-        assert!(status(&source).spool_bytes <= ceiling);
+        assert_eq!(status(&source).spool_bytes, 0);
+        assert!(!source.path().with_extension("staging").exists());
     }
     let expected: std::collections::BTreeSet<_> = video
         .chunks(CHUNK_BYTES)
@@ -209,4 +204,109 @@ fn video_larger_than_staging_finishes_with_an_offline_replica_and_restores_on_a_
         .expect("lookup")
         .expect("original restored");
     assert_eq!(std::fs::read(actual).expect("video"), video);
+}
+
+#[test]
+fn reenable_video_after_restoring_photos() {
+    let home = gateway();
+    let old = tempfile::tempdir().unwrap();
+    let source = phone(old.path());
+    pair(&source, &home);
+    let video = bytes_of("already backed up video", 16000);
+    let staged = stage(&source, owned("video/mp4", &video), &video);
+    add_asset(&source, &staged, "video");
+    drain(&source, at_home());
+    assert!(
+        state(source.path())
+            .blob_confirmed(&PlaintextHash::of(&video))
+            .unwrap()
+    );
+    source.close();
+    let fresh = tempfile::tempdir().unwrap();
+    let restored = restore(fresh.path(), &home);
+    let replacement = reopen(std::path::Path::new(&restored.vaults[0].path));
+    drain(
+        &replacement,
+        wire::DrainRequest {
+            exclude_videos: true,
+            ..at_home()
+        },
+    );
+    for _ in 0..2 {
+        drain(&replacement, at_home());
+    }
+    let store = replacement.bytes().unwrap();
+    assert!(
+        store.path_of(&staged.content_hash).unwrap().is_some(),
+        "turning Include videos back on should resume automatic recovery of the backed-up original"
+    );
+}
+
+#[test]
+fn requested_foreground_restore_does_not_finish_with_an_original_pending() {
+    let home = gateway();
+    let old = tempfile::tempdir().unwrap();
+    let source = phone(old.path());
+    pair(&source, &home);
+    for i in 0..=centraid_core::phone::drive::ORIGINALS_PER_PASS {
+        let data = bytes_of(&format!("photo {i}"), 512);
+        let staged = stage(&source, owned("image/jpeg", &data), &data);
+        add_asset(&source, &staged, "photo");
+    }
+    drain(&source, at_home());
+    source.close();
+    let fresh = tempfile::tempdir().unwrap();
+    let restored = restore(fresh.path(), &home);
+    let replacement = reopen(std::path::Path::new(&restored.vaults[0].path));
+    let answer = drain(
+        &replacement,
+        wire::DrainRequest {
+            asked: true,
+            ..at_home()
+        },
+    );
+    let progress = status(&replacement).restoring;
+    assert!(
+        progress.is_none()
+            || answer.stopped != wire::DrainStop::Empty as i32
+            || !answer.need_bytes.is_empty()
+            || answer.restore_more,
+        "foreground run returned Empty without continuation at {progress:?}"
+    );
+}
+
+#[test]
+fn cellular_restore_reaches_a_photo_behind_a_page_of_videos() {
+    let gateway = gateway();
+    let old = tempfile::tempdir().unwrap();
+    let source = phone(old.path());
+    pair(&source, &gateway);
+    for index in 0_u32..501 {
+        let movie = index.to_be_bytes();
+        let staged = stage(&source, owned("video/mp4", &movie), &movie);
+        add_asset(&source, &staged, "video");
+    }
+    let picture = bytes_of("cellular photo", 113);
+    let staged = stage(&source, owned("image/jpeg", &picture), &picture);
+    add_asset(&source, &staged, "photo");
+    drain(&source, at_home());
+    source.close();
+    let fresh = tempfile::tempdir().unwrap();
+    let restored = restore(fresh.path(), &gateway);
+    let phone = reopen(std::path::Path::new(&restored.vaults[0].path));
+    drain(
+        &phone,
+        wire::DrainRequest {
+            rule: wire::TransferRule::WifiAndCellularPhotos as i32,
+            metered: true,
+            ..at_home()
+        },
+    );
+    let bytes = phone.bytes().unwrap();
+    assert_eq!(
+        std::fs::read(bytes.path_of(&staged.content_hash).unwrap().unwrap()).unwrap(),
+        picture
+    );
+    let waiting = status(&phone).restoring.unwrap();
+    assert_eq!((waiting.originals_total, waiting.originals_back), (502, 1));
 }

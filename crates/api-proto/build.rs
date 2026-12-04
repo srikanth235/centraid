@@ -103,6 +103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .boxed(".centraid.core.v1.Response.kind.app_query")
         .boxed(".centraid.core.v1.Request.kind.load")
         .boxed(".centraid.core.v1.Request.kind.act")
+        .boxed(".centraid.core.v1.StageRequest.kind.begin")
         .boxed(".centraid.core.v1.Response.kind.load")
         .boxed(".centraid.core.v1.Response.kind.act")
         .boxed(".centraid.core.v1.Request.kind.screen")

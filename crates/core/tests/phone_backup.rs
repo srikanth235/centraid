@@ -1,25 +1,3 @@
-//! THE PHONE'S BACKUP PLANE, THROUGH THE CORE'S OWN DOORS, AGAINST A REAL GATEWAY
-//! (#1080 "The phone core", #1209 `contracts/backup/spec.md` §6).
-//!
-//! Every case here drives `Handle::call` (the arms `centraid_call` reaches) against
-//! `centraid_gateway::server::harness`: the gateway a member runs, TLS and SQLite and object
-//! files included, on `127.0.0.1:0`. Nothing below the socket is faked, and nothing above the
-//! core's doors is assumed. **Assertions are on counts** (objects committed, calls asked, bytes
-//! sent), never on how long anything took (R8).
-//!
-//! | Case | What it proves |
-//! |---|---|
-//! | [`a_pass_backs_up_a_vault_to_two_gateways_and_they_hold_only_ciphertext`] | C2: one pass feeds two gateways the same objects, each committed once; an idle pass moves nothing; the gateways hold no plaintext, no plaintext hash and no key |
-//! | [`a_cut_connection_mid_bundle_resends_at_most_the_cut_chunk`] | C2: a bundle cut inside a frame leaves every finished frame committed, and the next pass sends no more than what is missing |
-//! | [`the_members_rule_decides_each_class_and_video_originals_never_cross_a_metered_link`] | the rule per class: records only on a tap, photos on cellular only when allowed, a video original never on a metered link |
-//! | [`a_library_item_is_asked_for_streamed_through_the_stage_door_and_backed_up`] | C2/C3: nothing is sealed at import; `need_bytes` asks, the stage door seals into staging, the next pass confirms, staging is released |
-//! | [`a_library_film_larger_than_staging_backs_up_a_window_at_a_time`] | staging is a budget: a film of three chunks through a staging area of one goes a window per round, and never stages more than its ceiling |
-//! | [`a_gateway_older_than_this_build_is_told_to_be_updated`] | C1: protocol below the required one is `too_old`, `DRAIN_STOP_TOO_OLD` and `DESTINATION_REACH_GATEWAY_OLD` |
-//! | [`held_whole_names_the_gateways_that_hold_an_original_and_says_none_before_the_pass`] | R4: the delete warning's read |
-//! | [`a_gateway_that_moved_is_found_again_by_its_identity_and_only_by_it`] | `refresh_destination` (Q-1080-D3) |
-//! | [`forgetting_a_gateway_revokes_this_phones_token_there`] | `forget_destination` revokes first |
-//! | [`a_machine_that_is_not_the_pinned_gateway_is_untrusted_and_a_damaged_copy_is_damaged`] | a flipped bit is `DAMAGED`, another machine is `UNTRUSTED` |
-
 mod common;
 
 use std::collections::BTreeSet;
@@ -51,12 +29,22 @@ fn committed(gateway: &Gateway) -> usize {
 }
 
 #[test]
-fn a_pass_backs_up_a_vault_to_two_gateways_and_they_hold_only_ciphertext() {
+fn one_gateway_holds_only_ciphertext_and_a_second_pairing_is_refused() {
     let (one, two) = (gateway(), gateway());
     let dir = tempfile::tempdir().expect("a directory");
     let phone = phone(dir.path());
     pair(&phone, &one);
-    pair(&phone, &two);
+    assert!(
+        try_ask(
+            &phone,
+            wire::request::Kind::PairPhone(wire::PairRequest {
+                payload: two.payload(),
+                ..Default::default()
+            })
+        )
+        .is_err(),
+        "v0 refuses a second gateway before spending its pairing secret"
+    );
 
     let photo = owned_photo(&phone, "a photograph the app holds", CHUNK_BYTES + 700_000);
     let photo_handle = stage(&phone, owned("image/heic", &photo), &photo);
@@ -78,7 +66,6 @@ fn a_pass_backs_up_a_vault_to_two_gateways_and_they_hold_only_ciphertext() {
         "the library item waits for the shell"
     );
 
-    // THE SHELL STREAMS IT, and the stage door seals its chunk into staging.
     stage(
         &phone,
         library("image/heic", "lib-still", &still, false),
@@ -91,7 +78,7 @@ fn a_pass_backs_up_a_vault_to_two_gateways_and_they_hold_only_ciphertext() {
     assert!(second.acked_at_ms.is_some());
 
     let backed = status(&phone);
-    assert_eq!(backed.destinations.len(), 2);
+    assert_eq!(backed.destinations.len(), 1);
     assert_eq!(backed.content_total, 3, "{backed:?}");
     assert_eq!(backed.content_confirmed, 3, "{backed:?}");
     assert!(backed.waiting.is_empty(), "{backed:?}");
@@ -103,11 +90,8 @@ fn a_pass_backs_up_a_vault_to_two_gateways_and_they_hold_only_ciphertext() {
         assert!(destination.classes.iter().all(|class| class.backed_up));
     }
 
-    // BOTH GATEWAYS HOLD THE SAME OBJECTS, EACH COMMITTED ONCE, and the names the vault's own
-    // bytes seal to are among them.
     let vault = vault_id();
-    let (held_one, held_two) = (one.held(&vault), two.held(&vault));
-    assert_eq!(held_one, held_two);
+    let held_one = one.held(&vault);
     let mut media: BTreeSet<Name> = names_of(Class::Originals, &photo).into_iter().collect();
     media.extend(names_of(Class::Thumbnails, &thumb));
     media.extend(names_of(Class::Originals, &still));
@@ -122,22 +106,16 @@ fn a_pass_backs_up_a_vault_to_two_gateways_and_they_hold_only_ciphertext() {
         held_one.len(),
         "each object committed once"
     );
-    assert_eq!(committed(&two), held_two.len());
-    // The staged chunk of the library item went to both and was released.
     assert_eq!(
         drain(&phone, quietly()).confirmed_parts,
         0,
         "nothing is owed"
     );
-    assert_eq!(
-        status(&phone).spool_bytes,
-        0,
-        "staging is empty once every gateway holds it"
-    );
+    assert_eq!(status(&phone).spool_bytes, 0, "no disk spool remains");
 
     // A SECOND PASS WITH NOTHING NEW moves no object, asks `exists` of nothing and sends next
     // to nothing.
-    let (asked_one, asked_two) = (one.spawned.exists_asked(), two.spawned.exists_asked());
+    let asked_one = one.spawned.exists_asked();
     let (sent_one, commits_one) = (one.spawned.cable().sent(), committed(&one));
     let idle = drain(&phone, quietly());
     assert_eq!(idle.confirmed_parts, 0, "{idle:?}");
@@ -146,7 +124,6 @@ fn a_pass_backs_up_a_vault_to_two_gateways_and_they_hold_only_ciphertext() {
         asked_one,
         "no name was asked about"
     );
-    assert_eq!(two.spawned.exists_asked(), asked_two);
     assert_eq!(committed(&one), commits_one);
     assert!(
         one.spawned.cable().sent() - sent_one < 64 * 1024,
@@ -156,7 +133,8 @@ fn a_pass_backs_up_a_vault_to_two_gateways_and_they_hold_only_ciphertext() {
     // THE CANARY (#1080 invariant): no plaintext, no plaintext hash and no key reaches either
     // gateway's directory.
     let keys = keys();
-    for gateway in [&one, &two] {
+    {
+        let gateway = &one;
         let files = gateway.files();
         assert!(files.len() > 4, "the gateway holds objects");
         for (label, plaintext) in [("photo", &photo), ("thumb", &thumb), ("still", &still)] {
@@ -262,17 +240,42 @@ fn the_members_rule_decides_each_class_and_video_originals_never_cross_a_metered
     let film_chunks = names_of(Class::Originals, &film);
     let thumb_chunks = names_of(Class::Thumbnails, &thumb);
 
-    // METERED, WI-FI ONLY, NOBODY ASKED: nothing crosses, records included.
     let held = drain(&phone, metered(wire::TransferRule::WifiOnly, false));
+    assert_eq!(held.stopped, wire::DrainStop::Empty as i32, "{held:?}");
     assert_eq!(held.confirmed_parts, 0, "{held:?}");
     assert!(home.held(&vault).is_empty());
-    assert!(waiting(&status(&phone), wire::WaitReason::Wifi) > 0);
+    let records = status(&phone);
+    assert!(records.pending_writes > 0, "{records:?}");
+    assert!(waiting(&records, wire::WaitReason::Wifi) > 0);
 
-    // "BACK UP NOW" ON A METERED LINK SENDS THE RECORDS, never a heavy original.
+    phone
+        .command(
+            "note.create",
+            &serde_json::json!({"title": "Manual records"}),
+            "manual-records",
+        )
+        .expect("a note is written");
+    let manual = drain(&phone, metered(wire::TransferRule::Manual, false));
+    assert_eq!(manual.stopped, wire::DrainStop::Empty as i32, "{manual:?}");
+    assert_eq!(manual.confirmed_parts, 0, "{manual:?}");
+    assert!(status(&phone).pending_writes > 0);
+    assert!(home.held(&vault).is_empty());
+
+    phone
+        .command(
+            "note.create",
+            &serde_json::json!({"title": "Tapped records"}),
+            "tapped-records",
+        )
+        .expect("a note is written");
     let tapped = drain(&phone, metered(wire::TransferRule::WifiOnly, true));
-    assert!(tapped.confirmed_parts > 0, "{tapped:?}");
+    assert_eq!(tapped.stopped, wire::DrainStop::Empty as i32, "{tapped:?}");
+    assert_eq!(status(&phone).pending_writes, 0);
     let after_tap = home.held(&vault);
-    assert!(!after_tap.is_empty(), "the records went");
+    assert!(
+        !after_tap.is_empty(),
+        "the requested Records were backed up"
+    );
     for name in photo_chunks.iter().chain(&film_chunks).chain(&thumb_chunks) {
         assert!(
             !after_tap.contains(name),
@@ -334,17 +337,13 @@ fn a_library_item_is_asked_for_streamed_through_the_stage_door_and_backed_up() {
     assert_eq!(first.waiting_bytes_parts, 1);
     assert_eq!(status(&phone).content_confirmed, 0);
 
-    // The shell streams the item; its three chunks are sealed as they pass and staged.
     stage(
         &phone,
         library("image/heic", "lib-still", &still, false),
         &still,
     );
-    let staged = status(&phone).spool_bytes;
-    assert!(
-        staged >= 2 * CHUNK_BYTES as u64,
-        "the chunks are staged: {staged}"
-    );
+    assert_eq!(status(&phone).spool_bytes, 0);
+    assert!(!phone.path().with_extension("staging").exists());
     let done = drain(&phone, at_home());
     assert_eq!(done.stopped, wire::DrainStop::Empty as i32, "{done:?}");
     assert!(done.need_bytes.is_empty(), "{done:?}");
@@ -360,22 +359,19 @@ fn a_library_item_is_asked_for_streamed_through_the_stage_door_and_backed_up() {
         home.held(&vault_id())
             .is_superset(&names.iter().copied().collect())
     );
-    // The next pass releases what every gateway now holds.
     drain(&phone, quietly());
     assert_eq!(
         status(&phone).spool_bytes,
         0,
-        "staging is released once confirmed"
+        "no disk spool remains after confirmation"
     );
 }
 
 #[test]
-fn a_library_film_larger_than_staging_backs_up_a_window_at_a_time() {
+fn a_library_film_streams_once_without_a_disk_spool() {
     let home = gateway();
     let dir = tempfile::tempdir().expect("a directory");
-    // STAGING HOLDS ONE CHUNK: the film's three chunks go a window per round.
-    let ceiling = CHUNK_BYTES as u64 + 4096;
-    let phone = phone_with(dir.path(), |config| config.with_staging_ceiling(ceiling));
+    let phone = phone(dir.path());
     pair(&phone, &home);
     let film = bytes_of("a film the library holds", 3 * CHUNK_BYTES);
     import_library_item(&phone, "lib-film", "video/mp4", &film);
@@ -395,13 +391,11 @@ fn a_library_film_larger_than_staging_backs_up_a_window_at_a_time() {
             library("video/mp4", "lib-film", &film, false),
             &film,
         );
-        assert!(
-            status(&phone).spool_bytes <= ceiling,
-            "staging never holds more than its ceiling"
-        );
+        assert_eq!(status(&phone).spool_bytes, 0);
+        assert!(!phone.path().with_extension("staging").exists());
         round = drain(&phone, at_home());
     }
-    assert_eq!(streams, 3, "one stream per chunk: {round:?}");
+    assert_eq!(streams, 1, "the whole file was read once: {round:?}");
     assert_eq!(round.stopped, wire::DrainStop::Empty as i32);
     assert!(
         home.held(&vault_id())
@@ -446,18 +440,17 @@ fn held_whole_names_the_gateways_that_hold_an_original_and_says_none_before_the_
     );
     drain(&phone, at_home());
     assert_eq!(held_whole(&hash).gateway_ids, vec![one_id.clone()]);
-    // A SECOND GATEWAY PAIRED LATER HOLDS IT ONLY ONCE A PASS FED IT.
-    let two_id = pair(&phone, &two)
-        .destination
-        .expect("a destination")
-        .gateway_id;
-    assert_eq!(held_whole(&hash).gateway_ids, vec![one_id.clone()]);
-    drain(&phone, at_home());
-    let mut both = held_whole(&hash).gateway_ids;
-    both.sort();
-    let mut expected = vec![one_id, two_id];
-    expected.sort();
-    assert_eq!(both, expected);
+    assert!(
+        try_ask(
+            &phone,
+            wire::request::Kind::PairPhone(wire::PairRequest {
+                payload: two.payload(),
+                ..Default::default()
+            })
+        )
+        .is_err()
+    );
+    assert_eq!(held_whole(&hash).gateway_ids, vec![one_id]);
     assert!(
         !held_whole(&[7; 32]).held_whole,
         "a hash nothing names is held nowhere"
@@ -487,7 +480,7 @@ fn held_whole_names_the_gateways_that_hold_an_original_and_says_none_before_the_
     );
 }
 
-/// An older gateway: real iroh QUIC, and `Info` answers protocol 0.
+/// An older gateway: real iroh QUIC, one protocol below the required version.
 mod older {
     use std::sync::{Arc, Mutex};
 
@@ -548,9 +541,14 @@ mod older {
                             body: Some(
                                 serde_json::to_value(Info {
                                     gateway_id,
-                                    protocol: 0,
+                                    protocol: centraid_gateway::rules::limits::REQUIRED_PROTOCOL
+                                        .saturating_sub(1),
                                     time_ms: 1,
                                     label: None,
+                                    incarnation:
+                                        centraid_gateway::rules::ids::Incarnation::from_bytes(
+                                            [7; 16],
+                                        ),
                                 })
                                 .expect("json"),
                             ),
@@ -588,8 +586,8 @@ fn a_gateway_older_than_this_build_is_told_to_be_updated() {
     // The typed reach: protocol below the required one is `too_old`, never `unreachable`.
     assert_eq!(
         centraid_core::phone::link::reach_of(&StoreError::GatewayOld {
-            found: 0,
-            required: 1
+            found: u64::from(centraid_gateway::rules::limits::REQUIRED_PROTOCOL.saturating_sub(1)),
+            required: u64::from(centraid_gateway::rules::limits::REQUIRED_PROTOCOL)
         }),
         Some(Reach::TooOld)
     );
@@ -597,8 +595,6 @@ fn a_gateway_older_than_this_build_is_told_to_be_updated() {
     let stub = older::spawn();
     let dir = tempfile::tempdir().expect("a directory");
     let phone = phone(dir.path());
-    // A gateway that answers as protocol 0 cannot be paired through the client; the ledger row is
-    // what a pairing made before the gateway was downgraded would have left.
     let state = centraid_core::phone::Plane::of(&dir.path().join("vault.db"))
         .state()
         .expect("opens");
@@ -896,22 +892,21 @@ fn a_second_pass_with_no_write_walks_nothing() {
 }
 
 #[test]
-fn a_phone_with_no_room_says_so() {
+fn backups_do_not_need_free_disk_space_for_a_ciphertext_spool() {
     let home = gateway();
-    let dir = tempfile::tempdir().expect("a directory");
-    let phone = phone_with(dir.path(), |config| config.with_staging_ceiling(1));
+    let dir = tempfile::tempdir().expect("phone");
+    let phone = phone(dir.path());
     pair(&phone, &home);
-    owned_photo(&phone, "a photograph the app holds", 90_000);
-
-    drain(&phone, at_home());
-    assert!(
-        status(&phone)
-            .waiting
-            .iter()
-            .any(|row| row.reason == wire::WaitReason::NoRoom as i32),
-        "the page says there is no room"
-    );
-    assert!(home.held(&vault_id()).is_empty(), "nothing went anywhere");
+    let photo = owned_photo(&phone, "a photograph the app holds", 90_000);
+    phone.pretend_free_bytes(Some(0));
+    let pass = drain(&phone, at_home());
+    assert_eq!(pass.stopped, wire::DrainStop::Empty as i32);
+    assert!(home.held(&vault_id()).contains(&sealed::chunk_name(
+        &keys().backup,
+        &sealed::PlaintextHash::of(&photo)
+    )));
+    assert_eq!(status(&phone).spool_bytes, 0);
+    assert!(!phone.path().with_extension("staging").exists());
 }
 
 #[test]
@@ -955,8 +950,6 @@ fn exclude_videos_confirms_originals_without_stalling_and_toggling_back_uploads_
         answer
     };
 
-    // DRAIN WITH EXCLUDE_VIDEOS ON UNMETERED WI-FI: the photo original and the video's poster
-    // cross, the video original stays home, and `oroot` still advances to `conf`.
     let first = drain(
         &phone,
         wire::DrainRequest {
@@ -988,11 +981,9 @@ fn exclude_videos_confirms_originals_without_stalling_and_toggling_back_uploads_
         .expect("reads")
         .expect("gateway row");
     assert!(row.conf.is_some(), "conf should be confirmed");
-    assert_eq!(
-        row.oroot.map(|(n, _)| n),
-        row.conf.map(|(n, _)| n),
-        "oroot must advance to conf when videos are excluded"
-    );
+    let before_video_upload = row.conf.map(|(name, _)| name);
+    let before_video_writes = row.acked_writes;
+    assert!(before_video_upload.is_some());
     assert!(
         state.exclude_videos().expect("reads"),
         "device row records exclude_videos = true"
@@ -1016,8 +1007,6 @@ fn exclude_videos_confirms_originals_without_stalling_and_toggling_back_uploads_
         "excluded video must NOT be reported as held whole (R4)"
     );
 
-    // TOGGLE EXCLUDE_VIDEOS OFF: a fresh snapshot is taken immediately, the video original is
-    // uploaded, `oroot` advances again, and `held_whole` reports both photo and video as held.
     let second = drain(&phone, at_home());
     assert_eq!(second.stopped, wire::DrainStop::Empty as i32, "{second:?}");
 
@@ -1036,10 +1025,11 @@ fn exclude_videos_confirms_originals_without_stalling_and_toggling_back_uploads_
         .expect("reads")
         .expect("gateway row");
     assert_eq!(
-        row.oroot.map(|(n, _)| n),
-        row.conf.map(|(n, _)| n),
-        "oroot advances to the new conf after re-including videos"
+        row.conf.map(|(name, _)| name),
+        before_video_upload,
+        "uploading the video does not change the records checkpoint"
     );
+    assert_eq!(row.acked_writes, before_video_writes);
     assert!(
         !state.exclude_videos().expect("reads"),
         "device row records exclude_videos = false"
@@ -1085,6 +1075,12 @@ fn a_metered_wifi_only_pass_skips_read_back_with_zero_gets() {
         after_wifi, 1,
         "unmetered pass should have run one read-back sample"
     );
+
+    centraid_core::phone::Plane::of(&dir.path().join("vault.db"))
+        .state()
+        .expect("opens")
+        .set_readback_ms(&gateway_id, 0)
+        .expect("read-back is due");
 
     // METERED + WI-FI ONLY: read-back must NOT run (0 object GETs). Cap gateway response bytes
     // well below the 250 KiB photo so any object GET would cut the cable and fail the pass.
@@ -1152,7 +1148,7 @@ fn a_metered_wifi_only_pass_skips_read_back_with_zero_gets() {
 }
 
 #[test]
-fn a_zero_step_metered_pass_does_not_clear_an_earlier_refusal() {
+fn a_metered_pass_does_not_clear_an_earlier_refusal() {
     let home = gateway();
     let dir = tempfile::tempdir().expect("a directory");
     let phone = phone(dir.path());
@@ -1172,10 +1168,6 @@ fn a_zero_step_metered_pass_does_not_clear_an_earlier_refusal() {
         "disk-full refusal should be surfaced"
     );
 
-    // A metered Wi-Fi-only pass runs zero engine steps; it must not clear `notes.refusal`.
-    // (Note: `link::reach_all` probed `/v1/info` and temporarily set `reach = Ok`, so once the
-    // gateway is unreachable again, `status` surfaces `notes.refusal` if and only if the zero-step
-    // pass preserved it.)
     let metered_noop = drain(
         &phone,
         wire::DrainRequest {
@@ -1195,7 +1187,7 @@ fn a_zero_step_metered_pass_does_not_clear_an_earlier_refusal() {
     );
     assert!(
         waiting(&status(&phone), wire::WaitReason::Refused) > 0,
-        "zero-step metered pass must not clear an earlier gateway refusal"
+        "metered pass must not clear an earlier gateway refusal"
     );
 
     // Once the gateway has room again and a step actually runs, the refusal clears.
@@ -1295,7 +1287,7 @@ fn revoked_token_stops_with_pair_again_and_persists_across_restart() {
 }
 
 #[test]
-fn newly_paired_second_gateway_repairs_cloud_only_original_from_first_gateway() {
+fn a_second_gateway_is_refused_after_local_originals_are_freed() {
     use centraid_vault::bytes::BlobStore as _;
 
     let first = gateway();
@@ -1327,39 +1319,30 @@ fn newly_paired_second_gateway_repairs_cloud_only_original_from_first_gateway() 
     );
     assert_eq!(status(&phone).spool_bytes, 0);
 
-    // Pair a second gateway and drain: the driver passes `first` as a peer store, so `second`
-    // repairs the cloud-only original directly from `first` without failing or blocking `oroot`.
     let second = gateway();
-    let second_id = pair(&phone, &second)
-        .destination
-        .expect("second destination")
-        .gateway_id;
-    let repaired = drain(&phone, at_home());
-    assert_eq!(
-        repaired.stopped,
-        wire::DrainStop::Empty as i32,
-        "{repaired:?}"
-    );
-
-    let expected = names_of(Class::Originals, &photo);
-    let held_second = second.held(&vault_id());
-    for name in &expected {
-        assert!(
-            held_second.contains(name),
-            "second gateway must hold repaired cloud-only chunk {name}"
-        );
-    }
-
-    let st = status(&phone);
-    assert_eq!(st.content_confirmed, st.content_total, "{st:?}");
-    let dest_second = st
-        .destinations
-        .iter()
-        .find(|d| d.gateway_id == second_id)
-        .expect("second gateway row");
     assert!(
-        dest_second.classes.iter().all(|c| c.backed_up),
-        "second gateway must report all classes backed up after peer repair: {dest_second:?}"
+        try_ask(
+            &phone,
+            wire::request::Kind::PairPhone(wire::PairRequest {
+                payload: second.payload(),
+                ..Default::default()
+            })
+        )
+        .is_err()
+    );
+    assert_eq!(status(&phone).destinations.len(), 1);
+    let wire::response::Kind::FetchOriginal(fetched) = ask(
+        &phone,
+        wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+            content_hash: hex::decode(&photo_hash_hex).expect("hash"),
+        }),
+    ) else {
+        panic!("fetch reply")
+    };
+    assert_eq!(fetched.outcome, wire::FetchOutcome::Landed as i32);
+    assert_eq!(
+        std::fs::read(&fetched.path).expect("restored original"),
+        photo
     );
 }
 

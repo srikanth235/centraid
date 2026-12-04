@@ -1,19 +1,6 @@
-//! `centraid-sealed/4`'s vectors, `contracts/crypto/sealed4-vectors.json`
-//! ([#1209](https://github.com/srikanth235/centraid/issues/1209),
-//! [#1212](https://github.com/srikanth235/centraid/issues/1212), spec §2).
-//!
-//! Sealing is deterministic, so **every** value is compared, not only opened:
-//! the four derived keys, Padmé lengths, names, nonces, whole objects (hex) and
-//! digests for fixed inputs across classes and Padmé buckets. A context string,
-//! the `"obj4"` preimage, the outer or inner header layout, Padmé's buckets,
-//! the AAD or the nonce derivation that moved moves a value here. The committed
-//! objects are also **opened**, so the reader is pinned against bytes this
-//! build did not just produce.
-//!
-//! `CENTRAID_UPDATE_FIXTURES=1` regenerates the file; the comparison runs
-//! either way, so the variable is a generator and never a way to go green.
-
-use centraid_media::sealed::{self, BackupKeys, Class, EncodingProfile, REF_BYTES, Ref};
+use centraid_media::sealed::{
+    self, BackupKeys, BlobManifest, Class, EncodingProfile, PlaintextHash, REF_BYTES, Ref,
+};
 use serde_json::{Value, json};
 
 fn root() -> [u8; 32] {
@@ -21,12 +8,12 @@ fn root() -> [u8; 32] {
 }
 
 fn keys() -> BackupKeys {
-    BackupKeys::from_root(&root())
+    BackupKeys::from_root(&root(), &[42; 32])
 }
 
 fn path() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../contracts/crypto/sealed4-vectors.json")
+        .join("../../contracts/crypto/sealed5-vectors.json")
 }
 
 fn samples() -> Vec<(&'static str, Class, Vec<u8>)> {
@@ -70,6 +57,7 @@ fn generate() -> Value {
             json!({
                 "input": what,
                 "class": class.byte(),
+                "kind": sealed.kind.byte(),
                 "profile": sealed.profile.byte(),
                 "plaintextHex": hex::encode(&plain),
                 "name": sealed.name.to_hex(),
@@ -83,6 +71,15 @@ fn generate() -> Value {
             })
         })
         .collect();
+    let manifest = BlobManifest {
+        blob_hash: PlaintextHash::of(b"the whole blob"),
+        total_size: sealed::CHUNK_BYTES as u64 + 123,
+        chunk_hashes: vec![
+            PlaintextHash::of(b"first chunk"),
+            PlaintextHash::of(b"last chunk"),
+        ],
+    };
+    let object = sealed::seal_blob_manifest(&keys, &manifest).expect("seals");
     json!({
         "format": sealed::FORMAT_NAME,
         "root": hex::encode(root()),
@@ -90,6 +87,17 @@ fn generate() -> Value {
         "kName": hex::encode(keys.k_name()),
         "kObj": hex::encode(keys.k_obj()),
         "kNonce": hex::encode(keys.k_nonce()),
+        "vaultId": hex::encode(keys.vault_id()),
+        "manifest": {
+            "blobHash": manifest.blob_hash.to_hex(),
+            "totalSize": manifest.total_size,
+            "plaintextHex": hex::encode(manifest.encode().expect("encodes")),
+            "name": object.name.to_hex(),
+            "kind": object.kind.byte(),
+            "nonce": hex::encode(&object.object[5..29]),
+            "objectHex": hex::encode(&object.object),
+            "digest": object.digest.to_hex(),
+        },
         "cases": cases,
     })
 }
@@ -108,7 +116,6 @@ fn the_committed_vectors_are_what_this_build_derives_and_open() {
         serde_json::from_str(&std::fs::read_to_string(path()).expect("read")).expect("parses");
     assert_eq!(committed, now, "the sealed format moved");
 
-    // The committed bytes open with the keys alone.
     for case in committed["cases"].as_array().expect("cases") {
         let object = hex::decode(case["objectHex"].as_str().expect("hex")).expect("hex");
         let plain = hex::decode(case["plaintextHex"].as_str().expect("hex")).expect("hex");
@@ -124,6 +131,15 @@ fn the_committed_vectors_are_what_this_build_derives_and_open() {
             plain
         );
     }
+    let case = &committed["manifest"];
+    let hash = PlaintextHash::from_hex(case["blobHash"].as_str().expect("hash")).expect("hash");
+    let size = case["totalSize"].as_u64().expect("size");
+    let bytes = hex::decode(case["objectHex"].as_str().expect("object")).expect("hex");
+    let manifest = sealed::open_blob_manifest(&keys(), &hash, size, &bytes).expect("opens");
+    assert_eq!(
+        hex::encode(manifest.encode().expect("encodes")),
+        case["plaintextHex"].as_str().expect("plaintext")
+    );
 }
 
 #[test]
@@ -145,7 +161,6 @@ fn both_compressed_and_plain_objects_are_among_the_vectors_and_media_stays_plain
         }
     }
 
-    // Confirm the thumbnail sample really is compressible when sealed as Records.
     let thumb_bytes = b"thumbnail thumbnail thumbnail thumbnail thumbnail";
     let as_records = sealed::seal(&keys(), Class::Records, thumb_bytes).expect("seals");
     let as_thumb = sealed::seal(&keys(), Class::Thumbnails, thumb_bytes).expect("seals");

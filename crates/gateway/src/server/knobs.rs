@@ -33,6 +33,8 @@ pub struct Knobs {
     too_large: AtomicBool,
     lying: AtomicBool,
     exists_calls: AtomicU64,
+    bundle_calls: AtomicU64,
+    gets: Mutex<Vec<[u8; 32]>>,
     exists_names: AtomicU64,
     commits: Mutex<Vec<u64>>,
     renames: AtomicU64,
@@ -125,10 +127,13 @@ impl Knobs {
         }
     }
 
-    pub(crate) fn staged(&self, size: u64) {
+    pub(crate) async fn staged(&self, size: u64) {
         let hook = self.on_staged.lock().ok().and_then(|held| held.clone());
         if let Some(hook) = hook {
-            hook(size);
+            // A test can suspend one stream here while the runtime services the other streams.
+            tokio::task::spawn_blocking(move || hook(size))
+                .await
+                .expect("staged frame hook joins");
         }
     }
 
@@ -158,6 +163,29 @@ impl Knobs {
     pub(crate) fn note_exists(&self, names: usize) {
         self.exists_calls.fetch_add(1, Ordering::SeqCst);
         self.exists_names.fetch_add(names as u64, Ordering::SeqCst);
+    }
+
+    pub(crate) fn note_get(&self, name: &[u8; 32]) {
+        if let Ok(mut gets) = self.gets.lock() {
+            gets.push(*name);
+        }
+    }
+
+    #[must_use]
+    pub fn get_names(&self) -> Vec<[u8; 32]> {
+        self.gets
+            .lock()
+            .map(|gets| gets.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn note_bundle(&self) {
+        self.bundle_calls.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[must_use]
+    pub fn bundle_calls(&self) -> u64 {
+        self.bundle_calls.load(Ordering::SeqCst)
     }
 
     /// `(calls, names)` the gateway has been asked by `exists`.

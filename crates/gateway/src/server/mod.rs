@@ -12,7 +12,7 @@
 //! | --- | --- |
 //! | `tls.key`, `tls.crt`, `gateway.id` | the identity, minted together at first `serve`, mode 0600 ([`tls`]) |
 //! | `nonce.key` | the key nonces are MAC'd under, minted with the identity, mode 0600; never leaves |
-//! | `state.db` (with `-wal`, `-shm`) | vaults, hashed tokens and secrets, heads, snapshots, the object index; `application_id` `CGW4` and a `user_version` ladder ([`state`]) |
+//! | `state.db` (with `-wal`, `-shm`) | vaults, hashed tokens and secrets, heads, snapshots, the object index; `application_id` `CGW5` and a `user_version` ladder ([`state`]) |
 //! | `packs/<vault>/<pack>.pack` | append-only sealed object packfiles ([`store`]) |
 //! | `staging/` | packfiles being staged or compacted; emptied at start |
 //! | `serve.json` | the bound address, name and announced addresses `serve` last recorded, which `pair` and `health` read |
@@ -403,8 +403,15 @@ impl Shared {
         let default_label = addrs::clean_gateway_name(persisted_name.as_deref());
         Ok(Self {
             gateway: Mutex::new(
-                Gateway::new(state, identity.gateway_id(), nonce_key)
-                    .with_label(Some(default_label)),
+                Gateway::new(
+                    state,
+                    identity.gateway_id(),
+                    nonce_key,
+                    crate::rules::ids::Incarnation::from_bytes(
+                        os_random().map_err(OpenError::State)?,
+                    ),
+                )
+                .with_label(Some(default_label)),
             ),
             store,
             identity,

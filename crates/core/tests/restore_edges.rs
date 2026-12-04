@@ -941,7 +941,7 @@ fn after_a_restore_only_what_is_new_is_sent() {
     let landed = fetch(&photo_handle.content_hash);
     assert_eq!(landed.outcome, wire::FetchOutcome::AlreadyHeld as i32);
     assert!(
-        !phone.plane().originals_marker().exists(),
+        status(&phone).restoring.is_none(),
         "nothing is owed once every original is back"
     );
     // AN ORIGINAL THE PHONE DOES NOT HOLD COMES BACK BY ITS REF, as it was.
@@ -1288,7 +1288,10 @@ fn restoring_onto_a_phone_whose_copy_is_newer_than_the_backup_leaves_that_copy_a
     let again = restore(here.path(), &gateway);
     assert!(again.vaults.is_empty(), "nothing was replaced: {again:?}");
     assert_eq!(again.unclaimed.len(), 1, "{again:?}");
-    assert!(again.unclaimed[0].reason.contains("newer"), "{again:?}");
+    assert_eq!(
+        again.unclaimed[0].reason, "this phone has changes outside this backup",
+        "{again:?}"
+    );
     assert_eq!(rows(&held), with_the_note, "the copy kept its writes");
     assert_eq!(gateway.writer(&vault_id()).0, epoch, "no claim was made");
 }
@@ -1626,10 +1629,6 @@ fn excluded_videos_and_absent_originals_still_clear_restoring() {
         status(&phone).restoring.is_none(),
         "restoring clears when only excluded videos and confirmed-absent originals remain"
     );
-    assert!(
-        !phone.plane().originals_marker().exists(),
-        "originals marker is removed"
-    );
     let bytes = centraid_blobs::ByteStore::open(path.with_extension("bytes")).expect("opens");
     assert!(
         bytes
@@ -1763,4 +1762,206 @@ fn split_brain_stale_vault_with_later_timestamp_cannot_claim_over_higher_writes_
         writer_b,
         "gateway head and epoch remain Phone B's"
     );
+}
+
+#[test]
+fn review_unreadable_root_on_first_request() {
+    check_older_restore(true);
+}
+
+#[test]
+fn review_older_ui_retry() {
+    check_older_restore(false);
+}
+
+fn check_older_restore(damage_root: bool) {
+    let gateway = gateway();
+    let old_dir = tempfile::tempdir().expect("a directory");
+    let old_path = old_dir.path().join("vault.db");
+    let clock = std::sync::Arc::new(centraid_vault::clock::FixedClock::frozen());
+    let old = {
+        let clock = std::sync::Arc::clone(&clock);
+        phone_with(old_dir.path(), move |config| {
+            config.with_clock(
+                clock.clone(),
+                std::sync::Arc::new(centraid_vault::clock::ClockIds::new(Box::new(clock))),
+            )
+        })
+    };
+    let id = pair(&old, &gateway)
+        .destination
+        .expect("a destination")
+        .gateway_id;
+    note(&old, "First", "kept in the older backup");
+    drain(&old, at_home());
+    let older = head_of(&old_path, &id);
+    clock.advance_days(2);
+    note(&old, "Second", "only in the newest backup");
+    drain(&old, at_home());
+    let newest = head_of(&old_path, &id);
+    assert_ne!(older, newest, "two backups");
+
+    let slice_of = |name: centraid_media::sealed::Name| {
+        gateway
+            .spawned
+            .object_slice(
+                &vault_id(),
+                &centraid_gateway::rules::ids::Name::from_bytes(*name.as_bytes()),
+            )
+            .expect("object in pack")
+    };
+
+    let damaged = if damage_root {
+        newest
+    } else {
+        let ledger = state(&old_path);
+        let read_ranges = |name| {
+            let bytes = ledger.get_node(&name).unwrap().unwrap();
+            let r = centraid_media::sealed::records_ref(&keys().backup, &name, &bytes)
+                .unwrap()
+                .try_into()
+                .unwrap();
+            let root = centraid_vault::backup::tree::root_of(&ledger, &r).unwrap();
+            centraid_vault::backup::tree::ranges_of(&ledger, &root)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.name)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+
+        *read_ranges(newest)
+            .difference(&read_ranges(older))
+            .next()
+            .expect("range unique to newest")
+    };
+    let (file, offset, size) = slice_of(damaged);
+    Damage::Flip.apply(&file, offset, size);
+    let dest = tempfile::tempdir().expect("destination");
+    let request = |use_older, confirm_unproven| {
+        let wire::response::Kind::Restore(answer) = try_ask(
+            &shelf(dest.path()),
+            wire::request::Kind::Restore(wire::RestoreRequest {
+                phrase: WORDS.to_owned(),
+                payload: gateway.payload(),
+                use_older,
+                confirm_unproven,
+                ..Default::default()
+            }),
+        )
+        .expect("a healthy older checkpoint remains") else {
+            panic!("restore response")
+        };
+        answer
+    };
+    let first = request(false, false);
+    let offered = if first.unproven_newest.is_empty() {
+        first
+    } else {
+        request(false, true)
+    };
+    assert_eq!(offered.older_offers.len(), 1, "{offered:?}");
+    assert!(published_vaults(dest.path()).is_empty());
+    assert_eq!(gateway.writer(&vault_id()), (1, Some(newest)));
+    let took = request(true, false);
+    assert_eq!(
+        took.vaults.len(),
+        1,
+        "asked for newest confirmation again {} times",
+        took.unproven_newest.len()
+    );
+    let path = PathBuf::from(&took.vaults[0].path);
+    assert!(mentions(&path, "First"));
+    assert!(!mentions(&path, "Second"));
+    assert_eq!(gateway.writer(&vault_id()), (2, Some(older)));
+}
+
+#[test]
+fn review_linear_history_is_not_a_fork() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("original phone");
+    let old = phone(dir.path());
+    let id = pair(&old, &gateway).destination.expect("paired").gateway_id;
+    for n in 0..(centraid_vault::backup::tree::MAX_ANCESTORS + 3) {
+        note(&old, &format!("Note {n}"), "one writer");
+        drain(&old, at_home());
+    }
+    let dest = tempfile::tempdir().expect("replacement phone");
+    let took = restore(dest.path(), &gateway);
+    let path = PathBuf::from(&took.vaults[0].path);
+    let pinned = state(&path).pinned_checkpoints(&id).expect("pins");
+    assert!(
+        pinned.is_empty(),
+        "ordinary ancestors were pinned: {pinned:?}"
+    );
+}
+
+#[test]
+fn accepting_a_changed_older_offer_returns_the_new_offer_without_claiming() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let clock = std::sync::Arc::new(centraid_vault::clock::FixedClock::frozen());
+    let original = phone_with(dir.path(), |config| {
+        config.with_clock(
+            clock.clone(),
+            std::sync::Arc::new(centraid_vault::clock::ClockIds::new(Box::new(
+                clock.clone(),
+            ))),
+        )
+    });
+    let id = pair(&original, &home).destination.unwrap().gateway_id;
+    let mut roots = Vec::new();
+    for title in ["Oldest", "Middle", "Newest"] {
+        note(&original, title, title);
+        drain(&original, at_home());
+        roots.push(head_of(original.path(), &id));
+        clock.advance_days(2);
+    }
+    let damage = |name: centraid_media::sealed::Name| {
+        let (file, offset, size) = home
+            .spawned
+            .object_slice(
+                &vault_id(),
+                &centraid_gateway::rules::ids::Name::from_bytes(*name.as_bytes()),
+            )
+            .unwrap();
+        Damage::Flip.apply(&file, offset, size);
+    };
+    damage(roots[2]);
+    let dest = tempfile::tempdir().unwrap();
+    let offered = restore(dest.path(), &home);
+    let accepted = offered.older_offers[0].consent.clone().unwrap();
+    damage(roots[1]);
+    let wire::response::Kind::Restore(next) = ask(
+        &shelf(dest.path()),
+        wire::request::Kind::Restore(wire::RestoreRequest {
+            phrase: WORDS.to_owned(),
+            payload: home.payload(),
+            use_older: true,
+            consents: vec![accepted.clone()],
+            ..Default::default()
+        }),
+    ) else {
+        panic!("restore response")
+    };
+    assert!(next.vaults.is_empty());
+    assert_eq!(next.older_offers.len(), 1);
+    let current = next.older_offers[0].consent.clone().unwrap();
+    assert_ne!(current.selected_root, accepted.selected_root);
+    assert_eq!(home.writer(&vault_id()), (1, Some(roots[2])));
+    assert!(published_vaults(dest.path()).is_empty());
+    let wire::response::Kind::Restore(took) = ask(
+        &shelf(dest.path()),
+        wire::request::Kind::Restore(wire::RestoreRequest {
+            phrase: WORDS.to_owned(),
+            payload: home.payload(),
+            use_older: true,
+            consents: vec![current],
+            ..Default::default()
+        }),
+    ) else {
+        panic!("restore response")
+    };
+    assert_eq!(took.vaults.len(), 1);
+    assert!(mentions(&PathBuf::from(&took.vaults[0].path), "Oldest"));
+    assert!(!mentions(&PathBuf::from(&took.vaults[0].path), "Middle"));
 }

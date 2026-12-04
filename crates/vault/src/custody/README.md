@@ -6,7 +6,7 @@ One encryption layer lives in this directory: Locker's secret values, sealed und
 | --- | --- | --- | --- | --- |
 | The Locker key `K` | `locker_key` | `lk1:base64(nonce ‖ ct ‖ tag)` | `lk1\x1f<rowId>‖<keyId>` | one row, under the vault's key generation |
 
-AES-256-GCM with a **fresh random 96-bit nonce per value**. No nonce in Locker's cell or file formats is derived or counted. The backup plane (`crates/media/src/sealed.rs`, `crates/vault/src/backup`) uses `CSB4`, which seals each object with XChaCha20-Poly1305 using deterministic SIV-derived nonces (keyed BLAKE3 over class and plaintext) for convergent deduplication; it is documented there, and its keys and AADs are its own. They are not a cell format: collapsing a cell format into one "encrypt a string" helper shared with them is how a ciphertext becomes movable between rows.
+AES-256-GCM with a **fresh random 96-bit nonce per value**. No nonce in Locker's cell or file formats is derived or counted. The backup plane (`crates/media/src/sealed.rs`, `crates/vault/src/backup`) uses `CSB5`: keyed names derived from plaintext hashes, vault-bound AAD, and XChaCha20-Poly1305 with deterministic SIV-derived nonces. Its keys and AADs are separate from the Locker cell format. Collapsing these into one "encrypt a string" helper is how a ciphertext becomes movable between rows.
 
 **No key material lives in this crate.** Every seal and unseal takes its key by value, so there is no ambient key for a read path to reach for.
 

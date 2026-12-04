@@ -669,11 +669,12 @@ pub(crate) fn check(root: &Path, register: &[Entry], floors: Floors) -> RuleRepo
                 describe(missing)
             )),
             Some(Status::Platform { only, .. }) => {
-                let holds = match only {
-                    Shell::Android => missing == Missing::Ios,
-                    Shell::Ios => missing == Missing::Android,
+                let sole_shell = match missing {
+                    Missing::Android => Some(Shell::Ios),
+                    Missing::Ios => Some(Shell::Android),
+                    Missing::Both => None,
                 };
-                if !holds {
+                if sole_shell != Some(*only) {
                     findings.push(format!(
                         "{}: registered as only {only:?} has it, but {} ({spelling})",
                         item.key,

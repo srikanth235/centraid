@@ -14,14 +14,7 @@ fn reconstruct_cached_node_using_its_original_record_profile() {
     let raw =
         sealed::seal_with_profile(&rig.keys, Class::Records, EncodingProfile::Raw, &plain).unwrap();
     rig.state.put_node(&raw.name, &plain).unwrap();
-    let env = Env::new(
-        rig.vault(),
-        &rig.keys,
-        &rig.state,
-        &rig.staging,
-        Policy::WIFI,
-        T0,
-    );
+    let env = Env::new(rig.vault(), &rig.keys, &rig.state, Policy::WIFI, T0);
     let repaired = env.rebuild(&raw.reference(), &Default::default()).unwrap();
     assert!(
         repaired.as_ref() == Some(&raw.object),

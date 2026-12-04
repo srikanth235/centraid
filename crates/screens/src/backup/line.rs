@@ -31,11 +31,12 @@ pub const CLOCK_TOLERANCE_MS: i64 = 5 * MINUTE_MS;
 pub const BACKLOG_STOOD_MS: i64 = DAY_MS;
 
 /// Every reason that can hold items, in the order the line lists them.
-const REASONS: [wire::WaitReason; 14] = [
+const REASONS: [wire::WaitReason; 15] = [
     wire::WaitReason::Wifi,
     wire::WaitReason::Charger,
     wire::WaitReason::Gateway,
     wire::WaitReason::Icloud,
+    wire::WaitReason::LibraryUnreadable,
     wire::WaitReason::Bytes,
     wire::WaitReason::Window,
     wire::WaitReason::Relayed,
@@ -93,6 +94,7 @@ pub fn warns(reading: &Reading, now_ms: i64, running: bool) -> bool {
     // A MACHINE THAT IS NOT THE GATEWAY answered at its address (#1080): the member is owed a
     // look, however recent the ack.
     !reading.records_held()
+        || reading.discovery_pending > 0
         || now_ms - acked > STALE_MS
         || from_the_future
         || unreached(reading, now_ms)
@@ -203,6 +205,25 @@ pub fn line(
             ..Default::default()
         });
     };
+    if reading.pending_writes > 0 || reading.discovery_pending > 0 {
+        let sentence = if reading.pending_writes > 0 {
+            words::backup_pending_edits(locale)
+        } else {
+            words::backup_discovery_pending(locale)
+        };
+        return finish(wire::BackupLine {
+            confirmed: reading.content_confirmed,
+            status: sentence.clone(),
+            sentence,
+            waiting,
+            detail: fill(
+                &words::backup_dest_acked(locale),
+                &[("when", &ago(locale, acked, now_ms))],
+            ),
+            tone: Tone::Attention as i32,
+            ..Default::default()
+        });
+    }
     let whole = reading.unconfirmed() == 0 && reading.records_held();
     let when = ago(locale, acked, now_ms);
     let count = grouped(reading.unconfirmed());
@@ -552,6 +573,7 @@ fn waiting_words(locale: Locale, reason: wire::WaitReason, count: u64) -> String
         R::Charger => words::backup_photos_charger(locale, count),
         R::Gateway => words::backup_photos_gateway(locale, count),
         R::Icloud => words::backup_photos_icloud(locale, count),
+        R::LibraryUnreadable => words::backup_unreadable_photos(locale, count),
         R::Bytes => words::backup_photos_bytes(locale, count),
         R::Window => words::backup_photos_window(locale, count),
         R::Relayed => words::backup_photos_relayed(locale, count),
@@ -575,6 +597,7 @@ pub fn row_words(locale: Locale, reason: i32) -> String {
         R::Charger => words::backup_wait_charger(locale),
         R::Gateway => words::backup_wait_gateway(locale),
         R::Icloud => words::backup_wait_icloud(locale),
+        R::LibraryUnreadable => words::backup_unreadable_files(locale),
         R::Bytes => words::backup_wait_bytes(locale),
         R::Window => words::backup_wait_window(locale),
         R::Relayed => words::backup_wait_relayed(locale),
@@ -608,6 +631,7 @@ fn row_reason(reason: wire::WaitReason) -> wire::backup_waiting_row::Reason {
         R::Charger => W::Charger,
         R::Gateway => W::Gateway,
         R::Icloud => W::Icloud,
+        R::LibraryUnreadable => W::LibraryUnreadable,
         R::Bytes => W::Bytes,
         R::Window => W::Window,
         R::Relayed => W::Relayed,

@@ -394,8 +394,16 @@ impl Shelf {
             .find(|holding| Some(&holding.vault_id) == remembered.as_ref())
             .or_else(|| inner.holdings.first())
             .map(|holding| holding.vault_id.clone());
+        let resume = inner
+            .holdings
+            .iter()
+            .find(|holding| Some(&holding.vault_id) == inner.foreground.as_ref())
+            .and_then(|holding| holding.core.clone());
         inner.loaded = true;
         drop(inner);
+        if let Some(core) = resume {
+            core.resume_follow();
+        }
         self.announce();
     }
 

@@ -17,7 +17,7 @@ use centraid_vault::backup::files::content_files;
 use centraid_vault::backup::restore::Restore;
 use centraid_vault::backup::snapshot::Options;
 use centraid_vault::backup::store::{MemoryStore, Store};
-use centraid_vault::backup::tree::{self, EntryKind};
+use centraid_vault::backup::tree;
 use centraid_vault::model::Kind;
 
 const AT: &str = "2026-03-01T09:00:00.000Z";
@@ -103,40 +103,36 @@ fn hash_of(bytes: &[u8]) -> PlaintextHash {
     PlaintextHash::from_hex(&centraid_vault::blob::content_digest(bytes)).expect("a hash")
 }
 
-/// Every exclusion on (a video exclusion, which is the rule a pass applies to originals): the
-/// video original is left out of the tree and the sealed file is not.
 #[test]
 fn a_sealed_file_is_in_the_tree_with_every_exclusion_on() {
     let rig = Rig::new("sealed-tree");
-    let (film, scan) = (
-        b"a film ".repeat(200),
-        b"lk1:sealed scan bytes ".repeat(100),
-    );
+    let film = b"a film ".repeat(200);
+    let scan = b"lk1:sealed scan bytes ".repeat(100);
     video(&rig, &film);
     sealed_file(&rig, &scan);
     let mut options = Options::at(T0);
     options.exclude_videos = true;
     let taken = rig.snapshot_with(options);
-    let root = tree::root_of(&rig.state, &taken.root).expect("a root");
-    let entries = tree::entries_of(&rig.state, &root.blobs).expect("entries");
-    let sealed = entries
-        .iter()
-        .find(|e| e.h == hash_of(&scan))
-        .expect("sealed entry");
-    assert_eq!(sealed.kind, EntryKind::Original);
-    assert!(
-        !sealed.original.is_empty(),
-        "its chunks are sealed for the gateway"
-    );
-    assert_eq!(sealed.media_type, "application/octet-stream");
-    let film = entries
-        .iter()
-        .find(|e| e.h == hash_of(&film))
-        .expect("film entry");
+    let root = tree::root_of(&rig.state, &taken.root).expect("root");
+    let entries = tree::entries_of(&rig.state, &root.blob_set_root).expect("blob set");
+    for (bytes, required) in [(&scan, true), (&film, false)] {
+        let hash = hash_of(bytes);
+        let entry = entries
+            .iter()
+            .find(|entry| entry.h == hash)
+            .expect("canonical blob entry");
+        assert_eq!(entry.size, bytes.len() as u64);
+        let policy = rig.state.blob_row(&hash).expect("ledger").expect("blob");
+        assert_eq!(policy.must_backup, required);
+        if required {
+            assert!(!policy.forbid_metered);
+        }
+    }
+    let next = rig.snapshot(T0 + 1);
+    let next = tree::root_of(&rig.state, &next.root).expect("root");
     assert_eq!(
-        film.kind,
-        EntryKind::ExcludedOriginal,
-        "the exclusion applies to the film"
+        root.blob_set_root, next.blob_set_root,
+        "transfer policy does not change the canonical blob set"
     );
 }
 
@@ -192,11 +188,17 @@ fn a_sealed_file_crosses_to_the_gateway_and_back_with_every_exclusion_on() {
     options.exclude_videos = true;
     let taken = rig.snapshot_with(options);
     let env = rig.env(T0);
-    let pass = centraid_vault::backup::engine::GatewayPass::new(&env, &store as &dyn Store)
-        .expect("a pass");
-    centraid_vault::backup::engine::Scheduler::new(vec![pass], 8)
-        .run(10_000)
-        .expect("runs");
+    let mut pass =
+        centraid_vault::backup::engine::GatewayPass::new(&env, &store as &dyn Store).expect("pass");
+    for _ in 0..10_000 {
+        match pass.step().expect("step") {
+            centraid_vault::backup::engine::Step::Worked
+            | centraid_vault::backup::engine::Step::Restarted => {}
+            centraid_vault::backup::engine::Step::Done => break,
+            centraid_vault::backup::engine::Step::Stopped(stop) => panic!("stopped: {stop:?}"),
+        }
+    }
+    assert!(pass.is_over());
 
     let restore =
         Restore::open(&rig.keys, &[&store as &dyn Store], &taken.root.name).expect("opens");
@@ -297,5 +299,84 @@ fn no_derivative_is_ever_made_from_a_sealed_file() {
     assert!(
         centraid_vault::blob::is_sealed(&rig.raw(), &sealed).expect("asks"),
         "the schema says which file it is"
+    );
+}
+
+#[test]
+fn excluded_large_movie_allows_retention() {
+    use centraid_vault::backup::{
+        engine::GatewayPass,
+        retention::{self, Collected},
+    };
+    let rig = Rig::new("excluded-retention");
+    let store = MemoryStore::new("desk");
+    store.set_clock_ms(T0);
+    rig.pair(&store);
+    let film = vec![42; centraid_media::sealed::CHUNK_BYTES + 1];
+    video(&rig, &film);
+    let mut options = Options::at(T0);
+    options.exclude_videos = true;
+    rig.snapshot_with(options);
+    assert!(
+        !rig.state
+            .blob_row(&hash_of(&film))
+            .unwrap()
+            .unwrap()
+            .must_backup
+    );
+    let env = rig.env(T0);
+    let mut pass = GatewayPass::new(&env, &store).unwrap();
+    while !pass.is_over() {
+        pass.step().unwrap();
+    }
+    assert!(store.head().unwrap().is_some());
+    let orphan = centraid_media::sealed::seal_blob_chunk(&rig.keys, b"an old orphan").unwrap();
+    let prefix = centraid_media::sealed::seal_blob_chunk(
+        &rig.keys,
+        &film[..centraid_media::sealed::CHUNK_BYTES],
+    )
+    .unwrap();
+    store
+        .bundle(&[
+            centraid_vault::backup::store::Outgoing::of(orphan.name, orphan.object),
+            centraid_vault::backup::store::Outgoing::of(prefix.name, prefix.object),
+        ])
+        .unwrap();
+    let later = T0 + 8 * 86_400_000;
+    store.set_clock_ms(later);
+    let env = rig.env(later);
+    for _ in 0..64 {
+        match retention::collect(&env, &store).unwrap() {
+            Collected::Pending { .. } => continue,
+            Collected::Done { .. } => {
+                assert_eq!(
+                    store.exists(&[orphan.name, prefix.name]).unwrap(),
+                    [orphan.name]
+                );
+                return;
+            }
+            Collected::Doubt(reason) => panic!("excluded video blocks all retention: {reason}"),
+        }
+    }
+    panic!("collection did not finish");
+}
+
+#[test]
+fn unchanged_transfer_rule_does_constant_work() {
+    fn changes(count: u8) -> u64 {
+        let rig = Rig::new("unchanged-policy");
+        for n in 0..count {
+            video(&rig, &[n; 64]);
+        }
+        rig.snapshot(T0);
+        rig.state.set_exclude_videos(false).unwrap();
+        let before = rig.state.connection().total_changes();
+        rig.state.set_exclude_videos(false).unwrap();
+        rig.state.connection().total_changes() - before
+    }
+    assert_eq!(
+        (changes(1), changes(10)),
+        (0, 0),
+        "unchanged Include videos must not write the ledger"
     );
 }

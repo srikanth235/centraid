@@ -7,11 +7,6 @@
 //! answered to it, and it tells its effects apart by what they answer
 //! (`PassNoted`, `WindowsScheduled`, `UploadsState`).
 //!
-//! **The camera roll is not the shell's to relay**: the walk and the bytes the
-//! core asked for again are posted to `imports.camera_roll` by name
-//! (`Ctx::post`), and that service reports back as `RollReported` when the work
-//! ended. The shell performs only that service's platform effects.
-//!
 //! **A door that waits on a gateway is never called from `update`**: the runtime
 //! lock is held across `update`, and a pass takes minutes. A pass runs off the lock (`Ctx::vault_async`, or the same on
 //! another vault's core when `Holdings` has one) and come back as
@@ -124,11 +119,6 @@ impl Service {
         let rule = Rules::read(&self.secrets).rule;
         for action in actions {
             match action {
-                // THERE IS NO CAMERA ROLL TO WALK OR FEED: the pass goes on as if it had finished.
-                Action::Walk => {
-                    let next = self.conductor.walked();
-                    self.perform(next, ctx, out);
-                }
                 Action::Stream { vault, needs } => {
                     self.effect(
                         Kind::Stream,
@@ -140,9 +130,19 @@ impl Service {
                                     .map(|need| {
                                         wire::NeededBytes {
                             os_ref: need.os_ref, media_type: need.media_type, size: need.size,
-                            content_hash: centraid_vault::backup::naming::PlaintextHash::from_bytes(
-                                need.content_hash.as_slice().try_into().unwrap_or([0; 32])
-                            ).to_hex(),
+                            content_hash: need.content_hash.as_slice().try_into().ok()
+                                .map(|hash| centraid_vault::backup::naming::PlaintextHash::from_bytes(hash).to_hex())
+                                .unwrap_or_default(),
+                            source_key: need.source_key,
+                            version_token: need.version_token,
+                            paired_role: need.paired_role,
+                            resume_offset: need.resume_offset,
+                            prefix_hash: need.prefix_hash,
+                            boundary_hash: need.boundary_hash,
+                            allow_network: need.allow_network,
+                            quantum_bytes: need.quantum_bytes,
+                            stream_lane: need.stream_lane,
+                            derivatives_only: need.derivatives_only,
                         }
                                     })
                                     .collect(),
@@ -150,6 +150,10 @@ impl Service {
                         },
                         out,
                     )
+                }
+                Action::FlushRecords { vault, mut request } => {
+                    request.records_only = true;
+                    self.call(ctx, format!("records:{vault}"), &vault, VaultRequest::Drain(request));
                 }
                 Action::Drain { vault, request } => {
                     self.conductor.record_pass(&vault, &request);
@@ -312,7 +316,8 @@ impl Service {
             }
             Some(Outcome::LibraryStreamed(streamed)) => {
                 self.answered(&[Kind::Stream]);
-                self.conductor.streamed(streamed.landed)
+                self.conductor
+                    .streamed(streamed.landed, streamed.progressed_bytes)
             }
             Some(Outcome::PassNoted(_)) => {
                 self.answered(&[Kind::Noted]);
@@ -320,7 +325,7 @@ impl Service {
             }
             Some(Outcome::Failed(_)) => {
                 match self.answered(&[Kind::Schedule, Kind::Noted, Kind::Load, Kind::Stream]) {
-                    Some(Kind::Stream) => self.conductor.streamed(0),
+                    Some(Kind::Stream) => self.conductor.streamed(0, 0),
                     Some(Kind::Load) => {
                         self.loading = None;
                         self.replay(ctx, out);
@@ -347,6 +352,7 @@ impl Service {
         let (kind, vault) = done.tag.split_once(':').unwrap_or((done.tag.as_str(), ""));
         match kind {
             "drain" => self.conductor.drained(vault, &Drained::of(answer)),
+            "records" => self.conductor.records_flushed(vault, &Drained::of(answer)),
             _ => Vec::new(),
         }
     }

@@ -1,6 +1,5 @@
 package dev.centraid.android.session
 
-import centraid.core.v1.FollowGrant
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,100 +12,76 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class CameraRollFollowReaderTest {
-    @Test
-    fun snapshotCarriesStageHashMediaStoreCursorAndStableAssetReference() {
-        val page = RollPageResult(
-            assets = listOf(
-                RollAssetRecord(
-                    after = "cursor-next",
-                    video = true,
-                    byteSize = 91,
-                    title = "trip.mp4",
-                    capturedAt = "2025-07-01T10:00:00Z",
-                    offsetMinutes = 0,
-                    captureGroup = "",
-                    changedInPlace = false,
-                    ref = "video:42",
-                    width = 1920,
-                    height = 1080,
-                    durationSeconds = 4.5,
-                    latitude = null,
-                    longitude = null,
-                ),
-            ),
-            nextCursor = "cursor-next",
-            exhausted = false,
-        )
-        val stage = LibraryStageOutcome(
-            ready = true,
-            mediaType = "video/mp4",
-            contentHash = "a".repeat(64),
-            byteSize = 91,
-        )
+    private fun asset(id: Int, size: Long = 1_073_741_824) = RollAssetRecord(
+        after = "after-$id", video = true, byteSize = size, title = "trip.mp4",
+        capturedAt = "2025-07-01T10:00:00Z", offsetMinutes = 0, captureGroup = "",
+        changedInPlace = false, ref = "video:$id", width = 1920, height = 1080,
+        durationSeconds = 4.5, latitude = null, longitude = null,
+        mediaType = "video/mp4", versionToken = "volume:31:$size",
+    )
 
-        val json = JSONObject(CameraRollFollowReader.snapshotJson(page, listOf(stage)))
+    @Test
+    fun metadataPageCarriesVersionAndLocatorWithoutAnOriginalHash() {
+        val page = RollPageResult(listOf(asset(42)), "generation-next", exhausted = false)
+        val json = JSONObject(CameraRollFollowReader.snapshotJson(page))
+
+        assertTrue(json.getBoolean("metadata_only"))
         assertEquals("camera-roll", json.getJSONObject("origin").getString("ref"))
-        assertEquals("cursor-next", json.getJSONObject("origin").getString("cursor"))
+        assertEquals("generation-next", json.getJSONObject("origin").getString("cursor"))
         assertFalse(json.getBoolean("complete"))
         val record = json.getJSONArray("records").getJSONObject(0)
         assertEquals("video:42", record.getString("external_id"))
-        assertEquals(91, record.getInt("size"))
-        assertEquals("a".repeat(64), record.getJSONObject("fields").getString("blob"))
-        assertEquals("video/mp4", record.getJSONObject("fields").getString("media_type"))
-        assertEquals(4.5, record.getJSONObject("fields").getDouble("duration_s"), 0.0)
+        assertEquals("volume:31:1073741824", record.getString("version_token"))
+        val fields = record.getJSONObject("fields")
+        assertFalse(fields.has("blob"))
+        assertEquals(1_073_741_824, fields.getLong("size_hint"))
+        assertEquals("video/mp4", fields.getString("media_type"))
+        assertEquals("video:42", fields.getJSONArray("paired_roles").getJSONObject(0).getString("os_ref"))
     }
 
     @Test
-    fun emptyMediaStoreTraversalIsCompleteAndThePassGrantCarriesLimitedAccess() {
-        val empty = RollPageResult(emptyList(), "after-empty", exhausted = true)
-        val full = JSONObject(CameraRollFollowReader.snapshotJson(empty, emptyList()))
-        val limited = JSONObject(CameraRollFollowReader.snapshotJson(empty, emptyList()))
+    fun fiveHundredLargeFilesUseOneMetadataPageWithNoByteCap() {
+        val assets = (1..500).map { asset(it) }
+        val json = JSONObject(CameraRollFollowReader.snapshotJson(RollPageResult(assets, "next", exhausted = false)))
+
+        assertEquals(500, json.getJSONArray("records").length())
+        assertEquals("video:500", json.getJSONArray("records").getJSONObject(499).getString("external_id"))
+        assertTrue(json.getBoolean("has_more"))
+    }
+
+    @Test
+    fun ninetyThousandRowsKeepEveryMetadataPageBounded() {
+        var rows = 0
+        var pages = 0
+        (1..90_000).chunked(CameraRollFollowReader.PAGE_SIZE).forEach { ids ->
+            val end = ids.last() == 90_000
+            val json = JSONObject(CameraRollFollowReader.snapshotJson(RollPageResult(ids.map { asset(it) }, "next", end)))
+            rows += json.getJSONArray("records").length()
+            pages += 1
+            assertEquals(!end, json.getBoolean("has_more"))
+        }
+        assertEquals(90_000, rows)
+        assertEquals(180, pages)
+    }
+
+    @Test
+    fun aLimitedGrantNeverProvesDeletionAndRestartsDiscoveryAfterItsLastPage() {
+        val page = RollPageResult(listOf(asset(1)), "high-generation", exhausted = true)
+        val limited = JSONObject(CameraRollFollowReader.metadataSnapshot(page, limited = true, gone = listOf("video:2")))
+        assertFalse(limited.getBoolean("complete"))
+        assertFalse(limited.getBoolean("has_more"))
+        assertFalse(limited.has("gone"))
+        assertEquals("", limited.getJSONObject("origin").getString("cursor"))
+        assertEquals(1, limited.getJSONArray("records").length())
+    }
+
+    @Test
+    fun anEmptyTraversalOnlyCarriesExplicitDeletionEvidence() {
+        val page = RollPageResult(emptyList(), "after-empty", exhausted = true)
+        val full = JSONObject(CameraRollFollowReader.snapshotJson(page))
+        val removed = JSONObject(CameraRollFollowReader.snapshotJson(page, gone = listOf("image:9")))
         assertTrue(full.getBoolean("complete"))
-        assertTrue(limited.getBoolean("complete"))
-        assertTrue(grantAllowsSnapshot("camera_roll", FollowGrant.FOLLOW_GRANT_LIMITED))
-        assertEquals(0, full.getJSONArray("records").length())
-        assertEquals(0, limited.getJSONArray("records").length())
-    }
-
-    @Test
-    fun deferredCursorIsOpaqueBoundedAndRetriesOnlyLater() {
-        val refs = (0 until 32).map { "video:$it" }
-        val cursor = requireNotNull(CameraRollFollowReader.encodeCursor("v|store|94|2026|91", refs))
-        val decoded = CameraRollFollowReader.decodeCursor(cursor)
-
-        assertEquals("v|store|94|2026|91", decoded.scanCursor)
-        assertEquals(refs, decoded.deferredRefs)
-        assertTrue(cursor.length <= 4_096)
-        assertTrue(CameraRollFollowReader.encodeCursor("next", refs + "image:33") == null)
-
-        val waiting = JSONObject(
-            CameraRollFollowReader.snapshotJson(
-                RollPageResult(emptyList(), cursor, exhausted = false),
-                emptyList(),
-                emptyList(),
-                hasMore = false,
-            ),
-        )
-        assertFalse(waiting.getBoolean("complete"))
-        assertFalse(waiting.getBoolean("has_more"))
-        assertEquals(cursor, waiting.getJSONObject("origin").getString("cursor"))
-    }
-
-    @Test
-    fun byteBoundedPrefixResumesFromLastStagedAssetWithoutSkippingRemainder() {
-        val first = RollAssetRecord(
-            after = "after-first", video = false, byteSize = 8, title = "one.jpg",
-            capturedAt = "2025-07-01T10:00:00Z", offsetMinutes = 0, captureGroup = "",
-            changedInPlace = false, ref = "image:1", width = 4, height = 3,
-            durationSeconds = 0.0, latitude = null, longitude = null,
-        )
-        val second = first.copy(after = "after-second", title = "two.jpg", ref = "image:2")
-        val page = RollPageResult(listOf(first, second), "after-second", exhausted = true)
-
-        val prefix = CameraRollFollowReader.boundedPage(page, stagedCount = 1)
-
-        assertEquals(listOf(first), prefix.assets)
-        assertEquals("after-first", prefix.nextCursor)
-        assertFalse(prefix.exhausted)
+        assertFalse(full.has("gone"))
+        assertEquals("image:9", removed.getJSONArray("gone").getString(0))
     }
 }

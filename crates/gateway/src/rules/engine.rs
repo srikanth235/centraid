@@ -30,9 +30,9 @@ use crate::rules::ids::{Digest, GatewayId, Name, Secret, Signature, Token, Token
 use crate::rules::limits::{
     BUSY_RETRY_MS, CHECK_WINDOW_MS, GRACE_MS, LIST_LIMIT, MAX_BUNDLE_BYTES, MAX_CHECKS_PER_WINDOW,
     MAX_CLOCK_AHEAD_MS, MAX_GENERATION_JUMP, MAX_LABEL_BYTES, MAX_LIVE_NONCES, MAX_LIVE_SECRETS,
-    MAX_NAMES, MAX_OBJECT_BYTES, MAX_REVOKED_PER_VAULT, NONCE_TTL_MS, ORPHAN_MIN_AGE_MS, PROTOCOL,
-    PURGE_GAP_INTERVALS, PURGE_INTERVAL_MS, READ_TOKEN_TTL_MS, REVOKED_TOKEN_KEEP_MS,
-    SECRET_KEEP_MS, SECRET_TTL_MS,
+    MAX_NAMES, MAX_OBJECT_BYTES, MAX_REVOKED_PER_VAULT, MIN_COLLECT_AGE_MS, NONCE_TTL_MS,
+    ORPHAN_MIN_AGE_MS, PROTOCOL, PURGE_GAP_INTERVALS, PURGE_INTERVAL_MS, READ_TOKEN_TTL_MS,
+    REVOKED_TOKEN_KEEP_MS, SECRET_KEEP_MS, SECRET_TTL_MS,
 };
 use crate::rules::nonce;
 use crate::rules::signing::{
@@ -41,7 +41,7 @@ use crate::rules::signing::{
 };
 use crate::rules::state::{
     ClaimRecord, DiscoveryPacketRecord, Fault, GrantReceipt, HeadRecord, Hold, ObjectRecord,
-    RevokedToken, SecretRecord, SnapshotRecord, State, TokenRecord, VaultRecord,
+    RevokedToken, SecretRecord, SnapshotRecord, State, StoreFault, TokenRecord, VaultRecord,
 };
 use crate::rules::wire::{
     CheckRequest, CheckState, Checked, ClaimView, DeleteAnswer, DeleteRequest, HeadView, HeldEntry,
@@ -178,6 +178,7 @@ pub struct Pairing {
 pub struct Gateway<S> {
     pub state: S,
     id: GatewayId,
+    incarnation: crate::rules::ids::Incarnation,
     /// The key nonces are MAC'd under: gateway-local, kept with the identity,
     /// handed to the rules as an argument like a clock.
     nonce_key: [u8; 32],
@@ -190,10 +191,17 @@ pub struct Gateway<S> {
 
 impl<S: State> Gateway<S> {
     /// The rules over `state`, for the gateway whose id is `id`.
-    pub const fn new(state: S, id: GatewayId, nonce_key: [u8; 32]) -> Self {
+    /// A fresh incarnation prevents restored catalogs from preserving stale media receipts.
+    pub const fn new(
+        state: S,
+        id: GatewayId,
+        nonce_key: [u8; 32],
+        incarnation: crate::rules::ids::Incarnation,
+    ) -> Self {
         Self {
             state,
             id,
+            incarnation,
             nonce_key,
             label: None,
             checks: std::collections::BTreeMap::new(),
@@ -229,10 +237,34 @@ impl<S: State> Gateway<S> {
     pub fn info(&self, now_ms: i64) -> Info {
         Info {
             gateway_id: self.id,
+            incarnation: self.incarnation,
             protocol: PROTOCOL,
             time_ms: now_ms,
             label: self.label.clone(),
         }
+    }
+
+    pub fn catalog(
+        &self,
+        vault: &VaultId,
+        token: &Token,
+        known: Option<&crate::rules::wire::CatalogVersion>,
+    ) -> Result<crate::rules::wire::CatalogView, Fault> {
+        authorize(&self.state, vault, token, Access::Read)?;
+        let version = self
+            .state
+            .vault(vault)?
+            .ok_or(Refusal::Unauthorized)?
+            .catalog;
+        let agrees = match known {
+            None => true,
+            Some(known) => {
+                known.id == version.id
+                    && known.sequence <= version.sequence
+                    && self.state.catalog_hash(vault, known.sequence)? == Some(known.hash)
+            }
+        };
+        Ok(crate::rules::wire::CatalogView { version, agrees })
     }
 
     /// The operator's `pair` verb: admit one new vault, once, for a day. At
@@ -492,6 +524,7 @@ impl<S: State> Gateway<S> {
             record.generation = request.generation;
             record.writes = request.writes;
             state.put_vault(&record)?;
+            advance_catalog(state, vault, request.signature.as_bytes())?;
             Ok(view(&head, standing_claim(state, vault)?))
         })
     }
@@ -557,32 +590,26 @@ impl<S: State> Gateway<S> {
         Ok(missing)
     }
 
-    /// The frames of `POST /v1/v/{vault}/bundle` the adapter has staged, each
-    /// judged on its own by **write-once by name and digest**: a live name
-    /// with this digest is `AlreadyStored`; a live name with another digest
-    /// is `NAME_TAKEN`; a name held for deletion under this digest is
-    /// `Lifted` (the hold is lifted, the file stays); a name held under
-    /// another digest or damaged is `NAME_TAKEN`; and an absent name, or a
-    /// damaged one sent its own bytes again, is stored. `commit(i)` moves
-    /// frame `i`'s staged bytes into place just before its row is written, so
-    /// a crash leaves unlisted files (the orphan sweep takes them), never a
-    /// row without bytes.
-    ///
-    /// The adapter calls this with **one frame per call as each frame
-    /// arrives**, so a frame is committed on its own and a connection that
-    /// drops leaves every finished frame in place (spec §4).
-    ///
-    /// # Errors
-    ///
-    /// `UNAUTHORIZED`, `MOVED`, `FROZEN`, or a store fault. A refused frame
-    /// is in the answer, not an error.
+    /// `commit(i)` must make frame `i` durable before its row becomes visible.
     pub fn put_bundle(
         &mut self,
         vault: &VaultId,
         token: &Token,
         arrivals: &[Arrival],
         now_ms: i64,
+        commit: impl FnMut(usize) -> Result<(), Fault>,
+    ) -> Result<Vec<Result<PutOutcome, Refusal>>, Fault> {
+        self.put_bundle_journaled(vault, token, arrivals, now_ms, commit, |_| Ok(()))
+    }
+
+    pub(crate) fn put_bundle_journaled(
+        &mut self,
+        vault: &VaultId,
+        token: &Token,
+        arrivals: &[Arrival],
+        now_ms: i64,
         mut commit: impl FnMut(usize) -> Result<(), Fault>,
+        mut unhold: impl FnMut(&[Name]) -> Result<(), Fault>,
     ) -> Result<Vec<Result<PutOutcome, Refusal>>, Fault> {
         self.state.atomically(|state| {
             authorize(state, vault, token, Access::Write)?;
@@ -593,6 +620,24 @@ impl<S: State> Gateway<S> {
                     Err(Fault::Refused(refusal)) => answers.push(Err(refusal)),
                     Err(fault @ Fault::Store(_)) => return Err(fault),
                 }
+            }
+            let unheld: Vec<Name> = answers
+                .iter()
+                .filter_map(|answer| match answer {
+                    Ok(PutOutcome::Stored(entry) | PutOutcome::Lifted(entry)) => Some(entry.name),
+                    _ => None,
+                })
+                .collect();
+            if !unheld.is_empty() {
+                // A rebuilt catalog must never resurrect a hold lifted by this transaction.
+                unhold(&unheld)?;
+                let mut mutation = blake3::Hasher::new();
+                for arrival in arrivals {
+                    mutation.update(arrival.name.as_bytes());
+                    mutation.update(arrival.digest.as_bytes());
+                    mutation.update(&arrival.size.to_be_bytes());
+                }
+                advance_catalog(state, vault, mutation.finalize().as_bytes())?;
             }
             Ok(answers)
         })
@@ -803,6 +848,12 @@ impl<S: State> Gateway<S> {
                     answer.freed.push(name);
                     continue;
                 }
+                if object.is_live()
+                    && now_ms.saturating_sub(object.created_at_ms) < MIN_COLLECT_AGE_MS
+                {
+                    answer.protected_young.push(name);
+                    continue;
+                }
                 if object.hold.is_none() {
                     state.set_hold(
                         vault,
@@ -817,6 +868,7 @@ impl<S: State> Gateway<S> {
             }
             record.generation = request.generation;
             state.put_vault(&record)?;
+            advance_catalog(state, vault, request.signature.as_bytes())?;
             Ok(answer)
         })
     }
@@ -881,6 +933,7 @@ impl<S: State> Gateway<S> {
             if found == CheckState::Damaged && object.damaged_at_ms.is_none() {
                 object.damaged_at_ms = Some(now_ms);
                 state.put_object(vault, &object)?;
+                invalidate_catalog(state, vault, object.name.as_bytes())?;
             }
             Ok(Checked { state: found })
         })?;
@@ -903,6 +956,16 @@ impl<S: State> Gateway<S> {
         vault: &VaultId,
         token: &Token,
         request: &UndoRequest,
+    ) -> Result<Undone, Fault> {
+        self.undo_journaled(vault, token, request, || Ok(()))
+    }
+
+    pub(crate) fn undo_journaled(
+        &mut self,
+        vault: &VaultId,
+        token: &Token,
+        request: &UndoRequest,
+        unhold: impl FnOnce() -> Result<(), Fault>,
     ) -> Result<Undone, Fault> {
         let gateway = self.id;
         self.state.atomically(|state| {
@@ -940,6 +1003,8 @@ impl<S: State> Gateway<S> {
             };
             record.generation = request.generation;
             state.put_vault(&record)?;
+            advance_catalog(state, vault, request.signature.as_bytes())?;
+            unhold()?;
             Ok(Undone { undone })
         })
     }
@@ -1101,7 +1166,7 @@ impl<S: State> Gateway<S> {
             let Some(mut object) = state.object(vault, &scrubbed.name)? else {
                 return Ok(());
             };
-            if object.digest != scrubbed.digest || object.stored_at_ms != scrubbed.stored_at_ms {
+            if object.digest != scrubbed.digest || object.created_at_ms != scrubbed.created_at_ms {
                 return Ok(());
             }
             let damaged = match finding {
@@ -1111,6 +1176,9 @@ impl<S: State> Gateway<S> {
             if damaged != object.damaged_at_ms {
                 object.damaged_at_ms = damaged;
                 state.put_object(vault, &object)?;
+                if damaged.is_some() {
+                    invalidate_catalog(state, vault, object.name.as_bytes())?;
+                }
             }
             Ok(())
         })
@@ -1465,7 +1533,7 @@ fn put_one<S: State>(
         name: arrival.name,
         digest: arrival.digest,
         size: arrival.size,
-        stored_at_ms: now_ms,
+        created_at_ms: now_ms,
         hold: None,
         damaged_at_ms: None,
     };
@@ -1637,6 +1705,51 @@ fn authenticate<S: State>(
     }
 }
 
+pub(crate) fn invalidate_catalog<S: State>(
+    state: &mut S,
+    vault: &VaultId,
+    cause: &[u8],
+) -> Result<(), Fault> {
+    let mut record = state.vault(vault)?.ok_or(Refusal::Unauthorized)?;
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"centraid catalog invalidation v1");
+    hash.update(&state.catalog_origin()?);
+    hash.update(vault.as_bytes());
+    hash.update(record.catalog.id.as_bytes());
+    hash.update(record.catalog.hash.as_bytes());
+    hash.update(cause);
+    let digest = hash.finalize();
+    record.catalog.id = crate::rules::ids::Incarnation::from_bytes(
+        digest.as_bytes()[..16]
+            .try_into()
+            .map_err(|_| StoreFault::new("catalog damage identity"))?,
+    );
+    record.catalog.hash = Digest::from_bytes(*digest.as_bytes());
+    record.catalog.sequence = 0;
+    state.put_vault(&record)?;
+    state.put_catalog_hash(vault, 0, &record.catalog.hash)?;
+    Ok(())
+}
+
+fn advance_catalog<S: State>(state: &mut S, vault: &VaultId, mutation: &[u8]) -> Result<(), Fault> {
+    let mut record = state.vault(vault)?.ok_or(Refusal::Unauthorized)?;
+    record.catalog.sequence = record
+        .catalog
+        .sequence
+        .checked_add(1)
+        .ok_or_else(|| StoreFault::new("catalog sequence exhausted"))?;
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"centraid catalog continuity v1");
+    hash.update(record.catalog.id.as_bytes());
+    hash.update(record.catalog.hash.as_bytes());
+    hash.update(&record.catalog.sequence.to_be_bytes());
+    hash.update(mutation);
+    record.catalog.hash = Digest::from_bytes(*hash.finalize().as_bytes());
+    state.put_vault(&record)?;
+    state.put_catalog_hash(vault, record.catalog.sequence, &record.catalog.hash)?;
+    Ok(())
+}
+
 /// A secret admits a vault the gateway has never seen, at epoch 1, **to a
 /// phone that proves it holds the vault key**: the nonce is spent (by the
 /// caller), then the secret is checked, then the signature over the secret's
@@ -1665,7 +1778,17 @@ fn pair_by_secret<S: State>(
     record.used_at_ms = Some(now_ms);
     record.used_by = Some(request.vault_id);
     state.put_secret(&record)?;
-    state.put_vault(&VaultRecord::founded(request.vault_id, now_ms))?;
+    let mut vault = VaultRecord::founded(request.vault_id, now_ms);
+    let mut identity = blake3::Hasher::new();
+    identity.update(&state.catalog_origin()?);
+    identity.update(request_sig.as_bytes());
+    vault.catalog.id = crate::rules::ids::Incarnation::from_bytes(
+        identity.finalize().as_bytes()[..16]
+            .try_into()
+            .map_err(|_| StoreFault::new("catalog identity"))?,
+    );
+    state.put_vault(&vault)?;
+    state.put_catalog_hash(&request.vault_id, 0, &vault.catalog.hash)?;
     mint(state, gateway, request, request_sig, 1, now_ms)
 }
 
@@ -1731,6 +1854,7 @@ fn pair_by_claim<S: State>(
     vault.generation = 0;
     vault.writes = 0;
     state.put_vault(&vault)?;
+    advance_catalog(state, &request.vault_id, request_sig.as_bytes())?;
     mint(state, gateway, request, request_sig, claim.epoch, now_ms)
 }
 

@@ -28,6 +28,7 @@ use crate::rules::wire::{
 /// [`State`] over ordered maps.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryState {
+    catalog_history: BTreeMap<(VaultId, u64), Digest>,
     vaults: BTreeMap<VaultId, VaultRecord>,
     tokens: BTreeMap<TokenHash, TokenRecord>,
     revoked: BTreeMap<TokenHash, RevokedToken>,
@@ -95,6 +96,25 @@ impl State for MemoryState {
         outcome
     }
 
+    fn catalog_origin(&self) -> Result<[u8; 16], StoreFault> {
+        Ok([0; 16])
+    }
+    fn catalog_hash(&self, vault: &VaultId, sequence: u64) -> Result<Option<Digest>, StoreFault> {
+        Ok(self.catalog_history.get(&(*vault, sequence)).copied())
+    }
+    fn put_catalog_hash(
+        &mut self,
+        vault: &VaultId,
+        sequence: u64,
+        hash: &Digest,
+    ) -> Result<(), StoreFault> {
+        self.catalog_history.insert((*vault, sequence), *hash);
+        self.catalog_history.retain(|(v, n), _| {
+            v != vault || (*n >= sequence.saturating_sub(64) && *n <= sequence)
+        });
+        Ok(())
+    }
+
     fn vault(&self, vault: &VaultId) -> Result<Option<VaultRecord>, StoreFault> {
         Ok(self.vaults.get(vault).copied())
     }
@@ -120,6 +140,7 @@ impl State for MemoryState {
 
     fn remove_vault(&mut self, vault: &VaultId) -> Result<(), StoreFault> {
         self.vaults.remove(vault);
+        self.catalog_history.retain(|(owner, _), _| owner != vault);
         self.tokens.retain(|_, token| token.vault != *vault);
         self.revoked.retain(|_, token| token.vault != *vault);
         self.claims.remove(vault);
@@ -631,6 +652,7 @@ impl MemoryTarget {
                 MemoryState::default(),
                 GatewayId::from_bytes([0x6a; 32]),
                 [0x4e; 32],
+                crate::rules::ids::Incarnation::from_bytes([0x49; 16]),
             ),
             bytes: BTreeMap::new(),
             now_ms: START_MS,
@@ -774,6 +796,17 @@ impl Target for MemoryTarget {
 
     async fn pair(&mut self, request: &PairRequest) -> Result<Paired, Failure> {
         self.gateway.pair(request, self.now_ms).map_err(failure)
+    }
+
+    async fn catalog(
+        &mut self,
+        token: &Token,
+        vault: &VaultId,
+        known: Option<crate::rules::wire::CatalogVersion>,
+    ) -> Result<crate::rules::wire::CatalogView, Failure> {
+        self.gateway
+            .catalog(vault, token, known.as_ref())
+            .map_err(failure)
     }
 
     async fn head(&mut self, token: &Token, vault: &VaultId) -> Result<HeadView, Failure> {

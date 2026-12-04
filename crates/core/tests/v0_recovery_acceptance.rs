@@ -1,18 +1,5 @@
-//! End-to-end v0 recovery acceptance suite (Phase 5 of the v0 pre-freeze plan).
-//!
-//! Covers all six recovery invariants with deterministic, zero-wall-clock tests:
-//! 1. Multi-gateway probe & lineage selection across 4 gateways (empty, older,
-//!    descendant, divergent) preserving the divergent checkpoint in `pinned_checkpoint`.
-//! 2. 14-day backdated blind Pkarr `CD2` slot stored via `PutDiscoveryPacket` and
-//!    republished by the gateway without signing or decryption keys.
-//! 3. Records-first resumable batched restore across multiple stores without
-//!    `Directory`, resuming from `.restore-partial` and keeping `entries()` lazy.
-//! 4. Dropped `PairKind::Claim` reply recovery with client-generated bearer token
-//!    at the same `writer_epoch`.
-//! 5. Interrupted search index rebuild durability (`ready = 0` -> `resume_rebuild`
-//!    -> `ready = 1`, every recovered record searchable).
-//! 6. Offline gateway reconnect (`claim_owed`) preserving a divergent branch in
-//!    `pinned_checkpoint` before claiming and advancing head.
+//! Recovery acceptance over one blind gateway, authenticated competing checkpoints,
+//! range resume, discovery, writer fencing and search reconstruction.
 
 mod common;
 
@@ -110,51 +97,50 @@ fn decode_gateway_head_root(gw: &Gateway) -> (Name, Root) {
     (head_name, *root)
 }
 
-/// 1. Blank phone + 24 words + 4 gateways:
-///    - Gateway A: reachable, empty (no head)
-///    - Gateway B: older checkpoint `s1`
-///    - Gateway C: descendant checkpoint `s2` (child of `s1`)
-///    - Gateway D: divergent checkpoint `s_div` (sibling branch from `s1`)
 #[test]
-fn multi_gateway_probe_and_lineage_selection_preserves_divergent_checkpoint() {
-    let (gw_a, gw_b, gw_c, gw_d) = (gateway(), gateway(), gateway(), gateway());
+fn a_single_gateway_preserves_authenticated_divergent_checkpoints() {
+    use centraid_core::phone::link::GatewayStore;
+    use centraid_vault::backup::snapshot::{self, Options};
+    let gw = gateway();
     let dir1 = tempfile::tempdir().expect("phone 1 dir");
     let phone1 = phone(dir1.path());
-    pair(&phone1, &gw_a);
-    pair(&phone1, &gw_b);
-    pair(&phone1, &gw_c);
-    pair(&phone1, &gw_d);
-
-    // Keep Gateway A empty while B, C, D receive baseline checkpoint `s1`.
-    gw_a.cable().cut();
+    let paired = pair(&phone1, &gw);
     note(&phone1, "Baseline", "shared across s1");
     drain(&phone1, at_home());
-    assert!(
-        gw_a.writer(&vault_id()).1.is_none(),
-        "Gateway A stays empty"
-    );
-    let (s1_name, s1_root) = decode_gateway_head_root(&gw_b);
+    let (s1_name, s1_root) = decode_gateway_head_root(&gw);
+    let ledger = state(phone1.path());
+    let row = ledger.gateways().expect("gateway").remove(0);
+    let store = GatewayStore::for_gateway(
+        &row,
+        paired.tokens[0].token.parse().expect("writer token"),
+        keys().vault.identity.signing(),
+        gw.runtime.handle(),
+    )
+    .expect("the writer store");
+    note(&phone1, "Unique sibling", "sibling branch");
+    let taken = phone1
+        .with_vault(|vault| {
+            Ok(snapshot::take_streaming(
+                vault,
+                &keys().backup,
+                &ledger,
+                &store,
+                Options::at(s1_root.taken_at_ms + 1),
+            )
+            .expect("the sibling snapshot uploads without publishing a head"))
+        })
+        .expect("the vault slot");
+    let s_div_name = taken.root.name;
+    let s_div_root = tree::root_of(&ledger, &taken.root).expect("the sibling root");
+    assert_eq!(gw.writer(&vault_id()).1, Some(s1_name));
 
-    // Advance Gateway C alone to descendant `s2`.
-    gw_b.cable().cut();
-    gw_d.cable().cut();
-    note(&phone1, "Descendant on C", "only on s2");
-    drain(&phone1, at_home());
-    let (s2_name, s2_root) = decode_gateway_head_root(&gw_c);
-
-    // Create sibling branch `s_div` from `s1` on Gateway D via an isolated restore.
-    gw_c.cable().cut();
-    gw_d.cable().mend();
-    let div_dir = tempfile::tempdir().expect("divergent phone dir");
-    let div_restored = restore_as_asked(div_dir.path(), restore_request(gw_d.payload(), true));
-    assert_eq!(div_restored.vaults.len(), 1);
-    let div_path = PathBuf::from(&div_restored.vaults[0].path);
-    let div_phone = reopen(&div_path);
-    note(&div_phone, "Unique divergent note on D", "sibling branch");
-    drain(&div_phone, at_home());
-    let (s_div_name, s_div_root) = decode_gateway_head_root(&gw_d);
-
-    // Verify exact lineage relationships directly.
+    let dir2 = tempfile::tempdir().expect("replacement phone dir");
+    let restored = restore_as_asked(dir2.path(), restore_request(gw.payload(), true));
+    assert_eq!(restored.vaults.len(), 1, "{restored:?}");
+    let phone2 = reopen(&PathBuf::from(&restored.vaults[0].path));
+    note(&phone2, "Unique descendant", "descendant branch");
+    drain(&phone2, at_home());
+    let (s2_name, s2_root) = decode_gateway_head_root(&gw);
     assert_eq!(
         tree::compare_lineage(&s2_name, &s2_root, &s1_name, &s1_root),
         LineageOrder::FirstNewer
@@ -167,22 +153,39 @@ fn multi_gateway_probe_and_lineage_selection_preserves_divergent_checkpoint() {
         tree::compare_lineage(&s2_name, &s2_root, &s_div_name, &s_div_root),
         LineageOrder::Divergent
     );
-
-    // Bring all 4 gateways online and restore on a blank phone scanning Gateway B (`s1`).
-    gw_a.cable().mend();
-    gw_b.cable().mend();
-    gw_c.cable().mend();
-    gw_d.cable().mend();
-
+    assert_eq!(
+        s2_root.writes, s_div_root.writes,
+        "each branch made one note commit"
+    );
+    let ledger2 = state(phone2.path());
+    let row = ledger2.gateways().expect("gateway").remove(0);
+    let writer = GatewayStore::for_gateway(
+        &row,
+        restored.tokens[0]
+            .token
+            .parse()
+            .expect("replacement writer token"),
+        keys().vault.identity.signing(),
+        gw.runtime.handle(),
+    )
+    .expect("replacement writer");
+    writer
+        .set_head(
+            &s_div_name,
+            Some(&s2_name),
+            s_div_root.taken_at_ms,
+            s_div_root.writes,
+        )
+        .expect("registers the competing authenticated checkpoint");
     let blank_dir = tempfile::tempdir().expect("blank phone dir");
-    let asked = restore_as_asked(blank_dir.path(), restore_request(gw_b.payload(), false));
+    let asked = restore_as_asked(blank_dir.path(), restore_request(gw.payload(), false));
     assert!(
         asked.vaults.is_empty(),
         "divergent branches must not auto-claim without confirmation: {asked:?}"
     );
     assert_eq!(asked.unproven_newest.len(), 1, "{asked:?}");
 
-    let confirmed = restore_as_asked(blank_dir.path(), restore_request(gw_b.payload(), true));
+    let confirmed = restore_as_asked(blank_dir.path(), restore_request(gw.payload(), true));
     assert_eq!(confirmed.vaults.len(), 1, "{confirmed:?}");
     let restored_path = PathBuf::from(&confirmed.vaults[0].path);
     let ledger = Plane::of(&restored_path).state().expect("restored ledger");
@@ -220,7 +223,7 @@ fn backdated_14_day_blind_pkarr_cd2_slot_republished_without_keys() {
         let k_backup = [0x99; 32];
         let slot = DiscoverySlot {
             v: DISCOVERY_VERSION,
-            slot: 2,
+            slot: 0,
             updated_ms: 1_800_000_000_000,
             active: true,
             gw: gw.endpoint_id,
@@ -248,7 +251,7 @@ fn backdated_14_day_blind_pkarr_cd2_slot_republished_without_keys() {
 
         // Phone uploads opaque SignedPacket bytes; gateway holds zero signing/decryption keys.
         writer
-            .put_discovery_packet(&vault, 2, raw_packet)
+            .put_discovery_packet(&vault, 0, raw_packet)
             .await
             .expect("stores opaque discovery packet");
 
@@ -264,7 +267,7 @@ fn backdated_14_day_blind_pkarr_cd2_slot_republished_without_keys() {
 
         // Fresh reader holding only `k_backup` resolves and decrypts the slot.
         let reader_pkarr = pkarr_client_with_relays(&[relay.url.as_str()]).expect("reader pkarr");
-        let resolved = resolve_discovery_slot(&k_backup, 2, &reader_pkarr)
+        let resolved = resolve_discovery_slot(&k_backup, 0, &reader_pkarr)
             .await
             .expect("resolves slot");
         assert_eq!(resolved, Some(slot.clone()));
@@ -279,12 +282,11 @@ fn backdated_14_day_blind_pkarr_cd2_slot_republished_without_keys() {
     });
 }
 
-/// Wrapper store that hides `Directory` and injects a one-shot interruption
-/// mid-download so `.restore-partial` resume across multiple stores is tested.
+/// Hides the lazy BlobSet and interrupts a range download once.
 struct InterruptingStore {
     id: String,
     objects: BTreeMap<Name, Vec<u8>>,
-    hidden_directory: Name,
+    hidden_blob_set: Name,
     fail_after_fetches: usize,
     fetches: AtomicUsize,
     tripped: AtomicBool,
@@ -293,6 +295,10 @@ struct InterruptingStore {
 impl Store for InterruptingStore {
     fn gateway_id(&self) -> &str {
         &self.id
+    }
+
+    fn incarnation(&self) -> std::result::Result<[u8; 16], StoreError> {
+        Ok([0x41; 16])
     }
 
     fn head(&self) -> std::result::Result<Option<Head>, StoreError> {
@@ -317,7 +323,7 @@ impl Store for InterruptingStore {
         Ok(names
             .iter()
             .copied()
-            .filter(|n| *n == self.hidden_directory || !self.objects.contains_key(n))
+            .filter(|n| *n == self.hidden_blob_set || !self.objects.contains_key(n))
             .collect())
     }
 
@@ -329,7 +335,7 @@ impl Store for InterruptingStore {
     }
 
     fn get(&self, name: &Name, sink: &mut dyn Write) -> std::result::Result<u64, StoreError> {
-        if *name == self.hidden_directory {
+        if *name == self.hidden_blob_set {
             return Err(StoreError::Missing(*name));
         }
         let count = self.fetches.fetch_add(1, Ordering::SeqCst);
@@ -377,10 +383,9 @@ impl Store for InterruptingStore {
     }
 }
 
-/// 3. Records-first resumable batched restore across multiple stores without
-///    `Directory`, resuming from `.restore-partial` and keeping `entries()` lazy.
+/// Records restore independently of lazy BlobSet reads, with verified range resume.
 #[test]
-fn records_first_resumable_batched_restore_without_directory() {
+fn records_restore_before_a_missing_blob_set_is_visited() {
     let gw = gateway();
     let dir = tempfile::tempdir().expect("phone dir");
     let phone1 = phone(dir.path());
@@ -395,7 +400,7 @@ fn records_first_resumable_batched_restore_without_directory() {
     drain(&phone1, at_home());
     let (head_name, head_root) = decode_gateway_head_root(&gw);
 
-    // Snapshot all sealed objects from the gateway into two stores, hiding `Directory`.
+    // Keep authenticated Records available while the lazy BlobSet is missing.
     let reader = read_gateway_client(&gw);
     let mut all_objects = BTreeMap::new();
     for obj in gw.objects(&vault_id()) {
@@ -408,47 +413,32 @@ fn records_first_resumable_batched_restore_without_directory() {
     }
     let store_a = InterruptingStore {
         id: "store-a".to_owned(),
-        objects: all_objects.clone(),
-        hidden_directory: head_root.directory.name,
-        fail_after_fetches: 1,
-        fetches: AtomicUsize::new(0),
-        tripped: AtomicBool::new(false),
-    };
-    let store_b = InterruptingStore {
-        id: "store-b".to_owned(),
         objects: all_objects,
-        hidden_directory: head_root.directory.name,
-        fail_after_fetches: 1,
+        hidden_blob_set: head_root.blob_set_root.name,
+        fail_after_fetches: 3,
         fetches: AtomicUsize::new(0),
         tripped: AtomicBool::new(false),
     };
-    let stores: [&dyn Store; 2] = [&store_a, &store_b];
+    let stores: [&dyn Store; 1] = [&store_a];
 
-    // Open succeeds even with `Directory` absent; `entries()` is not loaded eagerly.
     let backup_keys = keys().backup;
     let restore = Restore::open(&backup_keys, &stores, &head_name)
-        .expect("Restore::open succeeds without Directory");
-    assert!(
-        restore.directory().is_none(),
-        "Directory is absent and optional"
-    );
+        .expect("Records open independently of the missing BlobSet");
 
     let out_dir = tempfile::tempdir().expect("restore out dir");
     let out_file = out_dir.path().join("vault.db");
     let partial_file = out_file.with_extension("db.restore-partial");
 
-    // First attempt is interrupted mid-download (both stores trip once).
+    // The first range download is interrupted once.
     let first = restore.records(&out_file);
-    if first.is_err() {
-        assert!(
-            partial_file.exists() || !out_file.exists(),
-            "interrupted restore leaves no half-written vault.db"
-        );
-        // Second attempt resumes cleanly and passes db_hash, integrity, census, and entity-host checks.
-        restore
-            .records(&out_file)
-            .expect("resumed records() succeeds");
-    }
+    assert!(first.is_err(), "the injected range read was interrupted");
+    assert!(
+        partial_file.exists() || !out_file.exists(),
+        "interruption never installs an incomplete vault"
+    );
+    restore
+        .records(&out_file)
+        .expect("verified range restore resumes");
 
     // Reopen through Vault::open and verify all 12 notes + lazy entries().
     let reopened = Vault::open(&out_file).expect("restored vault opens");
@@ -462,8 +452,10 @@ fn records_first_resumable_batched_restore_without_directory() {
     assert_eq!(listed.rows.len(), 12);
     reopened.close().expect("closes");
 
-    // Lazy blob manifest opens cleanly on demand after records are already usable.
-    let _entries = restore.entries().expect("lazy entries() opens on demand");
+    assert!(
+        restore.entries().is_err(),
+        "the missing blob set is reported after records are usable"
+    );
 }
 
 /// 4. Dropped `PairKind::Claim` reply recovery with client-generated bearer token:
@@ -584,80 +576,58 @@ fn interrupted_search_index_rebuild_durability() {
     reopened.close().expect("closes reopened");
 }
 
-/// 6. Offline gateway reconnect (`claim_owed`) preserving divergent branch:
-///    Gateway D was offline during takeover (`claim_owed = true`) holding a
-///    unique divergent checkpoint `s_div`; when D reconnects on the next drain
-///    pass, `resolve_owed_claims` pins `s_div` in `pinned_checkpoint`, claims
-///    writer epoch on D, and clears `claim_owed`.
 #[test]
-fn offline_gateway_reconnect_claim_owed_preserves_divergent_branch() {
-    let (gw_b, gw_d) = (gateway(), gateway());
+fn an_offline_original_phone_is_fenced_without_losing_its_unpublished_edit() {
+    let gw = gateway();
     let dir1 = tempfile::tempdir().expect("phone 1 dir");
     let phone1 = phone(dir1.path());
-    pair(&phone1, &gw_b);
-    pair(&phone1, &gw_d);
+    pair(&phone1, &gw);
     note(&phone1, "Shared base", "in s1");
     drain(&phone1, at_home());
-
-    // Advance B alone to `s2`.
-    gw_d.cable().cut();
-    note(&phone1, "Only on B", "in s2");
-    drain(&phone1, at_home());
-
-    // Create a divergent branch `s_div` on D while B is cut.
-    gw_b.cable().cut();
-    gw_d.cable().mend();
-    let div_dir = tempfile::tempdir().expect("div phone dir");
-    let div_restored = restore_as_asked(div_dir.path(), restore_request(gw_d.payload(), true));
-    assert_eq!(div_restored.vaults.len(), 1);
-    let div_phone = reopen(&PathBuf::from(&div_restored.vaults[0].path));
-    note(&div_phone, "Divergent offline note", "unique on D");
-    drain(&div_phone, at_home());
-    let (s_div_name, _) = decode_gateway_head_root(&gw_d);
-    let d_epoch_before = gw_d.writer(&vault_id()).0;
-
-    // Now take D offline and restore a new phone from B (`confirm_unproven: true`).
-    gw_d.cable().cut();
-    gw_b.cable().mend();
+    note(
+        &phone1,
+        "Only on the original phone",
+        "the unpublished edit survives takeover",
+    );
+    let before = phone1
+        .with_vault(|vault| Ok(vault.read(centraid_vault::clock::writes_and_written_at)?.0))
+        .expect("original writes");
     let new_dir = tempfile::tempdir().expect("new phone dir");
-    let restored = restore_as_asked(new_dir.path(), restore_request(gw_b.payload(), true));
+    let restored = restore_as_asked(new_dir.path(), restore_request(gw.payload(), true));
     assert_eq!(restored.vaults.len(), 1);
     let restored_path = PathBuf::from(&restored.vaults[0].path);
-
-    let ledger = Plane::of(&restored_path).state().expect("restored ledger");
-    let d_hex = gw_d.spawned.endpoint_id.hex();
-    let d_row_before = ledger
-        .gateway(&d_hex)
-        .expect("reads gateway row")
-        .expect("offline gateway D is recorded in ledger");
-    assert!(
-        d_row_before.claim_owed,
-        "offline gateway D must have claim_owed = true after restore"
-    );
-
-    // Reconnect Gateway D and run a drain pass on the restored phone.
-    gw_d.cable().mend();
     let restored_phone = reopen(&restored_path);
+    note(
+        &restored_phone,
+        "Only on the replacement phone",
+        "the authoritative branch",
+    );
     drain(&restored_phone, at_home());
-
-    // Verify D's divergent checkpoint was pinned, writer epoch was claimed, and claim_owed cleared.
-    let d_row_after = ledger
-        .gateway(&d_hex)
-        .expect("reads gateway row")
-        .expect("gateway D present");
+    let standing = gw.writer(&vault_id());
+    let held = gw.held(&vault_id());
     assert!(
-        !d_row_after.claim_owed,
-        "claim_owed must be cleared after reconnect and claim"
+        try_drain(&phone1, at_home()).is_err(),
+        "the superseded writer cannot drain"
     );
-    assert!(
-        gw_d.writer(&vault_id()).0 > d_epoch_before,
-        "restored phone claimed writer epoch on reconnected Gateway D"
+    assert_eq!(gw.writer(&vault_id()), standing);
+    assert_eq!(
+        gw.held(&vault_id()),
+        held,
+        "a stale phone uploads no objects"
     );
-    let pinned = ledger.all_pinned_checkpoints().expect("pinned checkpoints");
-    assert!(
-        pinned
-            .iter()
-            .any(|(g, n, _)| g == &d_hex && n == &s_div_name),
-        "expected divergent checkpoint ({s_div_name:?}) to be pinned before claiming D, got {pinned:?}"
-    );
+    let after = phone1
+        .with_vault(|vault| Ok(vault.read(centraid_vault::clock::writes_and_written_at)?.0))
+        .expect("preserved writes");
+    assert_eq!(before, after);
+    let notes = phone1
+        .with_vault(|vault| {
+            Ok(vault.read(|connection| {
+                Ok(centraid_vault::testdoor::live_entities_titled(
+                    connection,
+                    "Only on the original phone",
+                ))
+            })?)
+        })
+        .expect("preserved note");
+    assert_eq!(notes, 1);
 }

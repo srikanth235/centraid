@@ -1,288 +1,182 @@
-//! One snapshot: the vault read once, under one pin, into a tree
-//! (spec §5, [#1209](https://github.com/srikanth235/centraid/issues/1209)).
-//!
-//! - The vault is read through [`PinnedPages`]: one pinned WAL read,
-//!   `sqlite_dbpage`, no plaintext copy on disk, `quick_check`, census,
-//!   `user_version` and the write counter. A damaged vault is refused before
-//!   any root exists.
-//! - **Dirty ranges, not the whole file.** Only the 64 KiB ranges the WAL's
-//!   frames name (plus the pages written during the previous pin, which the
-//!   checkpoint has since folded away) are read, named and sealed; every
-//!   other range reuses the previous snapshot's ref.
-//! - **The periodic full read and write-behind detection.** Every [`FULL_EVERY`]th
-//!   snapshot, at least daily, and whenever the main vault file may have been written
-//!   behind the core's back, every range is read and the root carries `db_hash`. Other
-//!   roots carry no `db_hash`. Two independent guards, neither depending on which tables
-//!   a commit touched (search-index, `sqlite_stat1` and bookkeeping writes bump no
-//!   counter): (1) `disk_mark`, recorded right after the core's own
-//!   `wal_checkpoint(TRUNCATE)`, hashes the main file's length, mtime (ns), ctime, inode
-//!   and device plus page 1 and the `vault` root page, so any later write to the file
-//!   changes it; (2) a [`Vault`] handle's first snapshot is always full (`fresh_open`),
-//!   since every close (which runs `PRAGMA optimize` and checkpoints) is followed by an
-//!   open. A steady, unclosed vault still reads only WAL-dirty ranges.
-//! - The pin covers reading, hashing and sealing and never network I/O. The
-//!   sealed range objects that changed go to staging; the tree's nodes go to
-//!   the node cache. The checkpoint comes after the pin ends, and the device
-//!   row is written before it (clearing `disk_mark`, which is recorded once the
-//!   checkpoint finishes), so a crash between them only makes the next
-//!   snapshot read more.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use centraid_media::sealed::{self, BackupKeys, Class, Name, PlaintextHash, Ref};
+use centraid_media::sealed::{self, BackupKeys, RecordsRef as Ref};
 
-use super::content;
-use super::directory::Directory;
-use super::files;
-use super::staging::Staging;
-use super::state::{Device, DeviceState};
-use super::tree::{self, Assembled, Entry, EntryKind, Header, Root};
+use super::state::{CaptureBlobSource, Device, DeviceState};
+use super::store::{FrameAnswer, Outgoing, Refusal, Store, StoreError};
+use super::tree::{self, Header, Root};
 use super::{Result, invariant};
-use crate::bytes::BlobStore;
 use crate::file::Vault;
 use crate::pagesource::PinnedPages;
 
-/// A full read every this many snapshots: the 4th, so three snapshots read
-/// only what the WAL names between two full ones.
-pub const FULL_EVERY: u64 = 4;
-
-/// A full read at least this often.
-pub const FULL_AT_LEAST_MS: u64 = 24 * 60 * 60 * 1000;
-
-/// Fold an oversized `-wal` into `state.db`'s persistent `dirty_range` set when it reaches this
-/// many frames (~16 MiB at 4 KiB pages) while unpaired or offline (spec §5, R5).
 pub const WAL_FOLD_FRAMES: usize = 4_096;
+pub const MAX_PIN_WAL_BYTES: u64 = 32 * 1024 * 1024;
 
-/// What a snapshot asks of the caller.
 #[derive(Clone, Copy)]
 pub struct Options<'a> {
     pub now_ms: u64,
-    /// Read every range and set `db_hash` whatever the cadence says.
     pub force_full: bool,
-    /// Stage every range the root names, not only the ones that changed: for a gateway that is
-    /// owed a range staging no longer holds.
-    pub restage_all: bool,
-    /// Leave video originals out of the tree's originals class (thumbnails/posters are still kept).
     pub exclude_videos: bool,
-    pub defer_content: bool,
     pub bugs: super::engine::Bugs,
-    /// Called once the pin has begun, before any range is read: a test commits here to prove
-    /// what is written during a pin is carried to the next snapshot.
     pub on_pin: Option<&'a dyn Fn()>,
 }
-
 impl Options<'_> {
-    /// The ordinary options at `now_ms`.
     #[must_use]
     pub fn at(now_ms: u64) -> Self {
         Self {
             now_ms,
             force_full: false,
-            restage_all: false,
             exclude_videos: false,
-            defer_content: false,
             bugs: super::engine::Bugs::none(),
             on_pin: None,
         }
     }
 }
 
-/// What one snapshot did.
 #[derive(Debug, Clone)]
 pub struct Taken {
     pub root: Ref,
     pub full: bool,
-    /// Range reads through the pin: the work a one-page edit is bounded by.
     pub ranges_read: u64,
-    /// Ranges whose sealed name is new (staged).
+    pub range_leaves_read: u64,
     pub ranges_new: usize,
-    /// Blobs whose chunks were read and sealed for the first time.
     pub entries_new: usize,
-    /// Whether the snapshot reused `prior.blobs` in O(1) without scanning `blob` or `RENTERS`.
     pub blobs_reused: bool,
     pub writes: u64,
 }
 
-/// Per-`Vault` blob-scan tracker so incremental snapshots after non-blob commits (such as note
-/// edits) reuse `prior.blobs` in O(1) without scanning `blob` or `RENTERS`.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct BlobSnapshotTrack {
-    pub(crate) generation: u64,
-    pub(crate) scanned_generation: u64,
-    pub(crate) scanned_data_version: Option<i64>,
-    pub(crate) scanned_blobs_name: Option<Name>,
-}
-
-impl BlobSnapshotTrack {
-    pub(crate) const fn fresh() -> Self {
-        Self {
-            generation: 1,
-            scanned_generation: 0,
-            scanned_data_version: None,
-            scanned_blobs_name: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct BlobReuseCheck {
-    track: BlobSnapshotTrack,
-    data_version: i64,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct BlobScanOutcome {
-    any_unheld: bool,
-    blobs_name: Name,
-}
-
-/// The newest snapshot's tree, when the node cache still holds it.
-fn previous(state: &DeviceState, keys: &BackupKeys, device: &Device) -> Option<(Ref, Root)> {
-    let (name, _) = device.newest?;
-    let plaintext = state.get_node(&name).ok()??;
-    let reference = sealed::records_ref(keys, &name, &plaintext).ok()?;
-    let root = tree::root_of(state, &reference).ok()?;
-    tree::ranges_of(state, &root).ok()?;
-    Some((reference, root))
-}
-
-fn taken_at_ms_of(file: &files::ContentFile) -> i64 {
-    crate::clock::parse_iso_ms(&file.created_at).unwrap_or(0)
-}
-
-fn entry_of(
-    blobs: Option<&dyn BlobStore>,
-    keys: &BackupKeys,
-    state: &DeviceState,
-    file: &files::ContentFile,
-    size: u64,
-    exclude_videos: bool,
-    defer_content: bool,
-) -> Result<Entry> {
-    let taken_at_ms = taken_at_ms_of(file);
-    let excluded = exclude_videos && file.is_original() && file.video;
-    if excluded {
-        return Ok(Entry {
-            h: file.h,
-            kind: EntryKind::ExcludedOriginal,
-            size,
-            media_type: file.media_type.clone(),
-            taken_at_ms,
-            original: Vec::new(),
-            thumbnail: Vec::new(),
-        });
-    }
-    let is_original = file.is_original();
-    let kind = if is_original {
-        EntryKind::Original
-    } else {
-        EntryKind::Thumbnail
-    };
-    let class = if is_original {
-        Class::Originals
-    } else {
-        Class::Thumbnails
-    };
-    let known = state.blob_chunks(&file.h, class)?;
-    let refs = if !known.is_empty() || defer_content {
-        known
-    } else {
-        match content::refs_of_from(blobs, keys, &file.h, size, class)? {
-            Some(refs) => {
-                if !refs.is_empty() {
-                    state.put_blob_chunks(&file.h, class, &refs)?;
-                }
-                refs
-            }
-            None if size > 0 => state.blob_chunks(&file.h, class)?,
-            None => Vec::new(),
-        }
-    };
-    let (original, thumbnail) = if is_original {
-        (refs, Vec::new())
-    } else {
-        (Vec::new(), refs)
-    };
-    Ok(Entry {
-        h: file.h,
-        kind,
-        size,
-        media_type: file.media_type.clone(),
-        taken_at_ms,
-        original,
-        thumbnail,
-    })
-}
-
-/// Fingerprint of the main vault file on disk (ignoring `-wal`): its filesystem identity and
-/// metadata (length, modification time at full precision, and on unix inode and device), its page 1
-/// and the `vault` table's root page.
-///
-/// In WAL mode with `wal_autocheckpoint = 0`, normal commits write only to `-wal` and leave the
-/// main file untouched until the core checkpoints after a snapshot. Anything else that reaches the
-/// main file (SQLite's checkpoint on last-connection close, which follows `PRAGMA optimize`; a
-/// search-only commit that a later close folds in) changes its modification time, whatever pages
-/// it wrote, so the mark does not depend on which tables a commit touched. The page hashes are
-/// kept as a second witness for filesystems with coarse timestamps.
-fn disk_mark(
-    path: &Path,
-    page_size: u64,
-    vault_root_page: Option<u64>,
-) -> Result<Option<[u8; 32]>> {
-    let page_len = usize::try_from(page_size).unwrap_or(0);
-    if page_len == 0 {
+fn previous(state: &DeviceState, keys: &BackupKeys) -> Result<Option<(Ref, Root)>> {
+    let Some((name, _)) = state.device()?.newest else {
         return Ok(None);
-    }
+    };
+    let Some(bytes) = state.get_node(&name)? else {
+        return Ok(None);
+    };
+    let reference = sealed::records_ref(keys, &name, &bytes)?.try_into()?;
+    Ok(Some((reference, tree::root_of(state, &reference)?)))
+}
+
+fn disk_mark(path: &Path) -> Result<Option<[u8; 32]>> {
     let mut file = File::open(path)?;
     let meta = file.metadata()?;
-    let len = meta.len();
-    if len < page_size {
+    if meta.len() < 4096 {
         return Ok(None);
     }
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(&len.to_le_bytes());
-    let modified = meta
-        .modified()
-        .ok()
-        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |since| since.as_nanos());
-    hasher.update(&modified.to_le_bytes());
+    let mut h = blake3::Hasher::new();
+    h.update(&meta.len().to_le_bytes());
+    h.update(
+        &meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos())
+            .to_le_bytes(),
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        hasher.update(&meta.ino().to_le_bytes());
-        hasher.update(&meta.dev().to_le_bytes());
-        hasher.update(&meta.ctime().to_le_bytes());
-        hasher.update(&meta.ctime_nsec().to_le_bytes());
+        h.update(&meta.dev().to_le_bytes());
+        h.update(&meta.ino().to_le_bytes());
+        h.update(&meta.ctime().to_le_bytes());
+        h.update(&meta.ctime_nsec().to_le_bytes());
     }
-
-    let mut page = vec![0_u8; page_len];
-    file.seek(SeekFrom::Start(0))?;
-    file.read_exact(&mut page)?;
-    hasher.update(&page);
-
-    if let Some(root) = vault_root_page
-        && root > 1
-    {
-        let offset = (root - 1).saturating_mul(page_size);
-        if offset.saturating_add(page_size) <= len {
-            file.seek(SeekFrom::Start(offset))?;
-            file.read_exact(&mut page)?;
-            hasher.update(&page);
-        }
-    }
-
-    Ok(Some(*hasher.finalize().as_bytes()))
+    let mut first = [0_u8; 4096];
+    file.read_exact(&mut first)?;
+    h.update(&first);
+    Ok(Some(*h.finalize().as_bytes()))
 }
 
-/// Fold an oversized `-wal` into `state.db`'s persistent `dirty_range` set and truncate `-wal`
-/// when unpaired or offline (spec §5, R5). Returns `true` if a fold ran.
-///
-/// # Errors
-/// A WAL that will not read, a vault connection that cannot checkpoint, or a state error.
+pub fn has_trusted_disk_mark(vault: &Vault, state: &DeviceState) -> Result<bool> {
+    let Some(saved) = state.disk_mark()? else {
+        return Ok(false);
+    };
+    Ok(disk_mark(vault.path())? == Some(saved))
+}
+
+pub(crate) fn matches_disk_mark(path: &Path) -> bool {
+    let Ok(Some(mark)) = disk_mark(path) else {
+        return false;
+    };
+    let Ok(state) = rusqlite::Connection::open_with_flags(
+        DeviceState::path_for(path),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return false;
+    };
+    if state.pragma_update(None, "wal_autocheckpoint", 0).is_err() {
+        return false;
+    }
+    if !super::state::has_state_header(&state).unwrap_or(false) {
+        return false;
+    }
+    let stored = state.query_row(
+        "SELECT saved_disk_mark FROM sync_meta WHERE id=1",
+        [],
+        |row| row.get::<_, Option<Vec<u8>>>(0),
+    );
+    matches!(stored,Ok(Some(bytes)) if bytes.as_slice()==mark)
+}
+
+pub fn record_restored_disk_mark(path: &Path, state: &DeviceState) -> Result<()> {
+    let (name, _) = state
+        .device()?
+        .newest
+        .ok_or_else(|| invariant("restored ledger has no checkpoint"))?;
+    let bytes = state
+        .get_node(&name)?
+        .ok_or_else(|| invariant("restored ledger has no root"))?;
+    let tree::Node::Root(root) = tree::Node::decode(&bytes)? else {
+        return Err(invariant("restored ledger root is invalid"));
+    };
+    let (count,first,last):(i64,Option<i64>,Option<i64>)=state.connection().query_row("SELECT count(*),min(range_index),max(range_index) FROM range_state WHERE range_ref IS NOT NULL AND range_tag IS NOT NULL",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
+    if u64::try_from(count).ok() != Some(root.range_count())
+        || first != Some(0)
+        || last.and_then(|value| u64::try_from(value).ok()) != Some(root.range_count() - 1)
+        || state.db_accumulator()? != root.db_accumulator
+        || !state.has_blob_baseline(&name)?
+    {
+        return Err(invariant("restored ledger baseline is incomplete"));
+    }
+    let mark =
+        disk_mark(path)?.ok_or_else(|| invariant("restored vault has no complete header page"))?;
+    state.transaction(|s| {
+        s.set_disk_mark(Some(&mark))?;
+        s.set_wal_position(None)
+    })
+}
+
+pub(crate) fn prepare_close(connection: &rusqlite::Connection) -> Result<()> {
+    let Some(path) = connection.path().map(Path::new) else {
+        return Ok(());
+    };
+    if !connection.is_autocommit() || !DeviceState::path_for(path).is_file() {
+        return Ok(());
+    }
+    let state = DeviceState::open_beside(path)?;
+    let saved_mark = state.disk_mark()?;
+    let trusted_mark = saved_mark.is_some() && saved_mark == disk_mark(path)?;
+    let tail = super::wal::frames_after(path, state.wal_position()?)?;
+    if tail.invalid_tail {
+        state.set_disk_mark(None)?;
+        return Ok(());
+    }
+    state.transaction(|s| {
+        s.add_dirty_ranges(tail.ranges.iter(), 0)?;
+        s.set_wal_position(tail.position())?;
+        s.set_disk_mark(None)
+    })?;
+    connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| r.get::<_, i64>(0))?;
+    let mark = if trusted_mark { disk_mark(path)? } else { None };
+    state.transaction(|s| {
+        s.set_disk_mark(mark.as_ref())?;
+        s.set_wal_position(tail.position())
+    })
+}
+
 pub fn fold_wal_if_needed(
     vault: &Vault,
     state: &DeviceState,
@@ -290,578 +184,503 @@ pub fn fold_wal_if_needed(
     threshold_frames: usize,
 ) -> Result<bool> {
     if vault.depth.get() > 0 {
-        return Err(invariant(
-            "fold_wal_if_needed was asked for inside a commit; checkpoint between commits",
-        ));
+        return Err(invariant("checkpoint requested during a commit"));
     }
-    let path = vault.path().to_owned();
-    let frames = crate::backup::wal::frame_pages(&path)?;
-    if frames.len() < threshold_frames || frames.is_empty() {
+    let tail = super::wal::frames_after(vault.path(), state.wal_position()?)?;
+    if tail.invalid_tail {
+        state.set_disk_mark(None)?;
         return Ok(false);
     }
-    let mut failure: Option<super::PlaneError> = None;
-    vault.with_exclusive_connection(|connection| {
-        let step = (|| -> Result<()> {
-            let page_size = u64::try_from(
-                connection.query_row("PRAGMA page_size", [], |row| row.get::<_, i64>(0))?,
-            )
-            .unwrap_or(0);
-            if page_size == 0 {
-                return Err(invariant("vault page_size is zero during WAL fold"));
-            }
-            let vault_root_page = {
-                use rusqlite::OptionalExtension as _;
-                connection
-                    .query_row(
-                        "SELECT rootpage FROM sqlite_schema WHERE type = 'table' AND name = 'vault'",
-                        [],
-                        |row| row.get::<_, i64>(0),
-                    )
-                    .optional()?
-                    .and_then(|root| u64::try_from(root).ok())
-            };
-            let all_frames = crate::backup::wal::frame_pages(&path)?;
-            let ranges = crate::backup::wal::ranges_of(all_frames, page_size);
-            state.add_dirty_ranges(ranges, now_ms)?;
-            state.set_disk_mark(None)?;
-            let checkpointed = connection
-                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-                    row.get::<_, i64>(0)
-                })
-                .is_ok_and(|busy| busy == 0);
-            if checkpointed && let Ok(mark @ Some(_)) = disk_mark(&path, page_size, vault_root_page)
-            {
-                let _ = state.set_disk_mark(mark.as_ref());
-            }
-            Ok(())
-        })();
-        if let Err(error) = step {
-            failure = Some(error);
-        }
+    if tail.consumed_frames < threshold_frames as u64 {
+        return Ok(false);
+    }
+    let saved_mark = state.disk_mark()?;
+    let trusted_mark = saved_mark.is_some() && saved_mark == disk_mark(vault.path())?;
+    state.transaction(|s| {
+        s.add_dirty_ranges(tail.ranges.iter(), now_ms)?;
+        s.set_wal_position(tail.position())
+    })?;
+    let mut busy = true;
+    vault.with_exclusive_connection(|c| {
+        c.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+            row.get::<_, i64>(0)
+        })?;
+        busy = truncate_if_idle(c)?;
         Ok(())
     })?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
+    let mark = if trusted_mark {
+        disk_mark(vault.path())?
+    } else {
+        None
+    };
+    state.transaction(|s| {
+        s.set_wal_position(if busy { tail.position() } else { None })?;
+        s.set_disk_mark(mark.as_ref())
+    })?;
     Ok(true)
 }
 
-/// Populate `blob_chunk` in `state` from every entry reachable under `root_ref` (e.g., on
-/// `VAULT_KNOWN` re-pair after a `state.db` reset, spec §5). Returns the count of entries
-/// hydrated.
-///
-/// # Errors
-/// Missing or malformed tree nodes, or a state write failure.
-pub fn hydrate_blob_chunks_from_root(state: &DeviceState, root_ref: &Ref) -> Result<usize> {
-    let root = tree::root_of(state, root_ref)?;
-    let entries = tree::entries_of(state, &root.blobs)?;
-    let mut hydrated = 0;
-    for entry in entries {
-        let mut any = false;
-        if !entry.original.is_empty() {
-            state.put_blob_chunks(&entry.h, Class::Originals, &entry.original)?;
-            any = true;
-        }
-        if !entry.thumbnail.is_empty() {
-            state.put_blob_chunks(&entry.h, Class::Thumbnails, &entry.thumbnail)?;
-            any = true;
-        }
-        if any {
-            hydrated += 1;
-        }
-    }
-    Ok(hydrated)
+fn truncate_if_idle(connection: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    let timeout: i64 = connection.query_row("PRAGMA busy_timeout", [], |row| row.get(0))?;
+    connection.pragma_update(None, "busy_timeout", 0)?;
+    let result = connection
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map(|busy| busy != 0);
+    connection.pragma_update(None, "busy_timeout", timeout)?;
+    result
 }
 
-#[allow(clippy::too_many_arguments)]
-fn take_pinned(
-    vault_path: &Path,
-    blobs: Option<&dyn BlobStore>,
-    fresh_open: bool,
-    check: BlobReuseCheck,
-    keys: &BackupKeys,
-    state: &DeviceState,
-    staging: &Staging,
-    directory: &Directory,
-    options: Options<'_>,
-    finish: impl FnOnce(
-        &mut dyn FnMut(&rusqlite::Connection) -> crate::error::Result<()>,
-    ) -> crate::error::Result<()>,
-) -> Result<(Taken, Option<BlobScanOutcome>)> {
-    let device = state.device()?;
-    let prior_disk_mark = state.disk_mark()?;
-    let prior_exclude_videos = state.exclude_videos()?;
-    let prior = previous(state, keys, &device);
-    let prior_ranges = match &prior {
-        Some((_, root)) => tree::ranges_of(state, root)?,
-        None => Vec::new(),
-    };
+const RECORD_BUNDLE_BYTES: u64 = 384 * 1024;
 
-    let before = crate::backup::wal::inspect(vault_path)?;
-    let mut pinned = PinnedPages::begin(vault_path)?;
-    let during = crate::backup::wal::frame_pages(vault_path)?;
-    if let Some(on_pin) = options.on_pin {
-        on_pin();
+struct RecordsBatch<'a> {
+    store: &'a dyn Store,
+    memory: Arc<super::content::MemoryBudget>,
+    parts: Vec<(Outgoing, bool)>,
+    bytes: u64,
+    ranges_sent: usize,
+}
+impl<'a> RecordsBatch<'a> {
+    fn new(store: &'a dyn Store) -> Result<Self> {
+        Ok(Self {
+            store,
+            memory: Arc::new(super::content::MemoryBudget::acquire_records(
+                tree::RECORD_MEMORY_BYTES,
+            )?),
+            parts: Vec::new(),
+            bytes: 0,
+            ranges_sent: 0,
+        })
     }
-    let page_size = pinned.page_size();
-    let page_count = pinned.page_count();
-    let range_count = pinned.range_count();
-    let vault_root_page = pinned.root_page("vault")?;
-    let live_disk_mark = disk_mark(vault_path, page_size, vault_root_page)?;
-    // A handle's first snapshot trusts nothing: the file may have been closed (checkpointed and
-    // optimized) and reopened since the last one.
-    let disk_changed = fresh_open || prior_disk_mark.is_none() || prior_disk_mark != live_disk_mark;
-
-    let cadence = device.since_full + 1 >= FULL_EVERY
-        || device
-            .full_ms
-            .is_none_or(|at| options.now_ms.saturating_sub(at) >= FULL_AT_LEAST_MS);
-    let full = options.force_full
-        || prior.is_none()
-        || ((cadence || disk_changed) && !options.bugs.no_full_read())
-        || prior
-            .as_ref()
-            .is_some_and(|(_, root)| root.page_size != page_size);
-
-    let mut dirty: BTreeSet<u64> = crate::backup::wal::ranges_of(
-        device.carry.iter().copied().chain(during.iter().copied()),
-        page_size,
-    );
-    let consumed_dirty = state.dirty_ranges_with_stamp()?;
-    dirty.extend(consumed_dirty.iter().map(|(range, _)| *range));
-    // The vault grew or shrank: the range that held the old last page changed length, and every
-    // range past it is new.
-    if prior
-        .as_ref()
-        .is_none_or(|(_, root)| root.page_count != page_count)
-    {
-        dirty.extend(
-            (prior_ranges.len() as u64)
-                .min(range_count)
-                .saturating_sub(1)..range_count,
-        );
-    }
-
-    let mut ranges: Vec<Ref> = Vec::with_capacity(usize::try_from(range_count).unwrap_or(0));
-    let mut ranges_new = 0;
-    let mut ranges_staged = 0;
-    let mut stage_range = |sealed: &sealed::Sealed| -> Result<()> {
-        let size = sealed.object.len() as u64;
-        if size > staging.budget() {
-            return Err(super::PlaneError::StagingFull);
+    fn push(&mut self, sealed: sealed::Sealed, range: bool) -> Result<()> {
+        let size = sealed.object.len() as u64 + super::store::FRAME_HEADER_BYTES;
+        if size > RECORD_BUNDLE_BYTES {
+            return Err(invariant("records object exceeds the bounded bundle"));
         }
-        match staging.put_unsynced(&sealed.name, &sealed.object) {
-            Ok(staged) => {
-                state.stage(&sealed.name, &staged.to_string_lossy(), size)?;
-                ranges_staged += 1;
-            }
-            Err(super::PlaneError::StagingFull) => {
-                // Staging hit its byte budget for this snapshot; leave overflow ranges unstaged
-                // (not recorded in `state.staged`) so `GatewayPass::records_step` streams them
-                // directly from `vault.db` in bounded bundles instead of deadlocking.
-            }
-            Err(error) => return Err(error),
+        if self.parts.len() == 32 || self.bytes + size > RECORD_BUNDLE_BYTES {
+            self.flush()?;
         }
-        Ok(())
-    };
-    let mut seal_range = |index: u64, bytes: &[u8], ranges: &mut Vec<Ref>| -> Result<()> {
-        let sealed = sealed::seal(keys, Class::Records, bytes)?;
-        let slot = usize::try_from(index).unwrap_or(usize::MAX);
-        if prior_ranges.get(slot).map(|prior| prior.name) == Some(sealed.name) {
-            ranges.push(prior_ranges[slot]);
-            if options.restage_all {
-                stage_range(&sealed)?;
-            }
-        } else {
-            stage_range(&sealed)?;
-            ranges.push(sealed.reference());
-            ranges_new += 1;
-        }
-        Ok(())
-    };
-    let db_hash = if full {
-        let hash = pinned.hash_with(&mut |index, bytes| seal_range(index, bytes, &mut ranges))?;
-        Some(hash)
-    } else {
-        for index in 0..range_count {
-            if dirty.contains(&index) {
-                let bytes = pinned.range(index)?.to_vec();
-                seal_range(index, &bytes, &mut ranges)?;
-            } else {
-                ranges.push(prior_ranges[usize::try_from(index).unwrap_or(0)]);
-            }
-        }
-        None
-    };
-    let census = if full {
-        pinned.census()?
-    } else {
-        BTreeMap::new()
-    };
-    let blobs_reused = !full
-        && !disk_changed
-        && !fresh_open
-        && options.exclude_videos == prior_exclude_videos
-        && check.track.generation == check.track.scanned_generation
-        && check.track.scanned_data_version == Some(check.data_version)
-        && prior
-            .as_ref()
-            .is_some_and(|(_, root)| check.track.scanned_blobs_name == Some(root.blobs.name));
-    let scanned_pin = if blobs_reused {
-        None
-    } else {
-        Some(pinned.content_files()?)
-    };
-    let user_version = pinned.user_version()?;
-    let (writes, _) = pinned.history()?;
-    if full {
-        pinned.quick_check()?;
-    }
-    let ranges_read = pinned.reads();
-    pinned.end()?;
-    if ranges_staged > 0 {
-        staging.sync_dir()?;
-    }
-    if ranges.len() as u64 != range_count {
-        return Err(invariant(
-            "a snapshot named a different number of ranges than the vault has",
-        ));
-    }
-
-    let (entries, entries_new, dirty_blobs, scan_meta) = if let Some(files) = scanned_pin {
-        let prior_entries: BTreeMap<PlaintextHash, Entry> = match &prior {
-            Some((_, root)) => tree::entries_of(state, &root.blobs)?
-                .into_iter()
-                .map(|entry| (entry.h, entry))
-                .collect(),
-            None => BTreeMap::new(),
-        };
-        let mut entries = Vec::with_capacity(files.len());
-        let mut entries_new = 0;
-        for file in &files {
-            let h = file.h;
-            let size = file.len;
-            let excluded = options.exclude_videos && file.is_original() && file.video;
-            let expected_kind = if file.is_original() {
-                EntryKind::Original
-            } else {
-                EntryKind::Thumbnail
-            };
-            if !excluded
-                && let Some(known) = prior_entries.get(&h)
-                && known.kind == expected_kind
-                && known.has_bytes()
-                && known.size == size
-            {
-                let mut reused = known.clone();
-                reused.media_type.clone_from(&file.media_type);
-                reused.taken_at_ms = taken_at_ms_of(file);
-                entries.push(reused);
-                continue;
-            }
-            let had_prior_bytes = prior_entries.get(&h).is_some_and(|known| {
-                known.kind != EntryKind::ExcludedOriginal && known.has_bytes()
-            });
-            let entry = entry_of(
-                blobs,
-                keys,
-                state,
-                file,
-                size,
-                options.exclude_videos,
-                options.defer_content,
-            )?;
-            if !excluded && entry.has_bytes() && !had_prior_bytes {
-                entries_new += 1;
-            }
-            entries.push(entry);
-        }
-
-        entries.sort_unstable_by_key(|entry| entry.h);
-        let mut dirty_blobs = BTreeSet::new();
-        if prior.is_some() {
-            let mut seen = BTreeSet::new();
-            for entry in &entries {
-                seen.insert(entry.h);
-                if prior_entries.get(&entry.h) != Some(entry) {
-                    dirty_blobs.insert(entry.h);
-                }
-            }
-            for h in prior_entries.keys() {
-                if !seen.contains(h) {
-                    dirty_blobs.insert(*h);
-                }
-            }
-        }
-        let any_unheld = entries.iter().any(Entry::is_unheld);
-        (entries, entries_new, dirty_blobs, Some(any_unheld))
-    } else {
-        (Vec::new(), 0, BTreeSet::new(), None)
-    };
-
-    let parent_root = device.newest.map(|(name, _)| name);
-    let ancestors = match parent_root {
-        None => Vec::new(),
-        Some(parent_name) => {
-            let parent_node = prior.as_ref().map(|(_, root)| root.clone()).or_else(|| {
-                let bytes = state.get_node(&parent_name).ok()??;
-                match tree::Node::decode(&bytes).ok()? {
-                    tree::Node::Root(root) => Some(*root),
-                    _ => None,
-                }
-            });
-            parent_node.map_or_else(Vec::new, |parent| {
-                tree::ancestors_from_parent(&parent_name, &parent)
-            })
-        }
-    };
-    let directory_json = directory.to_json()?;
-    let directory_object = sealed::seal(keys, Class::Records, &directory_json)?;
-    let assembled: Assembled = tree::assemble_incremental(
-        keys,
-        Header {
-            writes,
-            user_version: u64::try_from(user_version).unwrap_or(0),
-            page_size,
-            page_count,
-            taken_at_ms: options.now_ms,
-            census: census
-                .into_iter()
-                .map(|(table, rows)| (table, u64::try_from(rows).unwrap_or(0)))
-                .collect(),
-            db_hash,
-            parent_root,
-            ancestors,
-        },
-        &ranges,
-        &entries,
-        directory_object.reference(),
-        prior
-            .as_ref()
-            .map(|(_, root)| (state as &dyn tree::NodeSource, root)),
-        prior.as_ref().map(|_| &dirty_blobs),
-    )?;
-    state.put_nodes(
-        std::iter::once((&directory_object.name, directory_json.as_slice())).chain(
-            assembled
-                .nodes
-                .iter()
-                .map(|made| (&made.sealed.name, made.plaintext.as_slice())),
-        ),
-    )?;
-    let scan_outcome = match scan_meta {
-        Some(any_unheld) => {
-            let blobs_name = tree::root_of(state, &assembled.root)?.blobs.name;
-            Some(BlobScanOutcome {
-                any_unheld,
-                blobs_name,
-            })
-        }
-        None => None,
-    };
-
-    // The device row first (clearing `disk_mark`), the checkpoint after, then `disk_mark` once the
-    // checkpoint finishes: a crash anywhere in between leaves `disk_mark = None` and only makes
-    // the next snapshot read more. All of it happens while nothing can commit.
-    let mut failure = None;
-    let kept = before.pages.len();
-    let mut commit_step = |connection: &rusqlite::Connection| -> crate::error::Result<()> {
-        let mut wal_reset = false;
-        let step = (|| -> Result<()> {
-            let after = crate::backup::wal::inspect(vault_path)?;
-            let pre_ckpt_mark = disk_mark(vault_path, page_size, vault_root_page)?;
-            wal_reset = (before.salts.is_some() && after.salts != before.salts)
-                || after.pages.len() < kept
-                || after.pages[..kept] != before.pages[..]
-                || pre_ckpt_mark != live_disk_mark;
-            let carry = if wal_reset {
-                after.pages
-            } else {
-                after.pages[kept..].to_vec()
-            };
-            state.set_device(&Device {
-                newest: Some((assembled.root.name, options.now_ms)),
-                since_full: if full { 0 } else { device.since_full + 1 },
-                full_ms: if full {
-                    Some(options.now_ms)
-                } else {
-                    device.full_ms
-                },
-                carry,
-            })?;
-            state.clear_dirty_ranges_matching(&consumed_dirty)?;
-            state.set_exclude_videos(options.exclude_videos)?;
-            Ok(())
-        })();
-        if let Err(error) = step {
-            failure = Some(error);
+        if self.parts.iter().any(|(p, _)| p.name == sealed.name) {
             return Ok(());
         }
-        // Busy (a reader holds the log) is not a failure: the next snapshot re-reads those frames
-        // and, seeing `disk_mark = None`, takes a full read.
-        let checkpointed = connection
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-                row.get::<_, i64>(0)
-            })
-            .is_ok_and(|busy| busy == 0);
-        if !wal_reset
-            && checkpointed
-            && let Ok(mark @ Some(_)) = disk_mark(vault_path, page_size, vault_root_page)
-        {
-            let _ = state.set_disk_mark(mark.as_ref());
-        }
+        self.bytes += size;
+        self.parts.push((
+            Outgoing::with_shared_memory(sealed.name, sealed.object, Arc::clone(&self.memory)),
+            range,
+        ));
         Ok(())
-    };
-    finish(&mut commit_step)?;
-    if let Some(error) = failure {
-        return Err(error);
     }
-    Ok((
-        Taken {
-            root: assembled.root,
-            full,
-            ranges_read,
-            ranges_new,
-            entries_new,
-            blobs_reused,
-            writes,
-        },
-        scan_outcome,
-    ))
+    fn flush(&mut self) -> Result<()> {
+        if self.parts.is_empty() {
+            return Ok(());
+        }
+        let names = self.parts.iter().map(|(p, _)| p.name).collect::<Vec<_>>();
+        let missing = self
+            .store
+            .exists(&names)?
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let owed = self
+            .parts
+            .iter()
+            .filter(|(p, _)| missing.contains(&p.name))
+            .map(|(p, _)| p.clone())
+            .collect::<Vec<_>>();
+        if !owed.is_empty() {
+            let answers = self.store.bundle(&owed)?;
+            if answers.len() != owed.len() {
+                return Err(invariant("gateway did not acknowledge a records bundle"));
+            }
+            for ((name, answer), part) in answers.into_iter().zip(&owed) {
+                if name != part.name {
+                    return Err(invariant("gateway answered another records bundle"));
+                }
+                let refusal = match answer {
+                    FrameAnswer::Stored | FrameAnswer::There | FrameAnswer::Held => continue,
+                    FrameAnswer::Taken { digest, .. } if digest == part.digest => continue,
+                    FrameAnswer::Taken { digest, state } => Refusal::NameTaken {
+                        held: digest,
+                        state,
+                    },
+                    FrameAnswer::Full => Refusal::DiskFull,
+                    FrameAnswer::TooLarge => Refusal::TooLarge,
+                    FrameAnswer::Refused(reason) => reason,
+                };
+                return Err(StoreError::Refused(refusal).into());
+            }
+            self.ranges_sent += self
+                .parts
+                .iter()
+                .filter(|(p, r)| *r && missing.contains(&p.name))
+                .count();
+        }
+        self.parts.clear();
+        self.bytes = 0;
+        Ok(())
+    }
+}
+fn stash_node(
+    keys: &BackupKeys,
+    state: &DeviceState,
+    batch: &mut RecordsBatch<'_>,
+    node: tree::Node,
+) -> Result<Ref> {
+    let plaintext = node.encode();
+    let sealed = tree::seal_node_plaintext(keys, &plaintext)?;
+    let reference = sealed.records_reference()?;
+    batch.push(sealed, false)?;
+    state.put_node(&reference.name, &plaintext)?;
+    Ok(reference)
 }
 
-fn record_blob_scan(vault: &Vault, pre_pin_check: BlobReuseCheck, scan: BlobScanOutcome) {
-    let mut track = vault.blob_track.get();
-    if scan.any_unheld {
-        track.scanned_blobs_name = None;
-    } else {
-        track.scanned_generation = pre_pin_check.track.generation;
-        track.scanned_data_version = Some(pre_pin_check.data_version);
-        track.scanned_blobs_name = Some(scan.blobs_name);
-    }
-    vault.blob_track.set(track);
+struct Capture {
+    path: PathBuf,
+    pinned: PinnedPages,
+    full: bool,
+    blob_full: bool,
+    blob_changes: u64,
+    prior: Option<(Ref, Root)>,
+    tail: super::wal::WalTail,
+    mark: Option<[u8; 32]>,
+    wal_length: u64,
 }
 
-/// Take a snapshot between commits.
-///
-/// # Errors
-/// Returns the same failures as [`take_with_vault_slot`].
-pub fn take(
+pub fn take_streaming(
     vault: &Vault,
     keys: &BackupKeys,
     state: &DeviceState,
-    staging: &Staging,
-    directory: &Directory,
+    store: &dyn Store,
     options: Options<'_>,
 ) -> Result<Taken> {
-    take_with_vault_slot(
-        vault.blobs().map(|s| s as &dyn BlobStore),
-        keys,
-        state,
-        staging,
-        directory,
-        options,
-        |read| read(vault),
-    )
+    take_streaming_with_vault_slot(keys, state, store, options, |read| read(vault))
 }
 
-/// Take one snapshot using brief lock acquisitions via `with_vault` only to read snapshot
-/// metadata before pinning and to checkpoint via `with_exclusive_connection` at the end,
-/// keeping the caller's vault mutex unlocked throughout `PinnedPages`, page hashing/sealing,
-/// blob sealing, and tree assembly (spec §5).
-///
-/// # Errors
-/// A damaged vault (`VaultError::Damaged`: no head may be signed over it), a
-/// vault that will not read, a full staging area, or a node that will not seal.
-pub fn take_with_vault_slot(
-    blobs: Option<&dyn BlobStore>,
+pub fn take_streaming_with_vault_slot(
     keys: &BackupKeys,
     state: &DeviceState,
-    staging: &Staging,
-    directory: &Directory,
+    store: &dyn Store,
     options: Options<'_>,
     mut with_vault: impl FnMut(
         &mut dyn FnMut(&Vault) -> crate::error::Result<()>,
     ) -> crate::error::Result<()>,
 ) -> Result<Taken> {
-    let mut meta: Option<(std::path::PathBuf, bool, BlobReuseCheck)> = None;
+    let mut capture = None;
+    let mut failure = None;
     with_vault(&mut |vault| {
-        if vault.depth.get() > 0 {
-            return Ok(());
+        let result = (|| -> Result<Capture> {
+            if vault.depth.get() > 0 {
+                return Err(invariant("a snapshot needs a vault between commits"));
+            }
+            let prior = previous(state, keys)?;
+            let pinned = PinnedPages::begin(vault.path())?;
+            let mark = disk_mark(vault.path())?;
+            let tail = super::wal::frames_after(vault.path(), state.wal_position()?)?;
+            let full = options.force_full
+                || prior.is_none()
+                || tail.invalid_tail
+                || ((state.disk_mark()?.is_none()
+                    || state.disk_mark()? != mark
+                    || prior
+                        .as_ref()
+                        .is_some_and(|(_, r)| r.page_size != pinned.page_size()))
+                    && !options.bugs.no_full_read());
+            pinned.read(|connection| state.reconcile_on_force(connection, full))?;
+            state.set_exclude_videos(options.exclude_videos)?;
+            let blob_full = match &prior {
+                None => true,
+                Some((r, _)) => !state.has_blob_baseline(&r.name)?,
+            };
+            state.transaction(|s| s.begin_range_capture(blob_full))?;
+            let blob_changes = state.captured_blob_changes()?;
+            let wal_length =
+                std::fs::metadata(super::wal::wal_path(vault.path())).map_or(0, |m| m.len());
+            Ok(Capture {
+                path: vault.path().to_owned(),
+                pinned,
+                full,
+                blob_full,
+                blob_changes,
+                prior,
+                tail,
+                mark,
+                wal_length,
+            })
+        })();
+        match result {
+            Ok(v) => capture = Some(v),
+            Err(e) => failure = Some(e),
         }
-        meta = Some((
-            vault.path().to_owned(),
-            vault.fresh_open.get(),
-            BlobReuseCheck {
-                track: vault.blob_track.get(),
-                data_version: vault.data_version()?,
-            },
-        ));
         Ok(())
     })?;
-    let (vault_path, fresh_open, pre_pin_check) =
-        meta.ok_or_else(|| invariant("a snapshot needs an open vault between commits"))?;
-    let (taken, scan_outcome) = take_pinned(
-        &vault_path,
-        blobs,
-        fresh_open,
-        pre_pin_check,
-        keys,
-        state,
-        staging,
-        directory,
-        options,
-        |step| {
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    let mut capture = capture.ok_or_else(|| invariant("vault slot did not run"))?;
+    let mut batch = RecordsBatch::new(store)?;
+    if let Some(on_pin) = options.on_pin {
+        on_pin();
+    }
+    let page_size = capture.pinned.page_size();
+    let page_count = capture.pinned.page_count();
+    let count = capture.pinned.range_count();
+    let writes = capture.pinned.history()?.0;
+    let user_version = u64::try_from(capture.pinned.user_version()?)
+        .map_err(|_| invariant("negative schema version"))?;
+    let full = capture.full;
+    if count > super::wal::MAX_RANGES {
+        return Err(invariant("database exceeds the physical range tree"));
+    }
+    let mut dirty = std::mem::take(&mut capture.tail.ranges);
+    if full {
+        dirty = super::wal::RangeSet::default();
+    } else {
+        state.captured_dirty_ranges(&mut dirty)?;
+    }
+    if let Some((_, prior)) = &capture.prior
+        && prior.page_count != page_count
+    {
+        for index in prior.range_count().min(count).saturating_sub(1)..count {
+            dirty.insert(index)?;
+        }
+    }
+    let mut accumulator = if full {
+        [0; 32]
+    } else {
+        capture
+            .prior
+            .as_ref()
+            .map_or([0; 32], |(_, r)| r.db_accumulator)
+    };
+    let indices: Box<dyn Iterator<Item = u64>> = if full {
+        Box::new(0..count)
+    } else {
+        Box::new(dirty.into_iter().filter(move |i| *i < count))
+    };
+    for index in indices {
+        let bytes = capture.pinned.range(index)?;
+        let tag = tree::range_tag(index, bytes);
+        if !full && let Some(old) = state.range_tag(index)? {
+            tree::accumulator_sub(&mut accumulator, &old);
+        } else if !full
+            && capture
+                .prior
+                .as_ref()
+                .is_some_and(|(_, r)| index < r.range_count())
+        {
+            return Err(invariant(
+                "incremental snapshot is missing a prior range tag",
+            ));
+        }
+        tree::accumulator_add(&mut accumulator, &tag);
+        let sealed = sealed::seal_records(keys, bytes)?;
+        let reference = sealed.records_reference()?;
+        batch.push(sealed, true)?;
+        state.stage_range_capture(index, &reference, &tag)?;
+        if std::fs::metadata(super::wal::wal_path(&capture.path))
+            .map_or(0, |m| m.len())
+            .saturating_sub(capture.wal_length)
+            > MAX_PIN_WAL_BYTES
+        {
+            capture.pinned.end()?;
             with_vault(&mut |vault| {
-                vault.with_exclusive_connection(|connection| {
-                    step(connection).map_err(|err| match err {
-                        crate::error::VaultError::Sqlite(sql) => sql,
-                        other => rusqlite::Error::ToSqlConversionFailure(Box::new(other)),
-                    })
-                })
-            })
-        },
-    )?;
-    if taken.full || scan_outcome.is_some() {
-        with_vault(&mut |vault| {
-            if taken.full {
-                vault.fresh_open.set(false);
+                if let Err(e) = fold_wal_if_needed(vault, state, options.now_ms, 0) {
+                    failure = Some(e);
+                }
+                Ok(())
+            })?;
+            if let Some(error) = failure {
+                return Err(error);
             }
-            if let Some(scan) = scan_outcome {
-                record_blob_scan(vault, pre_pin_check, scan);
+            if full {
+                state.set_disk_mark(None)?;
             }
+            return Err(super::PlaneError::SnapshotRestart);
+        }
+    }
+    if !full
+        && let Some((_, prior)) = &capture.prior
+        && count < prior.range_count()
+    {
+        state.visit_range_tags(count, prior.range_count(), &mut |_, tag| {
+            tree::accumulator_sub(&mut accumulator, tag);
             Ok(())
         })?;
     }
-    Ok(taken)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A snapshot is taken between commits: inside one the plane refuses by name.
-    #[test]
-    fn no_snapshot_is_taken_inside_a_commit() {
-        let dir = tempfile::tempdir().expect("a directory");
-        let vault = Vault::create(dir.path().join("vault.db")).expect("a vault");
-        vault.found("The Household", "Ada").expect("founds");
-        let keys = BackupKeys::from_root(&[3; 32]);
-        let state = DeviceState::open_beside(vault.path()).expect("state");
-        let staging = Staging::open(dir.path().join("vault.staging"), 1 << 30).expect("staging");
-        let directory = Directory::new(Vec::new()).expect("a directory");
-        let outcome = vault.commit(|_| {
-            assert!(matches!(
-                take(&vault, &keys, &state, &staging, &directory, Options::at(1)),
-                Err(super::super::PlaneError::Invariant { .. })
-            ));
-            Ok(())
-        });
-        assert!(outcome.is_ok());
-        assert_eq!(crate::pagesource::live_pins(), 0);
-        assert!(
-            state.device().expect("device").newest.is_none(),
-            "and no root exists"
-        );
+    if full {
+        capture.pinned.quick_check()?;
+        if sealed::PlaintextHash::from_bytes(capture.pinned.schema_digest()?).to_hex()
+            != crate::format::SCHEMA_DIGEST
+        {
+            return Err(invariant("vault schema differs from this build"));
+        }
     }
+    let ranges_read = capture.pinned.reads();
+    capture.pinned.end()?;
+    let verified = tree::VerifiedSource {
+        keys,
+        source: state,
+    };
+    let prior = capture.prior.as_ref().map(|(_, r)| r);
+    let old_leaves = prior
+        .map(|r| tree::range_branch_of(&verified, &r.range_root))
+        .transpose()?
+        .map_or(Vec::new(), |b| b.leaves);
+    let mut range_leaves_read = 0_u64;
+    let mut leaves = Vec::with_capacity(count.div_ceil(tree::LEAF_RANGES as u64) as usize);
+    for leaf_index in 0..count.div_ceil(tree::LEAF_RANGES as u64) {
+        let first = leaf_index * tree::LEAF_RANGES as u64;
+        let len = (count - first).min(tree::LEAF_RANGES as u64) as usize;
+        let updates = state
+            .captured_range_leaf(first, len)?
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+        let old = old_leaves.get(leaf_index as usize);
+        if updates.is_empty()
+            && let Some(r) = old
+            && prior.is_some_and(|p| {
+                (p.range_count() - first).min(tree::LEAF_RANGES as u64) == len as u64
+            })
+        {
+            leaves.push(*r);
+            continue;
+        }
+        let previous = old
+            .map(|r| {
+                range_leaves_read += 1;
+                tree::range_leaf_of(&verified, r)
+            })
+            .transpose()?;
+        let ranges = (0..len)
+            .map(|offset| {
+                updates
+                    .get(&(first + offset as u64))
+                    .copied()
+                    .or_else(|| {
+                        previous
+                            .as_ref()
+                            .and_then(|p| p.ranges.get(offset).copied())
+                    })
+                    .ok_or_else(|| invariant("range capture is incomplete"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        leaves.push(stash_node(
+            keys,
+            state,
+            &mut batch,
+            tree::Node::Leaf(tree::RangeLeaf { first, ranges }),
+        )?);
+    }
+    let range_root = stash_node(
+        keys,
+        state,
+        &mut batch,
+        tree::Node::Branch(tree::RangeBranch { leaves }),
+    )?;
+    let blob_set_root = tree::blob_set_streaming(
+        keys,
+        &verified,
+        &CaptureBlobSource { state },
+        if capture.blob_full {
+            None
+        } else {
+            prior.map(|r| &r.blob_set_root)
+        },
+        &mut |made| {
+            let name = made.sealed.name;
+            batch.push(made.sealed, false)?;
+            state.put_node(&name, &made.plaintext)
+        },
+    )?;
+    let mut nodes = Vec::new();
+    let parent_root = capture.prior.as_ref().map(|(r, _)| r.name);
+    let ancestors = capture
+        .prior
+        .as_ref()
+        .map_or_else(Vec::new, |(r, p)| tree::ancestors_from_parent(&r.name, p));
+    let schema_digest = *crate::format::SCHEMA_DIGEST
+        .parse::<sealed::PlaintextHash>()?
+        .as_bytes();
+    let root = tree::make_root(
+        keys,
+        Header {
+            writes,
+            user_version,
+            page_size,
+            page_count,
+            schema_digest,
+            taken_at_ms: options.now_ms,
+            db_accumulator: accumulator,
+            parent_root,
+            ancestors,
+        },
+        range_root,
+        blob_set_root,
+        &mut nodes,
+    )?;
+    for made in nodes {
+        let name = made.sealed.name;
+        batch.push(made.sealed, false)?;
+        state.put_node(&name, &made.plaintext)?;
+    }
+    batch.flush()?;
+    let ranges_new = batch.ranges_sent;
+    let mut final_failure = None;
+    with_vault(&mut |vault| {
+        let result = (|| -> Result<()> {
+            let main_changed = disk_mark(&capture.path)? != capture.mark;
+            let after = super::wal::frames_after(&capture.path, capture.tail.position())?;
+            state.transaction(|s| {
+                s.promote_range_capture(count, &root.name)?;
+                s.set_db_accumulator(&accumulator)?;
+                s.set_device(&Device {
+                    newest: Some((root.name, options.now_ms)),
+                })?;
+                s.clear_captured_dirty_ranges()?;
+                s.add_dirty_ranges(after.ranges.iter(), options.now_ms)?;
+                s.set_wal_position(if after.invalid_tail {
+                    None
+                } else {
+                    after.position()
+                })?;
+                s.ack_blob_delta(writes)?;
+                Ok(())
+            })?;
+            vault.with_exclusive_connection(|connection| {
+                connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+                    row.get::<_, i64>(0)
+                })?;
+                let wal_bytes =
+                    std::fs::metadata(super::wal::wal_path(&capture.path)).map_or(0, |m| m.len());
+                if wal_bytes >= 16 * 1024 * 1024 {
+                    truncate_if_idle(connection)?;
+                }
+                Ok(())
+            })?;
+            let saved_mark = if main_changed || after.invalid_tail {
+                None
+            } else {
+                disk_mark(&capture.path)?
+            };
+            state.set_disk_mark(saved_mark.as_ref())?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            final_failure = Some(error);
+        }
+        Ok(())
+    })?;
+    if let Some(error) = final_failure {
+        return Err(error);
+    }
+    Ok(Taken {
+        root,
+        full,
+        ranges_read,
+        range_leaves_read,
+        ranges_new,
+        entries_new: capture.blob_changes as usize,
+        blobs_reused: !capture.blob_full && capture.blob_changes == 0,
+        writes,
+    })
 }

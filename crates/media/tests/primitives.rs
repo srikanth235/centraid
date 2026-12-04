@@ -1,28 +1,3 @@
-//! THE TWO KEYED PRIMITIVES, PINNED (#1025 S4, D-1025-S4-2/-3).
-//!
-//! `blake3::keyed_hash` and `blake3::derive_key` replaced HMAC-SHA-256 and
-//! HKDF-SHA-256 across this repository, and both are **format decisions**: a
-//! chunk id, a frame nonce and every derived key are values that have to come
-//! out the same on every build, forever, or a vault stops opening.
-//!
-//! A round-trip test cannot see that. Sealing and opening with the same wrong
-//! derivation passes; so does a `blake3` version bump that changed a context
-//! string's handling. So the vectors live in `contracts/crypto/blake3-vectors.json`,
-//! where they are bytes rather than behaviour, and this regenerates and diffs
-//! them the way `contracts/crypto/sealed4-vectors.json` and
-//! `contracts/crypto/identity-vectors.json` are regenerated and diffed:
-//! `CENTRAID_UPDATE_FIXTURES=1` writes the file and the comparison still runs
-//! afterwards, so the variable is a generator and never a way to go green.
-//!
-//! ## What each vector is FOR, because a vector with no site is decoration
-//!
-//! The contexts below are the shapes this repository derives with — a purpose
-//! and a vault id folded into one context string (BLAKE3 has no salt argument —
-//! D-1025-S4-3), and a nonce-length output off the XOF — pinned as primitives.
-//! The backup format's own sites (`centraid backup v2 root`, `… v2 name`,
-//! `… v4 object`, `… v4 nonce`) are pinned with the format, in
-//! `tests/sealed4_vectors.rs` ([#1212](https://github.com/srikanth235/centraid/issues/1212)).
-
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -31,8 +6,6 @@ fn fixture_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/crypto/blake3-vectors.json")
 }
 
-/// A 32-byte key with every byte distinct from its neighbours, so a vector that
-/// swapped two bytes of it would move.
 const KEY: [u8; 32] = [
     0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
     0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
@@ -42,14 +15,8 @@ const VAULT_ID: &str = "00000000-0000-7000-8000-000000000456";
 
 fn generated() -> Value {
     let derived: Vec<Value> = [
-        // A purpose and a vault id in one context.
         (format!("centraid-backup:data:{VAULT_ID}"), 32_usize),
-        // `derive_dedup_key` — a SEPARATE key, so a chunk id reveals nothing
-        // that helps open a chunk. Same key material, different context: if the
-        // two ever produced one value, dedupe would leak.
         (format!("centraid-backup:dedup:{VAULT_ID}"), 32),
-        // A WAL nonce: 12 bytes off the same XOF, which is the length HKDF's
-        // counter loop used to be asked for.
         (
             "centraid-backup:wal-nonce:vault:0123456789abcdef0123456789abcdef:7:32:67:1721280000456"
                 .to_owned(),
@@ -68,15 +35,11 @@ fn generated() -> Value {
     .collect();
 
     let keyed: Vec<Value> = [
-        // A keyed hash over a chunk of plaintext.
         (
             "chunkId",
             b"the same bytes in two vaults are two addresses".to_vec(),
         ),
-        // The empty message, because a MAC that special-cased length would pass
-        // every other vector here.
         ("empty", Vec::new()),
-        // One byte past BLAKE3's 1 KiB chunk, so the tree has two leaves.
         ("pastOneChunk", vec![0x5a; 1025]),
     ]
     .into_iter()
@@ -131,18 +94,11 @@ fn the_committed_vectors_are_what_this_build_computes() {
     );
 }
 
-/// THE TWO CONTEXTS THAT MUST NOT COLLIDE, asserted as values.
-///
-/// `derive_data_key` and `derive_dedup_key` take one master key and differ only
-/// in their context string. A KDF that ignored the context would hand back one
-/// key for both, and every chunk id would then be computable from the key that
-/// opens the chunk.
 #[test]
 fn one_key_and_two_contexts_are_two_independent_keys() {
     let data = blake3::derive_key(&format!("centraid-backup:data:{VAULT_ID}"), &KEY);
     let dedup = blake3::derive_key(&format!("centraid-backup:dedup:{VAULT_ID}"), &KEY);
     assert_ne!(data, dedup);
-    // And the VAULT is part of the separation, not only the purpose.
     assert_ne!(
         data,
         blake3::derive_key("centraid-backup:data:another-vault", &KEY)

@@ -402,45 +402,66 @@ fn save_zoom(door: &dyn Door, zoom: wire::RoomPhotoZoom) {
     let _ = door.device_put(VIEW_PREF_KEY, &payload);
 }
 
-fn originals_unbacked_up(door: &dyn Door) -> bool {
-    let Ok(resp) = door.call(&wire::Request {
-        kind: Some(wire::request::Kind::BackupStatus(
-            wire::BackupStatusRequest {},
-        )),
-    }) else {
-        return true;
-    };
-    match resp.kind {
-        Some(wire::response::Kind::BackupStatus(status)) => {
-            status.destinations.is_empty()
-                || status.acked_at_ms.is_none()
-                || status.pending_bytes > 0
-        }
-        _ => true,
+fn unconfirmed_hashes(door: &dyn Door, blobs: impl Iterator<Item = [u8; 32]>) -> Vec<Vec<u8>> {
+    let hashes: Vec<_> = blobs
+        .map(|hash| hash.to_vec())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if hashes.is_empty() {
+        return Vec::new();
+    }
+    match door
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::HeldWhole(wire::HeldWholeRequest {
+                content_hash: Vec::new(),
+                content_hashes: hashes.clone(),
+            })),
+        })
+        .map(|response| response.kind)
+    {
+        Ok(Some(wire::response::Kind::HeldWhole(answer))) => answer.not_held,
+        _ => hashes,
     }
 }
 
-/// How many of these files no backup device holds whole; every one of them when the backup can't say.
-fn unheld_count(door: &dyn Door, blobs: &[String]) -> usize {
-    let hashes: Vec<Vec<u8>> = blobs
-        .iter()
-        .filter_map(|blob| centraid_vault::blob::decode_hash(blob))
-        .map(|hash| hash.to_vec())
-        .collect();
-    if hashes.len() != blobs.len() {
-        return blobs.len();
+struct Originals {
+    still: String,
+    motion: Option<String>,
+}
+
+impl Originals {
+    fn files(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.still).chain(self.motion.iter())
     }
-    let Ok(resp) = door.call(&wire::Request {
-        kind: Some(wire::request::Kind::HeldWhole(wire::HeldWholeRequest {
-            content_hash: Vec::new(),
-            content_hashes: hashes,
-        })),
-    }) else {
-        return blobs.len();
-    };
-    match resp.kind {
-        Some(wire::response::Kind::HeldWhole(answer)) => answer.not_held.len(),
-        _ => blobs.len(),
+}
+
+fn unbacked_photos(door: &dyn Door, photos: &[Originals]) -> usize {
+    let missing: BTreeSet<_> = unconfirmed_hashes(
+        door,
+        photos
+            .iter()
+            .flat_map(Originals::files)
+            .filter_map(|hash| centraid_vault::blob::decode_hash(hash)),
+    )
+    .into_iter()
+    .collect();
+    photos
+        .iter()
+        .filter(|photo| {
+            photo.files().any(|hash| {
+                centraid_vault::blob::decode_hash(hash)
+                    .is_none_or(|hash| missing.contains(hash.as_slice()))
+            })
+        })
+        .count()
+}
+
+fn unbacked_warning(door: &dyn Door, photos: &[Originals]) -> String {
+    match unbacked_photos(door, photos) {
+        0 => String::new(),
+        1 if photos.len() == 1 => words::unbacked_up_warning_one(EN),
+        n => words::unbacked_up_warning_many(EN, n as u64),
     }
 }
 
@@ -482,52 +503,56 @@ fn acknowledge_released(door: &dyn Door, items: &[wire::Releasable]) -> Result<u
 /// The library items that hold these photographs' originals on this phone: what "Delete from
 /// Centraid and this phone" would ask the phone to delete. Empty when the phone holds none, or when
 /// the door cannot say.
-fn library_items_of(door: &dyn Door, blobs: &[String]) -> Vec<wire::Releasable> {
-    let hashes: Vec<Vec<u8>> = blobs
+fn library_items_of(door: &dyn Door, photos: &[Originals]) -> Vec<wire::Releasable> {
+    let hashes: BTreeSet<_> = photos
         .iter()
+        .flat_map(Originals::files)
         .filter_map(|blob| centraid_vault::blob::decode_hash(blob))
         .map(|hash| hash.to_vec())
         .collect();
-    if hashes.is_empty() {
-        return Vec::new();
+    let hashes: Vec<_> = hashes.into_iter().collect();
+    let mut items = Vec::new();
+    for page in hashes.chunks(centraid_core::phone::MAX_LIBRARY_REFS) {
+        match door
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::LibraryRefs(wire::LibraryRefsRequest {
+                    content_hashes: page.to_vec(),
+                })),
+            })
+            .map(|response| response.kind)
+        {
+            Ok(Some(wire::response::Kind::LibraryRefs(answer))) => items.extend(answer.items),
+            _ => return Vec::new(),
+        }
     }
-    match door
-        .call(&wire::Request {
-            kind: Some(wire::request::Kind::LibraryRefs(wire::LibraryRefsRequest {
-                content_hashes: hashes,
-            })),
-        })
-        .map(|response| response.kind)
-    {
-        Ok(Some(wire::response::Kind::LibraryRefs(answer))) => answer.items,
-        _ => Vec::new(),
-    }
+    items
 }
 
-/// The blobs of these photographs, in order, or the sentence of the read that failed.
-fn blobs_of(door: &dyn Door, ids: &[String]) -> Result<Vec<String>, String> {
+fn originals_of(door: &dyn Door, ids: &[String]) -> Result<Vec<Originals>, String> {
     let reader = door.reader().map_err(|_| shared::read_failed(EN))?;
-    let mut blobs = Vec::new();
+    let mut originals = Vec::new();
     for id in ids {
         let photo = reader
             .run(&reads::BY_ID, &Args::new().text("id", id))
             .map_err(|_| shared::read_failed(EN))?
             .rows
             .into_iter()
-            .next();
-        if let Some(photo) = photo {
-            blobs.push(photo.blob);
-        }
+            .next()
+            .ok_or_else(|| shared::read_failed(EN))?;
+        originals.push(Originals {
+            still: photo.blob,
+            motion: photo.motion_blob,
+        });
     }
-    Ok(blobs)
+    Ok(originals)
 }
 
 /// What Delete does to these photographs: the plain trash when the phone's camera roll holds none of
 /// them (or cannot delete), else the one question, asked once.
 fn delete_entry(e: &mut Event<'_>, ids: &[String], replace: bool) -> Outcome {
     if e.door.photo_delete_supported()
-        && let Ok(blobs) = blobs_of(e.door, ids)
-        && !library_items_of(e.door, &blobs).is_empty()
+        && let Ok(photos) = originals_of(e.door, ids)
+        && !library_items_of(e.door, &photos).is_empty()
     {
         let key = format!("{DELETE_CHOICE}{}", ids.join(","));
         return if replace {
@@ -4111,13 +4136,9 @@ impl RoomScreen for DeleteChoice {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let count = self.ids.len() as u64;
         let title = words::delete_phone_title(EN, count);
-        let warning = match blobs_of(b.door, &self.ids) {
-            Ok(blobs) => match unheld_count(b.door, &blobs) {
-                0 => String::new(),
-                1 if blobs.len() == 1 => words::unbacked_up_warning_one(EN),
-                n => words::unbacked_up_warning_many(EN, n as u64),
-            },
-            Err(_) => String::new(),
+        let warning = match originals_of(b.door, &self.ids) {
+            Ok(photos) => unbacked_warning(b.door, &photos),
+            Err(_) => words::unbacked_up_warning_many(EN, count),
         };
         let mut content = vec![
             blocks::hero(&title)
@@ -4174,10 +4195,10 @@ impl RoomScreen for DeleteChoice {
                 if !e.door.photo_delete_supported() {
                     return Outcome::refuse(&words::delete_phone_failed(EN));
                 }
-                let Ok(blobs) = blobs_of(e.door, &self.ids) else {
+                let Ok(photos) = originals_of(e.door, &self.ids) else {
                     return Outcome::refuse(&words::delete_phone_failed(EN));
                 };
-                let items = library_items_of(e.door, &blobs);
+                let items = library_items_of(e.door, &photos);
                 if items.is_empty() {
                     return trash(e, &self.ids);
                 }
@@ -4258,12 +4279,13 @@ impl RoomScreen for RollGoneReview {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let rows = roll_gone_rows(b);
-        let blobs: Vec<String> = rows.iter().map(|row| row.blob.clone()).collect();
-        let unheld: std::collections::BTreeSet<String> = blobs
-            .iter()
-            .filter(|blob| unheld_count(b.door, std::slice::from_ref(*blob)) > 0)
-            .cloned()
-            .collect();
+        let unheld: BTreeSet<_> = unconfirmed_hashes(
+            b.door,
+            rows.iter()
+                .filter_map(|row| centraid_vault::blob::decode_hash(&row.blob)),
+        )
+        .into_iter()
+        .collect();
         let mut content = Vec::new();
         if rows.is_empty() {
             content.push(blocks::prose(&words::roll_gone_empty(EN)));
@@ -4301,7 +4323,9 @@ impl RoomScreen for RollGoneReview {
                     )
                     .mark(blocks::thumb_mark(&photo.id, &photo.title, "photos"))
                     .menu_key(menu);
-                    if unheld.contains(&photo.blob) {
+                    if centraid_vault::blob::decode_hash(&photo.blob)
+                        .is_none_or(|hash| unheld.contains(hash.as_slice()))
+                    {
                         row = row.meta(&words::roll_gone_preview(EN));
                     }
                     row.into_block()
@@ -4518,9 +4542,24 @@ impl RoomScreen for PurgeConfirm {
             shared::trash_purge_lead(EN)
         };
         let body = format!("{lead} {}", shared::trash_cannot_undo(EN));
-        // #1209: warn before deleting an original not confirmed held whole at a backup device.
-        let warning = if originals_unbacked_up(b.door) {
-            words::unbacked_up_warning_one(EN)
+        let warning = if kind == "photo" {
+            match b.run(&reads::TRASHED_BY_ID, &Args::new().text("id", &self.id)) {
+                Ok(answer) => answer
+                    .rows
+                    .into_iter()
+                    .next()
+                    .map(|photo| {
+                        unbacked_warning(
+                            b.door,
+                            &[Originals {
+                                still: photo.blob,
+                                motion: photo.motion_blob,
+                            }],
+                        )
+                    })
+                    .unwrap_or_else(|| words::unbacked_up_warning_one(EN)),
+                Err(_) => words::unbacked_up_warning_one(EN),
+            }
         } else {
             String::new()
         };
@@ -4570,15 +4609,17 @@ impl RoomScreen for EmptyTrashConfirm {
         let photos = reload_pages(b, &reads::TRASH_PHOTOS, Args::new(), EMPTY_TRASH_COUNTED);
         let (title, body, confirm_label, warning) = match photos {
             Ok(answer) if !answer.rows.is_empty() && answer.next.is_none() => {
-                let blobs: Vec<String> = answer.rows.iter().map(|row| row.blob.clone()).collect();
-                let unheld = unheld_count(b.door, &blobs);
-                let warning = match unheld {
-                    0 => String::new(),
-                    1 if blobs.len() == 1 => words::unbacked_up_warning_one(EN),
-                    n => words::unbacked_up_warning_many(EN, n as u64),
-                };
+                let photos: Vec<_> = answer
+                    .rows
+                    .into_iter()
+                    .map(|row| Originals {
+                        still: row.blob,
+                        motion: row.motion_blob,
+                    })
+                    .collect();
+                let warning = unbacked_warning(b.door, &photos);
                 (
-                    words::purge_photos_title(EN, blobs.len() as u64),
+                    words::purge_photos_title(EN, photos.len() as u64),
                     format!(
                         "{} {}",
                         words::purge_goes_too(EN),
@@ -4589,7 +4630,7 @@ impl RoomScreen for EmptyTrashConfirm {
                 )
             }
             Ok(answer) => {
-                let warning = if answer.rows.is_empty() || !originals_unbacked_up(b.door) {
+                let warning = if answer.rows.is_empty() {
                     String::new()
                 } else {
                     words::unbacked_up_empty_warning(EN)

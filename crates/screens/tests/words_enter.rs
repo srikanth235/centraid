@@ -144,6 +144,12 @@ fn restore_offer(newest_ms: i64, offered_ms: i64) -> wire::OffThreadDone {
             gap_scanned: 0,
             unclaimed: Vec::new(),
             older_offers: vec![wire::OlderOffer {
+                consent: Some(wire::RestoreConsent {
+                    index: 0,
+                    vault_id: "ab".repeat(32),
+                    newest_root: vec![1; 32],
+                    selected_root: vec![2; 32],
+                }),
                 index: 0,
                 vault_id: "ab".repeat(32),
                 newest_taken_at_ms: newest_ms,
@@ -169,6 +175,12 @@ fn restore_unproven(taken_ms: i64) -> wire::OffThreadDone {
     let response = wire::Response {
         kind: Some(wire::response::Kind::Restore(wire::RestoreResponse {
             unproven_newest: vec![wire::UnprovenNewest {
+                consent: Some(wire::RestoreConsent {
+                    index: 0,
+                    vault_id: "ab".repeat(32),
+                    newest_root: vec![1; 32],
+                    selected_root: vec![2; 32],
+                }),
                 index: 0,
                 vault_id: "ab".repeat(32),
                 taken_at_ms: taken_ms,

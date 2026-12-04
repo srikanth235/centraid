@@ -3,8 +3,8 @@
 //! - Short pairing codes (`XXXX-XXXX`): publish and resolve encrypted `CP1`
 //!   [`PairPayload`] records via Pkarr, with a local mDNS fallback
 //!   (`_centraid-pair._udp.local.`) for `--relay off` LANs.
-//! - Vault gateway discovery (`CD2`): publish and resolve compact per-gateway
-//!   [`DiscoverySlot`]s (`0..MAX_DISCOVERY_SLOTS`) derived solely from
+//! - Vault gateway discovery (`CD2`): publish and resolve a compact
+//!   [`DiscoverySlot`] (`0`) derived solely from
 //!   `k_backup` (the member's 24 words), encoded as binary + base64url TXT
 //!   records strictly under the 1,000-byte Pkarr `SignedPacket` budget.
 
@@ -374,7 +374,7 @@ pub async fn publish_raw_discovery_packet(
     Ok(())
 }
 
-/// Resolve and decrypt one [`DiscoverySlot`] (`0..8`) from Pkarr using only
+/// Resolve and decrypt one [`DiscoverySlot`] (`0`) from Pkarr using only
 /// `k_backup`. Returns `Ok(None)` when the slot has no published packet.
 ///
 /// # Errors
@@ -402,8 +402,7 @@ pub async fn resolve_discovery_slot(
     Ok(Some(open_discovery_slot(k_backup, slot, &sealed)?))
 }
 
-/// Resolve and decrypt all populated `CD2` discovery slots (`0..MAX_DISCOVERY_SLOTS`)
-/// using only `k_backup`.
+/// Resolve and decrypt the vault's `CD2` discovery slot (`0`) using only `k_backup`.
 ///
 /// # Errors
 ///
@@ -412,34 +411,10 @@ pub async fn resolve_all_discovery_slots(
     k_backup: &[u8; 32],
     pkarr: &PkarrClient,
 ) -> Result<Vec<DiscoverySlot>, PkarrError> {
-    let mut reads = tokio::task::JoinSet::new();
-    for slot in 0..MAX_DISCOVERY_SLOTS {
-        let client = pkarr.clone();
-        let key = *k_backup;
-        reads.spawn(async move { resolve_discovery_slot(&key, slot, &client).await });
-    }
-    let mut found = Vec::new();
-    let mut failure = None;
-    let mut answered = false;
-    while let Some(result) = reads.join_next().await {
-        match result {
-            Ok(Ok(slot)) => {
-                answered = true;
-                found.extend(slot);
-            }
-            Ok(Err(error)) => {
-                failure.get_or_insert(error);
-            }
-            Err(error) => {
-                failure.get_or_insert(PkarrError::Resolve(error.to_string()));
-            }
-        }
-    }
-    if !answered && let Some(error) = failure {
-        return Err(error);
-    }
-    found.sort_by_key(|record| record.slot);
-    Ok(found)
+    Ok(resolve_discovery_slot(k_backup, 0, pkarr)
+        .await?
+        .into_iter()
+        .collect())
 }
 
 #[cfg(test)]
@@ -476,7 +451,7 @@ mod tests {
         let k_backup = [0x44; 32];
         let slot = DiscoverySlot {
             v: DISCOVERY_VERSION,
-            slot: 2,
+            slot: 0,
             updated_ms: 1_800_000_000_000,
             active: true,
             gw: GatewayId::from_bytes([0xcc; 32]),
@@ -491,7 +466,7 @@ mod tests {
         let reparsed = parse_signed_packet_bytes(disc_packet.as_bytes()).expect("reparses");
         let extracted_disc =
             extract_txt_base64url(&reparsed, DISCOVERY_RECORD_NAME).expect("extracts discovery");
-        assert_eq!(open_discovery_slot(&k_backup, 2, &extracted_disc), Ok(slot));
+        assert_eq!(open_discovery_slot(&k_backup, 0, &extracted_disc), Ok(slot));
     }
 
     #[test]
@@ -499,7 +474,7 @@ mod tests {
         let k_backup = [0x91; 32];
         let slot = DiscoverySlot {
             v: DISCOVERY_VERSION,
-            slot: 7,
+            slot: 0,
             updated_ms: 1_800_000_000_000,
             active: true,
             gw: GatewayId::from_bytes([0xde; 32]),
@@ -526,7 +501,7 @@ mod tests {
         );
         let extracted =
             extract_txt_base64url(&packet, DISCOVERY_RECORD_NAME).expect("extracts TXT");
-        assert_eq!(open_discovery_slot(&k_backup, 7, &extracted), Ok(slot));
+        assert_eq!(open_discovery_slot(&k_backup, 0, &extracted), Ok(slot));
     }
 
     #[test]

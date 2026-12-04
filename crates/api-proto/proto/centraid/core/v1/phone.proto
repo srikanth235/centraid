@@ -152,6 +152,7 @@ message DrainRequest {
   // 8 was `os_uploads`: OS-owned background uploads removed with iroh transport.
   reserved 8;
   reserved "os_uploads";
+  bool records_only = 9;
 }
 
 // Why the pass stopped. Every arm is a fact about the spool or the gateway, and
@@ -214,6 +215,7 @@ message DrainResponse {
   // WHAT IS BACKED UP, PER CLASS (#1209, §6.6), least advanced gateway first: records,
   // thumbnails, originals.
   repeated ClassStatus classes = 9;
+  bool restore_more = 10;
 }
 
 // The three classes of what a gateway is owed (#1209, `contracts/backup/spec.md` §2): the
@@ -291,6 +293,16 @@ message NeedBytes {
   string media_type = 3;
   // The item's length in bytes, as the vault holds it.
   uint64 size = 4;
+  string source_key = 5;
+  string version_token = 6;
+  string paired_role = 7;
+  uint64 resume_offset = 8;
+  bytes prefix_hash = 9;
+  bytes boundary_hash = 10;
+  bool allow_network = 11;
+  uint64 quantum_bytes = 12;
+  uint32 stream_lane = 13;
+  bool derivatives_only = 14;
 }
 
 // ------------------------------------------------------------------- pair --
@@ -427,6 +439,14 @@ message RestoreRequest {
   bool confirm_unproven = 8;
   // Echo the durably stored credentials for every gateway involved in this restore.
   WriterCredentials credentials = 9;
+  repeated RestoreConsent consents = 10;
+}
+
+message RestoreConsent {
+  uint32 index = 1;
+  string vault_id = 2;
+  bytes newest_root = 3;
+  bytes selected_root = 4;
 }
 
 // One vault a restore brought back.
@@ -521,6 +541,7 @@ message UnprovenNewest {
   int64 taken_at_ms = 3;
   // A short label for the backup (its snapshot's name as the member sees it).
   string label = 4;
+  RestoreConsent consent = 5;
 }
 
 // The newest older backup that passes, for one vault whose newest does not (`RestoreResponse.older_offers`).
@@ -536,6 +557,7 @@ message OlderOffer {
   int64 offered_taken_at_ms = 4;
   // The backup device it is on, as the pairing code names it.
   string device = 5;
+  RestoreConsent consent = 6;
 }
 
 // One vault a restore checked and could not claim (`RestoreResponse.unclaimed`).
@@ -632,6 +654,8 @@ message BackupStatusResponse {
   // WHAT A RESTORE STILL HAS TO BRING BACK (#1209, R3), present only from a restore until every
   // preview and original it owes is on this phone: the vault is open and the screens say so.
   optional RestoreProgress restoring = 20;
+  uint64 pending_writes = 21;
+  uint64 discovery_pending = 22;
 }
 
 // One reason things wait, and how many (`BackupStatusResponse.waiting`).
@@ -686,6 +710,7 @@ enum WaitReason {
   WAIT_REASON_REFUSED_OTHER = 13;
   // Connected via relay; originals wait for a direct connection.
   WAIT_REASON_RELAYED = 14;
+  WAIT_REASON_LIBRARY_UNREADABLE = 15;
 }
 
 // ----------------------------------------------------------- destinations --

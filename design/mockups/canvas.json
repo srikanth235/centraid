@@ -569,6 +569,22 @@
       "x": 7520,
       "y": 23500
     },
+    "BackupDiscovery.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Backup while finding photos",
+      "w": 390,
+      "x": 1880,
+      "y": 78924
+    },
+    "BackupDiscoveryDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Backup while finding photos · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 78924
+    },
     "BackupFailed.dc.html": {
       "h": 844,
       "page": "light",

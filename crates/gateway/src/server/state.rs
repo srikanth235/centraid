@@ -54,10 +54,10 @@ pub struct SqliteState {
 /// The state file inside a data directory.
 pub const STATE_FILE: &str = "state.db";
 
-/// `PRAGMA application_id` of a gateway's `state.db`: `CGW4`, so no other
+/// `PRAGMA application_id` of a gateway's `state.db`: `CGW5`, so no other
 /// SQLite file, and no gateway of an earlier protocol or store layout, is
 /// mistaken for one (#1191, #1212, E13).
-pub const APPLICATION_ID: i32 = 0x4347_5734;
+pub const APPLICATION_ID: i32 = 0x4347_5735;
 
 /// What `serve` and `pairings` say, with exit code 2, to a data folder an
 /// earlier gateway made. The words are the owner's (decision 8).
@@ -122,6 +122,12 @@ impl SqliteState {
             .busy_timeout(std::time::Duration::from_secs(10))
             .map_err(fault)?;
         climb(&connection)?;
+        connection
+            .execute(
+                sql::CATALOG_ORIGIN_INSERT,
+                params![super::os_random::<16>()?.as_slice()],
+            )
+            .map_err(fault)?;
         Ok(Self {
             connection,
             begun: std::sync::atomic::AtomicU64::new(0),
@@ -265,6 +271,11 @@ fn vault_record(row: &Row<'_>) -> Result<VaultRecord, StoreFault> {
         generation: unsigned(row.get(4).map_err(fault)?)?,
         writes: unsigned(row.get(5).map_err(fault)?)?,
         frozen_at_ms: row.get(6).map_err(fault)?,
+        catalog: crate::rules::wire::CatalogVersion {
+            id: crate::rules::ids::Incarnation::from_bytes(blob(row, 7)?),
+            sequence: unsigned(row.get(8).map_err(fault)?)?,
+            hash: Digest::from_bytes(blob(row, 9)?),
+        },
     })
 }
 
@@ -314,7 +325,7 @@ fn object_record(row: &Row<'_>, at: usize) -> Result<ObjectRecord, StoreFault> {
         name: Name::from_bytes(blob(row, at)?),
         digest: Digest::from_bytes(blob(row, at + 1)?),
         size: unsigned(row.get(at + 2).map_err(fault)?)?,
-        stored_at_ms: row.get(at + 3).map_err(fault)?,
+        created_at_ms: row.get(at + 3).map_err(fault)?,
         hold: hold_of(row, at + 4)?,
         damaged_at_ms: row.get(at + 6).map_err(fault)?,
     })
@@ -642,7 +653,7 @@ impl SqliteState {
     }
 
     /// Record a scrub finding for `scrubbed` only if the object row is still
-    /// at `loc` with matching `(digest, stored_at_ms)`. Returns `Ok(false)` if
+    /// at `loc` with matching `(digest, created_at_ms)`. Returns `Ok(false)` if
     /// the object was removed, replaced, or relocated by compaction.
     ///
     /// # Errors
@@ -664,7 +675,7 @@ impl SqliteState {
             };
             if current_loc != loc
                 || current.digest != scrubbed.digest
-                || current.stored_at_ms != scrubbed.stored_at_ms
+                || current.created_at_ms != scrubbed.created_at_ms
             {
                 return Ok(false);
             }
@@ -677,6 +688,13 @@ impl SqliteState {
             if damaged != current.damaged_at_ms {
                 current.damaged_at_ms = damaged;
                 state.put_object(vault, &current)?;
+                if damaged.is_some() {
+                    crate::rules::engine::invalidate_catalog(
+                        state,
+                        vault,
+                        current.name.as_bytes(),
+                    )?;
+                }
             }
             Ok(true)
         })
@@ -707,6 +725,43 @@ impl State for SqliteState {
         }
     }
 
+    fn catalog_origin(&self) -> Result<[u8; 16], StoreFault> {
+        self.connection
+            .query_row(sql::CATALOG_ORIGIN_SELECT, [], |r| r.get::<_, Vec<u8>>(0))
+            .map_err(fault)?
+            .try_into()
+            .map_err(|_| StoreFault::new("a catalog identity has the wrong length"))
+    }
+    fn catalog_hash(&self, vault: &VaultId, sequence: u64) -> Result<Option<Digest>, StoreFault> {
+        Ok(rows(
+            &self.connection,
+            sql::CATALOG_HASH_SELECT,
+            params![vault.as_bytes(), signed(sequence)?],
+            |r| Ok(Digest::from_bytes(blob(r, 0)?)),
+        )?
+        .pop())
+    }
+    fn put_catalog_hash(
+        &mut self,
+        vault: &VaultId,
+        sequence: u64,
+        hash: &Digest,
+    ) -> Result<(), StoreFault> {
+        self.run(
+            sql::CATALOG_HASH_INSERT,
+            params![vault.as_bytes(), signed(sequence)?, hash.as_bytes()],
+        )?;
+        self.run(
+            sql::CATALOG_HASH_PRUNE,
+            params![
+                vault.as_bytes(),
+                signed(sequence.saturating_sub(64))?,
+                signed(sequence)?
+            ],
+        )?;
+        Ok(())
+    }
+
     fn vault(&self, vault: &VaultId) -> Result<Option<VaultRecord>, StoreFault> {
         Ok(rows(
             &self.connection,
@@ -728,6 +783,9 @@ impl State for SqliteState {
                 signed(record.generation)?,
                 signed(record.writes)?,
                 record.frozen_at_ms,
+                record.catalog.id.as_bytes(),
+                signed(record.catalog.sequence)?,
+                record.catalog.hash.as_bytes(),
             ],
         )?;
         Ok(())
@@ -1127,7 +1185,7 @@ impl State for SqliteState {
                     signed(record.size)?,
                     loc.pack_id.as_bytes(),
                     signed(loc.pack_offset)?,
-                    record.stored_at_ms,
+                    record.created_at_ms,
                     record.hold.map(|hold| hold.at_ms),
                     record.hold.map(|hold| hold.purge_after_ms),
                     record.damaged_at_ms,
@@ -1141,7 +1199,7 @@ impl State for SqliteState {
                     record.name.as_bytes(),
                     record.digest.as_bytes(),
                     signed(record.size)?,
-                    record.stored_at_ms,
+                    record.created_at_ms,
                     record.hold.map(|hold| hold.at_ms),
                     record.hold.map(|hold| hold.purge_after_ms),
                     record.damaged_at_ms,
@@ -1443,6 +1501,7 @@ mod tests {
         let mut state = SqliteState::in_memory().expect("opens");
         let vault = VaultId::from_bytes([1; 32]);
         let record = VaultRecord {
+            catalog: VaultRecord::founded(vault, 10).catalog,
             vault,
             writer_epoch: 3,
             paired_at_ms: 10,
@@ -1457,7 +1516,7 @@ mod tests {
             name: Name::from_bytes([2; 32]),
             digest: Digest::of(b"sealed"),
             size: 6,
-            stored_at_ms: 30,
+            created_at_ms: 30,
             hold: Some(Hold {
                 at_ms: 40,
                 purge_after_ms: 50,
@@ -1578,6 +1637,7 @@ mod tests {
             SqliteState::in_memory().expect("opens"),
             gateway_id,
             [9; 32],
+            crate::rules::ids::Incarnation::from_bytes([8; 16]),
         );
         let secret = crate::rules::ids::Secret::from_bytes([4; 16]);
         gateway.mint_secret(&secret, 0).expect("mints");

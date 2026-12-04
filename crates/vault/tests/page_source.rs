@@ -159,6 +159,14 @@ fn others(dir: &Path, vault_name: &str) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
+fn generic_empty_leaf(page: &[u8]) -> bool {
+    page.len() >= 8
+        && matches!(page[0], 10 | 13)
+        && page[1..5].iter().all(|b| *b == 0)
+        && usize::from(u16::from_be_bytes([page[5], page[6]])) == page.len() % 65536
+        && page[7..].iter().all(|b| *b == 0)
+}
+
 #[test]
 fn no_plaintext_vault_copy_on_disk() {
     const CANARY: &str = "CANARY-page-source-9f3a1c-do-not-write-me-anywhere";
@@ -175,7 +183,7 @@ fn no_plaintext_vault_copy_on_disk() {
         probe
             .hash_with(&mut |_, bytes| {
                 for page in bytes.chunks(page_size) {
-                    if page.iter().any(|b| *b != 0) {
+                    if page.iter().any(|b| *b != 0) && !generic_empty_leaf(page) {
                         set.insert(*blake3::hash(page).as_bytes());
                     }
                 }
@@ -186,6 +194,23 @@ fn no_plaintext_vault_copy_on_disk() {
         probe.end().expect("ends");
     }
     assert!(page_hashes.len() > 16);
+    {
+        let mut positive = PinnedPages::begin(&path).expect("positive control");
+        let mut copied_member_page_would_fail = false;
+        positive
+            .hash_with(&mut |_, bytes| {
+                for page in bytes.chunks(page_size) {
+                    if page.windows(CANARY.len()).any(|w| w == CANARY.as_bytes()) {
+                        assert!(page_hashes.contains(blake3::hash(page).as_bytes()));
+                        copied_member_page_would_fail = true;
+                    }
+                }
+                Ok(())
+            })
+            .expect("positive control reads");
+        positive.end().expect("ends");
+        assert!(copied_member_page_would_fail);
+    }
 
     // A snapshot: pin, read every range with a writer committing between them, find damage.
     let mut pinned = PinnedPages::begin(&path).expect("pins");
@@ -336,53 +361,65 @@ fn a_vault_that_is_not_in_wal_mode_is_refused_with_a_typed_error() {
     assert_eq!(live_pins(), 0, "a refused pin is not counted");
 }
 
-/// A stand-in gateway: every call it receives asserts no pin is alive on the calling thread.
 struct Gateway {
-    calls: std::cell::Cell<u32>,
+    calls: std::cell::Cell<u64>,
+    peak_bytes: std::cell::Cell<usize>,
 }
-
 impl Gateway {
-    fn exists(&self) {
-        assert_eq!(live_pins(), 0, "a gateway was called while a pin was alive");
+    fn new() -> Self {
+        Self {
+            calls: std::cell::Cell::new(0),
+            peak_bytes: std::cell::Cell::new(0),
+        }
+    }
+    fn bundle(&self, bytes: &[u8]) {
+        assert_eq!(live_pins(), 1);
+        assert!(bytes.len() <= 64 * 1024);
         self.calls.set(self.calls.get() + 1);
+        self.peak_bytes.set(self.peak_bytes.get().max(bytes.len()));
     }
 }
 
 #[test]
-fn the_pin_never_spans_a_gateway_call() {
-    // The shape a caller takes: under the pin read, hash, compare and seal; end it; only then
-    // talk to a gateway. `live_pins` is what a caller's own gateway-facing code asserts on.
-    let scratch = Scratch::founded("pinned").expect("a vault");
+fn the_pin_streams_bounded_ranges_while_the_writer_continues() {
+    let scratch = Scratch::founded("stream-pin").expect("vault");
     grow(&scratch.vault, 20, "pin");
-    let gateway = Gateway {
-        calls: std::cell::Cell::new(0),
-    };
+    let gateway = Gateway::new();
     let mut pinned = PinnedPages::begin(&path_of(&scratch)).expect("pins");
-    assert_eq!(live_pins(), 1);
-    pinned.hash_with(&mut |_, _| Ok(())).expect("reads");
+    let count = pinned.range_count();
+    pinned
+        .hash_with(&mut |index, bytes| {
+            gateway.bundle(bytes);
+            insert_note(&scratch.vault, &format!("while sending {index}"))?;
+            Ok(())
+        })
+        .expect("streams");
+    assert_eq!(gateway.calls.get(), count);
+    assert_eq!(gateway.peak_bytes.get(), 64 * 1024);
     pinned.end().expect("ends");
     assert_eq!(live_pins(), 0);
-    gateway.exists();
-    // A failed pass releases the pin too: nothing is left alive to span the next call.
-    let mut again = PinnedPages::begin(&path_of(&scratch)).expect("pins");
-    let failed = again.hash_with(&mut |_, _| {
-        Err(centraid_vault::backup::PlaneError::Invariant {
-            context: "stopped".to_owned(),
-        })
-    });
-    assert!(failed.is_err());
-    drop(again);
-    gateway.exists();
-    assert_eq!(gateway.calls.get(), 2);
 }
 
 #[test]
-#[should_panic(expected = "a gateway was called while a pin was alive")]
-fn a_gateway_call_under_a_live_pin_is_caught() {
-    let scratch = Scratch::founded("caught").expect("a vault");
-    let gateway = Gateway {
-        calls: std::cell::Cell::new(0),
-    };
-    let _pinned = PinnedPages::begin(&path_of(&scratch)).expect("pins");
-    gateway.exists();
+fn a_failed_stream_releases_the_pin_before_the_next_capture() {
+    let scratch = Scratch::founded("failed-stream").expect("vault");
+    let gateway = Gateway::new();
+    let mut pinned = PinnedPages::begin(&path_of(&scratch)).expect("pins");
+    assert!(
+        pinned
+            .hash_with(&mut |_, bytes| {
+                gateway.bundle(bytes);
+                Err(centraid_vault::backup::PlaneError::Invariant {
+                    context: "transport stopped".into(),
+                })
+            })
+            .is_err()
+    );
+    drop(pinned);
+    assert_eq!(live_pins(), 0);
+    let mut again = PinnedPages::begin(&path_of(&scratch)).expect("new pin");
+    gateway.bundle(again.range(0).expect("range"));
+    again.end().expect("ends");
+    assert_eq!(live_pins(), 0);
+    assert_eq!(gateway.calls.get(), 2);
 }

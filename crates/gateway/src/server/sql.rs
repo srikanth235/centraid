@@ -220,3 +220,13 @@ pub const LISTINGS: &[(&str, &str, Option<&str>)] = &[
     ),
     ("discovery_packets_select", DISCOVERY_PACKETS_SELECT, None),
 ];
+
+statement!(CATALOG_ORIGIN_SELECT, "catalog_origin_select.sql");
+
+statement!(CATALOG_ORIGIN_INSERT, "catalog_origin_insert.sql");
+
+statement!(CATALOG_HASH_SELECT, "catalog_hash_select.sql");
+
+statement!(CATALOG_HASH_INSERT, "catalog_hash_insert.sql");
+
+statement!(CATALOG_HASH_PRUNE, "catalog_hash_prune.sql");

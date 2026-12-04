@@ -136,6 +136,7 @@ fn drain_when_free(phone: &mut Phone, core: &Handle) -> wire::DrainResponse {
         metered: false,
         charging: true,
         wants_snapshot: true,
+        records_only: false,
         exclude_videos: false,
         asked: false,
     });
@@ -274,6 +275,7 @@ fn a_paired_phone_is_still_paired_and_still_backs_up_after_the_process_dies() {
         "a newer snapshot, holding the note, was acknowledged: {after:?}"
     );
     assert_eq!(after.pending_bytes, 0, "{after:?}");
+    assert_eq!(after.pending_writes, 0, "{after:?}");
 
     // FORGETTING THE VAULT DELETES ITS TOKENS under the same key the pairing wrote.
     let forgotten = phone.shelf.forget(&id);
@@ -389,6 +391,7 @@ fn work_queued_before_the_process_dies_is_still_queued_and_goes_out_after_the_re
         "a newer snapshot, holding the note, was acknowledged: {after:?}"
     );
     assert_eq!(after.pending_bytes, 0, "{after:?}");
+    assert_eq!(after.pending_writes, 0, "{after:?}");
     // And nothing is left owed: a further pass has nothing new to send.
     let again = drain_when_free(&mut phone, &core);
     assert_eq!(again.confirmed_parts, 0, "{again:?}");
@@ -456,4 +459,37 @@ fn after_the_first_backup_the_same_phone_shows_its_24_words() {
     assert_eq!(state.words.len(), 24);
     assert_eq!(state.words[0].word, "abandon");
     assert_eq!(state.words[23].word, "art");
+}
+
+#[test]
+fn journey_first_backup_without_manual_action() {
+    let gateway = gateway();
+    let dir = scratch();
+    let id = lay_down(&dir, "a", "Home");
+    let mut phone = launched(&dir, &id, FakeShell::default());
+    let core = phone.shelf.core_of(&id).expect("the vault is open");
+    phone
+        .driver
+        .call(wire::screen_request::Kind::ShellFact(wire::ShellFact {
+            fact: Some(wire::shell_fact::Fact::Link(wire::LinkChanged {
+                online: true,
+                metered: false,
+                charging: true,
+                metered_known: true,
+                charging_known: true,
+            })),
+        }));
+    assert!(status(&core).last_snapshot_ms.is_none());
+    pair(&mut phone, &gateway.payload());
+    until(&mut phone, |_| {
+        let s = status(&core);
+        if s.last_snapshot_ms.is_some() && s.pending_bytes == 0 {
+            Look::Ready(())
+        } else {
+            Look::Idle(format!(
+                "first backup still waiting, pending {}",
+                s.pending_bytes
+            ))
+        }
+    });
 }

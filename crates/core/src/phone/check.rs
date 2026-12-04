@@ -1,42 +1,16 @@
-//! CHECK MY BACKUP (#1188, B6, ruling 18): prove each backup device's backup opens, without
-//! waiting for the day it is needed.
-//!
-//! For each paired device the phone can reach:
-//!
-//! 1. **Restore the records into a scratch copy** from the device's tree and run every check a
-//!    restore runs (`centraid_vault::backup::restore`: the pages, `db_hash` when the root has
-//!    one, the schema, the census), then open the copy through the ladder once. The copy is
-//!    beside the vault, never the vault: nothing here writes the vault file or moves a writer
-//!    epoch.
-//! 2. **Confirm by name** that the device holds every thumbnail and original chunk the tree lists.
-//! 3. **Read back and open a sample** of those files, whole: every chunk against its ref, the
-//!    file's hash.
-//!
-//! A chunk the device no longer holds, or whose bytes no longer open, **withdraws every claim**
-//! for that device (`DeviceState::withdraw`), so the next pass is a recovery pass that asks the
-//! device what it holds and sends the rest. That is the only thing a check writes.
-//!
-//! **The member's rule applies**: the check reads over the link, so a metered link under a rule
-//! that keeps files off cellular is "Waiting for Wi-Fi" and not a download. **The scratch copy has
-//! a stated budget** ([`scratch_budget`]): a phone without that much free space is told so and the
-//! check does not start. The scratch copy is removed on every path out.
-//!
-//! A device that does not answer, a rule that says wait, too little space and a stop are *not
-//! run*: none of them is a pass, and none is a failure of the backup.
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_media::sealed::{self, BackupKeys, Class, Name, PlaintextHash, Ref};
+use centraid_media::sealed::{self, BackupKeys, Class, Name, PlaintextHash};
 use centraid_vault::Vault;
 use centraid_vault::backup::PlaneError;
 use centraid_vault::backup::restore::{Restore, RestoreError};
 use centraid_vault::backup::state::{DeviceState, Gateway as Destination};
 use centraid_vault::backup::store::{NAMES_PER_CALL, Store, StoreError};
-use centraid_vault::backup::tree::{self, Entry};
+use centraid_vault::backup::tree::BlobSetItem;
 
 use super::drive::Conditions;
 use super::link::GatewayStore;
@@ -167,6 +141,7 @@ pub(crate) fn run(
     cancellation: &Cancellation,
     progress: &Progress,
 ) -> Result<wire::CheckBackupResponse> {
+    let checked_at_ms = handle.with_vault(|vault| Ok(vault.clock().now_ms()))?;
     let plane = handle.plane();
     let ledger = plane.state()?;
     let mut destinations = ledger.gateways().map_err(plane_error)?;
@@ -180,6 +155,9 @@ pub(crate) fn run(
     let mut devices = Vec::new();
     let mut stopped = false;
     for destination in &destinations {
+        ledger
+            .clear_check(&destination.gateway_id)
+            .map_err(plane_error)?;
         if stopped || progress.halt(cancellation).is_err() {
             stopped = true;
             devices.push(not_run(destination, NotRun::Stopped));
@@ -198,16 +176,17 @@ pub(crate) fn run(
             continue;
         }
         progress.begin(destination);
-        let checked = one(
+        let checked = Checking {
             plane,
             keyring,
-            destination,
             request,
             runtime,
             cancellation,
             progress,
-            &ledger,
-        );
+            ledger: &ledger,
+            checked_at_ms,
+        }
+        .one(destination);
         progress.end();
         match checked {
             Ok(device) => devices.push(device),
@@ -263,101 +242,114 @@ fn heard_nothing(error: &RestoreError) -> bool {
     matches!(error, RestoreError::Plane(PlaneError::Store(store)) if unreachable(store))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn one(
-    plane: &Plane,
-    keyring: &Keyring,
-    destination: &Destination,
-    request: &wire::CheckBackupRequest,
-    runtime: &tokio::runtime::Handle,
-    cancellation: &Cancellation,
-    progress: &Progress,
-    ledger: &DeviceState,
-) -> Result<wire::DeviceCheck> {
-    // A GATEWAY THE SHELL HOLDS NO TOKEN FOR is one to pair again: it cannot be read.
-    let Some(token) = plane.tokens().get(&destination.gateway_id).copied() else {
-        return Ok(not_run(destination, NotRun::DidNotAnswer));
-    };
-    let mut store = GatewayStore::for_gateway(
-        destination,
-        token,
-        keyring.vault.identity.signing(),
-        runtime,
-    )?;
-    store.set_cancellation(Some(cancellation.clone()));
-    let head = match store.head() {
-        Ok(Some(head)) => head,
-        Ok(None) => return Ok(not_run(destination, NotRun::NoBackupYet)),
-        Err(error) if unreachable(&error) => {
-            return Ok(not_run(destination, NotRun::DidNotAnswer));
-        }
-        Err(error) => return Err(super::store_error(error)),
-    };
-    // THE STATED BUDGET: the copy needs about the vault's own size.
-    let vault_len = std::fs::metadata(&plane.vault_file).map_or(0, |m| m.len());
-    if plane.free_bytes() < scratch_budget(vault_len) {
-        return Ok(not_run(destination, NotRun::NeedsSpace));
-    }
-    let scratch = Scratch::make(plane, &destination.gateway_id)?;
-    progress.halt(cancellation)?;
+struct Checking<'a> {
+    plane: &'a Plane,
+    keyring: &'a Keyring,
+    request: &'a wire::CheckBackupRequest,
+    runtime: &'a tokio::runtime::Handle,
+    cancellation: &'a Cancellation,
+    progress: &'a Progress,
+    ledger: &'a DeviceState,
+    checked_at_ms: i64,
+}
 
-    // THE NEWEST BACKUP FIRST; when it will not open, the older ones, newest first, so the
-    // member is told what is still good.
-    let mut order = vec![(head.name, head.taken_at_ms)];
-    let mut older = store.snapshots().unwrap_or_default();
-    older.sort_by_key(|entry| std::cmp::Reverse(entry.taken_at_ms));
-    order.extend(
-        older
-            .into_iter()
-            .filter(|entry| entry.name != head.name)
-            .map(|entry| (entry.name, entry.taken_at_ms)),
-    );
-    let newest_ms = i64::try_from(head.taken_at_ms).unwrap_or(0);
-    for (at, (name, taken_ms)) in order.into_iter().enumerate() {
-        progress.halt(cancellation)?;
-        let _ = std::fs::remove_file(scratch.file());
-        let copy = open_copy(&store, &keyring.backup, &name, &scratch.file());
-        // A STOP IS NOT A FAILURE: whatever the copy said, the member's stop is the answer.
-        progress.halt(cancellation)?;
-        match copy {
-            Ok(restore) if at == 0 => {
-                progress.step();
-                return files_of(
-                    destination,
-                    keyring,
-                    &store,
-                    &restore,
-                    &name,
-                    newest_ms,
-                    request,
-                    cancellation,
-                    progress,
-                    ledger,
-                );
+impl Checking<'_> {
+    fn one(&self, destination: &Destination) -> Result<wire::DeviceCheck> {
+        let Self {
+            plane,
+            keyring,
+            runtime,
+            cancellation,
+            progress,
+            ..
+        } = self;
+        // A GATEWAY THE SHELL HOLDS NO TOKEN FOR is one to pair again: it cannot be read.
+        let Some(token) = plane.tokens().get(&destination.gateway_id).copied() else {
+            return Ok(not_run(destination, NotRun::DidNotAnswer));
+        };
+        let mut store = GatewayStore::for_gateway(
+            destination,
+            token,
+            keyring.vault.identity.signing(),
+            runtime,
+        )?;
+        store.set_cancellation(Some((*cancellation).clone()));
+        let head = match store.head() {
+            Ok(Some(head)) => head,
+            Ok(None) => return Ok(not_run(destination, NotRun::NoBackupYet)),
+            Err(error) if unreachable(&error) => {
+                return Ok(not_run(destination, NotRun::DidNotAnswer));
             }
-            // THE NEWEST WOULD NOT OPEN and an older one does: the member is told both.
-            Ok(_) => {
-                return Ok(wire::DeviceCheck {
-                    gateway_id: destination.gateway_id.clone(),
-                    label: destination.label.clone(),
-                    verdict: Verdict::WontOpen as i32,
-                    snapshot_ms: newest_ms,
-                    older_snapshot_ms: i64::try_from(taken_ms).unwrap_or(0),
-                    ..Default::default()
-                });
-            }
-            Err(CheckFailed::Silent) => return Ok(not_run(destination, NotRun::DidNotAnswer)),
-            Err(CheckFailed::Wont) => {}
+            Err(error) => return Err(super::store_error(error)),
+        };
+        // THE STATED BUDGET: the copy needs about the vault's own size.
+        let vault_len = std::fs::metadata(&plane.vault_file).map_or(0, |m| m.len());
+        if plane.free_bytes() < scratch_budget(vault_len) {
+            return Ok(not_run(destination, NotRun::NeedsSpace));
         }
+        let scratch = Scratch::make(plane, &destination.gateway_id)?;
+        progress.halt(cancellation)?;
+
+        // THE NEWEST BACKUP FIRST; when it will not open, the older ones, newest first, so the
+        // member is told what is still good.
+        let mut order = vec![(head.name, head.taken_at_ms)];
+        let mut older = match store.snapshots() {
+            Ok(snapshots) => snapshots,
+            Err(error) if unreachable(&error) => {
+                return Ok(not_run(destination, NotRun::DidNotAnswer));
+            }
+            Err(error) => return Err(super::store_error(error)),
+        };
+        older.sort_by_key(|entry| std::cmp::Reverse(entry.taken_at_ms));
+        order.extend(
+            older
+                .into_iter()
+                .filter(|entry| entry.name != head.name)
+                .map(|entry| (entry.name, entry.taken_at_ms)),
+        );
+        let newest_ms = i64::try_from(head.taken_at_ms).unwrap_or(0);
+        for (at, (name, taken_ms)) in order.into_iter().enumerate() {
+            progress.halt(cancellation)?;
+            let _ = std::fs::remove_file(scratch.file());
+            let copy = open_copy(
+                &store,
+                &keyring.backup,
+                &name,
+                &scratch.file(),
+                self.request.exclude_videos,
+                self.request.metered,
+            );
+            // A STOP IS NOT A FAILURE: whatever the copy said, the member's stop is the answer.
+            progress.halt(cancellation)?;
+            match copy {
+                Ok(files) if at == 0 => {
+                    progress.step();
+                    return self.files_of(destination, &store, &name, newest_ms, files);
+                }
+                // THE NEWEST WOULD NOT OPEN and an older one does: the member is told both.
+                Ok(_) => {
+                    return Ok(wire::DeviceCheck {
+                        gateway_id: destination.gateway_id.clone(),
+                        label: destination.label.clone(),
+                        verdict: Verdict::WontOpen as i32,
+                        snapshot_ms: newest_ms,
+                        older_snapshot_ms: i64::try_from(taken_ms).unwrap_or(0),
+                        ..Default::default()
+                    });
+                }
+                Err(CheckFailed::Silent) => return Ok(not_run(destination, NotRun::DidNotAnswer)),
+                Err(CheckFailed::Wont) => {}
+            }
+        }
+        // NOTHING THE DEVICE HOLDS OPENS.
+        Ok(wire::DeviceCheck {
+            gateway_id: destination.gateway_id.clone(),
+            label: destination.label.clone(),
+            verdict: Verdict::WontOpen as i32,
+            snapshot_ms: newest_ms,
+            ..Default::default()
+        })
     }
-    // NOTHING THE DEVICE HOLDS OPENS.
-    Ok(wire::DeviceCheck {
-        gateway_id: destination.gateway_id.clone(),
-        label: destination.label.clone(),
-        verdict: Verdict::WontOpen as i32,
-        snapshot_ms: newest_ms,
-        ..Default::default()
-    })
 }
 
 enum CheckFailed {
@@ -368,12 +360,14 @@ enum CheckFailed {
 }
 
 /// Fetch the tree `name` names, rebuild its records at `file`, check them and open the copy.
-fn open_copy<'a>(
-    store: &'a GatewayStore,
-    keys: &'a BackupKeys,
+fn open_copy(
+    store: &GatewayStore,
+    keys: &BackupKeys,
     name: &Name,
     file: &Path,
-) -> std::result::Result<Restore<'a>, CheckFailed> {
+    exclude_videos: bool,
+    metered: bool,
+) -> std::result::Result<SnapshotFiles, CheckFailed> {
     let stores: [&dyn Store; 1] = [store];
     let restore = match Restore::open(keys, &stores, name) {
         Ok(restore) => restore,
@@ -385,55 +379,88 @@ fn open_copy<'a>(
         Err(error) if heard_nothing(&error) => return Err(CheckFailed::Silent),
         Err(_) => return Err(CheckFailed::Wont),
     }
-    // THE LADDER, ONCE: a copy this build would not open is a backup that will not open.
-    Vault::open(file)
-        .and_then(Vault::close)
-        .map_err(|_| CheckFailed::Wont)?;
-    Ok(restore)
+    let vault = Vault::open(file).map_err(|_| CheckFailed::Wont)?;
+    let state =
+        DeviceState::check_inventory(&vault, exclude_videos).map_err(|_| CheckFailed::Wont)?;
+    vault.close().map_err(|_| CheckFailed::Wont)?;
+    let mut page = state.blob_page(None, 500).map_err(|_| CheckFailed::Wont)?;
+    let mut offset = 0;
+    let mut stats = InventoryStats::default();
+    let visited = restore.visit_entries(&mut |entry| {
+        if offset == page.len() {
+            let after = page.last().map(|row| row.hash);
+            page = state.blob_page(after.as_ref(), 500)?;
+            offset = 0;
+        }
+        let row = page.get(offset).ok_or_else(|| PlaneError::Invariant {
+            context: "the signed BlobSet contains an extra blob".to_owned(),
+        })?;
+        if entry.h != row.hash || entry.size != row.size {
+            return Err(PlaneError::Invariant {
+                context: "the signed BlobSet differs from restored records".to_owned(),
+            });
+        }
+        if row.must_backup && !(metered && row.forbid_metered) {
+            stats.small += u64::from(entry.size > 0 && entry.size <= SAMPLE_FILE_MAX_BYTES);
+            stats.whole_large += u64::from(
+                entry.size > SAMPLE_FILE_MAX_BYTES && entry.size <= LARGE_WHOLE_MAX_BYTES,
+            );
+            stats.manifests += u64::from(entry.size > sealed::CHUNK_BYTES as u64);
+        }
+        offset += 1;
+        Ok(())
+    });
+    if let Err(error) = visited {
+        return Err(match error {
+            PlaneError::Store(error) if unreachable(&error) => CheckFailed::Silent,
+            _ => CheckFailed::Wont,
+        });
+    }
+    let after = page.last().map(|row| row.hash);
+    if offset != page.len()
+        || !state
+            .blob_page(after.as_ref(), 1)
+            .map_err(|_| CheckFailed::Wont)?
+            .is_empty()
+    {
+        return Err(CheckFailed::Wont);
+    }
+    Ok(SnapshotFiles {
+        state,
+        stats,
+        metered,
+    })
 }
 
-/// One file the tree lists whole: what a sample opens.
+#[derive(Default)]
+struct InventoryStats {
+    small: u64,
+    whole_large: u64,
+    manifests: u64,
+}
+
+struct SnapshotFiles {
+    metered: bool,
+    state: DeviceState,
+    stats: InventoryStats,
+}
+
 struct Listed {
-    entry: Entry,
-    class: Class,
+    entry: BlobSetItem,
+    chunks: Vec<PlaintextHash>,
+    missing: bool,
+    damaged: bool,
+    // Field order releases the chunk list before its reservation.
+    _manifest_memory: Option<centraid_vault::backup::content::MemoryBudget>,
 }
 
 impl Listed {
-    fn refs(&self) -> &[Ref] {
-        self.entry.refs(self.class)
+    fn chunk_size(&self, index: usize) -> u64 {
+        self.entry
+            .size
+            .saturating_sub((index as u64).saturating_mul(sealed::CHUNK_BYTES as u64))
+            .min(sealed::CHUNK_BYTES as u64)
     }
-}
-
-/// Which files to open: evenly spread, never more than [`SAMPLE_FILES`], each under
-/// [`SAMPLE_FILE_MAX_BYTES`], together under [`SAMPLE_TOTAL_MAX_BYTES`]. `offset` moves the
-/// first pick, so two checks do not always open the same files. `lens` is each file's length.
-#[must_use]
-pub fn pick_sample(lens: &[u64], offset: usize) -> Vec<usize> {
-    let eligible: Vec<usize> = lens
-        .iter()
-        .enumerate()
-        .filter(|(_, len)| **len > 0 && **len <= SAMPLE_FILE_MAX_BYTES)
-        .map(|(i, _)| i)
-        .collect();
-    if eligible.is_empty() {
-        return Vec::new();
-    }
-    let want = SAMPLE_FILES.min(eligible.len());
-    let stride = eligible.len() / want;
-    let mut picked = Vec::with_capacity(want);
-    let mut bytes = 0_u64;
-    for n in 0..want {
-        let at = eligible[(n * stride + offset % stride.max(1)).min(eligible.len() - 1)];
-        let len = lens[at];
-        if bytes.saturating_add(len) > SAMPLE_TOTAL_MAX_BYTES {
-            break;
-        }
-        bytes += len;
-        if !picked.contains(&at) {
-            picked.push(at);
-        }
-    }
-    picked
 }
 
 /// Maximum size of one whole large original verified end-to-end during a check.
@@ -442,306 +469,433 @@ pub const LARGE_WHOLE_MAX_BYTES: u64 = 128 << 20;
 /// How many chunks to sample per large file (> SAMPLE_FILE_MAX_BYTES) within the byte budget.
 pub const LARGE_CHUNKS_PER_FILE: usize = 2;
 
-/// Pick chunk indices to sample for files larger than [`SAMPLE_FILE_MAX_BYTES`], plus at most one
-/// whole large original (<= [`LARGE_WHOLE_MAX_BYTES`]) rotated by `offset`.
-#[must_use]
-pub fn pick_large_samples(
-    lens: &[u64],
-    chunk_counts: &[usize],
-    offset: usize,
-) -> (Option<usize>, Vec<(usize, Vec<usize>)>) {
-    let large: Vec<usize> = lens
-        .iter()
-        .enumerate()
-        .filter(|(_, len)| **len > SAMPLE_FILE_MAX_BYTES)
-        .map(|(i, _)| i)
-        .collect();
-    if large.is_empty() {
-        return (None, Vec::new());
+struct Samples {
+    whole: BTreeSet<PlaintextHash>,
+    remaining: u64,
+    random: usize,
+    rotation: usize,
+    planned: u64,
+}
+
+impl Samples {
+    fn of(metadata: &SnapshotFiles, rotation: usize) -> Result<Self> {
+        let random = usize::try_from(rand::random::<u64>()).unwrap_or(0);
+        let want = metadata.stats.small.min(SAMPLE_FILES as u64);
+        let stride = if want == 0 {
+            1
+        } else {
+            metadata.stats.small / want
+        };
+        let offset = (random as u64) % stride;
+        let target_large = if metadata.stats.whole_large == 0 {
+            0
+        } else {
+            (rotation as u64) % metadata.stats.whole_large
+        };
+        let (mut small_at, mut large_at) = (0_u64, 0_u64);
+        let (mut small_bytes, mut small_full) = (0_u64, false);
+        let mut small = Vec::with_capacity(SAMPLE_FILES);
+        let mut large = None;
+        let mut after = None;
+        loop {
+            let page = metadata
+                .state
+                .blob_page(after.as_ref(), 500)
+                .map_err(plane_error)?;
+            if page.is_empty() {
+                break;
+            }
+            after = page.last().map(|row| row.hash);
+            for row in page
+                .into_iter()
+                .filter(|row| row.must_backup && !(metadata.metered && row.forbid_metered))
+            {
+                let entry = BlobSetItem {
+                    h: row.hash,
+                    size: row.size,
+                };
+                if entry.size > 0 && entry.size <= SAMPLE_FILE_MAX_BYTES {
+                    if !small_full
+                        && small_at >= offset
+                        && (small_at - offset).is_multiple_of(stride)
+                        && (small_at - offset) / stride < want
+                    {
+                        if entry.size > SAMPLE_TOTAL_MAX_BYTES - small_bytes {
+                            small_full = true;
+                        } else {
+                            small_bytes += entry.size;
+                            small.push(entry);
+                        }
+                    }
+                    small_at += 1;
+                }
+                if entry.size > SAMPLE_FILE_MAX_BYTES && entry.size <= LARGE_WHOLE_MAX_BYTES {
+                    if large_at == target_large {
+                        large = Some(entry);
+                    }
+                    large_at += 1;
+                }
+            }
+        }
+        let mut samples = Self {
+            whole: BTreeSet::new(),
+            remaining: SAMPLE_TOTAL_MAX_BYTES,
+            random,
+            rotation,
+            planned: metadata.stats.manifests,
+        };
+        if let Some(large) = large {
+            samples.keep_whole(&large);
+        }
+        for entry in small {
+            if entry.size <= samples.remaining {
+                samples.keep_whole(&entry);
+            }
+        }
+        Ok(samples)
     }
-    let whole_candidates: Vec<usize> = large
-        .iter()
-        .copied()
-        .filter(|&i| lens[i] <= LARGE_WHOLE_MAX_BYTES)
-        .collect();
-    let whole = if whole_candidates.is_empty() {
-        None
-    } else {
-        Some(whole_candidates[offset % whole_candidates.len()])
-    };
-    let mut chunk_picks = Vec::new();
-    for &i in &large {
-        if Some(i) == whole {
-            continue;
+
+    fn keep_whole(&mut self, entry: &BlobSetItem) {
+        self.whole.insert(entry.h);
+        self.remaining -= entry.size;
+        self.planned += centraid_vault::backup::content::chunk_count(entry.size).max(1);
+    }
+
+    fn chunks(&mut self, file: &Listed, at: usize) -> Vec<usize> {
+        if file.entry.size <= SAMPLE_FILE_MAX_BYTES || self.whole.contains(&file.entry.h) {
+            return Vec::new();
         }
-        let count = chunk_counts[i];
-        if count == 0 {
-            continue;
-        }
+        let count = usize::try_from(centraid_vault::backup::content::chunk_count(
+            file.entry.size,
+        ))
+        .unwrap_or(usize::MAX);
         let want = LARGE_CHUNKS_PER_FILE.min(count);
         let mut indices = Vec::with_capacity(want);
         for k in 0..want {
-            let idx = (offset
-                .wrapping_add(i)
-                .wrapping_add(k * (count / want.max(1)).max(1)))
+            let index = self
+                .rotation
+                .wrapping_add(at)
+                .wrapping_add(k * (count / want.max(1)).max(1))
+                .wrapping_add(self.random)
                 % count;
-            if !indices.contains(&idx) {
-                indices.push(idx);
+            let size = file.chunk_size(index);
+            if !indices.contains(&index) && size <= self.remaining {
+                self.remaining -= size;
+                indices.push(index);
             }
         }
-        chunk_picks.push((i, indices));
+        self.planned += indices.len() as u64;
+        indices
     }
-    (whole, chunk_picks)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn files_of(
-    destination: &Destination,
-    keyring: &Keyring,
-    store: &GatewayStore,
-    restore: &Restore<'_>,
-    head_name: &Name,
-    snapshot_ms: i64,
-    request: &wire::CheckBackupRequest,
-    cancellation: &Cancellation,
-    progress: &Progress,
-    ledger: &DeviceState,
-) -> Result<wire::DeviceCheck> {
-    let keys = &keyring.backup;
-    let entries = restore.entries().map_err(plane_error)?;
-    // A video the member left out is not held, and the records are not wrong to name it.
-    let mut files: Vec<Listed> = Vec::new();
-    for entry in entries {
-        let video = entry
-            .media_type
-            .trim()
-            .to_ascii_lowercase()
-            .starts_with("video/");
-        match entry.kind {
-            tree::EntryKind::ExcludedOriginal => {}
-            tree::EntryKind::Original => {
-                if !(request.exclude_videos && video) {
-                    files.push(Listed {
-                        entry,
-                        class: Class::Originals,
-                    });
+impl Checking<'_> {
+    fn files_of(
+        &self,
+        destination: &Destination,
+        store: &GatewayStore,
+        head_name: &Name,
+        snapshot_ms: i64,
+        metadata: SnapshotFiles,
+    ) -> Result<wire::DeviceCheck> {
+        let Self {
+            keyring,
+            cancellation,
+            progress,
+            ledger,
+            ..
+        } = self;
+        let keys = &keyring.backup;
+        let mut samples = Samples::of(
+            &metadata,
+            usize::try_from(destination.sample_counter).unwrap_or(0),
+        )?;
+        progress.plan(samples.planned);
+        let (mut opened, mut sampled, mut checked_bytes) = (0_u64, 0_u64, 0_u64);
+        let (mut missing_files, mut files_held, mut damaged) = (0_u64, 0_u64, 0_u64);
+        let mut after = None;
+        let mut at = 0;
+        loop {
+            progress.halt(cancellation)?;
+            let page = metadata
+                .state
+                .blob_page(after.as_ref(), 500)
+                .map_err(plane_error)?;
+            if page.is_empty() {
+                break;
+            }
+            after = page.last().map(|row| row.hash);
+            let files: Vec<_> = page
+                .into_iter()
+                .filter(|row| row.must_backup && !(metadata.metered && row.forbid_metered))
+                .map(|row| Listed {
+                    entry: BlobSetItem {
+                        h: row.hash,
+                        size: row.size,
+                    },
+                    chunks: Vec::new(),
+                    missing: false,
+                    damaged: false,
+                    _manifest_memory: None,
+                })
+                .collect();
+            if files.is_empty() {
+                continue;
+            }
+            let names: Vec<_> = files
+                .iter()
+                .map(|file| blob_name(keys, &file.entry))
+                .collect();
+            let absent: BTreeSet<_> = match store.exists(&names) {
+                Ok(missing) => missing.into_iter().collect(),
+                Err(error) if unreachable(&error) => {
+                    return Ok(not_run(destination, NotRun::DidNotAnswer));
                 }
-            }
-            tree::EntryKind::Thumbnail => {
-                files.push(Listed {
-                    entry,
-                    class: Class::Thumbnails,
-                });
-            }
-        }
-    }
-    // 2. BY NAME: which files have a chunk the device does not hold (or lack sealed chunk refs).
-    let all: Vec<Name> = files
-        .iter()
-        .flat_map(|file| file.refs().iter().map(|reference| reference.name))
-        .collect();
-    progress.halt(cancellation)?;
-    let mut absent: BTreeSet<Name> = BTreeSet::new();
-    for batch in all.chunks(NAMES_PER_CALL) {
-        match store.exists(batch) {
-            Ok(missing) => absent.extend(missing),
-            Err(error) if unreachable(&error) => {
-                return Ok(not_run(destination, NotRun::DidNotAnswer));
-            }
-            Err(error) => return Err(super::store_error(error)),
-        }
-    }
-    let lacks = |file: &Listed| {
-        file.entry.is_unheld()
-            || file
-                .refs()
-                .iter()
-                .any(|reference| absent.contains(&reference.name))
-    };
-    let missing_files = files.iter().filter(|file| lacks(file)).count() as u64;
-    // WHAT IT LACKS WITHDRAWS EVERY CLAIM: the next pass asks the device what it holds and sends
-    // the rest.
-    if missing_files > 0 {
-        ledger
-            .withdraw(&destination.gateway_id)
-            .map_err(plane_error)?;
-    }
-
-    // 3. SAMPLE ACROSS ALL FILE SIZES: whole files <= 8 MiB, plus chunk samples across every
-    //    large file (> 8 MiB) and one rotated whole large original so no size tier is a blindspot.
-    let offset = usize::try_from(snapshot_ms.unsigned_abs()).unwrap_or(0);
-    let lens: Vec<u64> = files.iter().map(|file| file.entry.size).collect();
-    let chunk_counts: Vec<usize> = files.iter().map(|file| file.refs().len()).collect();
-    let mut picked = pick_sample(&lens, offset);
-    let (whole_large, large_chunks) = pick_large_samples(&lens, &chunk_counts, offset);
-    if let Some(whole_idx) = whole_large
-        && !picked.contains(&whole_idx)
-    {
-        picked.push(whole_idx);
-    }
-    let present: Vec<usize> = picked
-        .into_iter()
-        .filter(|at| !lacks(&files[*at]))
-        .collect();
-    let present_large_chunks: Vec<(usize, Vec<usize>)> = large_chunks
-        .into_iter()
-        .filter(|(at, _)| !lacks(&files[*at]))
-        .collect();
-    let planned_chunks: u64 = present
-        .iter()
-        .map(|at| files[*at].refs().len() as u64)
-        .sum::<u64>()
-        .saturating_add(
-            present_large_chunks
-                .iter()
-                .map(|(_, idxs)| idxs.len() as u64)
-                .sum::<u64>(),
-        );
-    progress.plan(planned_chunks);
-    let (mut opened, mut damaged, mut checked_bytes) = (0_u64, 0_u64, 0_u64);
-    for at in present {
-        progress.halt(cancellation)?;
-        match open_file(store, keys, &files[at], progress) {
-            Ok(bytes) => {
-                opened += 1;
-                checked_bytes = checked_bytes.saturating_add(bytes);
-            }
-            Err(OpenFailed::Silent) => return Ok(not_run(destination, NotRun::DidNotAnswer)),
-            Err(OpenFailed::Bad(name)) => {
-                damaged += 1;
-                if let Some(name) = name {
-                    let head = store.head().ok().flatten().map(|head| head.name);
-                    let _ = store.check_name(&name);
-                    let _ = store.delete(&[name], head.as_ref());
+                Err(error) => return Err(super::store_error(error)),
+            };
+            let mut verified = Vec::with_capacity(files.len());
+            for mut file in files {
+                file.missing = absent.contains(&blob_name(keys, &file.entry));
+                let indices = samples.chunks(&file, at);
+                at += 1;
+                progress.plan(samples.planned);
+                progress.halt(cancellation)?;
+                if !file.missing {
+                    if file.entry.size <= sealed::CHUNK_BYTES as u64 {
+                        file.chunks.push(file.entry.h);
+                    } else {
+                        let mut memory = centraid_vault::backup::content::MemoryBudget::acquire(
+                            centraid_vault::backup::content::SEAL_RESERVATION_BYTES,
+                        )
+                        .map_err(plane_error)?;
+                        let name = blob_name(keys, &file.entry);
+                        match store.get_owned(&name) {
+                            Ok(object) => match sealed::open_blob_manifest_owned(
+                                keys,
+                                &file.entry.h,
+                                file.entry.size,
+                                object,
+                            ) {
+                                Ok(manifest) => file.chunks = manifest.chunk_hashes,
+                                Err(_) => file.damaged = true,
+                            },
+                            Err(error) if unreachable(&error) => {
+                                return Ok(not_run(destination, NotRun::DidNotAnswer));
+                            }
+                            Err(StoreError::Missing(_)) => file.missing = true,
+                            Err(_) => file.damaged = true,
+                        }
+                        progress.step();
+                        memory
+                            .resize(file.chunks.capacity() * std::mem::size_of::<PlaintextHash>())
+                            .map_err(plane_error)?;
+                        file._manifest_memory = Some(memory);
+                        if file.damaged {
+                            mark_damaged(store, Some(name));
+                        }
+                        for batch in file.chunks.chunks(NAMES_PER_CALL) {
+                            progress.halt(cancellation)?;
+                            let names: Vec<_> = batch
+                                .iter()
+                                .map(|hash| sealed::chunk_name(keys, hash))
+                                .collect();
+                            match store.exists(&names) {
+                                Ok(missing) => file.missing |= !missing.is_empty(),
+                                Err(error) if unreachable(&error) => {
+                                    return Ok(not_run(destination, NotRun::DidNotAnswer));
+                                }
+                                Err(error) => return Err(super::store_error(error)),
+                            }
+                        }
+                    }
                 }
                 ledger
-                    .withdraw(&destination.gateway_id)
+                    .mark_blob_confirmed(&file.entry.h, !file.missing && !file.damaged)
                     .map_err(plane_error)?;
-            }
-        }
-    }
-    let mut sampled = 0;
-    let mut chunk_budget_remaining = SAMPLE_TOTAL_MAX_BYTES;
-    for (at, indices) in present_large_chunks {
-        if chunk_budget_remaining == 0 {
-            break;
-        }
-        let refs = files[at].refs();
-        let mut file_ok = true;
-        for idx in indices {
-            progress.halt(cancellation)?;
-            let Some(reference) = refs.get(idx) else {
-                continue;
-            };
-            match open_chunk(store, keys, reference, progress) {
-                Ok(bytes) => {
-                    checked_bytes = checked_bytes.saturating_add(bytes);
-                    chunk_budget_remaining = chunk_budget_remaining.saturating_sub(bytes);
+                if file.missing {
+                    missing_files += 1;
                 }
-                Err(OpenFailed::Silent) => return Ok(not_run(destination, NotRun::DidNotAnswer)),
-                Err(OpenFailed::Bad(name)) => {
-                    file_ok = false;
-                    damaged += 1;
-                    if let Some(name) = name {
-                        let head = store.head().ok().flatten().map(|head| head.name);
-                        let _ = store.check_name(&name);
-                        let _ = store.delete(&[name], head.as_ref());
+                if file.missing || file.damaged {
+                    damaged += u64::from(file.damaged);
+                    continue;
+                }
+                if samples.whole.contains(&file.entry.h) {
+                    match open_file(store, keys, &file, progress) {
+                        Ok(bytes) => {
+                            opened += 1;
+                            checked_bytes += bytes;
+                        }
+                        Err(OpenFailed::Resource(error)) => return Err(plane_error(error)),
+                        Err(OpenFailed::Silent) => {
+                            return Ok(not_run(destination, NotRun::DidNotAnswer));
+                        }
+                        Err(OpenFailed::Bad(name)) => {
+                            file.damaged = true;
+                            mark_damaged(store, name);
+                            ledger
+                                .mark_blob_confirmed(&file.entry.h, false)
+                                .map_err(plane_error)?;
+                        }
                     }
-                    ledger
-                        .withdraw(&destination.gateway_id)
-                        .map_err(plane_error)?;
-                    break;
+                } else if !indices.is_empty() {
+                    let mut checked = 0;
+                    for index in indices {
+                        progress.halt(cancellation)?;
+                        match read_chunk(
+                            store,
+                            keys,
+                            &file.chunks[index],
+                            file.chunk_size(index),
+                            progress,
+                            |_| {},
+                        ) {
+                            Ok(size) => {
+                                checked_bytes += size;
+                                checked += 1;
+                            }
+                            Err(OpenFailed::Resource(error)) => return Err(plane_error(error)),
+                            Err(OpenFailed::Silent) => {
+                                return Ok(not_run(destination, NotRun::DidNotAnswer));
+                            }
+                            Err(OpenFailed::Bad(name)) => {
+                                file.damaged = true;
+                                mark_damaged(store, name);
+                                ledger
+                                    .mark_blob_confirmed(&file.entry.h, false)
+                                    .map_err(plane_error)?;
+                                break;
+                            }
+                        }
+                    }
+                    if checked > 0 && !file.damaged {
+                        sampled += 1;
+                    }
+                }
+                if file.damaged {
+                    damaged += 1;
+                } else {
+                    files_held += 1;
+                    verified.push(file.entry.h);
                 }
             }
+            ledger
+                .record_checked_blobs(&verified)
+                .map_err(plane_error)?;
         }
-        if file_ok {
-            sampled += 1;
-        }
-    }
-    let verdict = if damaged > 0 {
-        Verdict::DamagedFile
-    } else if missing_files > 0 {
-        Verdict::MissingFiles
-    } else {
-        let checked_at = i64::try_from(super::now_ms()).unwrap_or(0);
+        progress.halt(cancellation)?;
+        let verdict = if damaged > 0 {
+            Verdict::DamagedFile
+        } else if missing_files > 0 {
+            Verdict::MissingFiles
+        } else {
+            ledger
+                .set_checked(
+                    &destination.gateway_id,
+                    head_name,
+                    checked_bytes,
+                    self.checked_at_ms,
+                )
+                .map_err(plane_error)?;
+            Verdict::Opens
+        };
         ledger
-            .set_checked(
+            .set_sample_counter(
                 &destination.gateway_id,
-                head_name,
-                checked_bytes,
-                checked_at,
+                destination.sample_counter.wrapping_add(1),
             )
             .map_err(plane_error)?;
-        Verdict::Opens
-    };
-    Ok(wire::DeviceCheck {
-        gateway_id: destination.gateway_id.clone(),
-        label: destination.label.clone(),
-        verdict: verdict as i32,
-        snapshot_ms,
-        files_held: (files.len() as u64).saturating_sub(missing_files),
-        files_opened: opened,
-        files_sampled: sampled,
-        checked_bytes,
-        files_missing: missing_files,
-        files_damaged: damaged,
-        ..Default::default()
-    })
+        Ok(wire::DeviceCheck {
+            gateway_id: destination.gateway_id.clone(),
+            label: destination.label.clone(),
+            verdict: verdict as i32,
+            snapshot_ms,
+            files_held,
+            files_opened: opened,
+            files_sampled: sampled,
+            checked_bytes,
+            files_missing: missing_files,
+            files_damaged: damaged,
+            ..Default::default()
+        })
+    }
+}
+
+fn blob_name(keys: &BackupKeys, blob: &BlobSetItem) -> Name {
+    if blob.size <= sealed::CHUNK_BYTES as u64 {
+        sealed::chunk_name(keys, &blob.h)
+    } else {
+        sealed::manifest_name(keys, &blob.h)
+    }
+}
+
+fn mark_damaged(store: &GatewayStore, name: Option<Name>) {
+    if let Some(name) = name {
+        let head = store.head().ok().flatten().map(|head| head.name);
+        let _ = store.check_name(&name);
+        let _ = store.delete(&[name], head.as_ref());
+    }
 }
 
 enum OpenFailed {
     Silent,
-    /// A chunk is gone, damaged or not what its ref says; the name when the gateway itself says
-    /// it is damaged.
     Bad(Option<Name>),
+    Resource(PlaneError),
 }
 
-/// Fetch one chunk and prove its AEAD opening matches `reference`.
-fn open_chunk(
+fn read_chunk(
     store: &GatewayStore,
     keys: &BackupKeys,
-    reference: &Ref,
+    hash: &PlaintextHash,
+    expected_size: u64,
     progress: &Progress,
+    consume: impl FnOnce(&[u8]),
 ) -> std::result::Result<u64, OpenFailed> {
-    let mut object = Vec::new();
-    match store.get(&reference.name, &mut object) {
-        Ok(_) => {}
+    let _memory = centraid_vault::backup::content::MemoryBudget::acquire(
+        centraid_vault::backup::content::SEAL_RESERVATION_BYTES,
+    )
+    .map_err(OpenFailed::Resource)?;
+    let name = sealed::chunk_name(keys, hash);
+    let object = match store.get_owned(&name) {
+        Ok(object) => object,
         Err(error) if unreachable(&error) => return Err(OpenFailed::Silent),
-        Err(StoreError::Damaged(_)) => return Err(OpenFailed::Bad(Some(reference.name))),
-        Err(_) => return Err(OpenFailed::Bad(None)),
+        Err(_) => return Err(OpenFailed::Bad(Some(name))),
+    };
+    let plain = sealed::open_blob_chunk_owned(keys, hash, object)
+        .map_err(|_| OpenFailed::Bad(Some(name)))?;
+    if plain.len() as u64 != expected_size {
+        return Err(OpenFailed::Bad(Some(name)));
     }
-    let plain = sealed::open(keys, reference, &object).map_err(|_| OpenFailed::Bad(None))?;
+    consume(&plain);
     progress.step();
     Ok(plain.len() as u64)
 }
 
-/// Fetch every chunk of `file` and prove the whole is the file its hash names.
 fn open_file(
     store: &GatewayStore,
     keys: &BackupKeys,
     file: &Listed,
     progress: &Progress,
 ) -> std::result::Result<u64, OpenFailed> {
-    let mut hasher = blake3::Hasher::new();
-    let mut total = 0_u64;
-    for reference in file.refs() {
-        let mut object = Vec::new();
-        match store.get(&reference.name, &mut object) {
-            Ok(_) => {}
-            Err(error) if unreachable(&error) => return Err(OpenFailed::Silent),
-            Err(StoreError::Damaged(_)) => return Err(OpenFailed::Bad(Some(reference.name))),
-            Err(_) => return Err(OpenFailed::Bad(None)),
-        }
-        let plain = sealed::open(keys, reference, &object).map_err(|_| OpenFailed::Bad(None))?;
-        total = total.saturating_add(plain.len() as u64);
-        hasher.update(&plain);
-        progress.step();
+    let mut hash = blake3::Hasher::new();
+    let mut size = 0_u64;
+    for (index, chunk_hash) in file.chunks.iter().enumerate() {
+        size += read_chunk(
+            store,
+            keys,
+            chunk_hash,
+            file.chunk_size(index),
+            progress,
+            |plain| {
+                hash.update(plain);
+            },
+        )?;
     }
-    if PlaintextHash::from_bytes(*hasher.finalize().as_bytes()) == file.entry.h {
-        Ok(total)
-    } else {
-        Err(OpenFailed::Bad(None))
+    if size != file.entry.size
+        || PlaintextHash::from_bytes(*hash.finalize().as_bytes()) != file.entry.h
+    {
+        return Err(OpenFailed::Bad(None));
     }
+    Ok(size)
 }
 
 #[cfg(test)]

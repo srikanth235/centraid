@@ -1,39 +1,26 @@
-# `centraid-media` — the backup's one format, and the arithmetic Photos reads
+# `centraid-media`
 
-No policy: `crates/vault` decides, this crate moves bytes.
+This crate seals backup objects and generates JPEG derivatives. The vault chooses transfer policy; this crate takes bytes and returns bytes.
 
-| Module | What it is |
+| Module | Behavior |
 | --- | --- |
-| `sealed` | **`centraid-sealed/4`** ([#1209](https://github.com/srikanth235/centraid/issues/1209), [#1212](https://github.com/srikanth235/centraid/issues/1212)) — the one format every byte a gateway stores wears. One object per chunk of at most 4 MiB of plaintext: `name = blake3_keyed(K_name, "obj4" ‖ class ‖ plaintext)`, class-aware `zstd` (`Records` uses `zstd` level 3 when strictly shorter; `Thumbnails` and `Originals` never compress), Padmé-padded `padded_inner = flags ‖ class ‖ u32be(len(body)) ‖ body ‖ 0x00*` (`64 ..= 6 + CHUNK_BYTES`), `aad = "CSB4" ‖ u8(4) ‖ class ‖ name` (neither `flags` nor `class` appears in clear in the 29-byte outer header `"CSB4" ‖ u8(4) ‖ nonce`), `nonce = blake3_keyed(K_nonce, aad ‖ blake3(padded_inner))[0..24]`, XChaCha20-Poly1305 under `K_obj` with that nonce and AAD, and `digest = blake3(object)`. Sealing is deterministic, so a chunk is rebuilt from its source and a resend is byte-identical. `open` is strict: length, digest, outer header, AEAD tag, inner flags and class, uncompressed media rule, canonical Padmé length and zero padding, derived nonce, bounded decompression and a recomputed name, and any mismatch is `Damaged`. A `Ref` is `{name, digest, len, class}`. |
-| `format` | The BLAKE3 content hash, the BLAKE3 KDF, and canonical (ECMAScript-spelled) JSON. |
-| `models` | `models.lock.json`: the parser, and the one verify-then-fetch (`stat` size, then digest; temp file, digest, rename). A failure is **reported, never thrown**. Fetching is a trait; this crate opens no socket. |
-| `renditions` | The JPEG derivatives (thumbnail, preview) the core draws when the shell staged none. Pure: bytes in, bytes out. |
+| `sealed` | `centraid-sealed/5` (`CSB5`), deterministic Padmé-padded XChaCha20-Poly1305 objects with vault-bound AAD. |
+| `renditions` | JPEG thumbnails and previews generated from image bytes. |
 
-## The format is normative
+`RecordsNode` names bind the encoding profile and BLAKE3 plaintext hash. Records use pinned zstd level 3 when shorter, or the explicit raw profile. `RecordsRef` carries the name, digest, sealed length and profile in 69 bytes. Opening verifies the reference, canonical compression, framing, AEAD, padding, SIV nonce and plaintext identity.
 
-**A zstd upgrade is a format decision too:** an object's digest covers the compressed bytes, so the workspace pins `zstd` exactly and `contracts/crypto/chunk-digest-vectors.json` fails when its output moves. Every context string, header field, Padmé bucket and derivation in `sealed` is a **format** decision: editing one re-keys every backup a member holds. The contexts are `centraid backup v2 root`, `… v2 name`, `… v4 object` and `… v4 nonce`.
+`open_records_named_owned` and `open_records_owned_bounded` consume the fetched object and enforce a caller's plaintext limit before decompression. Metadata readers use their node-size bound; range readers use 64 KiB. A valid larger Records object cannot expand past either limit.
 
-`canonical_json` spells numbers the way `JSON.stringify` does (hence `ryu-js`), not the way `serde_json` spells integers: `1e21` is `1e+21` and `9007199254740993` is `9007199254740992`.
+`BlobChunk` names derive directly from the BLAKE3 chunk hash, so a file no larger than 4 MiB needs no stored references. Thumbnails and originals share this namespace. Larger files have one raw sealed `BlobManifest`, named by the whole-file hash, containing the total size and ordered chunk hashes. Opening checks the expected hash and size; assembly also checks every chunk length and the whole-file hash.
 
-## The conformance boundary
+`BackupKeys::from_root` requires the vault's 32-byte identity as well as its root key. The KDF contexts are `centraid backup v5 root`, `centraid backup v5 name`, `centraid backup v5 object` and `centraid backup v5 nonce`. Every context, header field, padding bucket and compression profile is a format commitment. The workspace pins zstd exactly.
 
-Fixtures under `contracts/crypto/`, each with the test that reads it beside it:
+`seal_blob_chunk_owned` consumes a buffer with capacity for the framed object and refuses insufficient capacity before changing it. Callers reserve the framed capacity, at most `MAX_OBJECT_BYTES`; framing and encryption then preserve the allocation. `seal_blob_manifest_owned` encodes into its final allocation and drops the consumed hash list before encrypting. The borrowed sealers remain available when the caller keeps its plaintext. `open_blob_chunk_owned` decrypts in the fetched allocation, and `open_blob_manifest_owned` also consumes its ciphertext before decoding the chunk list. Both retain every strict identity and framing check.
 
-- `contracts/crypto/sealed4-vectors.json`, read by [`tests/sealed4_vectors.rs`](tests/sealed4_vectors.rs) — `centraid-sealed/4`'s derived keys, Padmé lengths, names, nonces, whole objects and digests. Sealing is deterministic, so every value is compared, and the committed objects are also opened.
-- `contracts/crypto/blake3-vectors.json`, read by [`tests/primitives.rs`](tests/primitives.rs) — the keyed hash and the KDF, as primitives.
+The committed vectors are checked and opened by these tests:
 
-Both regenerate with `CENTRAID_UPDATE_FIXTURES=1`, and the comparison still runs afterwards, so the variable is a generator and never a way to go green.
+- [sealed5_vectors.rs](tests/sealed5_vectors.rs) reads `contracts/crypto/sealed5-vectors.json`, pinning keys, vault identity, all three object kinds, names, nonces, framing and digests.
+- [chunk_digest_vectors.rs](tests/chunk_digest_vectors.rs) reads `contracts/crypto/chunk-digest-vectors.json`, pinning object sizes and digests at chunk boundaries.
+- [primitives.rs](tests/primitives.rs) reads `contracts/crypto/blake3-vectors.json`, pinning the keyed hash and KDF primitives.
 
-## Arithmetic, not format
-
-`models` ([#1020](https://github.com/srikanth235/centraid/issues/1020), D-1020-P3) is not a format decision and may be changed on their merits — with one exception that is:
-
-- **`models.lock.json`'s pins**: a digest, a byte length and an immutable upstream URL per file. Sizes today: ArcFace 249 MB, CLIP ViT-B/32 606 MB, Whisper tiny.en q8 41 MB, PP-OCRv5 21 MB, YuNet 0.2 MB.
-
-One thing is deliberately absent:
-
-- **the network fetcher**. `models::Fetch` is the seam and `DirectoryFetch` drives every line of `ensure` except the socket; the HTTP implementation belongs to the host that has one.
-
-## What is not here
-
-No consent, no journal, no handler, no policy — `crates/vault` decides, this crate moves bytes. The content store is `crates/blobs`, and the network is the phone core's, through `crates/gateway`'s client.
+`CENTRAID_UPDATE_FIXTURES=1 cargo test -p centraid-media` regenerates these fixtures and still compares the results. Tests also cover authenticated malformed frames, cross-vault substitution, manifest bounds, buffer reuse and oversized inputs.

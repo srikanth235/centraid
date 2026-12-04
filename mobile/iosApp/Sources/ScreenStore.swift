@@ -88,6 +88,7 @@ final class ScreenStore: ObservableObject {
     /// Lock clears run in order across screen instances.
     private var clipboardQueue: [Centraid_Core_V1_EffectRequest] = []
     private var clipboardRunning = false
+    private let libraryCursors = LibraryCursors()
 
     init(core: any ScreenCore, scheduleNotifications: @escaping NotificationScheduler = ScreenStore.scheduleNotifications) {
         self.core = core
@@ -101,6 +102,7 @@ final class ScreenStore: ObservableObject {
         let work = Task {
             Task { [core] in
                 for await update in core.updates { self.apply(update) }
+                await self.libraryCursors.close()
             }
             #if os(iOS)
             Task { [core] in
@@ -465,21 +467,63 @@ final class ScreenStore: ObservableObject {
             answer(request, done)
         case .streamLibrary(let stream)?:
             var landed: UInt32 = 0
+            var progressedBytes: UInt64 = 0
             for need in stream.needs {
                 if Task.isCancelled { break }
+                if need.derivativesOnly {
+                    let derivatives = Centraid_Core_V1_LibraryDerivatives.with {
+                        $0.ref = need.osRef
+                        $0.forHash = need.contentHash
+                        $0.tiers = ["thumb", "preview"]
+                    }
+                    if await PhoneLibrary.derivatives(derivatives, core: core, ownerVaultID: stream.vaultID,
+                                                      version: need.versionToken) {
+                        landed += 1
+                    } else {
+                        await StageDoor.failed(core, owner: stream.vaultID, sourceKey: need.sourceKey,
+                            versionToken: need.versionToken, pairedRole: need.pairedRole, contentHash: need.contentHash, cloudOnly: false)
+                    }
+                    continue
+                }
                 let ask = Centraid_Core_V1_LibraryStage.with {
                     $0.ref = need.osRef
                     $0.mediaType = need.mediaType
                     $0.byteSize = need.size
+                    $0.allowNetwork = need.allowNetwork
+                    $0.sourceKey = need.sourceKey
+                    $0.versionToken = need.versionToken
+                    $0.pairedRole = need.pairedRole
+                    $0.resumeOffset = need.resumeOffset
+                    $0.prefixHash = need.prefixHash
+                    $0.boundaryHash = need.boundaryHash
+                    $0.quantumBytes = need.quantumBytes
+                    $0.streamLane = need.streamLane
                 }
-                let result = await PhoneLibrary.stage(ask, core: core, ownerVaultID: stream.vaultID)
-                if case .ready = result.outcome, result.contentHash == need.contentHash {
+                let result: LibraryStageOutcome
+                if (0...2).contains(ask.streamLane), ask.quantumBytes > 0 {
+                    result = await PhoneLibrary.retainedStage(ask, core: core, ownerVaultID: stream.vaultID, expectedHash: need.contentHash, cursors: libraryCursors)
+                } else if ask.streamLane == 0, ask.quantumBytes == 0 {
+                    result = await PhoneLibrary.stage(ask, core: core, ownerVaultID: stream.vaultID)
+                } else {
+                    result = LibraryStageOutcome()
+                }
+                progressedBytes += result.progressedBytes
+                if result.yielded { continue }
+                if case .ready = result.outcome, need.contentHash.isEmpty || result.contentHash == need.contentHash {
                     landed += 1
+                } else {
+                    await libraryCursors.invalidate(LibraryCursors.key(owner: stream.vaultID, source: need.sourceKey,
+                        ref: need.osRef, version: need.versionToken, role: need.pairedRole, expectedHash: need.contentHash),
+                        allRoles: !need.sourceKey.isEmpty)
+                    let cloudOnly: Bool
+                    if case .inCloud = result.outcome { cloudOnly = true } else { cloudOnly = false }
+                    await StageDoor.failed(core, owner: stream.vaultID, sourceKey: need.sourceKey,
+                        versionToken: need.versionToken, pairedRole: need.pairedRole, contentHash: need.contentHash, cloudOnly: cloudOnly)
                 }
             }
-            answer(request, .libraryStreamed(.with { $0.landed = landed }))
+            answer(request, .libraryStreamed(.with { $0.landed = landed; $0.progressedBytes = progressedBytes }))
         case .libraryDerivatives(let derivatives)?:
-            await PhoneLibrary.derivatives(derivatives, core: core)
+            _ = await PhoneLibrary.derivatives(derivatives, core: core)
             answer(request, done)
         #endif
         // Read the device-only and synchronized secret stores.

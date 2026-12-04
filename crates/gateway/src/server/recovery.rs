@@ -464,6 +464,7 @@ pub fn rebuild_catalog(shared: &Shared) -> Result<RebuildReport, Fault> {
                 }
 
                 state.put_vault(&vault_rec)?;
+                crate::rules::engine::invalidate_catalog(state, &vault, b"catalog rebuild")?;
 
                 let mut present_names = std::collections::BTreeSet::new();
                 let mut verified_names = std::collections::BTreeSet::new();
@@ -486,7 +487,7 @@ pub fn rebuild_catalog(shared: &Shared) -> Result<RebuildReport, Fault> {
                             name: *name,
                             digest: *digest,
                             size: *size,
-                            stored_at_ms: now_ms,
+                            created_at_ms: now_ms,
                             hold,
                             damaged_at_ms: (!*intact).then_some(now_ms),
                         },

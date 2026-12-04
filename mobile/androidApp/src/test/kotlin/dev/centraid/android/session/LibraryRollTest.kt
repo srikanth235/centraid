@@ -20,6 +20,30 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34])
 class LibraryRollTest {
     @Test
+    fun resumeProofReadsOnlyTheFirstAndBoundaryWindowsWithoutMovingTheStream() {
+        val file = java.io.File.createTempFile("centraid-resume", ".bin")
+        try {
+            java.io.RandomAccessFile(file, "rw").use { source ->
+                val offset = 4L * 1024 * 1024
+                source.setLength(offset + 3)
+                source.write(ByteArray(64 * 1024) { 1 })
+                source.seek(offset - 64 * 1024)
+                source.write(ByteArray(64 * 1024) { 2 })
+                source.seek(11)
+                val proof = requireNotNull(LibraryRoll.resumeProof(source.channel, offset))
+                assertEquals(64 * 1024, proof.first.size)
+                assertEquals(64 * 1024, proof.second.size)
+                assertTrue(proof.first.toByteArray().all { it == 1.toByte() })
+                assertTrue(proof.second.toByteArray().all { it == 2.toByte() })
+                assertEquals(11, source.filePointer)
+                assertEquals(null, LibraryRoll.resumeProof(source.channel, offset - 1))
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun freeSpaceDeleteRequiresTheExactBackedUpHashAndSize() {
         val hash = "ab".repeat(32)
 

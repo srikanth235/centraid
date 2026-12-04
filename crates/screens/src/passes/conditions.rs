@@ -9,26 +9,6 @@ use centraid_api_proto::core_v1 as wire;
 
 use super::rule::Rules;
 
-/// Why a pass runs.
-///
-/// | Trigger | Reason | Deadline | Snapshot | Asked |
-/// |---|---|---|---|---|
-/// | the session opened | `SessionOpened` | none | when due | no |
-/// | the app became active | `BecameActive` | none | when due | no |
-/// | a commit landed (debounced) | `AfterCommit` | none | when due | no |
-/// | a camera-roll pass imported | `AfterImport` | none | when due | no |
-/// | the link came back (debounced) | `Connectivity` | none | when due | no |
-/// | a background window | `Scheduled` | the window's | when due | no |
-/// | "Back up now" | `BackUpNow` | none | now | yes |
-/// | the app left the screen | `EnteredBackground` | the grace | now | no |
-/// | a restore finished | `Restored` | none | now | no |
-/// | a gateway was paired | `Paired` | none | now | no |
-///
-/// A snapshot is forced only where the member or the platform is about to stop
-/// looking. **Only "Back up now" is the member asking** (`DrainRequest.asked`,
-/// #1080 A24): it alone lets an original be sealed under MANUAL and a video's
-/// original be sealed off the charger. Leaving the screen and a finished
-/// restore time a snapshot and decide nothing else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Reason {
     SessionOpened,
@@ -57,13 +37,16 @@ impl Reason {
         Self::Paired,
     ];
 
-    /// Take a snapshot now, whether or not one is due. A pass owed a snapshot
-    /// waits for the one running instead of being refused.
     #[must_use]
     pub fn wants_snapshot(self) -> bool {
         matches!(
             self,
-            Self::BackUpNow | Self::EnteredBackground | Self::Restored | Self::Paired
+            Self::AfterCommit
+                | Self::AfterImport
+                | Self::BackUpNow
+                | Self::EnteredBackground
+                | Self::Restored
+                | Self::Paired
         )
     }
 
@@ -71,18 +54,6 @@ impl Reason {
     #[must_use]
     pub fn asked(self) -> bool {
         self == Self::BackUpNow
-    }
-
-    /// The camera roll is walked to its end before the pass, so what the walk
-    /// brings in is in it (R-1029-PH-4). Nothing else walks: an import's own
-    /// pass would walk itself in a loop, and a window or the grace has no time
-    /// for a camera roll.
-    #[must_use]
-    pub fn walks_first(self) -> bool {
-        matches!(
-            self,
-            Self::SessionOpened | Self::BecameActive | Self::BackUpNow
-        )
     }
 }
 
@@ -133,6 +104,7 @@ impl Conditions {
             metered: self.link.metered.unwrap_or(true),
             charging: self.link.charging.unwrap_or(false),
             wants_snapshot: reason.wants_snapshot(),
+            records_only: false,
             // THE WIRE CARRIES THE NEGATION (A3), so proto3's zero value is the
             // complete backup.
             exclude_videos: !self.rules.include_videos,

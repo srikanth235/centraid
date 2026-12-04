@@ -1,5 +1,5 @@
 //! The store the plane writes to and restores from: one destination, through
-//! one synchronous trait (#1080, gateway protocol 1, revised in #1209).
+//! one synchronous trait (#1080, gateway protocol 3, revised in #1243).
 //!
 //! [`Store`] is the protocol's object and head routes as Rust calls, so the
 //! snapshot, retention, restore and drill code runs unchanged against the real
@@ -22,7 +22,7 @@ use centraid_gateway::rules::bundle::HEADER_LEN;
 use centraid_gateway::rules::code::{Code as WireCode, Refusal as WireRefusal};
 use centraid_gateway::rules::engine::{Arrival, Gateway, PutOutcome};
 use centraid_gateway::rules::ids::{
-    Digest as WireDigest, GatewayId, Name as WireName, Secret, Token, VaultId,
+    Digest as WireDigest, GatewayId, Incarnation, Name as WireName, Secret, Token, VaultId,
 };
 use centraid_gateway::rules::limits::{GRACE_MS, LIST_LIMIT, MAX_BUNDLE_BYTES, MAX_NAMES};
 use centraid_gateway::rules::memory::MemoryState;
@@ -69,7 +69,52 @@ pub struct Outgoing {
     pub name: Name,
     /// BLAKE3 of `bytes`.
     pub digest: Digest,
-    pub bytes: Vec<u8>,
+    pub bytes: FrameBytes,
+}
+
+#[derive(Clone)]
+pub struct FrameBytes(std::sync::Arc<FrameAllocation>);
+struct FrameAllocation {
+    bytes: Vec<u8>,
+    _memory: Option<std::sync::Arc<super::content::MemoryBudget>>,
+}
+impl std::fmt::Debug for FrameBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("FrameBytes")
+            .field(&self.0.bytes.len())
+            .finish()
+    }
+}
+impl PartialEq for FrameBytes {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.bytes == other.0.bytes
+    }
+}
+impl Eq for FrameBytes {}
+impl AsRef<[u8]> for FrameBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0.bytes
+    }
+}
+impl std::ops::Deref for FrameBytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        self.as_ref()
+    }
+}
+impl FrameBytes {
+    pub fn owned(bytes: Vec<u8>) -> Self {
+        Self(std::sync::Arc::new(FrameAllocation {
+            bytes,
+            _memory: None,
+        }))
+    }
+    pub fn reserved(bytes: Vec<u8>, memory: super::content::MemoryBudget) -> Self {
+        Self(std::sync::Arc::new(FrameAllocation {
+            bytes,
+            _memory: Some(std::sync::Arc::new(memory)),
+        }))
+    }
 }
 
 impl Outgoing {
@@ -79,13 +124,35 @@ impl Outgoing {
         Self {
             name,
             digest: Digest::of(&bytes),
-            bytes,
+            bytes: FrameBytes::owned(bytes),
+        }
+    }
+
+    pub fn with_memory(name: Name, bytes: Vec<u8>, memory: super::content::MemoryBudget) -> Self {
+        Self {
+            name,
+            digest: Digest::of(&bytes),
+            bytes: FrameBytes::reserved(bytes, memory),
+        }
+    }
+    pub fn with_shared_memory(
+        name: Name,
+        bytes: Vec<u8>,
+        memory: std::sync::Arc<super::content::MemoryBudget>,
+    ) -> Self {
+        Self {
+            name,
+            digest: Digest::of(&bytes),
+            bytes: FrameBytes(std::sync::Arc::new(FrameAllocation {
+                bytes,
+                _memory: Some(memory),
+            })),
         }
     }
 
     /// What this object costs a bundle: its bytes and its frame header.
     #[must_use]
-    pub const fn bundle_bytes(&self) -> u64 {
+    pub fn bundle_bytes(&self) -> u64 {
         (self.bytes.len() as u64).saturating_add(FRAME_HEADER_BYTES)
     }
 }
@@ -117,10 +184,40 @@ impl FrameAnswer {
     }
 }
 
+struct BoundedObject {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl Write for BoundedObject {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "the stored object exceeds its reader's bound",
+            ));
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// One destination's object and head routes.
 pub trait Store {
     /// The gateway this store reaches. Confirmations are filed under it.
     fn gateway_id(&self) -> &str;
+    fn catalog(
+        &self,
+        _known: Option<centraid_gateway::rules::wire::CatalogVersion>,
+    ) -> Result<Option<centraid_gateway::rules::wire::CatalogView>, StoreError> {
+        Ok(None)
+    }
+
+    fn incarnation(&self) -> Result<[u8; 16], StoreError>;
 
     /// Whether this store is currently reaching the gateway through a relay rather than a direct
     /// LAN or hole-punched P2P path.
@@ -153,6 +250,22 @@ pub trait Store {
     /// # Errors
     /// [`StoreError::Missing`] for a name the destination does not hold.
     fn get(&self, name: &Name, sink: &mut dyn Write) -> Result<u64, StoreError>;
+
+    fn get_owned(&self, name: &Name) -> Result<Vec<u8>, StoreError> {
+        let mut bytes = Vec::new();
+        self.get(name, &mut bytes)?;
+        Ok(bytes)
+    }
+
+    fn get_owned_bounded(&self, name: &Name, max_bytes: usize) -> Result<Vec<u8>, StoreError> {
+        let limit = max_bytes.min(centraid_media::sealed::MAX_OBJECT_BYTES);
+        let mut sink = BoundedObject {
+            bytes: Vec::with_capacity(limit),
+            limit,
+        };
+        self.get(name, &mut sink)?;
+        Ok(sink.bytes)
+    }
 
     /// Ask the destination to hash one stored object against its recorded digest and mark the
     /// name damaged if they differ (decision 34). Signed by the vault key, so a token alone
@@ -221,6 +334,35 @@ pub trait Store {
             let mut bytes = Vec::new();
             match self.get(name, &mut bytes) {
                 Ok(_) => {
+                    each(name, &bytes)?;
+                    handed += 1;
+                }
+                Err(StoreError::Missing(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(handed)
+    }
+
+    /// As [`Store::get_many`], refusing any object above the reader's bound
+    /// before allocating its body. The default uses bounded single-object reads.
+    ///
+    /// # Errors
+    /// As [`Store::get_many`].
+    fn get_many_bounded(
+        &self,
+        names: &[Name],
+        max_object_bytes: usize,
+        each: &mut dyn FnMut(&Name, &[u8]) -> std::io::Result<()>,
+    ) -> Result<usize, StoreError> {
+        let mut seen = BTreeSet::new();
+        let mut handed = 0;
+        for name in names {
+            if !seen.insert(*name) {
+                continue;
+            }
+            match self.get_owned_bounded(name, max_object_bytes) {
+                Ok(bytes) => {
                     each(name, &bytes)?;
                     handed += 1;
                 }
@@ -358,7 +500,7 @@ pub struct ObjectEntry {
     pub name: Name,
     pub size: u64,
     pub digest: Digest,
-    pub stored_at_ms: u64,
+    pub created_at_ms: u64,
 }
 
 /// What the gateway found when asked to check one name (decision 34).
@@ -609,7 +751,7 @@ pub fn object_of_view(entry: &WireObjectEntry) -> ObjectEntry {
         name: plane_name(&entry.name),
         size: entry.size,
         digest: plane_digest(&entry.digest),
-        stored_at_ms: unsigned(entry.stored_at_ms),
+        created_at_ms: unsigned(entry.created_at_ms),
     }
 }
 
@@ -844,6 +986,15 @@ pub struct MemoryStore {
     epoch: u64,
 }
 
+fn memory_incarnation() -> Incarnation {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let value = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let digest = blake3::hash(&value.to_be_bytes());
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest.as_bytes()[..16]);
+    Incarnation::from_bytes(bytes)
+}
+
 impl MemoryStore {
     /// A gateway named `gateway_id`, with one vault paired at writer epoch 1.
     #[must_use]
@@ -853,7 +1004,7 @@ impl MemoryStore {
         let id_bytes = blake3::derive_key("centraid memory store identity", gateway_id.as_bytes());
         let identity = SigningKey::from_bytes(&id_bytes);
         let mut shared = Shared {
-            gateway: Gateway::new(MemoryState::default(), gid, nonce_key),
+            gateway: Gateway::new(MemoryState::default(), gid, nonce_key, memory_incarnation()),
             gateway_id: gid,
             nonce_key,
             bytes: BTreeMap::new(),
@@ -1062,7 +1213,7 @@ impl MemoryStore {
     pub fn roll_back(&self, checkpoint: &Checkpoint) {
         let mut shared = self.lock();
         let (gid, key) = (shared.gateway_id, shared.nonce_key);
-        shared.gateway = Gateway::new(checkpoint.state.clone(), gid, key);
+        shared.gateway = Gateway::new(checkpoint.state.clone(), gid, key, memory_incarnation());
         shared.bytes = checkpoint.bytes.clone();
     }
 
@@ -1111,6 +1262,21 @@ impl MemoryStore {
 }
 
 impl Store for MemoryStore {
+    fn catalog(
+        &self,
+        known: Option<centraid_gateway::rules::wire::CatalogVersion>,
+    ) -> Result<Option<centraid_gateway::rules::wire::CatalogView>, StoreError> {
+        self.lock()
+            .gateway
+            .catalog(&self.vault, &self.token, known.as_ref())
+            .map(Some)
+            .map_err(|fault| fault_error(fault, None))
+    }
+
+    fn incarnation(&self) -> Result<[u8; 16], StoreError> {
+        let shared = self.lock();
+        Ok(*shared.gateway.info(shared.now_ms()).incarnation.as_bytes())
+    }
     fn gateway_id(&self) -> &str {
         &self.gateway_id
     }
@@ -1153,7 +1319,7 @@ impl Store for MemoryStore {
         let Shared { gateway, bytes, .. } = &mut *shared;
         let outcomes = gateway
             .put_bundle(&vault, &self.token, &arrivals, now_ms, |index| {
-                bytes.insert((vault, arrivals[index].name), parts[index].bytes.clone());
+                bytes.insert((vault, arrivals[index].name), parts[index].bytes.to_vec());
                 Ok(())
             })
             .map_err(|fault| fault_error(fault, None))?;
@@ -1226,25 +1392,28 @@ impl Store for MemoryStore {
         names: &[Name],
         each: &mut dyn FnMut(&Name, &[u8]) -> std::io::Result<()>,
     ) -> Result<usize, StoreError> {
+        self.get_many_bounded(names, centraid_media::sealed::MAX_OBJECT_BYTES, each)
+    }
+
+    fn get_many_bounded(
+        &self,
+        names: &[Name],
+        max_object_bytes: usize,
+        each: &mut dyn FnMut(&Name, &[u8]) -> std::io::Result<()>,
+    ) -> Result<usize, StoreError> {
         let asked: Vec<WireName> = names.iter().map(wire_name).collect();
-        let answer: Vec<(Name, Vec<u8>)> = {
+        let answer: Vec<Name> = {
             let mut shared = self.lock();
             let plan = shared
                 .gateway
                 .fetch(&self.vault, &self.token, &asked)
                 .map_err(|fault| fault_error(fault, None))?;
             shared.counts.fetches += 1;
-            plan.iter()
-                .filter_map(|record| {
-                    shared
-                        .bytes
-                        .get(&(self.vault, record.name))
-                        .map(|data| (plane_name(&record.name), data.clone()))
-                })
-                .collect()
+            plan.iter().map(|record| plane_name(&record.name)).collect()
         };
-        for (name, bytes) in &answer {
-            each(name, bytes)?;
+        for name in &answer {
+            let bytes = self.get_owned_bounded(name, max_object_bytes)?;
+            each(name, &bytes)?;
         }
         Ok(answer.len())
     }
@@ -1414,5 +1583,52 @@ impl Store for MemoryStore {
             ctx.generation = generation;
         }
         Ok(undone.undone)
+    }
+}
+
+#[cfg(test)]
+mod bounded_tests {
+    use super::{MemoryStore, Name, Outgoing, Store};
+
+    #[test]
+    fn bounded_fetch_delivers_unique_held_names_and_refuses_oversized_bodies() {
+        let store = MemoryStore::new("bounded-fetch");
+        let short = Name::from_bytes([1; 32]);
+        let large = Name::from_bytes([2; 32]);
+        let missing = Name::from_bytes([3; 32]);
+        let parts = [
+            Outgoing::of(short, vec![4; 8]),
+            Outgoing::of(large, vec![5; 9]),
+        ];
+        assert!(
+            store
+                .bundle(&parts)
+                .expect("stored")
+                .iter()
+                .all(|(_, answer)| answer.acknowledged())
+        );
+        let mut received = Vec::new();
+        assert_eq!(
+            store
+                .get_many_bounded(&[missing, short, short], 8, &mut |name, bytes| {
+                    received.push((*name, bytes.to_vec()));
+                    Ok(())
+                })
+                .expect("bounded fetch"),
+            1
+        );
+        assert_eq!(received, [(short, vec![4; 8])]);
+        assert_eq!(store.fetches(), 1);
+        received.clear();
+        assert!(
+            store
+                .get_many_bounded(&[short, large], 8, &mut |name, bytes| {
+                    received.push((*name, bytes.to_vec()));
+                    Ok(())
+                })
+                .is_err()
+        );
+        assert_eq!(received, [(short, vec![4; 8])]);
+        assert_eq!(store.fetches(), 2);
     }
 }

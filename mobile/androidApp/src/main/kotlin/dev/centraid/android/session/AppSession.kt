@@ -253,6 +253,7 @@ internal object AppSession {
             val going = state.value
             state.value = null
             going?.let {
+                it.effects.closeLibraryReaders()
                 it.scope.cancel()
                 it.core.close()
             }
@@ -317,6 +318,7 @@ internal object AppSession {
         val effects = ShellEffects(context, core, screens, scope)
         rooms.shellEffectPerformer = effects::performShell
         rooms.followReadPerformer = effects::performFollow
+        rooms.followPassAccepted = effects::followAccepted
         val modelsDir = dev.centraid.android.kit.ChatModelStore.directory(context).path
         val cacheDir = dev.centraid.android.kit.ChatModelStore.cacheDirectory(context).path
         dev.centraid.android.kit.ModelFileTransfer.onProgress = { transfer, done, waiting ->

@@ -213,6 +213,18 @@ impl Target for WireTarget {
         self.stranger().pair(request).await.map_err(failure)
     }
 
+    async fn catalog(
+        &mut self,
+        token: &Token,
+        vault: &VaultId,
+        known: Option<centraid_gateway::rules::wire::CatalogVersion>,
+    ) -> Result<centraid_gateway::rules::wire::CatalogView, Failure> {
+        self.phone(token)
+            .catalog(vault, known)
+            .await
+            .map_err(failure)
+    }
+
     async fn head(&mut self, token: &Token, vault: &VaultId) -> Result<HeadView, Failure> {
         self.phone(token).head(vault).await.map_err(failure)
     }
@@ -444,6 +456,7 @@ named_over_the_wire!(
     a_signed_delete_frees_a_damaged_name_and_a_token_alone_cannot,
     the_extremes_of_every_number_are_refused_without_a_fault,
     a_claim_or_read_grant_for_another_gateway_or_vault_moves_nothing,
+    young_objects_survive_delete,
 );
 
 /// Every name in `NAMED` has a test above.

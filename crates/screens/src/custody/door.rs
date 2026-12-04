@@ -216,6 +216,7 @@ pub struct MintedToken {
 /// The newest backup a restore could read for a vault, when it cannot prove it holds the newest.
 #[derive(Clone, PartialEq, Eq)]
 pub struct UnprovenAt {
+    pub consent: Option<wire::RestoreConsent>,
     pub index: u32,
     /// When it was taken, the backup device's record.
     pub taken_at_ms: i64,
@@ -226,6 +227,7 @@ pub struct UnprovenAt {
 /// One vault whose newest backup would not open and whose older one does.
 #[derive(Clone, PartialEq, Eq)]
 pub struct OfferAt {
+    pub consent: Option<wire::RestoreConsent>,
     pub index: u32,
     pub newest_taken_at_ms: i64,
     pub offered_taken_at_ms: i64,
@@ -381,6 +383,7 @@ pub fn restore_answer(response: &wire::RestoreResponse) -> RestoreAnswer {
             .older_offers
             .iter()
             .map(|offer| OfferAt {
+                consent: offer.consent.clone(),
                 index: offer.index,
                 newest_taken_at_ms: offer.newest_taken_at_ms,
                 offered_taken_at_ms: offer.offered_taken_at_ms,
@@ -391,6 +394,7 @@ pub fn restore_answer(response: &wire::RestoreResponse) -> RestoreAnswer {
             .unproven_newest
             .iter()
             .map(|newest| UnprovenAt {
+                consent: newest.consent.clone(),
                 index: newest.index,
                 taken_at_ms: newest.taken_at_ms,
                 label: newest.label.clone(),

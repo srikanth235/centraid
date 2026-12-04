@@ -326,13 +326,6 @@ pub struct Vault {
     /// ([`Vault::sweep_unclaimed_files`]): the batches of a pass resume from it by name, and it
     /// is dropped when the pass ends, so no batch lists the library again.
     pub(crate) sweep_listing: RefCell<Option<Vec<String>>>,
-    /// True from open until the first snapshot has been taken from this handle: the file may have
-    /// been closed (checkpointed, `PRAGMA optimize`d) behind the core's back since the last
-    /// snapshot, so that snapshot reads every range ([`crate::backup::snapshot`]).
-    pub(crate) fresh_open: Cell<bool>,
-    /// Tracks whether any blob, renter, or entity purge timestamp changed since the last
-    /// snapshot's blob scan so non-blob incremental snapshots reuse `prior.blobs` in O(1).
-    pub(crate) blob_track: Cell<crate::backup::snapshot::BlobSnapshotTrack>,
 }
 
 impl Vault {
@@ -502,7 +495,11 @@ impl Vault {
 
         Self::apply_pragmas(&connection)?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        quick_check(&connection)?;
+        if !crate::backup::snapshot::matches_disk_mark(&path) {
+            #[cfg(feature = "backup-test-support")]
+            crate::testdoor::record_backup_open_quick_check(&path);
+            quick_check(&connection)?;
+        }
         crate::stage::reached(crate::stage::Stage::QuickChecked)?;
 
         if found < head_version() {
@@ -616,7 +613,7 @@ impl Vault {
     ///   this phone: SQLite overwrites the content of a deleted row with zeros as it frees the
     ///   cell, so the text of a purged item is not left in the free pages of the file or of its
     ///   WAL. (The search index keeps words in segments a delete only marks; a purge merges them,
-    ///   [`crate::index::compact`].) It dirties a few more ranges for the next snapshot to
+    ///   [`crate::index::merge`].) It dirties a few more ranges for the next snapshot to
     ///   upload; that is the price of the promise.
     ///
     /// `page_size` and `auto_vacuum` are NOT here: both are header properties
@@ -676,21 +673,7 @@ impl Vault {
             words: crate::words::Words::default(),
             blobs: None,
             sweep_listing: RefCell::new(None),
-            fresh_open: Cell::new(true),
-            blob_track: Cell::new(crate::backup::snapshot::BlobSnapshotTrack::fresh()),
         })
-    }
-
-    pub(crate) fn bump_blob_generation(&self) {
-        let mut track = self.blob_track.get();
-        track.generation = track.generation.wrapping_add(1);
-        self.blob_track.set(track);
-    }
-
-    pub(crate) fn data_version(&self) -> Result<i64> {
-        Ok(self
-            .connection()
-            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
     }
 
     /// ATTACH THE LOCAL CONTENT STORE. Without one, this vault can hold text
@@ -956,6 +939,8 @@ impl Held {
             && let Some(connection) = slot.as_ref()
         {
             crate::index::optimize(connection);
+            // A failed advisory close leaves an older mark, so the next capture verifies the file.
+            let _ = crate::backup::snapshot::prepare_close(connection);
         }
     }
 
@@ -1376,12 +1361,33 @@ mod tests {
             })
             .collect();
         names.sort();
-        assert!(
-            names
-                .iter()
-                .all(|name| name.starts_with("vault.db") || name.starts_with("vault.index.db")),
-            "no file other than the vault, its index file and their sidecars: {names:?}"
+        let state_path = crate::backup::state::DeviceState::path_for(&path);
+        let state_name = state_path
+            .file_name()
+            .expect("state file name")
+            .to_string_lossy();
+        let state =
+            Connection::open_with_flags(&state_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .expect("derived state");
+        state
+            .pragma_update(None, "wal_autocheckpoint", 0)
+            .expect("manual checkpoint");
+        assert_eq!(
+            state
+                .query_row("PRAGMA application_id", [], |row| row.get::<_, i64>(0))
+                .expect("state identity"),
+            crate::backup::state::STATE_APPLICATION_ID
         );
+        assert_eq!(state.query_row("SELECT count(*) FROM sqlite_schema WHERE name IN('vault','entity','note','locker_item','locker_item_field','revision')",[],|row|row.get::<_,i64>(0)).expect("state tables"),0,"the ledger is not a plaintext vault copy");
+        assert!(
+            names.iter().all(|name| name.starts_with("vault.db")
+                || name.starts_with("vault.index.db")
+                || ["", "-wal", "-shm", "-journal"]
+                    .iter()
+                    .any(|suffix| name == &format!("{state_name}{suffix}"))),
+            "unexpected migration copy: {names:?}"
+        );
+        drop(state);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

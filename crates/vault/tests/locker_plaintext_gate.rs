@@ -365,34 +365,66 @@ fn nothing_the_vault_serves_indexes_notifies_or_backs_up_carries_locker_plaintex
 
     // 4. The backup snapshot, sealed and opened.
     {
-        use centraid_media::sealed::{self, BackupKeys, Class, Digest};
-        use centraid_vault::backup::directory::Directory;
+        use centraid_media::sealed::{self, BackupKeys};
+        use centraid_vault::backup::engine::{Env, GatewayPass, Policy, Step};
         use centraid_vault::backup::snapshot::{self, Options};
-        use centraid_vault::backup::staging::Staging;
-        use centraid_vault::backup::state::DeviceState;
+        use centraid_vault::backup::state::{DeviceState, Gateway};
+        use centraid_vault::backup::store::{MemoryStore, Store};
+        use centraid_vault::backup::tree;
 
-        let keys = BackupKeys::from_root(&[0x5a; 32]);
+        let keys = BackupKeys::from_root(&[0x5a; 32], &[0x41; 32]);
         let state = DeviceState::open_beside(vault.path()).expect("a device state");
-        let staging =
-            Staging::open(w.scratch.join("vault.staging"), 512 * 1024 * 1024).expect("staging");
-        let directory = Directory::new(Vec::new()).expect("a directory");
-        snapshot::take(vault, &keys, &state, &staging, &directory, Options::at(1))
-            .expect("a snapshot");
-        let staged = state.staged_all().expect("the staged ranges");
-        assert!(staged.len() > 1);
-        for row in &staged {
-            let object = std::fs::read(&row.path).expect("the object reads");
-            planted.silent("a sealed snapshot range", &object);
-            let plain = sealed::open_checked(
-                &keys,
-                &row.name,
-                Class::Records,
-                Some(&Digest::of(&object)),
+        let store = MemoryStore::new("desk");
+        state
+            .add_gateway(&Gateway::paired(
+                "desk".into(),
+                Vec::new(),
                 None,
-                &object,
-            )
-            .expect("the range opens");
+                false,
+                "Desk".into(),
+                store.epoch(),
+                1,
+            ))
+            .expect("pairs");
+        let taken = snapshot::take_streaming(vault, &keys, &state, &store, Options::at(1))
+            .expect("snapshot");
+        let root = tree::root_of(&state, &taken.root).expect("root");
+        let ranges = tree::ranges_of(&state, &root).expect("ranges");
+        assert!(ranges.len() > 1);
+        for reference in ranges {
+            let mut object = Vec::new();
+            store.get(&reference.name, &mut object).expect("object");
+            planted.silent("a sealed snapshot range", &object);
+            let plain = sealed::open_records(&keys, &reference, &object).expect("range opens");
             planted.silent("an opened snapshot range", &plain);
+        }
+        let env = Env::new(vault, &keys, &state, Policy::WIFI, 1);
+        let mut pass = GatewayPass::new(&env, &store).expect("pass");
+        let mut done = false;
+        for _ in 0..10000 {
+            match pass.step().expect("step") {
+                Step::Done => {
+                    done = true;
+                    break;
+                }
+                Step::Stopped(why) => panic!("backup stopped: {why:?}"),
+                _ => {}
+            }
+        }
+        assert!(done);
+        for (name, object) in store.contents() {
+            planted.silent("a sealed backup object", &object);
+            let _ = name;
+        }
+        for entry in tree::entries_of(&state, &root.blob_set_root).expect("blob set") {
+            if entry.size > sealed::CHUNK_BYTES as u64 {
+                continue;
+            }
+            let name = sealed::chunk_name(&keys, &entry.h);
+            let mut object = Vec::new();
+            store.get(&name, &mut object).expect("blob chunk");
+            let plain = sealed::open_blob_chunk(&keys, &entry.h, &object).expect("chunk opens");
+            planted.silent("an opened backup blob", &plain);
         }
     }
 

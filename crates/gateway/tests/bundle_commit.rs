@@ -1,5 +1,5 @@
 //! A BUNDLE COMMITS IN ONE TRANSACTION, AND A CRASH LEAVES ONLY AN ORPHAN PACK
-//! (`CGW4`, #1209, #1212, spec §4; #1191, B7, E14).
+//! (`CGW5`, #1209, #1212, spec §4; #1191, B7, E14).
 //!
 //! Each `POST bundle` streams valid frames into one staged packfile, `fsync`s
 //! it once, renames it into `packs/<vault>/<pack>.pack`, and commits all
@@ -59,6 +59,21 @@ async fn a_bundle_commits_in_one_transaction() {
     let frames: Vec<Frame> = (0..5)
         .map(|index| frame(&format!("part {index}")))
         .collect();
+    let journal = dir
+        .path()
+        .join("packs")
+        .join(vault.hex())
+        .join("state.journal");
+    let journal_lines = || {
+        std::fs::read_to_string(&journal)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|entry| entry["kind"] == "unhold")
+            .collect::<Vec<_>>()
+    };
+    let prior_journal = journal_lines().len();
+    let prior_bytes = std::fs::metadata(&journal).map_or(0, |entry| entry.len());
     let before = begun();
     let answer = phone.bundle(&vault, &frames).await.expect("stores");
     assert_eq!(answer.stored(), 5, "{answer:?}");
@@ -69,6 +84,23 @@ async fn a_bundle_commits_in_one_transaction() {
         "one packfile on disk"
     );
 
+    let entries = journal_lines();
+    assert_eq!(entries.len() - prior_journal, 1);
+    let expected_bytes =
+        serde_json::to_vec(&centraid_gateway::server::recovery::JournalEntry::Unhold {
+            names: Some(frames.iter().map(|frame| frame.name).collect()),
+        })
+        .unwrap()
+        .len() as u64
+            + 1;
+    assert_eq!(
+        std::fs::metadata(&journal).unwrap().len() - prior_bytes,
+        expected_bytes
+    );
+    assert_eq!(
+        entries.last().unwrap()["names"].as_array().unwrap().len(),
+        frames.len()
+    );
     let before = begun();
     let answer = phone.bundle(&vault, &frames).await.expect("answers");
     assert_eq!(answer.there(), 5);
@@ -77,6 +109,11 @@ async fn a_bundle_commits_in_one_transaction() {
         gateway.shared().store().pack_files().expect("lists").len(),
         1,
         "early dedup created no redundant packfile"
+    );
+    assert_eq!(journal_lines().len(), entries.len());
+    assert_eq!(
+        std::fs::metadata(&journal).unwrap().len(),
+        prior_bytes + expected_bytes
     );
     gateway.shutdown().await;
 }
@@ -284,6 +321,7 @@ async fn a_faulting_bundle_rolls_back_cleanly_and_heals_on_retry() {
 
     // Fault on the 2nd object inside the single bundle transaction: the whole
     // transaction rolls back and the new packfile is unlinked.
+    let catalog_before = phone.catalog(&vault, None).await.unwrap().version;
     gateway.shared().store().knobs().fail_commit(2);
     let both = [healing.clone(), other.clone()];
     assert!(
@@ -291,6 +329,10 @@ async fn a_faulting_bundle_rolls_back_cleanly_and_heals_on_retry() {
         "the fault surfaces as an error"
     );
     gateway.shared().store().knobs().fail_commit(0);
+    assert_eq!(
+        phone.catalog(&vault, None).await.unwrap().version,
+        catalog_before
+    );
 
     assert_eq!(
         gateway.shared().store().pack_files().expect("lists").len(),

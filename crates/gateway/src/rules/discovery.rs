@@ -1,7 +1,7 @@
 //! Per-gateway 24-words-only encrypted Pkarr discovery slots (`CD2`).
 //!
 //! From a vault's backup key `k_backup` (derived solely from the member's
-//! 24-word recovery phrase) and a slot index `0..MAX_DISCOVERY_SLOTS`, the
+//! 24-word recovery phrase) and a slot index `0`, the
 //! phone derives a deterministic Ed25519 Pkarr keypair and symmetric
 //! XChaCha20-Poly1305 key. Each paired gateway occupies one compact binary
 //! slot (never carrying bearer tokens or pairing secrets) so a new phone with
@@ -22,8 +22,7 @@ pub const DISCOVERY_MAGIC: &[u8; 3] = b"CD2";
 /// Current discovery slot schema version.
 pub const DISCOVERY_VERSION: u8 = 2;
 
-/// Number of independent per-gateway discovery slots (`0..8`).
-pub const MAX_DISCOVERY_SLOTS: u8 = 8;
+pub const MAX_DISCOVERY_SLOTS: u8 = 1;
 
 /// Strict `< 1,000`-byte Pkarr `SignedPacket` wire budget.
 pub const MAX_DISCOVERY_PACKET_BYTES: usize = 1_000;
@@ -70,7 +69,7 @@ pub enum DiscoveryError {
     InvalidBase64,
 }
 
-/// Derive the 32-byte Ed25519 signing seed for discovery `slot` (`0..8`).
+/// Derive the 32-byte Ed25519 signing seed for discovery `slot` (`0`).
 #[must_use]
 pub fn slot_sign_seed(k_backup: &[u8; 32], slot: u8) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new_derive_key(SIGN_CTX);
@@ -396,14 +395,12 @@ mod tests {
     }
 
     #[test]
-    fn slot_keys_are_deterministic_and_distinct_per_slot_and_vault() {
+    fn slot_zero_keys_are_deterministic_and_distinct_per_vault() {
         let k1 = [0x10; 32];
         let k2 = [0x20; 32];
         assert_eq!(slot_sign_seed(&k1, 0), slot_sign_seed(&k1, 0));
         assert_eq!(slot_seal_key(&k1, 0), slot_seal_key(&k1, 0));
         assert_ne!(slot_sign_seed(&k1, 0), slot_seal_key(&k1, 0));
-        assert_ne!(slot_public_key(&k1, 0), slot_public_key(&k1, 1));
-        assert_ne!(slot_seal_key(&k1, 0), slot_seal_key(&k1, 1));
         assert_ne!(slot_public_key(&k1, 0), slot_public_key(&k2, 0));
     }
 
@@ -412,17 +409,17 @@ mod tests {
         let k_backup = [0x55; 32];
         let other_key = [0x66; 32];
         let nonce = [0x99; 24];
-        let slot = sample_slot(3);
+        let slot = sample_slot(0);
 
         let sealed = seal_discovery_slot(&k_backup, nonce, &slot).expect("seals");
         assert!(sealed.starts_with(b"CD2"));
-        assert_eq!(open_discovery_slot(&k_backup, 3, &sealed), Ok(slot));
+        assert_eq!(open_discovery_slot(&k_backup, 0, &sealed), Ok(slot));
         assert_eq!(
-            open_discovery_slot(&k_backup, 4, &sealed),
-            Err(DiscoveryError::DecryptionFailed)
+            open_discovery_slot(&k_backup, 1, &sealed),
+            Err(DiscoveryError::InvalidSlot(1))
         );
         assert_eq!(
-            open_discovery_slot(&other_key, 3, &sealed),
+            open_discovery_slot(&other_key, 0, &sealed),
             Err(DiscoveryError::DecryptionFailed)
         );
 
@@ -430,12 +427,12 @@ mod tests {
         let last = tampered.len() - 1;
         tampered[last] ^= 0x80;
         assert_eq!(
-            open_discovery_slot(&k_backup, 3, &tampered),
+            open_discovery_slot(&k_backup, 0, &tampered),
             Err(DiscoveryError::DecryptionFailed)
         );
 
         assert_eq!(
-            open_discovery_slot(&k_backup, 3, b"BAD"),
+            open_discovery_slot(&k_backup, 0, b"BAD"),
             Err(DiscoveryError::MalformedEnvelope)
         );
     }
@@ -443,10 +440,10 @@ mod tests {
     #[test]
     fn invalid_slot_and_version_are_refused() {
         let k_backup = [0x55; 32];
-        let mut bad_slot = sample_slot(8);
+        let mut bad_slot = sample_slot(1);
         assert_eq!(
             seal_discovery_slot(&k_backup, [0x11; 24], &bad_slot),
-            Err(DiscoveryError::InvalidSlot(8))
+            Err(DiscoveryError::InvalidSlot(1))
         );
         bad_slot.slot = 0;
         bad_slot.v = 99;

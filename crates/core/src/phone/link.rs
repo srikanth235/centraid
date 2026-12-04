@@ -1,4 +1,4 @@
-//! THE LINK TO A GATEWAY (#1080 rulings 1, 7): the phone's pinned HTTPS
+//! THE LINK TO A GATEWAY (#1243): the phone's authenticated QUIC
 //! client, and the backup plane's [`Store`] over it.
 //!
 //! `centraid_vault::backup` is written against one synchronous trait so the
@@ -409,6 +409,23 @@ impl GatewayStore {
 }
 
 impl Store for GatewayStore {
+    fn catalog(
+        &self,
+        known: Option<centraid_gateway::rules::wire::CatalogVersion>,
+    ) -> std::result::Result<Option<centraid_gateway::rules::wire::CatalogView>, StoreError> {
+        self.check_transfer()?;
+        self.runtime
+            .block_on(self.client.catalog(&self.vault, known))
+            .map(Some)
+            .map_err(|error| self.store_error(error))
+    }
+
+    fn incarnation(&self) -> std::result::Result<[u8; 16], StoreError> {
+        self.check_transfer()?;
+        let info = self.runtime.block_on(self.probe())?;
+        self.check_transfer()?;
+        Ok(*info.incarnation.as_bytes())
+    }
     fn gateway_id(&self) -> &str {
         &self.gateway_id
     }
@@ -441,7 +458,7 @@ impl Store for GatewayStore {
             .map(|part| Part {
                 name: wire_name(&part.name),
                 digest: wire_digest(&part.digest),
-                source: Source::Bytes(bytes::Bytes::copy_from_slice(&part.bytes)),
+                source: Source::Bytes(bytes::Bytes::from_owner(part.bytes.clone())),
             })
             .collect();
         let answer = self
@@ -464,14 +481,40 @@ impl Store for GatewayStore {
     }
 
     fn get(&self, name: &Name, sink: &mut dyn Write) -> std::result::Result<u64, StoreError> {
+        let bytes = self.get_owned(name)?;
+        sink.write_all(&bytes)?;
+        Ok(bytes.len() as u64)
+    }
+
+    fn get_owned(&self, name: &Name) -> std::result::Result<Vec<u8>, StoreError> {
         self.check_transfer()?;
         let bytes = self
             .runtime
             .block_on(self.client.get(&self.vault, &wire_name(name), None))
             .map_err(|error| self.missing_or(name, error))?;
         self.check_transfer()?;
-        sink.write_all(&bytes)?;
-        Ok(bytes.len() as u64)
+        Ok(bytes)
+    }
+
+    fn get_owned_bounded(
+        &self,
+        name: &Name,
+        max_bytes: usize,
+    ) -> std::result::Result<Vec<u8>, StoreError> {
+        self.check_transfer()?;
+        let bytes = self
+            .runtime
+            .block_on(self.client.get_bounded(
+                &self.vault,
+                &wire_name(name),
+                u64::try_from(max_bytes).unwrap_or(u64::MAX),
+            ))
+            .map_err(|error| match error {
+                ClientError::Protocol(detail) => StoreError::Damaged(detail),
+                other => self.missing_or(name, other),
+            })?;
+        self.check_transfer()?;
+        Ok(bytes)
     }
 
     fn get_range(
@@ -516,6 +559,30 @@ impl Store for GatewayStore {
                 each(&plane_name(&frame.name), &frame.bytes)
             }))
             .map_err(|error| self.store_error(error))
+    }
+
+    fn get_many_bounded(
+        &self,
+        names: &[Name],
+        max_object_bytes: usize,
+        each: &mut dyn FnMut(&Name, &[u8]) -> std::io::Result<()>,
+    ) -> std::result::Result<usize, StoreError> {
+        self.check_transfer()?;
+        let asked: Vec<WireName> = names.iter().map(wire_name).collect();
+        self.runtime
+            .block_on(self.client.fetch_each_bounded(
+                &self.vault,
+                &asked,
+                u64::try_from(max_object_bytes).unwrap_or(u64::MAX),
+                |frame| {
+                    self.checkpoint().map_err(std::io::Error::other)?;
+                    each(&plane_name(&frame.name), &frame.bytes)
+                },
+            ))
+            .map_err(|error| match error {
+                ClientError::Protocol(detail) => StoreError::Damaged(detail),
+                other => self.store_error(other),
+            })
     }
 
     fn head(&self) -> std::result::Result<Option<Head>, StoreError> {
@@ -774,12 +841,6 @@ pub enum Unreached {
     Untrusted,
 }
 
-/// The first of `gateways`, in pairing order, that answers `info` as itself: the head of
-/// [`reach_all`]'s fleet. When none does, whether any machine answered that is not the pinned
-/// gateway.
-///
-/// # Errors
-/// The device state's refusal.
 pub fn reach(
     gateways: &[Gateway],
     state: &DeviceState,
@@ -796,39 +857,23 @@ pub fn reach(
     Ok(fleet.reached.into_iter().next().ok_or(unreached))
 }
 
-/// Every paired gateway a pass found: those that answered as themselves, and for the rest
-/// whether they were silent or another machine answered. Every paired gateway is fed in a pass
-/// (#1188, B1), so none is skipped for another having answered.
 pub struct Fleet {
-    /// Pairing order, a gateway that refused this phone's token last.
     pub reached: Vec<Reached>,
     pub silent: Vec<String>,
     pub untrusted: Vec<String>,
-    /// Gateways that run a protocol below this build's: the member updates them.
     pub too_old: Vec<String>,
-    /// Gateways the shell handed no token for (E12): they are marked to pair again and left out.
     pub pair_again: Vec<String>,
 }
 
-/// The one cap on asking a fleet whether it is there: a dead gateway costs this much of a pass
-/// and no more, whatever its addresses and however many gateways are paired.
 pub const REACH_CAP: std::time::Duration = std::time::Duration::from_secs(12);
 
-/// How one gateway answered a probe.
 enum Probe {
-    Answered(i64),
+    Answered { time_ms: i64, incarnation: [u8; 16] },
     Untrusted,
     Old,
     Silent,
 }
 
-/// Ask every gateway `info` **at once**, under one overall cap ([`REACH_CAP`]): a gateway
-/// that is asleep costs the cap, not a turn in a queue the healthy one waits in. A gateway
-/// this phone was superseded at is left out (its writes are refused and its reads have nothing
-/// a pass needs), and so is one the shell holds no token for (it is marked to pair again).
-///
-/// # Errors
-/// The device state's refusal.
 pub fn reach_all(
     gateways: &[Gateway],
     state: &DeviceState,
@@ -839,10 +884,6 @@ pub fn reach_all(
     reach_all_capped(gateways, state, tokens, identity, runtime, REACH_CAP)
 }
 
-/// [`reach_all`] under `cap`, for a test that does not wait for the product's.
-///
-/// # Errors
-/// As [`reach_all`].
 pub fn reach_all_capped(
     gateways: &[Gateway],
     state: &DeviceState,
@@ -858,133 +899,131 @@ pub fn reach_all_capped(
         too_old: Vec::new(),
         pair_again: Vec::new(),
     };
-    let mut ordered: Vec<&Gateway> = gateways
-        .iter()
-        .filter(|gateway| gateway.reach != Reach::Moved)
-        .collect();
-    ordered.sort_by_key(|gateway| gateway.reach == Reach::PairAgain);
-    let mut asking: Vec<(&Gateway, GatewayStore)> = Vec::new();
-    for gateway in ordered {
-        let store = if let Some(token) = tokens.get(&gateway.gateway_id) {
-            GatewayStore::for_gateway(gateway, *token, identity, runtime)?
-        } else if gateway.claim_owed {
-            let gw_id = gateway_of(&gateway.gateway_id)?;
-            GatewayStore::over(
-                Client::first_contact(&Destination {
-                    gateway_id: gw_id,
-                    relay_url: gateway.relay_url.clone(),
-                    addrs: gateway.addrs.clone(),
-                    custom_relay: gateway.relay_custom,
-                }),
-                identity,
-                gateway.gateway_id.clone(),
-                gateway.epoch,
-                gateway.generation,
-                runtime,
-            )?
-        } else {
-            // NO TOKEN HELD (E12): the shell's secret store lost it, or never had it. The row says to
-            // pair again; opening and every other door go on.
-            state
-                .set_reach(&gateway.gateway_id, Reach::PairAgain, None, super::now_ms())
-                .map_err(super::plane_error)?;
-            fleet.pair_again.push(gateway.gateway_id.clone());
-            continue;
-        };
-        asking.push((gateway, store));
+    if gateways.len() > 1 {
+        return Err(CoreError::InvalidRequest {
+            detail: "one vault pairs with one backup device".to_owned(),
+        });
     }
-    let answers = runtime.block_on(probe_all(
-        asking.iter().map(|(_, store)| store.probe()),
-        cap,
-    ));
-    for ((gateway, store), answer) in asking.into_iter().zip(answers) {
-        match answer {
-            Probe::Answered(time_ms) => {
-                state
-                    .set_reach(&gateway.gateway_id, Reach::Ok, None, super::now_ms())
-                    .map_err(super::plane_error)?;
-                fleet.reached.push(Reached {
-                    gateway: gateway.clone(),
-                    store,
-                    gateway_ms: time_ms,
-                });
+    let Some(gateway) = gateways
+        .first()
+        .filter(|gateway| gateway.reach != Reach::Moved)
+    else {
+        return Ok(fleet);
+    };
+    let store = if let Some(token) = tokens.get(&gateway.gateway_id) {
+        GatewayStore::for_gateway(gateway, *token, identity, runtime)?
+    } else if gateway.claim_owed {
+        let gw_id = gateway_of(&gateway.gateway_id)?;
+        GatewayStore::over(
+            Client::first_contact(&Destination {
+                gateway_id: gw_id,
+                relay_url: gateway.relay_url.clone(),
+                addrs: gateway.addrs.clone(),
+                custom_relay: gateway.relay_custom,
+            }),
+            identity,
+            gateway.gateway_id.clone(),
+            gateway.epoch,
+            gateway.generation,
+            runtime,
+        )?
+    } else {
+        state
+            .set_reach(&gateway.gateway_id, Reach::PairAgain, None, super::now_ms())
+            .map_err(super::plane_error)?;
+        fleet.pair_again.push(gateway.gateway_id.clone());
+        return Ok(fleet);
+    };
+    let answer = runtime.block_on(probe(store.probe(), cap));
+    match answer {
+        Probe::Answered {
+            time_ms,
+            incarnation,
+        } => {
+            if tokens.contains_key(&gateway.gateway_id)
+                && let Err(error) = state.observe_gateway_store(&store, &incarnation)
+            {
+                if matches!(
+                    &error,
+                    centraid_vault::backup::PlaneError::Store(StoreError::Refused(
+                        Refusal::Unauthorized
+                    ))
+                ) {
+                    state
+                        .set_reach(&gateway.gateway_id, Reach::PairAgain, None, super::now_ms())
+                        .map_err(super::plane_error)?;
+                    fleet.pair_again.push(gateway.gateway_id.clone());
+                    return Ok(fleet);
+                }
+                if let centraid_vault::backup::PlaneError::Store(StoreError::Moved { epoch }) =
+                    &error
+                {
+                    state
+                        .set_reach(
+                            &gateway.gateway_id,
+                            Reach::Moved,
+                            Some(*epoch),
+                            super::now_ms(),
+                        )
+                        .map_err(super::plane_error)?;
+                }
+                return Err(super::plane_error(error));
             }
-            Probe::Untrusted => {
-                tracing::warn!(
-                    gateway = %gateway.gateway_id,
-                    "a machine that is not the pinned gateway answered"
-                );
-                state
-                    .set_reach(&gateway.gateway_id, Reach::Untrusted, None, super::now_ms())
-                    .map_err(super::plane_error)?;
-                fleet.untrusted.push(gateway.gateway_id.clone());
-            }
-            Probe::Old => {
-                // "UPDATE YOUR GATEWAY": its own word, never folded into unreachable.
-                state
-                    .set_reach(&gateway.gateway_id, Reach::TooOld, None, super::now_ms())
-                    .map_err(super::plane_error)?;
-                fleet.too_old.push(gateway.gateway_id.clone());
-            }
-            Probe::Silent => {
-                tracing::debug!(gateway = %gateway.gateway_id, "a paired gateway did not answer");
-                state
-                    .set_reach(
-                        &gateway.gateway_id,
-                        Reach::Unreachable,
-                        None,
-                        super::now_ms(),
-                    )
-                    .map_err(super::plane_error)?;
-                fleet.silent.push(gateway.gateway_id.clone());
-            }
+            state
+                .set_reach(&gateway.gateway_id, Reach::Ok, None, super::now_ms())
+                .map_err(super::plane_error)?;
+            fleet.reached.push(Reached {
+                gateway: gateway.clone(),
+                store,
+                gateway_ms: time_ms,
+            });
+        }
+        Probe::Untrusted => {
+            tracing::warn!(
+                gateway = %gateway.gateway_id,
+                "a machine that is not the pinned gateway answered"
+            );
+            state
+                .set_reach(&gateway.gateway_id, Reach::Untrusted, None, super::now_ms())
+                .map_err(super::plane_error)?;
+            fleet.untrusted.push(gateway.gateway_id.clone());
+        }
+        Probe::Old => {
+            // "UPDATE YOUR GATEWAY": its own word, never folded into unreachable.
+            state
+                .set_reach(&gateway.gateway_id, Reach::TooOld, None, super::now_ms())
+                .map_err(super::plane_error)?;
+            fleet.too_old.push(gateway.gateway_id.clone());
+        }
+        Probe::Silent => {
+            tracing::debug!(gateway = %gateway.gateway_id, "a paired gateway did not answer");
+            state
+                .set_reach(
+                    &gateway.gateway_id,
+                    Reach::Unreachable,
+                    None,
+                    super::now_ms(),
+                )
+                .map_err(super::plane_error)?;
+            fleet.silent.push(gateway.gateway_id.clone());
         }
     }
     Ok(fleet)
 }
 
-/// Run every probe together, each under `cap`, and answer in the order given. A probe that
-/// has not answered when the cap passes is silent.
-async fn probe_all<F>(probes: impl IntoIterator<Item = F>, cap: std::time::Duration) -> Vec<Probe>
+async fn probe<F>(operation: F, cap: std::time::Duration) -> Probe
 where
     F: std::future::Future<Output = std::result::Result<Info, StoreError>>,
 {
-    type Running<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Probe> + 'a>>;
-    let mut running: Vec<(Running<'_>, Option<Probe>)> = probes
-        .into_iter()
-        .map(|probe| {
-            let capped: Running<'_> = Box::pin(async move {
-                match tokio::time::timeout(cap, probe).await {
-                    Ok(Ok(info)) => Probe::Answered(info.time_ms),
-                    Ok(Err(StoreError::Untrusted(_))) => Probe::Untrusted,
-                    Ok(Err(StoreError::GatewayOld { .. })) => Probe::Old,
-                    Ok(Err(_)) | Err(_) => Probe::Silent,
-                }
-            });
-            (capped, None)
-        })
-        .collect();
-    std::future::poll_fn(|context| {
-        let mut all = true;
-        for (probe, answer) in &mut running {
-            if answer.is_none() {
-                match probe.as_mut().poll(context) {
-                    std::task::Poll::Ready(done) => *answer = Some(done),
-                    std::task::Poll::Pending => all = false,
-                }
-            }
-        }
-        if all {
-            std::task::Poll::Ready(())
-        } else {
-            std::task::Poll::Pending
-        }
-    })
-    .await;
-    running
-        .into_iter()
-        .map(|(_, answer)| answer.unwrap_or(Probe::Silent))
-        .collect()
+    match tokio::time::timeout(cap, operation).await {
+        Ok(Ok(info)) => Probe::Answered {
+            time_ms: info.time_ms,
+            incarnation: *info.incarnation.as_bytes(),
+        },
+        Ok(Err(StoreError::Untrusted(_))) => Probe::Untrusted,
+        Ok(Err(StoreError::GatewayOld { .. })) => Probe::Old,
+        Ok(Err(_)) | Err(_) => Probe::Silent,
+    }
 }
 
 #[cfg(test)]
@@ -1007,49 +1046,20 @@ mod tests {
             protocol: centraid_gateway::rules::limits::PROTOCOL,
             time_ms,
             label: None,
+            incarnation: centraid_gateway::rules::ids::Incarnation::from_bytes([7; 16]),
         })
     }
 
-    /// **A DEAD GATEWAY COSTS A PASS THE CAP, NOT A TURN THE HEALTHY ONES WAIT IN** (#1188,
-    /// item 15). The two healthy probes finish only when both are running at once (a barrier of
-    /// two), so asking one after another can never answer them; the dead one waits for ever and
-    /// is capped. The clock is tokio's paused one: nothing sleeps and no number of seconds is
-    /// asserted.
     #[tokio::test(start_paused = true)]
-    async fn a_dead_gateway_does_not_hold_the_healthy_ones_behind_it() {
-        let both = std::sync::Arc::new(tokio::sync::Barrier::new(2));
-        let healthy = |time: i64| {
-            let both = std::sync::Arc::clone(&both);
-            async move {
-                both.wait().await;
-                answer(time)
-            }
-        };
-        let dead = std::future::pending::<std::result::Result<Info, StoreError>>();
-        let answers = probe_all(
-            vec![
-                Box::pin(dead)
-                    as std::pin::Pin<
-                        Box<
-                            dyn std::future::Future<Output = std::result::Result<Info, StoreError>>,
-                        >,
-                    >,
-                Box::pin(healthy(10)),
-                Box::pin(healthy(20)),
-            ],
+    async fn a_single_gateway_probe_names_an_answer_and_caps_absence() {
+        let alive = probe(std::future::ready(answer(10)), REACH_CAP).await;
+        assert!(matches!(alive, Probe::Answered { time_ms: 10, .. }));
+        let asleep = probe(
+            std::future::pending::<std::result::Result<Info, StoreError>>(),
             REACH_CAP,
         )
         .await;
-        let shape: Vec<_> = answers
-            .iter()
-            .map(|probe| match probe {
-                Probe::Answered(time) => format!("answered {time}"),
-                Probe::Untrusted => "untrusted".to_owned(),
-                Probe::Old => "old".to_owned(),
-                Probe::Silent => "silent".to_owned(),
-            })
-            .collect();
-        assert_eq!(shape, ["silent", "answered 10", "answered 20"]);
+        assert!(matches!(asleep, Probe::Silent));
     }
 
     /// **A `MOVED` IS BELIEVED ONLY WITH PROOF** (#1191, E4, B3): a claim the vault key signed

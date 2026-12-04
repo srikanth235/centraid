@@ -1,8 +1,39 @@
 # Backup tests: the named attacker, durability and gate checks
 
+## Centraid Sync v0 (#1243)
+
+These suites exercise CSB5, physical Root v7 checkpoints, CBS3, bounded streaming and the singleton gateway. Existing signature, takeover and durability guarantees continue to apply. Gate results belong in the pull request; this file describes the checks that exist.
+
+| Scope | Structural proof |
+| --- | --- |
+| CSB5 | Pinned vectors; vault-bound AAD; distinct records/chunk/manifest domains; strict hash, size, padding, nonce and manifest checks. |
+| CGW5 | Conformance over rules and wire; healthy young objects survive Delete; lifted Put and operator Undo survive catalog rebuild; only CD2 slot 0 is accepted. |
+| Root v7 | Incremental/full canonical BlobSet differential tests; touched RangeLeaf counts; every restore verifies the lane-wise range accumulator and database semantics. |
+| CBS3 | Crash between vault/state commits reconciles; matching writes perform zero vault scan queries; warm note edits read zero blob rows; matching disk marks read zero clean database ranges on wake. |
+| Dual planes | Large-file upload yields to records and small assets at bundle boundaries; peak buffered bytes stay within 16 MiB; resume sends zero already-held chunks. |
+| Owner policy | Note/Document videos wait on metered links; shared non-video owners keep blobs required; Locker sealed values remain eligible; Live Photo still and motion share photo policy and both gate completion/release. |
+| Native discovery | Metadata-only 500-item pages read zero file bytes; candidates persist before advancing cursors; boundary replay, limited permission and generation changes preserve data. |
+| Status and screens | Current vault writes outrunning gateway acknowledgement remain pending; individual confirmed photos stay backed up while another item waits; batch holdings use indexed per-hash reads. |
+| Scale and recovery | Large database/file, 1,024-photo and 90k-item fixtures; interrupted ingest, collection during upload, crash/reopen and takeover drills. Assertions measure work and bytes, never elapsed seconds. |
+
+Required commands: `cargo xtask gate --profile local`, `cargo xtask gate --profile pr`, `cargo xtask gate --profile mobile-jvm`, and `cargo xtask gate --profile nightly --lane backup-volume`. iOS native tests need macOS/Xcode and are reported separately when unavailable.
+
+The v0 proofs live in these suites:
+
+| Suite | What it exercises |
+| --- | --- |
+| `media/tests/sealed5_vectors.rs` and `media/src/sealed.rs` | Format vectors, canonical profiles, vault/domain binding, strict manifests, and owned buffers. |
+| `vault/tests/backup_tree.rs`, `backup_snapshot.rs`, `restore_drill.rs` | Canonical incremental trees, authenticated cache, dirty-range work, reopen marks, accumulator and restored baseline adoption. |
+| `vault/tests/backup_state.rs`, `commit_kill.rs` | Raw ledger constraints, indexed queues, paired-item completion, and the real vault/state commit crash gap. |
+| `vault/tests/backup_pipeline.rs`, `backup_sim.rs` | Overlapped bundles, records preemption, verified seek resume, source fallback, in-flight GC protection, seeded faults and all nine planted bugs. |
+| `gateway/tests/catalog_recovery.rs`, `conformance.rs`, `store_client.rs` | Young-object leases, durable unholds, slot 0, signed state transitions, and cut-frame durability. |
+| `core/tests/backup_work.rs`, `backup_check.rs`, `phone_space.rs`, `follow.rs` | Pending edits during stalled media, selective repair, all-owner release checks, paired renditions and positive deletion. |
+| `core/tests/backup_volume.rs` | Five ignored nightly drills: 1 GiB SQLite restore, 1 GiB PDF with concurrent records, 1 GiB OS resume, 1,024-photo recovery, and 90k actual vault blob rows. |
+| Native `LibraryStreamTests`, `LibraryRollTest`, `CameraRollFollowReaderTest`, `CameraRollMetadataTest`, `StageReadTest` | Metadata-only pages, cursor boundaries, volume generations, permission limits, bounded streams and proof-checked resume. |
+
 The named tests for [#1191](https://github.com/srikanth235/centraid/issues/1191): one or more for every trust gap 1 to 8 and every durability gap D1 to D8, then the gate-level checks of the acceptance criteria. Written with the decisions now in the [backup skill](../../.claude/skills/backup/gateway.md) (cited as E1 to E14). Each line: `test_name` (crate, file), what the attacker does or what fault is caused and what must be observed, the checklist row that lands it. A test lands in the same pull request as its fix, so `main` is never red.
 
-Current state: the gateway and vault entries below are tests that exist. The phone-side entries of the plane that #1209 replaced (the outbox, the blob cursor, manifest 4, part read-back, the old `core/tests/backup_*` files) are gone with it; the engine's invariants (truthful status, the commit rule, never deleting needed data, convergence, bounded work, vault scope) and its planted bugs are held by `crates/vault/tests/backup_sim.rs` (spec §8), and the driver by `crates/core/tests/phone_backup.rs`, `backup_check.rs`, `restore_directory.rs`, `restore_edges.rs` and `restore_damaged.rs`.
+The entries below preserve the existing signature, credential, takeover and durability guarantees. The engine's invariants and planted faults are exercised by `crates/vault/tests/backup_sim.rs`; core recovery suites exercise the real gateway and the singleton restore flow.
 
 A name below is the checklist's title for the test; the function in the named file may carry a different name.
 
@@ -14,8 +45,7 @@ Layout used below: `gateway/tests/` is `crates/gateway/tests/`, `gateway/conform
 
 ### Gap 1: one gateway's unsigned higher epoch freezes the phone
 
-- `a_real_takeover_ends_the_pass_gateway_by_gateway` (core, `core/tests/restore_edges.rs`). A second core restores the vault from the 24 words and claims at every gateway; the first phone's next pass hears `MOVED` with the signed claim at each. Observe: each row reads `moved` with `moved_epoch` above its own, the pass to each stops at its own verified claim, and nothing more is written to either gateway. B3, B4.
-- `a_claim_at_one_gateway_leaves_the_others_fed` (core, `core/tests/restore_edges.rs`). The second core claims at gateway A only. Observe: A's row reads `moved` and no write reaches A; B's row stays `ok`, B is still fed (its `ack_ms` moves) and the vault stays writable on the phone; the status line says another phone has taken over. B3, B4.
+- `an_old_phone_learns_it_moved_at_its_first_contact` (core, `core/tests/restore_edges.rs`). A second phone restores and claims the same vault. The first phone hears a signed `MOVED` claim and writes nothing further to the gateway. B3, B4.
 - `a_moved_claim_is_bound_to_its_gateway` (gateway, `gateway/conformance`: `moved_carries_a_claim_bound_to_the_gateway`). A claim signed for gateway A is shown to the phone by gateway B. Observe: it does not verify (the preimage holds the gateway id). B3.
 
 ### Gap 2: a restore believes one gateway's head; a token can point the head back
@@ -25,10 +55,9 @@ Layout used below: `gateway/tests/` is `crates/gateway/tests/`, `gateway/conform
 - `a_generation_jump_beyond_the_bound_is_refused` (gateway, `gateway/conformance`: `generation_jumps_are_bounded`). A signed head at generation `current + 257`. Observe: `OUT_OF_ORDER`; at `current + 256` it is accepted. B2.
 - `a_claim_resets_the_generation_and_the_next_head_is_accepted` (gateway, `gateway/conformance`: `a_claim_may_reset_the_generation`). After a claim, a head at generation 1 is accepted; one at generation 0 or 257 is not. B2, B4.
 - `a_head_names_a_held_manifest_only` (gateway, `gateway/conformance`: `a_head_names_a_held_manifest`). Signed head naming an absent or held-deleted manifest. Observe: `NOT_FOUND`. B2.
-- `restore_takes_the_newest_signed_head_of_every_gateway` (core, `core/tests/restore_edges.rs`). Gateway A holds a stale genuine head (older generation), gateway B the newest. Observe: restore picks B's by `(epoch, generation)`; with A alone it asks the member with the backup's date (E8). B8.
-- `restore_with_one_gateway_shows_the_date_and_asks` (core, `core/tests/restore_edges.rs`). One gateway only, holding a genuine but old head. Observe: nothing is claimed until the member confirms; the answer carries the backup's date and the gateway's label. B8.
-- `a_directory_does_not_link_vaults` (gateway, `gateway/conformance`: `canary_directory`). Two vaults of one member on one gateway, each with a directory object. Observe: the canary scan of every byte at rest finds no gateway address, no other vault's id and no plaintext, and the two objects share no name. B8.
-- `restore_reaches_a_gateway_only_the_directory_names` (core, `core/tests/restore_edges.rs`). The member knows one gateway; the directory lists a second which holds the newest head. Observe: the restore reads and claims at both. B8.
+- `a_restore_that_cannot_prove_the_newest_claims_nothing_until_the_member_says_yes` (core, `core/tests/restore_directory.rs`). A fresh phone authenticates the gateway's checkpoint but cannot prove no rollback occurred. No claim or install occurs before confirmation; the offer carries the backup date and device label. B8.
+- `a_refused_second_gateway_is_untouched_when_the_vault_is_restored` (core, `core/tests/restore_directory.rs`). A second pairing is refused before spending its secret. Restoration produces one claim, token and destination, and changes nothing at the unrelated gateway. B8.
+- `an_unreachable_only_gateway_claims_nothing_and_restore_retries_once` (core, `core/tests/restore_directory.rs`). A disconnected gateway causes no claim. Reconnecting and retrying restores one vault, advances one writer epoch and fences the old phone. B8.
 
 ### Gap 3: a superseded token is answered reads
 
@@ -88,7 +117,7 @@ Layout used below: `gateway/tests/` is `crates/gateway/tests/`, `gateway/conform
 
 ### D4: no damage check at open; a damaged copy can be kept over a restore
 
-- `open_of_a_damaged_vault_is_a_typed_error` (vault, `vault/tests/format_identity.rs`). Damage a page, `Vault::open`. Observe: `VaultDamaged`, not a panic or a later query error; a healthy vault opens with one `quick_check` call counted. V21.
+- `open_of_a_damaged_vault_is_a_typed_error` (vault, `vault/tests/format_identity.rs`). Damage a page, `Vault::open`. Observe: `VaultDamaged`, not a panic or a later query error. A missing or mismatched saved disk mark runs integrity checking; `backup_snapshot` also proves that an exact trusted mark skips the full check on a warm open. V21.
 - `a_restore_prefers_a_healthy_backup_over_a_damaged_local_copy` (core, `core/tests/restore_edges.rs`). A damaged local file has more writes than the backup. Observe: `held_is_newer` does not keep it; the restore replaces it and says so. V21.
 
 ### D5: a kill during first-launch founding leaves a file that cannot be created or opened
@@ -106,15 +135,15 @@ Layout used below: `gateway/tests/` is `crates/gateway/tests/`, `gateway/conform
 
 ### D8: a rotted blob is never healed on re-add; sweeps scan the whole library
 
-- `re_adding_a_rotted_blob_replaces_the_bad_file` (vault, `vault/tests/trash_and_bytes.rs`). Flip a byte in a stored blob file on disk, add the same content again. Observe: the file's hash is right again and `store` reports it replaced (counted: one file written). V20.
-- A bounded sweep listing test for the current media store is not built (target); the former `crates/blobs` test suite was removed during the crate consolidation.
-- The replaced-hash sweep regression is not currently covered by a dedicated test (target).
+- `re_adding_a_rotted_blob_replaces_the_bad_file` (vault, `vault/tests/blob_release.rs`). Flip a byte in a stored blob file on disk, add the same content again. Observe: the file's hash is right again and `store` reports it replaced (counted: one file written). V20.
+- `the_file_sweep_looks_at_a_bounded_batch_and_resumes` (vault, `vault/tests/blob_release.rs`). Five unclaimed files take three batches with a limit of two; every file is visited once.
+- `derivative_drop_and_write_release_the_bytes_they_stop_naming` (vault, `vault/tests/blob_release.rs`). Replacing and dropping a derivative releases its old file while preserving the document's original.
 
 ## Other tests the decisions imply
 
 - `a_kept_snapshot_with_a_missing_leaf_stops_collection` (vault, `vault/tests/backup_snapshot.rs`): zero deletes issued at that gateway however many passes run, nothing counted across passes, the Backup screen says one old backup cannot be read, and collection resumes only when retention drops that snapshot. B9, B10.
 - `an_older_gateway_data_directory_is_refused_with_the_sentence` (gateway, `gateway/tests/data_dir.rs`): an earlier gateway's `state.db` fixture; observe exit 2, the exact sentence of E13, and the file's bytes unchanged. B1.
-- `a_gateway_below_required_protocol_is_refused` (gateway, `gateway/tests/older_gateway.rs`): a stub answering `/v1/info` with protocol 0; observe `GatewayTooOld { found: 0, required: 1 }` and no second request. B1.
+- `a_gateway_below_required_protocol_is_refused` (gateway, `gateway/tests/older_gateway.rs`): a stub answering `Info` with an older protocol; observe `GatewayTooOld { found: 1, required: 2 }` before parsing the mandatory incarnation, with no second request. B1.
 - `a_head_from_the_future_is_refused` (gateway, `gateway/conformance`: `taken_at_is_bounded`): `CLOCK_AHEAD` above 300,000 ms, accepted at the bound. B7.
 - `a_bundle_commits_in_one_transaction` (gateway, `gateway/tests/bundle_commit.rs`): the adapter's statement counter shows one `BEGIN IMMEDIATE`/`COMMIT` pair per bundle; a kill between packfile rename and SQLite commit leaves zero rows and one orphan `.pack` file, and `orphans_once` removes it after `ORPHAN_MIN_AGE_MS`. B7.
 - `pairing_secrets_are_pruned_and_bounded` (gateway, `gateway/conformance`: `secrets_are_bounded`). B7.
@@ -123,11 +152,11 @@ Layout used below: `gateway/tests/` is `crates/gateway/tests/`, `gateway/conform
 
 ## #1212 regression tests
 
-- `sealed4_vectors` (media, `crates/media/tests/sealed4_vectors.rs`): pins `centraid-sealed/4` (`CSB4`) derived keys, Padmé lengths, encrypted `flags`/`class`, `zstd` level 3 applied only on `records`, names, nonces, objects, and digests against `contracts/crypto/sealed4-vectors.json`.
+- `sealed5_vectors` (media, `crates/media/tests/sealed5_vectors.rs`): pins CSB5 derived keys, vault-bound AAD, records/chunk/manifest domains, profiles, Padmé lengths, nonces, objects, and digests against `contracts/crypto/sealed5-vectors.json`.
 - `pack_compaction` (gateway, `gateway/tests/pack_compaction.rs`): verifies sparse packfile compaction (`>= 50%` dead bytes) after `purge` and small-pack coalescing (`< 16 MiB` up to `256 MiB`) with atomic CAS `(pack_id, pack_pos)` remap while preserving every byte and digest on `GET`, ranged `GET`, `POST /fetch`, and `scrub`.
 - `split_brain_stale_vault_with_later_timestamp_cannot_claim_over_higher_writes_head` (core, `core/tests/restore_edges.rs`): proves a stale split-brain vault with a later local timestamp (`own.last_write_ms >= head.taken_at_ms`) cannot claim over a remote head with higher `writes`; `pair` refuses `VaultMoved` and leaves the gateway's head intact.
-- `newly_paired_second_gateway_repairs_cloud_only_original_from_first_gateway` (core, `core/tests/phone_backup.rs`): proves a newly paired second gateway repairs freed cloud-only originals from the first gateway via peer stores and confirms `oroot`.
-- `gateway_notes_persist_across_core_reopen` (core, `core/tests/phone_backup.rs`): proves `GatewayNotes` (`collected_ms`, `held_count`, `held_purge_at_ms`, `refusal_code`, `damaged_flag`, `sample_checked`, `sample_of`, `manifest_unreadable`) persist in `state.db` (`CBS2`) across core close and reopen without dialing.
+- `a_second_gateway_is_refused_after_local_originals_are_freed` (core, `core/tests/phone_backup.rs`): proves that a freed original does not permit a second gateway pairing; the existing gateway and confirmations remain authoritative.
+- `gateway_notes_persist_across_core_reopen` (core, `core/tests/phone_backup.rs`): proves `GatewayNotes` (`collected_ms`, `held_count`, `held_purge_at_ms`, `refusal_code`, `damaged_flag`, `sample_checked`, `sample_of`, `manifest_unreadable`) persist in `state.db` (`CBS3`) across core close and reopen without dialing.
 - `back_up_now_streams_all_batches_past_max_rounds_while_asks_advance` (screens, `crates/screens/src/passes/tests.rs`): proves `"Back up now"` streams all advancing `need_bytes` batches past `MAX_ROUNDS` while capping identical stalled asks and keeping non-`"Back up now"` runs bounded at `MAX_ROUNDS`.
 
 ## Gate-level checks (the acceptance criteria)

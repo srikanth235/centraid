@@ -100,14 +100,15 @@ fn stage_bytes(handle: &Handle, bytes: &[u8], media_type: &str) -> wire::StageHa
         };
         response.kind.expect("staging result exists")
     };
-    let wire::stage_response::Kind::Begun(begun) =
-        frame(wire::stage_request::Kind::Begin(wire::StageBegin {
+    let wire::stage_response::Kind::Begun(begun) = frame(wire::stage_request::Kind::Begin(
+        wire::StageBegin {
             media_type: media_type.to_owned(),
             byte_size: bytes.len() as u64,
             source: wire::StageSource::Owned as i32,
             ..Default::default()
-        }))
-    else {
+        }
+        .into(),
+    )) else {
         panic!("staging did not begin")
     };
     let wire::stage_response::Kind::Chunked(_) =
