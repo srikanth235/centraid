@@ -1920,7 +1920,7 @@ fn in_this_backup_has_one_row_per_class_in_the_order_records_previews_originals(
     );
     assert_eq!(
         data.apps[1].accessibility_label,
-        "Photo previews. 1,240 photos. Backed up"
+        "Photo previews. 1,240 previews. Backed up"
     );
     // NO SECOND LIST of what is not backed up, and none of it per app.
     // EACH BACKUP DEVICE SAYS WHAT IT HOLDS.

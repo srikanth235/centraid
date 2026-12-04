@@ -943,6 +943,18 @@ pub fn reach_all_capped(
             if tokens.contains_key(&gateway.gateway_id)
                 && let Err(error) = state.observe_gateway_store(&store, &incarnation)
             {
+                if matches!(
+                    &error,
+                    centraid_vault::backup::PlaneError::Store(StoreError::Refused(
+                        Refusal::Unauthorized
+                    ))
+                ) {
+                    state
+                        .set_reach(&gateway.gateway_id, Reach::PairAgain, None, super::now_ms())
+                        .map_err(super::plane_error)?;
+                    fleet.pair_again.push(gateway.gateway_id.clone());
+                    return Ok(fleet);
+                }
                 if let centraid_vault::backup::PlaneError::Store(StoreError::Moved { epoch }) =
                     &error
                 {

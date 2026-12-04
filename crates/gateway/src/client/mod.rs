@@ -1737,8 +1737,8 @@ mod tests {
         assert!(matches!(
             handshake(Ok(body)),
             Err(ClientError::GatewayTooOld {
-                found: 1,
-                required: 2
+                found: 2,
+                required: 3
             })
         ));
     }

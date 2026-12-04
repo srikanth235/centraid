@@ -344,12 +344,14 @@ mod tests {
 
     #[test]
     fn priority_work_replaces_one_paused_lower_priority_reader() {
-        let mut drr = Drr::default();
-        drr.work = [
-            Some(work("newest", 2)),
-            Some(work("oldest", 2)),
-            Some(work("boost", 2)),
-        ];
+        let mut drr = Drr {
+            work: [
+                Some(work("newest", 2)),
+                Some(work("oldest", 2)),
+                Some(work("boost", 2)),
+            ],
+            ..Default::default()
+        };
         let priority = work("required-document", 1);
         let selected = drr.select(std::slice::from_ref(&priority), &[]).unwrap();
         assert_eq!(selected.need.os_ref, "required-document");
