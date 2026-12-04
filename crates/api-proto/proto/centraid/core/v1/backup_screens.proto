@@ -75,8 +75,8 @@ message BackupLine {
   // 1 was `records_as_of_ms`: nothing read it (#1152).
   reserved 1;
   reserved "records_as_of_ms";
-  // Photos, videos, documents and their derivatives a gateway acknowledged.
-  uint64 confirmed = 2;
+  reserved 2;
+  reserved "confirmed";
   // 3 was `total`: nothing read it (#1152).
   reserved 3;
   reserved "total";

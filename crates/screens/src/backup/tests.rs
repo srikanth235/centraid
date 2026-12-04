@@ -560,7 +560,6 @@ fn everything_acknowledged_is_backed_up_quietly_at_the_gateways_time() {
     let line = lined(&steady(), false);
     assert_eq!(line.sentence, "Backed up 2 minutes ago.");
     assert_eq!(line.detail, "All 1,240 photos and files");
-    assert_eq!(line.confirmed, 1_240);
     assert_eq!(line.tone, Tone::Quiet as i32);
 }
 

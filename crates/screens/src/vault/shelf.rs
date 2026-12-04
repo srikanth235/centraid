@@ -1341,7 +1341,6 @@ impl Vaults for Shelf {
                     vault_id: holding.vault_id.clone(),
                     name: holding.name.clone(),
                     foreground: inner.foreground.as_ref() == Some(&holding.vault_id),
-                    resting: holding.core.is_none(),
                     keyed: holding.keyed,
                     frozen: holding.moved.as_ref().map(|moved| wire::HeldFrozen {
                         since: moved.at_iso.chars().take(DATE_CHARS).collect(),

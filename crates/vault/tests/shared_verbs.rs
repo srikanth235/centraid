@@ -505,6 +505,7 @@ fn a_holder_takes_its_contents_to_the_trash_naming_itself_and_a_restore_brings_b
         "trashed on its own it names no one"
     );
 
+    let stamp_before_trash = w.stamp(&with);
     let output = w.run_now("entity.trash", json!({"id": &book})).output;
     assert_eq!(
         output["trashed"].as_array().expect("ids").len(),
@@ -525,9 +526,8 @@ fn a_holder_takes_its_contents_to_the_trash_naming_itself_and_a_restore_brings_b
     );
     let trashed_stamp = w.stamp(&with);
     assert_eq!(
-        trashed_stamp,
-        w.one::<String>("SELECT deleted_at FROM entity WHERE id = ?1", &[&with]),
-        "the trash stamps the note at the instant it goes, like every kind"
+        trashed_stamp, stamp_before_trash,
+        "trash changes lifecycle state without editing the note"
     );
 
     w.ok("entity.restore", json!({"id": &book}));
@@ -537,9 +537,10 @@ fn a_holder_takes_its_contents_to_the_trash_naming_itself_and_a_restore_brings_b
         w.trashed(&early),
         "the note that was already in the trash stays there"
     );
-    assert!(
-        w.stamp(&with) > trashed_stamp,
-        "a restore stamps it again, later"
+    assert_eq!(
+        w.stamp(&with),
+        trashed_stamp,
+        "restoring lifecycle state does not edit the note"
     );
 }
 

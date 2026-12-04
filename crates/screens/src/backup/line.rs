@@ -142,7 +142,6 @@ pub fn line(
     // (#1191, V21, B16).
     if reading.damaged {
         return finish(wire::BackupLine {
-            confirmed: reading.content_confirmed,
             sentence: words::backup_line_damaged(locale),
             status: words::backup_status_damaged(locale),
             detail: words::backup_detail_damaged(locale),
@@ -158,7 +157,6 @@ pub fn line(
         .and_then(|r| restore_sentence(locale, r))
     {
         return finish(wire::BackupLine {
-            confirmed: reading.content_confirmed,
             status: sentence.clone(),
             sentence,
             tone: Tone::Quiet as i32,
@@ -182,7 +180,6 @@ pub fn line(
     // backup, and only the tone earns a look.
     if reading.destinations.iter().all(|d| d.pair_again) {
         return finish(wire::BackupLine {
-            confirmed: reading.content_confirmed,
             waiting,
             sentence: words::backup_line_pair_again(locale),
             status: words::backup_status_pair_again(locale),
@@ -196,7 +193,6 @@ pub fn line(
     let detail = detail(locale, reading);
     let Some(acked) = reading.last_ack_ms else {
         return finish(wire::BackupLine {
-            confirmed: reading.content_confirmed,
             waiting,
             sentence: words::backup_line_never(locale),
             status: words::backup_status_never(locale),
@@ -212,7 +208,6 @@ pub fn line(
             words::backup_discovery_pending(locale)
         };
         return finish(wire::BackupLine {
-            confirmed: reading.content_confirmed,
             status: sentence.clone(),
             sentence,
             waiting,
@@ -279,7 +274,6 @@ pub fn line(
         )
     };
     let built = wire::BackupLine {
-        confirmed: reading.content_confirmed,
         waiting,
         sentence,
         status,

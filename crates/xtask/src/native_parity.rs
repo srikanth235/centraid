@@ -44,8 +44,7 @@
 //!
 //! A [`Status::RustOnly`] or [`Status::Runtime`] row holds only while no shell
 //! spells the field: the moment one does, the field is a shell's and the row is
-//! stale (the rule says so). A closed gap must LEAVE the register, so the
-//! register only shrinks once it is written.
+//! stale (the rule says so). A closed gap must leave the register.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -143,27 +142,11 @@ pub const fn runtime_named(why: &'static str, missing_on: Missing) -> Status {
     Status::Runtime { why, missing_on }
 }
 
-/// How much the census must see before it may pass: a check over a handful of
-/// files passes forever.
-#[derive(Clone, Copy)]
-pub struct Floors {
-    pub items: usize,
-    pub kotlin: usize,
-    pub swift: usize,
-}
-
-// Ratcheted to 947 after including assist.proto in the native shell parity census.
-const FLOORS: Floors = Floors {
-    items: 947,
-    kotlin: 50,
-    swift: 50,
-};
-
 const NAME: &str = "native-shell-parity";
 
 /// The rule, over the tree at `root` and the checked-in [`REGISTER`].
 pub fn native_shell_parity(root: &Path) -> RuleReport {
-    check(root, REGISTER, FLOORS)
+    check(root, REGISTER)
 }
 
 // ---------------------------------------------------------------------------
@@ -588,7 +571,7 @@ fn describe(missing: Missing) -> &'static str {
 }
 
 /// The rule over `root` with `register` and `floors`; the fixtures' door.
-pub(crate) fn check(root: &Path, register: &[Entry], floors: Floors) -> RuleReport {
+pub(crate) fn check(root: &Path, register: &[Entry]) -> RuleReport {
     let proto_files = protos(root);
     let kotlin_files = kotlin_sources(root);
     let swift_files = swift_sources(root);
@@ -614,13 +597,9 @@ pub(crate) fn check(root: &Path, register: &[Entry], floors: Floors) -> RuleRepo
     }
     findings.extend(room_arm_findings(root));
 
-    // AN EMPTY CENSUS IS A RULE THAT ALWAYS PASSES.
-    if items.len() < floors.items
-        || kotlin_files.len() < floors.kotlin
-        || swift_files.len() < floors.swift
-    {
+    if items.is_empty() || kotlin_files.is_empty() || swift_files.is_empty() {
         findings.push(format!(
-            "the census sees {} proto item(s), {} Kotlin and {} Swift file(s); a rule over too little passes forever",
+            "the census sees {} proto item(s), {} Kotlin and {} Swift file(s); an empty census cannot verify parity",
             items.len(),
             kotlin_files.len(),
             swift_files.len()

@@ -19,6 +19,15 @@ fn unlocks(phone: &Phone) -> bool {
     phone.driver.handle.keyed().expect("keyed() answers")
 }
 
+fn awake(phone: &Phone, vault_id: &str) -> bool {
+    phone.shelf.awake().iter().any(|core| {
+        core.with_vault(|vault| Ok(vault.self_id()?))
+            .expect("an awake core answers its vault id")
+            .as_deref()
+            == Some(vault_id)
+    })
+}
+
 fn made(found: &Found) -> &str {
     match found {
         Found::Made(name) => name,
@@ -54,7 +63,7 @@ fn a_vault_the_phone_holds_is_whole_and_named_by_its_own_file() {
     let held = phone.held(&id);
     assert_eq!(held.name, "Tahoe Demo", "the name comes out of the vault");
     assert!(held.foreground);
-    assert!(!held.resting);
+    assert!(awake(&phone, &id));
     assert!(
         held.frozen.is_none(),
         "an ordinary vault draws no frozen line"
@@ -153,7 +162,7 @@ fn no_seed_on_this_phone_opens_the_vault_unkeyed_and_it_still_reads() {
     phone.launch();
     let held = phone.held(&id);
     assert!(!held.keyed);
-    assert!(!held.resting);
+    assert!(awake(&phone, &id));
     assert!(
         !unlocks(&phone),
         "an unkeyed core answers Locker's no-words wall"
@@ -186,10 +195,10 @@ fn a_switch_to_a_rested_vault_wakes_it_keyed_at_its_own_index() {
     phone.launch();
     assert_eq!(phone.holdings().foreground, a);
     phone.shelf.rest();
-    assert!(phone.held(&b).resting);
+    assert!(!awake(&phone, &b));
     assert!(phone.shelf.bring_to_front(&b));
     let woken = phone.held(&b);
-    assert!(!woken.resting);
+    assert!(awake(&phone, &b));
     assert!(woken.keyed);
     assert!(unlocks(&phone));
 }
@@ -754,10 +763,10 @@ fn rest_closes_every_core_but_the_foregrounds_and_a_touch_reopens_one() {
     assert_eq!(phone.holdings().foreground, a);
     phone.shelf.rest();
     assert!(
-        !phone.held(&a).resting,
+        awake(&phone, &a),
         "the screen the member is looking at stays"
     );
-    assert!(phone.held(&b).resting);
+    assert!(!awake(&phone, &b));
     // A RESTING HOLDING IS NOT DEGRADED: it is whole, not frozen.
     assert!(phone.held(&b).frozen.is_none());
     assert!(
@@ -771,7 +780,7 @@ fn rest_closes_every_core_but_the_foregrounds_and_a_touch_reopens_one() {
     );
     let core = phone.shelf.core_of(&b).expect("wakes");
     assert!(core.with_vault(|vault| Ok(vault.self_id()?)).is_ok());
-    assert!(!phone.held(&b).resting);
+    assert!(awake(&phone, &b));
     assert_eq!(phone.holdings().foreground, a, "a touch is not a switch");
 }
 
@@ -826,7 +835,7 @@ fn a_moved_vault_refuses_nothing_here_keeps_its_core_and_says_what_it_holds() {
     assert_eq!(frozen.since, "2026-03-14");
     assert_eq!(frozen.unacked, 12);
     // AND THE CORE IS STILL OPEN: freezing is not forgetting.
-    assert!(!held.resting);
+    assert!(awake(&phone, &a));
     assert!(phone.shelf.core_of(&a).is_some());
     assert!(
         !phone.shelf.held()[0].drainable,
@@ -859,7 +868,7 @@ fn freezing_a_vault_this_phone_does_not_hold_is_not_an_error_and_a_freeze_is_kep
     phone.shelf.freeze(&b, "2026-03-14T09:31:00Z", 3);
     phone.shelf.rest();
     assert_eq!(phone.held(&b).frozen.expect("kept").unacked, 3);
-    assert!(phone.held(&b).resting);
+    assert!(!awake(&phone, &b));
     assert!(phone.held(&a).frozen.is_none());
 }
 
@@ -892,7 +901,7 @@ fn forgetting_the_vault_in_front_brings_the_first_remaining_forward() {
     phone.shelf.rest();
     phone.shelf.forget(&a);
     assert_eq!(phone.holdings().foreground, b);
-    assert!(!phone.held(&b).resting, "the vault now in front is awake");
+    assert!(awake(&phone, &b), "the vault now in front is awake");
     // And a relaunch remembers it.
     drop(phone);
     let mut again = Phone::on(&dir, None);

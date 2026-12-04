@@ -165,10 +165,6 @@ const SHA256_ALLOWED: &[(&str, &str)] = &[
         "its fixtures fill the cartridge key's SHA-256 fields with placeholders; same reason as `assist-llama/src/cartridge.rs`",
     ),
     (
-        "core/src/assist/mod.rs",
-        "checks a downloaded model file's name against the published SHA-256 with `is_sha256_hex` before trusting it; same reason as `core/src/assist/asset.rs`",
-    ),
-    (
         "screens/src/room/chat_live.rs",
         "hands the shell the model file's published SHA-256 (`AssistFile.sha256`) it verifies the download against; same reason as `core/src/assist/files.rs`",
     ),
