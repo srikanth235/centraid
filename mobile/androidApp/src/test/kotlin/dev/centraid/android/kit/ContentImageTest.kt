@@ -41,5 +41,6 @@ class ContentImageTest {
         assertEquals(2, contentImageSampleSize(4000, 3000))
         assertEquals(8, contentImageSampleSize(9000, 6000))
         assertEquals(1, contentImageSampleSize(1500, 1200))
+        assertEquals(64, contentImageSampleSize(4000, 3000, maxDimension = 68))
     }
 }

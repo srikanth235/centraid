@@ -265,7 +265,11 @@ enum Then {
     RebuildAfterCommit,
     Nothing,
     Go(Nav),
-    PushSearch(String, String),
+    PushSearch {
+        route: String,
+        term: String,
+        private: bool,
+    },
 }
 
 impl Rooms {
@@ -311,26 +315,26 @@ impl Rooms {
             }
         }
         self.active_tab = Some(tab.to_owned());
-        let shown = self.open_with_question(door, key, tab, root, None, source_tab.as_deref())?;
+        let shown = self.open_with_term(door, key, tab, root, None, source_tab.as_deref())?;
         // Home may initially render the welcome stage. Do not consume the cold-start check until
         // the actual Home room is shown (the welcome action replaces the same stack entry).
         if key == "home" && shown.room.key == super::shell::HOME && !self.cold_home_draft_checked {
             self.cold_home_draft_checked = true;
             if let Some(route) = newest_draft_route(door) {
-                let resumed = self.open_with_question(door, &route, tab, false, None, None)?;
+                let resumed = self.open_with_term(door, &route, tab, false, None, None)?;
                 self.transitions.push(resumed);
             }
         }
         Ok(shown)
     }
 
-    fn open_with_question(
+    fn open_with_term(
         &mut self,
         door: &dyn Door,
         key: &str,
         tab: &str,
         root: bool,
-        question: Option<&str>,
+        term: Option<(&str, bool)>,
         source_tab: Option<&str>,
     ) -> Result<Shown, Refusal> {
         let key = if key.starts_with("locker/") && !door.locker_unlocked() {
@@ -365,8 +369,9 @@ impl Rooms {
                 .ui
                 .origin_for_chat(&source.screen.key(), &source.handlers);
         }
-        if let Some(question) = question {
-            ui.set_term(question);
+        if let Some((term, private)) = term {
+            ui.set_term(term);
+            ui.search_private = private;
         }
         let mut entry = Entry {
             id,
@@ -693,8 +698,12 @@ impl Rooms {
         }
         match then {
             Then::Nothing => Ok(None),
-            Then::PushSearch(app, term) => self
-                .open_with_question(door, &app, &tab, false, Some(&term), None)
+            Then::PushSearch {
+                route,
+                term,
+                private,
+            } => self
+                .open_with_term(door, &route, &tab, false, Some((&term, private)), None)
                 .map(Some),
             Then::RebuildAfterCommit => {
                 let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
@@ -739,12 +748,12 @@ impl Rooms {
             .unwrap_or_default();
         let shown = match nav {
             Nav::Push(key) => self.open(door, &key, tab, false)?,
-            Nav::Ask(question) => self.open_with_question(
+            Nav::Ask(question) => self.open_with_term(
                 door,
                 super::chat::CHAT,
                 tab,
                 false,
-                Some(&question),
+                Some((&question, false)),
                 Some(tab),
             )?,
             Nav::Replace(key) => self.open(door, &key, tab, true)?,
@@ -1498,12 +1507,13 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
             );
             Then::Rebuild
         }
-        Handler::Open(key) => {
-            if entry.ui.search_open() && !entry.screen.key().starts_with("locker") {
-                let _ = super::search_view::remember(door, &entry.ui);
-            }
+        Handler::Open(key) => Then::Go(Nav::Push(key)),
+        Handler::OpenSearchResult(key) => {
+            entry.ui.search_private |= key.split('/').next() == Some(super::locker::LOCKER);
+            let _ = super::search_view::remember(door, &entry.ui);
             Then::Go(Nav::Push(key))
         }
+        Handler::Ask(_) if entry.ui.search_private => Then::Nothing,
         Handler::Ask(question) => Then::Go(Nav::Ask(question)),
         Handler::Back => Then::Go(Nav::Pop),
         Handler::Pick(id) => {
@@ -1586,16 +1596,30 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
             }
             Then::Rebuild
         }
-        Handler::Tag(tag) if tag.starts_with("search:recent:") => {
-            entry.ui.set_term(tag.trim_start_matches("search:recent:"));
+        Handler::RecentSearch(term) => {
+            entry.ui.set_term(&term);
             Then::Rebuild
         }
-        Handler::Tag(tag) if tag.starts_with("search:app:") => {
-            let app = tag.trim_start_matches("search:app:");
+        Handler::SearchApp(app) => {
+            entry.ui.search_private |= app == super::locker::LOCKER;
             let term = centraid_search::runner::home_scope(entry.ui.search_term())
-                .filter(|(scoped, _)| *scoped == app)
+                .filter(|(scoped, _)| *scoped == app && entry.ui.search_scope == app)
                 .map_or_else(|| entry.ui.search_term().to_owned(), |(_, term)| term);
-            Then::PushSearch(app.to_owned(), term)
+            let route = if app == "chat" {
+                super::chat::THREADS.to_owned()
+            } else {
+                app
+            };
+            Then::PushSearch {
+                route,
+                term,
+                private: entry.ui.search_private,
+            }
+        }
+        Handler::Tag(tag) if tag == "retry" && entry.ui.search_open() => {
+            door.search_invalidate();
+            entry.ui.refresh_search();
+            own(entry, &tag, input, door)
         }
         Handler::Tag(tag) if tag == "system:read-retry" => Then::Rebuild,
         Handler::Tag(tag) => own(entry, &tag, input, door),
@@ -1657,7 +1681,17 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         room.hue_key.clone_from(&entry.hue_key);
     }
     let (mut sel, reads, watched, read_failed) = build.into_parts();
-    if (entry.ui.search_pending || entry.ui.search_indexing)
+    if !read_failed
+        && matches!(room.state, Some(wire::room::State::Ready(_)))
+        && let Some(search) = room.search.as_mut().filter(|search| search.open)
+    {
+        super::search_view::decorate(&mut sel, search, &entry.ui, door, &room.key);
+    }
+    if entry.ui.search_open()
+        && !entry.ui.search_term().trim().is_empty()
+        && (entry.ui.search_pending
+            || entry.ui.search_indexing
+            || !entry.ui.search_hits().is_empty())
         && let Some(wire::room::State::Ready(ready)) = room.state.as_mut()
     {
         ready
@@ -1848,18 +1882,31 @@ mod hue_tests {
             b.ui.set_term("lisbon");
             crate::room::search_view::load(b.ui, b.door, &["note"], "lisbon")
                 .expect("the search is pending");
-            let mut room = crate::room::frame::room(wire::RoomKind::AppPlace, &self.key())
+            crate::room::frame::room(wire::RoomKind::AppPlace, &self.key())
                 .search(&mut b.sel, b.ui, "Search")
                 .ready(Vec::new())
-                .build();
-            crate::room::search_view::decorate(
-                &mut b.sel,
-                room.search.as_mut().expect("search slot"),
-                b.ui,
-                b.door,
-            );
-            room
+                .build()
         }
+    }
+
+    #[test]
+    fn a_private_prefill_keeps_the_app_search_field_open_during_loading() {
+        let mut rooms =
+            Rooms::new(Registry::new().exact("pending-search", || Box::new(PendingSearch)));
+        let shown = rooms
+            .open_with_term(
+                &TestDoor::default(),
+                "pending-search",
+                "home",
+                true,
+                Some(("lisbon", true)),
+                None,
+            )
+            .expect("the search opens");
+        let field = shown.room.search.expect("the search field is available");
+        assert!(field.open && !field.close_selector_id.is_empty());
+        assert_eq!(field.term, "lisbon");
+        assert!(field.ask.is_none());
     }
 
     #[test]

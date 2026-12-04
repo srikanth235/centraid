@@ -128,18 +128,21 @@ fn search_start(handle: &Handle, term: &str) -> wire::RoomShown {
         home = send(handle, home.instance, tap("welcome/start"));
     }
     let opened = send(handle, home.instance, tap(&band_search_key(&home)));
-    let term_selector = opened
+    change_search(handle, &opened, term)
+}
+
+fn change_search(handle: &Handle, opened: &wire::RoomShown, term: &str) -> wire::RoomShown {
+    let field = opened
         .room
         .as_ref()
         .and_then(|room| room.search.as_ref())
-        .map(|search| search.selector_id.as_str())
         .expect("the search field is open");
     send(
         handle,
         opened.instance,
         wire::room_event::Kind::Change(wire::RoomChange {
-            selector_id: term_selector.to_owned(),
-            seq: 1,
+            selector_id: field.selector_id.clone(),
+            seq: field.accepted_seq + 1,
             value: Some(wire::room_change::Value::Text(term.to_owned())),
         }),
     )
@@ -329,7 +332,7 @@ fn home_search_finds_unindexed_containers_past_a_page_with_unicode_folding() {
             )
             .expect("a list is created");
     }
-    handle
+    let made = handle
         .command(
             "container.create",
             &json!({ "kind": "list", "title": "ZZZ Café" }),
@@ -346,6 +349,21 @@ fn home_search_finds_unindexed_containers_past_a_page_with_unicode_folding() {
     assert!(
         !rendered.contains("No results"),
         "Home showed the no-result block despite a list suggestion: {rendered}"
+    );
+    let app = send(&handle, shown.instance, tap("search/all/people"));
+    let room = app.room.as_ref().expect("People opens");
+    assert_eq!(room.key, "people");
+    let id = made.output["id"].as_str().expect("the list id");
+    let lists = &room.search.as_ref().expect("the search field").containers;
+    assert!(lists.iter().any(|row| row.title == "ZZZ Café"));
+    let detail = send(
+        &handle,
+        app.instance,
+        tap(&format!("search/container/{id}")),
+    );
+    assert_eq!(
+        detail.room.expect("the list opens").key,
+        format!("people/list/{id}")
     );
 }
 
@@ -460,7 +478,7 @@ fn home_search_finds_only_plain_locker_text_while_locked_and_opens_the_wall() {
     send(&handle, scoped.instance, tap(&format!("search/hit/{item}")));
     let empty = search_start(&handle, "");
     let recent = &empty.room.as_ref().unwrap().search.as_ref().unwrap().recent;
-    assert!(recent.iter().any(|r| r.title == "plainlockerneedle"));
+    assert!(!recent.iter().any(|r| r.title == "plainlockerneedle"));
     assert!(!recent.iter().any(|r| r.title == "locker plainlockerneedle"));
 }
 
@@ -605,7 +623,7 @@ fn recent_searches_keep_ten_opened_terms_and_can_be_cleared() {
     let made = handle
         .command(
             "note.create",
-            &json!({"title":"Travel log","body":body}),
+            &json!({"title":"Clear travel log","body":body}),
             "recent-log",
         )
         .expect("the note is created");
@@ -619,8 +637,134 @@ fn recent_searches_keep_ten_opened_terms_and_can_be_cleared() {
     assert_eq!(recent.len(), 11);
     assert_eq!(recent[1].title, "recollection11");
     assert_eq!(recent.last().unwrap().title, "recollection2");
+    let clear = search_start(&handle, "clear");
+    send(&handle, clear.instance, tap(&format!("search/hit/{id}")));
+    for key in [
+        "calendar",
+        "reminders",
+        "money",
+        "health",
+        "health/workouts",
+        "chat/threads",
+    ] {
+        let app = open(&handle, key);
+        let opened = send(&handle, app.instance, tap("search"));
+        let field = opened.room.as_ref().unwrap().search.as_ref().unwrap();
+        assert_eq!(field.recent[1].title, "clear", "{key}");
+        assert_ne!(field.recent[0].selector_id, field.recent[1].selector_id);
+        let selected = send(&handle, app.instance, tap(&field.recent[1].selector_id));
+        assert_eq!(
+            selected.room.unwrap().search.unwrap().term,
+            "clear",
+            "{key}"
+        );
+    }
+    let empty = search_start(&handle, "");
     let cleared = send(&handle, empty.instance, tap("search/recent/clear"));
     assert!(cleared.room.unwrap().search.unwrap().recent.is_empty());
+}
+
+#[test]
+fn search_all_chat_opens_existing_threads_with_the_term() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let handle = phone(dir.path());
+    let saved = handle
+        .command(
+            "thread.save_turn",
+            &json!({"turn":{
+                "question":{"text":"Mountain itinerary"},
+                "answer":{"outcome":"answered","text":"The route follows the ridge."}
+            }}),
+            "itinerary-thread",
+        )
+        .expect("the conversation is saved");
+    let id = saved.output["thread_id"].as_str().expect("thread id");
+    let found = search_start(&handle, "itinerary");
+    let all = send(&handle, found.instance, tap("search/all/chat"));
+    let room = all.room.as_ref().expect("the thread list opens");
+    assert_eq!(room.key, "chat/threads");
+    assert_eq!(room.search.as_ref().unwrap().term, "itinerary");
+    let detail = send(&handle, all.instance, tap(&format!("search/hit/{id}")));
+    assert_eq!(detail.room.unwrap().key, format!("chat/{id}"));
+}
+
+#[test]
+fn health_summary_pages_through_matching_workouts() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let handle = phone(dir.path());
+    for index in 0..13 {
+        handle
+            .command(
+                "workout.log",
+                &json!({
+                    "type":"run",
+                    "title":format!("Lakeside loop {index:02}"),
+                    "starts":"2026-03-04T07:00:00Z"
+                }),
+                &format!("loop-{index}"),
+            )
+            .expect("the workout is logged");
+    }
+    let app = open(&handle, "health");
+    let opened = send(&handle, app.instance, tap("search"));
+    let first = change_search(&handle, &opened, "lakeside");
+    let page = snapshot::render(first.room.as_ref().unwrap());
+    assert_eq!(page.matches("#search/hit/").count(), 10, "{page}");
+    let more = send(&handle, first.instance, tap("search/more"));
+    let page = snapshot::render(more.room.as_ref().unwrap());
+    assert_eq!(page.matches("#search/hit/").count(), 13, "{page}");
+    assert!(!page.contains("search/more"), "{page}");
+}
+
+#[test]
+fn a_container_only_search_pages_through_all_matching_accounts() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let handle = phone(dir.path());
+    for index in 0..13 {
+        handle
+            .command(
+                "account.add",
+                &json!({
+                    "id":format!("01900000-0000-7000-8000-{index:012x}"),
+                    "title":format!("Reserves {index:02}"),
+                    "type":"checking",
+                    "currency":"USD",
+                    "opening_minor":0,
+                    "opening_on":"2026-01-01"
+                }),
+                &format!("reserve-{index}"),
+            )
+            .expect("the account is created");
+    }
+    let money = open(&handle, "money");
+    let opened = send(&handle, money.instance, tap("search"));
+    let first = change_search(&handle, &opened, "reserves");
+    assert_eq!(
+        first
+            .room
+            .as_ref()
+            .unwrap()
+            .search
+            .as_ref()
+            .unwrap()
+            .containers
+            .len(),
+        10
+    );
+    let more = send(&handle, first.instance, tap("search/more"));
+    let room = more.room.as_ref().unwrap();
+    assert_eq!(room.search.as_ref().unwrap().containers.len(), 13);
+    let rendered = snapshot::render(room);
+    assert!(!rendered.contains("search/more"), "{rendered}");
+    let Some(wire::room::State::Ready(ready)) = room.state.as_ref() else {
+        panic!("the final search page is ready");
+    };
+    assert!(
+        !ready
+            .blocks
+            .iter()
+            .any(|block| matches!(block.kind, Some(wire::room_block::Kind::Empty(_))))
+    );
 }
 
 #[test]

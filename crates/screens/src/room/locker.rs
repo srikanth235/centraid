@@ -567,6 +567,7 @@ impl RoomScreen for LockerItemsRoom {
                 .title(&words::title(EN))
                 .secure()
                 .band(locker_band(&mut b.sel, LOCKER, true, true))
+                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }
@@ -681,7 +682,7 @@ impl RoomScreen for LockerItemsRoom {
         let selected_count = words::selected_count(EN, picked.len() as u64);
         let selection = selection_actions(&mut b.sel, &picked, false);
 
-        let mut built = room(wire::RoomKind::AppPlace, LOCKER)
+        room(wire::RoomKind::AppPlace, LOCKER)
             .title(&words::title(EN))
             .subtitle(&if filtered_empty_first {
                 home_words::locker_step_two(EN)
@@ -709,13 +710,7 @@ impl RoomScreen for LockerItemsRoom {
             .selection(&mut b.sel, b.ui, &selected_count, selection)
             .band(locker_band(&mut b.sel, LOCKER, true, true))
             .ready(blocks_out)
-            .build();
-        if let Some(search) = built.search.as_mut() {
-            super::search_view::decorate(&mut b.sel, search, b.ui, b.door);
-            search.ask = None;
-            search.recent.clear();
-        }
-        built
+            .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {

@@ -95,6 +95,7 @@ impl SearchRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EachRequest {
     pub kinds: Vec<String>,
+    pub original_query: Option<String>,
     pub query: String,
     pub per_kind: usize,
     pub excluded_ids: Vec<String>,
@@ -109,6 +110,7 @@ impl EachRequest {
     ) -> Self {
         Self {
             kinds: kinds.into_iter().collect(),
+            original_query: None,
             query: query.into(),
             per_kind,
             excluded_ids: Vec::new(),
@@ -198,8 +200,9 @@ pub trait Search {
         };
         let mut targets = Vec::new();
         for kind in kinds {
-            let one = SearchRequest::new(kind, request.query.clone(), request.per_kind)
+            let mut one = SearchRequest::new(kind, request.query.clone(), request.per_kind)
                 .excluding(request.excluded_ids.clone());
+            one.original_query.clone_from(&request.original_query);
             if let Answer::Data { page, .. } = self.query(principal, &one)? {
                 targets.extend(page.rows);
             }

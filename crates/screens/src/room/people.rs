@@ -1438,11 +1438,7 @@ impl RoomScreen for PeopleList {
             let card = people_first_card(b);
             blocks_out.insert(0, card);
         }
-        let mut built = frame.ready(blocks_out).build();
-        if let Some(search) = built.search.as_mut() {
-            search_view::decorate(&mut b.sel, search, b.ui, b.door);
-        }
-        built
+        frame.ready(blocks_out).build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {

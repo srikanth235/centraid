@@ -3,6 +3,7 @@ package dev.centraid.android.kit
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -23,16 +24,18 @@ import kotlinx.coroutines.withContext
  *
  * **Decoded once per path while composed, off the UI thread.** A Compose body
  * recomposes freely, and a photo can be large; the bounded decoder runs on IO
- * while `produceState(path)` retains its result across recompositions.
+ * and Compose keeps the bitmap for that path and size across recompositions.
  *
  * **A path that will not open draws nothing**, never a broken-image glyph: the
  * cell keeps its ground and the tile already says how many photographs there
  * are.
  */
 @Composable
-public fun ContentImage(path: String) {
-    val bitmap = produceState<ImageBitmap?>(initialValue = null, key1 = path) {
-        value = loadContentImage(path)
+public fun ContentImage(path: String, maxDimension: Int = 2048) {
+    val bitmap = key(path, maxDimension) {
+        produceState<ImageBitmap?>(initialValue = null) {
+            value = loadContentImage(path, maxDimension)
+        }
     }
     if (bitmap.value != null) {
         Image(
@@ -52,7 +55,8 @@ public fun ContentImage(path: String) {
 
 internal suspend fun loadContentImage(
     path: String,
-    decode: (String) -> ImageBitmap? = ::decodeBoundedContentImage,
+    maxDimension: Int = 2048,
+    decode: (String) -> ImageBitmap? = { decodeBoundedContentImage(it, maxDimension) },
 ): ImageBitmap? = withContext(Dispatchers.IO) { runCatching { decode(path) }.getOrNull() }
 
 internal fun contentImageSampleSize(width: Int, height: Int, maxDimension: Int = 2048): Int {
@@ -64,12 +68,12 @@ internal fun contentImageSampleSize(width: Int, height: Int, maxDimension: Int =
     return sample
 }
 
-private fun decodeBoundedContentImage(path: String): ImageBitmap? {
+private fun decodeBoundedContentImage(path: String, maxDimension: Int): ImageBitmap? {
     val file = File(path)
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.absolutePath, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    val sample = contentImageSampleSize(bounds.outWidth, bounds.outHeight)
+    val sample = contentImageSampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
     return BitmapFactory.decodeFile(
         file.absolutePath,
         BitmapFactory.Options().apply {

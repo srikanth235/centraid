@@ -310,6 +310,7 @@ impl RoomScreen for ThreadsListRoom {
                 return room(wire::RoomKind::PushedPage, THREADS)
                     .title(&words::threads_title(EN))
                     .back(&mut b.sel, &words::title(EN))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
@@ -322,16 +323,12 @@ impl RoomScreen for ThreadsListRoom {
                     None,
                 ));
             }
-            let mut built = room(wire::RoomKind::PushedPage, THREADS)
+            return room(wire::RoomKind::PushedPage, THREADS)
                 .title(&words::threads_title(EN))
                 .back(&mut b.sel, &words::title(EN))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .ready(content)
                 .build();
-            if let Some(search) = built.search.as_mut() {
-                search_view::decorate(&mut b.sel, search, b.ui, b.door);
-            }
-            return built;
         }
         let page = match b.reload(&reads::THREADS, &Args::new(), self.page_size()) {
             Ok(ans) => ans,

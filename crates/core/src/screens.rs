@@ -1011,11 +1011,9 @@ impl crate::rooms::RoomCtx for HandleState {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::search_latest(&*front, job);
         }
-        let handle = Handle::of(self)?;
+        let changes = crate::events::ChangeFeed::new(self.events());
         Some(self.search_runner.submit(self.path(), job, move |channel| {
-            if let Some(host) = handle.rooms.get() {
-                host.changed(&*handle, &[format!("search_complete:{channel}")]);
-            }
+            changes.tables_changed(&[format!("search_complete:{channel}")]);
         }))
     }
 

@@ -664,7 +664,8 @@ pub(super) fn ground(
         let words = centraid_ontology::text::search_words(text)
             .into_iter()
             .filter(|w| {
-                w.chars().count() > 1
+                (w.chars().count() >= centraid_search::MIN_WORD_LETTERS
+                    || w.chars().any(centraid_ontology::text::segmented))
                     && !ignored.contains(&w.as_str())
                     && !matches!(
                         w.as_str(),
@@ -701,7 +702,7 @@ pub(super) fn ground(
                         .iter()
                         .filter(|t| !t.in_earlier_version)
                         .find(|t| {
-                            centraid_ontology::text::search_words(&t.title)
+                            centraid_ontology::text::search_index_words(&t.title)
                                 .iter()
                                 .any(|w| w == word)
                                 && !chosen.contains(&t.id)

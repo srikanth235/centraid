@@ -44,7 +44,7 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
         ),
         Kind::Event => (
             "SELECT description FROM event WHERE id=?1 UNION ALL SELECT url FROM event WHERE id=?1",
-            "SELECT location FROM event WHERE id=?1 UNION ALL SELECT p.title FROM event v JOIN entity p ON p.id=v.place_id AND p.deleted_at IS NULL WHERE v.id=?1 UNION ALL SELECT p.address FROM event v JOIN place p ON p.id=v.place_id WHERE v.id=?1 UNION ALL SELECT g.name FROM event_guest g WHERE g.event_id=?1 UNION ALL SELECT p.title FROM event_guest g JOIN entity p ON p.id=g.person_id AND p.deleted_at IS NULL WHERE g.event_id=?1 UNION ALL SELECT address FROM event_guest WHERE event_id=?1",
+            "SELECT location FROM event WHERE id=?1 UNION ALL SELECT p.title FROM event v JOIN entity p ON p.id=v.place_id AND p.deleted_at IS NULL WHERE v.id=?1 UNION ALL SELECT p.address FROM event v JOIN place p ON p.id=v.place_id JOIN entity live ON live.id=p.id AND live.deleted_at IS NULL WHERE v.id=?1 UNION ALL SELECT g.name FROM event_guest g WHERE g.event_id=?1 UNION ALL SELECT p.title FROM event_guest g JOIN entity p ON p.id=g.person_id AND p.deleted_at IS NULL WHERE g.event_id=?1 UNION ALL SELECT address FROM event_guest WHERE event_id=?1",
         ),
         Kind::Task => (
             "SELECT description FROM task WHERE id=?1 UNION ALL SELECT url FROM task WHERE id=?1",
@@ -52,7 +52,7 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
         ),
         Kind::Workout => (
             "SELECT notes FROM workout WHERE id=?1",
-            "SELECT k.title FROM workout w JOIN entity k ON k.id=w.type_id AND k.deleted_at IS NULL WHERE w.id=?1 UNION ALL SELECT p.title FROM workout w JOIN entity p ON p.id=w.place_id AND p.deleted_at IS NULL WHERE w.id=?1 UNION ALL SELECT p.address FROM workout w JOIN place p ON p.id=w.place_id WHERE w.id=?1 UNION ALL SELECT p.locality FROM workout w JOIN place p ON p.id=w.place_id WHERE w.id=?1",
+            "SELECT k.title FROM workout w JOIN entity k ON k.id=w.type_id AND k.deleted_at IS NULL WHERE w.id=?1 UNION ALL SELECT p.title FROM workout w JOIN entity p ON p.id=w.place_id AND p.deleted_at IS NULL WHERE w.id=?1 UNION ALL SELECT p.address FROM workout w JOIN place p ON p.id=w.place_id JOIN entity live ON live.id=p.id AND live.deleted_at IS NULL WHERE w.id=?1 UNION ALL SELECT p.locality FROM workout w JOIN place p ON p.id=w.place_id JOIN entity live ON live.id=p.id AND live.deleted_at IS NULL WHERE w.id=?1",
         ),
         Kind::Touch => (
             "SELECT notes FROM touch WHERE id=?1",
@@ -64,7 +64,7 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
         ),
         Kind::Photo => (
             "SELECT d.text FROM photo p JOIN derivative d ON d.blob=p.blob WHERE p.id=?1 AND d.variant='caption'",
-            "SELECT e.title FROM photo p JOIN entity e ON e.id=p.place_id AND e.deleted_at IS NULL WHERE p.id=?1 UNION ALL SELECT l.address FROM photo p JOIN place l ON l.id=p.place_id WHERE p.id=?1 UNION ALL SELECT l.locality FROM photo p JOIN place l ON l.id=p.place_id WHERE p.id=?1",
+            "SELECT e.title FROM photo p JOIN entity e ON e.id=p.place_id AND e.deleted_at IS NULL WHERE p.id=?1 UNION ALL SELECT l.address FROM photo p JOIN place l ON l.id=p.place_id JOIN entity live ON live.id=l.id AND live.deleted_at IS NULL WHERE p.id=?1 UNION ALL SELECT l.locality FROM photo p JOIN place l ON l.id=p.place_id JOIN entity live ON live.id=l.id AND live.deleted_at IS NULL WHERE p.id=?1",
         ),
         Kind::LockerItem => (
             "SELECT value_text FROM locker_item_field WHERE item_id=?1 AND value_text IS NOT NULL AND value_text NOT LIKE 'lk1:%' ORDER BY position,id",
@@ -79,7 +79,7 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
     fields.facets = cells(connection, facets, id)?;
     fields.context = cells(
         connection,
-        "SELECT p.title FROM entity e JOIN entity p ON p.id=e.parent_id AND p.deleted_at IS NULL WHERE e.id=?1 UNION ALL SELECT h.title FROM edge e JOIN entity h ON h.id=e.from_id AND h.deleted_at IS NULL WHERE e.rel IN ('contains','attached') AND e.to_id=?1 UNION ALL SELECT t.title FROM edge e JOIN entity t ON t.id=e.to_id AND t.deleted_at IS NULL WHERE e.rel='tagged' AND e.from_id=?1 ORDER BY 1",
+        "SELECT p.title FROM entity e JOIN entity p ON p.id=e.parent_id AND p.deleted_at IS NULL WHERE e.id=?1 UNION ALL SELECT h.title FROM edge e JOIN entity h ON h.id=e.from_id AND h.deleted_at IS NULL AND h.kind<>'locker_item' WHERE e.rel IN ('contains','attached') AND e.to_id=?1 UNION ALL SELECT t.title FROM edge e JOIN entity t ON t.id=e.to_id AND t.deleted_at IS NULL WHERE e.rel='tagged' AND e.from_id=?1 ORDER BY 1",
         id,
     )?;
     let linked = cells(

@@ -8,6 +8,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+const HOME_ROWS_PER_APP: usize = 4;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
     pub channel: u64,
@@ -153,30 +155,12 @@ pub fn load(search: &dyn Search, job: &Job, indexing: bool) -> Result<Batch, Sea
             .collect();
         scope = app.to_owned();
     }
-    let (mut page, mut corrected) = load_page(search, &request)?;
-    if !scope.is_empty() && page.rows.is_empty() {
-        request = job.request.clone();
+    let mut result = load_page(search, &request, job.home && scope.is_empty())?;
+    if !scope.is_empty() && result.0.rows.is_empty() {
         scope.clear();
-        (page, corrected) = load_page(search, &request)?;
+        result = load_page(search, &job.request, true)?;
     }
-    if job.home && scope.is_empty() {
-        let query = if corrected.is_empty() {
-            &request.query
-        } else {
-            &corrected
-        };
-        let grouped = search.query_each(
-            &Principal::Owner,
-            &EachRequest::new(Vec::<String>::new(), query, 4),
-        )?;
-        let mut rows = page.rows.into_iter().take(3).collect::<Vec<_>>();
-        for row in grouped {
-            if !rows.iter().any(|r| r.id == row.id) {
-                rows.push(row);
-            }
-        }
-        page = Page { rows, next: None };
-    }
+    let (page, corrected) = result;
     Ok(Batch {
         page,
         corrected,
@@ -188,8 +172,26 @@ pub fn load(search: &dyn Search, job: &Job, indexing: bool) -> Result<Batch, Sea
 fn load_page(
     search: &dyn Search,
     request: &SearchRequest,
+    grouped: bool,
 ) -> Result<(Page<Target>, String), SearchError> {
+    if let Err(SearchError::NoSearchableWords { .. }) = crate::match_expression(&request.query) {
+        return Ok((
+            Page {
+                rows: Vec::new(),
+                next: None,
+            },
+            String::new(),
+        ));
+    }
     let run = |request: &SearchRequest| -> Result<Page<Target>, SearchError> {
+        if grouped {
+            let mut groups =
+                EachRequest::new(request.kinds.clone(), &request.query, HOME_ROWS_PER_APP)
+                    .excluding(request.excluded_ids.clone());
+            groups.original_query.clone_from(&request.original_query);
+            let rows = search.query_each(&Principal::Owner, &groups)?;
+            return Ok(Page { rows, next: None });
+        }
         match search.query(&Principal::Owner, request) {
             Ok(Answer::Data { page, .. }) => Ok(page),
             Err(SearchError::NoSearchableWords { .. }) => Ok(Page {
@@ -230,6 +232,17 @@ fn load_page(
                 page.next = extra.next;
             }
         }
+    }
+    if grouped {
+        page.rows.sort_by_key(|row| std::cmp::Reverse(row.score));
+        let mut per_app = std::collections::HashMap::new();
+        page.rows.retain(|row| {
+            let app =
+                centraid_vault::model::Kind::parse(&row.entity).map(centraid_vault::index::app_of);
+            let count = per_app.entry(app).or_insert(0);
+            *count += 1;
+            *count <= HOME_ROWS_PER_APP
+        });
     }
     Ok((page, corrected))
 }

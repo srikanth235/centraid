@@ -833,10 +833,9 @@ impl HandleState {
                     && let Some(state) = weak.upgrade()
                 {
                     state.index_draining.store(false, Ordering::SeqCst);
-                    if total > 0
-                        && let Some(rooms) = state.rooms.get()
-                    {
-                        rooms.changed(&*state, &["search_index".to_owned()]);
+                    if total > 0 {
+                        crate::events::ChangeFeed::new(state.events())
+                            .tables_changed(&["search_index".to_owned()]);
                     }
                 }
             });

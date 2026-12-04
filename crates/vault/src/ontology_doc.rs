@@ -408,12 +408,12 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     (
         "index",
         "search_entry",
-        "Live search metadata, display titles, card facts and own prose, keyed by entity number. Parts and short labels supply snippets without per-result vault reads.",
+        "Live search titles, ranking flags, card facts and prose, keyed by entity number. Exact titles and last-edit times have separate lookup indexes.",
     ),
     (
         "index",
         "search_part",
-        "User messages, document chunks and occurrence overrides, grouped to their entity when read.",
+        "User messages, document chunks and occurrence overrides, grouped to their entity when read. A series keys each override by its original start.",
     ),
     (
         "index",
@@ -428,7 +428,7 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     (
         "index",
         "search_word",
-        "The distinct terms held by each entity, used to update scoped lexicon counts on edits and purge.",
+        "How many of an entity's indexed postings hold each term, so editing one part updates the scoped lexicon.",
     ),
     (
         "index",
@@ -438,7 +438,12 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     (
         "index",
         "search_history_word",
-        "Body words already retained for an entity, so each later revision stores only newly introduced words.",
+        "Distinct body words in an entity's kept versions. Each word has one identifier for that entity.",
+    ),
+    (
+        "index",
+        "search_history_body",
+        "The distinct word identifiers in an earlier body, in reading order. Versions with the same words share one list.",
     ),
     (
         "index",
@@ -448,7 +453,7 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     (
         "index",
         "search_past_doc",
-        "Mapping from each `search_past` rowid to `(entity_n, revision_seq)` and its indexed plain text for snippet rendering.",
+        "Each kept version's searchable title, short fields and reference to the words in its own body.",
     ),
     (
         "index",

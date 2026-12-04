@@ -106,19 +106,21 @@ impl Ui {
     ) -> ChatOrigin {
         use super::selector::Handler;
         let app = route.split('/').next().unwrap_or_default();
-        if !matches!(
-            app,
-            "home"
-                | "people"
-                | "person"
-                | "calendar"
-                | "reminders"
-                | "money"
-                | "notes"
-                | "docs"
-                | "photos"
-                | "health"
-        ) {
+        if self.search_private
+            || !matches!(
+                app,
+                "home"
+                    | "people"
+                    | "person"
+                    | "calendar"
+                    | "reminders"
+                    | "money"
+                    | "notes"
+                    | "docs"
+                    | "photos"
+                    | "health"
+            )
+        {
             return ChatOrigin::default();
         }
         let focused = detail_entity_id(route).unwrap_or_default().to_owned();
@@ -127,7 +129,7 @@ impl Ui {
             .as_ref()
             .and_then(|s| handlers.get(&s.anchor))
             .and_then(|h| match h {
-                Handler::Open(route) => detail_entity_id(route),
+                Handler::Open(route) | Handler::OpenSearchResult(route) => detail_entity_id(route),
                 Handler::Pick(id) => Some(id.as_str()),
                 _ => None,
             });
@@ -180,13 +182,14 @@ impl Ui {
     }
 
     pub fn set_term(&mut self, term: &str) {
-        if self.term != term {
-            let previous = if term.trim().is_empty() {
+        if self.term.trim() != term.trim() {
+            let previous = if self.search_private || term.trim().is_empty() {
                 Vec::new()
             } else {
                 std::mem::take(&mut self.search_hits)
             };
             self.clear_search_results();
+            self.search_private = false;
             self.search_hits = previous;
         }
         self.search_open = true;
@@ -297,11 +300,11 @@ impl Ui {
         self.search_pending = false;
         self.search_indexing = false;
         self.search_scope.clear();
-        self.search_private = false;
     }
 
     pub fn close_search(&mut self) {
         self.search_open = false;
+        self.search_private = false;
         self.term.clear();
         self.clear_search_results();
     }
@@ -414,6 +417,36 @@ impl Ui {
 mod tests {
     use super::super::selector::{Handler, Sel};
     use super::*;
+
+    #[test]
+    fn a_private_search_stays_private_until_its_query_changes() {
+        let mut ui = Ui::default();
+        ui.set_term("travel");
+        ui.search_private = true;
+        ui.begin_search("travel");
+        ui.select_mode(true);
+        ui.refresh_search();
+        ui.begin_search("travel");
+        ui.append_search_page(
+            vec![Target {
+                id: "a".to_owned(),
+                ..Target::default()
+            }],
+            None,
+        );
+        let place = ui.place();
+        ui.restore(&place);
+        ui.set_term(" travel ");
+        assert!(ui.search_private);
+        let origin = ui.origin_for_chat("notes/note/a", &Default::default());
+        assert!(origin.focused.is_empty() && origin.visible.is_empty());
+        ui.set_term("holiday");
+        assert!(!ui.search_private);
+        assert!(ui.search_hits().is_empty());
+        ui.search_private = true;
+        ui.close_search();
+        assert!(!ui.search_private);
+    }
 
     #[test]
     fn chat_uses_the_detail_and_first_six_rows_from_the_scroll_anchor() {

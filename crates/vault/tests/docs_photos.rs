@@ -1168,3 +1168,84 @@ fn restoring_an_album_version_leaves_its_current_cover_as_it_is() {
         "the cover is the album's current one"
     );
 }
+
+#[test]
+fn edge_commands_refresh_search_facets_context_and_relation_scope() {
+    let w = world("search_edge_writes");
+    let photo = id_of(&photo(&w, "snapshot", json!({})));
+    let person = w.person("Zinnia");
+    let note = w.note("Hawthorn");
+    let relation = json!({"from":note, "rel":"about", "to":person});
+    w.ok("edge.add", relation.clone());
+    let has_scope = || {
+        w.one::<i64>(
+        "SELECT instr(' '||s.scope||' ', ' r_'||e.n||' ')>0 FROM search_entry s, entity e WHERE s.id=?1 AND e.id=?2",
+        &[&note, &person],
+    )
+    };
+    assert_eq!(has_scope(), 1);
+    w.ok("edge.remove", relation);
+    assert_eq!(has_scope(), 0);
+
+    for (from, rel, to, word) in [
+        (&photo, "depicts", &person, "zinnia"),
+        (&note, "attached", &photo, "hawthorn"),
+    ] {
+        let edge = json!({"from":from, "rel":rel, "to":to});
+        w.ok("edge.add", edge.clone());
+        assert_eq!(hits(&w, word, &photo), 1, "{rel} added");
+        w.ok("edge.remove", edge);
+        assert_eq!(hits(&w, word, &photo), 0, "{rel} removed");
+    }
+}
+
+#[test]
+fn flag_commands_update_search_ranking_and_place_trash_retracts_related_facets() {
+    let w = world("search_flags_place");
+    let place = place(&w, "Lookout", json!({"address":"Juniper Road"}));
+    w.ok("place.locate", json!({"id":place,"locality":"Willowdale"}));
+    let image = id_of(&photo(&w, "view", json!({"place_id":place})));
+    let starred = || w.one::<i64>("SELECT flags & 4 FROM search_entry WHERE id=?1", &[&image]);
+    assert_eq!(starred(), 0);
+    for (command, expected) in [("flag.set", 4), ("flag.clear", 0)] {
+        w.ok(command, json!({"id":image,"flag":"starred"}));
+        assert_eq!(starred(), expected);
+    }
+    for (command, expected) in [("entity.trash", 0), ("entity.restore", 1)] {
+        w.ok(command, json!({"id":place}));
+        for term in ["lookout", "juniper", "willowdale"] {
+            assert_eq!(hits(&w, term, &image), expected, "{term} after {command}");
+        }
+    }
+    common::index::assert_equals_a_rebuild(w.scratch.dir(), "flag and place projections");
+}
+
+#[test]
+fn document_changes_preserve_untouched_ocr_parts_and_their_vocabulary() {
+    let w = world("search_ocr_parts");
+    let id = document(&w, "Travel", "journey", None);
+    let hash = w.one::<String>("SELECT blob FROM document WHERE id=?1", &[&id]);
+    let write = |text| {
+        w.ok(
+            "derivative.write",
+            json!({"blob":hash,"variant":"text","text":text}),
+        )
+    };
+    write("harbour shared\u{c}coast shared");
+    let second = || {
+        w.one::<i64>("SELECT p.rowid FROM search_part p JOIN search_entry e ON e.rowid=p.entity_n WHERE e.id=?1 AND p.ordinal=1",&[&id])
+    };
+    let second_row = second();
+    w.ok("document.add",json!({"title":"Receipt","blob":bytes(&w,"another scan"),"media_type":"application/pdf","text":"total"}));
+    w.ok("flag.set", json!({"id":id,"flag":"starred"}));
+    assert_eq!(second(), second_row);
+    write("forest shared\u{c}coast shared");
+    assert_eq!(second(), second_row);
+    assert_eq!(hits(&w, "harbour", &id), 0);
+    assert_eq!(hits(&w, "forest", &id), 1);
+    assert_eq!(hits(&w, "coast", &id), 1);
+    write("forest shared");
+    assert_eq!(hits(&w, "coast", &id), 0);
+    assert_eq!(w.one::<i64>("SELECT sources FROM search_word WHERE entity_n=(SELECT n FROM entity WHERE id=?1) AND term='shared'",&[&id]),1);
+    common::index::assert_equals_a_rebuild(w.scratch.dir(), "changed and truncated document");
+}

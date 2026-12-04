@@ -122,6 +122,46 @@ fn an_item_with_many_matching_versions_is_one_row() {
 }
 
 #[test]
+fn all_earlier_words_belong_to_one_kept_revision() {
+    let world = World::new();
+    world.note("n", "Orchard", "familiar bluebird");
+    world.edit("n", "familiar redwing");
+    world.run("entity.retitle", json!({"id": "n", "title": "Amber"}));
+    world.run("entity.retitle", json!({"id": "n", "title": "Modern"}));
+    assert_eq!(flags(&world.ask(&["note"], "amber redwing")), [("n", true)]);
+    world.edit("n", "present words");
+
+    let check = || {
+        for query in ["familiar redwing", "amber fami redw", "orchard bluebird"] {
+            let found = world.ask(&["note"], query);
+            assert_eq!(flags(&found), [("n", true)], "{query}");
+            assert_eq!(
+                flags(&world.each(&["note"], query)),
+                [("n", true)],
+                "{query}"
+            );
+            assert!(world.ask(&["task"], query).is_empty());
+        }
+        for query in ["bluebird redwing", "amber bluebird", "amber present"] {
+            assert!(world.ask(&["note"], query).is_empty(), "{query}");
+            assert!(world.each(&["note"], query).is_empty(), "{query}");
+        }
+        let found = world.ask(&["note"], "familiar redwing");
+        assert!(found[0].snippet.contains("familiar redwing"), "{found:?}");
+    };
+    check();
+    world.vault.rebuild_index().expect("index rebuilt");
+    check();
+    world.run("entity.trash", json!({"id": "n"}));
+    assert!(world.ask(&["note"], "familiar redwing").is_empty());
+    world.run("entity.restore", json!({"id": "n"}));
+    check();
+    world.run("entity.trash", json!({"id": "n"}));
+    world.run("entity.purge", json!({"id": "n"}));
+    assert!(world.each(&["note"], "familiar redwing").is_empty());
+}
+
+#[test]
 fn a_live_match_comes_before_an_earlier_one_and_each_item_is_once() {
     let world = World::new();
     world.note("old", "Old", "otter");

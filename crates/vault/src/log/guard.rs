@@ -500,7 +500,12 @@ impl Vault {
                 let snapshot = self.snapshot_connection()?;
                 crate::commands::mention::derive(&connection, &snapshot, &owed, &pins)?;
             }
+            crate::index::remember_occurrences(&connection, &auto.occurrences)?;
+            crate::index::queue_edge_changes(&connection)?;
             crate::index::reindex(&connection, &owed)?;
+            for id in auto.search_metadata.difference(&owed) {
+                crate::index::queue_id(&connection, id)?;
+            }
             // A line's parts add up to its amount (E3): the one place that rule is held, for every
             // line this commit touched, whatever wrote it.
             crate::commands::txn::check_split_sums(&connection, &owed)?;
@@ -671,6 +676,7 @@ pub(crate) fn is_index(table: &str) -> bool {
                 | "search_lexicon_kind"
                 | "search_gram"
                 | "search_history_word"
+                | "search_history_body"
                 | "search_history_state"
         )
         || table == "search_past"
@@ -968,6 +974,7 @@ mod tests {
             "search_lexicon_kind",
             "search_gram",
             "search_history_word",
+            "search_history_body",
             "search_history_state",
             "search_past_doc",
             "search_owed",

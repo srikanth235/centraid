@@ -1,21 +1,8 @@
-//! COMPILING OWNER-TYPED WORDS INTO AN FTS5 EXPRESSION.
-//!
-//! Every word becomes a **quoted prefix phrase** (`"budg"*`) and the phrases
-//! join by FTS5's implicit AND. The quoting is the security half: unquoted,
-//! `AND`, `NEAR`, `OR` and a leading `-` are FTS5 *syntax*, so a member
-//! typing `dinner OR password` would be running a query they did not write.
-//! Quoted, they are words.
-//!
-//! Two refusals, and they are v0's:
-//!
-//! * a token with no letter and no digit is **dropped**, because `""*` is an
-//!   FTS5 syntax error rather than a query that matches nothing;
-//! * a query left with no tokens at all is a typed refusal, not an empty page —
-//!   there is no statement to run, and "nothing matched" would be a different
-//!   claim about the vault than the one the caller is owed.
+//! FTS5 terms are quoted so member-typed operators stay literal. A camel-case word can
+//! match its folded original or its separately written parts.
 
 use centraid_domain::spelling::MAX_WORDS;
-use centraid_ontology::text::{search_words, segmented};
+use centraid_ontology::text::{search_word_groups, segmented};
 
 use crate::SearchError;
 
@@ -24,31 +11,58 @@ pub const MAX_MATCH_TOKENS: usize = MAX_WORDS;
 // One-letter prefixes merge too many postings; segmented scripts retain exact unigrams.
 pub const MIN_WORD_LETTERS: usize = 2;
 
-pub fn match_expression(query: &str) -> Result<String, SearchError> {
-    let tokens: Vec<String> = search_words(query).into_iter().take(MAX_WORDS).collect();
-    if !tokens
-        .iter()
-        .any(|token| token.chars().count() >= MIN_WORD_LETTERS || token.chars().any(segmented))
-    {
+fn prefix(word: &str) -> String {
+    let suffix = if word.chars().count() >= MIN_WORD_LETTERS {
+        "*"
+    } else {
+        ""
+    };
+    format!("\"{word}\"{suffix}")
+}
+
+fn compile(query: &str, any_word: bool) -> Result<String, SearchError> {
+    let mut remaining = MAX_MATCH_TOKENS;
+    let mut groups = Vec::new();
+    let mut searchable = false;
+    let mut has_parts = false;
+    for (whole, parts) in search_word_groups(query) {
+        searchable |= whole.chars().count() >= MIN_WORD_LETTERS || whole.chars().any(segmented);
+        let word = prefix(&whole);
+        remaining -= 1;
+        if parts.is_empty() || parts.len() > remaining {
+            groups.push(word);
+        } else {
+            remaining -= parts.len();
+            has_parts = true;
+            let parts = parts.iter().map(|part| prefix(part)).collect::<Vec<_>>();
+            if any_word {
+                groups.push(word);
+                groups.extend(parts);
+            } else {
+                groups.push(format!("({word} OR ({}))", parts.join(" ")));
+            }
+        }
+        if remaining == 0 {
+            break;
+        }
+    }
+    if !searchable {
         return Err(SearchError::NoSearchableWords {
             query: query.to_owned(),
         });
     }
-    let expression = tokens
-        .iter()
-        .map(|token| {
-            // A one-character word beside longer ones is a WHOLE word: `a*` has no
-            // index of its own and merges every term that begins with `a`.
-            if token.chars().count() < MIN_WORD_LETTERS {
-                format!("\"{token}\"")
-            } else {
-                format!("\"{token}\"*")
-            }
-        })
-        .collect::<Vec<String>>()
-        .join(" ");
-    // A telephone number typed with its punctuation or its spaces is also the
-    // one word of its digits, the form the index holds ([`phone_digits`]).
+    Ok(if any_word {
+        groups.join(" OR ")
+    } else if has_parts {
+        // FTS5 requires an explicit AND beside a parenthesized expression.
+        groups.join(" AND ")
+    } else {
+        groups.join(" ")
+    })
+}
+
+pub fn match_expression(query: &str) -> Result<String, SearchError> {
+    let expression = compile(query, false)?;
     Ok(match phone_digits(query) {
         Some(digits) => format!("({expression}) OR \"{digits}\"*"),
         None => expression,
@@ -56,13 +70,7 @@ pub fn match_expression(query: &str) -> Result<String, SearchError> {
 }
 
 pub fn disjunctive_expression(query: &str) -> Result<String, SearchError> {
-    match_expression(query)?;
-    Ok(search_words(query)
-        .into_iter()
-        .take(MAX_WORDS)
-        .map(|t| format!("\"{t}\"*"))
-        .collect::<Vec<_>>()
-        .join(" OR "))
+    compile(query, true)
 }
 
 /// The digits of a query that reads as a telephone number: only digits and the
@@ -101,6 +109,47 @@ mod tests {
         assert_eq!(
             match_expression("budget cabin").unwrap(),
             "\"budget\"* \"cabin\"*"
+        );
+    }
+
+    #[test]
+    fn camel_case_searches_both_the_whole_word_and_its_parts_in_fts() {
+        let db = rusqlite::Connection::open_in_memory().expect("database");
+        db.execute_batch("CREATE VIRTUAL TABLE docs USING fts5(body);")
+            .expect("index");
+        for body in [
+            "HDFCBank report",
+            "hdfcbank report",
+            "hdfc bank report",
+            "bank report",
+            "HDFCBank",
+        ] {
+            db.execute(
+                "INSERT INTO docs(body) VALUES (?1)",
+                [centraid_ontology::text::search_text(body)],
+            )
+            .expect("index body");
+        }
+        let mut statement = db
+            .prepare("SELECT rowid FROM docs WHERE docs MATCH ?1 ORDER BY rowid")
+            .expect("statement");
+        for (query, expected) in [
+            ("HDFCBank report", vec![1, 2, 3]),
+            ("hdfcbank report", vec![1, 2]),
+            ("hdfc bank report", vec![1, 3]),
+        ] {
+            let ids = statement
+                .query_map([match_expression(query).expect("expression")], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .expect("search")
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .expect("rows");
+            assert_eq!(ids, expected, "{query}");
+        }
+        assert_eq!(
+            disjunctive_expression("HDFCBank 王").expect("expression"),
+            "\"hdfcbank\"* OR \"hdfc\"* OR \"bank\"* OR \"王\""
         );
     }
 

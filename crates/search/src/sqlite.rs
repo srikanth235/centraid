@@ -22,6 +22,9 @@ pub const TAIL_ROWS: usize = 300;
 pub const IDENTITY_ROWS: usize = 200;
 pub const EARLIER_STAGE: i64 = 1_000_000;
 pub const VM_STEP_BUDGET: u64 = 5_000_000;
+const EXACT_RANK: f64 = -1e90;
+const RELATION_SOURCE: &str =
+    "((s.kind='note' AND l.rel='about') OR (s.kind='touch' AND l.rel='with'))";
 
 #[derive(Clone)]
 pub struct QueryControl {
@@ -97,6 +100,31 @@ struct Candidate {
     rank: f64,
     source: String,
     earlier: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ScoreRange {
+    newest: i64,
+    strongest: f64,
+    weakest: f64,
+}
+
+impl ScoreRange {
+    fn of<'a>(candidates: impl IntoIterator<Item = &'a Candidate>) -> Self {
+        let mut range = Self {
+            newest: i64::MIN,
+            strongest: 0.0,
+            weakest: f64::INFINITY,
+        };
+        for candidate in candidates {
+            range.newest = range.newest.max(candidate.sort_at);
+            if candidate.rank != EXACT_RANK {
+                range.strongest = range.strongest.max(-candidate.rank);
+                range.weakest = range.weakest.min(-candidate.rank);
+            }
+        }
+        range
+    }
 }
 
 fn sqlite(error: rusqlite::Error) -> SearchError {
@@ -200,6 +228,9 @@ impl<'a> SqliteDoor<'a> {
             gram_id: cursor.gram_id,
             ..Cursor::default()
         };
+        let kind_list = sql_kinds(kinds, request.include_metrics);
+        let exact_title = centraid_ontology::text::fold_like_index(request.query.trim());
+        let journal = notes_scope(request);
         let mut found = Vec::new();
         let mut more = false;
         let mut identity_used = 0;
@@ -242,24 +273,54 @@ impl<'a> SqliteDoor<'a> {
             } else {
                 "rid,n DESC"
             };
-            let sql=format!("WITH raw AS MATERIALIZED (SELECT rowid,rank FROM ix.search WHERE search MATCH ?1 AND rank MATCH 'bm25(0,10,5,1.5,0.5)' {seek} LIMIT ?4),
+            let raw = if identity_leg {
+                format!(
+                    "exact AS MATERIALIZED (
+                    SELECT rowid, {EXACT_RANK:e} AS rank FROM search_entry e
+                    WHERE folded_title=?8 AND kind IN ({kind_list}) AND (NOT ?7 OR flags & 2=0)
+                      AND NOT EXISTS (SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid)
+                      AND ({EXACT_RANK:e}>?2 OR ({EXACT_RANK:e}=?2 AND (rowid>?3 OR (rowid=?3 AND ?6>0))))
+                    ORDER BY rowid LIMIT ?4),
+                  raw AS MATERIALIZED (
+                    SELECT rowid,rank FROM exact
+                    UNION ALL SELECT rowid,rank FROM (
+                        SELECT rowid,rank FROM ix.search WHERE search MATCH ?1
+                          AND rank MATCH 'bm25(0,10,5,1.5,0.5)'
+                          AND NOT EXISTS(SELECT 1 FROM search_entry e WHERE e.rowid=search.rowid
+                            AND e.folded_title=?8 AND e.kind IN ({kind_list}))
+                          {seek} LIMIT (?4-(SELECT count(*) FROM exact))))"
+                )
+            } else {
+                format!(
+                    "raw AS MATERIALIZED (SELECT rowid,rank FROM ix.search
+                    WHERE search MATCH ?1 AND rank MATCH 'bm25(0,10,5,1.5,0.5)'
+                    {seek} LIMIT ?4)"
+                )
+            };
+            let sql=format!("WITH {raw},
                 sources AS MATERIALIZED (SELECT raw.rowid rid,raw.rank,s.*,coalesce(p.body,s.body_text) match_body,CASE WHEN p.page>0 THEN json_set(s.summary_json,'$.page',p.page) ELSE s.summary_json END match_summary FROM raw LEFT JOIN search_part p ON raw.rowid<0 AND p.rowid=-raw.rowid JOIN search_entry s ON s.rowid=CASE WHEN raw.rowid<0 THEN p.entity_n ELSE raw.rowid END
                 WHERE NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=s.rowid) AND raw.rowid=(SELECT rowid FROM search WHERE search MATCH (?5 || ' AND {{scope}}:e_' || s.rowid) ORDER BY rowid DESC LIMIT 1)),
                 meta AS (SELECT count(*) size,coalesce((SELECT rank FROM raw ORDER BY rank DESC,rowid DESC LIMIT 1),?2) last_rank,coalesce((SELECT rowid FROM raw ORDER BY {meta_order} LIMIT 1),?3) last_id FROM raw),
                 expanded AS (SELECT s.rowid n,s.id,s.kind,s.display_title,s.facets,s.match_body,s.context_text,s.match_summary,s.sort_at,s.flags,s.rank,'' source,s.rid FROM sources s
-                UNION ALL SELECT t.rowid,t.id,t.kind,t.display_title,t.facets,s.match_body,s.context_text,t.summary_json,t.sort_at,t.flags,s.rank,s.display_title,s.rid FROM sources s JOIN main.edge l ON l.from_id=s.id AND l.rel IN ('about','with') JOIN search_entry t ON t.id=l.to_id WHERE NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=t.rowid) AND s.rid=(SELECT rowid FROM search WHERE search MATCH (?5||' AND {{scope}}:r_'||t.rowid) ORDER BY rowid DESC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (?5||' AND {{scope}}:e_'||t.rowid))),
-                chosen AS MATERIALIZED (SELECT * FROM expanded WHERE kind IN ({}) AND (rid<>?3 OR n>?6) ORDER BY {expanded_order} LIMIT {cap})
-                SELECT e.*,m.size,m.last_rank,m.last_id,(SELECT count(*) FROM chosen),(SELECT rank FROM chosen ORDER BY {expanded_last} LIMIT 1),(SELECT rid FROM chosen ORDER BY {expanded_last} LIMIT 1),(SELECT n FROM chosen ORDER BY {expanded_last} LIMIT 1) FROM meta m LEFT JOIN chosen e ON true",kinds.iter().map(|k|format!("'{}'",k.as_str())).chain(request.include_metrics.then(||"'metric'".to_owned())).collect::<Vec<_>>().join(","));
+                UNION ALL SELECT t.rowid,t.id,t.kind,t.display_title,t.facets,s.match_body,s.context_text,t.summary_json,t.sort_at,t.flags,s.rank,s.display_title,s.rid FROM sources s JOIN main.edge l ON l.from_id=s.id AND {RELATION_SOURCE} JOIN search_entry t ON t.id=l.to_id WHERE t.kind!='locker_item' AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=t.rowid) AND s.rid=(SELECT rowid FROM search WHERE search MATCH (?5||' AND {{scope}}:r_'||t.rowid) ORDER BY rowid DESC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (?5||' AND {{scope}}:e_'||t.rowid))),
+                chosen AS MATERIALIZED (SELECT * FROM expanded WHERE kind IN ({kind_list}) AND (NOT ?7 OR flags & 2=0) AND (rid<>?3 OR n>?6) ORDER BY {expanded_order} LIMIT {cap})
+                SELECT e.*,m.size,m.last_rank,m.last_id,(SELECT count(*) FROM chosen),(SELECT rank FROM chosen ORDER BY {expanded_last} LIMIT 1),(SELECT rid FROM chosen ORDER BY {expanded_last} LIMIT 1),(SELECT n FROM chosen ORDER BY {expanded_last} LIMIT 1) FROM meta m LEFT JOIN chosen e ON true");
             let mut stmt = self.connection.prepare_cached(&sql).map_err(sqlite)?;
+            let limit = cap as i64;
+            let common = params![
+                expression,
+                cursor.identity_rank,
+                boundary,
+                limit,
+                full,
+                target_boundary,
+                journal
+            ];
+            let title_parameter = identity_leg.then_some(&exact_title as &dyn rusqlite::ToSql);
             let mut rows = stmt
-                .query(params![
-                    expression,
-                    cursor.identity_rank,
-                    boundary,
-                    cap as i64,
-                    full,
-                    target_boundary
-                ])
+                .query(rusqlite::params_from_iter(
+                    common.iter().copied().chain(title_parameter),
+                ))
                 .map_err(sqlite)?;
             let mut count = 0;
             let mut last_rank = cursor.identity_rank;
@@ -339,8 +400,8 @@ impl<'a> SqliteDoor<'a> {
             let expr = self.history_expression(request, kinds)?;
             let cap = 500 - found.len();
             let mut stmt=self.connection.prepare_cached("WITH slab AS MATERIALIZED (SELECT rowid,rank FROM search_past WHERE search_past MATCH ?1 AND rowid<?2 ORDER BY rowid DESC LIMIT ?3), dedup AS (SELECT d.entity_n,max(d.revision_seq) seq FROM slab JOIN search_past_doc d ON d.rowid=slab.rowid GROUP BY d.entity_n),
-                hits AS (SELECT e.rowid,e.id,e.kind,e.display_title,d.facets,d.facets||char(10)||d.body,e.context_text,e.summary_json,e.sort_at,e.flags,s.rank,d.rowid rid FROM dedup x JOIN search_past_doc d ON d.entity_n=x.entity_n AND d.revision_seq=x.seq JOIN slab s ON s.rowid=d.rowid JOIN search_entry e ON e.rowid=x.entity_n
-                    WHERE NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid) AND d.rowid=(SELECT rowid FROM search_past WHERE search_past MATCH (?1 || ' AND {scope}:e_' || e.rowid) ORDER BY rowid DESC LIMIT 1)
+                hits AS (SELECT e.rowid,e.id,e.kind,e.display_title,d.facets,d.facets||char(10)||d.body,e.context_text,e.summary_json,e.sort_at,e.flags,s.rank,d.rowid rid FROM dedup x JOIN search_past_text d ON d.entity_n=x.entity_n AND d.revision_seq=x.seq JOIN slab s ON s.rowid=d.rowid JOIN search_entry e ON e.rowid=x.entity_n
+                    WHERE (NOT ?4 OR e.flags & 2=0) AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid) AND d.rowid=(SELECT rowid FROM search_past WHERE search_past MATCH (?1 || ' AND {scope}:e_' || e.rowid) ORDER BY rowid DESC LIMIT 1)
                     AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (?1 || ' AND {scope}:e_' || e.rowid))),
                 meta AS (SELECT count(*) size,coalesce(min(rowid),?2) last_id FROM slab)
                 SELECT h.*,m.size,m.last_id FROM meta m LEFT JOIN hits h ON true").map_err(sqlite)?;
@@ -352,7 +413,8 @@ impl<'a> SqliteDoor<'a> {
                     } else {
                         cursor.past_id
                     },
-                    cap as i64
+                    cap as i64,
+                    journal,
                 ])
                 .map_err(sqlite)?;
             let mut count = 0;
@@ -468,16 +530,16 @@ impl<'a> SqliteDoor<'a> {
         candidates: Vec<Candidate>,
         after: Option<&Cursor>,
         visible: usize,
+        range: Option<ScoreRange>,
     ) -> Vec<Target> {
         let mut stats = self.stats.get();
         stats.reranked_rows = stats.reranked_rows.max(candidates.len());
         self.stats.set(stats);
-        let newest = candidates.iter().map(|c| c.sort_at).max().unwrap_or(0);
-        let strongest = candidates.iter().map(|c| -c.rank).fold(0.0_f64, f64::max);
-        let weakest = candidates
-            .iter()
-            .map(|c| -c.rank)
-            .fold(f64::INFINITY, f64::min);
+        let ScoreRange {
+            newest,
+            strongest,
+            weakest,
+        } = range.unwrap_or_else(|| ScoreRange::of(&candidates));
         let tokens = centraid_ontology::text::search_words(&request.query)
             .into_iter()
             .take(crate::MAX_MATCH_TOKENS)
@@ -490,7 +552,9 @@ impl<'a> SqliteDoor<'a> {
                 facets: &candidate.facets,
                 words: &tokens,
                 folded_query: &folded_query,
-                text_relevance: if strongest > weakest {
+                text_relevance: if candidate.rank == EXACT_RANK {
+                    1.0
+                } else if strongest > weakest {
                     (-candidate.rank - weakest) / (strongest - weakest)
                 } else {
                     0.0
@@ -625,35 +689,43 @@ impl<'a> SqliteDoor<'a> {
             .filter(|k| **k != Kind::LockerItem)
             .map(|k| k.as_str().to_owned())
             .collect();
-        if query.trim().is_empty() {
-            let mut s=self.connection.prepare_cached("SELECT rowid,id,kind,display_title,facets,body_text,context_text,summary_json,sort_at,flags FROM search_entry WHERE flags & 32!=0 AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=search_entry.rowid) ORDER BY sort_at DESC,rowid DESC LIMIT ?1").map_err(sqlite)?;
-            let rows = s
-                .query_map([limit.min(8) as i64], |r| {
-                    Ok(Candidate {
-                        n: r.get(0)?,
-                        id: centraid_vault::id::get_id(r, 1)?,
-                        kind: r.get(2)?,
-                        title: r.get(3)?,
-                        facets: r.get(4)?,
-                        body: r.get(5)?,
-                        context: r.get(6)?,
-                        summary: r.get(7)?,
-                        sort_at: r.get(8)?,
-                        flags: r.get(9)?,
-                        rank: 0.0,
-                        source: String::new(),
-                        earlier: false,
+        let tokens = centraid_ontology::text::search_words(query);
+        let initial = tokens.len() == 1
+            && tokens[0].chars().count() == 1
+            && !tokens[0].chars().any(centraid_ontology::text::segmented);
+        if query.trim().is_empty() || initial {
+            let mut parameters = vec![rusqlite::types::Value::Integer(limit.min(8) as i64)];
+            let (predicate, order) = if initial {
+                parameters.push(format!("{}*", tokens[0]).into());
+                ("AND folded_title GLOB ?2", "folded_title, kind, rowid")
+            } else {
+                ("", "touched_at DESC, rowid DESC")
+            };
+            let sql = format!(
+                "SELECT id,kind,display_title,summary_json FROM search_entry
+                WHERE flags & 32 != 0 AND kind!='locker_item' {predicate}
+                  AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=search_entry.rowid)
+                ORDER BY {order} LIMIT ?1"
+            );
+            let mut statement = self.connection.prepare_cached(&sql).map_err(sqlite)?;
+            return statement
+                .query_map(rusqlite::params_from_iter(parameters), |row| {
+                    let entity: String = row.get(1)?;
+                    let title: String = row.get(2)?;
+                    Ok(Target {
+                        id: centraid_vault::id::get_id(row, 0)?,
+                        subtitle: centraid_ontology::strings::search::kind_label(&entity)
+                            .to_owned(),
+                        entity,
+                        title_highlights: crate::snippet::title_highlights(&title, &tokens),
+                        title,
+                        summary: row.get(3)?,
+                        ..Target::default()
                     })
                 })
                 .map_err(sqlite)?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(sqlite)?;
-            return Ok(self.targets(
-                &SearchRequest::across(kinds, "", limit),
-                rows,
-                None,
-                limit.min(8),
-            ));
+                .collect::<rusqlite::Result<_>>()
+                .map_err(sqlite);
         }
         let request = SearchRequest::across(kinds, query, limit);
         let expr = format!(
@@ -683,7 +755,7 @@ impl<'a> SqliteDoor<'a> {
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(sqlite)?;
         Ok(self
-            .targets(&request, rows, None, limit.min(8))
+            .targets(&request, rows, None, limit.min(8), None)
             .into_iter()
             .take(limit.min(8))
             .collect())
@@ -727,7 +799,7 @@ impl Search for SqliteDoor<'_> {
                 ));
             }
             let (candidates, next, more) = self.candidates(request, &kinds, &cursor)?;
-            let mut targets = self.targets(request, candidates, Some(&cursor), limit);
+            let mut targets = self.targets(request, candidates, Some(&cursor), limit, None);
             let mut continuation = None;
             if targets.len() > limit {
                 targets.truncate(limit);
@@ -767,21 +839,22 @@ impl Search for SqliteDoor<'_> {
     ) -> Result<Vec<Target>, SearchError> {
         let kinds = kinds_of(&request.kinds)?;
         match_expression(&request.query)?;
+        let mut group_request =
+            SearchRequest::across(request.kinds.clone(), &request.query, request.per_kind);
+        group_request
+            .original_query
+            .clone_from(&request.original_query);
         let mut binds = Vec::<rusqlite::types::Value>::new();
         let mut wanted = Vec::new();
         for (group, kind) in kinds.iter().enumerate() {
-            let one = SearchRequest::new(kind.as_str(), &request.query, request.per_kind);
-            let short = self.expression(&one, &[*kind], "title facets")?;
+            let short = self.expression(&group_request, &[*kind], "title facets")?;
+            let live = self.expression(&group_request, &[*kind], "title facets body context")?;
             let identity = format!("({short}) NOT {{scope}}:c_inherited");
-            let prose = format!(
-                "({}) NOT ({short})",
-                self.expression(&one, &[*kind], "title facets body context")?
-            );
-            let all = self.history_expression(&one, &[*kind])?;
+            let prose = format!("({live}) NOT ({short})");
+            let all = self.history_expression(&group_request, &[*kind])?;
             let at = binds.len();
             let gram = fragment_expression(&request.query, &[*kind])
                 .unwrap_or_else(|| "text:centraidnomatchinggram".to_owned());
-            let live = self.expression(&one, &[*kind], "title facets body context")?;
             binds.extend([
                 identity.into(),
                 prose.into(),
@@ -799,26 +872,69 @@ impl Search for SqliteDoor<'_> {
                 at + 5
             ));
         }
-        let sql=format!("WITH wanted0(grp,kind,identity_expr,prose_expr,all_expr,gram_expr,live_expr) AS (VALUES {}), wanted AS MATERIALIZED (SELECT w.*,(SELECT count(*) FROM (SELECT rowid FROM search WHERE search MATCH w.identity_expr LIMIT {IDENTITY_ROWS})) identity_count FROM wanted0 w),
+        let folded_title = binds.len() + 1;
+        binds.push(centraid_ontology::text::fold_like_index(request.query.trim()).into());
+        let omit_journal = i64::from(notes_kinds(&request.kinds));
+        let wanted_values = wanted.join(",");
+        let sql=format!("WITH wanted0(grp,kind,identity_expr,prose_expr,all_expr,gram_expr,live_expr) AS (VALUES {wanted_values}),
+            exact AS MATERIALIZED (
+                SELECT w.grp, j.value rid FROM wanted0 w JOIN json_each((
+                    SELECT json_group_array(rowid) FROM (
+                        SELECT e.rowid FROM search_entry e WHERE e.folded_title=?{folded_title} AND e.kind=w.kind
+                          AND ({omit_journal}=0 OR e.flags & 2=0)
+                          AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid)
+                        ORDER BY e.rowid LIMIT {IDENTITY_ROWS}))) j),
+            wanted AS MATERIALIZED (
+                SELECT w.*, (SELECT count(*) FROM exact e WHERE e.grp=w.grp) exact_count,
+                       (SELECT count(*) FROM (SELECT rowid FROM search WHERE search MATCH w.identity_expr LIMIT {IDENTITY_ROWS})) identity_count
+                  FROM wanted0 w),
             raw AS MATERIALIZED (
-                SELECT w.grp,json_extract(j.value,'$[0]') rid,json_extract(j.value,'$[1]') rank FROM wanted w JOIN json_each((SELECT json_group_array(json_array(rowid,rank)) FROM (SELECT rowid,rank FROM search WHERE search MATCH w.identity_expr AND rank MATCH 'bm25(0,10,5,1.5,0.5)' ORDER BY rank LIMIT {IDENTITY_ROWS}))) j
-                UNION ALL SELECT w.grp,json_extract(j.value,'$[0]'),json_extract(j.value,'$[1]') FROM wanted w JOIN json_each((SELECT json_group_array(json_array(rowid,rank)) FROM (SELECT rowid,rank FROM search WHERE search MATCH w.prose_expr AND rank MATCH 'bm25(0,10,5,1.5,0.5)' ORDER BY rowid DESC LIMIT {TAIL_ROWS}))) j
+                SELECT grp,rid,{EXACT_RANK:e} rank FROM exact
+                UNION ALL SELECT w.grp,json_extract(j.value,'$[0]'),json_extract(j.value,'$[1]') FROM wanted w JOIN json_each(
+                    CASE WHEN w.exact_count<{IDENTITY_ROWS} THEN (SELECT json_group_array(json_array(rowid,rank)) FROM (
+                        SELECT rowid,rank FROM search WHERE search MATCH w.identity_expr AND rank MATCH 'bm25(0,10,5,1.5,0.5)'
+                          AND (w.exact_count=0 OR NOT EXISTS(SELECT 1 FROM exact e WHERE e.grp=w.grp AND e.rid=search.rowid))
+                        ORDER BY rank LIMIT {IDENTITY_ROWS})) ELSE '[]' END) j WHERE cast(j.key AS INTEGER)<{IDENTITY_ROWS}-w.exact_count
+                UNION ALL SELECT w.grp,json_extract(j.value,'$[0]'),json_extract(j.value,'$[1]') FROM wanted w JOIN json_each((
+                    SELECT json_group_array(json_array(rowid,rank)) FROM (
+                        SELECT rowid,rank FROM search WHERE search MATCH w.prose_expr AND rank MATCH 'bm25(0,10,5,1.5,0.5)'
+                          AND (rowid>0 OR rowid=(SELECT hit.rowid FROM search hit
+                              WHERE hit.search MATCH (w.live_expr||' AND {{scope}}:e_'||
+                                  (SELECT p.entity_n FROM search_part p WHERE p.rowid=-search.rowid))
+                              ORDER BY hit.rowid DESC LIMIT 1))
+                        ORDER BY rowid DESC LIMIT {TAIL_ROWS}))) j
                 UNION ALL SELECT w.grp,json_extract(j.value,'$[0]'),json_extract(j.value,'$[1]') FROM wanted w JOIN json_each(CASE WHEN w.identity_count<{IDENTITY_ROWS} THEN (SELECT json_group_array(json_array(rowid,rank)) FROM (SELECT rowid,rank FROM search_gram WHERE search_gram MATCH w.gram_expr AND rowid>0 AND NOT EXISTS(SELECT 1 FROM search WHERE search.rowid=search_gram.rowid AND search MATCH w.all_expr) ORDER BY rowid DESC LIMIT {IDENTITY_ROWS})) ELSE '[]' END) j WHERE cast(j.key AS INTEGER)<{IDENTITY_ROWS}-w.identity_count),
             sources AS MATERIALIZED (SELECT raw.grp,raw.rid,raw.rank,s.*,coalesce(p.body,s.body_text) match_body,CASE WHEN p.page>0 THEN json_set(s.summary_json,'$.page',p.page) ELSE s.summary_json END match_summary FROM raw LEFT JOIN search_part p ON raw.rid<0 AND p.rowid=-raw.rid JOIN search_entry s ON s.rowid=CASE WHEN raw.rid<0 THEN p.entity_n ELSE raw.rid END WHERE NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=s.rowid)),
             past_raw AS MATERIALIZED (SELECT w.grp,json_extract(j.value,'$[0]') rid,json_extract(j.value,'$[1]') rank FROM wanted w JOIN json_each((SELECT json_group_array(json_array(rowid,rank)) FROM (SELECT rowid,rank FROM search_past WHERE search_past MATCH w.all_expr ORDER BY rowid DESC LIMIT 500))) j WHERE (SELECT count(*) FROM raw WHERE grp=w.grp)<500),
             history AS (SELECT r.grp,d.entity_n,max(d.revision_seq) seq,min(r.rank) rank FROM past_raw r JOIN search_past_doc d ON d.rowid=r.rid GROUP BY r.grp,d.entity_n),
             expanded AS (SELECT s.rowid n,s.id,s.kind,s.display_title,s.facets,s.match_body,s.context_text,s.match_summary,s.sort_at,s.flags,s.rank,'' source,0 earlier,s.grp FROM sources s
-                UNION ALL SELECT t.rowid,t.id,t.kind,t.display_title,t.facets,s.match_body,s.context_text,t.summary_json,t.sort_at,t.flags,s.rank,s.display_title,0,s.grp FROM sources s JOIN wanted w ON w.grp=s.grp JOIN main.edge l ON l.from_id=s.id AND l.rel IN ('about','with') JOIN search_entry t ON t.id=l.to_id WHERE NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=t.rowid) AND s.rid=(SELECT rowid FROM search WHERE search MATCH (w.live_expr||' AND {{scope}}:r_'||t.rowid) ORDER BY rowid DESC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (w.live_expr||' AND {{scope}}:e_'||t.rowid))
-                UNION ALL SELECT e.rowid,e.id,e.kind,e.display_title,d.facets,d.facets||char(10)||d.body,e.context_text,e.summary_json,e.sort_at,e.flags,h.rank,'',1,h.grp FROM history h JOIN search_past_doc d ON d.entity_n=h.entity_n AND d.revision_seq=h.seq JOIN search_entry e ON e.rowid=h.entity_n JOIN wanted w ON w.grp=h.grp WHERE NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid) AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (w.live_expr||' AND {{scope}}:e_'||e.rowid)))
-            SELECT * FROM (SELECT e.*,row_number() OVER(PARTITION BY e.grp) place FROM expanded e JOIN wanted w ON e.grp=w.grp AND e.kind=w.kind) WHERE place<=500",wanted.join(","));
+                UNION ALL SELECT t.rowid,t.id,t.kind,t.display_title,t.facets,s.match_body,s.context_text,t.summary_json,t.sort_at,t.flags,s.rank,s.display_title,0,s.grp FROM sources s JOIN wanted w ON w.grp=s.grp JOIN main.edge l ON l.from_id=s.id AND {RELATION_SOURCE} JOIN search_entry t ON t.id=l.to_id WHERE t.kind!='locker_item' AND ({omit_journal}=0 OR s.flags & 2=0) AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=t.rowid) AND s.rid=(SELECT rowid FROM search WHERE search MATCH (w.live_expr||' AND {{scope}}:r_'||t.rowid) ORDER BY rowid DESC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (w.live_expr||' AND {{scope}}:e_'||t.rowid))
+                UNION ALL SELECT e.rowid,e.id,e.kind,e.display_title,d.facets,d.facets||char(10)||d.body,e.context_text,e.summary_json,e.sort_at,e.flags,h.rank,'',1,h.grp FROM history h JOIN search_past_text d ON d.entity_n=h.entity_n AND d.revision_seq=h.seq JOIN search_entry e ON e.rowid=h.entity_n JOIN wanted w ON w.grp=h.grp WHERE NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid) AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (w.live_expr||' AND {{scope}}:e_'||e.rowid)))
+            , picked AS (SELECT e.*,row_number() OVER(PARTITION BY e.grp) place
+                           FROM expanded e JOIN wanted w ON e.grp=w.grp AND e.kind=w.kind
+                          WHERE {omit_journal}=0 OR e.flags & 2=0),
+              counts AS MATERIALIZED (SELECT grp,count(*) size FROM raw GROUP BY grp),
+              history_counts AS MATERIALIZED (SELECT grp,count(*) size FROM past_raw GROUP BY grp)
+            SELECT e.n,e.id,e.kind,e.display_title,e.facets,e.match_body,e.context_text,e.match_summary,
+                   e.sort_at,e.flags,e.rank,e.source,e.earlier,w.grp,
+                   (w.identity_count>={IDENTITY_ROWS} OR c.size>={IDENTITY_ROWS} OR h.size>=500)
+              FROM wanted w LEFT JOIN picked e ON e.grp=w.grp AND e.place<=500
+              LEFT JOIN counts c ON c.grp=w.grp LEFT JOIN history_counts h ON h.grp=w.grp");
         let mut statement = self.connection.prepare_cached(&sql).map_err(sqlite)?;
         let mut rows = statement
             .query(rusqlite::params_from_iter(&binds))
             .map_err(sqlite)?;
         let mut groups = vec![Vec::new(); kinds.len()];
+        let mut may_have_more = vec![false; kinds.len()];
         while let Some(r) = rows.next().map_err(sqlite)? {
             let group = r.get::<_, i64>(13).map_err(sqlite)? as usize;
-            let kind: String = r.get(2).map_err(sqlite)?;
+            may_have_more[group] = r
+                .get::<_, Option<bool>>(14)
+                .map_err(sqlite)?
+                .unwrap_or(false);
+            let Some(kind) = r.get::<_, Option<String>>(2).map_err(sqlite)? else {
+                continue;
+            };
             let id = centraid_vault::id::get_id(r, 1).map_err(sqlite)?;
             if kinds[group].as_str() != kind
                 || request.excluded_ids.contains(&id)
@@ -842,16 +958,40 @@ impl Search for SqliteDoor<'_> {
                 earlier: r.get(12).map_err(sqlite)?,
             });
         }
-        let _ = principal;
-        let one = SearchRequest::across(request.kinds.clone(), &request.query, request.per_kind);
-        Ok(groups
-            .into_iter()
-            .flat_map(|g| {
-                self.targets(&one, g, None, request.per_kind)
-                    .into_iter()
-                    .take(request.per_kind)
-            })
-            .collect())
+        let range = request
+            .kinds
+            .is_empty()
+            .then(|| ScoreRange::of(groups.iter().flatten()));
+        let mut result = Vec::new();
+        for (group, candidates) in groups.into_iter().enumerate() {
+            let mut hits = self.targets(&group_request, candidates, None, request.per_kind, range);
+            hits.truncate(request.per_kind);
+            if may_have_more[group] && hits.len() < request.per_kind {
+                let mut next =
+                    SearchRequest::new(kinds[group].as_str(), &request.query, request.per_kind)
+                        .excluding(request.excluded_ids.clone());
+                next.original_query.clone_from(&request.original_query);
+                if omit_journal != 0 {
+                    next.kinds.clone_from(&request.kinds);
+                }
+                while let Answer::Data { page, .. } = self.query(principal, &next)? {
+                    for target in page.rows {
+                        if target.entity == kinds[group].as_str()
+                            && !hits.iter().any(|previous| previous.id == target.id)
+                        {
+                            hits.push(target);
+                        }
+                    }
+                    if hits.len() >= request.per_kind || page.next.is_none() {
+                        break;
+                    }
+                    next.page.after = page.next;
+                }
+                hits.truncate(request.per_kind);
+            }
+            result.extend(hits);
+        }
+        Ok(result)
     }
 
     fn correct(
@@ -942,8 +1082,19 @@ fn fragment_expression(query: &str, kinds: &[Kind]) -> Option<String> {
     Some(format!("text:({text}) AND kind:({scope})"))
 }
 
+fn sql_kinds(kinds: &[Kind], include_metrics: bool) -> String {
+    kinds
+        .iter()
+        .map(|kind| format!("'{}'", kind.as_str()))
+        .chain(include_metrics.then(|| "'metric'".to_owned()))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 fn notes_scope(request: &SearchRequest) -> bool {
-    request.kinds.len() == 2
-        && request.kinds.iter().any(|k| k == "note")
-        && request.kinds.iter().any(|k| k == "notebook")
+    notes_kinds(&request.kinds)
+}
+
+fn notes_kinds(kinds: &[String]) -> bool {
+    kinds.len() == 2 && kinds.iter().any(|k| k == "note") && kinds.iter().any(|k| k == "notebook")
 }

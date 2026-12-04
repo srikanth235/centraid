@@ -93,11 +93,18 @@ pub const INDEX_BASELINE_SQL: &str =
     include_str!("../../../contracts/migrations/index/001_index.sql");
 
 /// The index ladder, in order. Rung one is its baseline; it is appended to like the vault's.
-pub const INDEX_LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "index baseline",
-    sql: INDEX_BASELINE_SQL,
-}];
+pub const INDEX_LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "index baseline",
+        sql: INDEX_BASELINE_SQL,
+    },
+    Migration {
+        version: 2,
+        name: "vault search",
+        sql: include_str!("../../../contracts/migrations/index/002_vault_search.sql"),
+    },
+];
 
 /// The `user_version` an index file this build wrote carries.
 #[must_use]

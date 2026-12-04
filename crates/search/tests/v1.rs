@@ -57,6 +57,22 @@ impl Fixture {
             })
             .expect("read")
     }
+    fn home(&self, query: &str) -> Batch {
+        self.vault
+            .read(|c| {
+                Ok(centraid_search::runner::load(
+                    &SqliteDoor::open(c, self.vault.words()).expect("door"),
+                    &Job {
+                        channel: 0,
+                        request: SearchRequest::across(Vec::<String>::new(), query, 3),
+                        home: true,
+                    },
+                    false,
+                )
+                .expect("Home batch"))
+            })
+            .expect("read")
+    }
     fn edit(&self, id: &str, body: &str) {
         let bytes = centraid_vault::id::parse_id_bytes(id).expect("id");
         self.vault
@@ -79,6 +95,7 @@ fn latin_accents_cjk_thai_and_camel_case_use_the_same_projection() {
         ("Korea", "서울에서회의", "서울"),
         ("Thai", "ประชุมที่กรุงเทพ", "กรุงเทพ"),
         ("Bank", "HDFCBank ₹1,212", "hdfc bank 1212"),
+        ("Slides", "PowerPoint", "powerpoint"),
     ] {
         let id = f.note(title, body);
         assert!(
@@ -130,7 +147,7 @@ fn a_mood_survives_rebuild_and_notes_search_excludes_journals() {
 fn mention_names_are_folded_anywhere_in_the_title_and_never_include_locker() {
     let f = Fixture::new();
     let id = f.person("Lídia Costa");
-    for query in ["li", "Costa"] {
+    for query in ["L", "li", "Costa"] {
         assert!(
             f.search(&SearchRequest::mentions(query, 8))
                 .iter()
@@ -245,27 +262,14 @@ fn home_scopes_app_nouns_with_literal_fallback_and_groups_older_apps() {
     let f = Fixture::new();
     let literal = f.note("Notes from Lisbon", "journey");
     let person = f.person("Lisbon friend");
-    let read = |query: &str| {
-        f.vault
-            .read(|c| {
-                Ok(centraid_search::runner::load(
-                    &SqliteDoor::open(c, f.vault.words()).expect("door"),
-                    &Job {
-                        channel: 0,
-                        request: SearchRequest::across(Vec::<String>::new(), query, 3),
-                        home: true,
-                    },
-                    false,
-                )
-                .expect("batch"))
-            })
-            .expect("read")
-    };
-    let scoped = read("notes lisbon");
+    for incomplete in ["a", "..."] {
+        assert!(f.home(incomplete).page.rows.is_empty());
+    }
+    let scoped = f.home("notes lisbon");
     assert_eq!(scoped.scope, "notes");
     assert!(scoped.page.rows.iter().any(|t| t.id == literal));
     let fallback_id = f.note("Photos notes from Lisbon", "journey");
-    let fallback = read("photos notes from lisbon");
+    let fallback = f.home("photos notes from lisbon");
     assert!(fallback.scope.is_empty());
     assert!(fallback.page.rows.iter().any(|t| t.id == fallback_id));
     let rows = f
@@ -282,6 +286,44 @@ fn home_scopes_app_nouns_with_literal_fallback_and_groups_older_apps() {
         .expect("read");
     assert!(rows.iter().any(|t| t.id == literal));
     assert!(rows.iter().any(|t| t.id == person));
+}
+
+#[test]
+fn corrected_home_groups_rank_literal_hits_first_and_share_four_slots_per_app() {
+    let f = Fixture::new();
+    let literal = f.note("Satrun", "Travel");
+    for _ in 0..4 {
+        f.note("Saturn", "Space");
+    }
+    let notebook = f.vault.ids().next();
+    f.vault
+        .commit(|tx| {
+            tx.insert_entity(
+                &notebook,
+                Kind::Notebook,
+                "Saturn",
+                &f.vault.clock().now_text(),
+            )?;
+            tx.connection().execute(
+                "INSERT INTO container(id,kind) VALUES(?1,'notebook')",
+                [centraid_vault::id::parse_id_bytes(&notebook)?],
+            )?;
+            Ok(())
+        })
+        .expect("notebook");
+    let corrected = f.home("satrun");
+    assert_eq!(corrected.corrected, "saturn");
+    let first = &corrected.page.rows[0];
+    assert_eq!(first.id, literal);
+    let extra: Vec<_> = corrected
+        .page
+        .rows
+        .iter()
+        .filter(|row| row.title == "Saturn")
+        .collect();
+    assert_eq!(extra.len(), 3);
+    assert!(extra.iter().any(|row| row.id == notebook));
+    assert!(extra.iter().all(|row| row.score < first.score));
 }
 
 #[test]
@@ -581,4 +623,181 @@ fn many_matching_notes_yield_their_person_once_across_slabs() {
         }
     }
     assert_eq!(ids, [person]);
+}
+
+#[test]
+fn related_notes_and_touches_supply_context_in_their_target_scope() {
+    let f = Fixture::new();
+    let log = f.note("Trail journal", "stargazing");
+    let packing = f.note("Packing list", "blanket");
+    let person = f.person("Priya");
+    let touch = f.vault.ids().next();
+    f.vault
+        .commit(|tx| {
+            tx.insert_entity(&touch, Kind::Touch, "Lunch", &f.vault.clock().now_text())?;
+            tx.connection().execute(
+                "INSERT INTO touch(id,type_id,starts,notes)
+                 SELECT ?1,id,1,'exhibition' FROM entity WHERE kind='touch_kind' LIMIT 1",
+                [centraid_vault::id::parse_id_bytes(&touch)?],
+            )?;
+            for (source, relation, target) in [(&log, "about", &packing), (&touch, "with", &person)]
+            {
+                tx.connection().execute(
+                    "INSERT INTO edge(from_id,rel,to_id,created_at) VALUES(?1,?2,?3,1)",
+                    params![
+                        centraid_vault::id::parse_id_bytes(source)?,
+                        relation,
+                        centraid_vault::id::parse_id_bytes(target)?
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+        .expect("link related records");
+    for (kinds, term, target, source) in [
+        (
+            vec!["note".into(), "notebook".into()],
+            "stargazing",
+            packing,
+            "Trail journal",
+        ),
+        (vec!["person".into()], "exhibition", person, "Lunch"),
+    ] {
+        let rows = f.search(&SearchRequest::across(kinds.clone(), term, 4));
+        let grouped = f
+            .vault
+            .read(|c| {
+                Ok(SqliteDoor::open(c, f.vault.words())
+                    .expect("door")
+                    .query_each(&Principal::Owner, &EachRequest::new(kinds, term, 4))
+                    .expect("groups"))
+            })
+            .expect("grouped results");
+        for matches in [rows, grouped] {
+            let linked = matches
+                .iter()
+                .find(|row| row.id == target)
+                .expect("linked result");
+            assert_eq!(linked.source, source);
+            assert!(linked.snippet.contains(term));
+        }
+    }
+}
+
+#[test]
+fn exact_title_is_present_before_a_slab_of_prefix_matches() {
+    let f = Fixture::new();
+    let exact = f.note("Cat", &"garden ".repeat(800));
+    f.vault
+        .commit(|tx| {
+            for n in 0..230 {
+                let id = f.vault.ids().next();
+                let bytes = centraid_vault::id::parse_id_bytes(&id)?;
+                tx.insert_entity(
+                    &id,
+                    Kind::Note,
+                    &format!("Category {n}"),
+                    &f.vault.clock().now_text(),
+                )?;
+                tx.connection()
+                    .execute("INSERT INTO note(id,body) VALUES(?1,'')", [bytes])?;
+            }
+            Ok(())
+        })
+        .expect("prefix matches");
+    let request = SearchRequest::new("note", "cat", 10);
+    assert_eq!(f.search(&request)[0].id, exact);
+    f.vault
+        .read(|connection| {
+            let door = SqliteDoor::open(connection, f.vault.words()).expect("door");
+            let rows = door
+                .query_each(&Principal::Owner, &EachRequest::new(vec![], "cat", 4))
+                .expect("Home groups");
+            assert_eq!(
+                rows.iter().find(|t| t.entity == "note").expect("note").id,
+                exact
+            );
+            let mut request = SearchRequest::new("note", "cat", 50);
+            let mut distinct = HashSet::new();
+            loop {
+                let Answer::Data { page, .. } =
+                    door.query(&Principal::Owner, &request).expect("page")
+                else {
+                    panic!("data")
+                };
+                for row in page.rows {
+                    assert!(distinct.insert(row.id));
+                }
+                request.page.after = page.next;
+                if request.page.after.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(distinct.len(), 231);
+            Ok(())
+        })
+        .expect("ranked results");
+}
+
+#[test]
+fn home_counts_threads_once_when_many_messages_match() {
+    let f = Fixture::new();
+    f.vault
+        .commit(|tx| {
+            for (n, message_count) in [305, 1, 1, 1, 1].into_iter().enumerate() {
+                let id = f.vault.ids().next();
+                let bytes = centraid_vault::id::parse_id_bytes(&id)?;
+                tx.insert_entity(
+                    &id,
+                    Kind::Thread,
+                    &format!("Conversation {n}"),
+                    &f.vault.clock().now_text(),
+                )?;
+                tx.connection().execute("INSERT INTO thread(id) VALUES(?1)", [bytes])?;
+                for ordinal in 0..message_count {
+                    tx.connection().execute(
+                        "INSERT INTO message(thread_id,ordinal,role,text,outcome,created_at,updated_at)
+                         VALUES(?1,?2,'user','garden','sent',1,1)",
+                        params![bytes, ordinal],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+        .expect("five conversations");
+    f.vault
+        .read(|connection| {
+            let door = SqliteDoor::open(connection, f.vault.words()).expect("door");
+            let rows = door
+                .query_each(
+                    &Principal::Owner,
+                    &EachRequest::new(vec!["thread".into()], "garden", 4),
+                )
+                .expect("thread group");
+            assert_eq!(
+                rows.iter().map(|row| &row.id).collect::<HashSet<_>>().len(),
+                4
+            );
+            Ok(())
+        })
+        .expect("distinct conversations");
+}
+
+#[test]
+fn empty_mentions_order_by_the_last_edit_independently_of_item_date() {
+    let f = Fixture::new();
+    let diary = f.note("Distant day", "Plans");
+    let id = centraid_vault::id::parse_id_bytes(&diary).expect("journal id");
+    f.vault
+        .commit(|tx| {
+            tx.connection()
+                .execute("UPDATE note SET journal_on='2099-03-12' WHERE id=?1", [id])?;
+            Ok(())
+        })
+        .expect("date the note");
+    let edited = f.person("Lídia");
+    f.vault
+        .commit(|tx| tx.touch(&edited, "2080-01-01T00:00:00.000Z"))
+        .expect("edit person");
+    assert_eq!(f.search(&SearchRequest::mentions("", 8))[0].id, edited);
 }

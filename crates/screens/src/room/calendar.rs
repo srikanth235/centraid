@@ -968,6 +968,7 @@ impl RoomScreen for CalendarRoot {
                 return room(wire::RoomKind::AppPlace, CALENDAR)
                     .title(&words::app_title(EN))
                     .band(calendar_band(b, CALENDAR))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
@@ -980,16 +981,12 @@ impl RoomScreen for CalendarRoot {
                     None,
                 ));
             }
-            let mut built = room(wire::RoomKind::AppPlace, CALENDAR)
+            return room(wire::RoomKind::AppPlace, CALENDAR)
                 .title(&words::app_title(EN))
                 .band(calendar_band(b, CALENDAR))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .ready(content)
                 .build();
-            if let Some(search) = built.search.as_mut() {
-                search_view::decorate(&mut b.sel, search, b.ui, b.door);
-            }
-            return built;
         }
 
         let days = match lens.as_str() {

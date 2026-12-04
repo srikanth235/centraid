@@ -8,6 +8,7 @@ use crate::error::Result;
 use crate::model::Kind;
 
 mod geo;
+mod parts;
 mod past;
 mod projection;
 mod text;
@@ -21,7 +22,7 @@ pub use text::{MIN_PHONE_DIGITS, SEARCHABLE, text_of, untitled_label};
 /// The version of `text::index_words` (and so of what the index file holds). `index_state.tokenizer`
 /// records it, and an index file written under another version is founded again, not trusted. Raise
 /// it with any change to the tokenizer or to the fold in `centraid_ontology::text`.
-pub const TOKENIZER_VERSION: i64 = 2;
+pub const TOKENIZER_VERSION: i64 = 3;
 
 /// How many entities a commit writes into the index file itself, right after it commits (the
 /// rest stay owed, durably, for the idle pass): a bulk import never holds the vault for the
@@ -107,8 +108,55 @@ pub(crate) fn install(connection: &Connection) -> Result<()> {
     batch::install(connection)?;
     connection.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS centraid_index_recent (n INTEGER PRIMARY KEY);
-",
+         CREATE TEMP TABLE IF NOT EXISTS centraid_index_edge (id BLOB PRIMARY KEY) WITHOUT ROWID;
+         CREATE TEMP TABLE IF NOT EXISTS centraid_index_occurrence (
+             n INTEGER NOT NULL, original_start TEXT NOT NULL, PRIMARY KEY(n, original_start)
+         ) WITHOUT ROWID;",
     )?;
+    // edge is WITHOUT ROWID, so SQLite's update_hook cannot supply its changed endpoints.
+    let endpoints = |row: &str| {
+        format!(
+            "INSERT INTO centraid_index_edge(id)
+         SELECT {row}.from_id WHERE {row}.rel IN ('about','with','depicts','tagged','related')
+         UNION ALL SELECT {row}.to_id WHERE {row}.rel IN ('attached','contains','related') ON CONFLICT(id) DO NOTHING;"
+        )
+    };
+    let old = endpoints("old");
+    let new = endpoints("new");
+    connection.execute_batch(&format!(
+        "CREATE TEMP TRIGGER IF NOT EXISTS centraid_index_edge_insert AFTER INSERT ON main.edge BEGIN {new} END;
+         CREATE TEMP TRIGGER IF NOT EXISTS centraid_index_edge_delete AFTER DELETE ON main.edge BEGIN {old} END;
+         CREATE TEMP TRIGGER IF NOT EXISTS centraid_index_edge_update AFTER UPDATE OF from_id,to_id,rel,label_id ON main.edge
+         BEGIN {old} {new} END;"
+    ))?;
+    Ok(())
+}
+
+pub(crate) fn queue_edge_changes(connection: &Connection) -> Result<()> {
+    let mut stmt = connection.prepare_cached("SELECT id FROM temp.centraid_index_edge")?;
+    for id in stmt.query_map([], |r| crate::id::get_id(r, 0))? {
+        queue_id(connection, &id?)?;
+    }
+    connection.execute("DELETE FROM temp.centraid_index_edge", [])?;
+    Ok(())
+}
+
+/// A missing hint falls back to comparing the series. After a restart the durable queue
+/// can contain older changes whose original starts are no longer known on this connection.
+pub(crate) fn remember_occurrences(
+    connection: &Connection,
+    touched: &BTreeSet<(String, String)>,
+) -> Result<()> {
+    for (series, start) in touched {
+        let id = crate::id::parse_id_bytes(series)?;
+        connection.prepare_cached(
+            "DELETE FROM temp.centraid_index_occurrence WHERE n=(SELECT e.n FROM entity e JOIN search_owed o USING(n) WHERE e.id=?1)"
+        )?.execute([id])?;
+        connection.prepare_cached(
+            "INSERT OR IGNORE INTO temp.centraid_index_occurrence(n,original_start)
+             SELECT n,?2 FROM entity e WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM search_owed o WHERE o.n=e.n)"
+        )?.execute(rusqlite::params![id, start])?;
+    }
     Ok(())
 }
 
@@ -178,8 +226,8 @@ pub fn owed(connection: &Connection) -> Result<usize> {
 /// every touched id costs a handful of probes.
 ///
 /// A link added or removed (a tag put on a note, a photograph put in an album)
-/// is not a touch of the label, so the command that writes the link marks the
-/// labelled end for the index itself.
+/// is not a touch of the label, so the writer marks the
+/// labelled end through the edge triggers.
 const DEPENDENTS: &str = "\
     SELECT id AS dep FROM entity WHERE parent_id = ?1
     UNION ALL SELECT id FROM event WHERE place_id = ?1
@@ -212,7 +260,7 @@ pub fn rebuild(connection: &Connection, now: i64) -> Result<()> {
     in_tx(connection, |connection| {
         connection.execute_batch("INSERT INTO search(search) VALUES('delete-all'); DELETE FROM search_entry; DELETE FROM search_part;
             DELETE FROM search_word; DELETE FROM search_lexicon; DELETE FROM search_lexicon_kind; INSERT INTO search_gram(search_gram) VALUES('delete-all');
-            INSERT INTO search_past(search_past) VALUES('delete-all'); DELETE FROM search_past_doc; DELETE FROM search_history_word; DELETE FROM search_history_state; DELETE FROM geo; DELETE FROM alert; DELETE FROM ix.index_state;")?;
+            INSERT INTO search_past(search_past) VALUES('delete-all'); DELETE FROM search_past_doc; DELETE FROM search_history_body; DELETE FROM search_history_word; DELETE FROM search_history_state; DELETE FROM geo; DELETE FROM alert; DELETE FROM ix.index_state;")?;
         write_state(connection, 0, 0)?;
         projection::seed_catalog(connection)
     })?;
@@ -616,9 +664,13 @@ fn row_by(connection: &Connection, column: &str, key: impl rusqlite::ToSql) -> R
 /// gone (a purge: its row is not there to name, but its number is never reused).
 fn apply_n(connection: &Connection, n: i64, now: i64) -> Result<()> {
     match row_by(connection, "n", n)? {
-        None => forget_all(connection, n),
-        Some(row) => apply(connection, &row, now),
+        None => forget_all(connection, n)?,
+        Some(row) => apply(connection, &row, now)?,
     }
+    connection
+        .prepare_cached("DELETE FROM temp.centraid_index_occurrence WHERE n=?1")?
+        .execute([n])?;
+    Ok(())
 }
 
 fn apply_id(connection: &Connection, id: &str, now: i64) -> Result<()> {

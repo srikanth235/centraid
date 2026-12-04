@@ -921,6 +921,7 @@ impl RoomScreen for ActivityRoom {
                 return room(wire::RoomKind::AppPlace, MONEY)
                     .title(&words::title(EN))
                     .band(money_band(&mut b.sel, MONEY))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
@@ -937,16 +938,12 @@ impl RoomScreen for ActivityRoom {
                     None,
                 ));
             }
-            let mut built = room(wire::RoomKind::AppPlace, MONEY)
+            return room(wire::RoomKind::AppPlace, MONEY)
                 .title(&words::title(EN))
                 .band(money_band(&mut b.sel, MONEY))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .ready(content)
                 .build();
-            if let Some(search) = built.search.as_mut() {
-                search_view::decorate(&mut b.sel, search, b.ui, b.door);
-            }
-            return built;
         }
         let accounts = match read_all_app_pages(b, &reads::ACCOUNTS) {
             Ok(rows) => rows,

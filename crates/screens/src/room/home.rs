@@ -918,7 +918,7 @@ impl RoomScreen for Home {
         ];
         let band = frame::band(tabs, None, Some(Handler::SearchOpen), &mut b.sel);
 
-        let mut search_slot = wire::RoomSearch {
+        let search_slot = wire::RoomSearch {
             open: b.ui.search_open(),
             selector_id: b.sel.on(
                 if b.ui.search_open() {
@@ -976,8 +976,6 @@ impl RoomScreen for Home {
         } else {
             self.widgets(b, live_counts.as_ref())
         };
-        super::search_view::decorate(&mut b.sel, &mut search_slot, b.ui, b.door);
-        search_slot.containers.clear();
 
         let builder = if b.ui.search_open() {
             room(wire::RoomKind::Home, HOME)

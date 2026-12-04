@@ -31,7 +31,7 @@ fn load_inner(
     home: bool,
 ) -> Result<(), String> {
     ui.begin_search(term);
-    ui.search_private = kinds == ["locker_item"]
+    ui.search_private |= kinds == ["locker_item"]
         || (home
             && centraid_search::runner::home_scope(term).is_some_and(|(app, _)| app == "locker"));
     if ui.search_page_loaded() {
@@ -143,7 +143,14 @@ pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
             .or_insert_with(Vec::new)
             .push(target);
     }
-    let kinds: Vec<String> = by_kind.keys().cloned().collect();
+    let sections = by_kind.len();
+    if sections == 0 && ui.search_next().is_some() {
+        return vec![
+            blocks::section(sel, "search/section/containers", "")
+                .next_page(sel, "search/more")
+                .into_block(),
+        ];
+    }
     by_kind
         .into_iter()
         .enumerate()
@@ -154,10 +161,8 @@ pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
                 .map(|target| {
                     let action = if selecting {
                         Handler::Pick(target.id.clone())
-                    } else if target.in_earlier_version {
-                        Handler::Open(home::route_for_versions(&target.entity, &target.id))
                     } else {
-                        Handler::Open(target_route(&target))
+                        Handler::OpenSearchResult(target_route(&target))
                     };
                     let selected = selecting && ui.is_picked(&target.id);
                     let mut row =
@@ -168,7 +173,7 @@ pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
                 .collect::<Vec<_>>();
             let section =
                 blocks::section(sel, &format!("search/section/{kind}"), &heading).blocks(rows);
-            let section = if index + 1 == kinds.len() && ui.search_next().is_some() {
+            let section = if index + 1 == sections && ui.search_next().is_some() {
                 section.next_page(sel, "search/more")
             } else {
                 section
@@ -193,12 +198,8 @@ const APP_ORDER: [&str; 10] = [
 
 fn app_of(kind: &str) -> &'static str {
     match kind {
-        "thread" => "chat",
         "metric" => "health",
-        _ => centraid_domain::KINDS
-            .iter()
-            .find(|decl| decl.id == kind)
-            .map_or("", |decl| decl.app),
+        _ => centraid_vault::model::Kind::parse(kind).map_or("", centraid_vault::index::app_of),
     }
 }
 
@@ -350,7 +351,7 @@ pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
                 sel,
                 t,
                 &format!("search/top/{}", t.id),
-                Handler::Open(target_route(t)),
+                Handler::OpenSearchResult(target_route(t)),
             )))
         })
         .collect::<Vec<_>>();
@@ -379,7 +380,7 @@ pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
                     sel,
                     t,
                     &format!("search/hit/{}", t.id),
-                    Handler::Open(target_route(t)),
+                    Handler::OpenSearchResult(target_route(t)),
                 )))
             })
             .collect::<Vec<_>>();
@@ -388,7 +389,7 @@ pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
                 sel,
                 &format!("search/all/{app}"),
                 &shared::search_see_all(EN),
-                Handler::Tag(format!("search:app:{app}")),
+                Handler::SearchApp(app.to_owned()),
             )
             .into_block(),
         );
@@ -417,7 +418,7 @@ fn recent(door: &dyn Door) -> Vec<String> {
 
 pub fn remember(door: &dyn Door, ui: &Ui) -> Result<(), String> {
     let term = ui.search_term().trim();
-    if term.is_empty() || term.chars().count() > 256 || ui.search_private {
+    if term.is_empty() || term.chars().count() > 256 || ui.search_private || ui.search_pending {
         return Ok(());
     }
     let mut terms = recent(door);
@@ -471,17 +472,23 @@ pub fn unlinked(text: &str) -> String {
 }
 
 /// Add the Ask row and any correction to the shared search field.
-pub fn decorate(sel: &mut Sel, search: &mut wire::RoomSearch, ui: &Ui, door: &dyn Door) {
+pub(super) fn decorate(
+    sel: &mut Sel,
+    search: &mut wire::RoomSearch,
+    ui: &Ui,
+    door: &dyn Door,
+    room_key: &str,
+) {
     search.containers = ui
         .search_hits()
         .iter()
-        .filter(|target| is_container(&target.entity))
+        .filter(|target| room_key != super::shell::HOME && is_container(&target.entity))
         .map(|target| {
             let mut row = blocks::row(
                 sel,
                 &format!("search/container/{}", target.id),
                 &target.title,
-                Handler::Open(target_route(target)),
+                Handler::OpenSearchResult(target_route(target)),
             )
             .meta(&home::kind_label(&target.entity))
             .build();
@@ -502,7 +509,8 @@ pub fn decorate(sel: &mut Sel, search: &mut wire::RoomSearch, ui: &Ui, door: &dy
             &[("corrected", ui.search_corrected())],
         );
     }
-    search.ask = if ui.search_private {
+    let private = ui.search_private || room_key == super::locker::LOCKER;
+    search.ask = if private {
         None
     } else {
         ask_row(sel, ui.search_term())
@@ -518,15 +526,15 @@ pub fn decorate(sel: &mut Sel, search: &mut wire::RoomSearch, ui: &Ui, door: &dy
     if ui.search_scope.is_empty() {
         search.scope_label.clear();
     }
-    if ui.search_open() && ui.search_term().is_empty() && ui.search_scope != "locker" {
+    if ui.search_term().trim().is_empty() && !private {
         search.recent = recent(door)
             .into_iter()
             .map(|term| {
                 blocks::row(
                     sel,
-                    &format!("search/recent/{term}"),
+                    &format!("search/recent/term/{term}"),
                     &term,
-                    Handler::Tag(format!("search:recent:{term}")),
+                    Handler::RecentSearch(term.to_owned()),
                 )
                 .build()
             })

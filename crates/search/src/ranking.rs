@@ -1,4 +1,4 @@
-use centraid_ontology::text::{fold_like_index, search_words};
+use centraid_ontology::text::{fold_like_index, search_index_words};
 
 pub const WEIGHTS: [f64; 8] = [8.0, 6.0, 3.0, 1.0, 0.6, 3.0, 0.75, 0.5];
 
@@ -28,8 +28,8 @@ pub fn score(features: &Features<'_>) -> i64 {
         kind,
         corrected,
     } = *features;
-    let title_words = search_words(title);
-    let facet_words = search_words(facets);
+    let title_words = search_index_words(title);
+    let facet_words = search_index_words(facets);
     let exact = words.iter().all(|w| title_words.contains(w));
     let folded = fold_like_index(title);
     let mut score = if exact && !corrected { WEIGHTS[0] } else { 0.0 };

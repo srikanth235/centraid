@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -88,6 +89,7 @@ import centraid.core.v1.RoomWall
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.CentraidRow
 import dev.centraid.android.kit.ConfirmSheet
+import dev.centraid.android.kit.ContentImage
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitChip
@@ -231,6 +233,9 @@ internal fun RoomMarkView(
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon(iconKey = "Image", tint = Surface.meta, size = (size.value * 0.5f).dp)
+                LocalSearchPhotoPaths.current[thumb.ref]?.let { path ->
+                    ContentImage(path, maxDimension = with(LocalDensity.current) { size.roundToPx() })
+                }
             }
         }
         mark.initials != null -> {

@@ -886,6 +886,7 @@ impl RoomScreen for LibraryPage {
         {
             return room(wire::RoomKind::AppPlace, PHOTOS)
                 .title(&words::title(EN))
+                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }
@@ -1010,7 +1011,7 @@ impl RoomScreen for LibraryPage {
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = photos_band(b, PHOTOS);
 
-        let mut built = room(wire::RoomKind::AppPlace, PHOTOS)
+        room(wire::RoomKind::AppPlace, PHOTOS)
             .title(&words::title(EN))
             .filter(&mut b.sel, filter_menu, b.ui)
             .key(
@@ -1025,11 +1026,7 @@ impl RoomScreen for LibraryPage {
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
-            .build();
-        if let Some(search) = built.search.as_mut() {
-            search_view::decorate(&mut b.sel, search, b.ui, b.door);
-        }
-        built
+            .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {

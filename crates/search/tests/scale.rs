@@ -24,17 +24,22 @@ fn fixture() -> Connection {
         CREATE TABLE search_owed(n INTEGER PRIMARY KEY);",
         )
         .expect("source schema");
-    let ddl = include_str!("../../../contracts/migrations/index/001_index.sql")
-        .replace("CREATE TABLE ", "CREATE TABLE ix.")
-        .replace("CREATE VIRTUAL TABLE ", "CREATE VIRTUAL TABLE ix.")
-        .replace("CREATE INDEX ", "CREATE INDEX ix.");
+    let ddl = concat!(
+        include_str!("../../../contracts/migrations/index/001_index.sql"),
+        "\n",
+        include_str!("../../../contracts/migrations/index/002_vault_search.sql")
+    )
+    .replace("CREATE TABLE ", "CREATE TABLE ix.")
+    .replace("CREATE VIRTUAL TABLE ", "CREATE VIRTUAL TABLE ix.")
+    .replace("CREATE INDEX ", "CREATE INDEX ix.")
+    .replace("CREATE VIEW ", "CREATE VIEW ix.");
     connection.execute_batch(&ddl).expect("index schema");
     let tx = connection.transaction().expect("transaction");
     {
         let mut entity = tx
             .prepare("INSERT INTO entity VALUES(?1,?2,?3,?4)")
             .expect("entity insert");
-        let mut entry=tx.prepare("INSERT INTO search_entry(rowid,id,kind,app,flags,sort_at,display_title,summary_json,body_text,context_text,facets,scope) VALUES(?1,?2,?3,?4,32,?1,?5,'{}',?6,'','',?7)").expect("entry insert");
+        let mut entry=tx.prepare("INSERT INTO search_entry(rowid,id,kind,app,flags,sort_at,display_title,folded_title,touched_at,summary_json,body_text,context_text,facets,scope) VALUES(?1,?2,?3,?4,32,?1,?5,lower(?5),?1,'{}',?6,'','',?7)").expect("entry insert");
         let mut fts=tx.prepare("INSERT INTO search(rowid,scope,title,facets,body,context) VALUES(?1,?2,?3,'',?4,'')").expect("fts insert");
         let mut part = tx
             .prepare(
@@ -244,6 +249,42 @@ fn year_three_queries_bound_rows_statements_steps_and_deletion_work() {
     connection
         .progress_handler(0, None::<fn() -> bool>)
         .expect("remove counter");
+    for query in ["ar", "Archive", "common"] {
+        centraid_search::sqlite::install_budget(
+            &mut connection,
+            centraid_search::sqlite::QueryControl {
+                generation: Arc::new(AtomicU64::new(1)),
+                expected: 1,
+                steps: centraid_search::sqlite::VM_STEP_BUDGET,
+            },
+        )
+        .expect("production search budget");
+        let door = SqliteDoor::open(&connection, &words).expect("Home door");
+        let home = centraid_search::runner::load(
+            &door,
+            &centraid_search::runner::Job {
+                channel: 1,
+                home: true,
+                request: SearchRequest::across(vec![], query, 3),
+            },
+            door.indexing().expect("index state"),
+        )
+        .expect("complete Home search within its budget");
+        for kind in ["note", "photo", "txn", "document"] {
+            assert_eq!(
+                home.page
+                    .rows
+                    .iter()
+                    .filter(|hit| hit.entity == kind)
+                    .count(),
+                4,
+                "{query}/{kind}"
+            );
+        }
+    }
+    connection
+        .progress_handler(0, None::<fn() -> bool>)
+        .expect("remove production budget");
     for ordering in ["rank", "rowid DESC"] {
         let plan=connection.prepare(&format!("EXPLAIN QUERY PLAN SELECT rowid FROM search WHERE search MATCH ?1 ORDER BY {ordering} LIMIT 200")).expect("plan").query_map(["{scope}:k_note AND {title}:ar*"],|r|r.get::<_,String>(3)).expect("explain").collect::<rusqlite::Result<Vec<_>>>().expect("plan rows").join("\n");
         assert!(!plan.contains("TEMP B-TREE"), "{ordering}: {plan}");

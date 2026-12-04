@@ -469,6 +469,7 @@ fn summary_failed(b: &mut Build<'_>, refused: &str) -> wire::Room {
     room(wire::RoomKind::AppPlace, HEALTH)
         .title(&words::tab_summary(EN))
         .band(health_band(b, HEALTH))
+        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
         .failed(&mut b.sel, refused, &shared::kit_retry(EN))
         .build()
 }
@@ -487,22 +488,14 @@ fn summary_search(b: &mut Build<'_>, query: &str) -> wire::Room {
             None,
         )]
     } else {
-        let mut section = blocks::section(&mut b.sel, "search/results", "").blocks(rows);
-        if b.ui.search_next().is_some() {
-            section = section.next_page(&mut b.sel, "search/more");
-        }
-        vec![section.into_block()]
+        rows
     };
-    let mut built = room(wire::RoomKind::AppPlace, HEALTH)
+    room(wire::RoomKind::AppPlace, HEALTH)
         .title(&words::tab_summary(EN))
         .band(health_band(b, HEALTH))
         .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
         .ready(content)
-        .build();
-    if let Some(search) = built.search.as_mut() {
-        search_view::decorate(&mut b.sel, search, b.ui, b.door);
-    }
-    built
+        .build()
 }
 
 impl RoomScreen for SummaryRoom {
@@ -1904,6 +1897,7 @@ impl RoomScreen for WorkoutsRoom {
                 return room(wire::RoomKind::AppPlace, WORKOUTS)
                     .title(&words::workouts_title(EN))
                     .band(health_band(b, WORKOUTS))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
@@ -1927,7 +1921,7 @@ impl RoomScreen for WorkoutsRoom {
             let unstar = workout_search_unstar(b, &picked);
             let actions = workout_selection_actions(&mut b.sel, &picked, unstar);
             let selected_count = shared::selected_count(EN, picked.len() as u64);
-            let mut built = room(wire::RoomKind::AppPlace, WORKOUTS)
+            return room(wire::RoomKind::AppPlace, WORKOUTS)
                 .title(&words::workouts_title(EN))
                 .key(
                     &mut b.sel,
@@ -1942,10 +1936,6 @@ impl RoomScreen for WorkoutsRoom {
                 .selection(&mut b.sel, b.ui, &selected_count, actions)
                 .ready(content)
                 .build();
-            if let Some(search) = built.search.as_mut() {
-                search_view::decorate(&mut b.sel, search, b.ui, b.door);
-            }
-            return built;
         }
         let units = member_units(b.door);
         let page = match b.reload(&reads::WORKOUTS, &Args::new(), self.page_size()) {
@@ -2117,6 +2107,7 @@ impl RoomScreen for WorkoutsRoom {
                 Handler::Open(NEW_WORKOUT.to_owned()),
             )
             .band(health_band(b, WORKOUTS))
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &selected_count, selection)
             .ready(blocks_out)
             .build()

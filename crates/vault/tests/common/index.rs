@@ -84,7 +84,7 @@ pub fn dump_file(path: &Path) -> Dump {
         out.insert(row.expect("a row"));
     }
     let mut doc_stmt = raw
-        .prepare("SELECT rowid, display_title, body_text||char(10)||facets||char(10)||context_text||char(10)||summary_json||char(10)||scope FROM search_entry")
+        .prepare("SELECT rowid, display_title, body_text||char(10)||facets||char(10)||context_text||char(10)||summary_json||char(10)||scope||char(10)||folded_title||char(10)||flags||char(10)||sort_at||char(10)||touched_at||char(10)||hex(document_digest) FROM search_entry")
         .expect("prepares");
     for row in doc_stmt
         .query_map([], |row| {
@@ -100,7 +100,7 @@ pub fn dump_file(path: &Path) -> Dump {
         out.insert(row.expect("a row"));
     }
     let mut past_doc_stmt = raw
-        .prepare("SELECT entity_n, revision_seq, title, facets||char(10)||body||char(10)||scope FROM search_past_doc")
+        .prepare("SELECT entity_n, revision_seq, title, facets||char(10)||body||char(10)||scope FROM search_past_text")
         .expect("prepares");
     for row in past_doc_stmt
         .query_map([], |row| {
@@ -127,7 +127,7 @@ pub fn dump_file(path: &Path) -> Dump {
         ),
         (
             "word",
-            "SELECT cast(entity_n AS TEXT),term,cast(kind_mask AS TEXT) FROM search_word",
+            "SELECT cast(entity_n AS TEXT),term,kind_mask||':'||sources FROM search_word",
         ),
         (
             "part",
@@ -136,6 +136,10 @@ pub fn dump_file(path: &Path) -> Dump {
         (
             "history_word",
             "SELECT cast(entity_n AS TEXT),term,'' FROM search_history_word",
+        ),
+        (
+            "history_body",
+            "SELECT cast(b.entity_n AS TEXT),group_concat(w.term, ' ' ORDER BY member.key),'' FROM search_history_body b, json_each(b.terms) member JOIN search_history_word w ON w.rowid=member.value GROUP BY b.rowid",
         ),
         (
             "history_state",

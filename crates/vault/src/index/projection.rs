@@ -10,9 +10,10 @@ pub struct Entry {
     pub app: &'static str,
     pub flags: i64,
     pub sort_at: i64,
+    pub touched_at: i64,
     pub title: String,
     pub scope: String,
-    fields: Fields,
+    pub(super) fields: Fields,
 }
 
 pub fn app_of(kind: Kind) -> &'static str {
@@ -39,7 +40,7 @@ pub fn entries_for(connection: &Connection, numbers: &[i64]) -> Result<Vec<Entry
     for &n in numbers {
         let row = connection.prepare_cached("SELECT id,kind,title,updated_at,starred_at IS NOT NULL FROM entity WHERE n=?1 AND deleted_at IS NULL")?
             .query_row([n], |r| Ok((crate::id::get_id(r,0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,bool>(4)?))).optional()?;
-        let Some((id, kind, title, sort_at, starred)) = row else {
+        let Some((id, kind, title, touched_at, starred)) = row else {
             continue;
         };
         let Some(kind) = Kind::parse(&kind).filter(|k| super::SEARCHABLE.contains(k)) else {
@@ -75,7 +76,7 @@ pub fn entries_for(connection: &Connection, numbers: &[i64]) -> Result<Vec<Entry
             title
         };
         let sort_at = crate::clock::parse_iso_ms(&format!("{}T00:00:00.000Z", fields.date))
-            .unwrap_or(sort_at);
+            .unwrap_or(touched_at);
         let app = app_of(kind);
         let mut scope = format!("k_{} a_{app} e_{n}", kind.as_str());
         if flags & 1 != 0 {
@@ -93,13 +94,23 @@ pub fn entries_for(connection: &Connection, numbers: &[i64]) -> Result<Vec<Entry
         if let Some(year) = fields.date.get(..4) {
             scope.push_str(&format!(" y_{year}"));
         }
-        let relation_kinds = text::cells(
-            connection,
-            "SELECT DISTINCT e.kind||' r_'||e.n FROM edge l JOIN entity e ON e.id=l.to_id WHERE l.from_id=?1 AND l.rel IN ('about','with') ORDER BY 1",
-            &id,
-        )?;
-        for kind in relation_kinds.lines() {
-            scope.push_str(&format!(" x_{kind}"));
+        let relation = match kind {
+            Kind::Note => Some("about"),
+            Kind::Touch => Some("with"),
+            _ => None,
+        };
+        if let Some(relation) = relation {
+            let bytes = crate::id::parse_id_bytes(&id)?;
+            let mut stmt = connection.prepare_cached(
+                "SELECT DISTINCT e.kind,e.n FROM edge l JOIN entity e ON e.id=l.to_id
+                 WHERE l.from_id=?1 AND l.rel=?2 AND e.kind<>'locker_item' ORDER BY e.kind,e.n",
+            )?;
+            for target in stmt.query_map(params![bytes, relation], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })? {
+                let (kind, n) = target?;
+                scope.push_str(&format!(" x_{kind} r_{n}"));
+            }
         }
         entries.push(Entry {
             n,
@@ -108,6 +119,7 @@ pub fn entries_for(connection: &Connection, numbers: &[i64]) -> Result<Vec<Entry
             app,
             flags,
             sort_at,
+            touched_at,
             title,
             scope,
             fields,
@@ -128,29 +140,47 @@ pub(super) fn write(connection: &Connection, entry: &Entry) -> Result<()> {
         app,
         flags,
         sort_at,
+        touched_at,
         title,
         scope,
         fields,
     } = entry;
     let bytes = crate::id::parse_id_bytes(id)?;
-    let unchanged = connection.prepare_cached("SELECT scope=?2 AND display_title=?3 AND facets=?4 AND context_text=?5 AND body_text=?6 FROM search_entry WHERE rowid=?1")?
-        .query_row(params![n,scope,title,fields.facets,fields.context,fields.body],|r| r.get::<_,bool>(0)).optional()?.unwrap_or(false);
-    let unchanged=unchanged && (*kind!=Kind::Thread || connection.query_row("SELECT NOT EXISTS(SELECT 1 FROM search_part p WHERE p.entity_n=?1 AND p.ordinal=(SELECT max(ordinal) FROM search_part WHERE entity_n=?1) AND NOT EXISTS(SELECT 1 FROM message m WHERE m.thread_id=?2 AND m.ordinal=p.ordinal AND m.role='user' AND m.text=p.body))",params![n,bytes],|r|r.get::<_,bool>(0))?);
-    if unchanged && !matches!(kind, Kind::Thread | Kind::Document | Kind::Event) {
+    let same_fields = connection.prepare_cached(
+        "SELECT scope=?2 AND display_title=?3 AND facets=?4 AND context_text=?5 AND body_text=?6
+         FROM search_entry WHERE rowid=?1"
+    )?.query_row(params![n,scope,title,fields.facets,fields.context,fields.body], |r| r.get::<_,bool>(0))
+        .optional()?.unwrap_or(false);
+    let unchanged = same_fields && (*kind != Kind::Thread || connection.prepare_cached(
+        "SELECT NOT EXISTS(
+             SELECT 1 FROM search_part p
+              WHERE p.entity_n=?1 AND p.ordinal=(SELECT max(ordinal) FROM search_part WHERE entity_n=?1)
+                AND NOT EXISTS(SELECT 1 FROM message m WHERE m.thread_id=?2 AND m.ordinal=p.ordinal AND m.role='user' AND m.text=p.body)
+         )"
+    )?.query_row(params![n,bytes], |r| r.get::<_,bool>(0))?);
+    if unchanged {
         connection
             .prepare_cached(
-                "UPDATE search_entry SET flags=?2,sort_at=?3,summary_json=?4 WHERE rowid=?1",
+                "UPDATE search_entry SET flags=?2,sort_at=?3,touched_at=?4,summary_json=?5 WHERE rowid=?1",
             )?
-            .execute(params![n, flags, sort_at, fields.summary.to_string()])?;
-        return Ok(());
+            .execute(params![n, flags, sort_at, touched_at, fields.summary.to_string()])?;
+        return super::parts::sync(connection, entry, true);
     }
-    if *kind != Kind::Thread || !unchanged {
-        forget_parts(connection, *n)?;
-    }
+    forget_parts(connection, *n)?;
+    forget_words(connection, *n)?;
     super::erase::live(connection, *n)?;
     super::erase::title(connection, *n)?;
-    connection.prepare_cached("INSERT INTO search_entry(rowid,id,kind,app,flags,sort_at,display_title,summary_json,body_text,context_text,facets,scope) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) ON CONFLICT(rowid) DO UPDATE SET id=excluded.id,kind=excluded.kind,app=excluded.app,flags=excluded.flags,sort_at=excluded.sort_at,display_title=excluded.display_title,summary_json=excluded.summary_json,body_text=excluded.body_text,context_text=excluded.context_text,facets=excluded.facets,scope=excluded.scope")?
-        .execute(params![n,bytes,kind.as_str(),app,flags,sort_at,title,fields.summary.to_string(),fields.body,fields.context,fields.facets,scope])?;
+    connection.prepare_cached(
+        "INSERT INTO search_entry(rowid,id,kind,app,flags,sort_at,display_title,summary_json,body_text,context_text,facets,scope,touched_at,folded_title)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+         ON CONFLICT(rowid) DO UPDATE SET id=excluded.id,kind=excluded.kind,app=excluded.app,
+         flags=excluded.flags,sort_at=excluded.sort_at,display_title=excluded.display_title,summary_json=excluded.summary_json,
+         body_text=excluded.body_text,context_text=excluded.context_text,facets=excluded.facets,scope=excluded.scope,
+         touched_at=excluded.touched_at,folded_title=excluded.folded_title,document_digest=NULL"
+    )?.execute(params![
+        n, bytes, kind.as_str(), app, flags, sort_at, title, fields.summary.to_string(),
+        fields.body, fields.context, fields.facets, scope, touched_at, centraid_ontology::text::fold_like_index(title)
+    ])?;
     super::batch::put(
         connection,
         super::batch::Table::Live,
@@ -175,13 +205,11 @@ pub(super) fn write(connection: &Connection, entry: &Entry) -> Result<()> {
             "",
         ],
     )?;
-    if *kind != Kind::Thread || !unchanged {
-        forget_words(connection, *n)?;
-    }
-    add_words(
+    update_words(
         connection,
         *n,
         *kind,
+        "",
         &[
             title.as_str(),
             fields.facets.as_str(),
@@ -190,79 +218,7 @@ pub(super) fn write(connection: &Connection, entry: &Entry) -> Result<()> {
         ]
         .join("\n"),
     )?;
-    sync_parts(connection, entry, unchanged)?;
-    Ok(())
-}
-
-fn sync_parts(connection: &Connection, entry: &Entry, unchanged: bool) -> Result<()> {
-    let bytes = crate::id::parse_id_bytes(&entry.id)?;
-    let mut parts: Vec<(i64, String, String, i64)> = Vec::new();
-    match entry.kind {
-        Kind::Thread => {
-            let last: i64 = if unchanged {
-                connection.query_row(
-                    "SELECT coalesce(max(ordinal),-1) FROM search_part WHERE entity_n=?1",
-                    [entry.n],
-                    |r| r.get(0),
-                )?
-            } else {
-                -1
-            };
-            parts = connection.prepare_cached("SELECT ordinal,text FROM message WHERE thread_id=?1 AND ordinal>?2 AND role='user' ORDER BY ordinal")?
-                .query_map(params![bytes,last],|r|Ok((r.get(0)?,entry.title.clone(),r.get(1)?,0)))?.collect::<rusqlite::Result<_>>()?;
-        }
-        Kind::Document => {
-            let text = text::cells(
-                connection,
-                "SELECT d.text FROM document c JOIN derivative d ON d.blob=c.blob WHERE c.id=?1 AND d.variant='text'",
-                &entry.id,
-            )?;
-            let paged = text.contains('\u{000c}');
-            for (page, words) in text.split('\u{000c}').enumerate() {
-                let words = words.split_whitespace().collect::<Vec<_>>();
-                for chunk in words.chunks(2_000) {
-                    parts.push((
-                        parts.len() as i64,
-                        entry.title.clone(),
-                        chunk.join(" "),
-                        if paged { page as i64 + 1 } else { 0 },
-                    ));
-                }
-            }
-        }
-        Kind::Event => {
-            parts = connection.prepare_cached("SELECT row_number() OVER(ORDER BY original_start)-1,title,description,url,location FROM occurrence WHERE series_id=?1 AND (title IS NOT NULL OR description IS NOT NULL OR url IS NOT NULL OR location IS NOT NULL) ORDER BY original_start")?
-                .query_map([bytes],|r|{
-                    let title=r.get::<_,Option<String>>(1)?.filter(|s|!s.is_empty()).unwrap_or_else(||entry.title.clone());
-                    let body=[r.get::<_,Option<String>>(2)?,r.get(3)?,r.get(4)?].into_iter().flatten().collect::<Vec<_>>().join(" ");
-                    Ok((r.get(0)?,title,body,0))
-                })?.collect::<rusqlite::Result<_>>()?;
-        }
-        _ => {}
-    }
-    for (ordinal, title, body, page) in parts {
-        let rowid = connection.prepare_cached("INSERT INTO search_part(entity_n,ordinal,title,body,page) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(entity_n,ordinal) DO UPDATE SET title=excluded.title,body=excluded.body,page=excluded.page RETURNING rowid")?
-            .query_row(params![entry.n,ordinal,title,body,page],|r|r.get::<_,i64>(0))?;
-        let scope = if title == entry.title {
-            format!("{} c_inherited", entry.scope)
-        } else {
-            entry.scope.clone()
-        };
-        super::batch::put(
-            connection,
-            super::batch::Table::Live,
-            -rowid,
-            [
-                &scope,
-                &indexed(&title),
-                &indexed(&entry.fields.facets),
-                &indexed(&body),
-                &indexed(&entry.fields.context),
-            ],
-        )?;
-        add_words(connection, entry.n, entry.kind, &format!("{title}\n{body}"))?;
-    }
-    Ok(())
+    super::parts::sync(connection, entry, false)
 }
 
 pub(super) fn forget_parts(connection: &Connection, n: i64) -> Result<()> {
@@ -308,14 +264,54 @@ fn refresh_word(connection: &Connection, term: &str) -> Result<()> {
     Ok(())
 }
 
-fn add_words(connection: &Connection, n: i64, kind: Kind, text: &str) -> Result<()> {
-    let words: BTreeSet<_> = centraid_ontology::text::search_words(text)
-        .into_iter()
-        .collect();
-    for word in words {
-        if connection.prepare_cached("INSERT INTO search_word(entity_n,term,kind_mask) VALUES(?1,?2,?3) ON CONFLICT DO NOTHING")?.execute(params![n,word,kind_mask(kind)])? != 0 {
-            connection.prepare_cached("INSERT INTO search_lexicon_kind(term,kind_mask,docs) VALUES(?1,?2,1) ON CONFLICT(term,kind_mask) DO UPDATE SET docs=docs+1")?.execute(params![word,kind_mask(kind)])?;
-            refresh_word(connection,&word)?;
+pub(super) fn update_words(
+    connection: &Connection,
+    n: i64,
+    kind: Kind,
+    old: &str,
+    new: &str,
+) -> Result<()> {
+    let terms = |text| {
+        centraid_ontology::text::search_index_words(text)
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+    };
+    let (old, new) = (terms(old), terms(new));
+    let mask = kind_mask(kind);
+    for word in old.difference(&new) {
+        let removed = connection
+            .prepare_cached("DELETE FROM search_word WHERE entity_n=?1 AND term=?2 AND sources=1")?
+            .execute(params![n, word])?;
+        if removed == 0 {
+            connection
+                .prepare_cached(
+                    "UPDATE search_word SET sources=sources-1 WHERE entity_n=?1 AND term=?2",
+                )?
+                .execute(params![n, word])?;
+        } else {
+            connection
+                .prepare_cached(
+                    "UPDATE search_lexicon_kind SET docs=docs-1 WHERE term=?1 AND kind_mask=?2",
+                )?
+                .execute(params![word, mask])?;
+            connection
+                .prepare_cached(
+                    "DELETE FROM search_lexicon_kind WHERE term=?1 AND kind_mask=?2 AND docs=0",
+                )?
+                .execute(params![word, mask])?;
+            refresh_word(connection, word)?;
+        }
+    }
+    for word in new.difference(&old) {
+        let sources: i64 = connection
+            .prepare_cached(
+                "INSERT INTO search_word(entity_n,term,kind_mask) VALUES(?1,?2,?3)
+             ON CONFLICT(entity_n,term) DO UPDATE SET sources=sources+1 RETURNING sources",
+            )?
+            .query_row(params![n, word, mask], |r| r.get(0))?;
+        if sources == 1 {
+            connection.prepare_cached("INSERT INTO search_lexicon_kind(term,kind_mask,docs) VALUES(?1,?2,1) ON CONFLICT(term,kind_mask) DO UPDATE SET docs=docs+1")?.execute(params![word,mask])?;
+            refresh_word(connection, word)?;
         }
     }
     Ok(())
@@ -364,6 +360,7 @@ pub(super) fn seed_catalog(connection: &Connection) -> Result<()> {
             app: "health",
             flags: 16,
             sort_at: 0,
+            touched_at: 0,
             title: (*title).to_owned(),
             scope: format!("a_health k_metric e_{n}"),
             fields: Fields {

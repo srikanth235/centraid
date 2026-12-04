@@ -51,7 +51,7 @@ pub(super) fn title(connection: &Connection, n: i64) -> Result<()> {
 }
 pub(super) fn past(connection: &Connection, rowid: i64) -> Result<()> {
     let row = connection
-        .prepare_cached("SELECT scope,title,facets,body FROM search_past_doc WHERE rowid=?1")?
+        .prepare_cached("SELECT scope,title,facets,body FROM search_past_text WHERE rowid=?1")?
         .query_row([rowid], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -67,7 +67,7 @@ pub(super) fn past(connection: &Connection, rowid: i64) -> Result<()> {
             scope,
             indexed(&title),
             indexed(&facets),
-            indexed(&body),
+            body,
             String::new(),
         ]
     });

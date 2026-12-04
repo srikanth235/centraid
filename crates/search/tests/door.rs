@@ -1121,6 +1121,7 @@ fn money_facets_and_card_facts_include_amounts_dates_names_and_stated_text() {
         "1212.00",
         "march 2024",
         "hdfc bank",
+        "hdfcbank",
         "swiggy",
         "8841",
     ] {

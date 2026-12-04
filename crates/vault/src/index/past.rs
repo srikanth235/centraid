@@ -1,4 +1,6 @@
-use rusqlite::{Connection, OptionalExtension};
+use std::collections::HashSet;
+
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value as Json;
 
 use crate::error::{Result, VaultError};
@@ -124,15 +126,60 @@ fn prose(state: &Json, body: Option<&str>) -> String {
     values.join("\n")
 }
 
-fn new_body_words(connection: &Connection, n: i64, body: Option<&str>) -> Result<Option<String>> {
-    let Some(body) = body else {
-        return Ok(None);
-    };
-    let mut fresh = Vec::new();
-    for word in centraid_ontology::text::search_words(body) {
-        if connection.prepare_cached("INSERT INTO search_history_word(entity_n,term) VALUES(?1,?2) ON CONFLICT DO NOTHING")?.execute(rusqlite::params![n,word])? != 0 { fresh.push(word); }
+#[derive(Default)]
+struct BodyWords {
+    id: Option<i64>,
+    text: String,
+}
+
+fn body_words(connection: &Connection, n: i64, body: &str) -> Result<BodyWords> {
+    if body.is_empty() || !plain(body) {
+        return Ok(BodyWords::default());
     }
-    Ok(Some(fresh.join(" ")))
+    let words = centraid_ontology::text::search_index_words(body);
+    let mut seen = HashSet::new();
+    let unique: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|word| seen.insert(*word))
+        .collect();
+    if unique.is_empty() {
+        return Ok(BodyWords::default());
+    }
+    let json = serde_json::to_string(&unique).map_err(|source| VaultError::Json {
+        context: "a revision's search words".to_owned(),
+        source,
+    })?;
+    connection
+        .prepare_cached(
+            "INSERT INTO search_history_word(entity_n, term)
+         SELECT ?1, value FROM json_each(?2) WHERE true
+         ON CONFLICT(entity_n, term) DO NOTHING",
+        )?
+        .execute(params![n, json])?;
+    let ids: Vec<u8> = connection
+        .prepare_cached(
+            "SELECT jsonb_group_array(w.rowid ORDER BY member.key)
+           FROM json_each(?2) member
+           JOIN search_history_word w ON w.entity_n = ?1 AND w.term = member.value",
+        )?
+        .query_row(params![n, json], |row| row.get(0))?;
+    let existing = connection
+        .prepare_cached("SELECT rowid FROM search_history_body WHERE entity_n = ?1 AND terms = ?2")?
+        .query_row(params![n, ids], |row| row.get(0))
+        .optional()?;
+    let id = match existing {
+        Some(id) => id,
+        None => connection
+            .prepare_cached(
+                "INSERT INTO search_history_body(entity_n, terms) VALUES (?1, ?2) RETURNING rowid",
+            )?
+            .query_row(params![n, ids], |row| row.get(0))?,
+    };
+    Ok(BodyWords {
+        id: Some(id),
+        text: unique.join(" "),
+    })
 }
 
 fn write(
@@ -141,10 +188,10 @@ fn write(
     seq: i64,
     title: &str,
     facets: &str,
-    body: &str,
+    body: &BodyWords,
 ) -> Result<()> {
     connection.prepare_cached("INSERT INTO search_history_state(entity_n,revision_seq) VALUES(?1,?2) ON CONFLICT(entity_n) DO UPDATE SET revision_seq=max(revision_seq,excluded.revision_seq)")?.execute(rusqlite::params![n,seq])?;
-    if title.trim().is_empty() && facets.trim().is_empty() && body.trim().is_empty() {
+    if title.trim().is_empty() && facets.trim().is_empty() && body.id.is_none() {
         return Ok(());
     }
     let scope: String =
@@ -153,14 +200,13 @@ fn write(
         })?;
     let rowid: i64 = connection
         .prepare_cached(
-            "INSERT INTO search_past_doc (entity_n, revision_seq, scope, title, facets, body)
+            "INSERT INTO search_past_doc (entity_n, revision_seq, scope, title, facets, body_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              RETURNING rowid",
         )?
-        .query_row(
-            rusqlite::params![n, seq, scope, title, facets, body],
-            |row| row.get(0),
-        )?;
+        .query_row(params![n, seq, scope, title, facets, body.id], |row| {
+            row.get(0)
+        })?;
     super::batch::put(
         connection,
         super::batch::Table::Past,
@@ -169,7 +215,7 @@ fn write(
             &scope,
             &centraid_ontology::text::search_text(title),
             &centraid_ontology::text::search_text(facets),
-            &centraid_ontology::text::search_text(body),
+            &body.text,
             "",
         ],
     )?;
@@ -197,12 +243,22 @@ pub(super) fn sync(connection: &Connection, n: i64, id: &str, kind: Kind) -> Res
     if !has_past(kind) {
         return Ok(());
     }
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let mut last = newest_present(connection, n)?;
+    if let Some(seq) = last
+        && !connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM revision WHERE entity_id = ?1 AND seq = ?2)",
+            )?
+            .query_row(params![id_bytes, seq], |row| row.get::<_, bool>(0))?
+    {
+        forget_entity(connection, n)?;
+        last = None;
+    }
     refresh_scope(connection, n)?;
-    let last = newest_present(connection, n)?;
     let mut statement = connection.prepare_cached(
         "SELECT seq, state, body FROM revision WHERE entity_id = ?1 AND seq > ?2 ORDER BY seq",
     )?;
-    let id_bytes = crate::id::parse_id_bytes(id)?;
     let rows = statement
         .query_map(rusqlite::params![id_bytes, last.unwrap_or(0)], |row| {
             Ok((
@@ -212,20 +268,34 @@ pub(super) fn sync(connection: &Connection, n: i64, id: &str, kind: Kind) -> Res
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (seq, state, body) in rows {
-        let state = parse(&state)?;
-        let own = prose(&state, body.as_deref());
-        let fresh = new_body_words(connection, n, Some(&own))?;
-        let (title, mut facets) = short_fields(&state);
-        facets.push_str(&snapshot_facets(connection, &state)?);
-        write(
-            connection,
-            n,
-            seq,
-            &title,
-            &facets,
-            fresh.as_deref().unwrap_or_default(),
-        )?;
+    // An elided note body inherits the next newer saved body, or the live one (history::fill_body).
+    for group in rows.split_inclusive(|(_, _, body)| kind != Kind::Note || body.is_some()) {
+        let note_words = if kind != Kind::Note {
+            None
+        } else if let Some(body) = group.last().and_then(|(_, _, body)| body.as_deref()) {
+            Some(body_words(connection, n, body)?)
+        } else {
+            let current = connection
+                .prepare_cached("SELECT body FROM note WHERE id = ?1")?
+                .query_row([id_bytes], |row| row.get::<_, String>(0))
+                .optional()?
+                .unwrap_or_default();
+            Some(body_words(connection, n, &current)?)
+        };
+        for (seq, state, body) in group {
+            let state = parse(state)?;
+            let own;
+            let words = match &note_words {
+                Some(shared) => shared,
+                None => {
+                    own = body_words(connection, n, &prose(&state, body.as_deref()))?;
+                    &own
+                }
+            };
+            let (title, mut facets) = short_fields(&state);
+            facets.push_str(&snapshot_facets(connection, &state)?);
+            write(connection, n, *seq, &title, &facets, words)?;
+        }
     }
     Ok(())
 }
@@ -245,6 +315,9 @@ pub(crate) fn forget_entity(connection: &Connection, n: i64) -> Result<()> {
         .prepare_cached("DELETE FROM search_history_state WHERE entity_n=?1")?
         .execute([n])?;
     connection
+        .prepare_cached("DELETE FROM search_history_body WHERE entity_n=?1")?
+        .execute([n])?;
+    connection
         .prepare_cached("DELETE FROM search_history_word WHERE entity_n=?1")?
         .execute([n])?;
     Ok(())
@@ -254,7 +327,7 @@ pub fn earlier_texts(connection: &Connection, id: &str) -> Result<Vec<String>> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let mut statement = connection.prepare_cached(
         "SELECT d.title, d.facets, d.body
-           FROM ix.search_past_doc d
+           FROM ix.search_past_text d
            JOIN entity e ON e.n = d.entity_n
           WHERE e.id = ?1
           ORDER BY d.revision_seq DESC",
@@ -290,7 +363,7 @@ fn refresh_scope(connection: &Connection, n: i64) -> Result<()> {
         })?;
     let rows = connection
         .prepare_cached(
-            "SELECT rowid,title,facets,body FROM search_past_doc WHERE entity_n=?1 AND scope<>?2",
+            "SELECT rowid,title,facets,body FROM search_past_text WHERE entity_n=?1 AND scope<>?2",
         )?
         .query_map(rusqlite::params![n, scope], |r| {
             Ok((
@@ -311,13 +384,7 @@ fn refresh_scope(connection: &Connection, n: i64) -> Result<()> {
             connection,
             super::batch::Table::Past,
             rowid,
-            [
-                &scope,
-                &indexed(&title),
-                &indexed(&facets),
-                &indexed(&body),
-                "",
-            ],
+            [&scope, &indexed(&title), &indexed(&facets), &body, ""],
         )?;
     }
     Ok(())
@@ -395,7 +462,8 @@ mod tests {
                     [id_bytes],
                     |row| row.get(0),
                 )?;
-                write(tx.connection(), n, large_seq, "OldTitle", "", "quokka_past")?;
+                let words = body_words(tx.connection(), n, "quokka past")?;
+                write(tx.connection(), n, large_seq, "OldTitle", "", &words)?;
                 assert_eq!(newest_present(tx.connection(), n)?, Some(large_seq));
                 let found: i64 = tx.connection().query_row(
                     "SELECT count(*) FROM search_past t
@@ -407,7 +475,7 @@ mod tests {
                 )?;
                 assert_eq!(found, 1);
                 let texts = earlier_texts(tx.connection(), &id)?;
-                assert_eq!(texts, vec!["OldTitle\nquokka_past".to_owned()]);
+                assert_eq!(texts, vec!["OldTitle\nquokka past".to_owned()]);
                 forget_entity(tx.connection(), n)?;
                 assert_eq!(newest_present(tx.connection(), n)?, None);
                 Ok(())

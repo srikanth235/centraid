@@ -1,133 +1,183 @@
 use crate::Highlight;
-use centraid_ontology::text::{fold_like_index, search_words, segmented};
+use centraid_ontology::text::{fold_like_index, search_index_words, segmented};
+use std::ops::Range;
+
+const EXCERPT_CHARS: usize = 192;
+
+struct Word {
+    chars: Range<usize>,
+    mask: u16,
+    highlight_end: usize,
+}
+
+struct Text {
+    chars: Vec<(usize, char, u32)>,
+    words: Vec<Word>,
+}
+
+impl Text {
+    fn parse(text: &str, tokens: &[String], in_word: bool) -> Self {
+        let tokens: Vec<_> = tokens.iter().take(16).map(|w| fold_like_index(w)).collect();
+        let mut utf16 = 0;
+        let mut chars = Vec::new();
+        for (byte, ch) in text.char_indices() {
+            chars.push((byte, ch, utf16));
+            utf16 += ch.len_utf16() as u32;
+        }
+        let len = chars.len();
+        chars.push((text.len(), '\0', utf16));
+        let mut words = Vec::new();
+        let mut i = 0;
+        while i < len {
+            let (byte, ch, _) = chars[i];
+            if !ch.is_alphanumeric() && !segmented(ch) {
+                i += 1;
+                continue;
+            }
+            let mut end = i + 1;
+            let mut mask = 0;
+            let mut highlight_end = end;
+            if segmented(ch) {
+                let single = fold_like_index(&text[byte..chars[end].0]);
+                let pair = (end < len && segmented(chars[end].1))
+                    .then(|| fold_like_index(&text[byte..chars[end + 1].0]));
+                for (at, token) in tokens.iter().enumerate() {
+                    if token == &single {
+                        mask |= 1 << at;
+                    } else if pair.as_ref() == Some(token) {
+                        mask |= 1 << at;
+                        highlight_end = end + 1;
+                    }
+                }
+            } else {
+                while end < len {
+                    let next = chars[end].1;
+                    let numeric_comma = next == ','
+                        && chars[end - 1].1.is_ascii_digit()
+                        && chars[end + 1].1.is_ascii_digit();
+                    if segmented(next)
+                        || !(next.is_alphanumeric()
+                            || matches!(next, '\u{0300}'..='\u{036f}')
+                            || numeric_comma)
+                    {
+                        break;
+                    }
+                    end += 1;
+                }
+                let raw = &text[byte..chars[end].0];
+                let indexed = search_index_words(raw);
+                let folded = in_word.then(|| fold_like_index(raw));
+                for (at, token) in tokens.iter().enumerate() {
+                    let matches = if token.chars().count() == 1 {
+                        indexed.contains(token)
+                    } else {
+                        indexed.iter().any(|w| w.starts_with(token))
+                            || folded.as_ref().is_some_and(|w| w.contains(token))
+                    };
+                    if matches {
+                        mask |= 1 << at;
+                    }
+                }
+                highlight_end = end;
+            }
+            words.push(Word {
+                chars: i..end,
+                mask,
+                highlight_end,
+            });
+            i = end;
+        }
+        Self { chars, words }
+    }
+
+    fn spans(&self) -> Vec<Highlight> {
+        let mut spans = Vec::<Highlight>::new();
+        for word in self.words.iter().filter(|word| word.mask != 0) {
+            let start = self.chars[word.chars.start].2;
+            let end = self.chars[word.highlight_end].2;
+            if let Some(last) = spans.last_mut()
+                && last.start + last.length >= start
+            {
+                last.length = (last.start + last.length).max(end) - last.start;
+            } else {
+                spans.push(Highlight {
+                    start,
+                    length: end - start,
+                });
+            }
+        }
+        spans
+    }
+}
 
 pub fn highlights(text: &str, tokens: &[String]) -> Vec<Highlight> {
-    spans(text, tokens, false)
+    Text::parse(text, tokens, false).spans()
 }
+
 pub fn title_highlights(text: &str, tokens: &[String]) -> Vec<Highlight> {
-    spans(text, tokens, true)
-}
-fn spans(text: &str, tokens: &[String], in_word: bool) -> Vec<Highlight> {
-    let tokens: Vec<_> = tokens.iter().flat_map(|w| search_words(w)).collect();
-    let chars: Vec<_> = text.char_indices().collect();
-    let mut spans = Vec::<(usize, usize)>::new();
-    for (i, &(start, ch)) in chars.iter().enumerate() {
-        if !ch.is_alphanumeric() {
-            continue;
-        }
-        if !segmented(ch) && i > 0 && chars[i - 1].1.is_alphanumeric() {
-            continue;
-        }
-        let mut end = i + 1;
-        if !segmented(ch) {
-            while end < chars.len()
-                && (chars[end].1.is_alphanumeric()
-                    || matches!(chars[end].1, '\u{0300}'..='\u{036f}')
-                    || (chars[end].1 == ','
-                        && end > 0
-                        && chars[end - 1].1.is_ascii_digit()
-                        && chars.get(end + 1).is_some_and(|c| c.1.is_ascii_digit())))
-            {
-                end += 1;
-            }
-        }
-        let end_byte = chars.get(end).map_or(text.len(), |c| c.0);
-        let folded = fold_like_index(&text[start..end_byte]);
-        let token = tokens.iter().filter(|t| !t.is_empty()).find(|t| {
-            if segmented(ch) {
-                fold_like_index(&text[start..]).starts_with(t.as_str())
-            } else if t.chars().count() < 2 {
-                folded == **t
-            } else {
-                search_words(&text[start..end_byte])
-                    .iter()
-                    .any(|w| w.starts_with(t.as_str()))
-                    || (in_word && folded.contains(t.as_str()))
-            }
-        });
-        if let Some(token) = token {
-            let stop = if segmented(ch) {
-                chars
-                    .get(i + token.chars().count())
-                    .map_or(text.len(), |c| c.0)
-            } else {
-                end_byte
-            };
-            if let Some(last) = spans.last_mut()
-                && last.1 >= start
-            {
-                last.1 = last.1.max(stop);
-            } else {
-                spans.push((start, stop));
-            }
-        }
-    }
-    spans
-        .into_iter()
-        .map(|(start, end)| Highlight {
-            start: text[..start].encode_utf16().count() as u32,
-            length: text[start..end].encode_utf16().count() as u32,
-        })
-        .collect()
+    Text::parse(text, tokens, true).spans()
 }
 
 pub fn snippet_of(text: &str, tokens: &[String]) -> Option<String> {
-    let words: Vec<_> = text.split_whitespace().collect();
-    let folded: Vec<_> = tokens.iter().map(|w| fold_like_index(w)).collect();
-    let masks = words
+    let parsed = Text::parse(text, tokens, false);
+    let mut best = None;
+    let mut best_count = 0;
+    for (at, word) in parsed
+        .words
         .iter()
-        .map(|word| {
-            let indexed = search_words(word);
-            folded
-                .iter()
-                .take(16)
-                .enumerate()
-                .fold(0_u16, |mask, (at, token)| {
-                    let matches = indexed.iter().any(|word| {
-                        if token.chars().count() < 2 {
-                            word == token
-                        } else {
-                            word.starts_with(token)
-                        }
-                    });
-                    mask | if matches { 1 << at } else { 0 }
-                })
-        })
-        .collect::<Vec<_>>();
-    let first = masks.iter().position(|mask| *mask != 0)?;
-    let mut best = (0, first.saturating_sub(4), (first + 9).min(words.len()));
-    for (at, _) in masks.iter().enumerate().filter(|(_, mask)| **mask != 0) {
+        .enumerate()
+        .filter(|(_, word)| word.mask != 0)
+    {
         let start = at.saturating_sub(4);
-        let end = (at + 9).min(words.len());
-        let count = masks[start..end]
+        let end = (at + 9).min(parsed.words.len());
+        let mask = parsed.words[start..end]
             .iter()
-            .fold(0, |held, mask| held | mask)
-            .count_ones();
-        if count > best.0 {
-            best = (count, start, end);
+            .fold(0, |mask, w| mask | w.mask);
+        if mask.count_ones() > best_count {
+            best_count = mask.count_ones();
+            let from = if start == 0 {
+                0
+            } else {
+                parsed.words[start].chars.start
+            };
+            let to = if end == parsed.words.len() {
+                parsed.chars.len() - 1
+            } else {
+                parsed.words[end - 1].chars.end.max(word.highlight_end)
+            };
+            let from = from.max(word.chars.start.saturating_sub(EXCERPT_CHARS / 3));
+            best = Some(from..to.min(from + EXCERPT_CHARS));
         }
     }
-    let text = words[best.1..best.2].join(" ");
-    let ranges = highlights(&text, &folded);
-    let mut out = String::new();
-    if best.1 > 0 {
-        out.push('…');
+    let window = best?;
+    let excerpt = text[parsed.chars[window.start].0..parsed.chars[window.end].0]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut indices = highlights(&excerpt, tokens).into_iter().peekable();
+    let mut marked = String::new();
+    if window.start > 0 {
+        marked.push('…');
     }
-    let mut offset = 0_u32;
-    for ch in text.chars() {
-        if ranges.iter().any(|r| r.start == offset) {
-            out.push('⟦');
+    let mut offset = 0;
+    for ch in excerpt.chars() {
+        if indices.peek().is_some_and(|range| range.start == offset) {
+            marked.push('⟦');
         }
-        out.push(ch);
+        marked.push(ch);
         offset += ch.len_utf16() as u32;
-        if ranges.iter().any(|r| r.start + r.length == offset) {
-            out.push('⟧');
+        if indices
+            .peek()
+            .is_some_and(|range| range.start + range.length == offset)
+        {
+            marked.push('⟧');
+            indices.next();
         }
     }
-    if best.2 < words.len() {
-        out.push('…');
+    if window.end < parsed.chars.len() - 1 {
+        marked.push('…');
     }
-    Some(out)
+    Some(marked)
 }
 
 pub fn unmark(text: &str) -> (String, Vec<Highlight>) {
@@ -187,5 +237,13 @@ mod tests {
                 length: 4
             }]
         );
+    }
+    #[test]
+    fn an_unspaced_paragraph_has_a_bounded_excerpt_around_the_match() {
+        let text = format!("{}東京{}", "文".repeat(2_000), "章".repeat(2_000));
+        let marked = snippet_of(&text, &["東京".into()]).expect("match");
+        assert!(marked.contains("⟦東京⟧"));
+        assert!(marked.starts_with('…') && marked.ends_with('…'));
+        assert!(marked.chars().count() <= EXCERPT_CHARS + 4);
     }
 }
