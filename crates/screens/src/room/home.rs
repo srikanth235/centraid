@@ -271,7 +271,7 @@ impl Home {
             .map(|event| wire::RoomWidgetEvent {
                 title: event.title.clone(),
                 span: if event.all_day {
-                    String::new()
+                    shared::all_day(EN)
                 } else if event.to.is_empty() {
                     event.from.clone()
                 } else {
