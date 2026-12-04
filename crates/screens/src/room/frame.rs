@@ -375,6 +375,19 @@ fn active_labels(items: &[wire::RoomMenuItem], ui: &Ui, labels: &mut Vec<String>
     }
 }
 
+/// The longest parent name drawn beside a back chevron, in characters (owner, 2026-12-04).
+pub const BACK_SHOWN_MAX: usize = 12;
+
+/// "‹ Notes" while the parent's name is short; the chevron alone once it would crowd the top row.
+#[must_use]
+pub fn back_shown(label: &str) -> String {
+    if label.chars().count() <= BACK_SHOWN_MAX {
+        label.to_owned()
+    } else {
+        String::new()
+    }
+}
+
 #[cfg(test)]
 mod status_kind_tests {
     use super::*;
@@ -395,18 +408,5 @@ mod status_kind_tests {
             kind("Not allowed", "Undo", true),
             wire::StatusKind::Unspecified
         );
-    }
-}
-
-/// The longest parent name drawn beside a back chevron, in characters (owner, 2026-12-04).
-pub const BACK_SHOWN_MAX: usize = 12;
-
-/// "‹ Notes" while the parent's name is short; the chevron alone once it would crowd the top row.
-#[must_use]
-pub fn back_shown(label: &str) -> String {
-    if label.chars().count() <= BACK_SHOWN_MAX {
-        label.to_owned()
-    } else {
-        String::new()
     }
 }

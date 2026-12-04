@@ -307,16 +307,11 @@ pub fn generate_split(
             schema_randomized = true;
         }
         let tokenizer = crate::weights::tokenizer().map_err(|e| e.to_string())?;
-        grounded.fit_token_budget_for_input(
-            &ex.state,
-            &catalog,
-            ex.image_card.is_some(),
-            |text| {
-                tokenizer
-                    .encode(text)
-                    .map_or(usize::MAX, |(ids, _)| ids.len())
-            },
-        );
+        grounded.fit_token_budget_for_input(&ex.state, &catalog, ex.image_card.is_some(), |text| {
+            tokenizer
+                .encode(text)
+                .map_or(usize::MAX, |(ids, _)| ids.len())
+        });
 
         let parsed = parse_ir(&target_ir)
             .map_err(|e| format!("generated invalid IR for {id}: {target_ir} ({e})"))?;

@@ -312,7 +312,7 @@ fn a_version_page_marks_its_changes_and_restore_puts_it_back_with_an_undo() {
         .iter()
         .filter_map(|shown| shown.room.as_ref())
         .filter_map(|room| room.status_line.as_ref())
-        .last()
+        .next_back()
         .expect("a status line after restoring");
     assert!(
         !status.action_selector_id.is_empty(),

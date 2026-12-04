@@ -974,7 +974,7 @@ fn photo_grid_and_viewer_refs_resolve_through_content_urls() {
     let grid = ready_blocks(&library_room)
         .iter()
         .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid),
+            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid.as_ref()),
             _ => None,
         })
         .expect("photo grid");
@@ -999,7 +999,7 @@ fn photo_grid_and_viewer_refs_resolve_through_content_urls() {
     let viewer_grid = ready_blocks(viewer.room.as_ref().unwrap())
         .iter()
         .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid),
+            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid.as_ref()),
             _ => None,
         })
         .expect("photo viewer grid");

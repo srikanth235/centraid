@@ -196,7 +196,7 @@ fn photos_select_bulk_star_undo_preserves_preexisting_star_and_removes_new_star(
                 .blocks
                 .iter()
                 .find_map(|block| match block.kind.as_ref() {
-                    Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid),
+                    Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid.as_ref()),
                     _ => None,
                 })
         })
@@ -222,7 +222,7 @@ fn photos_select_bulk_star_undo_preserves_preexisting_star_and_removes_new_star(
                     .blocks
                     .iter()
                     .find_map(|block| match block.kind.as_ref() {
-                        Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid),
+                        Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid.as_ref()),
                         _ => None,
                     })
             }

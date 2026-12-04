@@ -143,7 +143,7 @@ fn grid(shown: &wire::RoomShown) -> &wire::RoomPhotoGrid {
     blocks(shown)
         .into_iter()
         .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid),
+            Some(wire::room_block::Kind::PhotoGrid(grid)) => Some(grid.as_ref()),
             _ => None,
         })
         .expect("a photo grid")
@@ -686,7 +686,7 @@ fn editing_the_caption_renames_the_photo() {
     let photo = reader
         .run(
             &centraid_domain::apps::photos::BY_ID,
-            &centraid_domain::read::Args::new().text("id", &id(1)),
+            &centraid_domain::read::Args::new().text("id", id(1)),
         )
         .expect("by_id answers")
         .rows
@@ -755,7 +755,7 @@ fn adjusting_the_date_and_time_writes_the_capture_moment_through_the_vault() {
     let photo = reader
         .run(
             &centraid_domain::apps::photos::BY_ID,
-            &centraid_domain::read::Args::new().text("id", &id(1)),
+            &centraid_domain::read::Args::new().text("id", id(1)),
         )
         .expect("by_id answers")
         .rows
