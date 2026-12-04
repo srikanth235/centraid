@@ -128,7 +128,7 @@ pub enum CoreError {
     Vault(#[from] centraid_vault::VaultError),
 
     #[error(transparent)]
-    Protocol(#[from] centraid_protocol::ProtocolError),
+    Protocol(#[from] crate::protocol::ProtocolError),
 
     #[error(transparent)]
     Decode(#[from] prost::DecodeError),

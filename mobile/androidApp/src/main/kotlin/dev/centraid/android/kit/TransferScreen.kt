@@ -10,16 +10,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.PageState
 import centraid.core.v1.TransferEvent
@@ -66,32 +62,6 @@ public fun TransferScreen(
                     item(key = "rows") {
                         Column(Modifier.kitCard()) {
                             view.rows.forEach { row -> TransferRow(row, view.busy, onEvent) }
-                        }
-                    }
-                }
-                view.actions.forEach { action ->
-                    item(key = "action-${action.key}") {
-                        val enabled = action.enabled && !view.busy
-                        if (action.primary) {
-                            KitPillButton(
-                                label = action.label,
-                                onPress = { onEvent(TransferEvent(key = action.key)) },
-                                modifier = Modifier.padding(top = 14.dp),
-                                testTag = "transfer-${action.key}",
-                                enabled = enabled,
-                            )
-                        } else {
-                            Text(
-                                action.label,
-                                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                                color = appAccent().text,
-                                modifier = Modifier
-                                    .heightIn(min = KitGeometry.ROW_MIN)
-                                    .clickable(enabled = enabled) { onEvent(TransferEvent(key = action.key)) }
-                                    .padding(vertical = 12.dp)
-                                    .testTag("transfer-${action.key}")
-                                    .semantics { role = Role.Button },
-                            )
                         }
                     }
                 }

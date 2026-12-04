@@ -84,7 +84,6 @@ image.workspace = true
 # as a `data:` URI (`assist::store`).
 base64.workspace = true
 centraid-ontology = { path = "../ontology" }
-centraid-protocol = { path = "../protocol" }
 centraid-vault = { path = "../vault" }
 prost.workspace = true
 serde.workspace = true

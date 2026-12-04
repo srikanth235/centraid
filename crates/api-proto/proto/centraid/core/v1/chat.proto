@@ -1,20 +1,3 @@
-// THE CHAT'S HISTORY, AS THE CORE ANSWERS IT (R-CHAT-1).
-//
-// A member's conversations with the on-device assistant live in the vault (the
-// `chat` schema, rung eleven): a thread, its messages, and each message's cards
-// and attachments. These are the READS. They ride `app_query.proto` at numbers
-// 70-72, the way every app's phone queries do; the WRITES are registered
-// commands (`thread.save_turn`, `thread.settle_proposal`, ...) that the core runs itself
-// at the end of a turn or that a screen names as an `act`. Nothing here writes.
-//
-// A CARD IS A SNAPSHOT, NOT A REFERENCE (R-CHAT-3). `ChatStoredCard` is what the
-// answer said; the row it names may be gone. `chat_card` is the question a
-// shell asks at the moment of a tap.
-//
-// AN ATTACHMENT IS A TYPED REFERENCE (R-CHAT-4). `asset_id` and `document_id`
-// are present only while the photograph or the document is still in the vault;
-// `thumbnail_path` is a file the shell can draw when this device holds one.
-
 syntax = "proto3";
 
 package centraid.core.v1;
@@ -146,16 +129,4 @@ message ChatStoredAttachment {
   string document_id = 4;
   // A file to draw as the chip's thumbnail, when this device holds one.
   string thumbnail_path = 5;
-}
-
-// `chat.card`: whether the row a card names is still in the vault, asked when
-// the card is tapped.
-message ChatCardRequest {
-  string app = 1;
-  string entity = 2;
-  string id = 3;
-}
-
-message ChatCardLive {
-  bool exists = 1;
 }

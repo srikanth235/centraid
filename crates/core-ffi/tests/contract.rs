@@ -210,8 +210,8 @@ fn hello() -> Vec<u8> {
         0,
         wire::request::Kind::Hello(wire::Hello {
             identity: None,
-            schema_version: centraid_protocol::SCHEMA_VERSION,
-            min_supported: centraid_protocol::MIN_SUPPORTED,
+            schema_version: centraid_core::protocol::SCHEMA_VERSION,
+            min_supported: centraid_core::protocol::MIN_SUPPORTED,
             product_version: "contract-test".to_owned(),
             capabilities: Vec::new(),
         }),
@@ -299,8 +299,8 @@ fn inputs_are_borrowed_for_the_call_and_never_retained() {
             0,
             wire::request::Kind::Hello(wire::Hello {
                 identity: None,
-                schema_version: centraid_protocol::SCHEMA_VERSION,
-                min_supported: centraid_protocol::MIN_SUPPORTED,
+                schema_version: centraid_core::protocol::SCHEMA_VERSION,
+                min_supported: centraid_core::protocol::MIN_SUPPORTED,
                 product_version: format!("borrowed-{index}"),
                 capabilities: Vec::new(),
             }),
@@ -383,8 +383,8 @@ fn every_request_carries_a_request_id_and_cancel_names_one() {
         4_242,
         wire::request::Kind::Hello(wire::Hello {
             identity: None,
-            schema_version: centraid_protocol::SCHEMA_VERSION,
-            min_supported: centraid_protocol::MIN_SUPPORTED,
+            schema_version: centraid_core::protocol::SCHEMA_VERSION,
+            min_supported: centraid_core::protocol::MIN_SUPPORTED,
             product_version: "ids".to_owned(),
             capabilities: Vec::new(),
         }),

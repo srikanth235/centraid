@@ -633,13 +633,6 @@ internal class ShellEffects(
                 }
                 EffectResult(library_streamed = centraid.core.v1.LibraryStreamed(landed = landed, progressed_bytes = progressedBytes))
             }
-            effect.library_derivatives != null -> {
-                if (withContext(Dispatchers.IO) { LibraryRoll.derivatives(context, core, effect.library_derivatives!!) }) {
-                    done
-                } else {
-                    failed(EffectReason.UNAVAILABLE)
-                }
-            }
             effect.browse_gateways != null ->
                 if (request.instance !in screens.views.value) {
                     done
@@ -653,8 +646,6 @@ internal class ShellEffects(
                 done
             }
             effect.open_url != null -> start(Intent(Intent.ACTION_VIEW, Uri.parse(effect.open_url!!.url)))
-            effect.open_map != null ->
-                start(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(effect.open_map!!.query))))
             effect.share != null -> {
                 val share = effect.share!!
                 val send = Intent(Intent.ACTION_SEND).apply {

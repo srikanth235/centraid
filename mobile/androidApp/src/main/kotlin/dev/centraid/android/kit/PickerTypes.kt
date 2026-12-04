@@ -3,7 +3,7 @@ package dev.centraid.android.kit
 import android.webkit.MimeTypeMap
 
 /**
- * WHAT `PickBytes.accept` MEANS TO THE SYSTEM PICKER: Rust names the media types or extensions
+ * WHAT `ShellPickFile.types` MEANS TO THE SYSTEM PICKER: Rust names the media types or extensions
  * the member may choose ("text/csv", ".ofx"); `OpenDocument` takes MIME types only. A media type
  * passes through; an extension becomes the type the platform's own map knows for it.
  *

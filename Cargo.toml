@@ -81,8 +81,6 @@ toml = { version = "0.9", default-features = false, features = [
 ] }
 tracing = "0.1"
 
-# Wave 2 lane C — the schema workspace, the transport-generic protocol and the
-# one binary (#1020).
 base64 = "0.22"
 bytes = "1"
 prost = "0.14"

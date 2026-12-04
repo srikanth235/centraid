@@ -14,7 +14,6 @@ use rusqlite::{Connection, OptionalExtension};
 use crate::blob::base_media_type;
 use crate::error::Result;
 use crate::file::Vault;
-use crate::model::Kind;
 
 /// The longest a thread's title runs, in characters, before it is cut.
 pub const TITLE_CHARS: usize = 60;
@@ -177,25 +176,6 @@ pub enum DocumentSource {
     TooLarge,
     /// No such document, it is in the trash, or its text is not in the vault.
     Missing,
-}
-
-/// One document the chat can read, for the picker.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AttachableDocument {
-    pub document_id: String,
-    pub title: String,
-    pub media_type: String,
-    /// The document's last edit, as the vault stamps it.
-    pub updated_at: String,
-}
-
-/// The kind a card's `entity` word names, or `None` for a word the vault does not interpret.
-fn card_kind(entity: &str) -> Option<Kind> {
-    match entity {
-        "transaction" => Some(Kind::Txn),
-        "workout" => Some(Kind::Workout),
-        other => Kind::parse(other),
-    }
 }
 
 const THREAD_COLUMNS: &str = "e.id, e.title, t.scope, e.created_at, e.updated_at";
@@ -526,76 +506,6 @@ impl Vault {
         })
     }
 
-    /// Whether the row a card names is still in the vault and not in the trash.
-    ///
-    /// A tap names its card by words, so this is asked at the moment of it. An app a
-    /// card may not name ([`crate::roster`]: one that does not exist) is answered
-    /// `false`; an ENTITY word this does not interpret, of a real app, is answered `true`, because
-    /// the shell opens whatever it has a route for and an unknown card is not evidence that a row
-    /// is gone.
-    ///
-    /// # Errors
-    /// [`crate::error::VaultError`] when the vault itself is unreadable.
-    pub fn chat_card_row_exists(&self, app: &str, entity: &str, row_id: &str) -> Result<bool> {
-        if !crate::roster::is_app(app) {
-            return Ok(false);
-        }
-        let Some(kind) = card_kind(entity) else {
-            return Ok(true);
-        };
-        let Some(row_id_bytes) = crate::id::try_parse_id_bytes(row_id) else {
-            return Ok(false);
-        };
-        self.read(|connection| {
-            Ok(connection
-                .query_row(
-                    "SELECT 1 FROM entity WHERE id = ?1 AND kind = ?2 AND deleted_at IS NULL",
-                    rusqlite::params![row_id_bytes, kind.as_str()],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some())
-        })
-    }
-
-    /// The documents the chat can read (`text/plain`, `text/markdown`), newest edit first, at most
-    /// `limit`. A PDF or a Word file is not offered: the picker lists only what an attach would not
-    /// refuse.
-    ///
-    /// # Errors
-    /// [`crate::error::VaultError`] when the vault itself is unreadable.
-    pub fn attachable_documents(&self, limit: usize) -> Result<Vec<AttachableDocument>> {
-        // Read wide: the type filter is applied in Rust (a media type carries parameters), so the
-        // page is not exactly `limit`.
-        let rows: Vec<AttachableDocument> = self.read(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT e.id, e.title, d.media_type, e.updated_at
-                   FROM document d JOIN entity e ON e.id = d.id
-                  WHERE e.kind = 'document' AND e.deleted_at IS NULL
-                    AND (e.parent_id IS NULL OR e.parent_kind = 'folder')
-                  ORDER BY e.updated_at DESC, e.id DESC LIMIT 500",
-            )?;
-            let rows = statement
-                .query_map([], |row| {
-                    Ok(AttachableDocument {
-                        document_id: crate::id::get_id(row, 0)?,
-                        title: row.get(1)?,
-                        media_type: row.get(2)?,
-                        updated_at: crate::clock::format_iso_ms(row.get::<_, i64>(3)?),
-                    })
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            Ok(rows)
-        })?;
-        Ok(rows
-            .into_iter()
-            .filter(|document| {
-                ATTACH_TEXT_TYPES.contains(&base_media_type(&document.media_type).as_str())
-            })
-            .take(limit)
-            .collect())
-    }
-
     /// Locate a photograph's bytes for the chat: the `preview` derivative (a 2048-pixel JPEG, which
     /// is what a phone can afford to decode), else the original when it is not enormous, else the
     /// `thumb`. Only files this device holds count, and a video is not an image to read.
@@ -736,12 +646,5 @@ mod tests {
         assert!(title.ends_with('…'));
         let exact = "a".repeat(TITLE_CHARS);
         assert_eq!(title_of(&exact), exact);
-    }
-
-    #[test]
-    fn a_card_entity_names_a_kind_or_none() {
-        assert_eq!(card_kind("transaction"), Some(Kind::Txn));
-        assert_eq!(card_kind("album"), Some(Kind::Album));
-        assert_eq!(card_kind("somethingnew"), None);
     }
 }

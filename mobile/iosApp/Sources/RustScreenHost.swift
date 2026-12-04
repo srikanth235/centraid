@@ -56,7 +56,6 @@ struct RustScreenView: View {
             screen
         }
         .environment(\.placeHome, { shell.popToRoot() })
-        .environment(\.statusActed, { store.send(instance, .statusActed(.init())) })
     }
 
     @ViewBuilder

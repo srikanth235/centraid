@@ -141,11 +141,7 @@ message PageCursor {
 
 message PageRequest {
   PageQuery query = 1;
-  // REQUIRED, and validated `> 0` by the reader rather than defaulted. Proto3
-  // cannot express "required", so the validation is the contract and
-  // `crates/protocol` refuses a zero with a typed error rather than serving an
-  // unbounded read. v0 clamps at `MAX_PAGE_ROWS = 500`, a ceiling that clamps
-  // and does not refuse (`window.ts:78`).
+  // Zero is refused to keep the read bounded.
   uint32 limit = 2;
   optional PageCursor after = 3;
 }

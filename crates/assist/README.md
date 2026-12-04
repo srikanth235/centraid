@@ -27,7 +27,7 @@ This crate is the pure-Rust compiler and runtime plane. It holds no SQLite conne
 | Invariant | Enforcement |
 | --- | --- |
 | No SQL in `crates/assist` | `sql-confinement` scans this crate; all vault reads and `SAVEPOINT` dry-runs cross `TurnDoor`. |
-| No writes without member confirmation | `act` runs real domain handlers inside `SAVEPOINT assist_preview` to capture diffs, validation errors, pre-image digests, and `ActInverse`, then rolls back until `AssistConfirmRequest`. |
+| No writes without member confirmation | `act` runs real domain handlers inside `SAVEPOINT assist_preview` to capture diffs, validation errors, pre-image digests, and undo actions, then rolls back until `AssistConfirmRequest`. |
 | Locker isolation | Locker secrets never enter `CEIX`, prompts, or chat transcripts; all Locker requests route to `guide locker.* route=@screen.locker`. |
 | Prompt-injection confinement | `tests/injection.rs` and `tests/model_record.rs` verify `escape::vault_text` breaks every special token of every pinned bundle in [`model.json`](model.json). |
 | Cadence-agnostic bundle pinning | `tests/model_record.rs` verifies `protocol_hash == PROTOCOL_HASH`, commit-pinned Hugging Face URLs, valid SHA-256 digests, and `AdapterLineage` consistency. |

@@ -22,7 +22,6 @@ base64.workspace = true
 blake3.workspace = true
 centraid-assist = { path = "../assist" }
 centraid-assist-eval = { path = "../assist-eval" }
-centraid-domain = { path = "../domain" }
 clap.workspace = true
 fancy-regex.workspace = true
 hex.workspace = true

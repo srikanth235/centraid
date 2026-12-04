@@ -363,8 +363,6 @@ fn status_response(
         model_bytes,
         vision: vision as i32,
         projector_bytes,
-        other_model_files: Vec::new(),
-        adapter_files: Vec::new(),
     }))
 }
 
@@ -529,57 +527,10 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 .map_err(invalid)?;
             Ok(response(wire::assist_response::Kind::Plan(plan)))
         }
-        K::Opened(asked) => {
-            let plan = hub.files.opened(&asked.models_dir, hub.turn_running());
-            Ok(response(wire::assist_response::Kind::Plan(plan)))
-        }
-        K::Documents(asked) => {
-            let limit = if asked.limit == 0 {
-                50
-            } else {
-                asked.limit.min(200)
-            };
-            let listed =
-                handle.with_vault(|vault| Ok(vault.attachable_documents(limit as usize)?))?;
-            Ok(response(wire::assist_response::Kind::Documents(
-                wire::AssistDocuments {
-                    documents: listed
-                        .into_iter()
-                        .map(|document| wire::AssistDocument {
-                            doc_id: document.document_id,
-                            title: document.title,
-                            media_type: document.media_type,
-                            updated_at: document.updated_at,
-                        })
-                        .collect(),
-                },
-            )))
-        }
         K::Cancel(asked) => {
             if let Some(slot) = hub.slot(asked.session_id) {
                 locked(&slot.cancel).cancel();
             }
-            Ok(response(wire::assist_response::Kind::Ack(
-                wire::AssistAck {},
-            )))
-        }
-        K::Clear(asked) => {
-            let slot = hub
-                .slot(asked.session_id)
-                .ok_or_else(|| invalid("no such chat"))?;
-            locked(&slot.cancel).cancel();
-            let mut state = locked(&slot.state);
-            let scope = state.scope_app.clone();
-            *state = SessionState {
-                scope_app: scope,
-                ..SessionState::default()
-            };
-            locked(&slot.last_chips).clear();
-            *locked(&slot.last_pending_wire) = None;
-            *locked(&slot.thread) = None;
-            slot.last_saved.store(false, Ordering::SeqCst);
-            locked(&slot.last_attachments).clear();
-            *locked(&slot.cancel) = CancelFlag::new();
             Ok(response(wire::assist_response::Kind::Ack(
                 wire::AssistAck {},
             )))

@@ -35,7 +35,7 @@ A stall that happens with the queue full of change events is **reported late**, 
 
 ## App queries
 
-`Request::AppQuery` runs a registered query in the core and answers a typed message. The request and the answer are oneofs in `app_query.proto`, one arm per query at the **same number in both**. Its shell-specific arms are `chat_threads`, `chat_thread` and `chat_card` at 70–72 (`app_query/chat.rs`), with `shell_backup_status` and `holdings` answers. Every per-app range left with the old app plane and its numbers are not reused. App-plane SQL reads are declared in `crates/domain` and run by its Rust read registry; they are not separate `app_query.proto` arms.
+`Request::AppQuery` runs a registered query in the core and answers a typed message. The request and the answer are oneofs in `app_query.proto`, one arm per query at the **same number in both**. Its shell-specific arms are `chat_threads` and `chat_thread` at 70–71 (`app_query/chat.rs`), with `shell_backup_status` and `holdings` answers. Every per-app range left with the old app plane and its numbers are not reused. App-plane SQL reads are declared in `crates/domain` and run by its Rust read registry; they are not separate `app_query.proto` arms.
 
 `app_query.rs` holds the dispatch for shell chat queries and time-zone resolution (`zone_of`). A denial is an arm of the answer; a vault failure is answered as itself and never as a denial; a read that reaches its own stated ceiling is `CoreError::ReadBoundReached` (`ERROR_CODE_READ_BOUND_REACHED`).
 

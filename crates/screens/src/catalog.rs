@@ -131,30 +131,6 @@ pub mod load {
             }
         }
 
-        /// Whether the row a stored card names is still in the vault.
-        #[derive(Clone, Debug, Default)]
-        pub struct ChatCard {
-            pub app: String,
-            pub entity: String,
-            pub id: String,
-        }
-        impl ChatCard {
-            pub const NAME: &str = "chat-card";
-            pub fn request(self) -> wire::LoadRequest {
-                #[allow(unused_mut)]
-                let mut map = std::collections::HashMap::<String, wire::Value>::new();
-                map.insert("app".to_owned(), text(self.app));
-                map.insert("entity".to_owned(), text(self.entity));
-                map.insert("id".to_owned(), text(self.id));
-                wire::LoadRequest { app: APP.to_owned(), query: Self::NAME.to_owned(), params: map, ..Default::default() }
-            }
-        }
-        impl From<ChatCard> for wire::LoadRequest {
-            fn from(value: ChatCard) -> Self {
-                value.request()
-            }
-        }
-
         /// (backup, lane H2) Where this vault's backup stands, read from the phone's own ledger without dialling anyone: the gateways it is paired with, when one last acknowledged the head (the gateway's clock), how many photos and files are confirmed of how many the vault knows, what waits and why, and this phone's clock for wording. Re-read whenever a pass, a pairing or a forget moves the ledger, or the vault's files change.
         #[derive(Clone, Debug, Default)]
         pub struct BackupStatus {

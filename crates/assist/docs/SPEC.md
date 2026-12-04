@@ -11,7 +11,7 @@ A turn has four stages.
 1. **Pre-Grounder** ([`crates/assist/src/ground.rs`](../src/ground.rs)) — extracts pointer-only handles over user text, on-device OS OCR lines (`ocr_lines`), `CEIX` entities, and `SESSION_STATE`.
 2. **Structured Decode** ([`crates/assist/src/grammar.rs`](../src/grammar.rs), [`crates/assist/src/ir.rs`](../src/ir.rs)) — runs `Qwen3.5-0.8B` at `lora_scale = 1.0` over a disk-backed KV-Cartridge static prefix and Provenance GBNF grammar to emit a compact Unified Partial IR (~14 tokens).
 3. **Deterministic Execution** ([`crates/core/src/assist/mod.rs`](../../core/src/assist/mod.rs)) — executes:
-   - `act [...]`: real [`crates/domain`](../../domain/src/lib.rs) handlers inside SQLite `SAVEPOINT assist_preview`, rolling back after capturing validation errors, row diffs, pre-image digests, and `ActInverse` undo. Incomplete slots emit `PendingDraft` + 0-ms Quick-Tap `AssistChip`s.
+   - `act [...]`: real [`crates/domain`](../../domain/src/lib.rs) handlers inside SQLite `SAVEPOINT assist_preview`, rolling back after capturing validation errors, row diffs, pre-image digests, and undo actions. Incomplete slots emit `PendingDraft` + 0-ms Quick-Tap `AssistChip`s.
    - `query [...]`: indexed SQLite execution (<2 ms) returning an `@s*` paginated working set, up to 6 `AssistCard`s, and a 0-ms `[Show more]` chip when more rows exist.
    - `guide id route=@screen.*`: returns a guide card with a deep-link route (including all Locker operations).
    - `chat(?context=@s*|@e*)`: streams a free reply from stock `Qwen3.5-0.8B` at `lora_scale = 0.0`, optionally grounded on `@s*`/`@e*`.
@@ -44,7 +44,7 @@ Rust computes `missing = required \ bound`:
 
 ## 4. SQLite `SAVEPOINT` Dry-Run Preview
 
-There is no shadow-world simulator. [`crates/core/src/assist/mod.rs`](../../core/src/assist/mod.rs) executes the real domain command handlers inside `SAVEPOINT assist_preview`, inspects real validation errors, row diffs, pre-image digests, and `ActInverse` undo records, and rolls back the savepoint.
+There is no shadow-world simulator. [`crates/core/src/assist/mod.rs`](../../core/src/assist/mod.rs) executes the real domain command handlers inside `SAVEPOINT assist_preview`, inspects real validation errors, row diffs, pre-image digests, and undo records, and rolls back the savepoint.
 
 When the member taps `[Confirm]` (`AssistConfirmRequest`), the core re-verifies pre-image digests against live rows, commits atomically, and promotes the touched rows to `[LAST_COMMITTED]` and `@u0`. If any row moved in the meantime, confirm returns `ASSIST_SETTLE_OUTCOME_STALE` and writes nothing.
 

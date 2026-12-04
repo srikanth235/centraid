@@ -849,13 +849,6 @@ impl AssistChatState {
                 };
                 turn.activity = fill(&words::activity(EN), &[("app", &app)]);
             }
-            K::Reading(reading) => {
-                turn.activity = if reading.kind() == wire::AssistReadingKind::Document {
-                    words::reading_document(EN)
-                } else {
-                    words::reading_photo(EN)
-                };
-            }
             K::Cards(cards) => turn.cards.clone_from(&cards.cards),
             K::Token(token) => {
                 turn.activity.clear();

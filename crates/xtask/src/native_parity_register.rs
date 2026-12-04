@@ -63,8 +63,6 @@ pub const REGISTER: &[Entry] = &[
             Missing::Android,
         ),
     ),
-    ("ChatCard.app", gap("F", Missing::Ios)),
-    ("ChatCard.entity", gap("F", Missing::Both)),
     (
         "ScheduleNotifications.live_ids",
         platform(
@@ -132,7 +130,6 @@ pub const REGISTER: &[Entry] = &[
     ("HeldFrozen.unacked", gap("F", Missing::Both)),
     ("HeldVault.keyed", gap("F", Missing::Both)),
     // Rust only: Rust writes it and reads it back, or hands it from one screen or service to another.
-    ("AssistRequest.documents", rust_only(ASSIST_RUST_ONLY)),
     (
         "AssistRequest.dismiss",
         rust_only_named(
@@ -197,7 +194,6 @@ pub const REGISTER: &[Entry] = &[
             Missing::Both,
         ),
     ),
-    ("AssistRequest.opened", rust_only(ASSIST_RUST_ONLY)),
     (
         "AssistResponse.started",
         rust_only_named(
@@ -213,16 +209,10 @@ pub const REGISTER: &[Entry] = &[
         ),
     ),
     ("AssistResponse.ack", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistResponse.documents", rust_only(ASSIST_RUST_ONLY)),
     ("AssistResponse.settled", rust_only(ASSIST_RUST_ONLY)),
     ("AssistResponse.plan", rust_only(ASSIST_RUST_ONLY)),
     ("AssistStatus.model_bytes", rust_only(ASSIST_RUST_ONLY)),
     ("AssistStatus.projector_bytes", rust_only(ASSIST_RUST_ONLY)),
-    (
-        "AssistStatus.other_model_files",
-        rust_only(ASSIST_RUST_ONLY),
-    ),
-    ("AssistStatus.adapter_files", rust_only(ASSIST_RUST_ONLY)),
     ("AssistStarted.scope_app", rust_only(ASSIST_RUST_ONLY)),
     ("AssistSendRequest.regenerate", rust_only(ASSIST_RUST_ONLY)),
     ("AssistAttachment.vault_photo", rust_only(ASSIST_RUST_ONLY)),
@@ -236,9 +226,6 @@ pub const REGISTER: &[Entry] = &[
     ),
     ("AssistVaultDoc.doc_id", rust_only(ASSIST_RUST_ONLY)),
     ("AssistSuggestions.prompts", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistDocuments.documents", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistDocument.doc_id", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistDocument.updated_at", rust_only(ASSIST_RUST_ONLY)),
     (
         "AssistSent.answered",
         rust_only_named(
@@ -269,7 +256,6 @@ pub const REGISTER: &[Entry] = &[
             Missing::Ios,
         ),
     ),
-    ("AssistEvent.reading", rust_only(ASSIST_RUST_ONLY)),
     ("AssistActivity.tool", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPending.pending_id", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPending.verbs", rust_only(ASSIST_RUST_ONLY)),
@@ -305,7 +291,6 @@ pub const REGISTER: &[Entry] = &[
     ("AssistPlan.need_bytes", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPlan.update_needed", rust_only(ASSIST_RUST_ONLY)),
     ("AssistFinishedRequest.which", rust_only(ASSIST_RUST_ONLY)),
-    ("ChatCard.qualifier", gap("F", Missing::Both)),
     (
         "Held.drainable",
         rust_only(

@@ -1,41 +1,18 @@
-//! Request-id multiplexing over one stream (#1020, D-1020-C2).
-//!
-//! **Request ids are per connection, monotonic, and never reused.** That is
-//! what makes `Cancel{request_id}` unambiguous: an answered id is an id nothing
-//! will name again, so a late `Cancel` is a no-op rather than a cancellation of
-//! somebody else's work. Id `0` is reserved for the handshake, which is not a
-//! request.
-//!
-//! **Bounded reads are never cancellable** and are bounded instead (#1020
-//! Execution model). The reason is not thrift: a bounded read holds a SQLite
-//! read transaction, and a cancellation that leaves the transaction to be
-//! rolled back by a dropped future is how the four-statements-in-one-read-
-//! transaction rule of v0's log door gets broken (census seam 4). So the
-//! registry below knows a request's KIND and refuses to cancel a bounded one,
-//! rather than leaving it to each call site to remember.
-
 use std::collections::BTreeMap;
 
-use crate::error::{ProtocolError, Result};
+use super::error::{ProtocolError, Result};
 
-/// Whether an in-flight request can be cancelled.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum RequestKind {
-    /// A paged read, a command, a handshake: it finishes on its own, bounded by
-    /// its own limit. Not cancellable.
+    // Cancellation must not interrupt a bounded SQLite read transaction (#1020).
     Bounded,
-    /// Sync, media, search indexing: no bound but the peer's patience.
-    /// Cancellable.
     Unbounded,
 }
 
-/// The id minter and the in-flight registry for one connection.
 #[derive(Debug, Default)]
 pub struct Session {
     next: u64,
     in_flight: BTreeMap<u64, RequestKind>,
-    /// Ids that have been minted, so a reuse is caught rather than assumed
-    /// impossible. Only the highest matters, which is why it is one number.
     highest_minted: u64,
 }
 
@@ -48,7 +25,6 @@ impl Session {
         }
     }
 
-    /// Mint the next id and register the request. Monotonic; never zero.
     pub fn begin(&mut self, kind: RequestKind) -> u64 {
         let id = self.next;
         self.next = self
@@ -60,9 +36,6 @@ impl Session {
         id
     }
 
-    /// Register an id the PEER minted, on the accepting side. The peer owns its
-    /// own id space, so the two directions never collide and this does not
-    /// touch the minter.
     pub fn accept(&mut self, id: u64, kind: RequestKind) -> Result<()> {
         if id == 0 {
             return Err(ProtocolError::BadRequestId(id));
@@ -74,20 +47,10 @@ impl Session {
         Ok(())
     }
 
-    /// The request answered. Returns whether it was in flight — an answer to an
-    /// id nobody is waiting for is a peer bug worth reporting, not a panic.
     pub fn settle(&mut self, id: u64) -> bool {
         self.in_flight.remove(&id).is_some()
     }
 
-    /// Cancel an in-flight unbounded request.
-    ///
-    /// Three answers, and each is a different fact:
-    /// * `Ok(true)` — it was in flight, unbounded, and is now cancelled.
-    /// * `Ok(false)` — it is not in flight. A `Cancel` that raced the answer,
-    ///   which is a NO-OP: the id is never reused, so it cannot be somebody
-    ///   else's request.
-    /// * `Err(NotCancellable)` — it is in flight and bounded.
     pub fn cancel(&mut self, id: u64) -> Result<bool> {
         match self.in_flight.get(&id) {
             None => Ok(false),
@@ -107,8 +70,6 @@ impl Session {
         self.in_flight.len()
     }
 
-    /// The highest id this side has minted. The peer echoes an id back, and an
-    /// id above this one is an id this side never issued.
     pub fn highest_minted(&self) -> u64 {
         self.highest_minted
     }
@@ -131,7 +92,6 @@ mod tests {
             seen.push(id);
             session.settle(id);
         }
-        // Settled ids are gone from the registry and are still never re-minted.
         let next = session.begin(RequestKind::Bounded);
         assert!(!seen.contains(&next));
         assert!(next > *seen.last().expect("some ids"));
@@ -159,10 +119,6 @@ mod tests {
         );
     }
 
-    /// The race that makes ids-are-never-reused load-bearing: the answer lands,
-    /// then the `Cancel` arrives. Because the id will never name another
-    /// request, the late cancel is a no-op instead of cancelling whatever
-    /// happened to get the id next.
     #[test]
     fn a_cancel_that_raced_the_answer_is_a_no_op() {
         let mut session = Session::new();

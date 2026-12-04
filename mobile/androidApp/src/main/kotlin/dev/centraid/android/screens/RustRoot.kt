@@ -32,11 +32,9 @@ import centraid.core.v1.NavSelectTab
 import centraid.core.v1.RoomKind
 import centraid.core.v1.Route
 import centraid.core.v1.ScreenEvent
-import centraid.core.v1.StatusActed
 import dev.centraid.android.kit.BackupCheckScreen
 import dev.centraid.android.kit.HomeBand
 import dev.centraid.android.kit.HostScreenEffects
-import dev.centraid.android.kit.LocalStatusActed
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.TransferScreen
 import dev.centraid.design.KitWords
@@ -248,47 +246,45 @@ internal class RustRoot {
         val send: (ScreenEvent) -> Unit = { event -> scope?.launch { runtime.send(instance, event) } }
         val open: (Route) -> Unit = ::push
         val back: () -> Unit = { pop(instance) }
-        CompositionLocalProvider(LocalStatusActed provides { send(ScreenEvent(status_acted = StatusActed())) }) {
-            when {
-                view.settings != null -> SettingsScreen(
-                    state = view.settings!!,
-                    onEvent = { send(ScreenEvent(settings = it)) },
-                    onOpen = open,
-                    onBack = back,
-                )
-                view.transfer != null -> TransferScreen(
-                    view = view.transfer!!,
-                    onEvent = { send(ScreenEvent(transfer = it)) },
-                    onBack = back,
-                )
-                view.backup_home != null -> BackupHomeScreen(
-                    state = view.backup_home!!,
-                    onEvent = { send(ScreenEvent(backup_home = it)) },
-                    onOpen = open,
-                )
-                view.backup_check != null -> BackupCheckScreen(
-                    state = view.backup_check!!,
-                    onEvent = { send(ScreenEvent(backup_check = it)) },
-                    onBack = back,
-                )
-                view.words_make != null -> VaultWordsScreen(
-                    state = view.words_make!!,
-                    onEvent = { send(ScreenEvent(words_make = it)) },
-                )
-                view.words_enter != null -> WordsEnterPage(
-                    state = view.words_enter!!,
-                    onEvent = { send(ScreenEvent(words_enter = it)) },
-                )
-                view.words_show != null -> WordsShowScreen(
-                    state = view.words_show!!,
-                    onEvent = { send(ScreenEvent(words_show = it)) },
-                )
-                view.pair_laptop != null -> PairLaptopPage(
-                    state = view.pair_laptop!!,
-                    onEvent = { send(ScreenEvent(pair_laptop = it)) },
-                    onDone = back,
-                )
-            }
+        when {
+            view.settings != null -> SettingsScreen(
+                state = view.settings!!,
+                onEvent = { send(ScreenEvent(settings = it)) },
+                onOpen = open,
+                onBack = back,
+            )
+            view.transfer != null -> TransferScreen(
+                view = view.transfer!!,
+                onEvent = { send(ScreenEvent(transfer = it)) },
+                onBack = back,
+            )
+            view.backup_home != null -> BackupHomeScreen(
+                state = view.backup_home!!,
+                onEvent = { send(ScreenEvent(backup_home = it)) },
+                onOpen = open,
+            )
+            view.backup_check != null -> BackupCheckScreen(
+                state = view.backup_check!!,
+                onEvent = { send(ScreenEvent(backup_check = it)) },
+                onBack = back,
+            )
+            view.words_make != null -> VaultWordsScreen(
+                state = view.words_make!!,
+                onEvent = { send(ScreenEvent(words_make = it)) },
+            )
+            view.words_enter != null -> WordsEnterPage(
+                state = view.words_enter!!,
+                onEvent = { send(ScreenEvent(words_enter = it)) },
+            )
+            view.words_show != null -> WordsShowScreen(
+                state = view.words_show!!,
+                onEvent = { send(ScreenEvent(words_show = it)) },
+            )
+            view.pair_laptop != null -> PairLaptopPage(
+                state = view.pair_laptop!!,
+                onEvent = { send(ScreenEvent(pair_laptop = it)) },
+                onDone = back,
+            )
         }
     }
 

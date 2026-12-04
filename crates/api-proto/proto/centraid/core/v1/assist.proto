@@ -108,6 +108,12 @@ package centraid.core.v1;
 import "centraid/core/v1/value.proto";
 
 message AssistRequest {
+  reserved 14;
+  reserved "opened";
+  reserved 9;
+  reserved "documents";
+  reserved 7;
+  reserved "clear";
   // 2 `load` and 3 `unload` answer with `status`'s message at `status`'s
   // number: the answer to all three is "where the model stands now".
   oneof kind {
@@ -117,9 +123,7 @@ message AssistRequest {
     AssistStartRequest start = 4;
     AssistSendRequest send = 5;
     AssistCancelRequest cancel = 6;
-    AssistClearRequest clear = 7;
     AssistSuggestRequest suggest = 8;
-    AssistDocumentsRequest documents = 9;
     // The member's tap on a pending write's card, and its dismissal (#1088).
     // Both answer `settled`.
     AssistConfirmRequest confirm = 10;
@@ -128,7 +132,6 @@ message AssistRequest {
     // to delete, decided here from the files on the phone and what the phone says of itself.
     AssistPlanRequest plan = 12;
     AssistFinishedRequest finished = 13;
-    AssistOpenedRequest opened = 14;
     // 0-ms chip execution: resolve a PendingDraft slot, advance a [Show more] cursor, or open a route.
     AssistChipTapRequest chip_tap = 15;
   }
@@ -136,17 +139,18 @@ message AssistRequest {
 }
 
 message AssistResponse {
+  reserved 9;
+  reserved "documents";
   oneof kind {
     AssistStatus status = 1;
     AssistStarted started = 4;
     AssistSent sent = 5;
-    // Answers `cancel` and `clear`.
+    // Answers `cancel`.
     AssistAck ack = 6;
     AssistSuggestions suggestions = 8;
-    AssistDocuments documents = 9;
     // Answers `confirm` and `dismiss`.
     AssistSettled settled = 10;
-    // Answers `plan`, `finished` and `opened`.
+    // Answers `plan` and `finished`.
     AssistPlan plan = 12;
   }
 }
@@ -203,6 +207,10 @@ enum AssistModelState {
 }
 
 message AssistStatus {
+  reserved 6;
+  reserved "adapter_files";
+  reserved 5;
+  reserved "other_model_files";
   AssistModelState state = 1;
   // The file's size in bytes, 0 when there is none: what a shell compares with
   // the size it downloaded to know a transfer was whole.
@@ -212,14 +220,6 @@ message AssistStatus {
   AssistVisionState vision = 3;
   // The projector file's size, 0 when there is none.
   uint64 projector_bytes = 4;
-  // The names of the other `.gguf` model files in the model's directory (the vision projector
-  // excluded): what an older release left behind. The chat tells the second model of the
-  // two-model window from one older than that.
-  repeated string other_model_files = 5;
-  // The names of the assistant's adapter files in that directory (a `.gguf` the shell kept after
-  // its digest matched). They are part of the assistant, not "other models": the chat keeps the
-  // one this release names and deletes the rest with the leftovers.
-  repeated string adapter_files = 6;
 }
 
 enum AssistVisionState {
@@ -337,12 +337,6 @@ message AssistCancelRequest {
   uint64 session_id = 1;
 }
 
-// A new chat: the transcript goes, the scope stays. A running turn is
-// cancelled first.
-message AssistClearRequest {
-  uint64 session_id = 1;
-}
-
 message AssistAck {}
 
 // Three questions this vault can answer, with names and titles read from it.
@@ -354,26 +348,6 @@ message AssistSuggestRequest {
 
 message AssistSuggestions {
   repeated string prompts = 1;
-}
-
-// The vault's text documents the chat can read, for the attach picker: newest
-// edit first, `text/plain` and `text/markdown` only. A PDF or a Word file is not
-// listed, because attaching it would be refused.
-message AssistDocumentsRequest {
-  // At most this many; 0 is 50.
-  uint32 limit = 1;
-}
-
-message AssistDocuments {
-  repeated AssistDocument documents = 1;
-}
-
-message AssistDocument {
-  string doc_id = 1;
-  string title = 2;
-  string media_type = 3;
-  // The document's last edit, as the vault stamps it (RFC 3339).
-  string updated_at = 4;
 }
 
 // ---------------------------------------------------------------------------
@@ -496,11 +470,9 @@ message AssistRefusal {
   string detail = 2;
 }
 
-// What a running turn tells the shell, in this order: `activity` (or, over an
-// attachment, `reading`), then `cards` once the read returns (when it found
-// any), then `token`s, then `pending` (when the turn parked a write), then
-// exactly one of `answer` and `failed`.
 message AssistEvent {
+  reserved 8;
+  reserved "reading";
   uint64 session_id = 1;
   uint64 turn_id = 2;
   oneof kind {
@@ -509,7 +481,6 @@ message AssistEvent {
     AssistToken token = 5;
     AssistAnswer answer = 6;
     AssistRefusal failed = 7;
-    AssistReading reading = 8;
     // A write was parked: the card to draw. After `cards`, before `answer`.
     AssistPending pending = 9;
     // The turn was stored: a new chat's first turn names its thread here. Before `answer`.
@@ -524,17 +495,6 @@ message AssistSaved {
   string thread_id = 1;
   // The thread's title, as stored.
   string thread_title = 2;
-}
-
-// The model is reading an attachment before it answers: "Reading the photo".
-message AssistReading {
-  AssistReadingKind kind = 1;
-}
-
-enum AssistReadingKind {
-  ASSIST_READING_KIND_UNSPECIFIED = 0;
-  ASSIST_READING_KIND_PHOTO = 1;
-  ASSIST_READING_KIND_DOCUMENT = 2;
 }
 
 // The read is starting: "Looking in Notes".
@@ -646,8 +606,6 @@ message AssistSettled {
   repeated AssistUndo undo = 5;
 }
 
-// ONE WRITE'S WAY BACK: the app whose action the inverse is, and the inverse itself, the
-// fields of an `ActInverse` (`action.proto` imports this file's family, so it cannot be named here).
 message AssistUndo {
   string app = 1;
   string action = 2;
@@ -779,9 +737,4 @@ message AssistFinishedRequest {
   AssistFinishedWhich which = 2;
   bool ok = 3;
   AssistFacts facts = 4;
-}
-
-// The chat opened again: a reload held back by a running turn happens now.
-message AssistOpenedRequest {
-  string models_dir = 1;
 }

@@ -67,37 +67,6 @@
       }
     },
     {
-      "name": "chat-card",
-      "kind": "chat_thread",
-      "figures": [
-        "exists"
-      ],
-      "description": "Whether the row a stored card names is still in the vault.",
-      "input": {
-        "type": "object",
-        "properties": {
-          "app": {
-            "type": "string",
-            "minLength": 1
-          },
-          "entity": {
-            "type": "string",
-            "minLength": 1
-          },
-          "id": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "app",
-          "entity",
-          "id"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
       "name": "backup-status",
       "kind": "backup",
       "figures": [

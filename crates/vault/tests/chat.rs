@@ -1090,7 +1090,6 @@ fn a_trashed_attachment_reads_as_lost_and_a_purged_one_leaves_the_pointer_empty(
         w.vault().attachment_document(&doc).unwrap(),
         centraid_vault::chat::DocumentSource::Text { .. }
     ));
-    assert_eq!(w.vault().attachable_documents(10).unwrap().len(), 1);
     // Trashed, it reads as lost and the row still names it; purged, the engine sets the pointer to
     // NULL and nothing of its title is left.
     w.ok("entity.trash", json!({ "id": doc }));
@@ -1284,44 +1283,4 @@ fn search_finds_a_chat_by_its_title_and_the_members_words_never_the_assistants()
         ),
         0
     );
-}
-
-#[test]
-fn a_card_is_live_while_its_row_is_and_an_unknown_word_is_not_evidence_of_a_hole() {
-    let w = world("chat_cards");
-    let note = w.ok("note.create", json!({ "title": "N", "body": "b" }))["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let vault = w.vault();
-    assert!(vault.chat_card_row_exists("notes", "note", &note).unwrap());
-    assert!(
-        !vault.chat_card_row_exists("notes", "task", &note).unwrap(),
-        "a note is no task"
-    );
-    assert!(
-        !vault
-            .chat_card_row_exists("weather", "note", &note)
-            .unwrap()
-    );
-    let task = w.bare(Kind::Task, "T", None);
-    assert!(!vault.chat_card_row_exists("agenda", "task", &task).unwrap());
-    assert!(
-        vault
-            .chat_card_row_exists("reminders", "task", &task)
-            .unwrap()
-    );
-    assert!(
-        !vault
-            .chat_card_row_exists("locker", "locker_item", "no-such-item")
-            .unwrap(),
-        "a Locker card is live only while its item is"
-    );
-    assert!(
-        vault
-            .chat_card_row_exists("notes", "somethingnew", "x")
-            .unwrap()
-    );
-    w.ok("entity.trash", json!({ "id": note }));
-    assert!(!vault.chat_card_row_exists("notes", "note", &note).unwrap());
 }

@@ -446,15 +446,6 @@ final class ScreenStore: ObservableObject {
         case .exportOriginals(let export)?:
             // Offer selected originals to the share sheet or photo library.
             answer(request, await ShelfCopyExport.run(export, core: core))
-        case .openMap(let map)?:
-            var components = URLComponents(string: "https://maps.apple.com/")
-            components?.queryItems = [URLQueryItem(name: "q", value: map.query)]
-            if let url = components?.url {
-                UIApplication.shared.open(url, options: [:], completionHandler: nil)
-                answer(request, done)
-            } else {
-                answer(request, .failed(Self.failure(EffectReason.unsupported)))
-            }
         case .cameraRoll(let roll)?:
             answer(request, Self.cameraRoll(roll))
         case .openNotificationSettings?:
@@ -522,9 +513,6 @@ final class ScreenStore: ObservableObject {
                 }
             }
             answer(request, .libraryStreamed(.with { $0.landed = landed; $0.progressedBytes = progressedBytes }))
-        case .libraryDerivatives(let derivatives)?:
-            _ = await PhoneLibrary.derivatives(derivatives, core: core)
-            answer(request, done)
         #endif
         // Read the device-only and synchronized secret stores.
         case .secrets(let batch)?:
@@ -585,8 +573,6 @@ final class ScreenStore: ObservableObject {
         case .announce?:
             answer(request, done)
         #if os(iOS)
-        case .pickBytes(let pick)?:
-            FilePerformer.pick(pick) { [weak self] outcome in self?.answer(request, outcome) }
         case .saveFile(let save)?:
             FilePerformer.save(save) { [weak self] outcome in self?.answer(request, outcome) }
         // Offer the staged export through the system save sheet.

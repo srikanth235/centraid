@@ -93,6 +93,8 @@ enum ActStatus {
 }
 
 message ActResponse {
+  reserved 6;
+  reserved "inverse";
   ActStatus status = 1;
   // The command's output, canonical JSON in bytes. Empty on a refusal.
   bytes output = 2;
@@ -106,8 +108,6 @@ message ActResponse {
   // replay is told by `replayed` alone (#1146).
   reserved 5;
   reserved "invocation_id";
-  // How to take it back, when the action has an inverse.
-  optional ActInverse inverse = 6;
   // This is the answer to the first run of this `invoke_key`; nothing ran now.
   bool replayed = 7;
   // The tables the commit wrote, sorted.
@@ -122,11 +122,4 @@ message ActRefusal {
   // What the check found: the epoch a vault moved to, the schema path and
   // message, the precondition's text.
   string detail = 2;
-}
-
-// THE ACTION AND INPUT THAT TAKE AN EXECUTED ACT BACK. Send it as an
-// `ActRequest` with a fresh `invoke_key`.
-message ActInverse {
-  string action = 1;
-  map<string, Value> input = 2;
 }

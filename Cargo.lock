@@ -600,8 +600,6 @@ version = "1.0.0-alpha.0"
 dependencies = [
  "blake3",
  "centraid-domain",
- "centraid-search",
- "centraid-vault",
  "jiff",
  "serde",
  "serde_json",
@@ -664,7 +662,6 @@ dependencies = [
  "centraid-identity",
  "centraid-media",
  "centraid-ontology",
- "centraid-protocol",
  "centraid-search",
  "centraid-vault",
  "ed25519-dalek",
@@ -700,7 +697,6 @@ dependencies = [
  "centraid-core",
  "centraid-identity",
  "centraid-ontology",
- "centraid-protocol",
  "centraid-screens",
  "centraid-vault",
  "hex",
@@ -720,7 +716,6 @@ dependencies = [
  "blake3",
  "centraid-assist",
  "centraid-assist-eval",
- "centraid-domain",
  "clap",
  "fancy-regex",
  "hex",
@@ -844,15 +839,6 @@ name = "centraid-ontology"
 version = "1.0.0-alpha.0"
 dependencies = [
  "rusqlite",
- "thiserror 2.0.20",
-]
-
-[[package]]
-name = "centraid-protocol"
-version = "1.0.0-alpha.0"
-dependencies = [
- "centraid-api-proto",
- "prost",
  "thiserror 2.0.20",
 ]
 

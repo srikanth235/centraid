@@ -791,13 +791,6 @@ public fun Modifier.kitStatusPill(): Modifier {
 }
 
 /**
- * THE KIT'S ONE `StatusActed` SEND (`ScreenEvent.status_acted`), stated once per page by
- * `RustRoot.Page` and read by every status line that has no event of its own. Outside a Rust page
- * it does nothing.
- */
-public val LocalStatusActed: ProvidableCompositionLocal<() -> Unit> = compositionLocalOf { {} }
-
-/**
  * WHEN A DONE-LINE GOES (ruling R4): Rust says which lines are done-lines ([StatusKind]); only
  * those fade, after `CentraidGeometry.STATUS_FADE_SECONDS`, and not while a screen reader is on,
  * since TalkBack's focus on the line cannot be read from Compose. A refusal, a failure and
@@ -823,12 +816,6 @@ internal fun rememberStatusLineShown(sentence: String, action: String, kind: Sta
     return shown
 }
 
-/**
- * THE KIT `StatusLine` MESSAGE: one clause and at most one verb ("Undo"). A
- * refusal is `net` ink and the core's sentence; [onAct] is the screen's own
- * `StatusActed` event when it passes one, else the kit's ([LocalStatusActed]), and
- * [actTag] the id its verb carries, supplied by the room snapshot. Drawn only when there is a sentence.
- */
 @Composable
 public fun StatusLine(
     line: StatusLineMessage?,
@@ -837,7 +824,6 @@ public fun StatusLine(
     onAct: (() -> Unit)? = null,
 ) {
     if (line == null || line.sentence.isEmpty()) return
-    val kitActed = LocalStatusActed.current
     val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
     AnimatedVisibility(visible = shown, exit = fadeOut()) {
     Row(
@@ -854,14 +840,14 @@ public fun StatusLine(
             if (line.refused) StateColor.Red.text else Surface.ink,
             modifier = Modifier.weight(1f),
         )
-        if (line.action_label.isNotEmpty()) {
+        if (line.action_label.isNotEmpty() && onAct != null) {
             Text(
                 line.action_label,
                 style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
                 color = Surface.ink,
                 modifier = Modifier
                     .heightIn(min = KitGeometry.ROW_MIN)
-                    .clickable(onClick = onAct ?: kitActed)
+                    .clickable(onClick = onAct)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .testTag(actTag)
                     .semantics { role = Role.Button },

@@ -428,7 +428,7 @@ fn bundle_stamp(dir: &Path, bundle: &ActiveBundlePointer) -> BundleStamp {
         .collect()
 }
 
-/// Core state remembered between `AssistPlanRequest`, `AssistFinishedRequest`, and `AssistOpenedRequest`.
+/// Core state remembered between `AssistPlanRequest` and `AssistFinishedRequest`.
 #[derive(Default)]
 pub struct State {
     lifecycle: Mutex<()>,
@@ -436,7 +436,6 @@ pub struct State {
     unhealthy: Mutex<BTreeSet<BundleStamp>>,
     at_process_start: OnceLock<Option<ActiveBundlePointer>>,
     cellular_ok: AtomicBool,
-    reload_pending: AtomicBool,
     models_dir: Mutex<String>,
 }
 
@@ -459,19 +458,6 @@ impl State {
     #[must_use]
     pub fn cellular_ok(&self) -> bool {
         self.cellular_ok.load(Ordering::SeqCst)
-    }
-
-    pub fn mark_reload_pending(&self, turn_running: bool) -> bool {
-        if turn_running {
-            self.reload_pending.store(true, Ordering::SeqCst);
-            false
-        } else {
-            true
-        }
-    }
-
-    pub fn take_reload(&self, turn_running: bool) -> bool {
-        !turn_running && self.reload_pending.swap(false, Ordering::SeqCst)
     }
 
     /// Computes a pure digest-diff [`wire::AssistPlan`] for `target` against `models_dir`.
@@ -624,7 +610,7 @@ impl State {
         if !ok || plan.offer != wire::AssistOffer::Unspecified as i32 {
             return Ok(plan);
         }
-        if !self.mark_reload_pending(turn_running) {
+        if turn_running {
             set_paths(&mut plan, None, Path::new(models_dir));
             plan.delete.clear();
             return Ok(plan);
@@ -646,25 +632,6 @@ impl State {
         set_paths(&mut plan, Some(&selected), dir);
         plan.reload = true;
         Ok(plan)
-    }
-
-    /// Reports an eligible reload. Merely opening a screen cannot release the rollback bundle.
-    pub fn opened(&self, models_dir: &str, turn_running: bool) -> wire::AssistPlan {
-        let mut plan = self.plan(
-            models_dir,
-            &Facts::default(),
-            wire::AssistIntent::Status,
-            Data::Keep,
-        );
-        plan.reload = self.take_reload(turn_running);
-        if plan.reload {
-            set_paths(
-                &mut plan,
-                Some(&from_spec(asset::current_bundle())),
-                Path::new(models_dir),
-            );
-        }
-        plan
     }
 
     pub(super) fn load(
@@ -1002,7 +969,13 @@ mod tests {
         let update = activate_bundle(dir.path(), &next, &[], &host).unwrap();
         assert!(update.prior.is_some());
         let state = State::default();
-        state.opened(dir.path().to_str().unwrap(), false);
+        let plan = state.plan(
+            dir.path().to_str().unwrap(),
+            &Facts::default(),
+            wire::AssistIntent::Status,
+            Data::Keep,
+        );
+        assert!(!plan.reload);
         assert!(read_active_pointer(dir.path()).unwrap().prior.is_some());
         fs::write(
             asset::digest_path(dir.path(), &next.mmproj.sha256),
