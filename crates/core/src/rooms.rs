@@ -191,6 +191,25 @@ pub trait RoomCtx {
         request: &centraid_search::EachRequest,
     ) -> Result<Vec<centraid_search::Target>>;
 
+    fn search_invalidate(&self) {}
+
+    fn search_cancel(&self, _channel: u64) {}
+
+    fn search_ready(&self, channel: u64) -> bool {
+        self.search_ready_channel() == Some(channel)
+    }
+
+    fn search_ready_channel(&self) -> Option<u64> {
+        None
+    }
+
+    fn search_latest(
+        &self,
+        _job: &centraid_search::runner::Job,
+    ) -> Option<centraid_search::runner::Status> {
+        None
+    }
+
     /// A bounded, keyset-paged FTS result. The answer preserves denial and cursor state.
     fn search_page(
         &self,

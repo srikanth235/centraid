@@ -167,6 +167,8 @@ pub(crate) struct CommitTouched {
     pub stamp: BTreeSet<String>,
     /// Entities owed a search re-index and alert refresh.
     pub reindex: BTreeSet<String>,
+    pub occurrences: BTreeSet<(String, String)>,
+    pub search_metadata: BTreeSet<String>,
     /// Entities whose canonical history state may have changed (or that were born).
     pub history: BTreeSet<String>,
     /// Whether any `entity` row was deleted or had its `purge_at` changed.
@@ -204,22 +206,6 @@ fn read_touch_row(
             Ok((id, values))
         })
         .optional()?)
-}
-
-fn mark_edge(rel: &str, from_id: String, to_id: String, reindex: &mut BTreeSet<String>) {
-    match rel {
-        "contains" | "about" | "with" => {
-            reindex.insert(to_id);
-        }
-        "tagged" => {
-            reindex.insert(from_id);
-        }
-        "related" => {
-            reindex.insert(from_id);
-            reindex.insert(to_id);
-        }
-        _ => {}
-    }
 }
 
 /// Resolve row-level `update_hook` events recorded during a commit into `updated_at` stamps,
@@ -268,126 +254,102 @@ pub(crate) fn resolve_touched(
                     }
                 }
                 if events.updated {
-                    type EntityCols = (String, String, Option<String>, Option<i64>, Option<i64>);
+                    struct EntityCols {
+                        id: String,
+                        title: String,
+                        parent_id: Option<String>,
+                        deleted_at: Option<i64>,
+                        purge_at: Option<i64>,
+                        starred_at: Option<i64>,
+                        updated_at: i64,
+                    }
                     let query = |conn: &Connection| -> Result<Option<EntityCols>> {
                         Ok(conn
                             .prepare_cached(
-                                "SELECT id, title, parent_id, deleted_at, purge_at
+                                "SELECT id, title, parent_id, deleted_at, purge_at, starred_at, updated_at
                                    FROM entity WHERE rowid = ?1",
                             )?
                             .query_row([rowid], |row| {
-                                Ok((
-                                    crate::id::get_id(row, 0)?,
-                                    row.get(1)?,
-                                    crate::id::get_opt_id(row, 2)?,
-                                    row.get(3)?,
-                                    row.get(4)?,
-                                ))
+                                Ok(EntityCols {
+                                    id: crate::id::get_id(row, 0)?,
+                                    title: row.get(1)?,
+                                    parent_id: crate::id::get_opt_id(row, 2)?,
+                                    deleted_at: row.get(3)?,
+                                    purge_at: row.get(4)?,
+                                    starred_at: row.get(5)?,
+                                    updated_at: row.get(6)?,
+                                })
                             })
                             .optional()?)
                     };
                     match (query(snapshot)?, query(writer)?) {
                         (Some(s), Some(w)) => {
-                            if s.4 != w.4 {
+                            if s.purge_at != w.purge_at {
                                 out.purge_changed = true;
                             }
-                            if s.1 != w.1 || s.2 != w.2 {
-                                out.history.insert(w.0.clone());
-                                out.stamp.insert(w.0.clone());
-                                out.reindex.insert(w.0);
-                            } else if s.3 != w.3 || s.4 != w.4 {
-                                out.reindex.insert(w.0);
+                            if s.title != w.title || s.parent_id != w.parent_id {
+                                out.history.insert(w.id.clone());
+                                out.stamp.insert(w.id.clone());
+                                out.reindex.insert(w.id);
+                            } else if s.deleted_at != w.deleted_at || s.purge_at != w.purge_at {
+                                out.reindex.insert(w.id);
+                            } else if s.starred_at != w.starred_at || s.updated_at != w.updated_at {
+                                out.search_metadata.insert(w.id);
                             }
                         }
                         (None, Some(w)) => {
-                            born.insert(w.0.clone());
-                            out.reindex.insert(w.0.clone());
-                            out.history.insert(w.0);
+                            born.insert(w.id.clone());
+                            out.reindex.insert(w.id.clone());
+                            out.history.insert(w.id);
                         }
                         (Some(s), None) => {
                             out.purge_changed = true;
-                            out.reindex.insert(s.0.clone());
-                            out.history.insert(s.0);
+                            out.reindex.insert(s.id.clone());
+                            out.history.insert(s.id);
                         }
                         (None, None) => {}
                     }
                 }
             }
-            "edge" => {
-                type EdgeRow = (String, String, String, String);
-                let query = |conn: &Connection| -> Result<Option<EdgeRow>> {
-                    Ok(conn
-                        .prepare_cached(
-                            "SELECT rel, from_id, to_id, label_id FROM edge WHERE rowid = ?1",
-                        )?
-                        .query_row([rowid], |row| {
-                            Ok((
-                                row.get(0)?,
-                                crate::id::get_id(row, 1)?,
-                                crate::id::get_id(row, 2)?,
-                                crate::id::get_label_id(row, 3)?,
-                            ))
-                        })
-                        .optional()?)
-                };
-                if events.inserted
-                    && let Some((rel, from_id, to_id, _)) = query(writer)?
-                {
-                    mark_edge(&rel, from_id, to_id, &mut out.reindex);
-                }
-                if events.deleted
-                    && let Some((rel, from_id, to_id, _)) = query(snapshot)?
-                {
-                    mark_edge(&rel, from_id, to_id, &mut out.reindex);
-                }
-                if events.updated
-                    && let (Some(s), Some(w)) = (query(snapshot)?, query(writer)?)
-                    && w.0 == "related"
-                    && s.3 != w.3
-                {
-                    out.reindex.insert(w.1);
-                    out.reindex.insert(w.2);
-                }
-            }
             "occurrence" => {
-                if (events.inserted || events.updated)
-                    && let Some(id) = read_entity_id(
-                        writer,
-                        "SELECT series_id FROM occurrence WHERE rowid = ?1",
-                        rowid,
-                    )?
+                for conn in [
+                    (events.inserted || events.updated, writer),
+                    (events.deleted || events.updated, snapshot),
+                ]
+                .into_iter()
+                .filter_map(|(changed, conn)| changed.then_some(conn))
                 {
-                    out.reindex.insert(id);
-                }
-                if (events.deleted || events.updated)
-                    && let Some(id) = read_entity_id(
-                        snapshot,
-                        "SELECT series_id FROM occurrence WHERE rowid = ?1",
-                        rowid,
-                    )?
-                {
-                    out.reindex.insert(id);
+                    if let Some((series, start)) = conn
+                        .prepare_cached(
+                            "SELECT series_id, original_start FROM occurrence WHERE rowid = ?1",
+                        )?
+                        .query_row([rowid], |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)))
+                        .optional()?
+                    {
+                        out.reindex.insert(series.clone());
+                        out.occurrences.insert((series, start));
+                    }
                 }
             }
             "source" => {
-                type SourceRow = (Option<String>, Option<i64>, Option<String>);
+                type SourceRow = (Option<String>, Option<i64>, Option<String>, Option<String>);
                 let query = |conn: &Connection| -> Result<Option<SourceRow>> {
                     Ok(conn
                         .prepare_cached(
-                            "SELECT stated, gone_at, entity_id FROM source WHERE rowid = ?1",
+                            "SELECT stated, gone_at, entity_id, stated_title FROM source WHERE rowid = ?1",
                         )?
                         .query_row([rowid], |row| {
-                            Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?))
+                            Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?,row.get(3)?))
                         })
                         .optional()?)
                 };
                 if events.inserted
-                    && let Some((_, _, Some(eid))) = query(writer)?
+                    && let Some((_, _, Some(eid), _)) = query(writer)?
                 {
                     out.reindex.insert(eid);
                 }
                 if events.deleted
-                    && let Some((_, _, Some(eid))) = query(snapshot)?
+                    && let Some((_, _, Some(eid), _)) = query(snapshot)?
                 {
                     out.reindex.insert(eid);
                 }

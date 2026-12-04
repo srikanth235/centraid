@@ -621,6 +621,17 @@ struct RoomSectionBlock: View {
 
 // MARK: - Row
 
+private func searchHighlighted(_ text: String, _ spans: [Centraid_Core_V1_RoomHighlight]) -> AttributedString {
+    var result = AttributedString(text)
+    for span in spans {
+        guard let range = Range(NSRange(location: Int(span.start), length: Int(span.length)), in: text),
+              let start = AttributedString.Index(range.lowerBound, within: result),
+              let end = AttributedString.Index(range.upperBound, within: result) else { continue }
+        result[start..<end].inlinePresentationIntent = .stronglyEmphasized
+    }
+    return result
+}
+
 struct RoomRowBlock: View {
     let row: Centraid_Core_V1_RoomRow
     let onTap: (String) -> Void
@@ -635,14 +646,6 @@ struct RoomRowBlock: View {
 
     /// A chevron only where the board draws one, which the core says per row.
     private var opens: Bool { row.chevron && !row.selected }
-
-    /// The snippet, with the words a search matched bold in the ink colour.
-    private func snippetText(_ row: Centraid_Core_V1_RoomRow) -> Text {
-        guard !row.snippetSpans.isEmpty else { return Text(row.snippet) }
-        return row.snippetSpans.reduce(Text("")) { line, span in
-            line + (span.bold ? Text(span.text).bold().foregroundColor(Surface.ink) : Text(span.text))
-        }
-    }
 
     var body: some View {
         let content = Group {
@@ -736,7 +739,7 @@ struct RoomRowBlock: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(row.title)
+                    Text(searchHighlighted(row.title, row.titleHighlights))
                         .kitType(.row)
                         .foregroundStyle(row.destructive ? StateColor.red.text : (row.dimmed ? Surface.meta : Surface.ink))
                         .kitLineLimit(2, wide: 6)
@@ -746,7 +749,7 @@ struct RoomRowBlock: View {
                     }
                 }
                 if !row.snippet.isEmpty {
-                    snippetText(row)
+                    Text(searchHighlighted(row.snippet, row.snippetHighlights))
                         .kitType(.meta)
                         .foregroundStyle(Surface.body)
                         .kitLineLimit(1, wide: 3)

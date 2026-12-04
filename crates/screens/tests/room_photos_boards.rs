@@ -1,5 +1,5 @@
-//! Photos as its boards draw it (#1214, P18a): Library, viewer, Details, Collections, picker,
-//! search and the Archived shelf.
+#[path = "support/search.rs"]
+mod search_support;
 
 use std::sync::Arc;
 
@@ -98,7 +98,11 @@ fn room_call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomS
         })
         .expect("room request answers");
     match response.kind.expect("response kind") {
-        wire::response::Kind::Room(response) => response.shown,
+        wire::response::Kind::Room(response) => response
+            .shown
+            .into_iter()
+            .map(|s| search_support::settle(handle, s))
+            .collect(),
         _ => panic!("expected a room response"),
     }
 }
@@ -376,7 +380,7 @@ fn removing_a_place_clears_it_from_the_photo() {
 }
 
 #[test]
-fn library_search_shows_matched_photos_as_a_grid() {
+fn library_search_keeps_current_matches_in_the_photo_grid() {
     let dir = tempfile::tempdir().expect("temporary vault dir");
     let handle = phone(dir.path());
     let library = open(&handle, "photos");
@@ -395,14 +399,22 @@ fn library_search_shows_matched_photos_as_a_grid() {
             value: Some(wire::room_change::Value::Text("Morning".to_owned())),
         }),
     );
-    let grid = grid(&found).expect("matched photos are a grid");
-    assert_eq!(
-        grid.sections
-            .first()
-            .map(|section| section.heading.as_str()),
-        Some("Matched Morning")
-    );
-    assert_eq!(tile_ids(grid), [PHOTO_A.to_owned()]);
+    let matched = grid(&found).expect("current photo matches stay in a grid");
+    assert_eq!(tile_ids(matched), vec![PHOTO_A.to_owned()]);
+    let hit = &matched.sections[0].tiles[0];
+    assert_eq!(hit.thumb.as_ref().expect("thumbnail").r#ref, PHOTO_A);
+    assert_eq!(matched.sections[0].heading, "Matched Morning");
+    let opened = tap(&handle, found.instance, &hit.selector_id);
+    assert_eq!(room(&opened).key, format!("photos/photo/{PHOTO_A}"));
+    let key = format!("search.recent.{}", handle.device_vault_id());
+    let recent = handle
+        .device()
+        .expect("device")
+        .get(&key)
+        .expect("recent terms")
+        .expect("opened query");
+    let recent: serde_json::Value = serde_json::from_str(&recent).expect("recent JSON");
+    assert_eq!(recent["terms"][0], "Morning");
 }
 
 #[test]

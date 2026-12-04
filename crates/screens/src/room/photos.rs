@@ -806,8 +806,6 @@ fn detail_tile(
     }
 }
 
-/// Library search as its board draws it: the photos that match now as one grid under
-/// "Matched {term}", then each photo found only in an earlier version, album and place as a row.
 fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::RoomBlock> {
     let hits: Vec<_> = b.ui.search_hits().to_vec();
     let mut tiles = Vec::new();
@@ -823,7 +821,7 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
             let handler = if selecting {
                 Handler::Pick(photo.id.clone())
             } else {
-                Handler::Open(format!("photos/photo/{}", photo.id))
+                Handler::OpenSearchResult(format!("photos/photo/{}", photo.id))
             };
             let picked = selecting && b.ui.is_picked(&photo.id);
             tiles.push(detail_tile(&mut b.sel, &photo, handler, picked));
@@ -834,21 +832,16 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
         } else {
             super::home::route_for_entity(&hit.entity, &hit.id)
         };
-        let mut row = blocks::row(
-            &mut b.sel,
-            &format!("search/hit/{}", hit.id),
-            &hit.title,
-            Handler::Open(route),
-        );
-        if hit.in_earlier_version {
-            row = row.meta(&shared::search_in_earlier_version(EN));
+        if !search_view::is_container(&hit.entity) {
+            rows.push(blocks::block(wire::room_block::Kind::Row(
+                search_view::result_row(
+                    &mut b.sel,
+                    hit,
+                    &format!("search/hit/{}", hit.id),
+                    Handler::OpenSearchResult(route),
+                ),
+            )));
         }
-        row = match hit.entity.as_str() {
-            "photo" => row.mark(blocks::thumb_mark(&hit.id, &hit.title, "photos")),
-            "place" => row.mark(blocks::glyph_mark("MapPin", "photos")),
-            _ => row.mark(blocks::glyph_mark("Layers", "photos")),
-        };
-        rows.push(row.into_block());
     }
     let has_more = b.ui.search_next().is_some();
     let mut content = Vec::new();
@@ -879,6 +872,13 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
             section = section.next_page(&mut b.sel, "search/more");
         }
         content.push(section.into_block());
+    }
+    if content.is_empty() && has_more {
+        content.push(
+            blocks::section(&mut b.sel, "search/section/containers", "")
+                .next_page(&mut b.sel, "search/more")
+                .into_block(),
+        );
     }
     content
 }
@@ -1098,6 +1098,7 @@ impl RoomScreen for LibraryPage {
         {
             return room(wire::RoomKind::AppPlace, PHOTOS)
                 .title(&words::title(EN))
+                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }
@@ -1265,9 +1266,6 @@ impl RoomScreen for LibraryPage {
             .selection(&mut b.sel, b.ui, &sel_label, Vec::new())
             .ready(content)
             .build();
-        if let Some(search) = built.search.as_mut() {
-            search_view::decorate(&mut b.sel, search, b.ui);
-        }
         if let Some(selection) = built.selection.as_mut()
             && selection.on
         {

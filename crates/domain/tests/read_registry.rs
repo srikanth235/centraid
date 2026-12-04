@@ -181,38 +181,6 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
 }
 
 #[test]
-fn filtered_title_reads_find_unicode_substrings_before_the_page_limit() {
-    let world = World::new("filtered-title-reads");
-    let notebook = world.notebook("Search fixture");
-    for index in 0..260 {
-        world.note(&format!("Archive {index:03}"), &notebook);
-    }
-    let target = world.note("Zebra Café planning", &notebook);
-
-    let reader = world.reader();
-    let first = reader
-        .run(
-            &entity::TITLE_MATCHES_BY_KIND_PAGE,
-            &Args::new().text("kind", "note").text("query", "cafe plan"),
-        )
-        .expect("filtered title page");
-    assert_eq!(first.rows.len(), 1);
-    assert_eq!(first.rows[0].id, target);
-    assert!(first.next.is_none());
-
-    let notebook_match = reader
-        .run(
-            &entity::CONTAINER_MATCHES_BY_KIND_PAGE,
-            &Args::new()
-                .text("kind", "notebook")
-                .text("query", "fixture"),
-        )
-        .expect("filtered container page");
-    assert_eq!(notebook_match.rows.len(), 1);
-    assert_eq!(notebook_match.rows[0].id, notebook);
-}
-
-#[test]
 fn money_activity_filters_apply_before_the_posted_date_page() {
     let world = World::new("money-filtered-activity");
     let account = world.ok(

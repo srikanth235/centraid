@@ -162,9 +162,6 @@ impl Vault {
                     next,
                 });
             }
-            // The pass purged its last batch: the words of everything it purged leave the
-            // search indexes' pages once, here, and not once per batch.
-            self.compact_search()?;
         }
         let outcome = self.execute(
             registry,
@@ -191,14 +188,8 @@ impl Vault {
         })
     }
 
-    /// Merge the search indexes so the words of purged items leave their pages ([`crate::index::compact`]),
-    /// in a commit of its own (the merge runs right after it, once).
-    ///
-    /// # Errors
-    /// The vault's refusal.
     pub fn compact_search(&self) -> Result<()> {
-        self.commit(|tx| crate::index::compact(tx.connection()))?;
-        Ok(())
+        crate::index::merge(&self.connection())
     }
 
     fn executed(outcome: &crate::commands::CommandOutcome, what: &str) -> Result<()> {

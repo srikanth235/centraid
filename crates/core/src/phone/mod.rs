@@ -1779,10 +1779,8 @@ mod first_item_tests {
             centraid_domain::read::Reader::open(vault.path()).expect("the typed reader opens");
         let starter = reader
             .run(
-                &centraid_domain::apps::entity::TITLE_MATCHES_BY_KIND_PAGE,
-                &centraid_domain::read::Args::new()
-                    .text("kind", "note")
-                    .text("query", crate::starters::NOTES[0].0),
+                &centraid_domain::apps::entity::TITLES_BY_KIND_PAGE,
+                &centraid_domain::read::Args::new().text("kind", "note"),
             )
             .expect("the typed title read finds the starter");
         let id = starter

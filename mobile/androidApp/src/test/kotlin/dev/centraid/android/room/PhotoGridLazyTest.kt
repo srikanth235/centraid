@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,23 +15,34 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
+import centraid.core.v1.Room
+import centraid.core.v1.RoomBlock
+import centraid.core.v1.RoomKind
+import centraid.core.v1.RoomMark
 import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomPhotoSection
 import centraid.core.v1.RoomPhotoTile
 import centraid.core.v1.RoomPhotoTileKind
+import centraid.core.v1.RoomReady
+import centraid.core.v1.RoomRow
+import centraid.core.v1.RoomSearch
+import centraid.core.v1.RoomSection
 import centraid.core.v1.RoomShown
+import centraid.core.v1.RoomThumb
 import centraid.core.v1.RoomTransition
 import dev.centraid.android.theme.CentraidTheme
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.runner.RunWith
+import org.junit.rules.TemporaryFolder
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -40,6 +52,44 @@ import org.robolectric.annotation.GraphicsMode
 @Config(qualifiers = "w411dp-h891dp-xhdpi", sdk = [34])
 class PhotoGridLazyTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val media = TemporaryFolder()
+
+    @Test
+    fun searchResolvesTopAndGroupedPhotoRowsInOneBatch() {
+        fun hit(ref: String, title: String) = RoomBlock(
+            row = RoomRow(title = title, mark = RoomMark(thumb = RoomThumb(ref = ref, alt = title))),
+        )
+        val room = Room(
+            key = "home/search",
+            kind = RoomKind.ROOM_KIND_SYSTEM_PLACE,
+            search = RoomSearch(open_ = true, selector_id = "search", term = "lisbon"),
+            ready = RoomReady(blocks = listOf(
+                RoomBlock(section = RoomSection(selector_id = "top", blocks = listOf(hit("one", "Top photo")))),
+                RoomBlock(section = RoomSection(selector_id = "photos", blocks = listOf(
+                    hit("one", "First photo"), hit("two", "Second photo"), hit("/untrusted", "Missing photo"),
+                ))),
+            )),
+        )
+        val image = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        image.eraseColor(android.graphics.Color.MAGENTA)
+        val preview = media.newFile("preview.png")
+        preview.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        image.recycle()
+        val requests = mutableListOf<List<String>>()
+        val resolver = RoomPhotoContentResolver("room-scope") { refs ->
+            requests.add(refs)
+            refs.associateWith { preview.absolutePath }
+        }
+        rule.setContent {
+            CompositionLocalProvider(LocalRoomPhotoContentResolver provides resolver) {
+                CentraidTheme(dark = false) { RoomView(room = room, onTap = {}, onChange = {}) }
+            }
+        }
+
+        rule.onNodeWithContentDescription("Top photo").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Second photo").assertIsDisplayed()
+        rule.runOnIdle { assertEquals(listOf(listOf("one", "two")), requests) }
+    }
 
     @Test
     fun distantPhotoRowsAreComposedOnlyAfterScrolling() {

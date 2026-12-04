@@ -249,6 +249,103 @@ pub fn index_words(text: &str) -> impl Iterator<Item = String> + '_ {
     })
 }
 
+#[must_use]
+pub fn segmented(letter: char) -> bool {
+    matches!(u32::from(letter), 0x0e00..=0x0e7f | 0x3040..=0x30ff | 0x3400..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff | 0x20000..=0x3134f)
+}
+
+fn segmented_words(
+    first: char,
+    letters: &mut std::iter::Peekable<std::str::Chars<'_>>,
+) -> Vec<String> {
+    let mut run = vec![first];
+    while let Some(ch) = letters.next_if(|ch| segmented(*ch)) {
+        run.push(ch);
+    }
+    let mut prepared = String::new();
+    for ch in &run {
+        prepared.push(*ch);
+        prepared.push(' ');
+    }
+    for pair in run.windows(2) {
+        prepared.extend(pair);
+        prepared.push(' ');
+    }
+    index_words(&prepared).collect()
+}
+
+/// The folded original and its camel-case parts. Whitespace starts a separate group.
+pub fn search_word_groups(text: &str) -> impl Iterator<Item = (String, Vec<String>)> + '_ {
+    let mut letters = text.chars().peekable();
+    let mut grams = Vec::new().into_iter();
+    std::iter::from_fn(move || {
+        loop {
+            if let Some(word) = grams.next() {
+                return Some((word, Vec::new()));
+            }
+            let first = letters.next()?;
+            if segmented(first) {
+                grams = segmented_words(first, &mut letters).into_iter();
+                continue;
+            }
+            if !is_token_char(first) {
+                continue;
+            }
+            let mut part = String::new();
+            fold_into(first, &mut part);
+            let mut parts = Vec::new();
+            let mut prev = first;
+            while let Some(&ch) = letters.peek() {
+                if ch == ',' && prev.is_ascii_digit() {
+                    letters.next();
+                    if letters.peek().is_some_and(char::is_ascii_digit) {
+                        prev = ch;
+                        continue;
+                    }
+                    break;
+                }
+                if segmented(ch) || !(is_token_char(ch) || is_dropped_mark(ch)) {
+                    break;
+                }
+                letters.next();
+                if ch.is_uppercase()
+                    && (prev.is_lowercase()
+                        || (prev.is_uppercase()
+                            && letters.peek().is_some_and(|c| c.is_lowercase())))
+                {
+                    parts.push(std::mem::take(&mut part));
+                }
+                fold_into(ch, &mut part);
+                prev = ch;
+            }
+            if parts.is_empty() {
+                return Some((part, parts));
+            }
+            parts.push(part);
+            return Some((parts.concat(), parts));
+        }
+    })
+}
+
+#[must_use]
+pub fn search_words(text: &str) -> Vec<String> {
+    search_word_groups(text)
+        .flat_map(|(whole, parts)| parts.is_empty().then_some(whole).into_iter().chain(parts))
+        .collect()
+}
+
+#[must_use]
+pub fn search_index_words(text: &str) -> Vec<String> {
+    search_word_groups(text)
+        .flat_map(|(whole, parts)| std::iter::once(whole).chain(parts))
+        .collect()
+}
+
+#[must_use]
+pub fn search_text(text: &str) -> String {
+    search_index_words(text).join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,7 +363,7 @@ mod tests {
             let connection = Connection::open_in_memory().expect("an in-memory file opens");
             connection
                 .execute_batch(
-                    "CREATE VIRTUAL TABLE t USING fts5(x, tokenize = \"unicode61 remove_diacritics 2\");
+                    "CREATE VIRTUAL TABLE t USING fts5(x, tokenize = \"unicode61 remove_diacritics 2 tokenchars '_'\");
                      CREATE VIRTUAL TABLE v USING fts5vocab(t, 'instance');",
                 )
                 .expect("the index and its vocabulary are created");

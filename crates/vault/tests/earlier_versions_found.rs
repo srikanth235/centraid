@@ -145,8 +145,8 @@ fn a_note_is_found_by_the_words_it_said_before() {
     assert_eq!(w.past_rows(), 2);
     assert_eq!(
         w.count("SELECT doc FROM search_past_vocab WHERE term = 'plan'"),
-        1,
-        "a title that did not change is not indexed again"
+        2,
+        "each revision snapshots short fields so title and new body words combine"
     );
 }
 
@@ -164,16 +164,25 @@ fn an_unchanged_body_adds_no_second_copy_and_a_renamed_title_adds_the_old_one() 
         0
     );
     assert_eq!(w.past_rows(), 3, "one row per version with something new");
-    // The words never changed, so no earlier version says them: they are the live row's only.
-    assert_eq!(w.finds("kept"), 0);
+    assert_eq!(w.finds("kept"), 1);
+    assert_eq!(w.count("SELECT count(*) FROM search_history_body"), 1);
+    assert_eq!(
+        w.count("SELECT json_array_length(terms) FROM search_history_body"),
+        2
+    );
+    assert_eq!(w.count("SELECT count(*) FROM search_history_word"), 2);
+    assert_eq!(
+        w.count("SELECT count(DISTINCT body_id) FROM search_past_doc"),
+        1
+    );
     for word in ["first", "second", "third"] {
         assert_eq!(w.finds(word), 1, "{word}");
     }
     assert_eq!(w.finds("fourth"), 0);
-    // Editing the words once adds one body, once.
     w.go("probe.note_edit", json!({"id": note, "body": "new words"}));
     assert_eq!(w.past_rows(), 4);
     assert_eq!(w.finds("kept"), 1);
+    assert_eq!(w.count("SELECT count(*) FROM search_history_body"), 1);
 }
 
 #[test]

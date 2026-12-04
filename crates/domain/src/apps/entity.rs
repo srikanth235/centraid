@@ -587,30 +587,6 @@ pub const TITLES_BY_KIND_PAGE: Read<EntitySearchRow> = read(
     EntitySearchRow::of,
 );
 
-/// Unicode-folded substring search over a kind's titles. Filtering happens before the bounded
-/// keyset page, so matches after any number of nonmatching rows remain reachable.
-pub const TITLE_MATCHES_BY_KIND_PAGE: Read<EntitySearchRow> = read(
-    ReadDecl {
-        name: "entity.title_matches_by_kind_page",
-        shape: Shape::PagedList,
-        sql: "SELECT id, kind, title, created_at, created_at AS at FROM entity INDEXED BY entity_by_title_nocase \
-              WHERE kind = :kind AND deleted_at IS NULL \
-                AND centraid_title_matches(title, :query) \
-                AND (title COLLATE NOCASE, created_at, id) > (:after_title, :after_created_at, :after_id) \
-              ORDER BY title COLLATE NOCASE ASC, created_at ASC, id ASC LIMIT :n",
-        params: &[param("kind", ParamTy::Text), param("query", ParamTy::Text)],
-        reads: &["entity"],
-        across: &[],
-        bound: DEFAULT_PAGE,
-        cursor: &[
-            asc("title", "after_title"),
-            asc_int("created_at", "after_created_at"),
-            asc_id("id", "after_id"),
-        ],
-    },
-    EntitySearchRow::of,
-);
-
 pub const CONTAINERS_BY_KIND: Read<ContainerRow> = read(
     ReadDecl {
         name: "entity.containers_by_kind",
@@ -639,26 +615,6 @@ pub const CONTAINERS_BY_KIND_PAGE: Read<ContainerRow> = read(
               WHERE c.kind = :kind AND e.deleted_at IS NULL AND c.id > :after_id \
               ORDER BY c.id ASC LIMIT :n",
         params: &[param("kind", ParamTy::Text)],
-        reads: &["container"],
-        across: &["entity"],
-        bound: DEFAULT_PAGE,
-        cursor: &[asc_id("id", "after_id")],
-    },
-    ContainerRow::of,
-);
-
-/// Unicode-folded substring search over a kind's container titles. The id keyset is unique and
-/// filtering happens before the page limit.
-pub const CONTAINER_MATCHES_BY_KIND_PAGE: Read<ContainerRow> = read(
-    ReadDecl {
-        name: "entity.container_matches_by_kind_page",
-        shape: Shape::PagedList,
-        sql: "SELECT c.id, c.kind, e.title, c.color, c.icon \
-              FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
-              WHERE c.kind = :kind AND e.deleted_at IS NULL \
-                AND centraid_title_matches(e.title, :query) AND c.id > :after_id \
-              ORDER BY c.id ASC LIMIT :n",
-        params: &[param("kind", ParamTy::Text), param("query", ParamTy::Text)],
         reads: &["container"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
@@ -1048,9 +1004,7 @@ pub const READS: &[ReadDecl] = &[
     BY_KIND_RECENT.decl,
     CONTAINERS_BY_KIND.decl,
     CONTAINERS_BY_KIND_PAGE.decl,
-    CONTAINER_MATCHES_BY_KIND_PAGE.decl,
     TITLES_BY_KIND_PAGE.decl,
-    TITLE_MATCHES_BY_KIND_PAGE.decl,
     FILES_FOLLOWED.decl,
     FOLLOWED_STORES.decl,
     STORE_HELD.decl,

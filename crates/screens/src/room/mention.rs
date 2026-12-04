@@ -4,37 +4,27 @@
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::notes as reads;
-use centraid_domain::read::Args;
 
 use super::screen::Build;
 use super::selector::Handler;
 
-const SHOWN: usize = 8;
-
-fn prefix_upper(prefix: &str) -> String {
-    let mut upper = prefix.to_owned();
-    upper.push('\u{10FFFF}');
-    upper
-}
-
-/// Items whose title starts with `query`, every kind a mention may name, by title.
-pub fn candidates(b: &mut Build<'_>, query: &str) -> Vec<reads::SuggestCandidate> {
-    let upper = prefix_upper(query);
-    let mut found: Vec<reads::SuggestCandidate> = Vec::new();
-    for kind in reads::MENTION_KINDS {
-        if let Ok(answer) = b.run(
-            &reads::MENTION_SUGGEST,
-            &Args::new()
-                .text("kind", *kind)
-                .text("prefix", query)
-                .text("upper", &upper),
-        ) {
-            found.extend(answer.rows);
-        }
+pub fn candidates(b: &mut Build<'_>, query: &str) -> Result<Vec<reads::SuggestCandidate>, String> {
+    match b
+        .door
+        .search_page(&centraid_search::SearchRequest::mentions(query, 8))
+    {
+        Ok(centraid_search::Answer::Data { page, .. }) => Ok(page
+            .rows
+            .into_iter()
+            .filter(|r| r.entity != "locker_item")
+            .map(|r| reads::SuggestCandidate {
+                id: r.id,
+                kind: r.entity,
+                title: r.title,
+            })
+            .collect()),
+        _ => Err(super::search_view::unavailable()),
     }
-    found.sort_by_key(|c| c.title.to_lowercase());
-    found.truncate(SHOWN);
-    found
 }
 
 /// The sheet of `field`, when the member is typing a trigger in it. `scope` names the shell
@@ -72,7 +62,11 @@ pub fn sheet(
     trigger: String,
     query: String,
 ) -> wire::RoomNoteMentionSuggest {
-    let candidates = candidates(b, &query)
+    let (candidates, unavailable) = match candidates(b, &query) {
+        Ok(rows) => (rows, String::new()),
+        Err(message) => (Vec::new(), message),
+    };
+    let candidates = candidates
         .into_iter()
         .map(|c| wire::RoomNoteMentionCandidate {
             selector_id: b.sel.on(
@@ -89,6 +83,7 @@ pub fn sheet(
         trigger,
         query,
         candidates,
+        unavailable,
     }
 }
 

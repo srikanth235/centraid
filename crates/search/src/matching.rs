@@ -1,83 +1,76 @@
-//! COMPILING OWNER-TYPED WORDS INTO AN FTS5 EXPRESSION.
-//!
-//! Every word becomes a **quoted prefix phrase** (`"budg"*`) and the phrases
-//! join by FTS5's implicit AND. The quoting is the security half: unquoted,
-//! `AND`, `NEAR`, `OR` and a leading `-` are FTS5 *syntax*, so a member
-//! typing `dinner OR password` would be running a query they did not write.
-//! Quoted, they are words.
-//!
-//! Two refusals, and they are v0's:
-//!
-//! * a token with no letter and no digit is **dropped**, because `""*` is an
-//!   FTS5 syntax error rather than a query that matches nothing;
-//! * a query left with no tokens at all is a typed refusal, not an empty page —
-//!   there is no statement to run, and "nothing matched" would be a different
-//!   claim about the vault than the one the caller is owed.
+//! FTS5 terms are quoted so member-typed operators stay literal. A camel-case word can
+//! match its folded original or its separately written parts.
 
-use centraid_domain::spelling::{MAX_WORDS, words};
+use centraid_domain::spelling::MAX_WORDS;
+use centraid_ontology::text::{search_word_groups, segmented};
 
 use crate::SearchError;
 
-/// At most this many words reach the index. v0's slice
-/// (`search.ts:34`), kept: a hundred-word paste is a question about the
-/// tokenizer's cost, not about the member's notes. The number is the kit's
-/// ([`MAX_WORDS`]), because the words a query is read as are the kit's too.
 pub const MAX_MATCH_TOKENS: usize = MAX_WORDS;
 
-/// The fewest characters a query's longest word must have to be a search.
-///
-/// A one-letter prefix has no index of its own (the index keeps two- and
-/// three-letter prefixes, `prefix = '2 3'`), so `a*` merges every term that begins with `a`:
-/// seconds in a vault of years, to answer a question nobody has asked yet. A
-/// query whose words are ALL one character is therefore answered as the empty
-/// query is, [`SearchError::NoSearchableWords`], which every surface already
-/// draws as its empty-term answer.
+// One-letter prefixes merge too many postings; segmented scripts retain exact unigrams.
 pub const MIN_WORD_LETTERS: usize = 2;
 
-/// Owner-typed words → an FTS5 MATCH expression.
-///
-/// A word of [`MIN_WORD_LETTERS`] or more is a quoted prefix phrase; a word of one
-/// character beside such words is a quoted whole word, so typing `a b` after
-/// `report` narrows to the documents with the word `a` and not to every word that
-/// starts with it.
-///
-/// The words are [`centraid_domain::spelling::words`] — **one tokenization**,
-/// shared with the correction (`Search::correct`), so the word a member sees
-/// corrected is the word the index was asked for.
-///
-/// # Errors
-///
-/// [`SearchError::NoSearchableWords`] when nothing searchable survives: no word
-/// at all, or every word one character ([`MIN_WORD_LETTERS`]).
-pub fn match_expression(query: &str) -> Result<String, SearchError> {
-    let tokens: Vec<String> = words(query);
-    if !tokens
-        .iter()
-        .any(|token| token.chars().count() >= MIN_WORD_LETTERS)
-    {
+fn prefix(word: &str) -> String {
+    let suffix = if word.chars().count() >= MIN_WORD_LETTERS {
+        "*"
+    } else {
+        ""
+    };
+    format!("\"{word}\"{suffix}")
+}
+
+fn compile(query: &str, any_word: bool) -> Result<String, SearchError> {
+    let mut remaining = MAX_MATCH_TOKENS;
+    let mut groups = Vec::new();
+    let mut searchable = false;
+    let mut has_parts = false;
+    for (whole, parts) in search_word_groups(query) {
+        searchable |= whole.chars().count() >= MIN_WORD_LETTERS || whole.chars().any(segmented);
+        let word = prefix(&whole);
+        remaining -= 1;
+        if parts.is_empty() || parts.len() > remaining {
+            groups.push(word);
+        } else {
+            remaining -= parts.len();
+            has_parts = true;
+            let parts = parts.iter().map(|part| prefix(part)).collect::<Vec<_>>();
+            if any_word {
+                groups.push(word);
+                groups.extend(parts);
+            } else {
+                groups.push(format!("({word} OR ({}))", parts.join(" ")));
+            }
+        }
+        if remaining == 0 {
+            break;
+        }
+    }
+    if !searchable {
         return Err(SearchError::NoSearchableWords {
             query: query.to_owned(),
         });
     }
-    let expression = tokens
-        .iter()
-        .map(|token| {
-            // A one-character word beside longer ones is a WHOLE word: `a*` has no
-            // index of its own and merges every term that begins with `a`.
-            if token.chars().count() < MIN_WORD_LETTERS {
-                format!("\"{token}\"")
-            } else {
-                format!("\"{token}\"*")
-            }
-        })
-        .collect::<Vec<String>>()
-        .join(" ");
-    // A telephone number typed with its punctuation or its spaces is also the
-    // one word of its digits, the form the index holds ([`phone_digits`]).
+    Ok(if any_word {
+        groups.join(" OR ")
+    } else if has_parts {
+        // FTS5 requires an explicit AND beside a parenthesized expression.
+        groups.join(" AND ")
+    } else {
+        groups.join(" ")
+    })
+}
+
+pub fn match_expression(query: &str) -> Result<String, SearchError> {
+    let expression = compile(query, false)?;
     Ok(match phone_digits(query) {
         Some(digits) => format!("({expression}) OR \"{digits}\"*"),
         None => expression,
     })
+}
+
+pub fn disjunctive_expression(query: &str) -> Result<String, SearchError> {
+    compile(query, true)
 }
 
 /// The digits of a query that reads as a telephone number: only digits and the
@@ -119,16 +112,57 @@ mod tests {
         );
     }
 
+    #[test]
+    fn camel_case_searches_both_the_whole_word_and_its_parts_in_fts() {
+        let db = rusqlite::Connection::open_in_memory().expect("database");
+        db.execute_batch("CREATE VIRTUAL TABLE docs USING fts5(body);")
+            .expect("index");
+        for body in [
+            "HDFCBank report",
+            "hdfcbank report",
+            "hdfc bank report",
+            "bank report",
+            "HDFCBank",
+        ] {
+            db.execute(
+                "INSERT INTO docs(body) VALUES (?1)",
+                [centraid_ontology::text::search_text(body)],
+            )
+            .expect("index body");
+        }
+        let mut statement = db
+            .prepare("SELECT rowid FROM docs WHERE docs MATCH ?1 ORDER BY rowid")
+            .expect("statement");
+        for (query, expected) in [
+            ("HDFCBank report", vec![1, 2, 3]),
+            ("hdfcbank report", vec![1, 2]),
+            ("hdfc bank report", vec![1, 3]),
+        ] {
+            let ids = statement
+                .query_map([match_expression(query).expect("expression")], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .expect("search")
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .expect("rows");
+            assert_eq!(ids, expected, "{query}");
+        }
+        assert_eq!(
+            disjunctive_expression("HDFCBank 王").expect("expression"),
+            "\"hdfcbank\"* OR \"hdfc\"* OR \"bank\"* OR \"王\""
+        );
+    }
+
     /// The security half: an operator a member typed is a WORD.
     #[test]
     fn fts_operators_in_member_text_stay_literals() {
         assert_eq!(
             match_expression("dinner OR password").unwrap(),
-            "\"dinner\"* \"OR\"* \"password\"*"
+            "\"dinner\"* \"or\"* \"password\"*"
         );
-        assert_eq!(match_expression("-secret").unwrap(), "\"-secret\"*");
+        assert_eq!(match_expression("-secret").unwrap(), "\"secret\"*");
         // An embedded quote cannot close the phrase, because it is removed.
-        assert_eq!(match_expression("a\"b").unwrap(), "\"ab\"*");
+        assert_eq!(match_expression("a\"bc").unwrap(), "\"a\" \"bc\"*");
     }
 
     #[test]
@@ -156,7 +190,7 @@ mod tests {
         );
         assert_eq!(
             match_expression("+1 (555) 123-4567").unwrap(),
-            "(\"+1\"* \"(555)\"* \"123-4567\"*) OR \"15551234567\"*"
+            "(\"1\" \"555\"* \"123\"* \"4567\"*) OR \"15551234567\"*"
         );
         // One group is one word already; a date or small numbers are not numbers.
         assert_eq!(match_expression("5551234").unwrap(), "\"5551234\"*");
@@ -204,6 +238,6 @@ mod tests {
     /// same property v0's `\p{L}\p{N}` class has.
     #[test]
     fn a_non_ascii_word_survives() {
-        assert_eq!(match_expression("café Ω").unwrap(), "\"café\"* \"Ω\"");
+        assert_eq!(match_expression("café Ω").unwrap(), "\"cafe\"* \"ω\"");
     }
 }

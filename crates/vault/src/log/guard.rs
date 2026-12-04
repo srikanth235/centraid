@@ -500,7 +500,12 @@ impl Vault {
                 let snapshot = self.snapshot_connection()?;
                 crate::commands::mention::derive(&connection, &snapshot, &owed, &pins)?;
             }
+            crate::index::remember_occurrences(&connection, &auto.occurrences)?;
+            crate::index::queue_edge_changes(&connection)?;
             crate::index::reindex(&connection, &owed)?;
+            for id in auto.search_metadata.difference(&owed) {
+                crate::index::queue_id(&connection, id)?;
+            }
             // A line's parts add up to its amount (E3): the one place that rule is held, for every
             // line this commit touched, whatever wrote it.
             crate::commands::txn::check_split_sums(&connection, &owed)?;
@@ -662,7 +667,18 @@ const FTS_SHADOW_SUFFIXES: [&str; 5] = ["_content", "_data", "_docsize", "_idx",
 /// not rows a member made.
 pub(crate) fn is_index(table: &str) -> bool {
     table == "search"
-        || table == "search_doc"
+        || matches!(
+            table,
+            "search_entry"
+                | "search_part"
+                | "search_word"
+                | "search_lexicon"
+                | "search_lexicon_kind"
+                | "search_gram"
+                | "search_history_word"
+                | "search_history_body"
+                | "search_history_state"
+        )
         || table == "search_past"
         || table == "search_past_doc"
         || table == "search_owed"
@@ -951,7 +967,15 @@ mod tests {
             "search_docsize",
             "search_idx",
             "search_config",
-            "search_doc",
+            "search_entry",
+            "search_part",
+            "search_word",
+            "search_lexicon",
+            "search_lexicon_kind",
+            "search_gram",
+            "search_history_word",
+            "search_history_body",
+            "search_history_state",
             "search_past_doc",
             "search_owed",
             "alert",

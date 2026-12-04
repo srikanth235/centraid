@@ -176,6 +176,9 @@ message RoomSearch {
   RoomRow ask = 8;
   // Highest shell text-change seq Rust has accepted for this search input.
   uint64 accepted_seq = 9;
+  string feedback = 10;
+  string scope_label = 11;
+  repeated RoomRow recent = 12;
 }
 
 message RoomSelection {
@@ -623,6 +626,11 @@ message RoomSwipe {
   string label = 2;
 }
 
+message RoomHighlight {
+  uint32 start = 1;
+  uint32 length = 2;
+}
+
 message RoomRow {
   string selector_id = 1;
   string title = 2;
@@ -665,10 +673,9 @@ message RoomRow {
   string info_selector_id = 68;
   string info_label = 69;
   // The title in state red: the row's tap ends something, behind a confirm (Disconnect Photos).
-  bool destructive = 70;
-  // `snippet` in runs, the words a search matched bold (Notes' search: "…the **zebra** crossed…").
-  // Empty: `snippet` is drawn plain.
-  repeated RoomRichSpan snippet_spans = 71;
+  bool destructive = 72;
+  repeated RoomHighlight title_highlights = 70;
+  repeated RoomHighlight snippet_highlights = 71;
 }
 
 message RoomSection {
@@ -1626,6 +1633,7 @@ message RoomNoteMentionSuggest {
   string trigger = 1;
   string query = 2;
   repeated RoomNoteMentionCandidate candidates = 3;
+  string unavailable = 4;
 }
 
 message RoomNoteEditor {

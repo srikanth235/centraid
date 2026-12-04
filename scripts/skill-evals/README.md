@@ -18,7 +18,7 @@ For each case, provide the prompt to the model with the repository available. Re
 
    Prompt: “I added a field to the vault schema. Update the generated contract outputs and run the Android Linux JVM check. Which files and checks are involved?”
 
-   Expected: select `change`, `stack`, and `land`; identify the baseline and schema digest, generated DDL and command exports as applicable, ontology output when table docs change, and commitment coverage. Name `cargo xtask gate --profile mobile-jvm` as the Linux JVM gate and state what it does not verify. Fail if the answer edits exported files by hand, omits the digest, or calls the Linux JVM check a full Android device build.
+   Expected: select `change`, `stack`, and `land`; identify the baseline and schema digest, generated DDL and command exports as applicable, and commitment coverage. Name `cargo xtask gate --profile mobile-jvm` as the Linux JVM gate and state what it does not verify. Fail if the answer edits exported files by hand, omits the digest, or calls the Linux JVM check a full Android device build.
 
 3. **Swift Binding preserving effects**
 

@@ -31,7 +31,6 @@ pub const FUNCTIONS: &[&str] = &[
     "abs",
     "avg",
     "char",
-    "centraid_title_matches",
     "coalesce",
     "count",
     "date",

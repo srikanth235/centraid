@@ -44,7 +44,6 @@ pub mod log;
 pub mod lookups;
 pub mod migrations;
 pub mod model;
-pub mod ontology_doc;
 pub mod originals;
 pub mod page;
 pub mod pagesource;

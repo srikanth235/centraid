@@ -478,26 +478,49 @@ fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) 
     }
 }
 
-/// How many people are past their cadence today: Home's People tile says "3 reconnect".
 pub(super) fn reconnect_count(b: &mut Build<'_>) -> Option<usize> {
-    let mut roster = b.run(&reads::ROSTER, &Args::new()).ok()?.rows;
-    with_derived_contacts(b, &mut roster);
+    let now = b.door.now_ms();
     let today = b.door.today();
-    Some(
-        roster
-            .iter()
-            .filter(|person| {
-                let at = person.last_touch.as_deref().unwrap_or(&person.created_at);
-                let local = b.door.wall_time(at).unwrap_or_else(|| at.to_owned());
-                let since = days_between(local.get(..10).unwrap_or(&local), &today)
-                    .unwrap_or(0)
-                    .max(0);
+    let now_text = b
+        .door
+        .wall_time(&centraid_vault::clock::format_iso_ms(now))
+        .unwrap_or_default();
+    let base = Args::new()
+        .int("now", now)
+        .text(
+            "now_text",
+            now_text.get(..16).unwrap_or(&now_text).replace(' ', "T"),
+        )
+        .day("today", &today);
+    let mut args = base.clone();
+    let mut count = 0;
+    loop {
+        let answer = b.run(&reads::RECONNECT_PEOPLE, &args).ok()?;
+        for (mut person, contact) in answer.rows {
+            for at in [contact.event, contact.payment, contact.photo, contact.note]
+                .into_iter()
+                .flatten()
+            {
+                if person.last_touch.as_ref().is_none_or(|held| at > *held) {
+                    person.last_touch = Some(at);
+                }
+            }
+            let at = person.last_touch.as_deref().unwrap_or(&person.created_at);
+            let local = b.door.wall_time(at).unwrap_or_else(|| at.to_owned());
+            let since = days_between(local.get(..10).unwrap_or(&local), &today)
+                .unwrap_or(0)
+                .max(0);
+            count += usize::from(
                 person
                     .cadence_days
-                    .is_some_and(|cadence| cadence > 0 && since > cadence)
-            })
-            .count(),
-    )
+                    .is_some_and(|cadence| cadence > 0 && since > cadence),
+            );
+        }
+        let Some(next) = answer.next else {
+            return Some(count);
+        };
+        args = base.clone().after(next);
+    }
 }
 
 impl Circle {
@@ -1284,24 +1307,12 @@ impl RoomScreen for PeopleList {
 
         let term = b.ui.search_term().trim().to_owned();
         if !term.is_empty()
-            && let Err(sentence) = search_view::load(b.ui, b.door, &["person"], &term)
+            && let Err(sentence) = search_view::load(b.ui, b.door, &["person", "list"], &term)
         {
             return frame
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }
-        let extra_search_rows = if term.is_empty() {
-            Vec::new()
-        } else {
-            match search_view::unindexed_title_rows(b, &["list"], &term) {
-                Ok(rows) => rows,
-                Err(sentence) => {
-                    return frame
-                        .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
-                        .build();
-                }
-            }
-        };
         let today = b.door.today();
         let mut window = answer.rows;
         with_derived_contacts(b, &mut window);
@@ -1363,7 +1374,11 @@ impl RoomScreen for PeopleList {
 
         let blocks_out = if !term.is_empty() {
             let results = search_view::rows(&mut b.sel, b.ui, b.ui.selecting());
-            if results.is_empty() && extra_search_rows.is_empty() {
+            if results.is_empty()
+                && b.ui.search_hits().is_empty()
+                && !b.ui.search_pending
+                && !b.ui.search_indexing
+            {
                 vec![blocks::empty(
                     glyph("Users", ""),
                     &words::empty_search_title(EN),
@@ -1446,12 +1461,7 @@ impl RoomScreen for PeopleList {
             let card = people_first_card(b);
             blocks_out.insert(0, card);
         }
-        let mut built = frame.ready(blocks_out).build();
-        if let Some(search) = built.search.as_mut() {
-            search_view::decorate(&mut b.sel, search, b.ui);
-            search.containers.extend(extra_search_rows);
-        }
-        built
+        frame.ready(blocks_out).build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {

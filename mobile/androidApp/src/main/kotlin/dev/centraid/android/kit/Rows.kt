@@ -64,21 +64,23 @@ public fun CentraidRow(
     meta: String = "",
     /** One line of the body under the title, above [meta] (Notes). */
     snippet: String = "",
-    /** [snippet] with runs a machine marked (a search's matched words); it replaces [snippet] when set. */
-    snippetRuns: androidx.compose.ui.text.AnnotatedString? = null,
+    /** The title in state red: the row's tap ends something, behind a confirm (Disconnect Photos). */
+    destructive: Boolean = false,
     trailing: String = "",
+    trailingFigure: Boolean = false,
     trailingNote: String = "",
     trailingTone: RoomTone = RoomTone.ROOM_TONE_UNSPECIFIED,
     chips: List<RoomChip> = emptyList(),
     hueKey: String = "",
     dimmed: Boolean = false,
-    /** The title in state red: the row's tap ends something, behind a confirm (Disconnect Photos). */
-    destructive: Boolean = false,
     pending: Boolean = false,
     pendingLabel: String = KitWords.PENDING,
     a11y: String = "",
     testTag: String = "kit-row",
     onTap: (() -> Unit)? = null,
+    metaRuns: androidx.compose.ui.text.AnnotatedString? = null,
+    titleRuns: androidx.compose.ui.text.AnnotatedString? = null,
+    snippetRuns: androidx.compose.ui.text.AnnotatedString? = null,
     /** The meta as parts (see [MetaLine]); when set it replaces [meta]. [metaAccented] parts take the app's colour. */
     metaParts: List<String> = emptyList(),
     metaAccented: List<String> = emptyList(),
@@ -103,7 +105,7 @@ public fun CentraidRow(
             val figureInk = if (dimmed) titleInk else toneInk(trailingTone, neutral = "text")
             Text(
                 trailing,
-                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = if (trailingFigure) "tnum" else null),
                 color = figureInk,
                 textAlign = if (align == Alignment.End) TextAlign.End else TextAlign.Start,
                 maxLines = if (stackTrailing) 2 else 1,
@@ -152,19 +154,29 @@ public fun CentraidRow(
                 )
             }
             Column(Modifier.weight(1f)) {
-                KitText(title, KitType.Row, titleInk, maxLines = 2)
-                if (snippetRuns != null && snippetRuns.isNotEmpty()) {
+                if (titleRuns != null) {
+                    Text(titleRuns, style = kitTextStyle(KitType.Row), color = titleInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                } else {
+                    KitText(title, KitType.Row, titleInk, maxLines = 2)
+                }
+                if (snippet.isNotEmpty()) {
+                    if (snippetRuns != null) {
+                        Text(snippetRuns, style = kitTextStyle(KitType.Meta), color = Surface.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else {
+                        KitText(snippet, KitType.Meta, Surface.body, maxLines = 1)
+                    }
+                }
+                // [metaRuns] is the same line with spans a machine marked (a
+                // search snippet's matches); it replaces [meta] when set.
+                if (metaRuns != null && metaRuns.isNotEmpty()) {
                     Text(
-                        snippetRuns,
+                        metaRuns,
                         style = kitTextStyle(KitType.Meta),
-                        color = Surface.body,
+                        color = softInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                } else if (snippet.isNotEmpty()) {
-                    KitText(snippet, KitType.Meta, Surface.body, maxLines = 1)
-                }
-                if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
+                } else if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
                     MetaLine(metaParts, metaAccented)
                 } else if (meta.isNotEmpty()) {
                     KitText(meta, KitType.Meta, softInk, maxLines = if (rememberLargestText()) 4 else 2)

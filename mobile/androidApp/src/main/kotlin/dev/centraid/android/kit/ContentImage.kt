@@ -33,9 +33,9 @@ import kotlinx.coroutines.withContext
  * are.
  */
 @Composable
-public fun ContentImage(path: String, fit: Boolean = false) {
-    val bitmap = produceState<ImageBitmap?>(initialValue = null, key1 = path) {
-        value = loadContentImage(path)
+public fun ContentImage(path: String, fit: Boolean = false, maxDimension: Int = 2048) {
+    val bitmap = produceState<ImageBitmap?>(initialValue = null, key1 = path, key2 = maxDimension) {
+        value = loadContentImage(path) { decodeBoundedContentImage(it, maxDimension) }
     }
     if (bitmap.value != null) {
         Image(
@@ -55,7 +55,7 @@ public fun ContentImage(path: String, fit: Boolean = false) {
 
 internal suspend fun loadContentImage(
     path: String,
-    decode: (String) -> ImageBitmap? = ::decodeBoundedContentImage,
+    decode: (String) -> ImageBitmap? = { decodeBoundedContentImage(it) },
 ): ImageBitmap? = withContext(Dispatchers.IO) { runCatching { decode(path) }.getOrNull() }
 
 internal fun contentImageSampleSize(width: Int, height: Int, maxDimension: Int = 2048): Int {
@@ -67,10 +67,10 @@ internal fun contentImageSampleSize(width: Int, height: Int, maxDimension: Int =
     return sample
 }
 
-private fun decodeBoundedContentImage(path: String): ImageBitmap? {
+private fun decodeBoundedContentImage(path: String, maxDimension: Int = 2048): ImageBitmap? {
     val file = File(path)
     val bounds = imageBounds(file) ?: return pdfPage(file, 0)?.asImageBitmap()
-    return decodeSampled(file, contentImageSampleSize(bounds.first, bounds.second))?.asImageBitmap()
+    return decodeSampled(file, contentImageSampleSize(bounds.first, bounds.second, maxDimension))?.asImageBitmap()
 }
 
 internal fun imageBounds(file: File): Pair<Int, Int>? {

@@ -771,6 +771,7 @@ impl RoomScreen for DocsList {
         {
             return room(wire::RoomKind::AppPlace, DOCS)
                 .title(&words::recents_title(EN))
+                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }
@@ -846,16 +847,12 @@ impl RoomScreen for DocsList {
                 String::new()
             })
             .filter_select(&mut b.sel, filter_menu, b.ui);
-        let mut built = add_key(place, &mut b.sel, ADD_SHEET.to_owned())
+        add_key(place, &mut b.sel, ADD_SHEET.to_owned())
             .band(band)
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
-            .build();
-        if let Some(search) = built.search.as_mut() {
-            search_view::decorate(&mut b.sel, search, b.ui);
-        }
-        built
+            .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {

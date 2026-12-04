@@ -370,24 +370,6 @@ impl Row {
         self
     }
 
-    /// A search's excerpt as the snippet: the words between `⟦` and `⟧` bold, the marks dropped.
-    #[must_use]
-    pub fn snippet_marked(mut self, marked: &str) -> Self {
-        let mut spans = Vec::new();
-        let marked = super::search_view::unlinked(marked);
-        for (index, run) in marked.split(['⟦', '⟧']).enumerate() {
-            if run.is_empty() {
-                continue;
-            }
-            let mut span = crate::kit::rich_text::plain_span(wire::RoomRichSpanKind::Text, run);
-            span.bold = index % 2 == 1;
-            spans.push(span);
-        }
-        self.0.snippet = spans.iter().map(|span| span.text.as_str()).collect();
-        self.0.snippet_spans = spans;
-        self
-    }
-
     #[must_use]
     pub fn meta(mut self, meta: &str) -> Self {
         self.0.meta = meta.to_owned();
