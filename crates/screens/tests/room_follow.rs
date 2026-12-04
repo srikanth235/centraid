@@ -320,10 +320,12 @@ fn a_tap_asks_the_phone_once_and_a_granted_read_is_followed_and_said() {
     shell.tap("Contacts");
     let page = shell.rendered();
     assert!(
-        page.contains("Connected")
+        page.contains("fact \"Contacts\" \"2\"")
+            && page.contains("fact \"Last read\" \"Today · ")
+            && !page.contains("Status")
             && page.contains("Nothing here is written back")
             && page.contains("Disconnect Contacts"),
-        "the row opens the store's page, which holds the disconnect:\n{page}"
+        "the row opens the store's page: what the vault holds, when it was read, the disconnect:\n{page}"
     );
     let status = shell
         .verb(wire::FollowVerb::Status, "contacts")
@@ -711,6 +713,14 @@ fn health_pass_merges_workouts_readings_and_daily_totals_together() {
     assert!(
         status.read && status.incomplete && status.count == 3,
         "{status:?}"
+    );
+    let page = open_text(&handle, "follow/store/health");
+    assert!(
+        page.contains("fact \"Workouts\" \"1\"")
+            && page.contains("fact \"Weight\" \"1\"")
+            && page.contains("Last read")
+            && page.contains("Only part of"),
+        "Health counts its workouts and each metric it read:\n{page}"
     );
 }
 
