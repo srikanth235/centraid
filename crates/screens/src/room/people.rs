@@ -478,8 +478,16 @@ fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) 
     }
 }
 
-/// How many people are past their cadence today: Home's People tile says "3 reconnect".
-pub(super) fn reconnect_count(b: &mut Build<'_>) -> Option<usize> {
+pub(super) fn reconnect_count(b: &mut Build<'_>, contacts_excluding_owner: usize) -> Option<usize> {
+    let roster_size = contacts_excluding_owner.checked_add(1)?;
+    if roster_size
+        > reads::ROSTER
+            .decl
+            .bound
+            .min(reads::DERIVED_CONTACTS.decl.bound)
+    {
+        return None;
+    }
     let mut roster = b.run(&reads::ROSTER, &Args::new()).ok()?.rows;
     with_derived_contacts(b, &mut roster);
     let today = b.door.today();

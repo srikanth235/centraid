@@ -41,7 +41,10 @@ class ScreensRoundTripSpec : StringSpec({
             shown.room!!.key shouldBe "home"
             shown.room!!.kind shouldBe centraid.core.v1.RoomKind.ROOM_KIND_HOME
             val ready = checkNotNull(shown.room!!.ready) { "Home did not load" }
-            ready.blocks.isNotEmpty() shouldBe true
+            val people = ready.blocks.flatMap { it.widgets?.widgets.orEmpty() }
+                .single { it.widget_key == "people" }
+            people.count_label shouldBe "200"
+            people.glance?.figure shouldBe "200"
         } finally {
             scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
             core.close()
