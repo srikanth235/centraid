@@ -417,7 +417,7 @@ struct NoteEditorCanvasView: View {
                 KitHairline()
             }
 
-            if !bodyEditing && !editor.rich.isEmpty && localBody == editor.body {
+            if !bodyEditing && !localBody.isEmpty && !editor.rich.isEmpty && localBody == editor.body {
                 KitRichText(lines: editor.rich, onTap: onTap)
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
                     .contentShape(Rectangle())

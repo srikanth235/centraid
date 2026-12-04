@@ -44,15 +44,18 @@ struct RoomCategoryGridBlock: View {
                         .overlay(CentraidIconView(iconKey: list.glyph.icon, tint: .white, size: 15))
                     Spacer(minLength: 4)
                     Text(list.countLabel)
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.system(.title2, design: .default).weight(.bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
                         .monospacedDigit()
                         .foregroundStyle(Surface.ink)
                 }
                 Spacer(minLength: 4)
                 Text(list.label)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(.subheadline, design: .default).weight(.semibold))
                     .foregroundStyle(Surface.ink)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize >= Theme.reflowSize ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(12)
             .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
@@ -79,7 +82,7 @@ struct RoomCategoryGridBlock: View {
                 if !stacked { Spacer(minLength: 8) }
                 Text(list.trailing)
                     .kitType(.meta)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 14)

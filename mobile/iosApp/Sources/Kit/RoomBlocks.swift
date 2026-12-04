@@ -143,7 +143,7 @@ struct RoomChipView: View {
                 Text(chip.label)
                     .kitType(.badge)
                     .kitHeld()
-                    .foregroundStyle(Surface.meta)
+                    .foregroundStyle(Surface.body)
                     .lineLimit(1)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
@@ -166,19 +166,21 @@ struct RoomChipView: View {
 /// figure a member reads never holds (design/behaviour.md, Accessibility).
 private struct RoomInitialsMark: View {
     let initials: Centraid_Core_V1_RoomInitials
+    let identifier: String
     @ScaledMetric private var side: CGFloat
 
     @Environment(\.colorScheme) private var scheme
 
-    init(initials: Centraid_Core_V1_RoomInitials, size: CGFloat) {
+    init(initials: Centraid_Core_V1_RoomInitials, size: CGFloat, identifier: String = "") {
         self.initials = initials
+        self.identifier = identifier
         _side = ScaledMetric(wrappedValue: size, relativeTo: .body)
     }
 
     var body: some View {
         let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
         let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.tile
-        let letter: Color = hue ?? .white
+        let letter: Color = hue == nil ? .white : Surface.ink
         Group {
             if initials.round {
                 Circle().fill(ground)
@@ -194,6 +196,7 @@ private struct RoomInitialsMark: View {
                 .foregroundStyle(letter)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
+                .modifier(OptionalIdentifier(identifier: identifier))
         }
         .accessibilityHidden(true)
     }
@@ -203,6 +206,7 @@ struct RoomMarkView: View {
     let mark: Centraid_Core_V1_RoomMark
     let onTap: (String) -> Void
     var size: CGFloat = 32
+    var initialsIdentifier: String = ""
 
     @Environment(\.colorScheme) private var scheme
 
@@ -227,7 +231,7 @@ struct RoomMarkView: View {
                 .frame(width: size, height: size)
                 .accessibilityHidden(true)
         case .initials(let initials)?:
-            RoomInitialsMark(initials: initials, size: size)
+            RoomInitialsMark(initials: initials, size: size, identifier: initialsIdentifier)
         case .check(let check)?:
             KitCheckBox(
                 state: checkState(check.state),
@@ -518,6 +522,11 @@ struct RoomSectionBlock: View {
     /// The page's own title again as a heading says nothing new under the large title.
     private var showsHeading: Bool { !section.heading.isEmpty && section.heading != pageTitle }
 
+    private var headingIdentifier: String {
+        section.rail && section.selectorID.hasPrefix("section/letter/")
+            ? "people-section-letter/\(section.selectorID)" : ""
+    }
+
     var body: some View {
         if section.style == .card {
             cardBody
@@ -559,7 +568,6 @@ struct RoomSectionBlock: View {
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
-        .modifier(OptionalIdentifier(identifier: section.selectorID))
     }
 
     private var plainBody: some View {
@@ -568,6 +576,7 @@ struct RoomSectionBlock: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if showsHeading {
                         heading
+                            .modifier(OptionalIdentifier(identifier: headingIdentifier))
                     }
                     Spacer(minLength: 0)
                     if !section.countLabel.isEmpty {
@@ -615,7 +624,6 @@ struct RoomSectionBlock: View {
                 .onAppear { callbacks.tap(section.nextPageSelectorID) }
             }
         }
-        .modifier(OptionalIdentifier(identifier: section.selectorID))
     }
 }
 
@@ -725,6 +733,12 @@ struct RoomRowBlock: View {
         return check.selectorID
     }
 
+    private func peopleIdentifier(_ role: String) -> String {
+        guard row.hasMark, case .initials? = row.mark.kind,
+              row.selectorID.hasPrefix("row/") else { return "" }
+        return "people-\(role)/\(row.selectorID)"
+    }
+
     private var rowBody: some View {
         let stacked = dynamicTypeSize.isAccessibilitySize
         let layout = stacked
@@ -735,7 +749,10 @@ struct RoomRowBlock: View {
                 RoomPickBox(on: row.selected)
             }
             if row.hasMark {
-                RoomMarkView(mark: row.mark, onTap: onTap, size: 32)
+                RoomMarkView(
+                    mark: row.mark, onTap: onTap, size: 32,
+                    initialsIdentifier: peopleIdentifier("avatar-initials")
+                )
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -743,6 +760,7 @@ struct RoomRowBlock: View {
                         .kitType(.row)
                         .foregroundStyle(row.destructive ? StateColor.red.text : (row.dimmed ? Surface.meta : Surface.ink))
                         .kitLineLimit(2, wide: 6)
+                        .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-name")))
                     if row.starred {
                         CentraidIconView(iconKey: "Star", tint: accent.text, size: 14)
                             .accessibilityHidden(true)
@@ -753,6 +771,10 @@ struct RoomRowBlock: View {
                         .kitType(.meta)
                         .foregroundStyle(Surface.body)
                         .kitLineLimit(1, wide: 3)
+                        .modifier(OptionalIdentifier(identifier:
+                            row.selectorID.hasPrefix("note/") || row.selectorID.hasPrefix("starred/")
+                                ? "notes-row-preview/\(row.selectorID)" : ""
+                        ))
                 }
                 if !row.meta.isEmpty || !row.metaAccent.isEmpty || row.pending || (row.chipsInline && !row.chips.isEmpty) {
                     let metaText = row.pending
@@ -766,6 +788,7 @@ struct RoomRowBlock: View {
                                 .foregroundColor(accent.text))
                                 .kitType(.meta)
                                 .kitLineLimit(2, wide: 6)
+                                .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-meta")))
                         }
                         if row.chipsInline {
                             ForEach(Array(row.chips.enumerated()), id: \.offset) { _, chip in
@@ -2149,7 +2172,6 @@ struct RoomMenuBlock: View {
             }
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
-        .modifier(OptionalIdentifier(identifier: menu.selectorID))
     }
 }
 
@@ -2221,6 +2243,7 @@ private struct RoomDocCardView: View {
                                 .padding(.vertical, 2)
                                 .background(Surface.ink, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                                 .padding(8)
+                                .accessibilityIdentifier("docs-tile-badge/\(card.selectorID)")
                         }
                     }
                     .overlay(alignment: .topTrailing) {
@@ -2233,10 +2256,12 @@ private struct RoomDocCardView: View {
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
                     .kitLineLimit(2, wide: 6)
+                    .accessibilityIdentifier("docs-tile-text/title/\(card.selectorID)")
                 Text(card.meta)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
                     .lineLimit(2)
+                    .accessibilityIdentifier("docs-tile-text/meta/\(card.selectorID)")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
