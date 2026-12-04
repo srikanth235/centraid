@@ -65,6 +65,23 @@ class RollDeletionsTest {
     }
 
     @Test
+    fun aLargeLibraryResumesAfterTheAcceptedBatch() = runBlocking {
+        val refs = (1..605).map { "image:%03d".format(it) }
+        val known: suspend (String) -> Pair<List<String>, String> = { after ->
+            val page = refs.filter { it > after }.take(100)
+            page to if (page.size < 100) "" else page.last()
+        }
+        val first = RollDeletions.scan(true, known, present = { it.toSet() })
+        assertFalse(first.complete)
+        assertEquals("image:500", first.next)
+        val second = RollDeletions.scan(true, known,
+            present = { it.filter { ref -> ref != "image:605" }.toSet() },
+            start = requireNotNull(first.next))
+        assertTrue(second.complete)
+        assertEquals(listOf("image:605"), second.gone)
+    }
+
+    @Test
     fun fullAccessMeansTheWholeLibraryNotASelection() {
         val granted = setOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
         assertTrue(RollDeletions.hasFullAccess(34) { it in granted })

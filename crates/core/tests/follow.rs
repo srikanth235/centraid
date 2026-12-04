@@ -1599,3 +1599,105 @@ fn a_retired_files_origin_drops_its_pending_proof_before_the_next_folder_runs() 
         "the retired proof did not poison the next folder"
     );
 }
+
+#[test]
+fn stop_following_prevents_new_camera_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.sqlite3");
+    let handle = open(&path);
+    let ask = enrol_store(&handle, "camera_roll");
+    let pass = pass_store(
+        &handle,
+        "camera_roll",
+        &ask,
+        json!({
+            "origin":{"ref":"camera-roll","label":"Camera roll","cursor":"discovered"},
+            "records":[{"external_id":"photo-1","version_token":"v1","fields":{
+                "media_type":"image/jpeg","form":"image","paired_roles":[{"role":"original","os_ref":"photo-1","media_type":"image/jpeg"}]
+            }}],"metadata_only":true,"complete":true
+        }),
+    );
+    assert!(!pass.declined, "{pass:?}");
+    let reply = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::RollRefs(wire::RollRefsRequest {
+                after: String::new(),
+                limit: 50,
+            })),
+        })
+        .unwrap();
+    let Some(wire::response::Kind::RollRefs(refs)) = reply.kind else {
+        panic!("roll references")
+    };
+    assert_eq!(
+        refs.os_refs,
+        ["photo-1"],
+        "metadata-only rows are eligible for deletion review"
+    );
+
+    let origin = hex::encode(&blake3::hash(b"camera-roll").as_bytes()[..16]);
+    let begin = wire::StageBegin {
+        media_type: "image/jpeg".into(),
+        os_ref: "photo-1".into(),
+        byte_size: 7,
+        source_key: format!("{origin}:photo-1"),
+        version_token: "v1".into(),
+        paired_role: "original".into(),
+        source: wire::StageSource::OsLibrary as i32,
+        ..Default::default()
+    };
+    let stage = |message| {
+        handle.call(&wire::Request {
+            kind: Some(wire::request::Kind::Stage(wire::StageRequest {
+                kind: Some(message),
+                ..Default::default()
+            })),
+        })
+    };
+    let Some(wire::response::Kind::Stage(wire::StageResponse {
+        kind: Some(wire::stage_response::Kind::Begun(staged)),
+    })) = stage(wire::stage_request::Kind::Begin(begin.clone().into()))
+        .expect("camera read starts")
+        .kind
+    else {
+        panic!("staging id")
+    };
+    stage(wire::stage_request::Kind::Chunk(wire::StageChunk {
+        staging_id: staged.staging_id.clone(),
+        seq: 0,
+        payload: b"picture".to_vec(),
+    }))
+    .expect("photo bytes started");
+    let stop = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Stop as i32,
+            system: "camera_roll".to_owned(),
+            ..Default::default()
+        },
+    );
+    assert!(!stop.declined, "{stop:?}");
+    assert!(
+        stage(wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: staged.staging_id
+        }))
+        .is_err()
+    );
+    assert!(stage(wire::stage_request::Kind::Begin(begin.into())).is_err());
+    let result = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Drain(wire::DrainRequest {
+                rule: wire::TransferRule::WifiOnly as i32,
+                ..Default::default()
+            })),
+        })
+        .unwrap();
+    let Some(wire::response::Kind::Drain(drained)) = result.kind else {
+        panic!()
+    };
+    assert!(
+        drained.need_bytes.is_empty(),
+        "still asked for {:?}",
+        drained.need_bytes
+    );
+}

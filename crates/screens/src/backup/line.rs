@@ -31,11 +31,12 @@ pub const CLOCK_TOLERANCE_MS: i64 = 5 * MINUTE_MS;
 pub const BACKLOG_STOOD_MS: i64 = DAY_MS;
 
 /// Every reason that can hold items, in the order the line lists them.
-const REASONS: [wire::WaitReason; 14] = [
+const REASONS: [wire::WaitReason; 15] = [
     wire::WaitReason::Wifi,
     wire::WaitReason::Charger,
     wire::WaitReason::Gateway,
     wire::WaitReason::Icloud,
+    wire::WaitReason::LibraryUnreadable,
     wire::WaitReason::Bytes,
     wire::WaitReason::Window,
     wire::WaitReason::Relayed,
@@ -572,6 +573,7 @@ fn waiting_words(locale: Locale, reason: wire::WaitReason, count: u64) -> String
         R::Charger => words::backup_photos_charger(locale, count),
         R::Gateway => words::backup_photos_gateway(locale, count),
         R::Icloud => words::backup_photos_icloud(locale, count),
+        R::LibraryUnreadable => words::backup_unreadable_photos(locale, count),
         R::Bytes => words::backup_photos_bytes(locale, count),
         R::Window => words::backup_photos_window(locale, count),
         R::Relayed => words::backup_photos_relayed(locale, count),
@@ -595,6 +597,7 @@ pub fn row_words(locale: Locale, reason: i32) -> String {
         R::Charger => words::backup_wait_charger(locale),
         R::Gateway => words::backup_wait_gateway(locale),
         R::Icloud => words::backup_wait_icloud(locale),
+        R::LibraryUnreadable => words::backup_unreadable_files(locale),
         R::Bytes => words::backup_wait_bytes(locale),
         R::Window => words::backup_wait_window(locale),
         R::Relayed => words::backup_wait_relayed(locale),
@@ -628,6 +631,7 @@ fn row_reason(reason: wire::WaitReason) -> wire::backup_waiting_row::Reason {
         R::Charger => W::Charger,
         R::Gateway => W::Gateway,
         R::Icloud => W::Icloud,
+        R::LibraryUnreadable => W::LibraryUnreadable,
         R::Bytes => W::Bytes,
         R::Window => W::Window,
         R::Relayed => W::Relayed,

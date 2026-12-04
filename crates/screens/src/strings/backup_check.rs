@@ -5,6 +5,8 @@
 catalog! {
     plain check_back = ("Backup", "Backup");
     plain check_title = ("Check my backup", "Check my backup");
+    counted check_waiting = ("{count} file is still waiting to back up.", "{count} files are still waiting to back up.");
+    plain check_videos_excluded = ("Videos are excluded from this check.", "Videos are excluded from this check.");
     plain check_intro = ("Opens each backup in a spare copy and reads a sample of its files. Your vault isn't touched.", "Opens each backup in a spare copy and reads a sample of its files. Your vault isn't touched.");
     plain check_heading_result = ("Result", "Result");
     plain check_heading_running = ("Checking", "Checking");

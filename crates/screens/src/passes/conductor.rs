@@ -74,6 +74,7 @@ pub struct Answer {
     pub confirmed_parts: u32,
     pub waiting_bytes_parts: u32,
     pub need_bytes: Vec<wire::NeedBytes>,
+    pub restore_more: bool,
     /// When the gateway says the vault moved; set only with [`Stopped::Moved`].
     pub moved_at_ms: Option<i64>,
 }
@@ -82,7 +83,7 @@ impl Answer {
     /// Whether this pass left the spool empty.
     #[must_use]
     pub fn drained(&self) -> bool {
-        self.stopped == Stopped::Empty
+        self.stopped == Stopped::Empty && !self.restore_more
     }
 
     fn streamable(&self) -> impl Iterator<Item = &wire::NeedBytes> {
@@ -159,6 +160,7 @@ impl Drained {
                         })
                         .cloned()
                         .collect(),
+                    restore_more: response.restore_more,
                     moved_at_ms: None,
                 })
             }
@@ -169,6 +171,7 @@ impl Drained {
                 confirmed_parts: 0,
                 waiting_bytes_parts: 0,
                 need_bytes: Vec::new(),
+                restore_more: false,
                 moved_at_ms: Some(*at_ms),
             }),
             Self::Unavailable => Pass::Unavailable,
@@ -957,7 +960,14 @@ impl Inner {
             })
             .collect();
         if ask.is_empty() || (answer.confirmed_parts == 0 && cur.recent_asks.contains(&ask)) {
-            self.finish_cur(id, out);
+            if answer.restore_more
+                && answer.stopped == Stopped::Empty
+                && (each == 0 || remaining(each, cur.started, now) > MIN_ROUND_MS)
+            {
+                self.next_round(id, out);
+            } else {
+                self.finish_cur(id, out);
+            }
             return;
         }
         if cur.recent_asks.len() == 8 {

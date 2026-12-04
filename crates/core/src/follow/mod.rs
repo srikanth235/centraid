@@ -936,6 +936,16 @@ impl crate::handle::HandleState {
             Store::of_key(system)
                 .ok_or_else(|| refused(format!("`{system}` is not a followed store")))
         };
+        let _camera = (request.system == "camera_roll"
+            && matches!(
+                verb,
+                wire::FollowVerb::Enrol | wire::FollowVerb::Pass | wire::FollowVerb::Stop
+            ))
+        .then(|| {
+            self.camera_follow
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
         match verb {
             wire::FollowVerb::Enrol => self.follow_enrol(store(&request.system)?),
             wire::FollowVerb::Trigger => {
@@ -1012,6 +1022,11 @@ impl crate::handle::HandleState {
     fn follow_trigger(&self, stores: &[Store]) -> Result<wire::FollowResponse> {
         let mut asked = 0;
         for &store in stores {
+            let _camera = (store == Store::CameraRoll).then(|| {
+                self.camera_follow
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            });
             if !self.follow_enrolled(store) {
                 continue;
             }
@@ -1025,7 +1040,8 @@ impl crate::handle::HandleState {
                 {
                     continue;
                 }
-                if inner.current.contains_key(&store) && inner.queued.insert(store) {
+                if inner.current.contains_key(&store) {
+                    inner.queued.insert(store);
                     continue;
                 }
                 inner.queued.remove(&store);
@@ -1537,6 +1553,32 @@ impl crate::handle::HandleState {
                 });
             }
             stopped += 1;
+            if store == Store::CameraRoll {
+                let hash = blake3::hash(origin.r#ref.as_bytes());
+                let mut origin_id = [0; 16];
+                origin_id.copy_from_slice(&hash.as_bytes()[..16]);
+                let state = self.plane().state()?;
+                let prefix = hex::encode(origin_id);
+                loop {
+                    let ids = state
+                        .pending_discovery_ids(&origin_id)
+                        .map_err(crate::phone::plane_error)?;
+                    if ids.is_empty() {
+                        break;
+                    }
+                    state
+                        .transaction(|state| {
+                            for id in &ids {
+                                state.cancel_discovery_candidate(&origin_id, id)?;
+                            }
+                            Ok(())
+                        })
+                        .map_err(crate::phone::plane_error)?;
+                    for id in ids {
+                        self.cancel_library_source(&format!("{prefix}:{id}"));
+                    }
+                }
+            }
             if store == Store::Files {
                 self.follow_push(wire::ShellEffect {
                     effect_id: 0,

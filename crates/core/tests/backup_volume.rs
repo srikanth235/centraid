@@ -278,6 +278,19 @@ fn a_gibibyte_os_video_resumes_without_reading_or_sending_held_prefix_chunks() {
     pair(&old, &home);
     drain(&old, at_home());
     let source_key = "00000000000000000000000000000001:volume-video";
+    let mut origin = [0; 16];
+    origin[15] = 1;
+    state(old.path())
+        .put_discovery_candidates(&[centraid_vault::backup::state::DiscoveryCandidate {
+            origin_id: origin,
+            external_id: "volume-video".to_owned(),
+            version_token: "generation-1".to_owned(),
+            size_hint: Some(GIB),
+            media_type: "video/mp4".to_owned(),
+            is_video: true,
+            ..Default::default()
+        }])
+        .expect("candidate");
     let mut begin = wire::StageBegin {
         media_type: "video/mp4".into(),
         byte_size: GIB,

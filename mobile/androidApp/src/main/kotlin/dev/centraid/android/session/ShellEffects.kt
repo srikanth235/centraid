@@ -98,7 +98,9 @@ internal class ShellEffects(
     /** The photo library changed since the last pass that checked it for deletions. */
     private val rollChanged = java.util.concurrent.atomic.AtomicLong(1)
     private val rollChecked = java.util.concurrent.atomic.AtomicLong(0)
-    private val pendingRollChecks = ConcurrentHashMap<Long, Long>()
+    private data class RollCheck(val generation: Long, val next: String)
+    private val rollProgress = java.util.concurrent.atomic.AtomicReference<RollCheck>()
+    private val pendingRollChecks = ConcurrentHashMap<Long, RollCheck>()
     private val roomShellEffectPerformer = RoomShellEffectPerformer(::performShellVariant)
 
     private val browsing = GatewayBrowsing(this.context, scope)
@@ -207,13 +209,17 @@ internal class ShellEffects(
                     // The deletion check runs only after the library changed, and a check that
                     // could not finish leaves the flag up for the next pass.
                     val generation = rollChanged.get()
-                    val gone = if (generation != rollChecked.get()) {
-                        val scanned = RollDeletions.scan(context, core)
-                        if (scanned.complete) {
+                    val gone = if (grant == FollowGrant.FOLLOW_GRANT_GRANTED && generation != rollChecked.get()) {
+                        val after = rollProgress.get()?.takeIf { it.generation == generation }?.next.orEmpty()
+                        val scanned = RollDeletions.scan(context, core, after)
+                        val next = scanned.next
+                        if (next != null && generation == rollChanged.get()) {
                             if (pendingRollChecks.size >= 64) pendingRollChecks.clear()
-                            pendingRollChecks[effect.effect_id] = generation
+                            pendingRollChecks[effect.effect_id] = RollCheck(generation, next)
+                            scanned.gone
+                        } else {
+                            emptyList()
                         }
-                        scanned.gone
                     } else {
                         emptyList()
                     }
@@ -248,9 +254,23 @@ internal class ShellEffects(
 
     fun followAccepted(answer: FollowRequest) {
         if (answer.system != "camera_roll") return
-        pendingRollChecks.remove(answer.ask_id)?.let { checked ->
-            if (rollChanged.get() == checked) rollChecked.set(checked)
+        val checked = pendingRollChecks.remove(answer.ask_id) ?: return
+        if (answer.grant != FollowGrant.FOLLOW_GRANT_GRANTED || rollChanged.get() != checked.generation) return
+        rollProgress.set(checked)
+        if (checked.next.isEmpty()) {
+            rollChecked.set(checked.generation)
+        } else {
+            scope.launch { triggerFollow("camera_roll") }
         }
+    }
+
+    private suspend fun triggerFollow(system: String) {
+        core.call(centraid.core.v1.Envelope(
+            request = centraid.core.v1.Request(follow = FollowRequest(
+                verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_TRIGGER,
+                system = system,
+            )),
+        ))
     }
 
     private suspend fun performShellVariant(effect: ShellEffect): ShellEffectResult {
@@ -443,17 +463,7 @@ internal class ShellEffects(
                         if (!pendingWatchTriggers.add(system)) return
                         scope.launch {
                             try {
-                                core.call(
-                                    centraid.core.v1.Envelope(
-                                        request_id = 0,
-                                        request = centraid.core.v1.Request(
-                                            follow = centraid.core.v1.FollowRequest(
-                                                verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_TRIGGER,
-                                                system = system,
-                                            ),
-                                        ),
-                                    ),
-                                )
+                                triggerFollow(system)
                             } finally {
                                 pendingWatchTriggers.remove(system)
                             }
@@ -587,6 +597,16 @@ internal class ShellEffects(
                 var landed = 0
                 var progressedBytes = 0L
                 for (need in stream.needs) {
+                    if (need.derivatives_only) {
+                        val staged = withContext(Dispatchers.IO) {
+                            LibraryRoll.derivatives(context, core, centraid.core.v1.LibraryDerivatives(
+                                ref = need.os_ref, for_hash = need.content_hash, tiers = listOf("thumb", "preview"),
+                            ), ownerVaultId = stream.vault_id, version = need.version_token)
+                        }
+                        if (staged) landed += 1
+                        else Stage.failed(core, stream.vault_id, need.source_key, need.version_token, need.paired_role, need.content_hash)
+                        continue
+                    }
                     val ask = centraid.core.v1.LibraryStage(
                         ref = need.os_ref, media_type = need.media_type, byte_size = need.size, allow_network = need.allow_network,
                         source_key = need.source_key, version_token = need.version_token, paired_role = need.paired_role,
@@ -605,13 +625,6 @@ internal class ShellEffects(
                     if (result.yielded) continue
                     if (result.ready && (need.content_hash.isEmpty() || result.contentHash == need.content_hash)) {
                         landed += 1
-                        if (need.source_key.isNotEmpty() && need.paired_role == "original") {
-                            withContext(Dispatchers.IO) {
-                                LibraryRoll.derivatives(context, core, centraid.core.v1.LibraryDerivatives(
-                                    ref = need.os_ref, for_hash = result.contentHash, tiers = listOf("thumb", "preview"),
-                                ), ownerVaultId = stream.vault_id)
-                            }
-                        }
                     } else {
                         libraryCursors.invalidate(LibraryCursors.key(stream.vault_id, need.source_key, need.os_ref,
                             need.version_token, need.paired_role, need.content_hash), allRoles = need.source_key.isNotEmpty())

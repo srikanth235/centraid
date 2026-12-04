@@ -190,6 +190,14 @@ impl<'a> Env<'a> {
             source_bytes: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
+    pub(super) fn read_local_chunk(
+        &self,
+        hash: &PlaintextHash,
+        index: u64,
+    ) -> Result<Option<Vec<u8>>> {
+        content::read_chunk_from(self.blobs, hash, index)
+    }
+
     pub fn source_reads(&self) -> u64 {
         self.source_reads.load(std::sync::atomic::Ordering::Relaxed)
     }

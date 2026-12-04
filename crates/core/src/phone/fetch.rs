@@ -389,32 +389,36 @@ pub(crate) fn bring_originals(
     admits: &dyn Fn(bool) -> bool,
     out_of_time: &dyn Fn() -> bool,
     limit: usize,
-) -> Result<(usize, usize)> {
+) -> Result<bool> {
     let plane = handle.plane();
-    if !plane.originals_marker().exists() {
-        return Ok((0, 0));
-    }
     let Some(door) = handle.bytes() else {
-        return Ok((0, 1));
+        return Ok(false);
     };
     let bytes = door.store();
     let state = plane.state()?;
-    let page = state.restore_blob_page(None, 500).map_err(plane_error)?;
+    let photos = admits(false);
+    let videos = admits(true);
+    let batch = |limit| {
+        state
+            .eligible_restore_blobs(photos, videos, limit)
+            .map_err(plane_error)
+    };
+    let page = batch(u32::try_from(limit).unwrap_or(500))?;
     if page.is_empty() {
-        let _ = std::fs::remove_file(plane.originals_marker());
-        return Ok((0, 0));
+        return Ok(false);
     }
     let Some(gateway) = state.gateways().map_err(plane_error)?.into_iter().next() else {
-        return Ok((0, page.len()));
+        return Ok(false);
     };
     let tokens = plane.tokens();
     let Some(token) = tokens.get(&gateway.gateway_id) else {
-        return Ok((0, page.len()));
+        return Ok(false);
     };
     let mut store =
         GatewayStore::for_gateway(&gateway, *token, keyring.vault.identity.signing(), runtime)?;
     store.set_cancellation(cancellation.clone());
-    let mut landed = 0;
+    let mut advanced = false;
+    let mut interrupted = false;
     let mut previews = Vec::new();
     let mut preview_bytes = 0_u64;
     for row in &page {
@@ -433,15 +437,17 @@ pub(crate) fn bring_originals(
                 &previews,
                 &cancellation,
             )?;
-            landed += fetched.landed;
+            advanced |= fetched.landed > 0 || !fetched.interrupted;
             previews.clear();
             preview_bytes = 0;
             if fetched.interrupted {
+                interrupted = true;
                 break;
             }
         }
         if have_local(&state, bytes, &row.hash)? {
             state.finish_restore_blob(&row.hash).map_err(plane_error)?;
+            advanced = true;
             continue;
         }
         if row.tier == 0 && row.size <= sealed::CHUNK_BYTES as u64 {
@@ -456,10 +462,11 @@ pub(crate) fn bring_originals(
                     &previews,
                     &cancellation,
                 )?;
-                landed += fetched.landed;
+                advanced |= fetched.landed > 0 || !fetched.interrupted;
                 previews.clear();
                 preview_bytes = 0;
                 if fetched.interrupted {
+                    interrupted = true;
                     break;
                 }
             }
@@ -467,37 +474,35 @@ pub(crate) fn bring_originals(
             preview_bytes += row.size;
             continue;
         }
-        if landed >= limit || !admits(row.forbid_metered) {
-            continue;
-        }
         match assemble_into(&store, &keyring.backup, &row.hash, row.size, bytes)? {
             Assembled::Landed(_) => {
                 remember_restored(&state, row.hash)?;
                 announce_arrival(handle, &row.hash)?;
-                landed += 1;
+                advanced = true;
             }
             Assembled::Missing | Assembled::Damaged => {
                 unavailable_restore(&state, &row.hash)?;
+                advanced = true;
             }
-            Assembled::Unreachable | Assembled::Untrusted => break,
+            Assembled::Unreachable | Assembled::Untrusted => {
+                interrupted = true;
+                break;
+            }
         }
     }
     if !previews.is_empty() && !out_of_time() {
-        landed += fetch_previews(
+        let fetched = fetch_previews(
             &store,
             &keyring.backup,
             &state,
             bytes,
             &previews,
             &cancellation,
-        )?
-        .landed;
+        )?;
+        advanced |= fetched.landed > 0 || !fetched.interrupted;
+        interrupted |= fetched.interrupted;
     }
-    let missing = state.restore_blob_page(None, 1).map_err(plane_error)?.len();
-    if missing == 0 {
-        let _ = std::fs::remove_file(plane.originals_marker());
-    }
-    Ok((landed, missing))
+    Ok(advanced && !interrupted && !batch(1)?.is_empty())
 }
 
 #[cfg(test)]

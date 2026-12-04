@@ -474,7 +474,7 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,240 photos",
+          "detail": "1,240 previews",
           "note": "",
           "status": "Backed up",
           "waiting": false
@@ -553,7 +553,7 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,240 photos",
+          "detail": "1,240 previews",
           "note": "",
           "status": "Backed up",
           "waiting": false
@@ -638,7 +638,7 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,056 of 1,240 photos",
+          "detail": "1,056 of 1,240 previews",
           "note": "184 waiting for space on this phone",
           "status": "Waiting",
           "waiting": true
@@ -723,7 +723,7 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,056 of 1,240 photos",
+          "detail": "1,056 of 1,240 previews",
           "note": "184 waiting for your backup device",
           "status": "Waiting",
           "waiting": true
@@ -808,7 +808,7 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,056 of 1,240 photos",
+          "detail": "1,056 of 1,240 previews",
           "note": "184 waiting for your backup device",
           "status": "Waiting",
           "waiting": true
@@ -885,7 +885,7 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,240 photos",
+          "detail": "1,240 previews",
           "note": "",
           "status": "Backed up",
           "waiting": false
@@ -961,7 +961,7 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,240 photos",
+          "detail": "1,240 previews",
           "note": "",
           "status": "Backed up",
           "waiting": false
@@ -1037,7 +1037,7 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,240 photos",
+          "detail": "1,240 previews",
           "note": "Photos are still being found.",
           "status": "Finding photos",
           "waiting": true

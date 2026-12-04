@@ -67,6 +67,7 @@ message BackupWaitingRow {
     REASON_REFUSED_OTHER = 13;
     // Connected via relay; originals wait for a direct connection.
     REASON_RELAYED = 14;
+    REASON_LIBRARY_UNREADABLE = 15;
   }
 }
 

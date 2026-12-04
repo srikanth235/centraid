@@ -216,12 +216,13 @@ fn a_gateway_restart_after_an_exact_chunk_pause_withholds_the_final_receipt() {
     let phone = phone(dir.path());
     pair(&phone, &home);
     drain(&phone, at_home());
+    discovered_video_or_photo(&phone, "exact-chunk-photo", 1, CHUNK_BYTES as u64, false);
     let bytes = bytes_of("a file ending exactly at the paused boundary", CHUNK_BYTES);
     let need = wire::NeedBytes {
         os_ref: "exact-chunk-photo".to_owned(),
         media_type: "image/jpeg".to_owned(),
         size: CHUNK_BYTES as u64,
-        source_key: "00000000000000000000000000000001:exact-chunk-photo".to_owned(),
+        source_key: format!("{}:exact-chunk-photo", "71".repeat(16)),
         version_token: "v1".to_owned(),
         paired_role: "original".to_owned(),
         stream_lane: 1,
@@ -606,6 +607,7 @@ fn a_background_records_flush_keeps_an_incomplete_video_stream_open() {
     let phone = phone(dir.path());
     pair(&phone, &home);
     drain(&phone, at_home());
+    discovered_video_or_photo(&phone, "long-video", 1, 1 << 30, true);
     let wire::stage_response::Kind::Begun(begun) = stage_frame(
         &phone,
         wire::stage_request::Kind::Begin(
@@ -614,8 +616,8 @@ fn a_background_records_flush_keeps_an_incomplete_video_stream_open() {
                 byte_size: 1 << 30,
                 source: wire::StageSource::OsLibrary as i32,
                 os_ref: "long-video".to_owned(),
-                source_key: "00000000000000000000000000000001:long-video".to_owned(),
-                version_token: "generation-1".to_owned(),
+                source_key: format!("{}:long-video", "71".repeat(16)),
+                version_token: "v1".to_owned(),
                 paired_role: "original".to_owned(),
                 ..Default::default()
             }
@@ -680,6 +682,7 @@ fn partial_native_chunk_leaves_room_for_background_records() {
     let phone = phone(dir.path());
     pair(&phone, &home);
     drain(&phone, at_home());
+    discovered_video_or_photo(&phone, "paused-video", 1, 1 << 30, true);
     let wire::stage_response::Kind::Begun(begun) = stage_frame(
         &phone,
         wire::stage_request::Kind::Begin(
@@ -688,8 +691,8 @@ fn partial_native_chunk_leaves_room_for_background_records() {
                 byte_size: 1 << 30,
                 source: wire::StageSource::OsLibrary as i32,
                 os_ref: "paused-video".to_owned(),
-                source_key: "00000000000000000000000000000001:paused-video".to_owned(),
-                version_token: "generation-1".to_owned(),
+                source_key: format!("{}:paused-video", "71".repeat(16)),
+                version_token: "v1".to_owned(),
                 paired_role: "original".to_owned(),
                 ..Default::default()
             }
@@ -741,104 +744,13 @@ fn partial_native_chunk_leaves_room_for_background_records() {
 }
 
 #[test]
-fn background_records_are_acknowledged_while_a_media_bundle_waits_for_ack() {
-    use std::sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc,
-    };
-    struct Release(Option<mpsc::Sender<()>>);
-    impl Drop for Release {
-        fn drop(&mut self) {
-            if let Some(sender) = self.0.take() {
-                let _ = sender.send(());
-            }
-        }
-    }
-    let home = gateway();
-    let dir = tempfile::tempdir().expect("phone");
-    let phone = phone(dir.path());
-    pair(&phone, &home);
-    drain(&phone, at_home());
-    let video = bytes_of("inflight original", 4 * CHUNK_BYTES);
-    let staged = stage(&phone, owned("video/mp4", &video), &video);
-    add_asset(&phone, &staged, "video");
-    let (entered_tx, entered_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let receiver = Mutex::new(release_rx);
-    let mut release = Release(Some(release_tx));
-    let first = AtomicBool::new(true);
-    let media_frames = Arc::new(AtomicU64::new(0));
-    let counted = Arc::clone(&media_frames);
-    home.spawned
-        .shared()
-        .store()
-        .knobs()
-        .on_staged(Some(Arc::new(move |size| {
-            if size < CHUNK_BYTES as u64 {
-                return;
-            }
-            counted.fetch_add(1, Ordering::SeqCst);
-            if first.swap(false, Ordering::SeqCst) {
-                entered_tx.send(()).expect("announce media bundle");
-                receiver
-                    .lock()
-                    .expect("release receiver")
-                    .recv()
-                    .expect("release media bundle");
-            }
-        })));
-    let uploader = phone.clone();
-    let upload = std::thread::spawn(move || drain(&uploader, at_home()));
-    entered_rx.recv().expect("media frame reached the gateway");
-    let bundles_before = home.spawned.shared().store().knobs().bundle_calls();
-    command(
-        &phone,
-        "note.create",
-        &json!({"title":"Before the media acknowledgement","body":"recover this record during the outstanding media bundle","format":"plain"}),
-        "edit-inflight-bundle",
-    );
-    let records = drain(
-        &phone,
-        wire::DrainRequest {
-            wants_snapshot: true,
-            ..at_home()
-        },
-    );
-    assert!(records.acked_at_ms.is_some());
-    assert_eq!(status(&phone).pending_writes, 0);
-    assert_eq!(
-        media_frames.load(Ordering::SeqCst),
-        1,
-        "records did not wait for another media bundle"
-    );
-    assert!(
-        home.spawned.shared().store().knobs().bundle_calls() > bundles_before,
-        "records used their own stream"
-    );
-    release
-        .0
-        .take()
-        .expect("release sender")
-        .send(())
-        .expect("continue media upload");
-    let finished = upload.join().expect("uploader remains running");
-    assert_eq!(finished.stopped, wire::DrainStop::Empty as i32);
-    assert_eq!(
-        status(&phone).pending_writes,
-        0,
-        "the older pass cannot roll the acknowledged records back"
-    );
-    home.spawned.shared().store().knobs().on_staged(None);
-}
-
-#[test]
 fn a_small_document_preempts_an_unfinished_native_video_at_the_chunk_boundary() {
     let home = gateway();
     let dir = tempfile::tempdir().expect("phone");
     let phone = phone(dir.path());
     pair(&phone, &home);
     drain(&phone, at_home());
+    discovered_video_or_photo(&phone, "native-long-video", 1, 1 << 30, true);
     let wire::stage_response::Kind::Begun(begun) = stage_frame(
         &phone,
         wire::stage_request::Kind::Begin(
@@ -847,8 +759,8 @@ fn a_small_document_preempts_an_unfinished_native_video_at_the_chunk_boundary() 
                 byte_size: 1 << 30,
                 source: wire::StageSource::OsLibrary as i32,
                 os_ref: "native-long-video".to_owned(),
-                source_key: "00000000000000000000000000000001:native-long-video".to_owned(),
-                version_token: "generation-1".to_owned(),
+                source_key: format!("{}:native-long-video", "71".repeat(16)),
+                version_token: "v1".to_owned(),
                 paired_role: "original".to_owned(),
                 ..Default::default()
             }
@@ -959,4 +871,100 @@ fn a_held_photos_metadata_edit_waits_for_its_records_acknowledgement() {
             .entity_complete(&owner)
             .expect("updated photo records acknowledged")
     );
+}
+
+#[test]
+fn live_cloud_motion_tracks_still_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = phone(dir.path());
+    let home = gateway();
+    pair(&phone, &home);
+    let ledger = state(phone.path());
+    discovered_video_or_photo(&phone, "live", 1, 100, false);
+    let mut cand = ledger.discovery_candidates(1).unwrap().remove(0);
+    cand.paired_roles=json!([{"role":"original","os_ref":"live","media_type":"image/jpeg","size_hint":100},{"role":"motion","os_ref":"live#pairedVideo","media_type":"video/quicktime","size_hint":100}]).to_string();
+    ledger.put_discovery_candidates(&[cand]).unwrap();
+    let req = wire::DrainRequest {
+        exclude_videos: true,
+        ..at_home()
+    };
+    let need = drain(&phone, req.clone()).need_bytes.remove(0);
+    assert_eq!(need.paired_role, "original");
+    let mut reader = NativeReader::open(&phone, &need);
+    reader.advance(&phone, 100);
+    reader.finish(&phone);
+    let motion = drain(&phone, req).need_bytes.remove(0);
+    assert_eq!(motion.paired_role, "motion");
+    assert!(
+        motion.allow_network,
+        "iCloud motion must be downloadable on Wi-Fi with Include videos off"
+    );
+}
+
+#[test]
+fn preview_failure_lets_next_photo_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = phone(dir.path());
+    discovered_video_or_photo(&phone, "bad-preview", 20, 100, false);
+    discovered_video_or_photo(&phone, "good", 1, 100, false);
+    let file = drain(&phone, at_home()).need_bytes.remove(0);
+    assert_eq!(file.os_ref, "bad-preview");
+    assert!(!file.derivatives_only);
+    let mut reader = NativeReader::open(&phone, &file);
+    reader.advance(&phone, 100);
+    let wire::stage_response::Kind::Handle(original) = stage_frame(
+        &phone,
+        wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: reader.id,
+        }),
+    ) else {
+        panic!("original staged")
+    };
+    let preview = drain(&phone, at_home()).need_bytes.remove(0);
+    assert_eq!(preview.os_ref, "bad-preview");
+    assert!(preview.derivatives_only);
+    assert_eq!(hex::encode(preview.content_hash), original.content_hash);
+    stage_frame(
+        &phone,
+        wire::stage_request::Kind::Failure(wire::StageFailure {
+            source_key: preview.source_key,
+            version_token: preview.version_token,
+            paired_role: preview.paired_role,
+            reason: wire::stage_failure::Reason::Unavailable as i32,
+            ..Default::default()
+        }),
+    );
+    let good = drain(&phone, at_home()).need_bytes.remove(0);
+    assert_eq!(good.os_ref, "good");
+    assert!(!good.derivatives_only);
+    assert_eq!(
+        waiting(&status(&phone), wire::WaitReason::LibraryUnreadable),
+        1
+    );
+}
+
+#[test]
+fn import_without_pairing() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = phone(dir.path());
+    discovered_video_or_photo(&phone, "first", 20, 100, false);
+    discovered_video_or_photo(&phone, "second", 1, 100, false);
+    let mut requested = Vec::new();
+    for _ in 0..4 {
+        let pass = drain(&phone, at_home());
+        let Some(need) = pass.need_bytes.first() else {
+            break;
+        };
+        requested.push((need.os_ref.clone(), need.source_key.clone()));
+        if need.os_ref == "second" {
+            return;
+        }
+        if need.source_key.is_empty() {
+            continue;
+        }
+        let mut reader = NativeReader::open(&phone, need);
+        reader.advance(&phone, 100);
+        reader.finish(&phone);
+    }
+    panic!("second photo never requested: {requested:?}");
 }

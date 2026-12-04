@@ -338,6 +338,8 @@ enum PhoneLibrary {
         guard let resource = resource(for: asked.ref), let sourceAsset = asset(for: asked.ref) else { return (nil, .gone) }
         let version = metadataVersion(of: sourceAsset)
         guard asked.versionToken.isEmpty || asked.versionToken == version else { return (nil, .failed) }
+        // PhotoKit can wait for its resource buffer to drain before answering a metadata request.
+        let offset = asked.pairedRole == "original" ? await captureOffset(of: sourceAsset) : nil
         let stream = libraryStream(resource: resource, allowNetwork: asked.allowNetwork)
         cursors.opening { stream.close() }
         defer { cursors.opening(nil) }
@@ -356,7 +358,7 @@ enum PhoneLibrary {
         begin.pairedRole = asked.pairedRole
         begin.quantumBytes = asked.quantumBytes
         begin.streamLane = asked.streamLane
-        begin.captureOffsetMinutes = asked.pairedRole == "original" ? await captureOffset(of: sourceAsset) : nil
+        begin.captureOffsetMinutes = offset
         begin.captureLatitude = sourceAsset.location?.coordinate.latitude
         begin.captureLongitude = sourceAsset.location?.coordinate.longitude
         let cursor = await StageCursor.open(core: core, begin: begin,
@@ -581,16 +583,26 @@ enum PhoneLibrary {
 
     /// RENDER the tiers the core lacks, drawn by Photos from the current edit, and stage each as
     /// a derivative of the original. A tier that fails costs nothing but itself.
-    static func derivatives(_ asked: Centraid_Core_V1_LibraryDerivatives, core: any ScreenCore, ownerVaultID: String = "") async {
-        guard let asset = asset(for: asked.ref) else { return }
+    @discardableResult
+    static func derivatives(
+        _ asked: Centraid_Core_V1_LibraryDerivatives,
+        core: any ScreenCore,
+        ownerVaultID: String = "",
+        version: String = ""
+    ) async -> Bool {
+        guard let asset = asset(for: asked.ref), version.isEmpty || metadataVersion(of: asset) == version else { return false }
+        var staged = false
         for tier in asked.tiers {
             guard let edge = tierEdges[tier], let bytes = await render(asset, edge: edge) else { continue }
+            guard !Task.isCancelled, let current = Self.asset(for: asked.ref),
+                  version.isEmpty || metadataVersion(of: current) == version else { return staged }
             var begin = StageDoor.Begin(mediaType: "image/jpeg")
             begin.ownerVaultID = ownerVaultID
             begin.forHash = asked.forHash
             begin.tier = tier
-            _ = await StageDoor.stage(core, bytes: bytes, begin)
+            if case .staged = await StageDoor.stage(core, bytes: bytes, begin) { staged = true }
         }
+        return staged
     }
 
     /// The long edge of each tier, as the core's own renditions draw them.

@@ -470,6 +470,21 @@ final class ScreenStore: ObservableObject {
             var progressedBytes: UInt64 = 0
             for need in stream.needs {
                 if Task.isCancelled { break }
+                if need.derivativesOnly {
+                    let derivatives = Centraid_Core_V1_LibraryDerivatives.with {
+                        $0.ref = need.osRef
+                        $0.forHash = need.contentHash
+                        $0.tiers = ["thumb", "preview"]
+                    }
+                    if await PhoneLibrary.derivatives(derivatives, core: core, ownerVaultID: stream.vaultID,
+                                                      version: need.versionToken) {
+                        landed += 1
+                    } else {
+                        await StageDoor.failed(core, owner: stream.vaultID, sourceKey: need.sourceKey,
+                            versionToken: need.versionToken, pairedRole: need.pairedRole, contentHash: need.contentHash, cloudOnly: false)
+                    }
+                    continue
+                }
                 let ask = Centraid_Core_V1_LibraryStage.with {
                     $0.ref = need.osRef
                     $0.mediaType = need.mediaType
@@ -496,14 +511,6 @@ final class ScreenStore: ObservableObject {
                 if result.yielded { continue }
                 if case .ready = result.outcome, need.contentHash.isEmpty || result.contentHash == need.contentHash {
                     landed += 1
-                    if !need.sourceKey.isEmpty && need.pairedRole == "original" {
-                        let derivatives = Centraid_Core_V1_LibraryDerivatives.with {
-                            $0.ref = need.osRef
-                            $0.forHash = result.contentHash
-                            $0.tiers = ["thumb", "preview"]
-                        }
-                        await PhoneLibrary.derivatives(derivatives, core: core, ownerVaultID: stream.vaultID)
-                    }
                 } else {
                     await libraryCursors.invalidate(LibraryCursors.key(owner: stream.vaultID, source: need.sourceKey,
                         ref: need.osRef, version: need.versionToken, role: need.pairedRole, expectedHash: need.contentHash),
@@ -516,7 +523,7 @@ final class ScreenStore: ObservableObject {
             }
             answer(request, .libraryStreamed(.with { $0.landed = landed; $0.progressedBytes = progressedBytes }))
         case .libraryDerivatives(let derivatives)?:
-            await PhoneLibrary.derivatives(derivatives, core: core)
+            _ = await PhoneLibrary.derivatives(derivatives, core: core)
             answer(request, done)
         #endif
         // Read the device-only and synchronized secret stores.

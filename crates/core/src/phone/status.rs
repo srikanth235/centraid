@@ -89,10 +89,15 @@ pub(crate) fn restore_progress(
     _vault: &Vault,
     _bytes: &centraid_blobs::ByteStore,
 ) -> Result<Option<wire::RestoreProgress>> {
-    if !plane.originals_marker().exists() {
+    let state = plane.state()?;
+    if state
+        .restore_blob_page(None, 1)
+        .map_err(plane_error)?
+        .is_empty()
+    {
         return Ok(None);
     }
-    let counts = plane.state()?.blob_status().map_err(plane_error)?;
+    let counts = state.blob_status().map_err(plane_error)?;
     Ok(Some(wire::RestoreProgress {
         previews_total: counts.tiers[0].total,
         previews_back: counts.tiers[0].local_count,
@@ -154,33 +159,55 @@ pub fn backup_status(
                 wire::WaitReason::Window
             }
         });
-    let waiting = |count: u64, os_pending: u64| {
-        if count == 0 {
-            Vec::new()
-        } else {
-            let source_pending = if paired
-                && gateway.is_some_and(|gateway| gateway.reach == Reach::Ok)
-                && !conditions.metered
-            {
-                os_pending.min(count)
-            } else {
-                0
-            };
-            let mut waits = Vec::new();
-            if source_pending > 0 {
-                waits.push(wire::Waiting {
-                    reason: wire::WaitReason::Bytes as i32,
-                    count: source_pending,
-                });
+    let waiting = |tiers: &[centraid_vault::backup::state::TierStatus], discovery: bool| {
+        use wire::WaitReason as Reason;
+        let mut by_reason = std::collections::BTreeMap::<i32, u64>::new();
+        let mut note = |reason: Reason, count| {
+            if count > 0 {
+                *by_reason.entry(reason as i32).or_default() += count;
             }
-            if count > source_pending {
-                waits.push(wire::Waiting {
-                    reason: reason as i32,
-                    count: count - source_pending,
-                });
+        };
+        for tier in tiers {
+            let unresolved = tier.total.saturating_sub(tier.held);
+            let mut remaining = unresolved;
+            for (reason, count) in [
+                (Reason::Wifi, tier.waiting_wifi),
+                (Reason::Relayed, tier.waiting_direct),
+                (Reason::Icloud, tier.waiting_cloud),
+                (Reason::LibraryUnreadable, tier.waiting_unreadable),
+                (
+                    Reason::Bytes,
+                    if paired
+                        && gateway.is_some_and(|gateway| gateway.reach == Reach::Ok)
+                        && !conditions.metered
+                    {
+                        tier.os_pending
+                    } else {
+                        0
+                    },
+                ),
+            ] {
+                let count = count.min(remaining);
+                note(reason, count);
+                remaining -= count;
             }
-            waits
+            note(reason, remaining);
         }
+        if discovery {
+            note(Reason::Icloud, counts.discovery_cloud);
+            note(Reason::LibraryUnreadable, counts.discovery_unreadable);
+            note(
+                Reason::Bytes,
+                counts
+                    .discovery_pending
+                    .saturating_sub(counts.discovery_cloud)
+                    .saturating_sub(counts.discovery_unreadable),
+            );
+        }
+        by_reason
+            .into_iter()
+            .map(|(reason, count)| wire::Waiting { reason, count })
+            .collect()
     };
     let classes = vec![
         wire::ClassStatus {
@@ -197,10 +224,7 @@ pub fn backup_status(
             owed: previews.total.saturating_sub(previews.held),
             total: previews.total,
             held: if paired { previews.held } else { 0 },
-            waiting: waiting(
-                previews.total.saturating_sub(previews.held),
-                previews.os_pending,
-            ),
+            waiting: waiting(&counts.tiers[..1], false),
         },
         wire::ClassStatus {
             class: wire::BackupClass::Originals as i32,
@@ -208,12 +232,7 @@ pub fn backup_status(
             owed: originals_total.saturating_sub(originals_held),
             total: originals_total,
             held: if paired { originals_held } else { 0 },
-            waiting: waiting(
-                originals_total.saturating_sub(originals_held),
-                counts.tiers[1]
-                    .os_pending
-                    .saturating_add(counts.tiers[2].os_pending),
-            ),
+            waiting: waiting(&counts.tiers[1..], true),
         },
     ];
     let snapshot_ms = |gateway: &Gateway| -> Option<u64> {
@@ -228,7 +247,7 @@ pub fn backup_status(
         let mut row = wire_destination(gateway);
         let notes = plane.notes(&gateway.gateway_id);
         row.held_bytes = held_bytes;
-        row.behind_files = pending;
+        row.behind_files = pending.saturating_add(counts.discovery_pending);
         row.behind_bytes = total_bytes.saturating_sub(held_bytes);
         row.head_snapshot_ms = snapshot_ms(gateway).and_then(|at| i64::try_from(at).ok());
         row.records_behind = writes.is_some_and(|writes| gateway.acked_writes < writes);
@@ -263,10 +282,7 @@ pub fn backup_status(
         content_total: total.saturating_add(counts.excluded_count),
         content_confirmed: if paired { held } else { 0 },
         spool_bytes: 0,
-        waiting: waiting(
-            pending.saturating_add(counts.discovery_pending),
-            counts.tiers.iter().map(|tier| tier.os_pending).sum(),
-        ),
+        waiting: waiting(&counts.tiers, true),
         frozen: moved(&state)?.is_some(),
         total_bytes,
         confirmed_bytes: if paired { held_bytes } else { 0 },

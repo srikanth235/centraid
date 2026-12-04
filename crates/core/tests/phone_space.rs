@@ -134,3 +134,87 @@ fn a_shared_still_never_releases_a_live_photo_before_its_motion_is_confirmed() {
         "a present locator alone never confirms a Live Photo"
     );
 }
+
+#[test]
+fn excluded_video_not_proved_by_latest_check() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let phone = phone(dir.path());
+    pair(&phone, &home);
+    let bytes = bytes_of("only camera copy", 20000);
+    let staged = stage(
+        &phone,
+        library("video/mp4", "old-movie", &bytes, false),
+        &bytes,
+    );
+    command(
+        &phone,
+        "follow.camera_roll",
+        &serde_json::json!({
+            "origin":{"ref":"camera-roll","label":"Camera roll","device_id":"this-phone"},
+            "records":[{"external_id":"old-movie","device_id":"this-phone","size":bytes.len(),
+            "fields":{"blob":staged.content_hash,"media_type":"video/mp4","form":"video","taken_at":"2019-01-01T00:00:00.000Z"}}],"complete":false
+        }),
+        "follow-test",
+    );
+    let pass = drain(&phone, at_home());
+    if !pass.need_bytes.is_empty() {
+        stage(
+            &phone,
+            library("video/mp4", "old-movie", &bytes, false),
+            &bytes,
+        );
+    }
+    drain(&phone, at_home());
+    assert!(
+        state(phone.path())
+            .blob_confirmed(&PlaintextHash::of(&bytes))
+            .unwrap()
+    );
+    let _ = ask(
+        &phone,
+        wire::request::Kind::CheckBackup(wire::CheckBackupRequest {
+            rule: wire::TransferRule::WifiOnly as i32,
+            ..Default::default()
+        }),
+    );
+    assert_eq!(
+        releasable(&phone).items.len(),
+        1,
+        "the complete check provably holds this video"
+    );
+    drain(
+        &phone,
+        wire::DrainRequest {
+            exclude_videos: true,
+            ..at_home()
+        },
+    );
+    home.spawned
+        .lose(
+            &vault_id(),
+            &chunk_of(&bytes, 0, centraid_media::sealed::Class::Originals),
+        )
+        .unwrap();
+    let wire::response::Kind::CheckBackup(checked) = ask(
+        &phone,
+        wire::request::Kind::CheckBackup(wire::CheckBackupRequest {
+            exclude_videos: true,
+            rule: wire::TransferRule::WifiOnly as i32,
+            ..Default::default()
+        }),
+    ) else {
+        panic!()
+    };
+    assert_eq!(
+        checked.devices[0].verdict,
+        wire::device_check::Verdict::Opens as i32
+    );
+    assert_eq!(checked.devices[0].files_held, 0);
+    state(phone.path()).set_exclude_videos(false).unwrap();
+    let offered = releasable(&phone);
+    assert!(
+        offered.items.is_empty(),
+        "offered for deletion with no remaining backup: {offered:?}"
+    );
+}

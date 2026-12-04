@@ -301,3 +301,82 @@ fn no_derivative_is_ever_made_from_a_sealed_file() {
         "the schema says which file it is"
     );
 }
+
+#[test]
+fn excluded_large_movie_allows_retention() {
+    use centraid_vault::backup::{
+        engine::GatewayPass,
+        retention::{self, Collected},
+    };
+    let rig = Rig::new("excluded-retention");
+    let store = MemoryStore::new("desk");
+    store.set_clock_ms(T0);
+    rig.pair(&store);
+    let film = vec![42; centraid_media::sealed::CHUNK_BYTES + 1];
+    video(&rig, &film);
+    let mut options = Options::at(T0);
+    options.exclude_videos = true;
+    rig.snapshot_with(options);
+    assert!(
+        !rig.state
+            .blob_row(&hash_of(&film))
+            .unwrap()
+            .unwrap()
+            .must_backup
+    );
+    let env = rig.env(T0);
+    let mut pass = GatewayPass::new(&env, &store).unwrap();
+    while !pass.is_over() {
+        pass.step().unwrap();
+    }
+    assert!(store.head().unwrap().is_some());
+    let orphan = centraid_media::sealed::seal_blob_chunk(&rig.keys, b"an old orphan").unwrap();
+    let prefix = centraid_media::sealed::seal_blob_chunk(
+        &rig.keys,
+        &film[..centraid_media::sealed::CHUNK_BYTES],
+    )
+    .unwrap();
+    store
+        .bundle(&[
+            centraid_vault::backup::store::Outgoing::of(orphan.name, orphan.object),
+            centraid_vault::backup::store::Outgoing::of(prefix.name, prefix.object),
+        ])
+        .unwrap();
+    let later = T0 + 8 * 86_400_000;
+    store.set_clock_ms(later);
+    let env = rig.env(later);
+    for _ in 0..64 {
+        match retention::collect(&env, &store).unwrap() {
+            Collected::Pending { .. } => continue,
+            Collected::Done { .. } => {
+                assert_eq!(
+                    store.exists(&[orphan.name, prefix.name]).unwrap(),
+                    [orphan.name]
+                );
+                return;
+            }
+            Collected::Doubt(reason) => panic!("excluded video blocks all retention: {reason}"),
+        }
+    }
+    panic!("collection did not finish");
+}
+
+#[test]
+fn unchanged_transfer_rule_does_constant_work() {
+    fn changes(count: u8) -> u64 {
+        let rig = Rig::new("unchanged-policy");
+        for n in 0..count {
+            video(&rig, &[n; 64]);
+        }
+        rig.snapshot(T0);
+        rig.state.set_exclude_videos(false).unwrap();
+        let before = rig.state.connection().total_changes();
+        rig.state.set_exclude_videos(false).unwrap();
+        rig.state.connection().total_changes() - before
+    }
+    assert_eq!(
+        (changes(1), changes(10)),
+        (0, 0),
+        "unchanged Include videos must not write the ledger"
+    );
+}

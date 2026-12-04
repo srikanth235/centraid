@@ -460,3 +460,36 @@ fn after_the_first_backup_the_same_phone_shows_its_24_words() {
     assert_eq!(state.words[0].word, "abandon");
     assert_eq!(state.words[23].word, "art");
 }
+
+#[test]
+fn journey_first_backup_without_manual_action() {
+    let gateway = gateway();
+    let dir = scratch();
+    let id = lay_down(&dir, "a", "Home");
+    let mut phone = launched(&dir, &id, FakeShell::default());
+    let core = phone.shelf.core_of(&id).expect("the vault is open");
+    phone
+        .driver
+        .call(wire::screen_request::Kind::ShellFact(wire::ShellFact {
+            fact: Some(wire::shell_fact::Fact::Link(wire::LinkChanged {
+                online: true,
+                metered: false,
+                charging: true,
+                metered_known: true,
+                charging_known: true,
+            })),
+        }));
+    assert!(status(&core).last_snapshot_ms.is_none());
+    pair(&mut phone, &gateway.payload());
+    until(&mut phone, |_| {
+        let s = status(&core);
+        if s.last_snapshot_ms.is_some() && s.pending_bytes == 0 {
+            Look::Ready(())
+        } else {
+            Look::Idle(format!(
+                "first backup still waiting, pending {}",
+                s.pending_bytes
+            ))
+        }
+    });
+}

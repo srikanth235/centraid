@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 
-use centraid_media::sealed::{self, Class, Name, RecordsRef as Ref};
+use centraid_media::sealed::{self, Class, Name, PlaintextHash, RecordsRef as Ref};
+use rusqlite::OptionalExtension as _;
 
 use super::engine::{Env, UNDO_KEEP_MS};
 use super::store::{NAMES_PER_CALL, SnapshotEntry, Store, StoreError, delete_all};
@@ -168,8 +169,73 @@ fn keep_partial(env: &Env<'_>) -> Result<()> {
     Ok(())
 }
 
+fn keep_manifest(env: &Env<'_>, name: &Name, manifest: sealed::BlobManifest) -> Result<()> {
+    env.state.transaction(|state| {
+        for hash in manifest.chunk_hashes {
+            keep_name(state, &sealed::chunk_name(env.keys, &hash))?;
+        }
+        state.connection().execute(
+            "UPDATE gc_queue SET done=1,local_frontier=NULL WHERE name=?1",
+            [name.as_bytes().as_slice()],
+        )?;
+        Ok(())
+    })
+}
+
+fn keep_excluded_local_chunk(
+    env: &Env<'_>,
+    name: &Name,
+    hash: &PlaintextHash,
+    size: u64,
+) -> Result<Collected> {
+    use super::content::frontier::Frontier;
+    let saved: Option<Vec<u8>> = env.state.connection().query_row(
+        "SELECT local_frontier FROM gc_queue WHERE name=?1",
+        [name.as_bytes().as_slice()],
+        |row| row.get(0),
+    )?;
+    let mut frontier = saved
+        .as_deref()
+        .map(Frontier::decode)
+        .transpose()?
+        .unwrap_or_default();
+    let chunk_bytes = sealed::CHUNK_BYTES as u64;
+    let remaining = size.saturating_sub(frontier.len());
+    let Some(chunk) = env
+        .read_local_chunk(hash, frontier.len() / chunk_bytes)?
+        .filter(|chunk| chunk.len() as u64 == remaining.min(chunk_bytes) && remaining != 0)
+    else {
+        return Ok(Collected::Doubt(
+            "a kept file has no readable copy".to_owned(),
+        ));
+    };
+    let chunk_hash = frontier.push_chunk(&chunk)?;
+    let done = frontier.len() == size;
+    if done && frontier.finalize() != *hash.as_bytes() {
+        env.state.connection().execute(
+            "UPDATE gc_queue SET local_frontier=NULL WHERE name=?1",
+            [name.as_bytes().as_slice()],
+        )?;
+        return Ok(Collected::Doubt(
+            "a kept file no longer matches its hash".to_owned(),
+        ));
+    }
+    env.state.transaction(|state| {
+        keep_name(state, &sealed::chunk_name(env.keys, &chunk_hash))?;
+        state.connection().execute(
+            "UPDATE gc_queue SET done=?2,local_frontier=?3 WHERE name=?1",
+            rusqlite::params![
+                name.as_bytes().as_slice(),
+                done,
+                if done { None } else { Some(frontier.encode()?) }
+            ],
+        )?;
+        Ok(())
+    })?;
+    Ok(Collected::Pending { processed: 1 })
+}
+
 pub fn collect(env: &Env<'_>, store: &dyn Store) -> Result<Collected> {
-    use rusqlite::OptionalExtension as _;
     let Some(gateway) = env.state.gateway(store.gateway_id())? else {
         return Err(invariant("collecting an unpaired gateway"));
     };
@@ -326,37 +392,42 @@ pub fn collect(env: &Env<'_>, store: &dyn Store) -> Result<Collected> {
                     hash.try_into()
                         .map_err(|_| invariant("a collection blob hash is malformed"))?,
                 );
+                let size = u64::try_from(size).map_err(|_| invariant("a blob size is negative"))?;
                 let manifest = match store.get_owned(&name) {
-                    Ok(object) => match sealed::open_blob_manifest_owned(
-                        env.keys,
-                        &hash,
-                        u64::try_from(size).map_err(|_| invariant("a blob size is negative"))?,
-                        object,
-                    ) {
-                        Ok(manifest) => Some(manifest),
-                        Err(error) => return Ok(Collected::Doubt(error.to_string())),
-                    },
-                    Err(StoreError::Missing(_) | StoreError::Damaged(_)) => {
+                    Ok(object) => {
+                        match sealed::open_blob_manifest_owned(env.keys, &hash, size, object) {
+                            Ok(manifest) => manifest,
+                            Err(error) => return Ok(Collected::Doubt(error.to_string())),
+                        }
+                    }
+                    Err(StoreError::Missing(_)) => {
+                        if let Some(manifest) = env
+                            .state
+                            .blob_manifest(&hash)?
+                            .filter(|m| m.total_size == size)
+                        {
+                            manifest
+                        } else if env
+                            .state
+                            .blob_row(&hash)?
+                            .is_some_and(|row| !row.must_backup && row.size == size)
+                        {
+                            // Protect every possible chunk before sweeping, even when the manifest never arrived.
+                            return keep_excluded_local_chunk(env, &name, &hash, size);
+                        } else {
+                            return Ok(Collected::Doubt(
+                                "a kept large blob has no authenticated manifest".into(),
+                            ));
+                        }
+                    }
+                    Err(StoreError::Damaged(_)) => {
                         return Ok(Collected::Doubt(
-                            "a kept large blob has no authenticated manifest".into(),
+                            "a kept large blob has a damaged manifest".into(),
                         ));
                     }
                     Err(error) => return Err(error.into()),
                 };
-                if let Some(manifest) = manifest {
-                    env.state.transaction(|state| {
-                        for hash in manifest.chunk_hashes {
-                            keep_name(state, &sealed::chunk_name(env.keys, &hash))?;
-                        }
-                        state.connection().execute(
-                            "UPDATE gc_queue SET done=1 WHERE name=?1",
-                            [name.as_bytes().as_slice()],
-                        )?;
-                        Ok(())
-                    })?;
-                } else {
-                    return Ok(Collected::Doubt("a kept large blob has no manifest".into()));
-                }
+                keep_manifest(env, &name, manifest)?;
             }
         }
         return Ok(Collected::Pending { processed });

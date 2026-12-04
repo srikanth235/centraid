@@ -160,6 +160,10 @@ CREATE TABLE sync_stats (
  forbid_metered INTEGER NOT NULL DEFAULT 0 CHECK (forbid_metered >= 0),
  os_pending INTEGER NOT NULL DEFAULT 0 CHECK (os_pending >= 0),
  local_count INTEGER NOT NULL DEFAULT 0 CHECK(local_count>=0),
+ waiting_wifi INTEGER NOT NULL DEFAULT 0 CHECK(waiting_wifi>=0),
+ waiting_direct INTEGER NOT NULL DEFAULT 0 CHECK(waiting_direct>=0),
+ waiting_cloud INTEGER NOT NULL DEFAULT 0 CHECK(waiting_cloud>=0),
+ waiting_unreadable INTEGER NOT NULL DEFAULT 0 CHECK(waiting_unreadable>=0),
  excluded_count INTEGER NOT NULL DEFAULT 0 CHECK (excluded_count >= 0),
  excluded_bytes INTEGER NOT NULL DEFAULT 0 CHECK (excluded_bytes >= 0)
 ) STRICT;
@@ -170,7 +174,11 @@ CREATE TRIGGER blob_state_stats_insert AFTER INSERT ON blob_state BEGIN
  total_bytes=total_bytes+new.size*new.must_backup,
  held_bytes=held_bytes+new.size*new.must_backup*new.gateway_confirmed,
  forbid_metered=forbid_metered+new.must_backup*new.forbid_metered*(1-new.gateway_confirmed),
- os_pending=os_pending+new.must_backup*(1-new.gateway_confirmed)*(new.source_kind=1),
+ os_pending=os_pending+new.must_backup*(1-new.gateway_confirmed)*(new.source_kind=1 AND new.wait_reason IN(0,4)),
+ waiting_wifi=waiting_wifi+new.must_backup*(1-new.gateway_confirmed)*(new.wait_reason=10),
+ waiting_direct=waiting_direct+new.must_backup*(1-new.gateway_confirmed)*(new.wait_reason=11),
+ waiting_cloud=waiting_cloud+new.must_backup*(1-new.gateway_confirmed)*(new.wait_reason=2),
+ waiting_unreadable=waiting_unreadable+new.must_backup*(1-new.gateway_confirmed)*(new.wait_reason=1),
  local_count=local_count+new.must_backup*(new.source_kind<>2),
  excluded_count=excluded_count+(1-new.must_backup),
  excluded_bytes=excluded_bytes+new.size*(1-new.must_backup) WHERE tier=new.tier;
@@ -181,7 +189,11 @@ CREATE TRIGGER blob_state_stats_delete AFTER DELETE ON blob_state BEGIN
  total_bytes=total_bytes-old.size*old.must_backup,
  held_bytes=held_bytes-old.size*old.must_backup*old.gateway_confirmed,
  forbid_metered=forbid_metered-old.must_backup*old.forbid_metered*(1-old.gateway_confirmed),
- os_pending=os_pending-old.must_backup*(1-old.gateway_confirmed)*(old.source_kind=1),
+ os_pending=os_pending-old.must_backup*(1-old.gateway_confirmed)*(old.source_kind=1 AND old.wait_reason IN(0,4)),
+ waiting_wifi=waiting_wifi-old.must_backup*(1-old.gateway_confirmed)*(old.wait_reason=10),
+ waiting_direct=waiting_direct-old.must_backup*(1-old.gateway_confirmed)*(old.wait_reason=11),
+ waiting_cloud=waiting_cloud-old.must_backup*(1-old.gateway_confirmed)*(old.wait_reason=2),
+ waiting_unreadable=waiting_unreadable-old.must_backup*(1-old.gateway_confirmed)*(old.wait_reason=1),
  local_count=local_count-old.must_backup*(old.source_kind<>2),
  excluded_count=excluded_count-(1-old.must_backup),
  excluded_bytes=excluded_bytes-old.size*(1-old.must_backup) WHERE tier=old.tier;
@@ -192,7 +204,11 @@ CREATE TRIGGER blob_state_stats_update AFTER UPDATE ON blob_state BEGIN
  total_bytes=total_bytes-old.size*old.must_backup,
  held_bytes=held_bytes-old.size*old.must_backup*old.gateway_confirmed,
  forbid_metered=forbid_metered-old.must_backup*old.forbid_metered*(1-old.gateway_confirmed),
- os_pending=os_pending-old.must_backup*(1-old.gateway_confirmed)*(old.source_kind=1),
+ os_pending=os_pending-old.must_backup*(1-old.gateway_confirmed)*(old.source_kind=1 AND old.wait_reason IN(0,4)),
+ waiting_wifi=waiting_wifi-old.must_backup*(1-old.gateway_confirmed)*(old.wait_reason=10),
+ waiting_direct=waiting_direct-old.must_backup*(1-old.gateway_confirmed)*(old.wait_reason=11),
+ waiting_cloud=waiting_cloud-old.must_backup*(1-old.gateway_confirmed)*(old.wait_reason=2),
+ waiting_unreadable=waiting_unreadable-old.must_backup*(1-old.gateway_confirmed)*(old.wait_reason=1),
  local_count=local_count-old.must_backup*(old.source_kind<>2),
  excluded_count=excluded_count-(1-old.must_backup),
  excluded_bytes=excluded_bytes-old.size*(1-old.must_backup) WHERE tier=old.tier;
@@ -201,7 +217,11 @@ CREATE TRIGGER blob_state_stats_update AFTER UPDATE ON blob_state BEGIN
  total_bytes=total_bytes+new.size*new.must_backup,
  held_bytes=held_bytes+new.size*new.must_backup*new.gateway_confirmed,
  forbid_metered=forbid_metered+new.must_backup*new.forbid_metered*(1-new.gateway_confirmed),
- os_pending=os_pending+new.must_backup*(1-new.gateway_confirmed)*(new.source_kind=1),
+ os_pending=os_pending+new.must_backup*(1-new.gateway_confirmed)*(new.source_kind=1 AND new.wait_reason IN(0,4)),
+ waiting_wifi=waiting_wifi+new.must_backup*(1-new.gateway_confirmed)*(new.wait_reason=10),
+ waiting_direct=waiting_direct+new.must_backup*(1-new.gateway_confirmed)*(new.wait_reason=11),
+ waiting_cloud=waiting_cloud+new.must_backup*(1-new.gateway_confirmed)*(new.wait_reason=2),
+ waiting_unreadable=waiting_unreadable+new.must_backup*(1-new.gateway_confirmed)*(new.wait_reason=1),
  local_count=local_count+new.must_backup*(new.source_kind<>2),
  excluded_count=excluded_count+(1-new.must_backup),
  excluded_bytes=excluded_bytes+new.size*(1-new.must_backup) WHERE tier=new.tier;
@@ -266,8 +286,37 @@ END;
 CREATE TRIGGER discovery_stats_update AFTER UPDATE OF state,is_video ON discovery_candidate BEGIN
  UPDATE sync_meta SET discovery_pending=discovery_pending+(new.state=0)-(old.state=0),discovery_video_pending=discovery_video_pending+(new.state=0)*new.is_video-(old.state=0)*old.is_video WHERE id=1;
 END;
+CREATE INDEX idx_discovery_retry ON discovery_candidate(retry_after_ms)
+ WHERE state=0 AND retry_after_ms>0;
+CREATE INDEX idx_discovery_cloud ON discovery_candidate(origin_id,external_id)
+ WHERE state=0 AND wait_reason=2;
+CREATE TABLE discovery_wait_counts (
+ is_video INTEGER NOT NULL CHECK(is_video IN(0,1)),
+ wait_reason INTEGER NOT NULL CHECK(wait_reason IN(1,2)),
+ count INTEGER NOT NULL DEFAULT 0 CHECK(count>=0),
+ PRIMARY KEY(is_video,wait_reason)
+) STRICT, WITHOUT ROWID;
+INSERT INTO discovery_wait_counts(is_video,wait_reason) VALUES(0,1),(0,2),(1,1),(1,2);
+CREATE TRIGGER discovery_wait_insert AFTER INSERT ON discovery_candidate WHEN new.state=0 BEGIN
+ UPDATE discovery_wait_counts SET count=count+1 WHERE is_video=new.is_video AND wait_reason=new.wait_reason;
+END;
+CREATE TRIGGER discovery_wait_delete AFTER DELETE ON discovery_candidate WHEN old.state=0 BEGIN
+ UPDATE discovery_wait_counts SET count=count-1 WHERE is_video=old.is_video AND wait_reason=old.wait_reason;
+END;
+CREATE TRIGGER discovery_wait_update AFTER UPDATE OF state,is_video,wait_reason ON discovery_candidate
+ WHEN (old.state,old.is_video,old.wait_reason)<>(new.state,new.is_video,new.wait_reason) BEGIN
+ UPDATE discovery_wait_counts SET count=count-1 WHERE old.state=0 AND is_video=old.is_video AND wait_reason=old.wait_reason;
+ UPDATE discovery_wait_counts SET count=count+1 WHERE new.state=0 AND is_video=new.is_video AND wait_reason=new.wait_reason;
+END;
 CREATE INDEX idx_restore_ready ON blob_state(tier,-priority_ts_ms,hash)
  WHERE source_kind=2 AND must_backup=1 AND restore_pending=1;
+CREATE INDEX idx_restore_cellular ON blob_state(tier,-priority_ts_ms,hash)
+ WHERE source_kind=2 AND must_backup=1 AND restore_pending=1 AND (tier=0 OR forbid_metered=0);
+CREATE INDEX idx_restore_pending ON blob_state(hash)
+ WHERE source_kind=2 AND restore_pending=1;
+CREATE TABLE checked_blob (
+ hash BLOB PRIMARY KEY CHECK(length(hash)=32)
+) STRICT, WITHOUT ROWID;
 CREATE TABLE discovery_part (
  source_key TEXT NOT NULL,
  version_token TEXT NOT NULL,
@@ -309,6 +358,7 @@ CREATE TABLE gc_queue (
  reference BLOB CHECK(reference IS NULL OR length(reference)=69),
  blob_hash BLOB CHECK(blob_hash IS NULL OR length(blob_hash)=32),
  blob_size INTEGER CHECK(blob_size IS NULL OR blob_size>4194304),
+ local_frontier BLOB,
  done INTEGER NOT NULL DEFAULT 0 CHECK(done IN(0,1)),
  CHECK((reference IS NOT NULL) <> (blob_hash IS NOT NULL))
 ) STRICT, WITHOUT ROWID;

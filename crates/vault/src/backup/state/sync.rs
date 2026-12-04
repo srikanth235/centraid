@@ -48,6 +48,10 @@ pub struct TierStatus {
     pub forbid_metered: u64,
     pub os_pending: u64,
     pub local_count: u64,
+    pub waiting_wifi: u64,
+    pub waiting_direct: u64,
+    pub waiting_cloud: u64,
+    pub waiting_unreadable: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +67,8 @@ pub struct BlobStatus {
     pub excluded_count: u64,
     pub excluded_bytes: u64,
     pub discovery_pending: u64,
+    pub discovery_cloud: u64,
+    pub discovery_unreadable: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -499,7 +505,7 @@ impl DeviceState {
 
     pub fn blob_status(&self) -> Result<BlobStatus> {
         let mut out = BlobStatus::default();
-        let mut statement=self.connection.prepare("SELECT tier,total,held,total_bytes,held_bytes,forbid_metered,excluded_count,excluded_bytes,os_pending,local_count FROM sync_stats ORDER BY tier")?;
+        let mut statement=self.connection.prepare("SELECT tier,total,held,total_bytes,held_bytes,forbid_metered,excluded_count,excluded_bytes,os_pending,local_count,waiting_wifi,waiting_direct,waiting_cloud,waiting_unreadable FROM sync_stats ORDER BY tier")?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let tier = usize::from(row.get::<_, u8>(0)?);
@@ -515,6 +521,10 @@ impl DeviceState {
                 oldest_pending_ms: None,
                 os_pending: unsigned(row.get(8)?),
                 local_count: unsigned(row.get(9)?),
+                waiting_wifi: unsigned(row.get(10)?),
+                waiting_direct: unsigned(row.get(11)?),
+                waiting_cloud: unsigned(row.get(12)?),
+                waiting_unreadable: unsigned(row.get(13)?),
             };
             out.excluded_count += unsigned(row.get(6)?);
             out.excluded_bytes += unsigned(row.get(7)?);
@@ -525,6 +535,12 @@ impl DeviceState {
             [],
             |r| r.get(0),
         )?);
+        (out.discovery_cloud, out.discovery_unreadable) = self.connection.query_row(
+            "SELECT COALESCE(sum(count) FILTER(WHERE wait_reason=2),0),
+                    COALESCE(sum(count) FILTER(WHERE wait_reason=1),0)
+             FROM discovery_wait_counts WHERE is_video=0 OR (SELECT exclude_videos FROM sync_meta WHERE id=1)=0",
+            [], |row| Ok((unsigned(row.get(0)?), unsigned(row.get(1)?))),
+        )?;
         Ok(out)
     }
 
@@ -1176,6 +1192,27 @@ impl DeviceState {
         Ok(out)
     }
 
+    pub fn eligible_restore_blobs(
+        &self,
+        photos: bool,
+        videos: bool,
+        limit: u32,
+    ) -> Result<Vec<BlobRow>> {
+        let eligibility = match (photos, videos) {
+            (_, true) => "",
+            (true, false) => "AND (tier=0 OR forbid_metered=0)",
+            (false, false) => "AND tier=0",
+        };
+        let mut stmt = self.connection.prepare(&format!(
+            "SELECT hash,size,tier,must_backup,forbid_metered,priority_ts_ms,gateway_confirmed,source_kind,os_locator,wait_reason,retry_after_ms,attempts
+             FROM blob_state WHERE source_kind=2 AND must_backup=1 AND restore_pending=1 {eligibility}
+             ORDER BY tier,-priority_ts_ms,hash LIMIT ?1",
+        ))?;
+        Ok(stmt
+            .query_map([limit.min(500)], read_blob_row)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn mark_restore_sources(&self) -> Result<()> {
         self.transaction(|state| {
             state.connection.execute(
@@ -1277,12 +1314,10 @@ impl DeviceState {
                 .query_map([], |r| hash_column(r, 0))?
                 .collect::<rusqlite::Result<_>>()?
         };
-        self.transaction(|state| {
-            for hash in hashes {
-                refresh_policy(&state.connection, &hash)?;
-            }
-            Ok(())
-        })
+        for hash in hashes {
+            refresh_policy(&self.connection, &hash)?;
+        }
+        Ok(())
     }
 
     pub fn discovery_sources_for_hash(
@@ -1426,13 +1461,20 @@ impl DeviceState {
 
     pub fn os_refs_after(&self, after: &str, limit: u32) -> Result<Vec<String>> {
         let mut statement = self.connection.prepare(
-            "SELECT ref FROM local_bytes WHERE source='os' AND ref>?1 ORDER BY ref LIMIT 1",
+            "SELECT reference FROM (
+                SELECT ref AS reference FROM (SELECT ref FROM local_bytes WHERE source='os' AND ref>?1 ORDER BY ref LIMIT 1)
+                UNION ALL
+                SELECT external_id FROM (SELECT external_id FROM discovery_candidate
+                  WHERE origin_id=?2 AND state=0 AND external_id>?1 ORDER BY external_id LIMIT 1)
+             ) ORDER BY reference LIMIT 1",
         )?;
+        let origin = blake3::hash(b"camera-roll");
+        let origin_id = &origin.as_bytes()[..16];
         let mut refs = Vec::with_capacity(limit.min(500) as usize);
         let mut cursor = after.to_owned();
         for _ in 0..limit.min(500) {
             let next: Option<String> = statement
-                .query_row([&cursor], |row| row.get(0))
+                .query_row(params![cursor, origin_id], |row| row.get(0))
                 .optional()?;
             let Some(next) = next else { break };
             cursor.clone_from(&next);
@@ -1448,7 +1490,17 @@ impl DeviceState {
 
 impl DeviceState {
     pub fn retry_discovery_candidates(&self, now_ms: u64, unmetered: bool) -> Result<()> {
-        self.connection.execute("UPDATE discovery_candidate SET wait_reason=0,retry_after_ms=0 WHERE state=0 AND (retry_after_ms>0 AND retry_after_ms<=?1 OR wait_reason=2 AND ?2)",params![signed(now_ms),unmetered])?;
+        self.connection.execute(
+            "UPDATE discovery_candidate SET wait_reason=0,retry_after_ms=0
+             WHERE state=0 AND retry_after_ms>0 AND retry_after_ms<=?1",
+            [signed(now_ms)],
+        )?;
+        if unmetered {
+            self.connection.execute(
+                "UPDATE discovery_candidate SET wait_reason=0,retry_after_ms=0 WHERE state=0 AND wait_reason=2",
+                [],
+            )?;
+        }
         Ok(())
     }
 }
@@ -1583,6 +1635,15 @@ impl DeviceState {
         let mut sources = vec![source_key.clone()];
         sources.extend(roles.into_iter().map(|role| format!("{source_key}#{role}")));
         Ok(sources)
+    }
+
+    pub fn pending_discovery_ids(&self, origin: &[u8; 16]) -> Result<Vec<String>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT external_id FROM discovery_candidate WHERE origin_id=?1 AND state=0 ORDER BY external_id LIMIT 500",
+        )?;
+        Ok(stmt
+            .query_map([origin.as_slice()], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn cancel_discovery_candidate(&self, origin: &[u8; 16], external_id: &str) -> Result<()> {

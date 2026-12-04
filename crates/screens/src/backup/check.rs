@@ -41,6 +41,8 @@ pub fn build(_route: &wire::Route, secrets: &VaultSecrets) -> Option<Box<dyn Scr
 struct Done {
     devices: Vec<wire::DeviceCheck>,
     at_ms: i64,
+    waiting: u64,
+    excludes_videos: bool,
 }
 
 /// `backup.check`'s machine.
@@ -52,6 +54,7 @@ pub struct Check {
     /// The core could not do the check (or answered nothing): said as a failure with Retry, never
     /// as "Not checked".
     failed: bool,
+    excludes_videos: bool,
     /// What the last check that opened a backup found, kept in the device store so the page and
     /// Backup's row still say it after the page closes.
     kept: Option<KeptCheck>,
@@ -71,7 +74,12 @@ impl Check {
     pub(super) fn resting(paired: bool, found: Option<(Vec<wire::DeviceCheck>, i64)>) -> Self {
         let mut page = Self::new(VaultSecrets::new());
         page.paired = Some(paired);
-        page.done = found.map(|(devices, at_ms)| Done { devices, at_ms });
+        page.done = found.map(|(devices, at_ms)| Done {
+            devices,
+            at_ms,
+            waiting: 0,
+            excludes_videos: false,
+        });
         page
     }
 
@@ -117,6 +125,7 @@ impl Check {
             progress: None,
             done: None,
             failed: false,
+            excludes_videos: false,
             kept: None,
             paired: None,
             paired_since: None,
@@ -161,6 +170,7 @@ impl Check {
         let facts = self.secrets.conductor().facts();
         self.running = true;
         self.failed = false;
+        self.excludes_videos = !rules.include_videos || facts.link.metered.unwrap_or(true);
         self.progress = None;
         ctx.vault_async(
             JOB,
@@ -224,9 +234,20 @@ impl Check {
         };
         self.failed = false;
         let at_ms = Self::now_ms();
+        let waiting = super::reading::load(ctx).data().map_or(0, |standing| {
+            let reading = &standing.reading;
+            reading.discovery_pending
+                + reading
+                    .class(wire::BackupClass::Originals)
+                    .map_or(0, |originals| {
+                        originals.total.saturating_sub(originals.held)
+                    })
+        });
         self.done = Some(Done {
             devices: answer.devices,
             at_ms,
+            waiting,
+            excludes_videos: self.excludes_videos,
         });
         // A VERDICT IS KEPT only when a backup was actually opened: a device that did not answer
         // says nothing about whether a backup restores, so it must not replace what was found.
@@ -447,6 +468,17 @@ impl Check {
         match (&self.done, self.paired) {
             (Some(done), _) => {
                 state.heading = words::check_heading_result(locale);
+                if done.waiting > 0 {
+                    state.intro.push(' ');
+                    state.intro.push_str(&fill(
+                        &words::check_waiting(locale, done.waiting),
+                        &[("count", &line::grouped(done.waiting))],
+                    ));
+                }
+                if done.excludes_videos {
+                    state.intro.push(' ');
+                    state.intro.push_str(&words::check_videos_excluded(locale));
+                }
                 state.rows = done.devices.iter().map(|d| Self::row(ctx, d)).collect();
                 let any_checked = done
                     .devices
@@ -465,7 +497,7 @@ impl Check {
                 });
                 state.action_label = words::check_again(locale);
                 state.action = wire::BackupCheckAction::Check as i32;
-                if self.owes() {
+                if self.owes() || done.waiting > 0 {
                     state.back_up_now_label = crate::strings::backup::backup_now(locale);
                 }
             }

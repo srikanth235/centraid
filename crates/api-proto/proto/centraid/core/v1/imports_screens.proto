@@ -26,6 +26,7 @@ message NeededBytes {
   bool allow_network = 11;
   uint64 quantum_bytes = 12;
   uint32 stream_lane = 13;
+  bool derivatives_only = 14;
 }
 
 // ---------------------------------------------------------------------------

@@ -215,6 +215,7 @@ message DrainResponse {
   // WHAT IS BACKED UP, PER CLASS (#1209, §6.6), least advanced gateway first: records,
   // thumbnails, originals.
   repeated ClassStatus classes = 9;
+  bool restore_more = 10;
 }
 
 // The three classes of what a gateway is owed (#1209, `contracts/backup/spec.md` §2): the
@@ -301,6 +302,7 @@ message NeedBytes {
   bool allow_network = 11;
   uint64 quantum_bytes = 12;
   uint32 stream_lane = 13;
+  bool derivatives_only = 14;
 }
 
 // ------------------------------------------------------------------- pair --
@@ -698,6 +700,7 @@ enum WaitReason {
   WAIT_REASON_REFUSED_OTHER = 13;
   // Connected via relay; originals wait for a direct connection.
   WAIT_REASON_RELAYED = 14;
+  WAIT_REASON_LIBRARY_UNREADABLE = 15;
 }
 
 // ----------------------------------------------------------- destinations --

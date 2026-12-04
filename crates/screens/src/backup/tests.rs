@@ -1894,7 +1894,7 @@ fn in_this_backup_has_one_row_per_class_in_the_order_records_previews_originals(
         drawn,
         [
             ("Records", "Last backup 2 minutes ago", "Backed up"),
-            ("Photo previews", "1,240 photos", "Backed up"),
+            ("Photo previews", "1,240 previews", "Backed up"),
             (
                 "Photos and files",
                 "1,282 photos and files \u{b7} 5.0 GB",
@@ -1950,14 +1950,14 @@ fn a_class_row_says_what_waits_and_never_more_than_was_acknowledged() {
     );
     assert_eq!(data.apps[1].status, "Backed up");
 
-    // PREVIEWS COUNT THEIR OWN: "1,056 of 1,240 photos", waiting for the device, or for room.
+    // PREVIEWS COUNT THEIR OWN: "1,056 of 1,240 previews", waiting for the device, or for room.
     let previews = Page::open(with_classes(vec![
         class(C::Records, true, 0, 0, &[]),
         class(C::Thumbnails, false, 1_240, 1_056, &[(W::Gateway, 184)]),
         class(C::Originals, false, 1_282, 1_070, &[(W::NoRoom, 212)]),
     ]))
     .data();
-    assert_eq!(previews.apps[1].detail, "1,056 of 1,240 photos");
+    assert_eq!(previews.apps[1].detail, "1,056 of 1,240 previews");
     assert_eq!(previews.apps[1].note, "184 waiting for your backup device");
     assert_eq!(previews.apps[2].note, "212 waiting for space on this phone");
 }
@@ -1985,7 +1985,7 @@ fn the_paired_device_reports_its_missing_files_and_their_reasons() {
     .data();
     assert_eq!(data.apps[0].status, "Backed up");
     let previews = &data.apps[1];
-    assert_eq!(previews.detail, "1,056 of 1,240 photos");
+    assert_eq!(previews.detail, "1,056 of 1,240 previews");
     assert_eq!(previews.note, "184 waiting for your backup device");
     assert_eq!(
         (previews.status.as_str(), previews.waiting),

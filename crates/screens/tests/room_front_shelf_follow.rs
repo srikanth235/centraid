@@ -198,3 +198,52 @@ fn a_late_contacts_pass_cannot_cross_vaults_and_returning_reasks() {
         "returning A has a fresh ask instead of a stuck one"
     );
 }
+
+#[test]
+fn cold_launch_resumes_connected_photos() {
+    let dir = scratch();
+    let id = lay_down(&dir, "a", "Home");
+    let request = |verb: wire::FollowVerb| wire::FollowRequest {
+        verb: verb as i32,
+        system: "camera_roll".into(),
+        ..Default::default()
+    };
+    let mut phone = Phone::standard(&dir);
+    phone.keep_seed();
+    phone.record_index(&id, 0);
+    phone.launch();
+    assert!(phone.shelf.core_of(&id).is_some());
+    let h = &phone.driver.handle;
+    assert_eq!(follow(h, request(wire::FollowVerb::Enrol)).asked, 1);
+    let ask = loop {
+        if let Some(wire::event::Kind::Effect(e)) = h
+            .next_event(Duration::from_millis(100))
+            .unwrap()
+            .expect("a camera read")
+            .kind
+            && matches!(&e.kind,Some(wire::shell_effect::Kind::StoreRead(read)) if read.system=="camera_roll")
+        {
+            break e;
+        }
+    };
+    let reply = follow(h,wire::FollowRequest {
+        grant:wire::FollowGrant::Granted as i32,ask_id:ask.effect_id,
+        input_json:json!({"origin":{"ref":"camera-roll","label":"Photos","cursor":"initial"},"records":[],"metadata_only":true,"complete":true,"has_more":false}).to_string(),
+        ..request(wire::FollowVerb::Pass)
+    });
+    assert!(!reply.declined && !reply.stale);
+    let shell = phone.shell.clone();
+    drop(phone);
+    let mut phone = Phone::standard(&dir);
+    phone.shell = shell;
+    phone.launch();
+    assert!(phone.shelf.core_of(&id).is_some());
+    let s = follow(&phone.driver.handle, request(wire::FollowVerb::Status))
+        .status
+        .unwrap();
+    assert!(s.enrolled);
+    assert!(
+        s.asking,
+        "connected Photos should be asked for changes after a cold launch"
+    );
+}

@@ -22,7 +22,7 @@ import kotlinx.coroutines.CancellationException
  */
 internal object RollDeletions {
     private const val PAGE = 100
-    private const val MAX_PAGES = 50
+    private const val MAX_PAGES = 5
 
     /** Whether this phone grants the whole library (images and video), not a picked selection. */
     internal fun hasFullAccess(sdk: Int, granted: (String) -> Boolean): Boolean =
@@ -35,10 +35,12 @@ internal object RollDeletions {
     /**
      * The refs of every page `known` yields that `present` does not list. `known(after)` answers a
      * page and the cursor of the next (empty at the end); `present(refs)` answers the subset of
-     * [refs] the library holds, or throws. Anything that throws, or a walk longer than its bound,
-     * answers nothing at all.
+     * [refs] the library holds, or throws. A failed query
+     * answers nothing for the batch. A successful batch returns the next cursor or the end.
      */
-    internal data class Scan(val gone: List<String>, val complete: Boolean)
+    internal data class Scan(val gone: List<String>, val next: String?) {
+        val complete: Boolean get() = next == ""
+    }
 
     internal suspend fun absent(
         fullAccess: Boolean,
@@ -50,38 +52,43 @@ internal object RollDeletions {
         fullAccess: Boolean,
         known: suspend (after: String) -> Pair<List<String>, String>?,
         present: (List<String>) -> Set<String>,
+        start: String = "",
     ): Scan {
-        if (!fullAccess) return Scan(emptyList(), false)
+        if (!fullAccess) return Scan(emptyList(), null)
         val gone = ArrayList<String>()
-        var after = ""
-        var pages = 0
-        while (true) {
-            if (++pages > MAX_PAGES) return Scan(emptyList(), false)
-            val (refs, next) = known(after) ?: return Scan(emptyList(), false)
+        var after = start
+        repeat(MAX_PAGES) {
+            val (refs, next) = known(after) ?: return Scan(emptyList(), null)
             val held = try {
                 present(refs)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                return Scan(emptyList(), false)
+                return Scan(emptyList(), null)
             }
             gone += refs.filter { it !in held && LibraryRefs.row(it) != null }
-            if (next.isEmpty()) return Scan(gone, true)
+            if (next.isEmpty()) return Scan(gone, "")
+            if (next <= after) return Scan(emptyList(), null)
             after = next
         }
+        return Scan(gone, after)
     }
 
-    suspend fun scan(context: Context, core: CentraidCore): Scan =
-        scan(
-            fullAccess = hasFullAccess(Build.VERSION.SDK_INT) {
-                context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
-            },
+    suspend fun scan(context: Context, core: CentraidCore, start: String): Scan {
+        fun fullAccess() = hasFullAccess(Build.VERSION.SDK_INT) {
+            context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+        }
+        val scan = scan(
+            fullAccess = fullAccess(),
+            start = start,
             known = { after ->
                 val answer = core.call(Envelope(request = Request(roll_refs = RollRefsRequest(after = after, limit = PAGE))))
                 (answer as? CoreOutcome.Answered)?.value?.response?.roll_refs?.let { it.os_refs to it.next }
             },
             present = { refs -> presentIn(context, refs) },
         )
+        return if (fullAccess()) scan else Scan(emptyList(), null)
+    }
 
     /** The refs of [refs] MediaStore lists, one query per kind; a query that fails throws. */
     internal fun presentIn(context: Context, refs: List<String>): Set<String> {

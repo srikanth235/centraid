@@ -477,13 +477,22 @@ internal object LibraryRoll {
         return found.asset_id to Stage.hex(found.content_hash)
     }
 
-    suspend fun derivatives(context: Context, core: CentraidCore, ask: LibraryDerivatives, ownerVaultId: String = ""): Boolean {
+    suspend fun derivatives(
+        context: Context,
+        core: CentraidCore,
+        ask: LibraryDerivatives,
+        ownerVaultId: String = "",
+        version: String = "",
+    ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
         val uri = uriOf(ask.ref) ?: return false
+        fun current() = version.isEmpty() || assetsForRefs(context, listOf(ask.ref)).singleOrNull()?.versionToken == version
+        if (!current()) return false
         return derivatives(
             tiers = ask.tiers,
             render = { tier -> TIER_EDGES[tier]?.let { edge -> render(context, uri, edge) } },
             stage = { tier, jpeg ->
+                if (!current()) return@derivatives Stage.Outcome.Refused("")
                 Stage.stage(core, JPEG, jpeg.size.toLong(), ownerVaultId = ownerVaultId, forHash = ask.for_hash, tier = tier, read = Stage.slices(jpeg.inputStream()))
             },
         )

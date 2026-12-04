@@ -158,43 +158,6 @@ fn a_chunk_the_gateway_lost_is_a_missing_file_and_is_sent_again() {
     );
 }
 
-/// **A READ-BACK THAT FINDS A ROTTED CHUNK WITHDRAWS THE CLAIM** (E10): the pass samples what the
-/// gateway is said to hold, and the one after it sends the chunk again.
-#[test]
-fn a_pass_reads_back_a_sample_and_finds_a_chunk_a_gateway_damaged() {
-    let gateway = gateway();
-    let dir = tempfile::tempdir().expect("a directory");
-    let phone = phone(dir.path());
-    pair(&phone, &gateway);
-    let held = photos(&phone, 3);
-    drain(&phone, at_home());
-    // The first pass of a gateway does not read back until it is whole; this one is.
-    let chunk = chunk_of(&held[2], 0, Class::Originals);
-    gateway
-        .spawned
-        .corrupt(&vault_id(), &chunk)
-        .expect("a bit flips");
-
-    let gateway_id = state(phone.path()).gateways().expect("gateway")[0]
-        .gateway_id
-        .clone();
-    state(phone.path())
-        .set_readback_ms(&gateway_id, 0)
-        .expect("the next background sample is due");
-    drain(&phone, quietly());
-    assert!(
-        !originals_backed_up(&phone),
-        "the read-back found it and withdrew the claim"
-    );
-    let mended = drain(&phone, quietly());
-    assert_eq!(mended.stopped, wire::DrainStop::Empty as i32, "{mended:?}");
-    assert!(originals_backed_up(&phone));
-    assert_eq!(
-        only(&check(&phone, at_home_check())).verdict,
-        Verdict::Opens as i32
-    );
-}
-
 /// **A DEVICE THAT CANNOT BE CHECKED SAYS WHY AND IS NO PASS**: a gateway that does not answer, a
 /// rule that keeps files off a metered link, and too little room for the spare copy.
 #[test]

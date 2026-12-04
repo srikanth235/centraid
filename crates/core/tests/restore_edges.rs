@@ -941,7 +941,7 @@ fn after_a_restore_only_what_is_new_is_sent() {
     let landed = fetch(&photo_handle.content_hash);
     assert_eq!(landed.outcome, wire::FetchOutcome::AlreadyHeld as i32);
     assert!(
-        !phone.plane().originals_marker().exists(),
+        status(&phone).restoring.is_none(),
         "nothing is owed once every original is back"
     );
     // AN ORIGINAL THE PHONE DOES NOT HOLD COMES BACK BY ITS REF, as it was.
@@ -1628,10 +1628,6 @@ fn excluded_videos_and_absent_originals_still_clear_restoring() {
     assert!(
         status(&phone).restoring.is_none(),
         "restoring clears when only excluded videos and confirmed-absent originals remain"
-    );
-    assert!(
-        !phone.plane().originals_marker().exists(),
-        "originals marker is removed"
     );
     let bytes = centraid_blobs::ByteStore::open(path.with_extension("bytes")).expect("opens");
     assert!(

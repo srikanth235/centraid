@@ -813,7 +813,10 @@ pub(crate) fn run_cancellable(
             if !deadline_hit
                 && stops.is_empty()
                 && !handle.native_backup_stream_active()
-                && !plane.originals_marker().exists()
+                && state
+                    .restore_blob_page(None, 1)
+                    .map_err(plane_error)?
+                    .is_empty()
                 && (plane.notes(&reached.gateway.gateway_id).damaged
                     || readback_ms == 0
                     || now_ms.saturating_sub(readback_ms) >= COLLECT_EVERY_MS)
@@ -841,13 +844,15 @@ pub(crate) fn run_cancellable(
                     retention::Collected::Done { .. } => {
                         engine::housekeeping(&env, &[]).map_err(plane_error)?;
                         plane.note(&reached.gateway.gateway_id, |notes| {
-                            notes.collected_ms = now_ms
+                            notes.collected_ms = now_ms;
+                            notes.manifest_unreadable = false;
                         });
                     }
                     retention::Collected::Pending { .. } => {}
                     retention::Collected::Doubt(_) => {
                         plane.note(&reached.gateway.gateway_id, |notes| {
-                            notes.collected_ms = now_ms
+                            notes.collected_ms = now_ms;
+                            notes.manifest_unreadable = true;
                         });
                     }
                 }
@@ -866,7 +871,7 @@ pub(crate) fn run_cancellable(
     if !deadline_hit {
         super::sync_dirty_discovery_slots(plane, keyring, &state, runtime);
     }
-    if !deadline_hit && plane.originals_marker().exists() {
+    let restore_more = if !deadline_hit && !fleet.reached.is_empty() {
         super::fetch::bring_originals(
             handle,
             keyring,
@@ -875,12 +880,15 @@ pub(crate) fn run_cancellable(
             &|video| conditions.admits(Class::Originals, video),
             &|| deadline.is_some_and(|limit| started.elapsed() >= limit),
             ORIGINALS_PER_PASS,
-        )?;
-    }
+        )?
+    } else {
+        false
+    };
     state
         .retry_discovery_candidates(now_ms, retry_cloud)
         .map_err(plane_error)?;
-    let (need, plan) = need_bytes(handle, &state, &conditions)?;
+    let can_upload = !fleet.reached.is_empty() && stops.is_empty() && !deadline_hit;
+    let (need, plan) = need_bytes(handle, &state, &conditions, can_upload)?;
     handle.plan_library(plan);
     let status =
         handle.with_vault(|vault| status::backup_status(plane, Some(vault), Some(keyring)))?;
@@ -907,6 +915,7 @@ pub(crate) fn run_cancellable(
         waiting_bytes_parts: u32::try_from(need.len()).unwrap_or(u32::MAX),
         need_bytes: need,
         classes: status.classes,
+        restore_more,
     })
 }
 
@@ -934,12 +943,20 @@ fn need_bytes(
     handle: &Handle,
     state: &DeviceState,
     conditions: &Conditions,
+    can_upload: bool,
 ) -> Result<(Vec<wire::NeedBytes>, BTreeMap<String, Planned>)> {
-    if !native_precedes_store(state, conditions)? {
+    if can_upload && !native_precedes_store(state, conditions)? {
         return Ok((Vec::new(), BTreeMap::new()));
     }
-    let (newest, newest_plans) = candidate_needs(handle, state, conditions, false)?;
-    let (oldest, oldest_plans) = candidate_needs(handle, state, conditions, true)?;
+    let (newest, newest_plans) = candidate_needs(handle, state, conditions, false, can_upload)?;
+    let (oldest, oldest_plans) = candidate_needs(handle, state, conditions, true, can_upload)?;
+    if let Some(preview) = newest
+        .iter()
+        .chain(&oldest)
+        .find(|need| need.derivatives_only)
+    {
+        return Ok((vec![preview.clone()], BTreeMap::new()));
+    }
     let works = |needs: Vec<wire::NeedBytes>,
                  plans: &BTreeMap<String, Planned>|
      -> Result<Vec<super::native::Work>> {
@@ -986,10 +1003,15 @@ fn need_bytes(
     for need in drr.retained() {
         let valid = if need.source_key.is_empty() {
             let hash = super::hash_of(&need.content_hash)?;
-            state
-                .blob_row(&hash)
-                .map_err(plane_error)?
-                .is_some_and(|row| !row.gateway_confirmed && row.source_kind == 1)
+            can_upload
+                && state
+                    .blob_row(&hash)
+                    .map_err(plane_error)?
+                    .is_some_and(|row| {
+                        !row.gateway_confirmed
+                            && row.source_kind == 1
+                            && conditions.admits(Class::Originals, row.forbid_metered)
+                    })
         } else {
             state
                 .candidate_by_source_key(&need.source_key)
@@ -1010,15 +1032,18 @@ fn need_bytes(
         handle.abort_library_session(&session);
     }
     if let Some(mut work) = selected {
-        work.need.allow_network = conditions.admits(
-            Class::Originals,
-            work.plan.unknown && work.need.media_type.starts_with("video/")
-                || !work.plan.unknown
-                    && state
-                        .blob_row(&work.plan.h)
-                        .map_err(plane_error)?
-                        .is_some_and(|row| row.forbid_metered),
-        );
+        let video = if work.plan.unknown {
+            state
+                .candidate_by_source_key(&work.need.source_key)
+                .map_err(plane_error)?
+                .is_some_and(|candidate| candidate.is_video)
+        } else {
+            state
+                .blob_row(&work.plan.h)
+                .map_err(plane_error)?
+                .is_some_and(|row| row.forbid_metered)
+        };
+        work.need.allow_network = conditions.admits(Class::Originals, video);
         work.plan.asked = conditions.asked;
         return Ok((
             vec![work.need.clone()],
@@ -1033,6 +1058,7 @@ fn candidate_needs(
     state: &DeviceState,
     conditions: &Conditions,
     oldest: bool,
+    can_upload: bool,
 ) -> Result<(Vec<wire::NeedBytes>, BTreeMap<String, Planned>)> {
     let mut needs = Vec::new();
     let mut plans = BTreeMap::new();
@@ -1074,9 +1100,18 @@ fn candidate_needs(
                     && handle
                         .with_vault(|vault| Ok(vault.derivatives_of(&hash.to_hex())?))?
                         .is_empty();
-                if !needs_preview {
-                    continue;
+                if needs_preview {
+                    needs.push(wire::NeedBytes {
+                        content_hash: hash.as_bytes().to_vec(),
+                        os_ref: os_ref.to_owned(),
+                        source_key: source_key.clone(),
+                        version_token: candidate.version_token.clone(),
+                        paired_role: paired_role.to_owned(),
+                        derivatives_only: true,
+                        ..Default::default()
+                    });
                 }
+                continue;
             }
             let mut need = wire::NeedBytes {
                 content_hash: Vec::new(),
@@ -1118,6 +1153,9 @@ fn candidate_needs(
         if needs.len() >= NEED_BYTES_MAX {
             break;
         }
+    }
+    if !can_upload {
+        return Ok((needs, plans));
     }
     for row in state
         .ready_os_blobs_ordered(oldest, NEED_BYTES_MAX as u32)

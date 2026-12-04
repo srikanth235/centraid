@@ -495,7 +495,7 @@ impl DeviceState {
     pub fn withdraw(&self, gateway_id: &str) -> Result<()> {
         self.transaction(|state| {
             state.connection.execute(
-                "UPDATE gateway SET conf=NULL,conf_ms=NULL,acked_writes=0 WHERE gateway_id=?1",
+                "UPDATE gateway SET conf=NULL,conf_ms=NULL,acked_writes=0,checked_ms=NULL,checked_head=NULL,checked_bytes=0 WHERE gateway_id=?1",
                 [gateway_id],
             )?;
             state
@@ -557,6 +557,43 @@ impl DeviceState {
         tx.execute("DELETE FROM discovery_removal WHERE slot=(SELECT discovery_slot FROM gateway WHERE gateway_id=?1)",[gateway_id])?;
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn check_read_snapshot(&self) -> Result<rusqlite::Transaction<'_>> {
+        Ok(self.connection.unchecked_transaction()?)
+    }
+
+    pub fn clear_check(&self, gateway_id: &str) -> Result<()> {
+        self.transaction(|state| {
+            let changed = state.connection.execute(
+                "UPDATE gateway SET checked_ms=NULL, checked_head=NULL, checked_bytes=0 WHERE gateway_id=?1",
+                [gateway_id],
+            )?;
+            if changed != 0 {
+                state.connection.execute("DELETE FROM checked_blob", [])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn record_checked_blobs(&self, hashes: &[PlaintextHash]) -> Result<()> {
+        self.transaction(|state| {
+            let mut insert = state
+                .connection
+                .prepare("INSERT OR IGNORE INTO checked_blob(hash) VALUES(?1)")?;
+            for hash in hashes {
+                insert.execute([hash.as_bytes().as_slice()])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn blob_was_checked(&self, hash: &PlaintextHash) -> Result<bool> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM checked_blob WHERE hash=?1)",
+            [hash.as_bytes().as_slice()],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn set_checked(
@@ -803,12 +840,16 @@ impl DeviceState {
     }
 
     pub fn set_exclude_videos(&self, exclude: bool) -> Result<()> {
-        self.connection.execute(
-            "UPDATE sync_meta SET exclude_videos = ?1 WHERE id = 1",
-            params![i64::from(exclude)],
-        )?;
-        self.refresh_exclusion_policy()?;
-        Ok(())
+        if self.exclude_videos()? == exclude {
+            return Ok(());
+        }
+        self.transaction(|state| {
+            state.connection.execute(
+                "UPDATE sync_meta SET exclude_videos=?1 WHERE id=1",
+                [exclude],
+            )?;
+            state.refresh_exclusion_policy()
+        })
     }
 
     pub fn put_local(&self, local: &LocalBytes) -> Result<()> {

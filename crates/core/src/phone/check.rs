@@ -155,6 +155,9 @@ pub(crate) fn run(
     let mut devices = Vec::new();
     let mut stopped = false;
     for destination in &destinations {
+        ledger
+            .clear_check(&destination.gateway_id)
+            .map_err(plane_error)?;
         if stopped || progress.halt(cancellation).is_err() {
             stopped = true;
             devices.push(not_run(destination, NotRun::Stopped));
@@ -313,7 +316,7 @@ impl Checking<'_> {
                 &keyring.backup,
                 &name,
                 &scratch.file(),
-                self.request.exclude_videos,
+                self.request.exclude_videos || self.request.metered,
             );
             // A STOP IS NOT A FAILURE: whatever the copy said, the member's stop is the answer.
             progress.halt(cancellation)?;
@@ -640,6 +643,7 @@ impl Checking<'_> {
                 }
                 Err(error) => return Err(super::store_error(error)),
             };
+            let mut verified = Vec::with_capacity(files.len());
             for mut file in files {
                 file.missing = absent.contains(&blob_name(keys, &file.entry));
                 let indices = samples.chunks(&file, at);
@@ -761,9 +765,14 @@ impl Checking<'_> {
                     damaged += 1;
                 } else {
                     files_held += 1;
+                    verified.push(file.entry.h);
                 }
             }
+            ledger
+                .record_checked_blobs(&verified)
+                .map_err(plane_error)?;
         }
+        progress.halt(cancellation)?;
         let verdict = if damaged > 0 {
             Verdict::DamagedFile
         } else if missing_files > 0 {

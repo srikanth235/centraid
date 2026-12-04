@@ -1078,3 +1078,27 @@ fn every_reason_a_pass_is_named_for_has_a_trigger() {
         assert_eq!(sent.asked, reason.asked(), "{reason:?}");
     }
 }
+
+#[test]
+fn one_requested_restore_keeps_draining_eligible_batches() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    let mut round = 0;
+    sim.answer = Box::new(move |_| {
+        round += 1;
+        Drained::Response(wire::DrainResponse {
+            stopped: wire::DrainStop::Empty as i32,
+            restore_more: round < 3,
+            ..Default::default()
+        })
+    });
+    let actions = sim.conductor.trigger(Reason::BackUpNow, 0);
+    sim.run(actions);
+    assert!(sim.streamed.is_empty());
+    assert_eq!(
+        sim.requests()
+            .iter()
+            .map(|r| (r.asked, r.wants_snapshot))
+            .collect::<Vec<_>>(),
+        [(true, true), (true, false), (true, false)]
+    );
+}

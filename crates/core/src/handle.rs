@@ -371,6 +371,7 @@ pub struct HandleState {
     /// THE NOTIFICATION SERVICE (app-plane §9), once its words are attached.
     pub(crate) notify: std::sync::OnceLock<crate::notify::Service>,
     pub(crate) follower: crate::follow::Follower,
+    pub(crate) camera_follow: Mutex<()>,
     /// THE DEVICE STORE BESIDE THE VAULT FILE (app-plane §10), opened on first use.
     device: std::sync::OnceLock<Arc<crate::device::Checked<crate::device::DirStore>>>,
     /// THE DIRECTORY OF VAULTS THIS CORE IS THE DOOR TO, when it is one
@@ -556,6 +557,7 @@ impl Core {
             rooms: std::sync::OnceLock::new(),
             notify: std::sync::OnceLock::new(),
             follower: crate::follow::Follower::default(),
+            camera_follow: Mutex::new(()),
             device: std::sync::OnceLock::new(),
             shelf_config,
             vaults: std::sync::OnceLock::new(),
@@ -2887,14 +2889,11 @@ impl HandleState {
         let kind = match frame.kind.as_ref() {
             Some(S::Failure(failure)) => {
                 self.charge_native_work()?;
-                if !failure.source_key.is_empty() {
-                    self.staging
-                        .cancel_library_source(Some(&failure.source_key));
-                }
-                self.native_drr
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .failed(failure);
+                let _camera = (!failure.source_key.is_empty()).then(|| {
+                    self.camera_follow
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                });
                 let state = self.plane.state()?;
                 if let Some(candidate) = state
                     .candidate_by_source_key(&failure.source_key)
@@ -2902,6 +2901,12 @@ impl HandleState {
                     && candidate.version_token == failure.version_token
                     && candidate.state == 0
                 {
+                    self.staging
+                        .cancel_library_source(Some(&failure.source_key));
+                    self.native_drr
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .failed(failure);
                     let now = self.with_vault(|vault| {
                         Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0))
                     })?;
@@ -2917,6 +2922,10 @@ impl HandleState {
                         .map_err(crate::phone::plane_error)?;
                 }
                 if failure.source_key.is_empty() && !failure.content_hash.is_empty() {
+                    self.native_drr
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .failed(failure);
                     let hash = crate::phone::hash_of(&failure.content_hash)?;
                     if let Some(row) = state.blob_row(&hash).map_err(crate::phone::plane_error)? {
                         let now = self.with_vault(|vault| {
@@ -2937,6 +2946,9 @@ impl HandleState {
                 wire::stage_response::Kind::Aborted(wire::StageAborted {})
             }
             Some(S::Begin(begin)) => {
+                if !begin.source_key.is_empty() {
+                    self.require_camera_candidate(&begin.source_key, &begin.version_token)?;
+                }
                 let doors = self.stage_doors(begin)?;
                 let export = doors.export.as_ref().map(|door| {
                     (
@@ -2947,6 +2959,18 @@ impl HandleState {
                 });
                 match self.staging.begin(begin, doors) {
                     Ok(begun) => {
+                        if !begin.source_key.is_empty() {
+                            let _camera = self
+                                .camera_follow
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if let Err(error) = self
+                                .require_camera_candidate(&begin.source_key, &begin.version_token)
+                            {
+                                self.staging.abort(&begun.staging_id);
+                                return Err(error);
+                            }
+                        }
                         self.native_drr
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -3519,7 +3543,34 @@ impl HandleState {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = plan;
     }
 
+    fn require_camera_candidate(&self, source_key: &str, version: &str) -> Result<()> {
+        if self
+            .plane
+            .state()?
+            .candidate_by_source_key(source_key)
+            .map_err(crate::phone::plane_error)?
+            .is_some_and(|row| row.state == 0 && row.version_token == version)
+        {
+            Ok(())
+        } else {
+            Err(CoreError::Cancelled { request_id: 0 })
+        }
+    }
+
     pub(crate) fn finish_camera_candidate(
+        &self,
+        ledger: &centraid_vault::backup::state::DeviceState,
+        source_key: &str,
+        version_token: &str,
+    ) -> Result<()> {
+        let _camera = self
+            .camera_follow
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.publish_camera_candidate(ledger, source_key, version_token)
+    }
+
+    fn publish_camera_candidate(
         &self,
         ledger: &centraid_vault::backup::state::DeviceState,
         source_key: &str,
@@ -3711,6 +3762,16 @@ impl HandleState {
                 capture_longitude,
                 sealed,
             } => {
+                let _camera = if source_key.is_empty() {
+                    None
+                } else {
+                    let camera = self
+                        .camera_follow
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    self.require_camera_candidate(&source_key, &version_token)?;
+                    Some(camera)
+                };
                 self.with_vault(|vault| {
                     Ok(vault.stage_bytes(&[centraid_vault::blob::NeededBytes {
                         hash: h.to_hex(),
@@ -3811,7 +3872,7 @@ impl HandleState {
                     ledger
                         .finish_discovery_part(&source_key, &version_token, &paired_role, &h, len)
                         .map_err(crate::phone::plane_error)?;
-                    self.finish_camera_candidate(&ledger, &source_key, &version_token)?;
+                    self.publish_camera_candidate(&ledger, &source_key, &version_token)?;
                 }
                 let writes = self.with_vault(|vault| {
                     Ok(

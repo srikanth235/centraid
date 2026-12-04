@@ -142,6 +142,7 @@ impl Service {
                             allow_network: need.allow_network,
                             quantum_bytes: need.quantum_bytes,
                             stream_lane: need.stream_lane,
+                            derivatives_only: need.derivatives_only,
                         }
                                     })
                                     .collect(),

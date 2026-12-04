@@ -1174,7 +1174,6 @@ impl Scan<'_> {
                 u64::try_from(staged.head_set_ms).unwrap_or(0),
             )
             .map_err(plane_error)?;
-        let _ = std::fs::write(plane.originals_marker(), b"");
 
         for checkpoint in &staged.pinned_checkpoints {
             ledger

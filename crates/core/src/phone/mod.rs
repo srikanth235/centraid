@@ -373,14 +373,6 @@ impl Plane {
         DeviceState::path_for(&self.vault_file)
     }
 
-    /// `<stem>.originals-owed`: present from a restore until every original it left behind has
-    /// come back (R3, phase 3). An original the member freed from this phone on purpose is not
-    /// one a restore owes.
-    #[must_use]
-    pub fn originals_marker(&self) -> PathBuf {
-        self.vault_file.with_extension("originals-owed")
-    }
-
     /// `<stem>.scratch/`: where a check restores a backup to prove it opens.
     #[must_use]
     pub fn scratch_dir(&self) -> PathBuf {
@@ -1294,6 +1286,7 @@ pub fn releasable(
         });
     }
     let state = plane.state()?;
+    let _proof = state.check_read_snapshot().map_err(plane_error)?;
     let now = u64::try_from(vault.clock().now_ms()).unwrap_or(0);
     let checked = state
         .gateways()
@@ -1320,7 +1313,6 @@ pub fn releasable(
     let mut seen = BTreeSet::new();
     let mut cursor = 0;
     let mut selected: BTreeMap<(i64, [u8; 16]), Vec<wire::Releasable>> = BTreeMap::new();
-    let mut total_bytes = 0_u64;
     let limit = usize::try_from(request.limit.min(1000)).unwrap_or(1000);
     loop {
         let page = state.local_os_page(cursor, 200).map_err(plane_error)?;
@@ -1344,7 +1336,10 @@ pub fn releasable(
             let item_versions = state.local_os_item(item).map_err(plane_error)?;
             let mut versions_complete = true;
             for version in item_versions {
-                if version.edited || !state.blob_confirmed(&version.hash).map_err(plane_error)? {
+                if version.edited
+                    || !state.blob_confirmed(&version.hash).map_err(plane_error)?
+                    || !state.blob_was_checked(&version.hash).map_err(plane_error)?
+                {
                     versions_complete = false;
                     break;
                 }
@@ -1377,6 +1372,7 @@ pub fn releasable(
                 };
                 if kept.contains(&hash.to_hex())
                     || !row.gateway_confirmed
+                    || !state.blob_was_checked(&hash).map_err(plane_error)?
                     || is_recent_ms(row.priority_ts_ms, now)
                 {
                     safe = false;
@@ -1409,9 +1405,6 @@ pub fn releasable(
             if !safe || group.is_empty() {
                 continue;
             }
-            total_bytes = group
-                .iter()
-                .fold(total_bytes, |bytes, item| bytes.saturating_add(item.size));
             selected.insert((priority, owner), group);
             let count: usize = selected.values().map(Vec::len).sum();
             if count > limit && selected.len() > 1 {
@@ -1420,10 +1413,11 @@ pub fn releasable(
         }
     }
     let _ = keys;
-    Ok(wire::ReleasableResponse {
-        items: selected.into_values().flatten().collect(),
-        total_bytes,
-    })
+    let items: Vec<_> = selected.into_values().flatten().collect();
+    let total_bytes = items
+        .iter()
+        .fold(0_u64, |total, item| total.saturating_add(item.size));
+    Ok(wire::ReleasableResponse { items, total_bytes })
 }
 
 /// The most refs one `roll_refs` page answers.
