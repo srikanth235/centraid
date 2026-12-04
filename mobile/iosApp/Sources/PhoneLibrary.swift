@@ -874,11 +874,8 @@ private enum ChangeTokens {
     }
 }
 
-/// ONE RESOURCE, STREAMED FROM PHOTOS. `requestData` is a PUSH api: Photos calls the data handler
-/// on its own queue with each chunk, and the handler WAITS while four chunks are unread, which is
-/// the backpressure: a 4K video is never in memory whole, and Photos reads no faster than the
-/// stage door hashes and seals. [close] cancels the request, so a stage refused half way leaves no
-/// Photos queue waiting on nobody.
+/// Photos owns the callback queue, so blocking until its one queued slice is read keeps
+/// backpressure off Swift's cooperative executor.
 final class LibraryStream: @unchecked Sendable {
     enum First: Sendable {
         case data
