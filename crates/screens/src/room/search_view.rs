@@ -248,7 +248,8 @@ pub(super) fn result_row(
     let mut meta = Vec::new();
     if target.in_earlier_version {
         meta.push(shared::search_in_earlier_version(EN));
-    } else {
+    }
+    if !target.in_earlier_version || target.entity == "txn" {
         if let Some(page) = summary
             .get("page")
             .and_then(serde_json::Value::as_u64)
@@ -582,4 +583,29 @@ pub(super) fn is_container(kind: &str) -> bool {
 
 pub(super) fn unavailable() -> String {
     shared::search_unavailable(EN)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_earlier_money_match_retains_its_date_account_and_category() {
+        let target = centraid_search::Target {
+            entity: "txn".to_owned(),
+            title: "Quick eats".to_owned(),
+            in_earlier_version: true,
+            summary: serde_json::json!({"date":"2026-10-04", "account":"Amex Gold", "category":"Eating out", "amount_minor":-72000,"currency":"INR"}).to_string(),
+            ..Default::default()
+        };
+        let row = result_row(
+            &mut Sel::new(),
+            &target,
+            "result",
+            Handler::OpenSearchResult("money/txn/item".to_owned()),
+        );
+        assert_eq!(row.meta, "In an earlier version · 4 Oct · Amex Gold");
+        assert_eq!(row.chips[0].label, "Eating out");
+        assert!(row.trailing_figure);
+    }
 }
