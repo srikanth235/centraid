@@ -328,7 +328,7 @@ final class AccessibilityAuditTests: XCTestCase {
         // the boundary lower. This prevents a full-window ScrollView from starting at y=12.
         let statusBottom = max(statusFrames.map(\.maxY).max() ?? (appFrame.minY + 44), appFrame.minY + 44)
         let chromeBottom = max(statusBottom, max(navigationFrames.map(\.maxY).max() ?? 0, headerFrames.map(\.maxY).max() ?? 0))
-        let safeTop = max(scrollFrame.minY + 12, max(chromeBottom + 12, fieldFrame.minY + 12))
+        let safeTop = max(scrollFrame.minY + 12, chromeBottom + 12)
         let safeBottom = min(scrollFrame.maxY - 12, min(appFrame.maxY - 12, keyboardFrame.minY - 12))
 
         let visibleViewport = scrollFrame.intersection(appFrame)
@@ -358,9 +358,6 @@ final class AccessibilityAuditTests: XCTestCase {
             return (nil, diagnostics)
         }
 
-        // Start level with the focused field in its horizontal gutter and finish above the
-        // keyboard. Both endpoints remain inside the app/scroll intersection and outside the
-        // field's horizontal hit area.
         let plan = KeyboardDismissPlan(
             start: CGPoint(x: gutter, y: safeTop),
             end: CGPoint(x: gutter, y: safeBottom),
