@@ -1,4 +1,4 @@
-SELECT vault, name, digest, size, stored_at_ms, held_at_ms, purge_after_ms, damaged_at_ms
+SELECT vault, name, digest, size, created_at_ms, held_at_ms, purge_after_ms, damaged_at_ms
 FROM object
 WHERE (vault, name) > (?1, ?2)
 ORDER BY vault, name

@@ -399,6 +399,9 @@ async fn the_reach_is_typed() {
                     body: Some(
                         serde_json::to_value(Info {
                             gateway_id: gw_id,
+                            incarnation: centraid_gateway::rules::ids::Incarnation::from_bytes(
+                                [9; 16],
+                            ),
                             protocol: 0,
                             time_ms: 1,
                             label: None,
@@ -453,4 +456,63 @@ async fn the_reach_is_typed() {
     ] {
         assert_eq!(error.reach(), reach, "{error:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bounded_get_rejects_the_header_before_reading_an_absent_body() {
+    let dir = tempfile::tempdir().expect("gateway directory");
+    let identity = Identity::load_or_mint(dir.path()).expect("identity");
+    let cable = Arc::new(Cable::default());
+    let endpoint = GatewayEndpoint::bind(
+        identity.secret_key().clone(),
+        Some("127.0.0.1:0".parse().expect("address")),
+        RelayConfig::Off,
+        Arc::clone(&cable),
+    )
+    .await
+    .expect("endpoint");
+    let destination = Destination {
+        gateway_id: identity.gateway_id(),
+        relay_url: None,
+        addrs: endpoint
+            .local_addrs()
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        custom_relay: false,
+    };
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&attempts);
+    let handler = Arc::new(move |mut send, mut recv| {
+        let cable = Arc::clone(&cable);
+        let observed = Arc::clone(&observed);
+        async move {
+            let request = read_request_header(&mut recv, &cable)
+                .await
+                .expect("request");
+            assert!(matches!(request.op, RpcOp::Get { .. }));
+            observed.fetch_add(1, Ordering::Relaxed);
+            write_response_header(
+                &mut send,
+                &cable,
+                &RpcResponse::Object {
+                    size: 4 * 1024 * 1024,
+                    total_size: 4 * 1024 * 1024,
+                    digest: None,
+                    partial: false,
+                },
+            )
+            .await
+            .expect("oversize header");
+            send.finish().expect("no object body");
+        }
+    });
+    let server = tokio::spawn(run_custom(endpoint, handler, std::future::pending()));
+    let phone = Client::new(&destination, Token::from_bytes([0x73; 32]));
+    assert!(matches!(
+        phone.get_bounded(&VaultId::from_bytes([0x74; 32]), &Name::from_bytes([0x75; 32]), 128 * 1024).await,
+        Err(ClientError::Protocol(message)) if message.contains("read limit")
+    ));
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    server.abort();
 }

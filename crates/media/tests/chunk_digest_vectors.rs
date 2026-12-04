@@ -1,22 +1,11 @@
-//! Known answers for the digest of a sealed chunk
-//! (`contracts/crypto/chunk-digest-vectors.json`, #1191 B9, regenerated for
-//! `centraid-sealed/4` in #1212).
-//!
-//! A tree node names each object by `{name, digest, len, class}`, and the
-//! digest is BLAKE3 of the object as stored. An object sealed again later must
-//! reproduce it byte for byte, so a zstd or Padmé framing change that alters
-//! output must fail HERE and not as read-back reporting damage forever. The
-//! workspace pins the zstd crate exactly for the same reason.
-//!
-//! `CENTRAID_UPDATE_FIXTURES=1` regenerates the file; the comparison runs
-//! either way. Nothing is released, so a deliberate change regenerates it and
-//! says so.
-
 use centraid_media::sealed::{self, BackupKeys, CHUNK_BYTES, Class};
 use serde_json::{Value, json};
 
 fn keys() -> BackupKeys {
-    BackupKeys::from_root(&std::array::from_fn(|i| u8::try_from(i).expect("under 32")))
+    BackupKeys::from_root(
+        &std::array::from_fn(|i| u8::try_from(i).expect("under 32")),
+        &[42; 32],
+    )
 }
 
 fn incompressible(len: usize) -> Vec<u8> {

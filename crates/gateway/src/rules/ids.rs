@@ -124,6 +124,8 @@ macro_rules! hex_id {
     };
 }
 
+hex_id!(Incarnation, 16, public);
+
 hex_id!(
     /// AN OBJECT'S NAME: 32 bytes, 64 lowercase hex characters.
     ///

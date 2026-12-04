@@ -136,6 +136,7 @@ fn drain_when_free(phone: &mut Phone, core: &Handle) -> wire::DrainResponse {
         metered: false,
         charging: true,
         wants_snapshot: true,
+        records_only: false,
         exclude_videos: false,
         asked: false,
     });
@@ -274,6 +275,7 @@ fn a_paired_phone_is_still_paired_and_still_backs_up_after_the_process_dies() {
         "a newer snapshot, holding the note, was acknowledged: {after:?}"
     );
     assert_eq!(after.pending_bytes, 0, "{after:?}");
+    assert_eq!(after.pending_writes, 0, "{after:?}");
 
     // FORGETTING THE VAULT DELETES ITS TOKENS under the same key the pairing wrote.
     let forgotten = phone.shelf.forget(&id);
@@ -389,6 +391,7 @@ fn work_queued_before_the_process_dies_is_still_queued_and_goes_out_after_the_re
         "a newer snapshot, holding the note, was acknowledged: {after:?}"
     );
     assert_eq!(after.pending_bytes, 0, "{after:?}");
+    assert_eq!(after.pending_writes, 0, "{after:?}");
     // And nothing is left owed: a further pass has nothing new to send.
     let again = drain_when_free(&mut phone, &core);
     assert_eq!(again.confirmed_parts, 0, "{again:?}");

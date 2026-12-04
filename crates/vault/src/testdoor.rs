@@ -445,3 +445,383 @@ mod tests {
             .expect("reads");
     }
 }
+
+pub fn seed_backup_notes(
+    vault: &crate::Vault,
+    rows: usize,
+    body_bytes: usize,
+) -> crate::Result<()> {
+    if body_bytes > crate::commands::note::BODY_BUDGET_BYTES || !body_bytes.is_multiple_of(2) {
+        return Err(crate::error::VaultError::Invariant {
+            context: "the backup fixture uses valid note body sizes".into(),
+        });
+    }
+    for first in (0..rows).step_by(128) {
+        let now = vault.clock().now_text();
+        vault.commit(|tx| {
+            for index in first..rows.min(first + 128) {
+                let id = vault.ids().next();
+                let title = format!("Volume {index:05}");
+                let mut raw = vec![0; body_bytes / 2];
+                blake3::Hasher::new()
+                    .update(&(index as u64).to_be_bytes())
+                    .finalize_xof()
+                    .fill(&mut raw);
+                tx.insert_entity(&id, crate::model::Kind::Note, &title, &now)?;
+                tx.connection().execute(
+                    "INSERT INTO note(id,body,format,sort_title) VALUES(?1,?2,'plain',?3)",
+                    rusqlite::params![crate::id::parse_id_bytes(&id)?, hex::encode(raw), title],
+                )?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+pub fn backup_note_digest(vault: &crate::Vault) -> crate::Result<(u64, u64, [u8; 32])> {
+    vault.read(|connection| {
+        let mut statement=connection.prepare("SELECT n.id,n.body FROM note n JOIN entity e ON e.id=n.id WHERE e.title LIKE 'Volume %' ORDER BY n.id")?;
+        let mut rows=statement.query([])?;
+        let (mut count,mut bytes,mut hasher)=(0_u64,0_u64,blake3::Hasher::new());
+        while let Some(row)=rows.next()? {
+            let id:Vec<u8>=row.get(0)?;
+            let body:String=row.get(1)?;
+            hasher.update(&id); hasher.update(body.as_bytes());
+            count+=1; bytes+=body.len() as u64;
+        }
+        Ok((count,bytes,*hasher.finalize().as_bytes()))
+    })
+}
+
+pub fn seed_backup_blobs(vault: &crate::Vault, count: u32) -> crate::Result<()> {
+    for first in (0..count).step_by(128) {
+        let now = vault.clock().now_text();
+        vault.commit(|tx| {
+            for index in first..count.min(first + 128) {
+                let content = index.to_be_bytes();
+                let hash = crate::blob::content_digest(&content);
+                crate::blob::stage(tx.connection(), &hash, content.len() as i64)?;
+                let id = vault.ids().next();
+                tx.insert_entity(
+                    &id,
+                    crate::model::Kind::Document,
+                    &format!("Backup document {index:05}"),
+                    &now,
+                )?;
+                tx.connection().execute(
+                    "INSERT INTO document(id,blob,media_type) VALUES(?1,?2,'application/octet-stream')",
+                    rusqlite::params![
+                        crate::id::parse_id_bytes(&id)?,
+                        crate::blob::require_hash("blob", &hash)?.as_slice(),
+                    ],
+                )?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+pub fn backup_owned_blob_counts(vault: &crate::Vault) -> crate::Result<(u64, u64)> {
+    vault.read(|connection| {
+        let blobs: i64 = connection.query_row("SELECT COUNT(*) FROM blob", [], |row| row.get(0))?;
+        let owners: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM document d JOIN entity e ON e.id=d.id JOIN blob b ON b.hash=d.blob WHERE e.title LIKE 'Backup document %'",
+            [],
+            |row| row.get(0),
+        )?;
+        let nonnegative = |count| {
+            u64::try_from(count).map_err(|_| crate::error::VaultError::Invariant {
+                context: "a backup fixture row count is negative".into(),
+            })
+        };
+        Ok((nonnegative(blobs)?, nonnegative(owners)?))
+    })
+}
+
+#[cfg(feature = "backup-test-support")]
+pub fn backup_blob_read_probe(
+    vault: &crate::Vault,
+) -> crate::Result<std::sync::Arc<std::sync::atomic::AtomicUsize>> {
+    let observed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    {
+        let mut probes = BACKUP_BLOB_PROBES.lock().expect("backup blob probe lock");
+        probes.retain(|(_, counter)| counter.strong_count() > 0);
+        probes.push((
+            vault.path().to_owned(),
+            std::sync::Arc::downgrade(&observed),
+        ));
+    }
+    vault.with_exclusive_connection(|connection| {
+        install_backup_blob_probe(connection, vault.path())
+    })?;
+    Ok(observed)
+}
+
+#[cfg(feature = "backup-test-support")]
+pub(crate) fn install_backup_blob_probe(
+    connection: &mut rusqlite::Connection,
+    path: &std::path::Path,
+) -> rusqlite::Result<()> {
+    let counters = BACKUP_BLOB_PROBES
+        .lock()
+        .expect("backup blob probe lock")
+        .iter()
+        .filter(|(target, _)| target == path)
+        .filter_map(|(_, counter)| counter.upgrade())
+        .collect::<Vec<_>>();
+    if counters.is_empty() {
+        return Ok(());
+    }
+    connection.authorizer(Some(move |context: rusqlite::hooks::AuthContext<'_>| {
+        if matches!(
+            context.action,
+            rusqlite::hooks::AuthAction::Read {
+                table_name: "blob",
+                ..
+            }
+        ) {
+            for counter in &counters {
+                counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            rusqlite::hooks::Authorization::Deny
+        } else {
+            rusqlite::hooks::Authorization::Allow
+        }
+    }))
+}
+
+#[cfg(feature = "backup-test-support")]
+pub fn clear_backup_blob_read_probe(vault: &crate::Vault) -> crate::Result<()> {
+    BACKUP_BLOB_PROBES
+        .lock()
+        .expect("backup blob probe lock")
+        .retain(|(path, _)| path != vault.path());
+    vault.with_exclusive_connection(|connection| {
+        connection.authorizer(
+            None::<fn(rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization>,
+        )
+    })
+}
+
+#[derive(Debug)]
+pub struct BackupReadyWork {
+    pub rows: usize,
+    pub full_scan_steps: i32,
+    pub sort_operations: i32,
+    pub vm_steps: i32,
+}
+
+pub fn backup_ready_work(
+    state: &crate::backup::state::DeviceState,
+) -> crate::backup::Result<BackupReadyWork> {
+    let mut statement = state
+        .connection()
+        .prepare(crate::backup::state::READY_SMALL_SQL)?;
+    let rows = statement
+        .query_map([1_i64, 32], |row| row.get::<_, Vec<u8>>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .len();
+    Ok(BackupReadyWork {
+        rows,
+        full_scan_steps: statement.get_status(rusqlite::StatementStatus::FullscanStep),
+        sort_operations: statement.get_status(rusqlite::StatementStatus::Sort),
+        vm_steps: statement.get_status(rusqlite::StatementStatus::VmStep),
+    })
+}
+
+#[derive(Debug)]
+pub struct BackupOwnerWork {
+    pub rows: usize,
+    pub full_scan_steps: i32,
+    pub sort_operations: i32,
+    pub vm_steps: i32,
+    pub query_plan: Vec<String>,
+}
+
+pub fn backup_owner_work(
+    vault: &crate::Vault,
+    hash: &centraid_media::sealed::PlaintextHash,
+) -> crate::Result<BackupOwnerWork> {
+    let sql = crate::backup::files::owners_for_hash_query();
+    vault.read(|connection| {
+        let mut statement = connection.prepare(&sql)?;
+        let rows = statement
+            .query_map([hash.as_bytes().as_slice()], |row| row.get::<_, Vec<u8>>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .len();
+        let mut explain = connection.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+        let query_plan = explain
+            .query_map([hash.as_bytes().as_slice()], |row| row.get(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(BackupOwnerWork {
+            rows,
+            full_scan_steps: statement.get_status(rusqlite::StatementStatus::FullscanStep),
+            sort_operations: statement.get_status(rusqlite::StatementStatus::Sort),
+            vm_steps: statement.get_status(rusqlite::StatementStatus::VmStep),
+            query_plan,
+        })
+    })
+}
+
+pub fn backup_owner_query_probe(
+    vault: &crate::Vault,
+) -> crate::Result<std::sync::Arc<std::sync::atomic::AtomicUsize>> {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = std::sync::Arc::clone(&calls);
+    let sql = crate::backup::files::owners_for_hash_query();
+    vault.with_exclusive_connection(|connection| {
+        connection.trace_v2(
+            rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(move |event: rusqlite::trace::TraceEvent<'_>| {
+                if let rusqlite::trace::TraceEvent::Stmt(statement, _) = event
+                    && statement.sql() == sql
+                {
+                    observed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }),
+        )
+    })?;
+    Ok(calls)
+}
+
+pub fn clear_backup_owner_query_probe(vault: &crate::Vault) -> crate::Result<()> {
+    vault.with_exclusive_connection(|connection| {
+        connection.trace_v2(
+            rusqlite::trace::TraceEventCodes::empty(),
+            None::<fn(rusqlite::trace::TraceEvent<'_>)>,
+        )
+    })
+}
+
+#[cfg(feature = "backup-test-support")]
+type BackupOpenProbe = (
+    std::path::PathBuf,
+    std::sync::Weak<std::sync::atomic::AtomicUsize>,
+);
+#[cfg(feature = "backup-test-support")]
+static BACKUP_OPEN_PROBES: std::sync::Mutex<Vec<BackupOpenProbe>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(feature = "backup-test-support")]
+pub fn backup_open_probe(path: &std::path::Path) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+    let observed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut probes = BACKUP_OPEN_PROBES.lock().expect("backup open probe lock");
+    probes.retain(|(_, counter)| counter.strong_count() > 0);
+    probes.push((path.to_owned(), std::sync::Arc::downgrade(&observed)));
+    observed
+}
+
+#[cfg(feature = "backup-test-support")]
+pub(crate) fn record_backup_open_quick_check(path: &std::path::Path) {
+    let mut probes = BACKUP_OPEN_PROBES.lock().expect("backup open probe lock");
+    probes.retain(|(_, counter)| counter.strong_count() > 0);
+    for (target, counter) in probes.iter() {
+        if target == path
+            && let Some(counter) = counter.upgrade()
+        {
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+pub fn seed_shared_live_photo(
+    vault: &crate::Vault,
+    still: (centraid_media::sealed::PlaintextHash, u64),
+    motion: (centraid_media::sealed::PlaintextHash, u64),
+    taken_at_ms: i64,
+) -> crate::Result<([u8; 16], [u8; 16])> {
+    let mut ids = [vault.ids().next(), vault.ids().next()];
+    ids.sort();
+    let plain = crate::id::parse_id_bytes(&ids[0])?;
+    let live = crate::id::parse_id_bytes(&ids[1])?;
+    let at = crate::clock::format_iso_ms(taken_at_ms);
+    vault.commit(|tx| {
+        for (hash, size) in [still, motion] {
+            crate::blob::stage(tx.connection(), &hash.to_hex(), size as i64)?;
+        }
+        for (id, title) in [(&ids[0], "Plain photo"), (&ids[1], "Live Photo")] {
+            tx.insert_entity(id, crate::model::Kind::Photo, title, &at)?;
+        }
+        tx.connection().execute(
+            "INSERT INTO photo(id,blob,media_type,form,taken_at,effective_at) VALUES(?1,?2,'image/jpeg','photo',?3,?3)",
+            rusqlite::params![plain.as_slice(), still.0.as_bytes().as_slice(), taken_at_ms],
+        )?;
+        tx.connection().execute(
+            "INSERT INTO photo(id,blob,motion_blob,media_type,form,taken_at,effective_at) VALUES(?1,?2,?3,'image/jpeg','photo',?4,?4)",
+            rusqlite::params![live.as_slice(), still.0.as_bytes().as_slice(), motion.0.as_bytes().as_slice(), taken_at_ms],
+        )?;
+        Ok(())
+    })?;
+    Ok((plain, live))
+}
+
+#[cfg(feature = "backup-test-support")]
+static BACKUP_BLOB_PROBES: std::sync::Mutex<Vec<BackupOpenProbe>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CameraPhoto {
+    pub id: String,
+    pub blob: Vec<u8>,
+    pub motion: Option<Vec<u8>>,
+    pub edited_from: Option<String>,
+    pub taken_at: Option<i64>,
+    pub effective_at: i64,
+    pub title: String,
+    pub edit_version: i64,
+    pub offset_min: Option<i64>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+}
+
+pub fn camera_photos(vault: &crate::Vault) -> crate::Result<Vec<CameraPhoto>> {
+    vault.read(|connection| {
+        Ok(connection.prepare("SELECT p.id,p.blob,p.motion_blob,p.edited_from,p.taken_at,p.effective_at,e.title,e.edit_version,p.offset_min,p.lat,p.lon FROM photo p JOIN entity e ON e.id=p.id ORDER BY e.n")?
+            .query_map([], |row| Ok(CameraPhoto {
+                id:crate::id::get_id(row,0)?,blob:row.get(1)?,motion:row.get(2)?,
+                edited_from:crate::id::get_opt_id(row,3)?,taken_at:row.get(4)?,effective_at:row.get(5)?,
+                title:row.get(6)?,edit_version:row.get(7)?,offset_min:row.get(8)?,lat:row.get(9)?,lon:row.get(10)?
+            }))?.collect::<rusqlite::Result<_>>()?)
+    })
+}
+
+pub fn camera_source_photo(
+    vault: &crate::Vault,
+    external_id: &str,
+) -> crate::Result<Option<String>> {
+    use rusqlite::OptionalExtension as _;
+    vault.read(|connection| {
+        Ok(connection
+            .query_row(
+                "SELECT entity_id FROM source WHERE external_id=?1 AND system='camera_roll'",
+                [external_id],
+                |row| crate::id::get_opt_id(row, 0),
+            )
+            .optional()?
+            .flatten())
+    })
+}
+
+pub fn seed_backup_files(vault: &crate::Vault, count: u32) -> crate::Result<()> {
+    let store = vault
+        .blobs()
+        .ok_or_else(|| crate::error::VaultError::Invariant {
+            context: "the backup fixture requires a ByteStore".to_owned(),
+        })?;
+    vault.commit(|tx| {
+        for index in 0..count {
+            let content = index.to_be_bytes();
+            let hash =
+                store
+                    .put(&content)
+                    .map_err(|error| crate::error::VaultError::Invariant {
+                        context: format!("writing a backup fixture file: {error}"),
+                    })?;
+            crate::blob::stage(tx.connection(), &hash, content.len() as i64)?;
+        }
+        Ok(())
+    })?;
+    Ok(())
+}

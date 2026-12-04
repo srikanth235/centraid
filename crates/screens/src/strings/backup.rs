@@ -30,8 +30,6 @@ catalog! {
     plain backup_class_originals = ("Photos and files", "Photos and files");
     plain backup_class_backed_up = ("Backed up", "Backed up");
     plain backup_class_waiting = ("Waiting", "Waiting");
-    plain backup_class_some = ("{held} of {total} devices", "{held} of {total} devices");
-    plain backup_class_all_on = ("All {count} on {names}", "All {count} on {names}");
     counted backup_class_previews_count = ("{count} photo", "{count} photos");
     counted backup_class_originals_count = ("{count} photo or file", "{count} photos and files");
     plain backup_class_originals_part = ("{held} of {total} backed up", "{held} of {total} backed up");
@@ -49,7 +47,7 @@ catalog! {
     plain backup_bytes_of = ("{part} of {whole}", "{part} of {whole}");
     plain backup_card_pair_again = ("Pair again", "Pair again");
     plain backup_dest_pair_again = ("Pair it again", "Pair it again");
-    plain backup_devices_heading = ("Backup devices", "Backup devices");
+    plain backup_devices_heading = ("Backup device", "Backup device");
     plain backup_held = ("Holds {size}", "Holds {size}");
     plain backup_key_summary_phone = ("Only on this phone", "Only on this phone");
     plain backup_key_summary_saved = ("Saved elsewhere", "Saved elsewhere");
@@ -103,6 +101,10 @@ catalog! {
     plain backup_status_never = ("Not backed up yet", "Not backed up yet");
     plain backup_status_pair_again = ("Pair your backup device again", "Pair your backup device again");
     plain backup_status_unpaired = ("Not backed up. Pair a backup device.", "Not backed up. Pair a backup device.");
+    plain backup_pending_edits = ("New edits are not backed up.", "New edits are not backed up.");
+    plain backup_pending_edits_note = ("New edits waiting", "New edits waiting");
+    plain backup_discovery_pending = ("Photos are still being found.", "Photos are still being found.");
+    plain backup_discovery_status = ("Finding photos", "Finding photos");
     plain backup_title = ("Backup", "Backup");
     plain backup_unnamed = ("Your backup device", "Your backup device");
     plain backup_wait_ask = ("{count} waiting. Tap Back up now.", "{count} waiting. Tap Back up now.");

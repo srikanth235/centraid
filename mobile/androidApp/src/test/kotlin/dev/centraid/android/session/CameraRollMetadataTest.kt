@@ -1,0 +1,119 @@
+package dev.centraid.android.session
+
+import android.content.ContentProvider
+import android.content.ContentResolver
+import android.content.ContentValues
+import android.content.pm.ProviderInfo
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class CameraRollMetadataTest {
+    @Test
+    fun discoveryReadsOnlyFiveHundredMetadataRowsAndReplaysConcurrentChanges() {
+        val context = RuntimeEnvironment.getApplication()
+        val provider = MetadataProvider()
+        provider.attachInfo(context, ProviderInfo().apply { authority = "media" })
+        ShadowContentResolver.registerProviderInternal("media", provider)
+        provider.rows += (1L..501L).map { Row(it, 3) }
+
+        val first = LibraryRoll.metadataPage(context, "", 500, "fixture", 7)
+        assertEquals(500, first.assets.size)
+        assertFalse(first.exhausted)
+        provider.rows[0] = Row(1, 8)
+        val second = LibraryRoll.metadataPage(context, first.nextCursor, 500, "fixture", 8)
+        assertEquals(listOf("image:501"), second.assets.map { it.ref })
+        assertTrue(second.exhausted)
+        val changed = LibraryRoll.metadataPage(context, second.nextCursor, 500, "fixture", 8)
+        assertEquals(listOf("image:1"), changed.assets.map { it.ref })
+        assertTrue(changed.assets.single().versionToken.contains(":8:"))
+        val caughtUp = LibraryRoll.metadataPage(context, changed.nextCursor, 500, "fixture", 8)
+        assertTrue(caughtUp.assets.isEmpty())
+        assertEquals(0, provider.fileOpens)
+        assertEquals(listOf(501, 501, 501, 501), provider.limits)
+        assertEquals(4, provider.queries)
+    }
+
+    @Test
+    fun eachVolumeKeepsItsOwnGenerationAndSameIdsHaveDifferentLocators() {
+        val context = RuntimeEnvironment.getApplication()
+        val provider = MetadataProvider()
+        provider.attachInfo(context, ProviderInfo().apply { authority = "media" })
+        ShadowContentResolver.registerProviderInternal("media", provider)
+        provider.byVolume["external_primary"] = mutableListOf(Row(42, 1_000))
+        provider.byVolume["sdcard"] = mutableListOf(Row(42, 1))
+        var snapshots = listOf(
+            LibraryRoll.VolumeSnapshot("external_primary", "primary-v", 1_000),
+            LibraryRoll.VolumeSnapshot("sdcard", "sd-v", 1),
+        )
+        val primary = LibraryRoll.metadataVolumesPage(context, "", 500, snapshots)
+        assertFalse(primary.exhausted)
+        val sd = LibraryRoll.metadataVolumesPage(context, primary.nextCursor, 500, snapshots)
+        assertTrue(sd.exhausted)
+        assertEquals("image:external_primary:42", primary.assets.single().ref)
+        assertEquals("image:sdcard:42", sd.assets.single().ref)
+        provider.byVolume["external_primary"]!![0] = Row(42, 1_001)
+        provider.byVolume["sdcard"]!![0] = Row(42, 2)
+        snapshots = listOf(
+            LibraryRoll.VolumeSnapshot("external_primary", "primary-v", 1_001),
+            LibraryRoll.VolumeSnapshot("sdcard", "sd-v", 2),
+        )
+        val changedPrimary = LibraryRoll.metadataVolumesPage(context, sd.nextCursor, 500, snapshots)
+        val changedSd = LibraryRoll.metadataVolumesPage(context, changedPrimary.nextCursor, 500, snapshots)
+        assertTrue(changedPrimary.assets.single().versionToken.contains(":1001:"))
+        assertTrue(changedSd.assets.single().versionToken.contains(":2:"))
+        assertEquals(0, provider.fileOpens)
+        assertEquals(4, provider.queries)
+    }
+
+    private data class Row(val id: Long, val generation: Long)
+
+    private class MetadataProvider : ContentProvider() {
+        val rows = mutableListOf<Row>()
+        val byVolume = mutableMapOf<String, MutableList<Row>>()
+        var fileOpens = 0
+        var queries = 0
+        val limits = mutableListOf<Int>()
+        override fun onCreate() = true
+        override fun getType(uri: Uri) = "image/heic"
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+            fileOpens += 1
+            error("Metadata discovery must not open an original")
+        }
+        override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
+            error("Expected the bounded MediaStore query")
+        override fun query(uri: Uri, projection: Array<out String>?, queryArgs: Bundle?, cancellationSignal: CancellationSignal?): Cursor {
+            queries += 1
+            val args = requireNotNull(queryArgs)
+            val limit = args.getInt(ContentResolver.QUERY_ARG_LIMIT)
+            limits += limit
+            val marks = requireNotNull(args.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS)).map(String::toLong)
+            val source = byVolume[uri.pathSegments.firstOrNull()] ?: rows
+            val found = if (marks.size == 1) source.filter { it.id > marks[0] }.sortedBy { it.id }
+            else source.filter { it.generation <= marks[0] && (it.generation > marks[1] || (it.generation == marks[2] && it.id > marks[3])) }
+                .sortedWith(compareBy<Row> { it.generation }.thenBy { it.id })
+            return MatrixCursor(requireNotNull(projection)).apply {
+                found.take(limit).forEach { row ->
+                    addRow(arrayOf<Any>(row.id, 1, 1_073_741_824L, 1_700_000_000_000L, 1_700_000_000L, row.generation, 1600, 1200, 0, "photo.heic", "image/heic"))
+                }
+            }
+        }
+    }
+}

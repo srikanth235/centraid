@@ -93,6 +93,7 @@ pub fn warns(reading: &Reading, now_ms: i64, running: bool) -> bool {
     // A MACHINE THAT IS NOT THE GATEWAY answered at its address (#1080): the member is owed a
     // look, however recent the ack.
     !reading.records_held()
+        || reading.discovery_pending > 0
         || now_ms - acked > STALE_MS
         || from_the_future
         || unreached(reading, now_ms)
@@ -203,6 +204,25 @@ pub fn line(
             ..Default::default()
         });
     };
+    if reading.pending_writes > 0 || reading.discovery_pending > 0 {
+        let sentence = if reading.pending_writes > 0 {
+            words::backup_pending_edits(locale)
+        } else {
+            words::backup_discovery_pending(locale)
+        };
+        return finish(wire::BackupLine {
+            confirmed: reading.content_confirmed,
+            status: sentence.clone(),
+            sentence,
+            waiting,
+            detail: fill(
+                &words::backup_dest_acked(locale),
+                &[("when", &ago(locale, acked, now_ms))],
+            ),
+            tone: Tone::Attention as i32,
+            ..Default::default()
+        });
+    }
     let whole = reading.unconfirmed() == 0 && reading.records_held();
     let when = ago(locale, acked, now_ms);
     let count = grouped(reading.unconfirmed());

@@ -17,7 +17,7 @@ use centraid_vault::backup::files::content_files;
 use centraid_vault::backup::restore::Restore;
 use centraid_vault::backup::snapshot::Options;
 use centraid_vault::backup::store::{MemoryStore, Store};
-use centraid_vault::backup::tree::{self, EntryKind};
+use centraid_vault::backup::tree;
 use centraid_vault::model::Kind;
 
 const AT: &str = "2026-03-01T09:00:00.000Z";
@@ -103,40 +103,36 @@ fn hash_of(bytes: &[u8]) -> PlaintextHash {
     PlaintextHash::from_hex(&centraid_vault::blob::content_digest(bytes)).expect("a hash")
 }
 
-/// Every exclusion on (a video exclusion, which is the rule a pass applies to originals): the
-/// video original is left out of the tree and the sealed file is not.
 #[test]
 fn a_sealed_file_is_in_the_tree_with_every_exclusion_on() {
     let rig = Rig::new("sealed-tree");
-    let (film, scan) = (
-        b"a film ".repeat(200),
-        b"lk1:sealed scan bytes ".repeat(100),
-    );
+    let film = b"a film ".repeat(200);
+    let scan = b"lk1:sealed scan bytes ".repeat(100);
     video(&rig, &film);
     sealed_file(&rig, &scan);
     let mut options = Options::at(T0);
     options.exclude_videos = true;
     let taken = rig.snapshot_with(options);
-    let root = tree::root_of(&rig.state, &taken.root).expect("a root");
-    let entries = tree::entries_of(&rig.state, &root.blobs).expect("entries");
-    let sealed = entries
-        .iter()
-        .find(|e| e.h == hash_of(&scan))
-        .expect("sealed entry");
-    assert_eq!(sealed.kind, EntryKind::Original);
-    assert!(
-        !sealed.original.is_empty(),
-        "its chunks are sealed for the gateway"
-    );
-    assert_eq!(sealed.media_type, "application/octet-stream");
-    let film = entries
-        .iter()
-        .find(|e| e.h == hash_of(&film))
-        .expect("film entry");
+    let root = tree::root_of(&rig.state, &taken.root).expect("root");
+    let entries = tree::entries_of(&rig.state, &root.blob_set_root).expect("blob set");
+    for (bytes, required) in [(&scan, true), (&film, false)] {
+        let hash = hash_of(bytes);
+        let entry = entries
+            .iter()
+            .find(|entry| entry.h == hash)
+            .expect("canonical blob entry");
+        assert_eq!(entry.size, bytes.len() as u64);
+        let policy = rig.state.blob_row(&hash).expect("ledger").expect("blob");
+        assert_eq!(policy.must_backup, required);
+        if required {
+            assert!(!policy.forbid_metered);
+        }
+    }
+    let next = rig.snapshot(T0 + 1);
+    let next = tree::root_of(&rig.state, &next.root).expect("root");
     assert_eq!(
-        film.kind,
-        EntryKind::ExcludedOriginal,
-        "the exclusion applies to the film"
+        root.blob_set_root, next.blob_set_root,
+        "transfer policy does not change the canonical blob set"
     );
 }
 
@@ -192,11 +188,17 @@ fn a_sealed_file_crosses_to_the_gateway_and_back_with_every_exclusion_on() {
     options.exclude_videos = true;
     let taken = rig.snapshot_with(options);
     let env = rig.env(T0);
-    let pass = centraid_vault::backup::engine::GatewayPass::new(&env, &store as &dyn Store)
-        .expect("a pass");
-    centraid_vault::backup::engine::Scheduler::new(vec![pass], 8)
-        .run(10_000)
-        .expect("runs");
+    let mut pass =
+        centraid_vault::backup::engine::GatewayPass::new(&env, &store as &dyn Store).expect("pass");
+    for _ in 0..10_000 {
+        match pass.step().expect("step") {
+            centraid_vault::backup::engine::Step::Worked
+            | centraid_vault::backup::engine::Step::Restarted => {}
+            centraid_vault::backup::engine::Step::Done => break,
+            centraid_vault::backup::engine::Step::Stopped(stop) => panic!("stopped: {stop:?}"),
+        }
+    }
+    assert!(pass.is_over());
 
     let restore =
         Restore::open(&rig.keys, &[&store as &dyn Store], &taken.root.name).expect("opens");

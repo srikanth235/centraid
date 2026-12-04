@@ -43,7 +43,7 @@ async fn backdated_discovery_packet_reannounced_without_keys_is_resolved_by_fres
     let k_backup = [0x88; 32];
     let slot = DiscoverySlot {
         v: DISCOVERY_VERSION,
-        slot: 3,
+        slot: 0,
         updated_ms: 1_800_000_000_000,
         active: true,
         gw: gateway.endpoint_id,
@@ -65,7 +65,7 @@ async fn backdated_discovery_packet_reannounced_without_keys_is_resolved_by_fres
     // Read-only token is refused Unauthorized.
     assert!(matches!(
         reader_client
-            .put_discovery_packet(&vault, 3, raw_bytes.clone())
+            .put_discovery_packet(&vault, 0, raw_bytes.clone())
             .await,
         Err(ClientError::Refused(Refusal::Unauthorized))
     ));
@@ -77,7 +77,7 @@ async fn backdated_discovery_packet_reannounced_without_keys_is_resolved_by_fres
         .expect("freezes");
     assert!(matches!(
         writer
-            .put_discovery_packet(&vault, 3, raw_bytes.clone())
+            .put_discovery_packet(&vault, 0, raw_bytes.clone())
             .await,
         Err(ClientError::Refused(Refusal::Frozen { .. }))
     ));
@@ -86,9 +86,16 @@ async fn backdated_discovery_packet_reannounced_without_keys_is_resolved_by_fres
         .rules(|gw| gw.unfreeze(&vault, gateway.shared().now()))
         .expect("unfreezes");
 
+    assert!(matches!(
+        writer
+            .put_discovery_packet(&vault, 1, raw_bytes.clone())
+            .await,
+        Err(ClientError::Refused(Refusal::BadRequest))
+    ));
+
     // Writer uploads the opaque SignedPacket bytes to the gateway.
     writer
-        .put_discovery_packet(&vault, 3, raw_bytes)
+        .put_discovery_packet(&vault, 0, raw_bytes)
         .await
         .expect("stores discovery packet");
 
@@ -105,7 +112,7 @@ async fn backdated_discovery_packet_reannounced_without_keys_is_resolved_by_fres
 
     // A brand new reader with ONLY `k_backup` resolves and decrypts the slot.
     let reader_pkarr = pkarr_client_with_relays(&[relay.url.as_str()]).expect("reader pkarr");
-    let resolved = resolve_discovery_slot(&k_backup, 3, &reader_pkarr)
+    let resolved = resolve_discovery_slot(&k_backup, 0, &reader_pkarr)
         .await
         .expect("resolves slot");
     assert_eq!(resolved, Some(slot.clone()));
@@ -230,4 +237,88 @@ async fn status_aware_exact_retry_for_secret_claim_and_read() {
     ));
 
     gateway.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn runtime_incarnation_is_stable_until_restart_even_when_the_signed_head_is_unchanged() {
+    use centraid_gateway::rules::bundle::Frame;
+    use centraid_gateway::rules::ids::Name;
+    use centraid_gateway::rules::signing::{HeadFields, sign_head};
+    use centraid_gateway::rules::wire::SetHead;
+
+    let dir = tempfile::tempdir().expect("gateway directory");
+    let gateway = spawn(dir.path()).await.expect("gateway");
+    let first = gateway.first_contact().info().await.expect("initial Info");
+    assert_eq!(
+        gateway
+            .first_contact()
+            .info()
+            .await
+            .expect("another connection")
+            .incarnation,
+        first.incarnation
+    );
+    let key = ed25519_dalek::SigningKey::from_bytes(&[0x81; 32]);
+    let vault = VaultId::from_bytes(key.verifying_key().to_bytes());
+    let paired = pair_secret(
+        &gateway.first_contact(),
+        &key,
+        "phone",
+        gateway.mint_pairing_secret(),
+    )
+    .await
+    .expect("paired");
+    let phone = gateway.client(paired.token);
+    let root = Name::from_bytes([0x82; 32]);
+    let frame = Frame::of(root, vec![0x83; 256]);
+    phone.bundle(&vault, &[frame]).await.expect("root object");
+    let fields = HeadFields {
+        epoch: paired.epoch,
+        generation: 1,
+        writes: 1,
+        taken_at_ms: gateway.shared().now(),
+        manifest: root,
+        prev: None,
+    };
+    let head = phone
+        .set_head(
+            &vault,
+            &SetHead {
+                generation: fields.generation,
+                writes: fields.writes,
+                taken_at_ms: fields.taken_at_ms,
+                name: root,
+                prev: None,
+                signature: sign_head(&key, &gateway.gateway_id, &fields),
+            },
+        )
+        .await
+        .expect("signed head");
+    gateway.advance_clock(60_000);
+    assert_eq!(
+        phone.info().await.expect("Info after writes").incarnation,
+        first.incarnation
+    );
+    drop(phone);
+    gateway.shutdown().await;
+
+    let reopened = spawn(dir.path()).await.expect("restarted gateway");
+    let phone = reopened.client(paired.token);
+    let next = phone.info().await.expect("restarted Info");
+    assert_eq!(next.gateway_id, first.gateway_id);
+    assert_ne!(next.incarnation, first.incarnation);
+    assert_eq!(
+        phone.head(&vault).await.expect("preserved signed head"),
+        head
+    );
+    assert_eq!(
+        reopened
+            .first_contact()
+            .info()
+            .await
+            .expect("stable restarted Info")
+            .incarnation,
+        next.incarnation
+    );
+    reopened.shutdown().await;
 }

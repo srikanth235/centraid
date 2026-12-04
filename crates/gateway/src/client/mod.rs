@@ -511,7 +511,7 @@ impl Client {
     ///
     /// [`ClientError`], [`ClientError::GatewayTooOld`] included.
     pub async fn info(&self) -> Result<Info, ClientError> {
-        let answer: Result<Info, ClientError> = self.call_idem(RpcOp::Info, false).await;
+        let answer = self.call_idem(RpcOp::Info, false).await;
         handshake(answer)
     }
 
@@ -750,7 +750,18 @@ impl Client {
         name: &Name,
         range: Option<ByteRange>,
     ) -> Result<Vec<u8>, ClientError> {
-        self.retrying(|| self.get_once(vault, name, range)).await
+        self.retrying(|| self.get_once(vault, name, range, MAX_OBJECT_BYTES))
+            .await
+    }
+
+    pub async fn get_bounded(
+        &self,
+        vault: &VaultId,
+        name: &Name,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, ClientError> {
+        self.retrying(|| self.get_once(vault, name, None, max_bytes.min(MAX_OBJECT_BYTES)))
+            .await
     }
 
     /// Convenience alias for ranged `get`.
@@ -772,6 +783,7 @@ impl Client {
         vault: &VaultId,
         name: &Name,
         range: Option<ByteRange>,
+        max_bytes: u64,
     ) -> Result<Vec<u8>, ClientError> {
         let token = self.require_token()?;
         let (mut send, mut recv) = self.open_stream().await?;
@@ -793,9 +805,9 @@ impl Client {
                 partial,
                 ..
             } => {
-                if size > MAX_OBJECT_BYTES {
+                if size > max_bytes {
                     return Err(ClientError::Protocol(format!(
-                        "an object over {MAX_OBJECT_BYTES} bytes"
+                        "an object over the {max_bytes}-byte read limit"
                     )));
                 }
                 let bytes = self.read_stream_exact(&mut recv, size).await?;
@@ -991,16 +1003,30 @@ impl Client {
         &self,
         vault: &VaultId,
         names: &[Name],
+        each: impl FnMut(Frame) -> std::io::Result<()>,
+    ) -> Result<usize, ClientError> {
+        self.fetch_each_bounded(vault, names, MAX_OBJECT_BYTES, each)
+            .await
+    }
+
+    pub async fn fetch_each_bounded(
+        &self,
+        vault: &VaultId,
+        names: &[Name],
+        max_object_bytes: u64,
         mut each: impl FnMut(Frame) -> std::io::Result<()>,
     ) -> Result<usize, ClientError> {
+        let max_object_bytes = max_object_bytes.min(MAX_OBJECT_BYTES);
         let mut tried = 0;
         loop {
             let before = self.dropped.load(Ordering::Relaxed);
             let mut delivered = 0;
-            let outcome = Box::pin(self.fetch_once(vault, names, &mut |frame| {
-                delivered += 1;
-                each(frame)
-            }))
+            let outcome = Box::pin(
+                self.fetch_once(vault, names, max_object_bytes, &mut |frame| {
+                    delivered += 1;
+                    each(frame)
+                }),
+            )
             .await;
             match outcome {
                 Err(error) if delivered == 0 && self.again(&error, &mut tried, before).await? => {}
@@ -1013,6 +1039,7 @@ impl Client {
         &self,
         vault: &VaultId,
         names: &[Name],
+        max_object_bytes: u64,
         each: &mut impl FnMut(Frame) -> std::io::Result<()>,
     ) -> Result<usize, ClientError> {
         let token = self.require_token()?;
@@ -1049,11 +1076,11 @@ impl Client {
                 let (step, used) = decoder.step(rest).map_err(not_a_bundle)?;
                 rest = &rest[used..];
                 let Some(step) = step else { break };
-                count += usize::from(take(step, &mut current, each)?);
+                count += usize::from(take(step, &mut current, max_object_bytes, each)?);
             }
         }
         while let (Some(step), _) = decoder.step(&[]).map_err(not_a_bundle)? {
-            count += usize::from(take(step, &mut current, each)?);
+            count += usize::from(take(step, &mut current, max_object_bytes, each)?);
         }
         decoder.finish().map_err(not_a_bundle)?;
         Ok(count)
@@ -1574,14 +1601,17 @@ fn is_untrusted_connect_error(msg: &str) -> bool {
         || lower.contains("public key")
 }
 
-fn handshake(answer: Result<Info, ClientError>) -> Result<Info, ClientError> {
-    match answer {
-        Ok(info) if info.protocol < REQUIRED_PROTOCOL => Err(ClientError::GatewayTooOld {
-            found: info.protocol,
+fn handshake(answer: Result<serde_json::Value, ClientError>) -> Result<Info, ClientError> {
+    let value = answer?;
+    let protocol: u32 = serde_json::from_value(value.get("protocol").cloned().unwrap_or_default())
+        .map_err(|error| ClientError::Protocol(error.to_string()))?;
+    if protocol < REQUIRED_PROTOCOL {
+        return Err(ClientError::GatewayTooOld {
+            found: protocol,
             required: REQUIRED_PROTOCOL,
-        }),
-        other => other,
+        });
     }
+    serde_json::from_value(value).map_err(|error| ClientError::Protocol(error.to_string()))
 }
 
 fn refusal_from_body(body: &crate::rules::code::RefusalBody) -> ClientError {
@@ -1602,13 +1632,14 @@ fn refusal_from_body(body: &crate::rules::code::RefusalBody) -> ClientError {
 fn take(
     step: Step<'_>,
     current: &mut Option<Frame>,
+    max_object_bytes: u64,
     each: &mut impl FnMut(Frame) -> std::io::Result<()>,
 ) -> Result<bool, ClientError> {
     match step {
         Step::Header(header) => {
-            if header.len > MAX_OBJECT_BYTES {
+            if header.len > max_object_bytes {
                 return Err(ClientError::Protocol(format!(
-                    "a fetched frame of {} bytes, over the object cap",
+                    "a fetched frame of {} bytes, over the {max_object_bytes}-byte read limit",
                     header.len
                 )));
             }
@@ -1650,13 +1681,15 @@ mod tests {
     use super::*;
     use crate::rules::ids::GatewayId;
 
-    fn info(protocol: u32) -> Info {
-        Info {
+    fn info(protocol: u32) -> serde_json::Value {
+        serde_json::to_value(Info {
             gateway_id: GatewayId::from_bytes([1; 32]),
+            incarnation: crate::rules::ids::Incarnation::from_bytes([2; 16]),
             protocol,
             time_ms: 0,
             label: None,
-        }
+        })
+        .expect("Info JSON")
     }
 
     #[test]
@@ -1673,5 +1706,43 @@ mod tests {
             Err(ClientError::Refused(Refusal::NotFound { .. }))
         ));
         assert!(handshake(Ok(info(REQUIRED_PROTOCOL))).is_ok());
+    }
+
+    #[test]
+    fn current_protocol_requires_an_incarnation_and_older_protocols_do_not_parse_it() {
+        let mut body = info(REQUIRED_PROTOCOL);
+        body.as_object_mut()
+            .expect("Info object")
+            .remove("incarnation");
+        assert!(matches!(
+            handshake(Ok(body.clone())),
+            Err(ClientError::Protocol(_))
+        ));
+        body["protocol"] = serde_json::json!(REQUIRED_PROTOCOL - 1);
+        assert!(matches!(
+            handshake(Ok(body)),
+            Err(ClientError::GatewayTooOld {
+                found: 1,
+                required: 2
+            })
+        ));
+    }
+
+    #[test]
+    fn a_bounded_fetch_header_is_refused_before_allocating_its_frame() {
+        let header = crate::rules::bundle::FrameHeader {
+            name: Name::from_bytes([3; 32]),
+            digest: Digest::from_bytes([4; 32]),
+            len: MAX_OBJECT_BYTES,
+        };
+        let mut current = None;
+        let mut delivered = 0;
+        let result = take(Step::Header(header), &mut current, 128 * 1024, &mut |_| {
+            delivered += 1;
+            Ok(())
+        });
+        assert!(matches!(result, Err(ClientError::Protocol(_))));
+        assert!(current.is_none());
+        assert_eq!(delivered, 0);
     }
 }

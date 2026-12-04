@@ -9,8 +9,9 @@
 
 use crate::rules::engine::Operated;
 use crate::rules::ids::VaultId;
-use crate::rules::state::Fault;
+use crate::rules::state::{Fault, State as _};
 use crate::server::Shared;
+use crate::server::recovery::{JournalEntry, append_journal};
 use crate::server::report::utc;
 use crate::server::sweeps::{Finished, purge_once};
 
@@ -110,7 +111,16 @@ pub fn run(
             )])
         }
         Verb::Undo => {
-            let lifted = expect(shared.rules(|gateway| gateway.operator_undo(vault))?)?;
+            let lifted = expect(shared.rules(|gateway| {
+                if gateway.state.vault(vault)?.is_some() {
+                    append_journal(
+                        shared.data_dir(),
+                        vault,
+                        &JournalEntry::Unhold { names: None },
+                    )?;
+                }
+                gateway.operator_undo(vault)
+            })?)?;
             Ok(vec![format!(
                 "undone    vault {short}: {lifted} holds lifted"
             )])

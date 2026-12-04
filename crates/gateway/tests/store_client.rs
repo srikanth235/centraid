@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
-use centraid_gateway::client::Client;
+use centraid_gateway::client::{Client, ClientError};
 #[cfg(target_os = "linux")]
 use centraid_gateway::client::{Part, Source};
 use centraid_gateway::rules::bundle::{Frame, HEADER_LEN, header as frame_header};
@@ -366,7 +366,7 @@ async fn a_body_cut_inside_a_frame_leaves_the_frames_before_it_committed() {
         "frames before the cut are held; the cut one is absent"
     );
     gateway.shutdown().await;
-    let on_disk = |sub: &str| {
+    let on_disk = |sub: &str, extension: Option<&str>| {
         let root = dir.path().join(sub);
         let mut count = 0;
         let mut stack = vec![root];
@@ -377,7 +377,12 @@ async fn a_body_cut_inside_a_frame_leaves_the_frames_before_it_committed() {
             for entry in entries.flatten() {
                 if entry.path().is_dir() {
                     stack.push(entry.path());
-                } else {
+                } else if extension.is_none_or(|wanted| {
+                    entry
+                        .path()
+                        .extension()
+                        .is_some_and(|actual| actual == wanted)
+                }) {
                     count += 1;
                 }
             }
@@ -385,12 +390,12 @@ async fn a_body_cut_inside_a_frame_leaves_the_frames_before_it_committed() {
         count
     };
     assert_eq!(
-        on_disk("packs"),
+        on_disk("packs", Some("pack")),
         1,
         "one packfile holds both committed frames"
     );
     assert_eq!(
-        on_disk("staging"),
+        on_disk("staging", None),
         0,
         "the cut frame's staged bytes are gone"
     );
@@ -530,5 +535,68 @@ async fn a_quarter_gibibyte_bundle_streams_up_and_back() {
         up >> 20,
         down >> 20
     );
+    gateway.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bounded_get_refuses_an_oversize_header_and_keeps_normal_reads_working() {
+    let dir = tempfile::tempdir().expect("gateway directory");
+    let gateway = spawn(dir.path()).await.expect("gateway");
+    let (vault, phone, _) = paired(&gateway, 0x71).await;
+    let (name, bytes) = part("bounded object", 64 * 1024);
+    phone
+        .bundle(&vault, &[Frame::of(name, bytes.clone())])
+        .await
+        .expect("stored object");
+    assert!(matches!(
+        phone.get_bounded(&vault, &name, bytes.len() as u64 - 1).await,
+        Err(ClientError::Protocol(message)) if message.contains("read limit")
+    ));
+    assert_eq!(
+        phone
+            .get_bounded(&vault, &name, bytes.len() as u64)
+            .await
+            .expect("exact bound"),
+        bytes
+    );
+    assert_eq!(
+        phone.get(&vault, &name, None).await.expect("ordinary read"),
+        bytes
+    );
+    gateway.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bounded_fetch_preserves_verified_prefixes_and_refuses_the_oversize_frame() {
+    let dir = tempfile::tempdir().expect("gateway directory");
+    let gateway = spawn(dir.path()).await.expect("gateway");
+    let (vault, phone, _) = paired(&gateway, 0x76).await;
+    let frames = vec![
+        Frame::of(Name::from_bytes([0x77; 32]), vec![1; 64]),
+        Frame::of(Name::from_bytes([0x78; 32]), vec![2; 256]),
+    ];
+    phone.bundle(&vault, &frames).await.expect("stored frames");
+    let names: Vec<_> = frames.iter().map(|frame| frame.name).collect();
+    let mut verified = Vec::new();
+    let result = phone
+        .fetch_each_bounded(&vault, &names, 128, |frame| {
+            verified.push(frame.name);
+            Ok(())
+        })
+        .await;
+    assert!(
+        matches!(result, Err(ClientError::Protocol(message)) if message.contains("read limit"))
+    );
+    assert_eq!(verified, vec![frames[0].name]);
+    let mut complete = Vec::new();
+    let count = phone
+        .fetch_each_bounded(&vault, &names, 256, |frame| {
+            complete.push(frame);
+            Ok(())
+        })
+        .await
+        .expect("exact size bound");
+    assert_eq!(count, 2);
+    assert_eq!(complete, frames);
     gateway.shutdown().await;
 }

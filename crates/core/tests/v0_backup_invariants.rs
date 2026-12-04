@@ -36,44 +36,55 @@ fn restore_as_asked(dir: &std::path::Path, request: wire::RestoreRequest) -> wir
 }
 
 #[test]
-fn recency_follows_latest_member_edit_when_replicas_see_different_backup_counts() {
-    let (frequent, catchup) = (gateway(), gateway());
-    let original = tempfile::tempdir().unwrap();
-    let phone = phone(original.path());
-    pair(&phone, &frequent);
-    pair(&phone, &catchup);
-    note(&phone, "baseline");
-    drain(&phone, at_home());
-    catchup.cable().cut();
-    for i in 0..3 {
-        note(&phone, &format!("edit {i}"));
-        drain(&phone, at_home());
-    }
-    frequent.cable().cut();
-    catchup.cable().mend();
-    note(&phone, "final edit held only by catchup");
-    drain(&phone, at_home());
-    frequent.cable().mend();
+fn the_latest_member_edit_survives_repeated_backups_and_reopen() {
+    use centraid_gateway::rules::state::State;
 
-    let order = |g: &Gateway| {
-        use centraid_gateway::rules::state::State;
-        g.spawned
+    let home = gateway();
+    let original = tempfile::tempdir().unwrap();
+    let first = phone(original.path());
+    pair(&first, &home);
+    note(&first, "baseline");
+    drain(&first, at_home());
+    let head = || {
+        home.spawned
             .shared()
-            .rules(|rules| {
-                let h = rules.state.head(&vault_id())?.unwrap();
-                Ok((h.epoch, h.generation, h.writes))
-            })
-            .unwrap()
+            .rules(|rules| Ok(rules.state.head(&vault_id())?.expect("head")))
+            .expect("signed head")
     };
-    assert!(order(&frequent).1 > order(&catchup).1);
+    let baseline = head();
+    for _ in 0..3 {
+        drain(&first, at_home());
+    }
+    assert_eq!(
+        head().name,
+        baseline.name,
+        "idle backups preserve the checkpoint"
+    );
+    let mut previous = baseline;
+    for i in 0..3 {
+        note(&first, &format!("edit {i}"));
+        drain(&first, at_home());
+        let next = head();
+        assert_eq!(next.epoch, previous.epoch);
+        assert!(next.writes > previous.writes);
+        assert_eq!(next.prev, Some(previous.name));
+        previous = next;
+    }
+    let file = first.path().to_owned();
+    drop(first);
+    let reopened = reopen(&file);
+    note(&reopened, "final edit after restart");
+    drain(&reopened, at_home());
+    assert!(head().writes > previous.writes);
+    assert_eq!(head().prev, Some(previous.name));
     let new_dir = tempfile::tempdir().unwrap();
-    let out = restore_as_asked(new_dir.path(), restore_request(frequent.payload(), false));
-    let got_latest =
-        rows(std::path::Path::new(&out.vaults[0].path)) == rows(&original.path().join("vault.db"));
+    let out = restore_as_asked(new_dir.path(), restore_request(home.payload(), true));
+    assert_eq!(out.vaults.len(), 1, "{out:?}");
     assert!(out.unproven_newest.is_empty());
-    assert!(
-        got_latest,
-        "the fresh phone should recover the last member edit"
+    assert_eq!(
+        rows(std::path::Path::new(&out.vaults[0].path)),
+        rows(&file),
+        "the replacement phone recovers the latest member edit"
     );
 }
 
@@ -105,48 +116,39 @@ fn manual_check_reports_what_it_read_for_a_large_original() {
 }
 
 #[test]
-fn phrase_only_restore_reaches_populated_second_slot() {
+fn phrase_only_restore_reaches_the_single_populated_slot_zero() {
     use centraid_core::{Core, CoreConfig};
     use centraid_gateway::client::pkarr::{pkarr_client_with_relays, publish_discovery_slot};
     use centraid_gateway::rules::discovery::{DISCOVERY_VERSION, DiscoverySlot};
     use centraid_gateway::server::harness::LocalPkarrRelay;
-    let (a, b) = (gateway(), gateway());
-    let (empty, filled) = if a.spawned.endpoint_id.hex() < b.spawned.endpoint_id.hex() {
-        (a, b)
-    } else {
-        (b, a)
-    };
+
+    let home = gateway();
     let dir = tempfile::tempdir().unwrap();
     let original = phone(dir.path());
-    pair(&original, &filled);
+    pair(&original, &home);
     note(&original, "reachable member edit");
     drain(&original, at_home());
-    pair(&original, &empty);
-    assert!(empty.writer(&vault_id()).1.is_none());
-    assert!(filled.writer(&vault_id()).1.is_some());
+    assert!(home.writer(&vault_id()).1.is_some());
     let relay = LocalPkarrRelay::spawn();
     let client = pkarr_client_with_relays(&[&relay.url]).unwrap();
-    for (slot, gateway) in [(0, &empty), (1, &filled)] {
-        let addr = gateway.spawned.payload();
-        let value = DiscoverySlot {
-            v: DISCOVERY_VERSION,
-            slot,
-            updated_ms: 1800000000000,
-            active: true,
-            gw: addr.gw,
-            relay_custom: false,
-            relay: addr.relay,
-            addrs: addr.addrs,
-        };
-        filled
-            .runtime
-            .block_on(publish_discovery_slot(
-                keys().backup.k_backup(),
-                &value,
-                &client,
-            ))
-            .unwrap();
-    }
+    let addr = home.spawned.payload();
+    let value = DiscoverySlot {
+        v: DISCOVERY_VERSION,
+        slot: 0,
+        updated_ms: 1800000000000,
+        active: true,
+        gw: addr.gw,
+        relay_custom: false,
+        relay: addr.relay,
+        addrs: addr.addrs,
+    };
+    home.runtime
+        .block_on(publish_discovery_slot(
+            keys().backup.k_backup(),
+            &value,
+            &client,
+        ))
+        .unwrap();
     let blank = tempfile::tempdir().unwrap();
     let new = Core::open(
         CoreConfig::new(blank.path().join("custody.db"))
@@ -160,13 +162,13 @@ fn phrase_only_restore_reaches_populated_second_slot() {
     );
     match out {
         Ok(wire::response::Kind::Restore(r)) => {
-            assert_eq!(r.vaults.len(), 1, "populated second slot did not restore");
+            assert_eq!(r.vaults.len(), 1, "slot zero did not restore");
             assert_eq!(
                 rows(std::path::Path::new(&r.vaults[0].path)),
                 rows(&dir.path().join("vault.db"))
             );
         }
-        other => panic!("could not restore from populated second slot: {other:?}"),
+        other => panic!("could not restore from slot zero: {other:?}"),
     }
 }
 
@@ -210,44 +212,64 @@ fn releasing_one_copy_keeps_its_other_library_location() {
 }
 
 #[test]
-fn replacement_phone_can_keep_backing_up_to_returning_gateway_after_restart() {
-    let (a, b) = (gateway(), gateway());
+fn a_replacement_phone_keeps_its_writer_grant_across_offline_restart() {
+    let home = gateway();
     let original = tempfile::tempdir().unwrap();
-    let p = phone(original.path());
-    pair(&p, &a);
-    pair(&p, &b);
-    note(&p, "baseline before replacement");
-    drain(&p, at_home());
-    let old_epoch = b.writer(&vault_id()).0;
-    b.cable().cut();
+    let old = phone(original.path());
+    let id = pair(&old, &home).destination.expect("gateway").gateway_id;
+    note(&old, "baseline before replacement");
+    drain(&old, at_home());
+    let old_epoch = home.writer(&vault_id()).0;
     let dest = tempfile::tempdir().unwrap();
-    let rr = restore_as_asked(dest.path(), restore_request(a.payload(), true));
-    assert_eq!(rr.vaults.len(), 1);
-    let file = std::path::PathBuf::from(&rr.vaults[0].path);
+    let restored = restore_as_asked(dest.path(), restore_request(home.payload(), true));
+    assert_eq!(restored.vaults.len(), 1);
+    let file = std::path::PathBuf::from(&restored.vaults[0].path);
+    let replacement_epoch = home.writer(&vault_id()).0;
+    assert_eq!(replacement_epoch, old_epoch + 1);
     let ledger = state(&file);
-    let id = b.spawned.endpoint_id.hex();
-    assert!(ledger.gateway(&id).unwrap().unwrap().claim_owed);
-    b.cable().mend();
-    let first = reopen(&file);
-    drain(&first, at_home());
-    assert!(b.writer(&vault_id()).0 > old_epoch);
     assert!(!ledger.gateway(&id).unwrap().unwrap().claim_owed);
+    let fenced = try_drain(&old, at_home()).expect_err("the superseded phone is fenced");
+    assert_eq!(fenced.code(), wire::ErrorCode::VaultMoved);
+    assert!(status(&old).frozen);
+    assert_eq!(
+        state(old.path()).gateway(&id).unwrap().unwrap().moved_epoch,
+        Some(replacement_epoch),
+        "the superseded phone verifies its moved claim"
+    );
+    home.cable().cut();
+    let first = reopen(&file);
+    let before = home.writer(&vault_id()).1;
+    note(&first, "created while the gateway is away");
+    let pending = drain(&first, at_home());
+    assert_eq!(
+        pending.stopped,
+        wire::DrainStop::Unreachable as i32,
+        "{pending:?}"
+    );
+    assert!(status(&first).pending_writes > 0);
+    assert_eq!(home.writer(&vault_id()).1, before);
     drop(first);
+    home.cable().mend();
     let next = reopen(&file);
-    let before = b.writer(&vault_id()).1;
-    let a_before = a.writer(&vault_id()).1;
+    let resumed = drain(&next, at_home());
+    assert_eq!(
+        resumed.stopped,
+        wire::DrainStop::Empty as i32,
+        "{resumed:?}"
+    );
+    assert_eq!(home.writer(&vault_id()).0, replacement_epoch);
+    assert_ne!(home.writer(&vault_id()).1, before);
+    assert_eq!(status(&next).pending_writes, 0);
+    assert!(!ledger.gateway(&id).unwrap().unwrap().claim_owed);
+    let before = home.writer(&vault_id()).1;
     note(&next, "new after restart");
     drain(&next, at_home());
     assert_ne!(
-        a.writer(&vault_id()).1,
-        a_before,
-        "the restored phone had a new checkpoint"
-    );
-    assert_ne!(
-        b.writer(&vault_id()).1,
+        home.writer(&vault_id()).1,
         before,
-        "the returning gateway must also receive the new checkpoint after restart"
+        "the restored phone continues publishing with its saved writer grant"
     );
+    assert_eq!(home.writer(&vault_id()).0, replacement_epoch);
 }
 
 #[test]

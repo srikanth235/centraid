@@ -404,7 +404,7 @@ private suspend fun deletePhotos(
         val target = LibraryDeletion.target("image/*", item.os_ref)
             ?: LibraryDeletion.target("video/*", item.os_ref)
             ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
-        val collection = if (target.video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val collection = if (target.video) MediaStore.Video.Media.getContentUri(target.volume) else MediaStore.Images.Media.getContentUri(target.volume)
         item to android.content.ContentUris.withAppendedId(collection, target.id)
     }
     val result = try {

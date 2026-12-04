@@ -146,6 +146,7 @@ async fn a_delete_computed_under_a_newer_head_is_refused_after_a_data_dir_rollba
         )
         .await
         .expect("head two");
+    gateway.advance_clock(centraid_gateway::rules::limits::MIN_COLLECT_AGE_MS);
     let computed_under_two = delete(&key, &gateway_id, 3, two.name, &[victim.name]);
     let accepted = phone
         .delete(&vault, &computed_under_two)
@@ -193,6 +194,7 @@ async fn a_delete_computed_under_a_newer_head_is_refused_after_a_data_dir_rollba
         "and every name is still stored"
     );
 
+    gateway.advance_clock(centraid_gateway::rules::limits::MIN_COLLECT_AGE_MS);
     // Bound to the head it does have, it is taken.
     let answer = phone
         .delete(

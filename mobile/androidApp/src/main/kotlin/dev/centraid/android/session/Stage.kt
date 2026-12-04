@@ -7,6 +7,7 @@ import centraid.core.v1.StageAbort
 import centraid.core.v1.StageBegin
 import centraid.core.v1.StageChunk
 import centraid.core.v1.StageEnd
+import centraid.core.v1.StageFailure
 import centraid.core.v1.StageHandle
 import centraid.core.v1.StageRequest
 import centraid.core.v1.StageSource
@@ -25,21 +26,6 @@ import okio.ByteString
 import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
 
-/**
- * THE STAGE DOOR, STREAMED (#1025 S5; #1080 ruling 6; #1135): bytes go in, the core names them.
- *
- * Four frames: `begin` declares the media type, the length (0 when the platform does not know it
- * before the read) and where the bytes live; `chunk` is numbered from zero and sized by the core's
- * own ceiling (`StageBegun.chunk_bytes`, never this shell's guess); `end` answers the handle; `abort`
- * drops the session when this shell's own read broke or its coroutine was cancelled after `begin`, so
- * a failed stage never holds one of the core's four places. A
- * BLAKE3 is the vault's identity and no Android API computes one, so the shell never names its own
- * bytes. A refusal ends the stage where it happened; there is no resume, and the core's
- * `already_held` makes a retry cheap. For a whole-vault archive, `end` returns an opaque staged
- * receipt only; Rust performs the archive commit asynchronously after the screen accepts it.
- *
- * On the shelf's front core a stage goes to the vault in front (`centraid_core::vaults`).
- */
 internal object Stage {
     /** A finished stage, or the core's own sentence for why not (empty when it gave none). */
     sealed interface Outcome {
@@ -58,6 +44,16 @@ internal object Stage {
         byteSize: Long,
         osLibrary: Boolean = false,
         osRef: String = "",
+        sourceKey: String = "",
+        versionToken: String = "",
+        pairedRole: String = "",
+        resumeOffset: Long = 0,
+        resumeFirst64k: ByteString = ByteString.EMPTY,
+        resumeBoundary64k: ByteString = ByteString.EMPTY,
+        seek: ((Long) -> Unit)? = null,
+        captureOffsetMinutes: Int? = null,
+        captureLatitude: Double? = null,
+        captureLongitude: Double? = null,
         ownerVaultId: String = "",
         hashOnly: Boolean = false,
         forHash: String = "",
@@ -72,6 +68,16 @@ internal object Stage {
         byteSize = byteSize,
         osLibrary = osLibrary,
         osRef = osRef,
+        sourceKey = sourceKey,
+        versionToken = versionToken,
+        pairedRole = pairedRole,
+        resumeOffset = resumeOffset,
+        resumeFirst64k = resumeFirst64k,
+        resumeBoundary64k = resumeBoundary64k,
+        seek = seek,
+        captureOffsetMinutes = captureOffsetMinutes,
+        captureLatitude = captureLatitude,
+        captureLongitude = captureLongitude,
         hashOnly = hashOnly,
         forHash = forHash,
         tier = tier,
@@ -88,6 +94,16 @@ internal object Stage {
         byteSize: Long,
         osLibrary: Boolean = false,
         osRef: String = "",
+        sourceKey: String = "",
+        versionToken: String = "",
+        pairedRole: String = "",
+        resumeOffset: Long = 0,
+        resumeFirst64k: ByteString = ByteString.EMPTY,
+        resumeBoundary64k: ByteString = ByteString.EMPTY,
+        seek: ((Long) -> Unit)? = null,
+        captureOffsetMinutes: Int? = null,
+        captureLatitude: Double? = null,
+        captureLongitude: Double? = null,
         hashOnly: Boolean = false,
         forHash: String = "",
         tier: String = "",
@@ -113,6 +129,15 @@ internal object Stage {
                 else -> StageSource.STAGE_SOURCE_OWNED
             },
             os_ref = osRef,
+            source_key = sourceKey,
+            version_token = versionToken,
+            paired_role = pairedRole,
+            resume_offset = resumeOffset,
+            resume_prefix = resumeFirst64k,
+            resume_boundary = resumeBoundary64k,
+            capture_offset_min = captureOffsetMinutes,
+            capture_latitude = captureLatitude,
+            capture_longitude = captureLongitude,
             for_hash = raw(forHash),
             tier = tier,
             export_job_id = archiveJobId,
@@ -123,9 +148,12 @@ internal object Stage {
             is CoreOutcome.Failed -> return Outcome.Refused(answer.failure.sentence, answer.failure.diskFull())
             is CoreOutcome.Answered -> answer.value.response?.stage?.begun
         } ?: return Outcome.Refused("")
-        val chunkBytes = begun.chunk_bytes.toInt().coerceAtLeast(1)
+        val chunkBytes = begun.chunk_bytes.toInt().coerceIn(1, StageCursor.SLICE_BYTES)
         var finished = false
         try {
+            require(begun.resume_offset >= 0 && begun.resume_offset <= byteSize)
+            if (begun.resume_offset > 0 && seek == null) return Outcome.Refused("")
+            seek?.invoke(begun.resume_offset)
             var seq = 0L
             while (true) {
                 val slice = read(chunkBytes)
@@ -157,6 +185,31 @@ internal object Stage {
                 }
             }
         }
+    }
+
+    suspend fun pause(core: CentraidCore, ownerVaultId: String, stagingId: String): Boolean =
+        pause({ request -> core.send(request.copy(owner_vault_id = ownerVaultId)) }, stagingId)
+
+    internal suspend fun pause(sendStage: suspend (StageRequest) -> CoreOutcome<Envelope>, stagingId: String): Boolean =
+        when (val answer = sendStage(StageRequest(pause = centraid.core.v1.StagePause(staging_id = stagingId)))) {
+            is CoreOutcome.Answered -> answer.value.response?.stage?.chunked != null
+            is CoreOutcome.Failed -> false
+        }
+
+    suspend fun failed(
+        core: CentraidCore,
+        ownerVaultId: String,
+        sourceKey: String,
+        versionToken: String,
+        pairedRole: String,
+        contentHash: String,
+    ) {
+        if (sourceKey.isEmpty() && raw(contentHash).size != 32) return
+        core.send(StageRequest(owner_vault_id = ownerVaultId, failure = StageFailure(
+            source_key = sourceKey, version_token = versionToken, paired_role = pairedRole,
+            reason = StageFailure.Reason.REASON_UNAVAILABLE,
+            content_hash = raw(contentHash),
+        )))
     }
 
     /** Read a stream to its end in slices: `read` may short-read without being at the end. */

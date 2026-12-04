@@ -15,7 +15,11 @@
     },
     {
       "name": "does_not_know_this_phone",
-      "device": {"label": "Office Mac", "last_ack_ms": 1794560000000, "pair_again": true},
+      "device": {
+        "label": "Office Mac",
+        "last_ack_ms": 1794560000000,
+        "pair_again": true
+      },
       "standing": "",
       "notes": [],
       "undo": false
@@ -67,7 +71,9 @@
         "last_ack_ms": 1794560000000
       },
       "standing": "Up to date",
-      "notes": ["One old backup can't be read"],
+      "notes": [
+        "One old backup can't be read"
+      ],
       "undo": false
     },
     {
@@ -78,7 +84,9 @@
         "last_ack_ms": 1794560000000
       },
       "standing": "Up to date",
-      "notes": ["A stored piece was damaged. Sending it again."],
+      "notes": [
+        "A stored piece was damaged. Sending it again."
+      ],
       "undo": false
     },
     {
@@ -91,7 +99,9 @@
         "last_ack_ms": 1794560000000
       },
       "standing": "Up to date",
-      "notes": ["3 old files go Friday 20 November"],
+      "notes": [
+        "3 old files go Friday 20 November"
+      ],
       "undo": true
     },
     {
@@ -104,7 +114,9 @@
         "last_ack_ms": 1794560000000
       },
       "standing": "Up to date",
-      "notes": ["1 old file goes Friday 20 November"],
+      "notes": [
+        "1 old file goes Friday 20 November"
+      ],
       "undo": true
     },
     {
@@ -116,7 +128,9 @@
         "held_undoable": 2
       },
       "standing": "Paused by whoever runs it",
-      "notes": ["2 old files kept while it is paused"],
+      "notes": [
+        "2 old files kept while it is paused"
+      ],
       "undo": false
     },
     {
@@ -179,10 +193,6 @@
         "content_confirmed": 10,
         "devices": [
           {
-            "label": "Mac mini",
-            "last_ack_ms": 1794560280000
-          },
-          {
             "label": "Home computer",
             "last_ack_ms": 1794560280000,
             "reach_state": "frozen"
@@ -194,10 +204,21 @@
       "tone": "attention"
     },
     {
-      "name": "a_device_that_does_not_know_this_phone_is_named",
-      "reading": {"last_ack_ms": 1794560280000, "content_total": 10, "content_confirmed": 10, "devices": [{"label": "Mac mini", "last_ack_ms": 1794560280000}, {"label": "Office Mac", "last_ack_ms": 1794560280000, "pair_again": true}]},
-      "sentence": "Office Mac doesn't know this phone",
-      "reason": "Your backup device doesn't know this phone. Pair it again.",
+      "name": "the_paired_device_that_does_not_know_this_phone_is_said_so",
+      "reading": {
+        "last_ack_ms": 1794560280000,
+        "content_total": 10,
+        "content_confirmed": 10,
+        "devices": [
+          {
+            "label": "Office Mac",
+            "last_ack_ms": 1794560280000,
+            "pair_again": true
+          }
+        ]
+      },
+      "sentence": "Your backup device doesn't know this phone. Pair it again.",
+      "reason": "",
       "tone": "attention"
     },
     {
@@ -207,10 +228,6 @@
         "content_total": 10,
         "content_confirmed": 10,
         "devices": [
-          {
-            "label": "Mac mini",
-            "last_ack_ms": 1794560280000
-          },
           {
             "label": "Home computer",
             "last_ack_ms": 1794560280000,
@@ -230,10 +247,6 @@
         "content_confirmed": 10,
         "devices": [
           {
-            "label": "Mac mini",
-            "last_ack_ms": 1794560280000
-          },
-          {
             "label": "Home computer",
             "last_ack_ms": 1794560280000,
             "reach_state": "moved"
@@ -242,6 +255,120 @@
       },
       "sentence": "Another phone took over Home computer",
       "reason": "Not you? Ask whoever runs your backup device to pause it.",
+      "tone": "attention"
+    },
+    {
+      "name": "local_edits_are_not_hidden_by_a_recent_ack",
+      "reading": {
+        "last_ack_ms": 1794560280000,
+        "content_total": 10,
+        "content_confirmed": 10,
+        "total_bytes": 5000000000,
+        "confirmed_bytes": 5000000000,
+        "devices": [
+          {
+            "label": "Mac mini",
+            "last_ack_ms": 1794560280000,
+            "classes": [
+              {
+                "class": "records",
+                "backed_up": true
+              },
+              {
+                "class": "thumbnails",
+                "backed_up": true,
+                "total": 1240,
+                "held": 1240
+              },
+              {
+                "class": "originals",
+                "backed_up": true,
+                "total": 1282,
+                "held": 1282
+              }
+            ]
+          }
+        ],
+        "classes": [
+          {
+            "class": "records",
+            "backed_up": true
+          },
+          {
+            "class": "thumbnails",
+            "backed_up": true,
+            "total": 1240,
+            "held": 1240
+          },
+          {
+            "class": "originals",
+            "backed_up": true,
+            "total": 1282,
+            "held": 1282
+          }
+        ],
+        "pending_writes": 1
+      },
+      "sentence": "New edits are not backed up.",
+      "status": "New edits are not backed up.",
+      "detail": "Last backup 2 minutes ago",
+      "tone": "attention"
+    },
+    {
+      "name": "unfinished_discovery_prevents_an_all_clear",
+      "reading": {
+        "last_ack_ms": 1794560280000,
+        "content_total": 10,
+        "content_confirmed": 10,
+        "total_bytes": 5000000000,
+        "confirmed_bytes": 5000000000,
+        "devices": [
+          {
+            "label": "Mac mini",
+            "last_ack_ms": 1794560280000,
+            "classes": [
+              {
+                "class": "records",
+                "backed_up": true
+              },
+              {
+                "class": "thumbnails",
+                "backed_up": true,
+                "total": 1240,
+                "held": 1240
+              },
+              {
+                "class": "originals",
+                "backed_up": true,
+                "total": 1282,
+                "held": 1282
+              }
+            ]
+          }
+        ],
+        "classes": [
+          {
+            "class": "records",
+            "backed_up": true
+          },
+          {
+            "class": "thumbnails",
+            "backed_up": true,
+            "total": 1240,
+            "held": 1240
+          },
+          {
+            "class": "originals",
+            "backed_up": true,
+            "total": 1282,
+            "held": 1282
+          }
+        ],
+        "discovery_pending": 1
+      },
+      "sentence": "Photos are still being found.",
+      "status": "Photos are still being found.",
+      "detail": "Last backup 2 minutes ago",
       "tone": "attention"
     }
   ],
@@ -611,34 +738,12 @@
       ]
     },
     {
-      "name": "one_of_two_devices_holds_it",
+      "name": "the_single_backup_device_is_behind",
       "reading": {
         "last_ack_ms": 1794560280000,
         "content_total": 2522,
         "content_confirmed": 0,
         "devices": [
-          {
-            "label": "Mac mini",
-            "last_ack_ms": 1794560280000,
-            "classes": [
-              {
-                "class": "records",
-                "backed_up": true
-              },
-              {
-                "class": "thumbnails",
-                "backed_up": true,
-                "total": 1240,
-                "held": 1240
-              },
-              {
-                "class": "originals",
-                "backed_up": true,
-                "total": 1282,
-                "held": 1282
-              }
-            ]
-          },
           {
             "label": "Home computer",
             "last_ack_ms": 1794473880000,
@@ -703,16 +808,16 @@
         },
         {
           "name": "Photo previews",
-          "detail": "All 1,240 on Mac mini",
-          "note": "184 waiting for Home computer",
-          "status": "1 of 2 devices",
+          "detail": "1,056 of 1,240 photos",
+          "note": "184 waiting for your backup device",
+          "status": "Waiting",
           "waiting": true
         },
         {
           "name": "Photos and files",
-          "detail": "All 1,282 on Mac mini",
-          "note": "184 waiting for Home computer",
-          "status": "1 of 2 devices",
+          "detail": "1,098 of 1,282 backed up",
+          "note": "184 waiting for your backup device",
+          "status": "Waiting",
           "waiting": true
         }
       ]
@@ -793,6 +898,158 @@
           "waiting": false
         }
       ]
+    },
+    {
+      "name": "local_edits_wait_for_records_acknowledgement",
+      "reading": {
+        "last_ack_ms": 1794560280000,
+        "content_total": 10,
+        "content_confirmed": 10,
+        "total_bytes": 5000000000,
+        "confirmed_bytes": 5000000000,
+        "devices": [
+          {
+            "label": "Mac mini",
+            "last_ack_ms": 1794560280000,
+            "classes": [
+              {
+                "class": "records",
+                "backed_up": true
+              },
+              {
+                "class": "thumbnails",
+                "backed_up": true,
+                "total": 1240,
+                "held": 1240
+              },
+              {
+                "class": "originals",
+                "backed_up": true,
+                "total": 1282,
+                "held": 1282
+              }
+            ]
+          }
+        ],
+        "classes": [
+          {
+            "class": "records",
+            "backed_up": true
+          },
+          {
+            "class": "thumbnails",
+            "backed_up": true,
+            "total": 1240,
+            "held": 1240
+          },
+          {
+            "class": "originals",
+            "backed_up": true,
+            "total": 1282,
+            "held": 1282
+          }
+        ],
+        "pending_writes": 1
+      },
+      "rows": [
+        {
+          "name": "Records",
+          "detail": "Last backup 2 minutes ago",
+          "note": "New edits waiting",
+          "status": "Waiting",
+          "waiting": true
+        },
+        {
+          "name": "Photo previews",
+          "detail": "1,240 photos",
+          "note": "",
+          "status": "Backed up",
+          "waiting": false
+        },
+        {
+          "name": "Photos and files",
+          "detail": "1,282 photos and files · 5.0 GB",
+          "note": "",
+          "status": "Backed up",
+          "waiting": false
+        }
+      ]
+    },
+    {
+      "name": "records_are_held_while_new_photos_are_still_being_found",
+      "reading": {
+        "last_ack_ms": 1794560280000,
+        "content_total": 10,
+        "content_confirmed": 10,
+        "total_bytes": 5000000000,
+        "confirmed_bytes": 5000000000,
+        "devices": [
+          {
+            "label": "Mac mini",
+            "last_ack_ms": 1794560280000,
+            "classes": [
+              {
+                "class": "records",
+                "backed_up": true
+              },
+              {
+                "class": "thumbnails",
+                "backed_up": true,
+                "total": 1240,
+                "held": 1240
+              },
+              {
+                "class": "originals",
+                "backed_up": true,
+                "total": 1282,
+                "held": 1282
+              }
+            ]
+          }
+        ],
+        "classes": [
+          {
+            "class": "records",
+            "backed_up": true
+          },
+          {
+            "class": "thumbnails",
+            "backed_up": true,
+            "total": 1240,
+            "held": 1240
+          },
+          {
+            "class": "originals",
+            "backed_up": true,
+            "total": 1282,
+            "held": 1282
+          }
+        ],
+        "discovery_pending": 500
+      },
+      "rows": [
+        {
+          "name": "Records",
+          "detail": "Last backup 2 minutes ago",
+          "note": "",
+          "status": "Backed up",
+          "waiting": false
+        },
+        {
+          "name": "Photo previews",
+          "detail": "1,240 photos",
+          "note": "Photos are still being found.",
+          "status": "Finding photos",
+          "waiting": true
+        },
+        {
+          "name": "Photos and files",
+          "detail": "1,282 photos and files · 5.0 GB",
+          "note": "Photos are still being found.",
+          "status": "Finding photos",
+          "waiting": true
+        }
+      ]
     }
   ],
   "photos_waiting": [
@@ -859,7 +1116,9 @@
       },
       "sentence": "Backed up 2 minutes ago.",
       "status": "Backed up 2 min ago. 120 photos waiting for Wi-Fi.",
-      "waiting": ["120 photos waiting for Wi-Fi"]
+      "waiting": [
+        "120 photos waiting for Wi-Fi"
+      ]
     },
     {
       "name": "everything_is_backed_up",
@@ -917,7 +1176,12 @@
       "waiting": []
     }
   ],
-  "never_said": ["verified", "gateway", "sealed", "24 words"],
+  "never_said": [
+    "verified",
+    "gateway",
+    "sealed",
+    "24 words"
+  ],
   "vault_damaged_at_launch": {
     "$comment": "The launch screen when the core's open answers VAULT_DAMAGED. No core is open, so the shells draw these four words from their generated KitWords tables (VAULT_DAMAGED_*); the test reads both tables.",
     "title": "Vault damaged",

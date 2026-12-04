@@ -78,14 +78,15 @@ fn stage(handle: &Handle, bytes: &[u8]) -> wire::StageHandle {
         };
         response.kind.expect("Stage response has a result")
     };
-    let wire::stage_response::Kind::Begun(begun) =
-        frame(wire::stage_request::Kind::Begin(wire::StageBegin {
+    let wire::stage_response::Kind::Begun(begun) = frame(wire::stage_request::Kind::Begin(
+        wire::StageBegin {
             media_type: "text/vcard".to_owned(),
             byte_size: bytes.len() as u64,
             source: wire::StageSource::Owned as i32,
             ..Default::default()
-        }))
-    else {
+        }
+        .into(),
+    )) else {
         panic!("stage did not begin")
     };
     for (seq, payload) in bytes.chunks(512 * 1024).enumerate() {

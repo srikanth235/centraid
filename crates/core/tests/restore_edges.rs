@@ -1288,7 +1288,10 @@ fn restoring_onto_a_phone_whose_copy_is_newer_than_the_backup_leaves_that_copy_a
     let again = restore(here.path(), &gateway);
     assert!(again.vaults.is_empty(), "nothing was replaced: {again:?}");
     assert_eq!(again.unclaimed.len(), 1, "{again:?}");
-    assert!(again.unclaimed[0].reason.contains("newer"), "{again:?}");
+    assert_eq!(
+        again.unclaimed[0].reason, "this phone has changes outside this backup",
+        "{again:?}"
+    );
     assert_eq!(rows(&held), with_the_note, "the copy kept its writes");
     assert_eq!(gateway.writer(&vault_id()).0, epoch, "no claim was made");
 }

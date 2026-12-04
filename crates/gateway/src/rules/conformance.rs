@@ -221,7 +221,7 @@ pub trait Target {
             name: *name,
             size: bytes.len() as u64,
             digest: Digest::of(bytes),
-            stored_at_ms: 0,
+            created_at_ms: 0,
         };
         match answer.results.as_slice() {
             [FrameResult::Stored { .. } | FrameResult::Held { .. }] => Ok(PutAnswer::Stored(entry)),
@@ -297,7 +297,7 @@ pub trait Target {
 
 /// Every case, by name, in the order [`run`] runs them. A target's test
 /// asserts its report names exactly these, so a dropped case is a failure.
-pub const CASES: [&str; 67] = [
+pub const CASES: [&str; 68] = [
     "info/answers-before-anything-is-paired",
     "pair/a-secret-admits-one-new-vault-once",
     "pair/a-known-vault-is-refused-and-the-secret-is-not-spent",
@@ -365,6 +365,7 @@ pub const CASES: [&str; 67] = [
     "bundle/a-held-name-is-lifted-by-its-own-frame-and-an-oversize-frame-is-read-past",
     "delete/a-delete-is-bound-to-the-head-it-was-computed-under",
     "delete/a-delete-computed-under-a-newer-head-is-refused-after-a-rollback",
+    "delete/young-healthy-objects-survive-collection",
 ];
 
 /// **The names tests.md gives, and the case each runs.** `tests/conformance.rs`
@@ -498,6 +499,10 @@ pub const NAMED: &[(&str, &str)] = &[
     (
         "a_forged_foreign_expired_or_replayed_nonce_is_refused",
         "nonce/a-nonce-is-checked",
+    ),
+    (
+        "young_objects_survive_delete",
+        "delete/young-healthy-objects-survive-collection",
     ),
 ];
 
@@ -742,6 +747,12 @@ async fn run_named<T: Target>(target: &mut T, only: Option<&str>) -> Report {
     }
     if only.is_none_or(|case| case == CASES[66]) {
         report.record(CASES[66], Box::pin(delete_after_rollback(target)).await);
+    }
+    if only.is_none_or(|case| case == CASES[67]) {
+        report.record(
+            CASES[67],
+            Box::pin(young_objects_survive_delete(target)).await,
+        );
     }
     report
 }
@@ -1268,6 +1279,7 @@ async fn delete_is_bound_to_its_head<T: Target>(target: &mut T) -> Outcome {
             .await,
         "the head",
     )?;
+    watch(target, crate::rules::limits::MIN_COLLECT_AGE_MS).await?;
     for (what, bound) in [
         ("a delete bound to no head while one stands", None),
         (
@@ -1996,6 +2008,7 @@ async fn grace<T: Target>(target: &mut T) -> Outcome {
             "a head",
         )?;
     }
+    watch(target, crate::rules::limits::MIN_COLLECT_AGE_MS).await?;
     let absent = object("absent").0;
     let answer = ok(
         target
@@ -2085,6 +2098,7 @@ async fn head_in_use<T: Target>(target: &mut T) -> Outcome {
     )?;
     let range = object("a range");
     store(target, &phone, &vault, &range).await?;
+    watch(target, crate::rules::limits::MIN_COLLECT_AGE_MS).await?;
     ok(
         target
             .delete(&phone.token, &vault, &phone.delete(&[range.0]))
@@ -2124,6 +2138,7 @@ async fn tombstone<T: Target>(
     vault: &VaultId,
     names: &[Name],
 ) -> Outcome {
+    watch(target, crate::rules::limits::MIN_COLLECT_AGE_MS).await?;
     let answer = ok(
         target
             .delete(&phone.token, vault, &phone.delete(names))
@@ -3355,6 +3370,7 @@ async fn delete_replay<T: Target>(target: &mut T) -> Outcome {
     let vault = vault_of(&key);
     let part = object("a part");
     store(target, &phone, &vault, &part).await?;
+    watch(target, crate::rules::limits::MIN_COLLECT_AGE_MS).await?;
     let recorded = phone.delete(&[part.0]);
     ok(
         target.delete(&phone.token, &vault, &recorded).await,
@@ -3383,6 +3399,7 @@ async fn head_and_snapshot_keep_manifest<T: Target>(target: &mut T) -> Outcome {
     let vault = vault_of(&key);
     let (old, _) = headed(target, &phone, &vault, "older", None, 1).await?;
     let (new, _) = headed(target, &phone, &vault, "newer", Some(old.0), 2).await?;
+    watch(target, crate::rules::limits::MIN_COLLECT_AGE_MS).await?;
     let answer = ok(
         target
             .delete(&phone.token, &vault, &phone.delete(&[new.0, old.0]))
@@ -4650,6 +4667,7 @@ async fn signed_delete_frees_damaged<T: Target>(target: &mut T) -> Outcome {
         "the name after the frozen refusal",
     )?;
 
+    watch(target, crate::rules::limits::MIN_COLLECT_AGE_MS).await?;
     // A mix: the live name is held, the damaged one freed, the head's
     // manifest refused.
     let answer = ok(
@@ -4712,5 +4730,93 @@ async fn signed_delete_frees_damaged<T: Target>(target: &mut T) -> Outcome {
             "get",
         )? == resealed,
         || "an undo changed the freed name".to_owned(),
+    )
+}
+
+async fn young_objects_survive_delete<T: Target>(target: &mut T) -> Outcome {
+    use crate::rules::limits::MIN_COLLECT_AGE_MS;
+
+    target.reset().await?;
+    let key = identity(1);
+    let phone = paired(target, &key).await?;
+    let vault = vault_of(&key);
+    let chunks: Vec<_> = (0..32)
+        .map(|i| object(&format!("in-flight chunk {i}")))
+        .collect();
+    let names: Vec<_> = chunks.iter().map(|chunk| chunk.0).collect();
+    let frames: Vec<_> = chunks
+        .into_iter()
+        .map(|(name, bytes)| Frame::of(name, bytes))
+        .collect();
+    let stored = ok(target.bundle(&phone.token, &vault, &frames).await, "upload")?;
+    ensure(stored.stored() == frames.len(), || format!("{stored:?}"))?;
+    let listed = ok(
+        target.objects(&phone.token, &vault, None, 100).await,
+        "objects",
+    )?;
+    ensure(listed.len() == names.len(), || format!("{listed:?}"))?;
+    let first_created = listed[0].created_at_ms;
+    ensure(
+        listed
+            .iter()
+            .all(|entry| entry.created_at_ms == first_created),
+        || format!("{listed:?}"),
+    )?;
+    let rotten = object("a young damaged chunk");
+    store(target, &phone, &vault, &rotten).await?;
+    target.corrupt(&vault, &rotten.0).await?;
+    target.scrub().await?;
+    let freed = ok(
+        target
+            .delete(&phone.token, &vault, &phone.delete(&[rotten.0]))
+            .await,
+        "free a young damaged chunk",
+    )?;
+    ensure(
+        freed.freed == vec![rotten.0] && freed.protected_young.is_empty(),
+        || format!("{freed:?}"),
+    )?;
+    for advance in [0, -1, MIN_COLLECT_AGE_MS] {
+        target.advance(advance).await;
+        let answer = ok(
+            target
+                .delete(&phone.token, &vault, &phone.delete(&names))
+                .await,
+            "collect during upload",
+        )?;
+        let mut protected = answer.protected_young.clone();
+        protected.sort_unstable();
+        let mut expected = names.clone();
+        expected.sort_unstable();
+        ensure(
+            protected == expected
+                && answer.deleted.is_empty()
+                && answer.freed.is_empty()
+                && answer.refused.is_empty(),
+            || format!("{answer:?}"),
+        )?;
+        ensure(
+            ok(target.exists(&phone.token, &vault, &names).await, "exists")?.is_empty(),
+            || "collection held an in-flight chunk".to_owned(),
+        )?;
+        ensure(
+            ok(target.held(&phone.token, &vault, None, 100).await, "held")?.is_empty(),
+            || "collection held a young object".to_owned(),
+        )?;
+    }
+    target.advance(1).await;
+    let answer = ok(
+        target
+            .delete(&phone.token, &vault, &phone.delete(&names))
+            .await,
+        "collect at lease boundary",
+    )?;
+    ensure(
+        answer.deleted.len() == names.len() && answer.protected_young.is_empty(),
+        || format!("{answer:?}"),
+    )?;
+    ensure(
+        ok(target.held(&phone.token, &vault, None, 100).await, "held")?.len() == names.len(),
+        || "mature orphans were not held".to_owned(),
     )
 }

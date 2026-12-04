@@ -1,201 +1,122 @@
-//! The phone engine: one pass per gateway, a scheduler over every gateway's
-//! debt (spec §6.2, §6.3, [#1209](https://github.com/srikanth235/centraid/issues/1209)).
-//!
-//! A pass is a state machine over a [`Store`]; its only I/O is that trait, the
-//! device state, the staging area and the vault's content, and it holds no
-//! clock (the instant is an argument) and no thread. One [`GatewayPass::step`]
-//! does one bounded piece of work, usually one bundle, so a scheduler can
-//! interleave gateways and classes and a caller can stop between any two steps.
-//!
-//! ```text
-//! 1  Head        read it. Equal to `conf` (or both absent): incremental. Else recovery:
-//!                drop `conf`, `troot`, `oroot` and every claim, and learn what is held by `exists`.
-//! 2  Records     owed = the new tree's records minus those reachable from `conf` (incremental)
-//!                or minus what `exists` reports (recovery); sent in bundles.
-//! 3  Commit rule every records ref of the new root is acknowledged this pass, reachable from
-//!                `conf` with the head unchanged, or reported held. A violation is a bug.
-//! 4  Set head    compare-and-set, then persist `conf`.
-//! 5  Thumbnails, then originals (newest first), each ending in `troot`, then `oroot`.
-//! ```
-//!
-//! **Nothing an OS transport reports marks anything stored (R7):** only a
-//! `stored`, `there` or `held` answer of a frame this engine sent, or an
-//! `exists` that does not list the name, does.
-//!
-//! Every step is safe to repeat after a crash at any point: a resent frame is
-//! answered `there`, and `conf`, `troot` and `oroot` are written only after
-//! what they claim is true.
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::Arc;
 
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-
-use centraid_media::sealed::{self, BackupKeys, Class, Digest, Name, PlaintextHash, Ref};
+use centraid_media::sealed::{
+    self, BackupKeys, BlobManifest, Class, Name, PlaintextHash, RecordsRef, Ref,
+};
 
 use super::content;
-use super::staging::Staging;
-use super::state::DeviceState;
-use super::state::{Gateway, Reach};
+use super::state::send::RecordQueue;
+use super::state::walk::TreeWindow;
+use super::state::{BlobRow, DeviceState, Gateway, Reach};
 use super::store::{
     FrameAnswer, Head, NAMES_PER_CALL, NameState, Outgoing, Refusal, Store, StoreError,
 };
-use super::tree::{self, Entry};
+use super::tree;
 use super::{Result, invariant};
 use crate::file::Vault;
 
-/// The most a bundle carries before it is sent: well under the protocol's cap, so a window of
-/// many gateways stays in memory.
-pub const BUNDLE_TARGET_BYTES: u64 = 16 * 1024 * 1024;
-
-/// The most frames one bundle carries.
-pub const BUNDLE_MAX_FRAMES: usize = 256;
-
-/// Read-back: random chunks per pass, and on a metered link (E10).
+pub const BUNDLE_TARGET_BYTES: u64 = 8 * 1024 * 1024;
+pub const BUNDLE_MAX_FRAMES: usize = 32;
 pub const SAMPLE_CHUNKS: usize = 64;
 pub const SAMPLE_CHUNKS_METERED: usize = 8;
-
-/// Read-back: names walked in order per pass, so every stored name is read in a bounded number
-/// of passes whatever the dice say.
 pub const SCRUB_NAMES: usize = 32;
-
-/// What an Undo keeps from collection: a week (§6.2 step 7).
 pub const UNDO_KEEP_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+pub const NEWEST_QUANTUM_BYTES: u64 = 64 * 1024 * 1024;
+pub const OLDEST_QUANTUM_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The scheduler's head re-read interval, in windows: `max(4, ceil(2 × gateways / W))`, where
-/// `W` is the number of calls a window allows (§6.2 step 6).
-#[must_use]
-pub const fn head_recheck_every(gateways: usize, window_calls: usize) -> usize {
-    let wanted = (2 * gateways).div_ceil(if window_calls == 0 { 1 } else { window_calls });
-    if wanted < 4 { 4 } else { wanted }
-}
+pub const HEAD_RECHECK_STEPS: u64 = 4;
 
-// ─── planted bugs ───────────────────────────────────────────────────────────
-
-/// Bugs planted on purpose, each behind a switch, for the simulation to catch (spec §8). Without
-/// the `plant-bugs` feature this is empty and every question answers no.
 #[cfg(feature = "plant-bugs")]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Bugs {
-    /// Acknowledge a `taken` frame whatever digest it names.
     pub ack_taken: bool,
     pub ack_interrupted_bundle: bool,
-    /// Skip comparing the head with `conf`.
     pub skip_head_check: bool,
-    /// Never take the periodic full read.
     pub no_full_read: bool,
-    /// Set the head before the records are confirmed.
     pub head_before_records: bool,
-    /// A delete bound to whatever head stands when it is sent, not the one its keep set was read at.
     pub unbound_delete: bool,
 }
-
-/// Bugs planted on purpose: none in this build.
 #[cfg(not(feature = "plant-bugs"))]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Bugs;
-
 impl Bugs {
-    /// No planted bugs.
-    #[must_use]
-    pub const fn none() -> Self {
+    pub fn none() -> Self {
         #[cfg(feature = "plant-bugs")]
         {
-            Self {
-                ack_taken: false,
-                ack_interrupted_bundle: false,
-                skip_head_check: false,
-                no_full_read: false,
-                head_before_records: false,
-                unbound_delete: false,
-            }
+            Self::default()
         }
         #[cfg(not(feature = "plant-bugs"))]
         {
             Self
         }
     }
-    #[cfg(feature = "plant-bugs")]
-    const fn ack_taken(&self) -> bool {
-        self.ack_taken
+    pub(crate) fn no_full_read(&self) -> bool {
+        #[cfg(feature = "plant-bugs")]
+        {
+            self.no_full_read
+        }
+        #[cfg(not(feature = "plant-bugs"))]
+        {
+            false
+        }
     }
-    #[cfg(not(feature = "plant-bugs"))]
-    const fn ack_taken(&self) -> bool {
-        false
+    pub(crate) fn unbound_delete(&self) -> bool {
+        #[cfg(feature = "plant-bugs")]
+        {
+            self.unbound_delete
+        }
+        #[cfg(not(feature = "plant-bugs"))]
+        {
+            false
+        }
     }
-    #[cfg(feature = "plant-bugs")]
-    const fn skip_head_check(&self) -> bool {
-        self.skip_head_check
+    fn skip_head_check(&self) -> bool {
+        #[cfg(feature = "plant-bugs")]
+        {
+            self.skip_head_check
+        }
+        #[cfg(not(feature = "plant-bugs"))]
+        {
+            false
+        }
     }
-    #[cfg(not(feature = "plant-bugs"))]
-    const fn skip_head_check(&self) -> bool {
-        false
-    }
-    #[cfg(feature = "plant-bugs")]
-    pub(crate) const fn no_full_read(&self) -> bool {
-        self.no_full_read
-    }
-    #[cfg(not(feature = "plant-bugs"))]
-    pub(crate) const fn no_full_read(&self) -> bool {
-        false
-    }
-    #[cfg(feature = "plant-bugs")]
-    const fn head_before_records(&self) -> bool {
-        self.head_before_records
-    }
-    #[cfg(not(feature = "plant-bugs"))]
-    const fn head_before_records(&self) -> bool {
-        false
-    }
-    #[cfg(feature = "plant-bugs")]
-    pub(crate) const fn unbound_delete(&self) -> bool {
-        self.unbound_delete
-    }
-    #[cfg(not(feature = "plant-bugs"))]
-    pub(crate) const fn unbound_delete(&self) -> bool {
-        false
+    fn ack_taken(&self) -> bool {
+        #[cfg(feature = "plant-bugs")]
+        {
+            self.ack_taken
+        }
+        #[cfg(not(feature = "plant-bugs"))]
+        {
+            false
+        }
     }
 }
 
-// ─── the member's rule ──────────────────────────────────────────────────────
-
-/// The link the pass runs on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Link {
     Unmetered,
     Metered,
 }
-
-/// Why a chunk or class is held back from uploading during a pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaitReason {
-    /// The member's Wi-Fi / cellular rule held this class (or video original) back on a metered link.
     Metered,
-    /// The gateway is only reachable through a public relay (`relayed && !relay_custom`):
-    /// records and thumbnails upload, originals wait for a direct path or a custom relay.
     Relayed,
-    /// The chunk's bytes are not readable locally (unheld or missing source).
     MissingBytes,
 }
-
-/// The member's rule, and whether they just asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
     pub link: Link,
-    /// The member lets photos use cellular data. Off by default (Wi-Fi only).
     pub photos_on_cellular: bool,
-    /// The member pressed "Back up now": records go on a metered link, never a heavy original.
     pub asked: bool,
 }
-
 impl Policy {
-    /// Wi-Fi only, nothing asked.
     pub const WIFI: Self = Self {
         link: Link::Unmetered,
         photos_on_cellular: false,
         asked: false,
     };
-
-    /// Whether `class` may cross this link now. A video original never crosses a metered one.
-    #[must_use]
     pub const fn allows(&self, class: Class, video: bool) -> bool {
         match (self.link, class) {
             (Link::Unmetered, _) => true,
@@ -204,15 +125,6 @@ impl Policy {
             (Link::Metered, Class::Originals) => self.photos_on_cellular && !video,
         }
     }
-
-    /// Whether `class` may cross this link and gateway path now.
-    ///
-    /// Returns `None` when allowed, or `Some(WaitReason)` when held back:
-    /// - On a public relay (`relayed && !custom_relay`), `Class::Records` and `Class::Thumbnails`
-    ///   follow the link rule while `Class::Originals` wait with [`WaitReason::Relayed`].
-    /// - On a direct path (`!relayed`) or a self-hosted custom relay (`custom_relay`), all classes
-    ///   are governed by the member's Wi-Fi / cellular rule.
-    #[must_use]
     pub const fn wait_reason(
         &self,
         class: Class,
@@ -221,203 +133,121 @@ impl Policy {
         custom_relay: bool,
     ) -> Option<WaitReason> {
         if !self.allows(class, video) {
-            return Some(WaitReason::Metered);
+            Some(WaitReason::Metered)
+        } else if matches!(class, Class::Originals) && relayed && !custom_relay {
+            Some(WaitReason::Relayed)
+        } else {
+            None
         }
-        if relayed && !custom_relay && matches!(class, Class::Originals) {
-            return Some(WaitReason::Relayed);
-        }
-        None
     }
 }
 
-// ─── the environment ────────────────────────────────────────────────────────
-
-/// What a pass reads and writes besides its store.
 pub struct Env<'a> {
-    records_path: &'a std::path::Path,
-    blobs: Option<&'a dyn crate::bytes::BlobStore>,
     pub keys: &'a BackupKeys,
     pub state: &'a DeviceState,
-    pub staging: &'a Staging,
     pub policy: Policy,
     pub now_ms: u64,
     pub bugs: Bugs,
-    peers: Vec<&'a dyn Store>,
-    /// Objects built this window, so a chunk is read and sealed once for every gateway that owes it.
-    cache: RefCell<HashMap<Name, Vec<u8>>>,
-    /// How many chunks were read from the vault's content and sealed (the cache's misses).
-    source_reads: Cell<u64>,
+    records_path: &'a Path,
+    blobs: Option<&'a dyn crate::bytes::BlobStore>,
+    source_reads: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    source_bytes: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
-
 impl<'a> Env<'a> {
-    /// An environment for one scheduler run.
-    #[must_use]
     pub fn new(
         vault: &'a Vault,
         keys: &'a BackupKeys,
         state: &'a DeviceState,
-        staging: &'a Staging,
         policy: Policy,
         now_ms: u64,
     ) -> Self {
         Self::from_sources(
             vault.path(),
-            vault.blobs().map(|b| b as &dyn crate::bytes::BlobStore),
+            vault.blobs().map(|s| s as &dyn crate::bytes::BlobStore),
             keys,
             state,
-            staging,
             policy,
             now_ms,
         )
     }
-
     pub fn from_sources(
-        records_path: &'a std::path::Path,
+        records_path: &'a Path,
         blobs: Option<&'a dyn crate::bytes::BlobStore>,
         keys: &'a BackupKeys,
         state: &'a DeviceState,
-        staging: &'a Staging,
         policy: Policy,
         now_ms: u64,
     ) -> Self {
         Self {
-            records_path,
-            blobs,
             keys,
             state,
-            staging,
             policy,
             now_ms,
             bugs: Bugs::none(),
-            peers: Vec::new(),
-            cache: RefCell::new(HashMap::new()),
-            source_reads: Cell::new(0),
+            records_path,
+            blobs,
+            source_reads: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            source_bytes: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
-
-    /// Peer gateways to fetch sealed chunks from when neither staging nor the local content store
-    /// holds a chunk (e.g., syncing a cloud-only original to a newly paired second gateway).
-    #[must_use]
-    pub fn with_peers(mut self, peers: Vec<&'a dyn Store>) -> Self {
-        self.peers = peers;
-        self
-    }
-
-    /// Chunks read from the vault's content and sealed so far.
-    #[must_use]
     pub fn source_reads(&self) -> u64 {
-        self.source_reads.get()
+        self.source_reads.load(std::sync::atomic::Ordering::Relaxed)
     }
-
-    /// Start a new window: forget the objects built in the last.
-    pub fn new_window(&self) {
-        self.cache.borrow_mut().clear();
+    pub fn source_bytes(&self) -> u64 {
+        self.source_bytes.load(std::sync::atomic::Ordering::Relaxed)
     }
-
-    /// The newest snapshot's root, from the node cache.
-    ///
-    /// # Errors
-    /// The state's refusal.
-    pub fn newest(&self) -> Result<Option<Ref>> {
-        let Some((name, _)) = self.state.device()?.newest else {
-            return Ok(None);
-        };
-        self.node_ref(&name)
+    pub fn newest(&self) -> Result<Option<RecordsRef>> {
+        self.state
+            .device()?
+            .newest
+            .map(|(name, _)| self.node_ref(&name))
+            .transpose()
+            .map(Option::flatten)
     }
-
-    fn node_ref(&self, name: &Name) -> Result<Option<Ref>> {
-        let Some(plaintext) = self.state.get_node(name)? else {
-            return Ok(None);
-        };
-        Ok(sealed::records_ref(self.keys, name, &plaintext).ok())
+    fn node_ref(&self, name: &Name) -> Result<Option<RecordsRef>> {
+        self.state
+            .get_node(name)?
+            .map(|p| Ok(sealed::records_ref(self.keys, name, &p)?.try_into()?))
+            .transpose()
     }
-
-    fn remember(&self, name: Name, object: Vec<u8>) -> Vec<u8> {
-        self.cache.borrow_mut().insert(name, object.clone());
-        object
-    }
-
-    /// Rebuild the object `reference` names: staged bytes, a node resealed from its plaintext, or
-    /// a content chunk read and sealed again. `None` when its source is gone or has changed.
-    ///
-    /// # Errors
-    /// The state's, staging's or vault's refusal.
     pub fn rebuild(
         &self,
         reference: &Ref,
         lookup: &BTreeMap<Name, (PlaintextHash, u64)>,
     ) -> Result<Option<Vec<u8>>> {
-        if let Some(object) = self.cache.borrow().get(&reference.name) {
-            return Ok(Some(object.clone()));
-        }
-        if let Some(object) = self.staging.get(&reference.name)?
-            && Digest::of(&object) == reference.digest
-        {
-            return Ok(Some(self.remember(reference.name, object)));
-        }
-        match reference.class {
-            Class::Records => {
-                if let Some(plaintext) = self.state.get_node(&reference.name)? {
-                    let sealed = sealed::seal_with_profile(
-                        self.keys,
-                        reference.class,
-                        reference.profile,
-                        &plaintext,
-                    )?;
-                    if sealed.reference() == *reference {
-                        return Ok(Some(self.remember(reference.name, sealed.object)));
-                    }
-                }
+        if reference.class == Class::Records {
+            if let Some(p) = self.state.get_node(&reference.name)? {
+                let object =
+                    sealed::seal_with_profile(self.keys, Class::Records, reference.profile, &p)?;
+                return Ok((object.reference() == *reference).then_some(object.object));
             }
-            class => {
-                if let Some((h, index)) = lookup.get(&reference.name) {
-                    self.source_reads.set(self.source_reads.get() + 1);
-                    if let Some(sealed) =
-                        content::seal_chunk_from(self.blobs, self.keys, h, *index, class)?
-                        && sealed.name == reference.name
-                    {
-                        return Ok(Some(self.remember(reference.name, sealed.object)));
-                    }
-                }
-            }
-        }
-        for peer in &self.peers {
-            let mut buf = Vec::new();
-            if peer.get(&reference.name, &mut buf).is_ok()
-                && sealed::open(self.keys, reference, &buf).is_ok()
+        } else if let Some((hash, index)) = lookup.get(&reference.name) {
+            self.source_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if let Some(object) =
+                content::seal_chunk_from(self.blobs, self.keys, hash, *index, reference.class)?
             {
-                return Ok(Some(self.remember(reference.name, buf)));
+                return Ok((object.reference() == *reference).then_some(object.object));
             }
         }
         Ok(None)
     }
 }
 
-// ─── what a pass reports ────────────────────────────────────────────────────
-
-/// Why a pass stopped before it was done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
     Unreachable,
     Untrusted,
     TooOld,
-    /// The gateway refused this phone's token (`UNAUTHORIZED`): pair again.
     PairAgain,
-    Moved {
-        epoch: u64,
-    },
+    Moved { epoch: u64 },
     Frozen,
     Busy,
-    /// The gateway's disk is full.
     Full,
-    /// A range the gateway is owed is no longer staged: take a snapshot that stages it again.
-    Restage,
-    /// The gateway refused a frame in a way that waiting does not mend.
     Refused(String),
 }
-
 impl Stop {
-    const fn reach(&self) -> Option<(Reach, Option<u64>)> {
+    fn reach(&self) -> Option<(Reach, Option<u64>)> {
         match self {
             Self::Unreachable => Some((Reach::Unreachable, None)),
             Self::Untrusted => Some((Reach::Untrusted, None)),
@@ -426,27 +256,17 @@ impl Stop {
             Self::Moved { epoch } => Some((Reach::Moved, Some(*epoch))),
             Self::Frozen => Some((Reach::Frozen, None)),
             Self::Busy => Some((Reach::Busy, None)),
-            // `Full` and `Refused` are write refusals from a reached gateway, not an unreachable
-            // gateway; `Restage` is a local staging miss.
-            Self::Full | Self::Restage | Self::Refused(_) => None,
+            Self::Full | Self::Refused(_) => None,
         }
     }
 }
-
-/// What one step did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
-    /// Work was done; call again.
     Worked,
-    /// The pass is over: everything the rule allows is confirmed.
     Done,
-    /// The pass stopped.
     Stopped(Stop),
-    /// The newest snapshot or the head moved: the pass started over.
     Restarted,
 }
-
-/// Counts of what a pass did: what tests assert on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PassStats {
     pub stored: u64,
@@ -457,1101 +277,1262 @@ pub struct PassStats {
     pub heads_set: u64,
     pub freed: u64,
     pub restarts: u64,
-    /// Chunks the member's rule or missing bytes kept out of this pass.
     pub waiting: u64,
-    /// Chunks held back because the gateway is only reachable through a public relay.
     pub waiting_relayed: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Incremental,
-    Recovery,
-}
-
-struct MediaItem {
-    reference: Ref,
-    video: bool,
-}
-
-struct MediaPhase {
-    class: Class,
-    /// Every chunk of this class in the target tree, newest first.
-    items: Vec<MediaItem>,
-    cursor: usize,
-    lookup: BTreeMap<Name, (PlaintextHash, u64)>,
-    held: BTreeSet<Name>,
-    ready: VecDeque<Ref>,
-    skipped: u64,
-}
-
-enum Stage {
+enum Phase {
     Start,
-    Records(VecDeque<Ref>),
+    Records,
     Commit,
-    Media(Box<MediaPhase>),
+    Blobs,
     Finished,
-    Stopped(Stop),
+}
+struct BlobUpload {
+    row: BlobRow,
+    next: u64,
+    hashes: Arc<content::ChunkHashes>,
+    known: bool,
+    frontier: content::frontier::Frontier,
+    path: Option<std::path::PathBuf>,
+    version_token: String,
+    first_64k_hash: Option<[u8; 32]>,
+    boundary_64k_hash: Option<[u8; 32]>,
+    held: Arc<content::HeldChunks>,
 }
 
-/// One gateway's pass.
+struct UploadCheckpoint {
+    hash: PlaintextHash,
+    next: u64,
+    hashes_len: usize,
+    frontier: content::frontier::Frontier,
+    first_64k_hash: Option<[u8; 32]>,
+    boundary_64k_hash: Option<[u8; 32]>,
+}
+
 pub struct GatewayPass<'e, 's> {
     env: &'e Env<'e>,
     store: &'s dyn Store,
     id: String,
-    relay_custom: bool,
-    target: Ref,
+    target: RecordsRef,
     head: Option<Head>,
-    mode: Mode,
-    stage: Stage,
-    /// Names this gateway acknowledged (or `exists` reported) during this pass.
-    acked: BTreeSet<Name>,
-    /// The records the target names, and which of them the gateway already had.
-    records: BTreeMap<Name, Ref>,
-    range_indices: Option<HashMap<Name, u64>>,
-    conf_refs: Option<BTreeSet<Name>>,
-    after_media: Class,
+    incarnation: Option<[u8; 16]>,
+    phase: Phase,
+    records: RecordQueue<'e>,
+    stop: Option<Stop>,
+    stop_error: Option<StoreError>,
     last_wait: Option<WaitReason>,
+    active: BTreeMap<PlaintextHash, BlobUpload>,
+    pipeline: Option<(PlaintextHash, content::pipeline::ChunkPipeline)>,
+    oldest_turn: bool,
+    max_tier: u8,
+    last_media_tier: Option<u8>,
+    memory: Option<Arc<content::MemoryPool>>,
+    selection_pending: bool,
+    steps: u64,
     pub stats: PassStats,
 }
-
-fn video_of(entry: &Entry) -> bool {
-    entry
-        .media_type
-        .trim()
-        .to_ascii_lowercase()
-        .starts_with("video/")
-}
+pub type SyncEngine<'e, 's> = GatewayPass<'e, 's>;
 
 impl<'e, 's> GatewayPass<'e, 's> {
-    /// A pass toward the newest snapshot.
-    ///
-    /// # Errors
-    /// The state's refusal; there is no snapshot yet; or the gateway is not paired.
     pub fn new(env: &'e Env<'e>, store: &'s dyn Store) -> Result<Self> {
         let id = store.gateway_id().to_owned();
         let gateway = env
             .state
             .gateway(&id)?
-            .ok_or_else(|| invariant(format!("gateway {id} is not paired")))?;
+            .ok_or_else(|| invariant("the gateway is not paired"))?;
+        env.state.refresh_transfer_conditions(
+            env.policy.link == Link::Metered,
+            env.policy.photos_on_cellular,
+            store.is_relayed() && !gateway.relay_custom,
+        )?;
         let target = env
             .newest()?
-            .ok_or_else(|| invariant("there is no snapshot to back up yet"))?;
+            .ok_or_else(|| invariant("there is no snapshot to back up"))?;
+        env.state.retry_blobs(env.now_ms)?;
         Ok(Self {
             env,
             store,
             id,
-            relay_custom: gateway.relay_custom,
             target,
             head: None,
-            mode: Mode::Incremental,
-            stage: Stage::Start,
-            acked: BTreeSet::new(),
-            records: BTreeMap::new(),
-            range_indices: None,
-            conf_refs: None,
-            after_media: Class::Records,
+            incarnation: None,
+            phase: Phase::Start,
+            records: RecordQueue::new(env.state)?,
+            stop: None,
+            stop_error: None,
             last_wait: None,
+            active: BTreeMap::new(),
+            pipeline: None,
+            oldest_turn: false,
+            max_tier: 2,
+            last_media_tier: None,
+            memory: None,
+            selection_pending: false,
+            steps: 0,
             stats: PassStats::default(),
         })
     }
+    fn priority_only(
+        env: &'e Env<'e>,
+        store: &'s dyn Store,
+        memory: Arc<content::MemoryPool>,
+    ) -> Result<Self> {
+        let mut pass = Self::new(env, store)?;
+        pass.max_tier = 1;
+        pass.memory = Some(memory);
+        Ok(pass)
+    }
 
-    /// The gateway this pass serves.
-    #[must_use]
+    fn memory(&self, bytes: usize) -> Result<content::MemoryBudget> {
+        if let Some(pool) = &self.memory {
+            pool.acquire(bytes)
+        } else {
+            content::MemoryBudget::acquire(bytes)
+        }
+    }
+
     pub fn gateway_id(&self) -> &str {
         &self.id
     }
-
-    /// The root this pass is moving toward.
-    #[must_use]
-    pub const fn target(&self) -> &Ref {
+    pub const fn target(&self) -> &RecordsRef {
         &self.target
     }
-
-    /// The class of the work this pass owes next, or `None` when it has none.
-    #[must_use]
     pub const fn next_class(&self) -> Option<Class> {
-        match &self.stage {
-            Stage::Start | Stage::Records(_) | Stage::Commit => Some(Class::Records),
-            Stage::Media(phase) => Some(phase.class),
-            Stage::Finished | Stage::Stopped(_) => None,
+        match self.phase {
+            Phase::Start | Phase::Records | Phase::Commit => Some(Class::Records),
+            Phase::Blobs => Some(Class::Originals),
+            Phase::Finished => None,
         }
     }
+    pub const fn current_tier(&self) -> Option<u8> {
+        self.last_media_tier
+    }
 
-    /// Why this pass is currently waiting (or held back chunks during the pass), if any.
-    #[must_use]
     pub fn wait_reason(&self) -> Option<WaitReason> {
-        if let Some(reason) = self.last_wait {
-            return Some(reason);
-        }
-        let class = self.next_class()?;
-        self.env
-            .policy
-            .wait_reason(class, false, self.store.is_relayed(), self.relay_custom)
+        self.last_wait
     }
-
-    /// Why the pass stopped, when it did.
-    #[must_use]
     pub const fn stop_reason(&self) -> Option<&Stop> {
-        match &self.stage {
-            Stage::Stopped(stop) => Some(stop),
-            _ => None,
-        }
+        self.stop.as_ref()
     }
-
-    /// Whether the pass has ended, one way or the other.
-    #[must_use]
     pub const fn is_over(&self) -> bool {
-        matches!(self.stage, Stage::Finished | Stage::Stopped(_))
+        matches!(self.phase, Phase::Finished)
     }
-
-    /// Records are confirmed and the pass is in a media phase (or past it).
-    #[must_use]
     pub const fn past_records(&self) -> bool {
-        matches!(self.stage, Stage::Media(_) | Stage::Finished)
+        matches!(self.phase, Phase::Blobs | Phase::Finished)
     }
-
     fn gateway(&self) -> Result<Gateway> {
         self.env
             .state
             .gateway(&self.id)?
-            .ok_or_else(|| invariant(format!("gateway {} is not paired", self.id)))
+            .ok_or_else(|| invariant("the gateway pairing was removed"))
     }
-
-    fn stop(&mut self, stop: Stop) -> Result<Step> {
+    fn stopped(&mut self, error: StoreError) -> Result<Step> {
+        let stop = match &error {
+            StoreError::Unreachable(_) | StoreError::Io(_) => Stop::Unreachable,
+            StoreError::Untrusted(_) => Stop::Untrusted,
+            StoreError::GatewayOld { .. } => Stop::TooOld,
+            StoreError::Moved { epoch } => Stop::Moved { epoch: *epoch },
+            StoreError::Refused(Refusal::Unauthorized) => Stop::PairAgain,
+            StoreError::Refused(Refusal::Frozen) => Stop::Frozen,
+            StoreError::Refused(Refusal::Busy) => Stop::Busy,
+            StoreError::Refused(Refusal::DiskFull) => Stop::Full,
+            StoreError::Refused(reason) => Stop::Refused(reason.code().into()),
+            _ => return Err(error.into()),
+        };
+        self.stop_error = Some(error);
+        self.stop_with(stop)
+    }
+    fn stop_with(&mut self, stop: Stop) -> Result<Step> {
         if let Some((reach, moved)) = stop.reach() {
             self.env
                 .state
                 .set_reach(&self.id, reach, moved, self.env.now_ms)?;
         }
-        self.stage = Stage::Stopped(stop.clone());
+        if self.stop_error.is_none() {
+            self.stop_error = Some(match &stop {
+                Stop::Full => StoreError::Refused(Refusal::DiskFull),
+                Stop::Refused(code) => StoreError::Refused(
+                    centraid_gateway::rules::code::Code::parse(code)
+                        .map(Refusal::from_wire_code)
+                        .unwrap_or_else(|| Refusal::Other(code.clone())),
+                ),
+                _ => return Err(invariant("a transport stop lost its typed cause")),
+            });
+        }
+        self.phase = Phase::Finished;
+        self.stop = Some(stop.clone());
         Ok(Step::Stopped(stop))
     }
-
-    /// A store error that ends the pass becomes a stop; one that does not is returned.
-    fn stopped(&mut self, error: StoreError) -> Result<Step> {
-        match error {
-            StoreError::Unreachable(_) | StoreError::Io(_) => self.stop(Stop::Unreachable),
-            StoreError::Untrusted(_) => self.stop(Stop::Untrusted),
-            StoreError::GatewayOld { .. } => self.stop(Stop::TooOld),
-            StoreError::Moved { epoch } => self.stop(Stop::Moved { epoch }),
-            StoreError::Refused(Refusal::Unauthorized) => self.stop(Stop::PairAgain),
-            StoreError::Refused(Refusal::Frozen) => self.stop(Stop::Frozen),
-            StoreError::Refused(Refusal::Busy) => self.stop(Stop::Busy),
-            StoreError::Refused(Refusal::DiskFull) => self.stop(Stop::Full),
-            StoreError::Refused(other) => self.stop(Stop::Refused(other.code().to_owned())),
-            other => Err(other.into()),
+    fn observe_incarnation(&self, incarnation: &[u8; 16]) -> Result<bool> {
+        if self.env.bugs.skip_head_check() {
+            #[cfg(feature = "plant-bugs")]
+            self.env.state.connection().execute(
+                "UPDATE gateway SET incarnation=?2 WHERE gateway_id=?1 AND incarnation IS NULL",
+                rusqlite::params![self.id, incarnation.as_slice()],
+            )?;
+            return Ok(false);
         }
+        self.env
+            .state
+            .observe_gateway_incarnation(&self.id, incarnation)
     }
 
-    fn restart(&mut self) -> Result<Step> {
-        self.stats.restarts += 1;
-        self.target = self
-            .env
-            .newest()?
-            .ok_or_else(|| invariant("the newest snapshot is gone"))?;
-        self.acked.clear();
-        self.records.clear();
-        self.range_indices = None;
-        self.conf_refs = None;
-        self.last_wait = None;
-        self.stage = Stage::Start;
-        Ok(Step::Restarted)
-    }
-
-    /// Re-read the head while in a media phase: if it is no longer `conf`, start over (§6.2 step 6).
-    ///
-    /// # Errors
-    /// The state's refusal.
     pub fn recheck_head(&mut self) -> Result<Step> {
-        if !self.past_records() || self.env.bugs.skip_head_check() {
-            return Ok(Step::Worked);
+        let incarnation = match self.store.incarnation() {
+            Ok(incarnation) => incarnation,
+            Err(error) => return self.stopped(error),
+        };
+        if self.observe_incarnation(&incarnation)? {
+            self.phase = Phase::Start;
+            self.stats.restarts += 1;
+            return Ok(Step::Restarted);
         }
         match self.store.head() {
             Ok(head) => {
-                let conf = self.gateway()?.conf.map(|(name, _)| name);
-                if head.map(|head| head.name) == conf {
-                    Ok(Step::Worked)
-                } else {
-                    self.restart()
+                if !self.env.bugs.skip_head_check()
+                    && head.map(|h| h.name) != self.gateway()?.conf.map(|h| h.0)
+                {
+                    self.phase = Phase::Start;
+                    self.stats.restarts += 1;
+                    return Ok(Step::Restarted);
                 }
+                Ok(Step::Worked)
             }
             Err(error) => self.stopped(error),
         }
     }
-
-    /// Do one bounded piece of work.
-    ///
-    /// # Errors
-    /// A refusal the pass cannot absorb: the state, staging or vault failing, or a broken rule.
     pub fn step(&mut self) -> Result<Step> {
-        if self.is_over() {
-            return Ok(match &self.stage {
-                Stage::Stopped(stop) => Step::Stopped(stop.clone()),
-                _ => Step::Done,
-            });
+        if let Some(stop) = &self.stop {
+            return Ok(Step::Stopped(stop.clone()));
         }
         if let Some(newest) = self.env.newest()?
             && newest.name != self.target.name
         {
-            return self.restart();
+            self.target = newest;
+            self.phase = Phase::Start;
+            self.records.reset()?;
+            self.stats.restarts += 1;
+            return Ok(Step::Restarted);
         }
-        match std::mem::replace(&mut self.stage, Stage::Finished) {
-            Stage::Start => self.start(),
-            Stage::Records(queue) => self.records_step(queue),
-            Stage::Commit => self.commit(),
-            Stage::Media(phase) => self.media_step(*phase),
-            Stage::Finished => Ok(Step::Done),
-            Stage::Stopped(stop) => {
-                self.stage = Stage::Stopped(stop.clone());
-                Ok(Step::Stopped(stop))
-            }
+        self.steps += 1;
+        let result = match self.phase {
+            Phase::Start => self.start(),
+            Phase::Records => self.records_step(),
+            Phase::Commit => self.commit(),
+            Phase::Blobs => self.blob_step(),
+            Phase::Finished => Ok(Step::Done),
+        };
+        match result {
+            Err(super::PlaneError::Store(error)) => self.stopped(error),
+            other => other,
         }
     }
-
-    // ── 1: the head ──
-
     fn start(&mut self) -> Result<Step> {
-        let head = match self.store.head() {
+        if !self.env.policy.allows(Class::Records, false) {
+            self.last_wait = Some(WaitReason::Metered);
+            self.stats.waiting += 1;
+            self.phase = Phase::Finished;
+            return Ok(Step::Done);
+        }
+        let incarnation = match self.store.incarnation() {
+            Ok(incarnation) => incarnation,
+            Err(error) => return self.stopped(error),
+        };
+        self.observe_incarnation(&incarnation)?;
+        self.incarnation = Some(incarnation);
+        let gateway = self.gateway()?;
+        self.head = match self.store.head() {
             Ok(head) => head,
             Err(error) => return self.stopped(error),
         };
-        let gateway = self.gateway()?;
-        let conf = gateway.conf.map(|(name, _)| name);
-        let standing = head.map(|head| head.name);
-        self.head = head;
+        self.env
+            .state
+            .observe_incarnation_head(&self.id, self.head.as_ref())?;
+        let remembered = gateway
+            .conf
+            .map(|head| head.0)
+            .or(self.env.state.incarnation_checkpoint(&self.id)?);
+        let same = self.head.map(|h| h.name) == remembered || self.env.bugs.skip_head_check();
+        if !same && !self.env.bugs.skip_head_check() && remembered.is_some() {
+            self.env.state.set_regressed(
+                &self.id,
+                self.head.is_none_or(|head| {
+                    (head.epoch, head.generation) <= (gateway.epoch, gateway.generation)
+                }),
+            )?;
+            if gateway.conf.is_some() {
+                self.env.state.withdraw(&self.id)?;
+            }
+        }
         self.env
             .state
             .set_reach(&self.id, Reach::Ok, None, self.env.now_ms)?;
-        self.records = tree::records_of(self.env.state, &self.target)?;
-        let same = conf == standing || self.env.bugs.skip_head_check();
-        self.mode = if same {
-            Mode::Incremental
-        } else {
-            // A head this phone did not last confirm: a rollback, another writer, a lost state.
-            // Whether it went BACKWARDS is kept for the status ("rolled back"): the head names no
-            // snapshot, or sits at a writer position no later than the one this phone last set,
-            // so it cannot be a successor of `conf`. With no `conf` there is nothing to compare.
-            if conf.is_some() {
-                let regressed = head.is_none_or(|head| {
-                    (head.epoch, head.generation) <= (gateway.epoch, gateway.generation)
-                });
-                self.env.state.set_regressed(&self.id, regressed)?;
-            }
-            self.env.state.withdraw(&self.id)?;
-            Mode::Recovery
-        };
-        self.conf_refs = match (self.mode, conf) {
-            (Mode::Incremental, Some(conf)) => {
-                match self
-                    .env
-                    .node_ref(&conf)?
-                    .map(|reference| tree::records_of(self.env.state, &reference))
-                {
-                    Some(Ok(refs)) => Some(refs.into_keys().collect()),
-                    // The tree `conf` names is not in the cache: nothing can be assumed held.
-                    _ => {
-                        self.mode = Mode::Recovery;
-                        None
-                    }
-                }
-            }
-            _ => None,
-        };
-        let candidates: Vec<Ref> = self
-            .records
-            .values()
-            .filter(|reference| {
-                !self
-                    .conf_refs
-                    .as_ref()
-                    .is_some_and(|held| held.contains(&reference.name))
-            })
-            .copied()
-            .collect();
-        let previous = self.env.state.begin_records(&self.id, &self.target.name)?;
-        let resuming = matches!(self.mode, Mode::Recovery)
-            || previous.is_some_and(|attempt| Some(attempt) != conf);
-        let owed: Vec<Ref> = if resuming {
-            let mut missing = BTreeSet::new();
-            for batch in candidates.chunks(NAMES_PER_CALL) {
-                let names: Vec<Name> = batch.iter().map(|reference| reference.name).collect();
-                self.stats.exists_calls += 1;
-                match self.store.exists(&names) {
-                    Ok(gone) => missing.extend(gone),
-                    Err(error) => return self.stopped(error),
-                }
-                self.acked
-                    .extend(names.into_iter().filter(|name| !missing.contains(name)));
-            }
-            candidates
-                .into_iter()
-                .filter(|reference| missing.contains(&reference.name))
-                .collect()
-        } else {
-            candidates
-        };
-        if self.env.bugs.head_before_records() {
-            self.stage = Stage::Records(owed.into());
-            return self.commit_anyway();
-        }
-        self.stage = Stage::Records(owed.into());
-        Ok(Step::Worked)
-    }
-
-    // ── 2: records ──
-
-    fn range_index(&mut self, name: &Name) -> Result<Option<u64>> {
-        if self.range_indices.is_none() {
-            let root = tree::root_of(self.env.state, &self.target)?;
-            let ranges = tree::ranges_of(self.env.state, &root)?;
-            let mut map = HashMap::with_capacity(ranges.len());
-            for (index, reference) in ranges.into_iter().enumerate() {
-                map.insert(reference.name, index as u64);
-            }
-            self.range_indices = Some(map);
-        }
-        Ok(self
-            .range_indices
-            .as_ref()
-            .and_then(|map| map.get(name).copied()))
-    }
-
-    fn stream_range(
-        &mut self,
-        reference: &Ref,
-        pinned: &mut Option<crate::pagesource::PinnedPages>,
-    ) -> Result<Option<Vec<u8>>> {
-        if reference.class != Class::Records {
-            return Ok(None);
-        }
-        // Only stream ranges that were left unstaged (not tracked in `staged`).
-        // A range that was staged and then disappeared from `.staging/` must trigger `Restage`.
-        if self.env.state.staged(&reference.name)?.is_some() {
-            return Ok(None);
-        }
-        let Some(index) = self.range_index(&reference.name)? else {
-            return Ok(None);
-        };
-        let pin = match pinned {
-            Some(pin) => pin,
-            None => pinned.insert(crate::pagesource::PinnedPages::begin(
-                self.env.records_path,
-            )?),
-        };
-        if index >= pin.range_count() {
-            return Ok(None);
-        }
-        let range_bytes = pin.range(index)?;
-        let sealed = sealed::seal_with_profile(
-            self.env.keys,
-            reference.class,
-            reference.profile,
-            range_bytes,
-        )?;
-        if sealed.reference() != *reference {
-            return Ok(None);
-        }
-        Ok(Some(self.env.remember(reference.name, sealed.object)))
-    }
-
-    fn records_step(&mut self, mut queue: VecDeque<Ref>) -> Result<Step> {
-        if queue.is_empty() {
-            self.stage = Stage::Commit;
+        if gateway.conf.is_some() && same && self.head.is_some_and(|h| h.name == self.target.name) {
+            let root = tree::root_of(self.env, &self.target)?;
+            self.env.state.confirm_records_writes(
+                &self.id,
+                &self.target.name,
+                root.writes,
+                self.env.now_ms,
+            )?;
+            self.phase = Phase::Blobs;
             return Ok(Step::Worked);
         }
-        let mut frames: Vec<Outgoing> = Vec::new();
-        let mut bytes = 0_u64;
-        let none = BTreeMap::new();
-        let mut pinned: Option<crate::pagesource::PinnedPages> = None;
-        while let Some(reference) = queue.front().copied() {
-            if frames.len() >= BUNDLE_MAX_FRAMES
-                || (bytes >= BUNDLE_TARGET_BYTES && !frames.is_empty())
-            {
+        let prior = if same {
+            gateway
+                .conf
+                .and_then(|(name, _)| self.env.node_ref(&name).ok().flatten())
+        } else {
+            None
+        };
+        let _memory = content::MemoryBudget::acquire_records(768 * 1024)?;
+        self.records.reset()?;
+        self.records.enqueue(&self.target, prior.as_ref())?;
+        while let Some((reference, prior)) = self.records.next_walk()? {
+            tree::expand_records_diff(
+                self.env,
+                &reference,
+                prior.as_ref(),
+                &mut |reference| self.records.emit(reference),
+                &mut |reference, prior| self.records.enqueue(reference, prior),
+            )?;
+            self.records.expanded(&reference.name)?;
+        }
+        loop {
+            let batch = self.records.unchecked()?;
+            if batch.is_empty() {
                 break;
             }
-            let object = if let Some(object) = self.env.rebuild(&reference, &none)? {
-                object
-            } else if let Some(object) = self.stream_range(&reference, &mut pinned)? {
-                object
-            } else {
-                if let Some(pin) = pinned.take() {
-                    pin.end()?;
+            let names = batch
+                .iter()
+                .map(|reference| reference.name)
+                .collect::<Vec<_>>();
+            self.stats.exists_calls += 1;
+            let missing = match self.store.exists(&names) {
+                Ok(missing) => missing.into_iter().collect::<BTreeSet<_>>(),
+                Err(error) => return self.stopped(error),
+            };
+            self.records.checked(&batch, &missing)?;
+        }
+        #[cfg(feature = "plant-bugs")]
+        if self.env.bugs.head_before_records && self.records.has_needed()? {
+            let root = tree::root_of(self.env, &self.target)?;
+            self.store.set_head(
+                &self.target.name,
+                self.head.as_ref().map(|head| &head.name),
+                root.taken_at_ms,
+                root.writes,
+            )?;
+        }
+        self.phase = Phase::Records;
+        Ok(Step::Worked)
+    }
+    fn records_step(&mut self) -> Result<Step> {
+        if !self.records.has_needed()? {
+            self.phase = Phase::Commit;
+            return Ok(Step::Worked);
+        }
+        let mut frames = Vec::new();
+        let mut references = Vec::new();
+        let mut bytes = 0;
+        let _memory = content::MemoryBudget::acquire_records(512 * 1024)?;
+        for reference in self.records.needed(BUNDLE_MAX_FRAMES)? {
+            if frames.len() >= BUNDLE_MAX_FRAMES || bytes + u64::from(reference.len) > 256 * 1024 {
+                break;
+            }
+            let plaintext = self.env.state.get_node(&reference.name)?;
+            let object = if let Some(plaintext) = plaintext {
+                let object = sealed::seal_with_profile(
+                    self.env.keys,
+                    Class::Records,
+                    reference.profile,
+                    &plaintext,
+                )?;
+                if object.records_reference()? != reference {
+                    return Err(invariant("a cached records object changed"));
                 }
-                // A range this gateway is owed is nowhere to be read again.
-                self.stage = Stage::Records(queue);
-                return self.stop(Stop::Restage);
+                object.object
+            } else {
+                let Some(index) = self.env.state.range_index_for_name(&reference.name)? else {
+                    return Err(super::PlaneError::SnapshotRestart);
+                };
+                let mut pin = crate::pagesource::PinnedPages::begin(self.env.records_path)?;
+                if index >= pin.range_count() {
+                    pin.end()?;
+                    return Err(super::PlaneError::SnapshotRestart);
+                }
+                let object = sealed::seal_with_profile(
+                    self.env.keys,
+                    Class::Records,
+                    reference.profile,
+                    pin.range(index)?,
+                )?;
+                pin.end()?;
+                if object.records_reference()? != reference {
+                    return Err(super::PlaneError::SnapshotRestart);
+                }
+                object.object
             };
             bytes += object.len() as u64;
-            let digest = Digest::of(&object);
-            frames.push(Outgoing {
-                name: reference.name,
-                digest,
-                bytes: object,
-            });
-            queue.pop_front();
+            frames.push(Outgoing::of(reference.name, object));
+            references.push(reference);
         }
-        // Release the WAL read pin before any network I/O (`self.send`).
-        if let Some(pin) = pinned.take() {
-            pin.end()?;
+        if frames.is_empty() {
+            return Err(invariant("a records object exceeds the bundle bound"));
         }
-        let sent: Vec<Ref> = frames
-            .iter()
-            .filter_map(|frame| self.records.get(&frame.name).copied())
-            .collect();
-        match self.send(&frames, &sent, true)? {
-            Sent::Done(retry) => {
-                for reference in retry.into_iter().rev() {
-                    queue.push_front(reference);
-                }
-                self.stage = Stage::Records(queue);
+        if !self.send(&frames)? {
+            return Ok(self.stop.clone().map_or(Step::Worked, Step::Stopped));
+        }
+        self.records.sent(&references)?;
+        Ok(Step::Worked)
+    }
+    fn commit(&mut self) -> Result<Step> {
+        if self.records.has_needed()? {
+            return Err(invariant("records remain unacknowledged before SetHead"));
+        }
+        let root = tree::root_of(self.env, &self.target)?;
+        match self.store.set_head(
+            &self.target.name,
+            self.head.as_ref().map(|h| &h.name),
+            root.taken_at_ms,
+            root.writes,
+        ) {
+            Ok(head) => {
+                self.env.state.confirm_records_writes(
+                    &self.id,
+                    &head.name,
+                    root.writes,
+                    head.set_at_ms,
+                )?;
+                self.env.state.set_generation(&self.id, head.generation)?;
+                self.head = Some(head);
+                self.stats.heads_set += 1;
+                self.phase = Phase::Blobs;
                 Ok(Step::Worked)
             }
-            Sent::Stop(step) => Ok(step),
+            Err(StoreError::HeadConflict { .. }) => {
+                self.phase = Phase::Start;
+                self.stats.restarts += 1;
+                Ok(Step::Restarted)
+            }
+            Err(error) => self.stopped(error),
         }
     }
-
-    /// Send one bundle and absorb every frame's answer. `Done` carries the refs to try again.
-    ///
-    /// When `retry_unanswered` is true (media phases, which have no commit-rule check), any sent
-    /// ref omitted from `answers` is returned in `retry` so it is resent rather than silently
-    /// dropped; a response that answers none of the sent refs stops the pass rather than looping.
-    fn send(&mut self, frames: &[Outgoing], refs: &[Ref], retry_unanswered: bool) -> Result<Sent> {
+    fn send(&mut self, frames: &[Outgoing]) -> Result<bool> {
         let answers = match self.store.bundle(frames) {
             Ok(answers) => answers,
             #[cfg(feature = "plant-bugs")]
             Err(StoreError::Unreachable(_)) if self.env.bugs.ack_interrupted_bundle => frames
                 .iter()
-                .map(|frame| (frame.name, FrameAnswer::Stored))
+                .map(|f| (f.name, FrameAnswer::Stored))
                 .collect(),
-            Err(error) => return Ok(Sent::Stop(self.stopped(error)?)),
+            Err(error) => {
+                self.stopped(error)?;
+                return Ok(false);
+            }
         };
         self.stats.bundles += 1;
-        let by_name: BTreeMap<Name, &Ref> = refs.iter().map(|r| (r.name, r)).collect();
-        let mut answered: BTreeSet<Name> = BTreeSet::new();
-        let mut retry = Vec::new();
-        let mut damaged = Vec::new();
+        let mut acknowledged = BTreeSet::new();
         for (name, answer) in answers {
-            if by_name.contains_key(&name) {
-                answered.insert(name);
-            }
+            let Some(frame) = frames.iter().find(|f| f.name == name) else {
+                continue;
+            };
             match answer {
                 FrameAnswer::Stored => {
                     self.stats.stored += 1;
-                    self.acked.insert(name);
+                    acknowledged.insert(name);
                 }
                 FrameAnswer::There => {
                     self.stats.there += 1;
-                    self.acked.insert(name);
+                    acknowledged.insert(name);
                 }
                 FrameAnswer::Held => {
                     self.stats.held += 1;
-                    self.acked.insert(name);
+                    acknowledged.insert(name);
                 }
                 FrameAnswer::Taken { digest, state } => {
-                    let ours = by_name.get(&name).map(|r| r.digest);
-                    if self.env.bugs.ack_taken() || ours == Some(digest) {
-                        self.acked.insert(name);
+                    if digest == frame.digest || self.env.bugs.ack_taken() {
+                        acknowledged.insert(name);
                     } else if state == NameState::Damaged {
-                        damaged.push(name);
-                        if let Some(reference) = by_name.get(&name) {
-                            retry.push(**reference);
-                        }
+                        let deleted = self
+                            .store
+                            .delete(&[name], self.head.as_ref().map(|h| &h.name))?;
+                        self.stats.freed += deleted.freed.len() as u64;
+                        return Ok(false);
                     } else {
-                        // Live or held under another digest: with deterministic sealing this
-                        // cannot be, unless the gateway is wrong. Wait with that reason.
-                        return Ok(Sent::Stop(
-                            self.stop(Stop::Refused("NAME_TAKEN".to_owned()))?,
-                        ));
+                        self.stop_with(Stop::Refused("NAME_TAKEN".into()))?;
+                        return Ok(false);
                     }
                 }
-                FrameAnswer::Full => return Ok(Sent::Stop(self.stop(Stop::Full)?)),
-                FrameAnswer::TooLarge => {
-                    return Ok(Sent::Stop(
-                        self.stop(Stop::Refused("TOO_LARGE".to_owned()))?,
-                    ));
+                FrameAnswer::Full => {
+                    self.stop_with(Stop::Full)?;
+                    return Ok(false);
                 }
-                FrameAnswer::Refused(refusal) => {
-                    return Ok(Sent::Stop(
-                        self.stop(Stop::Refused(refusal.code().to_owned()))?,
-                    ));
+                FrameAnswer::TooLarge => {
+                    self.stop_with(Stop::Refused("TOO_LARGE".into()))?;
+                    return Ok(false);
+                }
+                FrameAnswer::Refused(reason) => {
+                    self.stop_with(Stop::Refused(reason.code().into()))?;
+                    return Ok(false);
                 }
             }
         }
-        if retry_unanswered && answered.len() < by_name.len() {
-            if answered.is_empty() {
-                return Ok(Sent::Stop(
-                    self.stop(Stop::Refused("SHORT_BUNDLE".to_owned()))?,
+        if !frames
+            .iter()
+            .all(|frame| acknowledged.contains(&frame.name))
+        {
+            return Ok(false);
+        }
+        self.refresh_after_ack()
+    }
+    fn refresh_after_ack(&mut self) -> Result<bool> {
+        let incarnation = match self.store.incarnation() {
+            Ok(incarnation) => incarnation,
+            Err(error) => {
+                self.stopped(error)?;
+                return Ok(false);
+            }
+        };
+        self.observe_incarnation(&incarnation)?;
+        if self.incarnation != Some(incarnation) {
+            self.phase = Phase::Start;
+            self.stats.restarts += 1;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn choose_blob(&mut self) -> Result<Option<BlobRow>> {
+        self.oldest_turn = self.env.state.library_schedule()?.oldest;
+        self.selection_pending = false;
+        let gateway = self.gateway()?;
+        for tier in 0..=self.max_tier {
+            let mut candidates =
+                self.env
+                    .state
+                    .ready_blobs(tier, tier == 2 && self.oldest_turn, 32)?;
+            let full_page = candidates.len() == 32;
+            for row in candidates.drain(..) {
+                let class = if tier == 0 {
+                    Class::Thumbnails
+                } else {
+                    Class::Originals
+                };
+                if let Some(reason) = self.env.policy.wait_reason(
+                    class,
+                    row.forbid_metered,
+                    self.store.is_relayed(),
+                    gateway.relay_custom,
+                ) {
+                    self.stats.waiting += 1;
+                    self.last_wait = Some(reason);
+                    if reason == WaitReason::Relayed {
+                        self.stats.waiting_relayed += 1;
+                    }
+                    self.env.state.set_blob_wait(
+                        &row.hash,
+                        if reason == WaitReason::Metered {
+                            10
+                        } else {
+                            11
+                        },
+                        0,
+                    )?;
+                    continue;
+                }
+                return Ok(Some(row));
+            }
+            self.selection_pending |= full_page;
+        }
+        Ok(None)
+    }
+    fn begin_blob(&mut self, row: BlobRow) -> Result<BlobUpload> {
+        self.pipeline.take();
+        self.active.clear();
+        let count = content::chunk_count(row.size).max(1);
+        if count > sealed::MAX_MANIFEST_CHUNKS as u64 {
+            return Err(invariant("a blob exceeds the manifest chunk bound"));
+        }
+        let source_key = format!("store:{}", row.hash);
+        if row.size > sealed::CHUNK_BYTES as u64 {
+            self.env.state.note_pending_ingest_name(
+                &source_key,
+                &sealed::manifest_name(self.env.keys, &row.hash),
+                i64::try_from(self.env.now_ms).unwrap_or(i64::MAX),
+            )?;
+        }
+        let hash_bytes = count as usize * std::mem::size_of::<PlaintextHash>();
+        let mut metadata_memory = self.memory(2 * hash_bytes)?;
+        let mut manifest = if row.size > sealed::CHUNK_BYTES as u64 {
+            self.env.state.blob_manifest(&row.hash)?
+        } else {
+            None
+        };
+        if manifest.is_none() && row.size > sealed::CHUNK_BYTES as u64 {
+            drop(metadata_memory);
+            metadata_memory = self.memory(sealed::MAX_OBJECT_BYTES + hash_bytes)?;
+            let name = sealed::manifest_name(self.env.keys, &row.hash);
+            match self.store.get_owned(&name) {
+                Ok(object) => {
+                    if let Ok(held) =
+                        sealed::open_blob_manifest_owned(self.env.keys, &row.hash, row.size, object)
+                    {
+                        self.env.state.put_blob_manifest(&held)?;
+                        manifest = Some(held);
+                    } else {
+                        let _ = self.store.check_name(&name);
+                    }
+                }
+                Err(StoreError::Missing(_)) => {}
+                Err(StoreError::Damaged(_)) => {
+                    let _ = self.store.check_name(&name);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let known = row.size <= sealed::CHUNK_BYTES as u64 || manifest.is_some();
+        let mut hashes = if row.size <= sealed::CHUNK_BYTES as u64 {
+            vec![row.hash]
+        } else {
+            manifest.map(|m| m.chunk_hashes).unwrap_or_default()
+        };
+        let path = self
+            .env
+            .blobs
+            .and_then(|store| store.path_of(&row.hash.to_hex()).ok().flatten());
+        let version_token = path
+            .as_deref()
+            .map(content::pipeline::version_token)
+            .transpose()?
+            .unwrap_or_default();
+        let mut next = 0;
+        let mut frontier = content::frontier::Frontier::new();
+        let mut first_64k_hash = None;
+        let mut boundary_64k_hash = None;
+        if !known {
+            metadata_memory.resize(2 * hash_bytes)?;
+            if let (Some(path), Some(partial)) = (
+                path.as_deref(),
+                self.env
+                    .state
+                    .partial_ingest(&format!("store:{}", row.hash))?,
+            ) {
+                let _proof_memory = self.memory(128 * 1024)?;
+                let offset = partial.confirmed_chunks * sealed::CHUNK_BYTES as u64;
+                if partial.version_token == version_token
+                    && partial.declared_size == row.size
+                    && partial.chunk_hashes.len() as u64 == partial.confirmed_chunks
+                    && (self.env.state.trusted_partial_ingest(&partial)
+                        || self.chunk_hashes_held(&partial.chunk_hashes)?
+                            && content::pipeline::verify_resume(
+                                path,
+                                row.size,
+                                offset,
+                                partial.first_64k_hash.as_ref(),
+                                partial.boundary_64k_hash.as_ref(),
+                                &self.env.source_reads,
+                                &self.env.source_bytes,
+                            )?)
+                    && let Ok(resumed) =
+                        content::frontier::Frontier::decode(&partial.blake3_frontier)
+                    && resumed.len() == offset
+                {
+                    next = partial.confirmed_chunks;
+                    hashes = partial.chunk_hashes;
+                    frontier = resumed;
+                    first_64k_hash = partial.first_64k_hash;
+                    boundary_64k_hash = partial.boundary_64k_hash;
+                }
+            }
+            hashes.reserve_exact(count as usize - hashes.len());
+        }
+        let hashes = Arc::new(content::ChunkHashes::new(hashes, metadata_memory)?);
+        let mut held =
+            content::HeldChunks::new(count, self.memory(count.div_ceil(64) as usize * 8)?)?;
+        if known {
+            for (batch_index, batch) in hashes.values().chunks(NAMES_PER_CALL).enumerate() {
+                let names = batch
+                    .iter()
+                    .map(|h| sealed::chunk_name(self.env.keys, h))
+                    .collect::<Vec<_>>();
+                self.env.state.note_pending_ingest_names(
+                    &source_key,
+                    &names,
+                    i64::try_from(self.env.now_ms).unwrap_or(i64::MAX),
+                )?;
+                self.stats.exists_calls += 1;
+                let missing = self
+                    .store
+                    .exists(&names)?
+                    .into_iter()
+                    .collect::<BTreeSet<_>>();
+                for (index, name) in names.into_iter().enumerate() {
+                    if !missing.contains(&name) {
+                        held.insert((batch_index * NAMES_PER_CALL + index) as u64)?;
+                    }
+                }
+            }
+        }
+        Ok(BlobUpload {
+            row,
+            next,
+            hashes,
+            known,
+            frontier,
+            path,
+            version_token,
+            first_64k_hash,
+            boundary_64k_hash,
+            held: Arc::new(held),
+        })
+    }
+
+    fn chunk_hashes_held(&mut self, hashes: &[PlaintextHash]) -> Result<bool> {
+        for batch in hashes.chunks(NAMES_PER_CALL) {
+            let names = batch
+                .iter()
+                .map(|hash| sealed::chunk_name(self.env.keys, hash))
+                .collect::<Vec<_>>();
+            self.stats.exists_calls += 1;
+            if !self.store.exists(&names)?.is_empty() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn prepared_chunk(
+        &mut self,
+        upload: &BlobUpload,
+    ) -> Result<Option<content::pipeline::PreparedChunk>> {
+        if let Some(path) = &upload.path {
+            if self
+                .pipeline
+                .as_ref()
+                .is_none_or(|(hash, _)| hash != &upload.row.hash)
+            {
+                self.pipeline.take();
+                let plan = content::pipeline::ReadPlan {
+                    path: path.clone(),
+                    size: upload.row.size,
+                    start_index: upload.next,
+                    end_index: (!upload.known && upload.hashes.bytes() > 128 * 1024)
+                        .then_some(upload.next + 1),
+                    known_hashes: upload.known.then(|| Arc::clone(&upload.hashes)),
+                    held: Arc::clone(&upload.held),
+                    memory: self.memory.clone(),
+                    frontier: upload.frontier.clone(),
+                    first_64k_hash: upload.first_64k_hash,
+                    read_calls: std::sync::Arc::clone(&self.env.source_reads),
+                    read_bytes: std::sync::Arc::clone(&self.env.source_bytes),
+                };
+                self.pipeline = Some((
+                    upload.row.hash,
+                    content::pipeline::ChunkPipeline::start(plan)?,
                 ));
             }
-            for reference in refs {
-                if !answered.contains(&reference.name) {
-                    retry.push(*reference);
-                }
+            let prepared = self
+                .pipeline
+                .as_ref()
+                .ok_or_else(|| invariant("the file producer is absent"))?
+                .1
+                .next_chunk()?;
+            if prepared.index != upload.next {
+                return Err(invariant("the file producer skipped a chunk"));
             }
+            return Ok(Some(prepared));
         }
-        if !damaged.is_empty() {
-            // One signed delete frees what the gateway found rotten; the next bundle resends it.
-            let head_root = self.head.map(|head| head.name);
-            match self.store.delete(&damaged, head_root.as_ref()) {
-                Ok(deleted) => self.stats.freed += deleted.freed.len() as u64,
-                Err(StoreError::HeadConflict { .. }) => {
-                    return Ok(Sent::Stop(self.restart()?));
-                }
-                Err(error) => return Ok(Sent::Stop(self.stopped(error)?)),
-            }
-        }
-        Ok(Sent::Done(retry))
-    }
-
-    // ── 3, 4: commit ──
-
-    fn commit(&mut self) -> Result<Step> {
-        // THE COMMIT RULE (§6.2 step 3), asserted. It is a bug, not a refusal.
-        let held: &BTreeSet<Name> = &self.acked;
-        let missing: Vec<&Name> = self
-            .records
-            .keys()
-            .filter(|name| {
-                !held.contains(name)
-                    && !self
-                        .conf_refs
-                        .as_ref()
-                        .is_some_and(|conf| conf.contains(name))
-            })
-            .collect();
-        if !missing.is_empty() {
-            let message = format!(
-                "commit rule: {} records of the new root are neither confirmed this pass nor held at conf",
-                missing.len()
-            );
-            debug_assert!(false, "{message}");
-            tracing::error!("{message}");
-            self.stage = Stage::Finished;
-            return Err(invariant(message));
-        }
-        self.commit_anyway()
-    }
-
-    fn commit_anyway(&mut self) -> Result<Step> {
-        let root = tree::root_of(self.env.state, &self.target)?;
-        let standing = self.head.map(|head| head.name);
-        if standing != Some(self.target.name) {
-            match self.store.set_head(
-                &self.target.name,
-                standing.as_ref(),
-                root.taken_at_ms,
-                root.writes,
-            ) {
-                Ok(head) => {
-                    self.head = Some(head);
-                    self.stats.heads_set += 1;
-                }
-                Err(StoreError::HeadConflict { .. }) => return self.restart(),
-                Err(error) => return self.stopped(error),
-            }
-        }
+        self.pipeline.take();
+        let capacity = content::sealed_capacity(chunk_len(upload.row.size, upload.next) as usize);
+        let mut memory = self.memory(2 * capacity)?;
         self.env
-            .state
-            .confirm_records(&self.id, &self.target.name, self.env.now_ms)?;
-        self.env
-            .state
-            .set_generation(&self.id, self.store.generation())?;
-        self.after_media = Class::Thumbnails;
-        self.enter_media(Class::Thumbnails)
-    }
-
-    // ── 5: media ──
-
-    fn enter_media(&mut self, class: Class) -> Result<Step> {
-        let gateway = self.gateway()?;
-        let root = tree::root_of(self.env.state, &self.target)?;
-        let held_root = match class {
-            Class::Thumbnails => gateway.troot,
-            _ => gateway.oroot,
+            .source_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(bytes) = content::read_chunk_from(self.env.blobs, &upload.row.hash, upload.next)?
+        else {
+            return Ok(None);
         };
-        if let Some((name, _)) = held_root
-            && let Some(reference) = self.env.node_ref(&name)?
-            && tree::root_of(self.env.state, &reference)?.blobs.name == root.blobs.name
+        self.env
+            .source_bytes
+            .fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        let mut prepared = Vec::with_capacity(capacity);
+        prepared.extend_from_slice(&bytes);
+        drop(bytes);
+        memory.resize(capacity)?;
+        let mut frontier = upload.frontier.clone();
+        let hash = if upload.known {
+            PlaintextHash::of(&prepared)
+        } else {
+            frontier.push_chunk(&prepared)?
+        };
+        let first_64k_hash = if upload.next == 0 && prepared.len() >= 64 * 1024 {
+            Some(*blake3::hash(&prepared[..64 * 1024]).as_bytes())
+        } else {
+            upload.first_64k_hash
+        };
+        let boundary_64k_hash = (prepared.len() >= 64 * 1024)
+            .then(|| *blake3::hash(&prepared[prepared.len() - 64 * 1024..]).as_bytes());
+        Ok(Some(content::pipeline::PreparedChunk {
+            index: upload.next,
+            hash,
+            bytes: prepared,
+            frontier: (!upload.known).then_some(frontier),
+            first_64k_hash,
+            boundary_64k_hash,
+            memory,
+        }))
+    }
+
+    fn remember_partial(&self, upload: &BlobUpload) -> Result<()> {
+        if upload.known
+            || upload.row.size <= sealed::CHUNK_BYTES as u64
+            || !upload
+                .frontier
+                .len()
+                .is_multiple_of(sealed::CHUNK_BYTES as u64)
         {
-            return self.finish_media(class, true);
+            return Ok(());
         }
-        let blob_stats = tree::stats_of(self.env.state, &root.blobs)?;
-        let entries = tree::entries_of(self.env.state, &root.blobs)?;
-        let unheld = match class {
-            Class::Thumbnails => blob_stats.unheld_thumb_files,
-            Class::Originals => blob_stats.unheld_orig_files,
-            Class::Records => 0,
-        };
-        let held: BTreeSet<Name> = match held_root {
-            Some((name, _)) => match self.env.node_ref(&name)? {
-                Some(reference) => tree::media_of(self.env.state, &reference, class)
-                    .map(|refs| refs.into_keys().collect())
-                    .unwrap_or_default(),
-                None => BTreeSet::new(),
+        self.env.state.put_partial_ingest_hashes(
+            &super::state::PartialIngest {
+                source_key: format!("store:{}", upload.row.hash),
+                version_token: upload.version_token.clone(),
+                declared_size: upload.row.size,
+                confirmed_chunks: upload.next,
+                chunk_hashes: Vec::new(),
+                first_64k_hash: upload.first_64k_hash,
+                boundary_64k_hash: upload.boundary_64k_hash,
+                blake3_frontier: upload.frontier.encode()?,
+                updated_at_ms: i64::try_from(self.env.now_ms).unwrap_or(i64::MAX),
             },
-            None => BTreeSet::new(),
-        };
-        let mut ordered: Vec<&Entry> = entries.iter().collect();
-        ordered.sort_by_key(|entry| (std::cmp::Reverse(entry.taken_at_ms), entry.h));
-        let mut items = Vec::new();
-        let mut lookup = BTreeMap::new();
-        for entry in ordered {
-            for (index, reference) in entry.refs(class).iter().enumerate() {
-                lookup.insert(reference.name, (entry.h, index as u64));
-                items.push(MediaItem {
-                    reference: *reference,
-                    video: video_of(entry),
-                });
+            upload.hashes.values(),
+        )
+    }
+
+    fn finish_blob(&mut self, upload: BlobUpload) -> Result<Step> {
+        self.pipeline.take();
+        if !upload.known && upload.frontier.finalize() != *upload.row.hash.as_bytes() {
+            self.env.state.set_blob_wait(&upload.row.hash, 3, 0)?;
+            return Ok(Step::Worked);
+        }
+        if upload.row.size > sealed::CHUNK_BYTES as u64 {
+            let hash = upload.row.hash;
+            let body_bytes = content::sealed_capacity(48 + 32 * upload.hashes.len());
+            let memory = self.memory(body_bytes)?;
+            let hashes = Arc::try_unwrap(upload.hashes)
+                .map_err(|_| invariant("a finished manifest is still shared with a reader"))?;
+            let (chunk_hashes, metadata_memory) = hashes.into_parts();
+            let manifest = BlobManifest {
+                blob_hash: hash,
+                total_size: upload.row.size,
+                chunk_hashes,
+            };
+            self.env.state.put_blob_manifest(&manifest)?;
+            if !self.chunk_hashes_held(&manifest.chunk_hashes)? {
+                return Ok(Step::Worked);
+            }
+            let object = sealed::seal_blob_manifest_owned(self.env.keys, manifest)?;
+            drop(metadata_memory);
+            self.stats.exists_calls += 1;
+            let missing = self.store.exists(&[object.name])?;
+            if !missing.is_empty()
+                && !self.send(&[Outgoing::with_memory(object.name, object.object, memory)])?
+            {
+                return Ok(self.stop.clone().map_or(Step::Worked, Step::Stopped));
             }
         }
-        self.stats.waiting += unheld;
-        self.stage = Stage::Media(Box::new(MediaPhase {
-            class,
-            items,
-            cursor: 0,
-            lookup,
-            held,
-            ready: VecDeque::new(),
-            skipped: unheld,
-        }));
+        self.confirm_source(&upload.row.hash, true)?;
         Ok(Step::Worked)
     }
 
-    fn confirm_media_items(&self, phase: &MediaPhase, names: &[Name]) -> Result<()> {
-        let root = tree::root_of(self.env.state, &self.target)?;
-        let hashes: BTreeSet<PlaintextHash> = names
-            .iter()
-            .filter_map(|name| phase.lookup.get(name).map(|(hash, _)| *hash))
-            .collect();
-        for hash in hashes {
-            if let Some(entry) = tree::lookup_entry(self.env.state, &root.blobs, &hash)?
-                && entry.has_bytes()
-                && entry.refs(phase.class).iter().all(|reference| {
-                    phase.held.contains(&reference.name) || self.acked.contains(&reference.name)
-                })
-            {
-                self.env.state.confirm_media_item(
-                    &self.id,
-                    &self.target.name,
-                    &hash,
-                    phase.class,
-                )?;
+    fn confirm_source(&mut self, hash: &PlaintextHash, refresh: bool) -> Result<()> {
+        if refresh && !self.refresh_after_ack()? {
+            return Ok(());
+        }
+        self.env.state.transaction(|state| {
+            let incarnation = self
+                .incarnation
+                .as_ref()
+                .ok_or_else(|| invariant("a blob acknowledgement has no gateway incarnation"))?;
+            if !state.mark_blob_confirmed_at_incarnation(&self.id, incarnation, hash)? {
+                return Ok(());
             }
+            let source_key = format!("store:{hash}");
+            state.remove_partial_ingest(&source_key)?;
+            let writes = state.applied_vault_writes()?;
+            state.commit_pending_ingest(&source_key, writes)?;
+            if state
+                .gateway(&self.id)?
+                .is_some_and(|gateway| gateway.acked_writes >= writes)
+            {
+                state.clear_pending_ingest_names(&source_key)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn blob_step(&mut self) -> Result<Step> {
+        if self.steps.is_multiple_of(HEAD_RECHECK_STEPS)
+            && matches!(self.recheck_head()?, Step::Restarted | Step::Stopped(_))
+        {
+            return Ok(self.stop.clone().map_or(Step::Restarted, Step::Stopped));
+        }
+        let Some(first) = self.choose_blob()? else {
+            if self.selection_pending {
+                return Ok(Step::Worked);
+            }
+            self.pipeline.take();
+            self.phase = Phase::Finished;
+            return Ok(Step::Done);
+        };
+        self.last_media_tier = Some(first.tier);
+        let small = first.size <= sealed::CHUNK_BYTES as u64;
+        let candidates = if small {
+            let mut candidates =
+                self.env
+                    .state
+                    .ready_blobs(first.tier, first.tier == 2 && self.oldest_turn, 32)?;
+            let gateway = self.gateway()?;
+            candidates.retain(|row| {
+                row.size <= sealed::CHUNK_BYTES as u64
+                    && self
+                        .env
+                        .policy
+                        .wait_reason(
+                            if row.tier == 0 {
+                                Class::Thumbnails
+                            } else {
+                                Class::Originals
+                            },
+                            row.forbid_metered,
+                            self.store.is_relayed(),
+                            gateway.relay_custom,
+                        )
+                        .is_none()
+            });
+            candidates
+        } else {
+            vec![first]
+        };
+        let mut frames = Vec::new();
+        let mut prepared = Vec::new();
+        let mut checkpoints = Vec::new();
+        let mut payload = 0u64;
+        for row in candidates {
+            if frames.len() >= BUNDLE_MAX_FRAMES {
+                break;
+            }
+            let hash = row.hash;
+            let mut upload = match self.active.remove(&hash) {
+                Some(upload) => upload,
+                None => self.begin_blob(row)?,
+            };
+            let count = content::chunk_count(upload.row.size).max(1);
+            while upload.next < count && upload.held.contains(upload.next) {
+                self.stats.there += 1;
+                upload.next += 1;
+            }
+            if upload.next == count {
+                if frames.is_empty() {
+                    return self.finish_blob(upload);
+                }
+                self.active.insert(hash, upload);
+                break;
+            }
+            let checkpoint = UploadCheckpoint {
+                hash: upload.row.hash,
+                next: upload.next,
+                hashes_len: upload.hashes.len(),
+                frontier: upload.frontier.clone(),
+                first_64k_hash: upload.first_64k_hash,
+                boundary_64k_hash: upload.boundary_64k_hash,
+            };
+            let mut sent_chunks = 0;
+            let chunk_limit = if small || upload.hashes.bytes() > 128 * 1024 {
+                1
+            } else {
+                2
+            };
+            while upload.next < count && sent_chunks < chunk_limit {
+                if upload.held.contains(upload.next) {
+                    self.stats.there += 1;
+                    upload.next += 1;
+                    continue;
+                }
+                let wanted = chunk_len(upload.row.size, upload.next);
+                if payload + wanted > BUNDLE_TARGET_BYTES {
+                    break;
+                }
+                let Some(chunk) = self.prepared_chunk(&upload)? else {
+                    self.last_wait = Some(WaitReason::MissingBytes);
+                    self.stats.waiting += 1;
+                    self.env.state.mark_bytestore_missing(&hash)?;
+                    break;
+                };
+                if chunk.bytes.len() as u64 != wanted
+                    || upload.known
+                        && upload.hashes.values().get(upload.next as usize) != Some(&chunk.hash)
+                {
+                    self.pipeline.take();
+                    self.env.state.set_blob_wait(&hash, 3, 0)?;
+                    break;
+                }
+                let name = sealed::chunk_name(self.env.keys, &chunk.hash);
+                self.env.state.note_pending_ingest_name(
+                    &format!("store:{}", hash),
+                    &name,
+                    i64::try_from(self.env.now_ms).unwrap_or(i64::MAX),
+                )?;
+                self.stats.exists_calls += 1;
+                let missing = !self.store.exists(&[name])?.is_empty();
+                let content::pipeline::PreparedChunk {
+                    bytes,
+                    frontier,
+                    first_64k_hash,
+                    boundary_64k_hash,
+                    memory,
+                    ..
+                } = chunk;
+                if !upload.known {
+                    Arc::get_mut(&mut upload.hashes)
+                        .ok_or_else(|| invariant("unknown chunk hashes are shared with a reader"))?
+                        .push(chunk.hash)?;
+                    upload.frontier =
+                        frontier.ok_or_else(|| invariant("an unknown file has no rolling hash"))?;
+                }
+                upload.first_64k_hash = first_64k_hash;
+                upload.boundary_64k_hash = boundary_64k_hash;
+                if missing {
+                    let object = sealed::seal_blob_chunk_owned(self.env.keys, bytes)?;
+                    frames.push(Outgoing::with_memory(name, object.object, memory));
+                    payload += wanted;
+                } else {
+                    drop(bytes);
+                    drop(memory);
+                    self.stats.there += 1;
+                }
+                upload.next += 1;
+                sent_chunks += 1;
+            }
+            checkpoints.push(checkpoint);
+            prepared.push(upload);
+            if !small || payload >= BUNDLE_TARGET_BYTES {
+                break;
+            }
+        }
+        if !frames.is_empty() && !self.send(&frames)? {
+            drop(frames);
+            self.pipeline.take();
+            for (mut upload, checkpoint) in prepared.into_iter().zip(checkpoints) {
+                upload.next = checkpoint.next;
+                upload.frontier = checkpoint.frontier;
+                upload.first_64k_hash = checkpoint.first_64k_hash;
+                upload.boundary_64k_hash = checkpoint.boundary_64k_hash;
+                if !upload.known {
+                    Arc::get_mut(&mut upload.hashes)
+                        .ok_or_else(|| invariant("unknown chunk hashes are shared with a reader"))?
+                        .truncate(checkpoint.hashes_len);
+                }
+                self.active.insert(checkpoint.hash, upload);
+            }
+            return Ok(self.stop.clone().map_or(Step::Worked, Step::Stopped));
+        }
+        drop(frames);
+        self.advance_quantum(self.last_media_tier.unwrap_or(1), payload)?;
+        for upload in prepared {
+            let count = content::chunk_count(upload.row.size).max(1);
+            if !upload.known && upload.hashes.bytes() > 128 * 1024 {
+                self.pipeline.take();
+            }
+            self.remember_partial(&upload)?;
+            if upload.next == count && upload.row.size <= sealed::CHUNK_BYTES as u64 {
+                self.confirm_source(&upload.row.hash, false)?;
+            } else {
+                self.active.insert(upload.row.hash, upload);
+            }
+        }
+        Ok(Step::Worked)
+    }
+    pub fn yield_after_bundle(&mut self) -> Result<()> {
+        match self.drain_prefetched() {
+            Err(super::PlaneError::Store(error)) => {
+                self.stopped(error)?;
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
+    fn drain_prefetched(&mut self) -> Result<()> {
+        let Some((hash, pipeline)) = self.pipeline.take() else {
+            return Ok(());
+        };
+        let Some(chunk) = pipeline.drain() else {
+            return Ok(());
+        };
+        let mut upload = self
+            .active
+            .remove(&hash)
+            .ok_or_else(|| invariant("a prefetched source has no active upload"))?;
+        let wanted = chunk_len(upload.row.size, upload.next);
+        if chunk.index != upload.next
+            || chunk.bytes.len() as u64 != wanted
+            || upload.known && upload.hashes.values().get(upload.next as usize) != Some(&chunk.hash)
+        {
+            self.env.state.set_blob_wait(&hash, 3, 0)?;
+            return Ok(());
+        }
+        let checkpoint = UploadCheckpoint {
+            hash,
+            next: upload.next,
+            hashes_len: upload.hashes.len(),
+            frontier: upload.frontier.clone(),
+            first_64k_hash: upload.first_64k_hash,
+            boundary_64k_hash: upload.boundary_64k_hash,
+        };
+        let name = sealed::chunk_name(self.env.keys, &chunk.hash);
+        self.env.state.note_pending_ingest_name(
+            &format!("store:{hash}"),
+            &name,
+            i64::try_from(self.env.now_ms).unwrap_or(i64::MAX),
+        )?;
+        self.stats.exists_calls += 1;
+        let missing = !self.store.exists(&[name])?.is_empty();
+        if !upload.known {
+            Arc::get_mut(&mut upload.hashes)
+                .ok_or_else(|| invariant("prefetched hashes are shared with a reader"))?
+                .push(chunk.hash)?;
+            upload.frontier = chunk
+                .frontier
+                .ok_or_else(|| invariant("an unknown prefetched chunk has no frontier"))?;
+        }
+        upload.first_64k_hash = chunk.first_64k_hash;
+        upload.boundary_64k_hash = chunk.boundary_64k_hash;
+        let acknowledged = if missing {
+            let object = sealed::seal_blob_chunk_owned(self.env.keys, chunk.bytes)?;
+            self.send(&[Outgoing::with_memory(name, object.object, chunk.memory)])?
+        } else {
+            self.stats.there += 1;
+            drop(chunk.bytes);
+            drop(chunk.memory);
+            true
+        };
+        if !acknowledged {
+            upload.next = checkpoint.next;
+            upload.frontier = checkpoint.frontier;
+            upload.first_64k_hash = checkpoint.first_64k_hash;
+            upload.boundary_64k_hash = checkpoint.boundary_64k_hash;
+            if !upload.known {
+                Arc::get_mut(&mut upload.hashes)
+                    .ok_or_else(|| invariant("prefetched hashes are shared with a reader"))?
+                    .truncate(checkpoint.hashes_len);
+            }
+            self.active.insert(hash, upload);
+            return Ok(());
+        }
+        upload.next += 1;
+        self.advance_quantum(upload.row.tier, if missing { wanted } else { 0 })?;
+        if !upload.known && upload.next == content::chunk_count(upload.row.size).max(1) {
+            if upload.frontier.finalize() != *hash.as_bytes() {
+                self.env.state.set_blob_wait(&hash, 3, 0)?;
+                return Ok(());
+            }
+            self.env.state.put_blob_manifest_hashes(
+                &hash,
+                upload.row.size,
+                upload.hashes.values(),
+            )?;
+        } else {
+            self.remember_partial(&upload)?;
+            self.active.insert(hash, upload);
         }
         Ok(())
     }
 
-    fn media_step(&mut self, mut phase: MediaPhase) -> Result<Step> {
-        // Take the next page of candidates: not held at troot/oroot, allowed by the rule and path.
-        if phase.ready.is_empty() {
-            let mut page: Vec<Ref> = Vec::new();
-            let relayed = self.store.is_relayed();
-            while phase.cursor < phase.items.len() && page.len() < NAMES_PER_CALL {
-                let item = &phase.items[phase.cursor];
-                phase.cursor += 1;
-                if phase.held.contains(&item.reference.name) {
-                    continue;
-                }
-                if let Some(reason) =
-                    self.env
-                        .policy
-                        .wait_reason(phase.class, item.video, relayed, self.relay_custom)
-                {
-                    phase.skipped += 1;
-                    self.stats.waiting += 1;
-                    if reason == WaitReason::Relayed {
-                        self.stats.waiting_relayed += 1;
-                    }
-                    self.last_wait = Some(reason);
-                    continue;
-                }
-                page.push(item.reference);
-            }
-            if page.is_empty() && phase.cursor >= phase.items.len() {
-                return self.finish_media(phase.class, phase.skipped == 0);
-            }
-            if !page.is_empty() {
-                // Always ask first: a crash mid-phase must not resend gigabytes.
-                let names: Vec<Name> = page.iter().map(|r| r.name).collect();
-                self.stats.exists_calls += 1;
-                let missing: BTreeSet<Name> = match self.store.exists(&names) {
-                    Ok(missing) => missing.into_iter().collect(),
-                    Err(error) => {
-                        self.stage = Stage::Media(Box::new(phase));
-                        return self.stopped(error);
-                    }
-                };
-                for reference in page {
-                    if missing.contains(&reference.name) {
-                        phase.ready.push_back(reference);
-                    } else {
-                        self.acked.insert(reference.name);
-                    }
-                }
-                self.confirm_media_items(&phase, &names)?;
-            }
-            if phase.ready.is_empty() {
-                self.stage = Stage::Media(Box::new(phase));
-                return Ok(Step::Worked);
-            }
+    fn advance_quantum(&mut self, tier: u8, bytes: u64) -> Result<()> {
+        if tier == 2 && bytes > 0 {
+            self.env.state.charge_library(self.oldest_turn, bytes)?;
         }
-        let mut frames: Vec<Outgoing> = Vec::new();
-        let mut sent: Vec<Ref> = Vec::new();
-        let mut bytes = 0_u64;
-        while let Some(reference) = phase.ready.front().copied() {
-            if frames.len() >= BUNDLE_MAX_FRAMES
-                || (bytes >= BUNDLE_TARGET_BYTES && !frames.is_empty())
-            {
-                break;
-            }
-            phase.ready.pop_front();
-            let Some(object) = self.env.rebuild(&reference, &phase.lookup)? else {
-                // The bytes are not there to read (or changed under their name): this chunk waits,
-                // and the phase cannot say it is whole.
-                phase.skipped += 1;
-                self.stats.waiting += 1;
-                self.last_wait = Some(WaitReason::MissingBytes);
-                continue;
-            };
-            bytes += object.len() as u64;
-            let digest = Digest::of(&object);
-            frames.push(Outgoing {
-                name: reference.name,
-                digest,
-                bytes: object,
-            });
-            sent.push(reference);
-        }
-        if frames.is_empty() {
-            self.stage = Stage::Media(Box::new(phase));
-            return Ok(Step::Worked);
-        }
-        match self.send(&frames, &sent, true) {
-            Ok(Sent::Done(retry)) => {
-                let names: Vec<Name> = sent.iter().map(|reference| reference.name).collect();
-                self.confirm_media_items(&phase, &names)?;
-                for reference in retry.into_iter().rev() {
-                    phase.ready.push_front(reference);
-                }
-                self.stage = Stage::Media(Box::new(phase));
-                Ok(Step::Worked)
-            }
-            Ok(Sent::Stop(step)) => Ok(step),
-            Err(error) => Err(error),
-        }
-    }
-
-    fn finish_media(&mut self, class: Class, whole: bool) -> Result<Step> {
-        if whole {
-            match class {
-                Class::Thumbnails => {
-                    self.env.state.confirm_thumbnails(
-                        &self.id,
-                        &self.target.name,
-                        self.env.now_ms,
-                    )?;
-                }
-                _ => {
-                    self.env.state.confirm_originals(
-                        &self.id,
-                        &self.target.name,
-                        self.env.now_ms,
-                    )?;
-                }
-            }
-        }
-        match class {
-            Class::Thumbnails => self.enter_media(Class::Originals),
-            _ => {
-                self.stage = Stage::Finished;
-                Ok(Step::Done)
-            }
-        }
+        Ok(())
     }
 }
-
-enum Sent {
-    /// The bundle was answered; these refs go round again.
-    Done(Vec<Ref>),
-    Stop(Step),
+fn chunk_len(size: u64, index: u64) -> u64 {
+    size.saturating_sub(index * sealed::CHUNK_BYTES as u64)
+        .min(sealed::CHUNK_BYTES as u64)
 }
 
-// ─── the scheduler ──────────────────────────────────────────────────────────
-
-/// One scheduler over every gateway's debt, by class: records of every gateway before thumbnails
-/// of any, before originals of any; round robin between gateways inside a class (§6.3).
-pub struct Scheduler<'e, 's> {
-    pub passes: Vec<GatewayPass<'e, 's>>,
-    turn: usize,
-    steps: usize,
-    /// Calls a window allows: a chunk is read and sealed once per window.
-    pub window_calls: usize,
-}
-
-impl<'e, 's> Scheduler<'e, 's> {
-    /// A scheduler over `passes`.
-    #[must_use]
-    pub const fn new(passes: Vec<GatewayPass<'e, 's>>, window_calls: usize) -> Self {
-        Self {
-            passes,
-            turn: 0,
-            steps: 0,
-            window_calls,
-        }
-    }
-
-    /// Run one step of the pass the rule says goes next. `false` when nothing is left to run.
-    ///
-    /// # Errors
-    /// What [`GatewayPass::step`] refuses.
-    pub fn tick(&mut self) -> Result<bool> {
-        let Some(first) = self.passes.first() else {
-            return Ok(false);
-        };
-        let env = first.env;
-        if self.window_calls > 0 && self.steps.is_multiple_of(self.window_calls) {
-            env.new_window();
-        }
-        let recheck = head_recheck_every(self.passes.len(), self.window_calls.max(1));
-        if self.steps > 0
-            && self
-                .steps
-                .is_multiple_of(recheck * self.window_calls.max(1))
-        {
-            for pass in &mut self.passes {
-                pass.recheck_head()?;
-            }
-        }
-        // The lowest class owed by any pass whose rule and path allow it; the next pass in turn within it.
-        let owed = |pass: &GatewayPass<'_, '_>| -> Option<Class> {
-            pass.next_class().filter(|class| {
-                env.policy
-                    .wait_reason(*class, false, pass.store.is_relayed(), pass.relay_custom)
-                    .is_none()
-            })
-        };
-        let best = self.passes.iter().filter_map(owed).min();
-        let Some(best) = best else {
-            return Ok(false);
-        };
-        let count = self.passes.len();
-        for offset in 0..count {
-            let index = (self.turn + offset) % count;
-            if owed(&self.passes[index]) == Some(best) {
-                self.turn = index + 1;
-                self.steps += 1;
-                self.passes[index].step()?;
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// Run until nothing is left to run, or `limit` steps.
-    ///
-    /// # Errors
-    /// What [`Self::tick`] refuses.
-    pub fn run(&mut self, limit: usize) -> Result<usize> {
-        let mut ran = 0;
-        while ran < limit && self.tick()? {
-            ran += 1;
-        }
-        Ok(ran)
-    }
-}
-
-// ─── status ─────────────────────────────────────────────────────────────────
-
-/// What a gateway holds, as the Backup line says it (§6.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Standing {
-    /// Records are backed up there: `conf` is the newest snapshot, and when it was confirmed.
     pub records: Option<u64>,
-    /// Thumbnails whole: `troot` equals `conf`'s root.
     pub thumbnails: bool,
-    /// Originals whole: `oroot` equals `conf`'s root.
     pub originals: bool,
 }
-
-/// The standing of one gateway against `newest`.
-///
-/// # Errors
-/// The state's refusal.
 pub fn standing(state: &DeviceState, gateway_id: &str) -> Result<Standing> {
     let gateway = state
         .gateway(gateway_id)?
         .ok_or_else(|| invariant("an unpaired gateway has no standing"))?;
-    let conf = gateway.conf;
+    let counts = state.blob_status()?;
     Ok(Standing {
-        records: conf.map(|(_, at)| at),
-        thumbnails: conf.is_some_and(|(name, _)| gateway.troot.map(|(root, _)| root) == Some(name)),
-        originals: conf.is_some_and(|(name, _)| gateway.oroot.map(|(root, _)| root) == Some(name)),
+        records: gateway.conf.map(|(_, at)| at),
+        thumbnails: counts.tiers[0].held == counts.tiers[0].total,
+        originals: counts.tiers[1..].iter().all(|t| t.held == t.total),
     })
 }
-
-/// R4: whether a gateway holds the original `h` whole: every chunk of it reachable from `oroot`
-/// there.
-///
-/// # Errors
-/// The state's refusal, or a missing node.
 pub fn held_whole(env: &Env<'_>, gateway_id: &str, h: &PlaintextHash) -> Result<bool> {
-    let Some(gateway) = env.state.gateway(gateway_id)? else {
-        return Ok(false);
-    };
-    if let Some((root, _)) = gateway.conf
-        && env
-            .state
-            .confirmed_media(gateway_id, &root, Class::Originals)?
-            .contains(h)
-    {
-        return Ok(true);
-    }
-    let Some((oroot, _)) = gateway.oroot else {
-        return Ok(false);
-    };
-    let Some(reference) = env.node_ref(&oroot)? else {
-        return Ok(false);
-    };
-    let root = tree::root_of(env.state, &reference)?;
-    let entry = tree::lookup_entry(env.state, &root.blobs, h)?;
-    Ok(entry.is_some_and(|e| e.kind == tree::EntryKind::Original && e.has_bytes()))
+    Ok(env.state.gateway(gateway_id)?.is_some() && env.state.blob_confirmed(h)?)
 }
-
-/// Which gateways hold the original `h` whole (R4 asks whether this is any).
-///
-/// # Errors
-/// As [`held_whole`].
 pub fn holders(env: &Env<'_>, h: &PlaintextHash) -> Result<Vec<String>> {
-    let mut out = Vec::new();
-    for gateway in env.state.gateways()? {
-        if held_whole(env, &gateway.gateway_id, h)? {
-            out.push(gateway.gateway_id);
-        }
-    }
-    Ok(out)
+    Ok(if env.state.blob_confirmed(h)? {
+        env.state
+            .gateways()?
+            .into_iter()
+            .map(|g| g.gateway_id)
+            .collect()
+    } else {
+        Vec::new()
+    })
 }
-
-/// What a gateway is owed, from the trees alone (no network): objects of each class.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Debt {
     pub records: u64,
     pub thumbnails: u64,
     pub originals: u64,
 }
-
-/// What `gateway_id` is owed against the newest snapshot, counting objects.
-///
-/// # Errors
-/// The state's refusal.
 pub fn debt(env: &Env<'_>, gateway_id: &str) -> Result<Debt> {
-    let Some(newest) = env.newest()? else {
-        return Ok(Debt::default());
-    };
     let Some(gateway) = env.state.gateway(gateway_id)? else {
         return Ok(Debt::default());
     };
-    let held_tree = |root: Option<(Name, u64)>| -> Result<Option<Ref>> {
-        match root {
-            Some((name, _)) => env.node_ref(&name),
-            None => Ok(None),
-        }
-    };
-    let mut out = Debt::default();
-    if gateway.conf.map(|(name, _)| name) == Some(newest.name) {
-        out.records = 0;
-    } else {
-        let new_records = tree::records_of(env.state, &newest)?;
-        let old_records: BTreeSet<Name> = match held_tree(gateway.conf)? {
-            Some(reference) => tree::records_of(env.state, &reference)
-                .map(|refs| refs.into_keys().collect())
-                .unwrap_or_default(),
-            None => BTreeSet::new(),
-        };
-        out.records = new_records
-            .keys()
-            .filter(|name| !old_records.contains(name))
-            .count() as u64;
-    }
-    let mut new_root: Option<tree::Root> = None;
-    for (class, root_ptr) in [
-        (Class::Thumbnails, gateway.troot),
-        (Class::Originals, gateway.oroot),
-    ] {
-        let owed = if root_ptr.map(|(name, _)| name) == Some(newest.name) {
-            0
-        } else {
-            let new_blobs = match &new_root {
-                Some(root) => root.blobs,
-                None => {
-                    let root = tree::root_of(env.state, &newest)?;
-                    let blobs = root.blobs;
-                    new_root = Some(root);
-                    blobs
-                }
-            };
-            let old_ref = held_tree(root_ptr)?;
-            let old_root = old_ref
-                .as_ref()
-                .and_then(|reference| tree::root_of(env.state, reference).ok());
-            if old_root.as_ref().is_some_and(|old| {
-                old.blobs.name == new_blobs.name
-                    || tree::diff_entries(env.state, Some(&old.blobs), &new_blobs)
-                        .is_ok_and(|diff| diff.is_empty())
-            }) {
-                0
-            } else {
-                let held: BTreeSet<Name> = match old_ref {
-                    Some(reference) => tree::media_of(env.state, &reference, class)
-                        .map(|refs| refs.into_keys().collect())
-                        .unwrap_or_default(),
-                    None => BTreeSet::new(),
-                };
-                tree::media_of(env.state, &newest, class)?
-                    .keys()
-                    .filter(|name| !held.contains(name))
-                    .count() as u64
-            }
-        };
-        match class {
-            Class::Thumbnails => out.thumbnails = owed,
-            _ => out.originals = owed,
-        }
-    }
-    Ok(out)
+    let stats = env.state.blob_status()?;
+    Ok(Debt {
+        records: u64::from(gateway.acked_writes < env.state.applied_vault_writes()?),
+        thumbnails: stats.tiers[0].total - stats.tiers[0].held,
+        originals: stats.tiers[1..].iter().map(|t| t.total - t.held).sum(),
+    })
 }
-
-// ─── read-back (E10) ────────────────────────────────────────────────────────
-
-/// What a read-back found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReadBack {
-    /// Chunks read and opened.
+    pub deferred: bool,
     pub read: u64,
-    /// Names that were gone, would not open, or were not what the tree lists.
     pub damaged: Vec<Name>,
-    /// The population drawn from.
     pub population: u64,
-    /// How many of `read` the keyed random draw chose. `read` also counts the scrub walk, whose
-    /// overlap with the draw changes from one read-back to the next, so a rate is stated from this.
     pub drawn: u64,
 }
-
-/// Draw `k` indices below `n` with the keyed draw of E10 (no clock): the counter and the keys pin it.
-#[must_use]
 pub fn draw(keys: &BackupKeys, counter: u64, n: u64, k: usize) -> Vec<u64> {
     if n == 0 {
         return Vec::new();
     }
-    let sample_key = blake3::derive_key("centraid backup v2 sample", keys.k_backup());
-    let mut out: Vec<u64> = Vec::new();
-    let mut at = 0_u64;
+    let sample_key = blake3::derive_key("centraid backup v5 sample", keys.k_backup());
+    let mut out = Vec::new();
+    let mut at = 0u64;
     while out.len() < k.min(usize::try_from(n).unwrap_or(usize::MAX)) {
         let mut preimage = counter.to_be_bytes().to_vec();
         preimage.extend_from_slice(&at.to_be_bytes());
-        let hash = blake3::keyed_hash(&sample_key, &preimage);
-        let mut first = [0_u8; 8];
-        first.copy_from_slice(&hash.as_bytes()[..8]);
+        let digest = blake3::keyed_hash(&sample_key, &preimage);
+        let mut first = [0; 8];
+        first.copy_from_slice(&digest.as_bytes()[..8]);
         let index = u64::from_be_bytes(first) % n;
         at += 1;
         if !out.contains(&index) {
@@ -1560,168 +1541,231 @@ pub fn draw(keys: &BackupKeys, counter: u64, n: u64, k: usize) -> Vec<u64> {
     }
     out
 }
-
-/// Read back what `gateway_id` is claimed to hold: a keyed random sample (E10) plus a walk of
-/// [`SCRUB_NAMES`] names in order, over the chunks of the tree at `conf` that the gateway's
-/// confirmed roots say it holds. A chunk that is gone or will not open is checked at the gateway
-/// (so it is marked damaged and a signed delete frees it) and **every claim for that gateway is
-/// withdrawn**: the next pass is a recovery pass.
-///
-/// # Errors
-/// The state's refusal. A store error that is not an answer about an object is returned.
 pub fn read_back(env: &Env<'_>, store: &dyn Store) -> Result<ReadBack> {
-    let id = store.gateway_id().to_owned();
-    let Some(gateway) = env.state.gateway(&id)? else {
+    let Some(gateway) = env.state.gateway(store.gateway_id())? else {
         return Ok(ReadBack::default());
     };
     let Some((conf, _)) = gateway.conf else {
         return Ok(ReadBack::default());
     };
+    let Some(pool) = content::MemoryPool::try_new(2 * sealed::MAX_OBJECT_BYTES + 768 * 1024)?
+    else {
+        return Ok(ReadBack {
+            deferred: true,
+            ..ReadBack::default()
+        });
+    };
+    let _window_memory = pool.acquire(768 * 1024)?;
     let Some(reference) = env.node_ref(&conf)? else {
         return Ok(ReadBack::default());
     };
-    let mut population: BTreeMap<Name, Ref> = tree::records_of(env.state, &reference)?;
-    if gateway.troot.map(|(name, _)| name) == Some(conf) {
-        population.extend(tree::media_of(env.state, &reference, Class::Thumbnails)?);
-    }
-    if gateway.oroot.map(|(name, _)| name) == Some(conf) {
-        population.extend(tree::media_of(env.state, &reference, Class::Originals)?);
-    }
-    let all: Vec<Ref> = population.values().copied().collect();
-    let k = match env.policy.link {
-        Link::Unmetered => SAMPLE_CHUNKS,
-        Link::Metered => SAMPLE_CHUNKS_METERED,
+    let window = TreeWindow::new(env.state)?;
+    tree::visit_records(env, &reference, tree::WalkMode::Records, &mut |reference| {
+        window.insert(reference)
+    })?;
+    let records = window.count()?;
+    let population = records
+        .checked_add(env.state.confirmed_object_count()?)
+        .ok_or_else(|| invariant("the sampled object population overflowed"))?;
+    let k = if env.policy.link == Link::Metered {
+        SAMPLE_CHUNKS_METERED
+    } else {
+        SAMPLE_CHUNKS
     };
-    let mut chosen: BTreeSet<usize> = draw(env.keys, gateway.sample_counter, all.len() as u64, k)
+    let selected = draw(env.keys, gateway.sample_counter, population, k)
         .into_iter()
-        .map(|index| usize::try_from(index).unwrap_or(0))
-        .collect();
-    let drawn = chosen.len() as u64;
-    // The scrub walk: the next names after the cursor, wrapping.
-    let start = gateway
-        .scrub_cursor
-        .map_or(0, |cursor| all.partition_point(|r| r.name <= cursor));
-    let mut last = gateway.scrub_cursor;
-    for offset in 0..SCRUB_NAMES.min(all.len()) {
-        let index = (start + offset) % all.len();
-        chosen.insert(index);
-        last = Some(all[index].name);
-    }
+        .collect::<BTreeSet<_>>();
     let mut report = ReadBack {
-        population: all.len() as u64,
-        drawn,
+        population,
+        drawn: selected.len() as u64,
         ..ReadBack::default()
     };
-    for index in chosen {
-        let chunk = &all[index];
-        let mut object = Vec::new();
-        let opened = match store.get(&chunk.name, &mut object) {
-            Ok(_) => sealed::open(env.keys, chunk, &object).is_ok(),
-            // A copy the destination serves off its own digest (the real client checks it on the
-            // way in) is damaged exactly as one that will not open is.
+    let mut records_damaged = false;
+    let ordinals = selected
+        .iter()
+        .copied()
+        .take_while(|index| *index < records)
+        .collect::<Vec<_>>();
+    let chosen_records = window.select(&ordinals)?;
+    drop(window);
+    for reference in chosen_records {
+        let _memory = pool.acquire(512 * 1024)?;
+        let opened = match store.get_owned(&reference.name) {
+            Ok(object) => sealed::open_records(env.keys, &reference, &object).is_ok(),
             Err(StoreError::Missing(_) | StoreError::Damaged(_)) => false,
             Err(error) => return Err(error.into()),
         };
         report.read += 1;
         if !opened {
-            report.damaged.push(chunk.name);
+            report.damaged.push(reference.name);
+            records_damaged = true;
+            let _ = store.check_name(&reference.name);
+        }
+    }
+    let mut selected = selected
+        .into_iter()
+        .filter_map(|index| index.checked_sub(records))
+        .peekable();
+    let mut cursor = None;
+    let mut base = 0u64;
+    while selected.peek().is_some() {
+        let page = env.state.confirmed_blob_page(cursor.as_ref(), 500)?;
+        if page.is_empty() {
+            return Err(invariant("the sampled blob population changed"));
+        }
+        for row in page {
+            let chunks = content::chunk_count(row.size).max(1);
+            let slots = chunks + u64::from(row.size > sealed::CHUNK_BYTES as u64);
+            let mut chosen = Vec::new();
+            while selected.peek().is_some_and(|index| *index < base + slots) {
+                if let Some(index) = selected.next() {
+                    chosen.push(index - base);
+                }
+            }
+            base += slots;
+            cursor = Some(row.hash);
+            if chosen.is_empty() {
+                continue;
+            }
+            let mut tasks = Vec::new();
+            if row.size <= sealed::CHUNK_BYTES as u64 {
+                tasks.push((sealed::chunk_name(env.keys, &row.hash), row.hash));
+            } else {
+                let _memory = pool.acquire(2 * sealed::MAX_OBJECT_BYTES)?;
+                let name = sealed::manifest_name(env.keys, &row.hash);
+                let manifest = match store.get_owned(&name) {
+                    Ok(object) => {
+                        sealed::open_blob_manifest_owned(env.keys, &row.hash, row.size, object).ok()
+                    }
+                    Err(StoreError::Missing(_) | StoreError::Damaged(_)) => None,
+                    Err(error) => return Err(error.into()),
+                };
+                report.read += 1;
+                let Some(manifest) = manifest else {
+                    report.damaged.push(name);
+                    env.state.mark_blob_confirmed(&row.hash, false)?;
+                    let _ = store.check_name(&name);
+                    continue;
+                };
+                for index in chosen {
+                    if index < chunks {
+                        let hash = manifest.chunk_hashes[index as usize];
+                        tasks.push((sealed::chunk_name(env.keys, &hash), hash));
+                    }
+                }
+            }
+            for (name, hash) in tasks {
+                let _memory = pool.acquire(sealed::MAX_OBJECT_BYTES)?;
+                let opened = match store.get_owned(&name) {
+                    Ok(object) => sealed::open_blob_chunk_owned(env.keys, &hash, object).is_ok(),
+                    Err(StoreError::Missing(_) | StoreError::Damaged(_)) => false,
+                    Err(error) => return Err(error.into()),
+                };
+                report.read += 1;
+                if !opened {
+                    report.damaged.push(name);
+                    env.state.mark_blob_confirmed(&row.hash, false)?;
+                    let _ = store.check_name(&name);
+                }
+            }
         }
     }
     env.state
-        .set_sample_counter(&id, gateway.sample_counter + 1)?;
-    if let Some(last) = last {
-        env.state.set_scrub_cursor(&id, Some(&last))?;
+        .set_sample_counter(store.gateway_id(), gateway.sample_counter + 1)?;
+    if let Some(last) = cursor {
+        env.state.set_scrub_cursor(
+            store.gateway_id(),
+            Some(&Name::from_bytes(*last.as_bytes())),
+        )?;
     }
-    if !report.damaged.is_empty() {
-        for name in &report.damaged {
-            // Mark it damaged at the gateway so a signed delete frees it at once. An unreachable
-            // or refusing gateway changes nothing here: the claim is withdrawn either way.
-            let _ = store.check_name(name);
-        }
-        env.state.withdraw(&id)?;
+    if records_damaged {
+        env.state.withdraw(store.gateway_id())?;
     }
     Ok(report)
 }
-
-// ─── staging and node housekeeping ──────────────────────────────────────────
-
-/// Release staged bytes no gateway is still owed, and forget cached nodes no kept root needs.
-///
-/// A staged file is kept while the newest tree names it and some paired gateway has not confirmed
-/// it; with no gateway paired everything staged for the newest tree is kept.
-///
-/// # Errors
-/// The state's, staging's refusal.
-pub fn housekeeping(env: &Env<'_>, extra_roots: &[Ref]) -> Result<(usize, usize)> {
-    let mut released = 0;
-    let newest = env.newest()?;
-    let gateways = env.state.gateways()?;
-    let mut needed: BTreeSet<Name> = BTreeSet::new();
-    if let Some(newest) = &newest {
-        let all_caught_up = !gateways.is_empty()
-            && gateways.iter().all(|gateway| {
-                gateway.conf.map(|(name, _)| name) == Some(newest.name)
-                    && gateway.troot.map(|(name, _)| name) == Some(newest.name)
-                    && gateway.oroot.map(|(name, _)| name) == Some(newest.name)
-            });
-        if !all_caught_up {
-            let records = tree::records_of(env.state, newest)?;
-            let thumbs = tree::media_of(env.state, newest, Class::Thumbnails)?;
-            let originals = tree::media_of(env.state, newest, Class::Originals)?;
-            let held_of =
-                |root: Option<(Name, u64)>, class: Option<Class>| -> Result<BTreeSet<Name>> {
-                    let Some((name, _)) = root else {
-                        return Ok(BTreeSet::new());
-                    };
-                    let Some(reference) = env.node_ref(&name)? else {
-                        return Ok(BTreeSet::new());
-                    };
-                    Ok(match class {
-                        None => tree::records_of(env.state, &reference)
-                            .map(|refs| refs.into_keys().collect())
-                            .unwrap_or_default(),
-                        Some(class) => tree::media_of(env.state, &reference, class)
-                            .map(|refs| refs.into_keys().collect())
-                            .unwrap_or_default(),
-                    })
-                };
-            if gateways.is_empty() {
-                needed.extend(records.keys().chain(thumbs.keys()).chain(originals.keys()));
-            }
-            for gateway in &gateways {
-                let have = held_of(gateway.conf, None)?;
-                needed.extend(records.keys().filter(|name| !have.contains(name)));
-                let have = held_of(gateway.troot, Some(Class::Thumbnails))?;
-                needed.extend(thumbs.keys().filter(|name| !have.contains(name)));
-                let have = held_of(gateway.oroot, Some(Class::Originals))?;
-                needed.extend(originals.keys().filter(|name| !have.contains(name)));
-            }
-        }
+pub fn housekeeping(env: &Env<'_>, extra_roots: &[RecordsRef]) -> Result<(usize, usize)> {
+    let Some(pool) = content::MemoryPool::try_new(768 * 1024)? else {
+        return Ok((0, 0));
+    };
+    let _window_memory = pool.acquire(768 * 1024)?;
+    let window = TreeWindow::new(env.state)?;
+    for root in extra_roots {
+        window.root(root)?;
     }
-    for staged in env.state.staged_all()? {
-        if !needed.contains(&staged.name) {
-            env.staging.release(&staged.name)?;
-            env.state.unstage(&staged.name)?;
-            released += 1;
-        }
+    if let Some(root) = env.newest()? {
+        window.root(&root)?;
     }
-    // Nodes: every root a gateway's pointers name, the newest, and the kept ones.
-    let mut roots: Vec<Ref> = extra_roots.to_vec();
-    roots.extend(newest);
-    for gateway in &gateways {
-        for pointer in [gateway.conf, gateway.troot, gateway.oroot]
-            .into_iter()
-            .flatten()
+    for gateway in env.state.gateways()? {
+        if let Some((name, _)) = gateway.conf
+            && let Some(root) = env.node_ref(&name)?
         {
-            if let Some(reference) = env.node_ref(&pointer.0)? {
-                roots.push(reference);
-            }
+            window.root(&root)?;
         }
     }
-    let mut keep: BTreeSet<Name> = BTreeSet::new();
-    for root in &roots {
-        let _ = tree::collect_nodes_into(env.state, root, &mut keep);
+    window.pinned_roots()?;
+    let mut cursor = None;
+    loop {
+        let roots = window.root_page(cursor.as_ref())?;
+        if roots.is_empty() {
+            break;
+        }
+        for (name, reference) in roots {
+            cursor = Some(name);
+            let Some(root) = reference.or(env.node_ref(&name)?) else {
+                continue;
+            };
+            tree::visit_records(env, &root, tree::WalkMode::Nodes, &mut |reference| {
+                window.insert(reference)
+            })?;
+        }
     }
-    let forgotten = env.state.forget_nodes_except(&keep)?;
-    Ok((released, forgotten))
+    Ok((0, window.prune_nodes()?))
+}
+
+pub fn sync_priority_blobs(env: &Env<'_>, store: &dyn Store) -> Result<PassStats> {
+    let Some(memory) = content::MemoryPool::try_new(8 * 1024 * 1024 + 256 * 1024)? else {
+        return Ok(PassStats::default());
+    };
+    let mut pass = GatewayPass::priority_only(env, store, memory)?;
+    let mut media_start = None;
+    for _ in 0..BUNDLE_MAX_FRAMES * 4 {
+        if pass.past_records() && media_start.is_none() {
+            media_start = Some(pass.stats.bundles);
+        }
+        if media_start.is_some_and(|start| pass.stats.bundles > start) {
+            pass.yield_after_bundle()?;
+            if pass.stop_reason().is_some() {
+                return Err(pass
+                    .stop_error
+                    .take()
+                    .ok_or_else(|| invariant("a stopped priority pass has no cause"))?
+                    .into());
+            }
+            break;
+        }
+        match pass.step()? {
+            Step::Done => break,
+            Step::Stopped(_) => {
+                return Err(pass
+                    .stop_error
+                    .take()
+                    .ok_or_else(|| invariant("a stopped priority pass has no cause"))?
+                    .into());
+            }
+            Step::Worked | Step::Restarted => {}
+        }
+    }
+    Ok(pass.stats)
+}
+
+impl tree::NodeSource for Env<'_> {
+    fn plaintext(&self, name: &Name) -> Result<Option<Vec<u8>>> {
+        tree::NodeSource::plaintext(
+            &tree::VerifiedSource {
+                keys: self.keys,
+                source: self.state,
+            },
+            name,
+        )
+    }
 }

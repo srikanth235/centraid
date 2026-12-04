@@ -349,7 +349,8 @@ pub fn stage_frame(handle: &Handle, kind: wire::stage_request::Kind) -> wire::st
 
 pub fn stage(handle: &Handle, begin: wire::StageBegin, bytes: &[u8]) -> wire::StageHandle {
     let send = |kind| stage_frame(handle, kind);
-    let wire::stage_response::Kind::Begun(begun) = send(wire::stage_request::Kind::Begin(begin))
+    let wire::stage_response::Kind::Begun(begun) =
+        send(wire::stage_request::Kind::Begin(begin.into()))
     else {
         panic!("begun");
     };
@@ -521,6 +522,7 @@ pub fn at_home() -> wire::DrainRequest {
         wants_snapshot: true,
         exclude_videos: false,
         asked: false,
+        records_only: false,
     }
 }
 
@@ -720,7 +722,8 @@ pub fn records_at(path: &Path, root: &Name) -> BTreeSet<Name> {
         .expect("the tree is cached");
     let reference = sealed::seal(&keys().backup, Class::Records, &plaintext)
         .expect("seals")
-        .reference();
+        .records_reference()
+        .expect("records reference");
     centraid_vault::backup::tree::records_of(&state, &reference)
         .expect("the tree reads")
         .into_keys()

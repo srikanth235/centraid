@@ -839,12 +839,15 @@ impl Filer for CoreFiler<'_> {
             Some(wire::response::Kind::Stage(stage)) => Ok(stage),
             _ => Err("the stage door answered something else".to_owned()),
         };
-        let begun = answer(call(wire::stage_request::Kind::Begin(wire::StageBegin {
-            media_type: media_type.to_owned(),
-            byte_size: size,
-            source: wire::StageSource::Owned as i32,
-            ..wire::StageBegin::default()
-        }))?)?;
+        let begun = answer(call(wire::stage_request::Kind::Begin(
+            wire::StageBegin {
+                media_type: media_type.to_owned(),
+                byte_size: size,
+                source: wire::StageSource::Owned as i32,
+                ..wire::StageBegin::default()
+            }
+            .into(),
+        ))?)?;
         let Some(wire::stage_response::Kind::Begun(begun)) = begun.kind else {
             return Err("the stage door did not begin".to_owned());
         };

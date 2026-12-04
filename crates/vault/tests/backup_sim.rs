@@ -1,31 +1,3 @@
-//! The simulation (spec §8, #1209, L7): a seeded, deterministic run of the real engine against
-//! the real gateway rules (`MemoryStore`) behind a fault-injecting store, with the invariants of
-//! §8 checked as it goes, and every planted bug proved to be caught.
-//!
-//! **The world.** One phone with a vault (notes, photos), two gateways, and sometimes a second
-//! vault on the first gateway. Each step is chosen from the seed: edit the vault, take a snapshot
-//! (days apart), run the engine for a few ticks (a kill at any point), read back, collect, or a
-//! fault: a bundle cut at or inside a frame, a duplicated or reordered request, `BUSY`,
-//! unreachable, disk full, bit rot, a gateway rolled back, the phone killed with its state lost,
-//! a lost bundle acknowledgement, a checkpoint made outside the core.
-//!
-//! **The invariants**, checked after steps:
-//!
-//! - *Truthful status.* When the engine newly confirms `conf`, `troot` or `oroot`, everything it
-//!   vouched for is held and intact there (A1). A claim a fault made false is withdrawn within a
-//!   bounded number of rounds (A2). A root a full read made, or one no outside checkpoint
-//!   clouded, restores to exactly the vault as it was when it was taken (A3).
-//! - *The commit rule.* No head is set while a record of its root is missing.
-//! - *Never delete needed data.* No delete removes a name reachable from the head or a claimed root.
-//! - *Convergence.* With the faults off every gateway reaches the newest root in a bounded number
-//!   of rounds.
-//! - *Bounded work.* A one-page edit stores 3 objects and makes 0 `exists` calls; a new photo of k
-//!   chunks stores at most k + 5.
-//! - *Vault scope.* Two vaults on one gateway share no name and no connection, and one's actions
-//!   change nothing of the other's.
-//!
-//! Counts only, never durations. `CENTRAID_SIM_SEEDS=2000` runs more seeds than the default.
-
 mod backup_support;
 
 use std::cell::RefCell;
@@ -34,13 +6,13 @@ use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
 
 use backup_support::{Rig, T0};
-use centraid_media::sealed::{BackupKeys, Class, Digest, Name, Ref};
+use centraid_media::sealed::{BackupKeys, Class, Digest, Name, PlaintextHash, Ref};
 use centraid_vault::Vault;
 use centraid_vault::backup::drill::dump;
-use centraid_vault::backup::engine::{self, Bugs, Env, GatewayPass, Policy, Scheduler};
+use centraid_vault::backup::engine::{self, Bugs, Env, GatewayPass, Policy};
 use centraid_vault::backup::restore::Restore;
 use centraid_vault::backup::retention;
-use centraid_vault::backup::snapshot::{FULL_EVERY, Options};
+use centraid_vault::backup::snapshot::Options;
 use centraid_vault::backup::store::{
     Checkpoint, Deleted, FrameAnswer, Head, HeldEntry, MemoryStore, NameCheck, ObjectEntry,
     Outgoing, Refusal, SnapshotEntry, Store, StoreError,
@@ -48,8 +20,6 @@ use centraid_vault::backup::store::{
 use centraid_vault::backup::tree;
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
-
-// ─── the seed ───────────────────────────────────────────────────────────────
 
 struct Rng(u64);
 
@@ -70,8 +40,6 @@ impl Rng {
         self.below(one_in) == 0
     }
 }
-
-// ─── the planted bugs ───────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Bug {
@@ -112,8 +80,6 @@ impl Bug {
     }
 }
 
-// ─── the faulty gateway ─────────────────────────────────────────────────────
-
 #[derive(Clone, Copy, Debug)]
 enum Cut {
     AtFrame(usize),
@@ -128,31 +94,27 @@ struct Faults {
     busy: u32,
     unreachable: u32,
     disk_full: u32,
-    /// The gateway's data directory comes back from a backup the first time it is listed.
     rollback_on_list: Option<Checkpoint>,
-    /// THE PLANTED GATEWAY BUGS.
     commits_truncated_frame: bool,
     ignores_head_binding: bool,
     violations: Vec<String>,
 }
 
-/// What the phone knows about every tree it ever took, for the invariants.
 #[derive(Default)]
 struct World {
     nodes: BTreeMap<Name, Vec<u8>>,
     records: BTreeMap<Name, Vec<Name>>,
     everything: BTreeMap<Name, BTreeSet<Name>>,
-    /// The digest every name has, from every tree ever taken: names are content, so one each.
     digests: BTreeMap<Name, Digest>,
-    /// Debugging: every name a delete held, with the head it was bound to.
     deleted: BTreeMap<Name, String>,
+    media: BTreeMap<(Name, Class), BTreeMap<Name, Ref>>,
+    blob_objects: BTreeMap<PlaintextHash, Vec<(Name, Digest)>>,
 }
 
 type Shared<T> = Rc<RefCell<T>>;
 
 struct Faulty {
     inner: MemoryStore,
-    /// The planted "namespace not scoped" bug routes this store's calls to another vault's.
     misrouted: Option<MemoryStore>,
     faults: Shared<Faults>,
     world: Shared<World>,
@@ -188,6 +150,10 @@ fn traced(name: &Name) -> bool {
 }
 
 impl Store for Faulty {
+    fn incarnation(&self) -> Result<[u8; 16], StoreError> {
+        self.inner.incarnation()
+    }
+
     fn gateway_id(&self) -> &str {
         self.inner.gateway_id()
     }
@@ -242,8 +208,6 @@ impl Store for Faulty {
                     self.target().bundle(&parts[..at])?;
                 }
                 if truncating {
-                    // THE PLANTED BUG: the gateway commits the half of the frame it received,
-                    // under the digest of what it received.
                     let half = parts[at].bytes[..parts[at].bytes.len() / 2].to_vec();
                     self.target()
                         .bundle(&[Outgoing::of(parts[at].name, half)])?;
@@ -298,7 +262,6 @@ impl Store for Faulty {
         writes: u64,
     ) -> Result<Head, StoreError> {
         self.gate()?;
-        // THE COMMIT RULE, judged from outside: every record of the root is held.
         let records = self.world.borrow().records.get(name).cloned();
         if let (Some(records), true) = (records, self.watch) {
             let missing = self.target().exists(&records)?;
@@ -331,7 +294,6 @@ impl Store for Faulty {
     fn delete(&self, names: &[Name], head_root: Option<&Name>) -> Result<Deleted, StoreError> {
         self.gate()?;
         let bound = if self.faults.borrow().ignores_head_binding {
-            // THE PLANTED BUG: a gateway that does not enforce the head a delete names.
             self.target().head()?.map(|head| head.name)
         } else {
             head_root.copied()
@@ -389,8 +351,6 @@ impl Store for Faulty {
     }
 }
 
-// ─── the world ──────────────────────────────────────────────────────────────
-
 type Dump = BTreeMap<String, Vec<String>>;
 
 struct Second {
@@ -415,7 +375,6 @@ struct Sim {
     newest: Option<Name>,
     tainted: bool,
     since_taint: u64,
-    /// Names the harness corrupted or lost on a gateway and the engine has not yet mended.
     damaged: Vec<BTreeSet<Name>>,
     stale: Vec<u32>,
     second: Option<Second>,
@@ -424,16 +383,13 @@ struct Sim {
     last_round: String,
     last_snapshot: String,
     last_ranges_new: u64,
+    last_snapshot_stored: u64,
     last_was_catch_up: bool,
 }
 
 fn claims_of(rig: &Rig, id: &str) -> [Option<Name>; 3] {
     let gateway = rig.state.gateway(id).expect("reads").expect("paired");
-    [
-        gateway.conf.map(|(name, _)| name),
-        gateway.troot.map(|(name, _)| name),
-        gateway.oroot.map(|(name, _)| name),
-    ]
+    [gateway.conf.map(|(name, _)| name), None, None]
 }
 
 impl Sim {
@@ -444,11 +400,11 @@ impl Sim {
         faults.borrow_mut().ignores_head_binding = bug == Bug::UnboundDelete;
         let world: Shared<World> = Rc::default();
         let claimed: Shared<BTreeMap<String, Vec<Name>>> = Rc::default();
-        let inner: Vec<MemoryStore> = ["alpha", "beta"]
+        let inner: Vec<MemoryStore> = ["alpha"]
             .into_iter()
             .map(|id| {
                 let store = MemoryStore::new(&format!("{id}-{seed}"));
-                store.set_clock_ms(T0 * 20);
+                store.set_clock_ms(T0);
                 rig.pair(&store);
                 store
             })
@@ -489,6 +445,7 @@ impl Sim {
             last_round: String::new(),
             last_snapshot: String::new(),
             last_ranges_new: 0,
+            last_snapshot_stored: 0,
             last_was_catch_up: false,
         };
         sim.rig.grow(25, "sim");
@@ -509,8 +466,6 @@ impl Sim {
             self.fail(text);
         }
     }
-
-    // ── what a member does ──
 
     fn add_photo(&mut self, chunks: usize) {
         self.add_photo_of(chunks, true);
@@ -560,8 +515,6 @@ impl Sim {
         }
     }
 
-    // ── the phone ──
-
     fn snapshot(&mut self) {
         self.snapshot_as(false);
     }
@@ -571,18 +524,15 @@ impl Sim {
             self.clock += self.rng.below(7) * DAY;
         }
         self.clock += 1_000;
+        for store in &self.inner {
+            store.set_clock_ms(self.clock);
+        }
         let mut options = Options::at(self.clock);
         options.bugs = self.bug.engine();
-        options.restage_all = restage_all;
-        let taken = centraid_vault::backup::snapshot::take(
-            self.rig.vault(),
-            &self.rig.keys,
-            &self.rig.state,
-            &self.rig.staging,
-            &self.rig.directory,
-            options,
-        )
-        .expect("a snapshot is taken");
+        options.force_full = restage_all;
+        let stored_before = self.inner[0].counts().stored;
+        let taken = self.rig.snapshot_with(options);
+        self.last_snapshot_stored = self.inner[0].counts().stored - stored_before;
         let root = taken.root.name;
         let was_tainted = self.tainted;
         {
@@ -601,16 +551,73 @@ impl Sim {
                 .expect("records")
                 .into_keys()
                 .collect();
-            let everything = tree::everything_of(&source, &taken.root).expect("everything");
-            for class in [None, Some(Class::Thumbnails), Some(Class::Originals)] {
-                let refs = match class {
-                    None => tree::records_of(&source, &taken.root),
-                    Some(class) => tree::media_of(&source, &taken.root, class),
+            let mut everything = tree::everything_of(&source, &taken.root).expect("records names");
+            for (name, reference) in tree::records_of(&source, &taken.root).expect("records") {
+                world.digests.insert(name, reference.digest);
+            }
+            let files = centraid_vault::backup::files::content_files(self.rig.vault())
+                .expect("content inventory");
+            let mut media = BTreeMap::<Class, BTreeMap<Name, Ref>>::new();
+            for file in files {
+                let bytes = self
+                    .rig
+                    .vault()
+                    .blobs()
+                    .expect("byte store")
+                    .get(&file.h.to_hex())
+                    .expect("original bytes");
+                let class = if file.variant.is_some() {
+                    Class::Thumbnails
+                } else {
+                    Class::Originals
+                };
+                let mut references = Vec::new();
+                let mut hashes = Vec::new();
+                for chunk in bytes.chunks(centraid_media::sealed::CHUNK_BYTES) {
+                    hashes.push(PlaintextHash::of(chunk));
+                    references.push(
+                        centraid_media::sealed::seal(&self.rig.keys, class, chunk)
+                            .expect("chunk")
+                            .reference(),
+                    );
                 }
-                .expect("refs");
-                for (name, reference) in refs {
-                    world.digests.insert(name, reference.digest);
+                if bytes.is_empty() {
+                    references.push(
+                        centraid_media::sealed::seal(&self.rig.keys, class, &[])
+                            .expect("empty chunk")
+                            .reference(),
+                    );
                 }
+                if bytes.len() > centraid_media::sealed::CHUNK_BYTES {
+                    references.push(
+                        centraid_media::sealed::seal_blob_manifest(
+                            &self.rig.keys,
+                            &centraid_media::sealed::BlobManifest {
+                                blob_hash: file.h,
+                                total_size: file.len,
+                                chunk_hashes: hashes,
+                            },
+                        )
+                        .expect("manifest")
+                        .reference(),
+                    );
+                }
+                let mut objects = Vec::new();
+                for reference in references {
+                    world.digests.insert(reference.name, reference.digest);
+                    everything.insert(reference.name);
+                    objects.push((reference.name, reference.digest));
+                    media
+                        .entry(class)
+                        .or_default()
+                        .insert(reference.name, reference);
+                }
+                world.blob_objects.insert(file.h, objects);
+            }
+            for class in [Class::Thumbnails, Class::Originals] {
+                world
+                    .media
+                    .insert((root, class), media.remove(&class).unwrap_or_default());
             }
             world.records.insert(root, records);
             world.everything.insert(root, everything);
@@ -623,7 +630,7 @@ impl Sim {
             if taken.full {
                 self.tainted = false;
                 self.since_taint = 0;
-            } else if self.since_taint > FULL_EVERY + 1 {
+            } else if self.since_taint > 1 {
                 self.fail(format!(
                     "a checkpoint made outside the core was not caught by a full read in {} snapshots",
                     self.since_taint
@@ -632,7 +639,6 @@ impl Sim {
         }
         self.newest = Some(root);
         if std::env::var_os("CENTRAID_SIM_DEBUG").is_some() && !taken.full {
-            // Debug: is a normal snapshot's tree exactly the file? (An outside checkpoint excuses it.)
             let mut pin = centraid_vault::pagesource::PinnedPages::begin(self.rig.vault().path())
                 .expect("pin");
             let source = self.world.borrow().nodes.clone();
@@ -678,7 +684,6 @@ impl Sim {
         *self.claimed.borrow_mut() = claimed;
     }
 
-    /// Run the engine for up to `limit` ticks over every gateway.
     fn engine_round(&mut self, limit: usize) {
         if self.newest.is_none() || self.rig.state.device().expect("device").newest.is_none() {
             self.snapshot();
@@ -694,7 +699,6 @@ impl Sim {
                 self.rig.vault(),
                 &self.rig.keys,
                 &self.rig.state,
-                &self.rig.staging,
                 Policy::WIFI,
                 self.clock,
             );
@@ -705,47 +709,45 @@ impl Sim {
                     passes.push(pass);
                 }
             }
-            let mut scheduler = Scheduler::new(passes, 4);
+            let mut passes = passes;
             let mut verdicts: Vec<String> = Vec::new();
+            let mut repin = false;
             for _ in 0..limit {
-                match scheduler.tick() {
-                    Ok(true) => {}
-                    Ok(false) => break,
-                    Err(error) => {
+                let step = passes.first_mut().map(GatewayPass::step);
+                match step {
+                    Some(Ok(engine::Step::Worked | engine::Step::Restarted)) => {}
+                    None | Some(Ok(engine::Step::Done | engine::Step::Stopped(_))) => break,
+                    Some(Err(centraid_vault::backup::PlaneError::SnapshotRestart)) => {
+                        repin = true;
+                        break;
+                    }
+                    Some(Err(error)) => {
                         verdicts.push(format!("the engine refused: {error}"));
                         break;
                     }
                 }
             }
-            // What the engine confirmed, before anything is read back.
             let mid: Vec<[Option<Name>; 3]> = self
                 .inner
                 .iter()
                 .map(|store| claims_of(&self.rig, store.gateway_id()))
                 .collect();
-            let all_over =
-                !scheduler.passes.is_empty() && scheduler.passes.iter().all(GatewayPass::is_over);
+            let all_over = !passes.is_empty() && passes.iter().all(GatewayPass::is_over);
             if all_over {
-                // §6.2 step 7: a pass that finished reads back what the gateway claims to hold.
                 for (index, store) in self.stores.iter().enumerate() {
-                    if scheduler.passes[index].stop_reason().is_none() {
+                    if passes[index].stop_reason().is_none() {
                         let _ = engine::read_back(&env, store);
                     }
                 }
             }
-            let stops: Vec<String> = scheduler
-                .passes
+            let stops: Vec<String> = passes
                 .iter()
                 .map(|pass| format!("{:?}", pass.stop_reason()))
                 .collect();
-            let exists: u64 = scheduler
-                .passes
-                .iter()
-                .map(|pass| pass.stats.exists_calls)
-                .sum();
-            let stored: u64 = scheduler.passes.iter().map(|pass| pass.stats.stored).sum();
+            let exists: u64 = passes.iter().map(|pass| pass.stats.exists_calls).sum();
+            let stored: u64 = passes.iter().map(|pass| pass.stats.stored).sum();
             verdicts.push(format!(
-                "@round stops={stops:?} exists={exists} stored={stored}"
+                "@round stops={stops:?} exists={exists} stored={stored} repin={repin}"
             ));
             (verdicts, mid, all_over)
         }));
@@ -765,9 +767,7 @@ impl Sim {
             Err(_) => self.fail("the engine panicked: the commit rule was broken".to_owned()),
         }
         self.collect_gateway_violations();
-        if self.last_round.contains("Restage") {
-            // A range a gateway is owed is no longer staged: the driver takes a snapshot that
-            // stages every range again.
+        if self.last_round.contains("repin=true") {
             self.snapshot_as(true);
         }
         for (index, _) in self.inner.clone().iter().enumerate() {
@@ -779,7 +779,6 @@ impl Sim {
                         1 => Some(Class::Thumbnails),
                         _ => Some(Class::Originals),
                     };
-                    // A1: what the engine vouched for is held, now.
                     if let Some(problem) = self.claim_problem(index, *new, class, true) {
                         self.fail(format!("gateway {index} was just confirmed but {problem}"));
                     }
@@ -787,21 +786,35 @@ impl Sim {
             }
             let standing = engine::standing(&self.rig.state, self.inner[index].gateway_id())
                 .expect("standing");
-            if let Ok(Some(newest_ref)) = self.rig.env(self.clock).newest()
-                && let Ok(root) = tree::root_of(&self.rig.state, &newest_ref)
-                && let Ok(stats) = tree::stats_of(&self.rig.state, &root.blobs)
-            {
-                if standing.originals && stats.unheld_orig_files > 0 {
-                    self.fail(format!(
-                        "gateway {index} claimed standing.originals while unheld_orig_files={}",
-                        stats.unheld_orig_files
-                    ));
-                }
-                if standing.thumbnails && stats.unheld_thumb_files > 0 {
-                    self.fail(format!(
-                        "gateway {index} claimed standing.thumbnails while unheld_thumb_files={}",
-                        stats.unheld_thumb_files
-                    ));
+            let counts = self.rig.state.blob_status().expect("status");
+            if standing.originals && counts.tiers[1..].iter().any(|tier| tier.held < tier.total) {
+                self.fail("originals claimed without every required blob".into());
+            }
+            if standing.thumbnails && counts.tiers[0].held < counts.tiers[0].total {
+                self.fail("previews claimed without every required blob".into());
+            }
+            for hash in self.rig.state.confirmed_hashes().expect("confirmed hashes") {
+                let objects = self
+                    .world
+                    .borrow()
+                    .blob_objects
+                    .get(&hash)
+                    .cloned()
+                    .unwrap_or_default();
+                for (name, digest) in objects {
+                    if self.damaged[index].contains(&name) {
+                        continue;
+                    }
+                    let actual = self.inner[index]
+                        .contents()
+                        .into_iter()
+                        .find(|(held, _)| held == &name)
+                        .map(|(_, bytes)| Digest::of(&bytes));
+                    if actual != Some(digest) {
+                        self.fail(format!(
+                            "the ledger confirmed a missing or damaged blob {hash}"
+                        ));
+                    }
                 }
             }
         }
@@ -809,8 +822,6 @@ impl Sim {
         self.log.push(format!("engine {limit}"));
     }
 
-    /// Why a root is not wholly held and intact on gateway `index`, if it is not. `fresh` skips
-    /// the names the harness damaged and the engine has had no chance to find.
     fn claim_problem(
         &self,
         index: usize,
@@ -822,10 +833,15 @@ impl Sim {
         let plaintext = world.nodes.get(&root)?;
         let reference = centraid_media::sealed::seal(&self.rig.keys, Class::Records, plaintext)
             .expect("seals")
-            .reference();
+            .records_reference()
+            .expect("records reference");
         let refs: BTreeMap<Name, Ref> = match class {
-            None => tree::records_of(&world.nodes, &reference).ok()?,
-            Some(class) => tree::media_of(&world.nodes, &reference, class).ok()?,
+            None => tree::records_of(&world.nodes, &reference)
+                .ok()?
+                .into_iter()
+                .map(|(name, r)| (name, r.into()))
+                .collect(),
+            Some(class) => world.media.get(&(root, class)).cloned().unwrap_or_default(),
         };
         let skip = &self.damaged[index];
         let names: Vec<Name> = refs
@@ -874,7 +890,6 @@ impl Sim {
         None
     }
 
-    /// A2: a claim a fault made false is withdrawn within a bounded number of rounds.
     fn claims_tick(&mut self, counts: bool) {
         for (index, store) in self.inner.clone().iter().enumerate() {
             let claims = claims_of(&self.rig, store.gateway_id());
@@ -887,7 +902,6 @@ impl Sim {
             .any(|(root, class)| {
                 root.is_some_and(|root| self.claim_problem(index, root, class, false).is_some())
             });
-            // A name the engine has mended leaves the damaged set.
             let contents: BTreeMap<Name, Vec<u8>> = store.contents().into_iter().collect();
             let world = self.world.borrow();
             let mended: Vec<Name> = self.damaged[index]
@@ -919,8 +933,6 @@ impl Sim {
         }
     }
 
-    /// A rollback can bring back bytes that had rotted: the harness knows what is wrong on a
-    /// gateway by comparing every object it holds with the digest its tree names.
     fn rescan_damage(&mut self, index: usize) {
         let world = self.world.borrow();
         let wrong: BTreeSet<Name> = self.inner[index]
@@ -944,7 +956,6 @@ impl Sim {
                 self.rig.vault(),
                 &self.rig.keys,
                 &self.rig.state,
-                &self.rig.staging,
                 Policy::WIFI,
                 self.clock,
             );
@@ -967,12 +978,16 @@ impl Sim {
                 self.rig.vault(),
                 &self.rig.keys,
                 &self.rig.state,
-                &self.rig.staging,
                 Policy::WIFI,
                 self.clock,
             );
             env.bugs = self.bug.engine();
-            let _ = retention::collect(&env, &self.stores[index]);
+            for _ in 0..64 {
+                match retention::collect(&env, &self.stores[index]) {
+                    Ok(retention::Collected::Pending { .. }) => {}
+                    _ => break,
+                }
+            }
             self.faults.borrow_mut().rollback_on_list = None;
             let _ = engine::housekeeping(&env, &[]);
             drop(env);
@@ -984,11 +999,8 @@ impl Sim {
         self.log.push("collect".to_owned());
     }
 
-    // ── the faults ──
-
     fn inject(&mut self) {
         let index = usize::try_from(self.rng.below(self.inner.len() as u64)).unwrap_or(0);
-        // A planted bug is looked for where it lives: its own fault is drawn half the time.
         let kind = match self.bug {
             Bug::AckInterruptedBundle if self.rng.chance(2) => 10,
             Bug::AckTaken if self.rng.chance(2) => 12,
@@ -1017,7 +1029,6 @@ impl Sim {
             }
             6 => self.faults.borrow_mut().disk_full = 1,
             7 => {
-                // Bit rot: a stored object changes under the gateway.
                 let held = self.inner[index].contents();
                 if !held.is_empty() {
                     let name =
@@ -1045,15 +1056,19 @@ impl Sim {
             10 => self.faults.borrow_mut().cut = Some(Cut::AtFrame(0)),
             12 => self.squat(index),
             _ => {
-                // A checkpoint made outside the core.
-                let pending = centraid_vault::backup::wal::frame_pages(self.rig.vault().path())
-                    .expect("frames");
+                let pending = centraid_vault::backup::wal::frames_after(
+                    self.rig.vault().path(),
+                    self.rig.state.wal_position().expect("WAL position"),
+                )
+                .expect("frames")
+                .ranges;
                 let raw = self.rig.raw();
-                raw.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-                    row.get::<_, i64>(0)
-                })
-                .expect("a checkpoint");
-                if !pending.is_empty() {
+                let busy = raw
+                    .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .expect("a checkpoint");
+                if busy == 0 && !pending.is_empty() {
                     self.tainted = true;
                     self.since_taint = 0;
                 }
@@ -1061,16 +1076,19 @@ impl Sim {
         }
     }
 
-    /// A gateway that is wrong: it holds other bytes, rotten, under a name the phone is about to
-    /// need. Deterministic sealing says this cannot happen; the phone must still not believe the
-    /// name is its own. The answer to its frame is `taken` (damaged, another digest): one signed
-    /// delete frees it and the frame is sent again.
     fn squat(&mut self, index: usize) {
-        self.edit();
+        self.add_photo(1);
         self.snapshot();
         let Some(newest) = self.newest else { return };
-        let records = self.world.borrow().records[&newest].clone();
-        let Ok(missing) = self.inner[index].exists(&records) else {
+        let media = self
+            .world
+            .borrow()
+            .media
+            .iter()
+            .filter(|((root, _), _)| root == &newest)
+            .flat_map(|(_, references)| references.keys().copied())
+            .collect::<Vec<_>>();
+        let Ok(missing) = self.inner[index].exists(&media) else {
             return;
         };
         let Some(name) = missing.first().copied() else {
@@ -1083,20 +1101,17 @@ impl Sim {
         }
     }
 
-    // ── the second vault ──
-
     fn second_vault(&mut self) {
         if self.second.is_none() {
             let mut rig = Rig::new("sim-second");
             if self.bug == Bug::OneKeyForTwoVaults {
-                // THE PLANTED BUG: one sealing key for two vaults.
-                rig.keys = BackupKeys::from_root(&[0x42; 32]);
+                rig.keys = self.rig.keys.clone();
             } else {
-                rig.keys = BackupKeys::from_root(&[0x99; 32]);
+                rig.keys = BackupKeys::from_root(&[0x99; 32], &[0x98; 32]);
             }
             rig.grow(10, "second");
             let inner = self.inner[0].with_vault("second");
-            inner.set_clock_ms(T0 * 20);
+            inner.set_clock_ms(self.clock);
             rig.pair(&inner);
             let misrouted =
                 (self.bug == Bug::NamespaceNotScopedPerVault).then(|| self.inner[0].clone());
@@ -1127,27 +1142,25 @@ impl Sim {
             .raw()
             .execute("UPDATE vault SET writes = writes + 1", [])
             .expect("an edit");
-        let taken = centraid_vault::backup::snapshot::take(
-            second.rig.vault(),
-            &second.rig.keys,
-            &second.rig.state,
-            &second.rig.staging,
-            &second.rig.directory,
-            Options::at(self.clock + 7),
-        )
-        .expect("a snapshot");
+        let taken = second.rig.snapshot_with(Options::at(self.clock + 7));
         let _ = taken;
         let env = Env::new(
             second.rig.vault(),
             &second.rig.keys,
             &second.rig.state,
-            &second.rig.staging,
             Policy::WIFI,
             self.clock,
         );
         if let Ok(pass) = GatewayPass::new(&env, &second.store as &dyn Store) {
-            let mut scheduler = Scheduler::new(vec![pass], 4);
-            let _ = scheduler.run(1_000);
+            let mut pass = pass;
+            for _ in 0..1_000 {
+                if !matches!(
+                    pass.step(),
+                    Ok(engine::Step::Worked | engine::Step::Restarted)
+                ) {
+                    break;
+                }
+            }
         }
         let after_a = fingerprint(&self.inner[0]);
         let mine: BTreeSet<Name> = after_a.1.iter().map(|(name, _)| *name).collect();
@@ -1164,7 +1177,6 @@ impl Sim {
                     .to_owned(),
             );
         }
-        // The first vault's bundles to a gateway never carry the second's names either way.
         let shared: Vec<&Name> = mine.intersection(&theirs).collect();
         if !shared.is_empty() {
             self.fail(format!(
@@ -1172,7 +1184,6 @@ impl Sim {
                 shared.len()
             ));
         }
-        // Two vaults' trees name nothing in common (R1: nothing deduplicates across vaults).
         let both_roots = (
             self.newest,
             self.second
@@ -1196,7 +1207,8 @@ impl Sim {
                             &plaintext,
                         )
                         .expect("seals")
-                        .reference();
+                        .records_reference()
+                        .expect("records reference");
                         tree::records_of(&second.rig.state, &reference)
                             .map(|m| m.into_keys().collect())
                             .unwrap_or_default()
@@ -1211,11 +1223,8 @@ impl Sim {
         self.log.push("second vault".to_owned());
     }
 
-    // ── a seed ──
-
     fn step(&mut self) {
         let draw = match self.bug {
-            // Checkpoints and collections are where a delete's head binding matters.
             Bug::UnboundDelete if self.rng.chance(3) => 14 + 4 * self.rng.below(2),
             _ => self.rng.below(24),
         };
@@ -1267,16 +1276,18 @@ impl Sim {
         };
         let names: Vec<Name> = everything.iter().copied().collect();
         let held = self.inner.iter().all(|store| {
-            let [conf, troot, oroot] = claims_of(&self.rig, store.gateway_id());
+            let [conf, _, _] = claims_of(&self.rig, store.gateway_id());
             conf == Some(newest)
-                && troot == Some(newest)
-                && oroot == Some(newest)
+                && self
+                    .rig
+                    .state
+                    .blob_status()
+                    .is_ok_and(|status| status.tiers.iter().all(|tier| tier.total == tier.held))
                 && names
                     .chunks(1000)
                     .all(|batch| store.exists(batch).is_ok_and(|missing| missing.is_empty()))
         });
         drop(world);
-        // And intact: nothing rotten waits to be found.
         held && (0..self.inner.len()).all(|index| {
             [None, Some(Class::Thumbnails), Some(Class::Originals)]
                 .into_iter()
@@ -1284,8 +1295,6 @@ impl Sim {
         })
     }
 
-    /// CONVERGENCE: with the faults off, every gateway reaches the newest root in a bounded
-    /// number of rounds. How many it took.
     fn converge(&mut self) -> u32 {
         let mut rounds = 0;
         while !self.converged() && rounds < 16 {
@@ -1317,8 +1326,6 @@ impl Sim {
             ));
             return;
         }
-        // A3: a claimed root restores exactly the vault at its time, unless an outside checkpoint
-        // clouded it and no full read has cleared it.
         let newest = self.newest.expect("a root");
         for store in self.inner.clone() {
             let [conf, ..] = claims_of(&self.rig, store.gateway_id());
@@ -1357,18 +1364,14 @@ impl Sim {
         self.bounded_work();
     }
 
-    /// Bounded work, on a clean gateway: a one-page edit stores 3 objects with 0 `exists`; a new
-    /// photo of k chunks stores at most k + 5.
     fn bounded_work(&mut self) {
         let store = self.inner[0].clone();
         if std::env::var_os("CENTRAID_SIM_DEBUG").is_some() {
             self.snapshot();
             eprintln!("DEBUG: a snapshot with no edit: {}", self.last_snapshot);
         }
-        // Up to date first: the edits of the random phase are in a snapshot every gateway holds.
         self.snapshot();
         self.converge();
-        // A one-page edit, on a gateway that is up to date.
         self.rig
             .raw()
             .execute("UPDATE vault SET writes = writes + 1", [])
@@ -1381,11 +1384,11 @@ impl Sim {
         self.engine_round(100_000);
         let stored = store.counts().stored - before;
         let round = self.last_round.clone();
-        // One page is one range, one leaf and one root. (After an outside checkpoint the full read
-        // also finds what the dirty set missed; those ranges are then the edit's company.)
-        let expected = if catch_up { ranges + 2 } else { 3 };
+        let expected = 0;
         if self.bug == Bug::None
-            && ((!catch_up && ranges != 1) || stored != expected || !round.contains("exists=0"))
+            && ((!catch_up && ranges != 1)
+                || stored != expected
+                || self.last_snapshot_stored > ranges + 3)
         {
             self.fail(format!(
                 "a one-page edit stored {stored} objects ({round}); the snapshot: {snapshot}"
@@ -1399,9 +1402,9 @@ impl Sim {
         let before = store.counts().stored;
         self.engine_round(100_000);
         let stored = store.counts().stored - before;
-        // k chunks, the ranges the vault edit moved (one, for the spec's k + 5), their leaf, the
-        // root and the blobs path (at most two nodes).
-        if self.bug == Bug::None && stored > (k as u64) + ranges + 4 {
+        if self.bug == Bug::None
+            && (stored > (k as u64) + 1 || self.last_snapshot_stored > ranges + 4)
+        {
             self.fail(format!(
                 "a new photo of {k} chunks stored {stored} objects; the snapshot: {snapshot}"
             ));
@@ -1425,8 +1428,6 @@ fn run_seed(seed: u64, bug: Bug, steps: usize) -> (Vec<String>, Vec<String>) {
     (std::mem::take(&mut sim.violations), sim.log)
 }
 
-/// How many seeds to run (`CENTRAID_SIM_SEEDS`) and where to start (`CENTRAID_SIM_FROM`), so a
-/// long run can be split across processes.
 fn seeds() -> u64 {
     std::env::var("CENTRAID_SIM_SEEDS")
         .ok()

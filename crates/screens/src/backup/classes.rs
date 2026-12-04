@@ -1,20 +1,10 @@
-//! "IN THIS BACKUP" (#1209, §6.6): one row per class, what it holds and whether it is backed up.
-//!
-//! Three rows, always in this order: Records (the vault's own pages), Photo previews (the small
-//! versions that make the library browsable) and Photos and files (the originals). A pure
-//! function of [`Reading`], like the line. Its one rule is the line's: **a row never says more
-//! than a backup device acknowledged.** A class is "Backed up" when every paired device holds all
-//! of it, "{k} of {n} devices" when only some do, and "Waiting" when none does. What waits says
-//! why (the core's reasons, per class) or, with several devices and only some behind, which
-//! device it waits for, by the name the member gave it.
-
 use centraid_api_proto::core_v1 as wire;
 use wire::BackupClass as Class;
 
 use super::claim::bytes;
-use super::line::{device_name, grouped};
+use super::line::grouped;
 use super::reading::{ClassRow, Destination, Reading};
-use crate::strings::{Locale, backup as words, backup_home as words_home, fill};
+use crate::strings::{Locale, backup as words, fill};
 
 /// The rows, or none while nothing is paired, the vault moved or the core named no classes.
 #[must_use]
@@ -25,6 +15,7 @@ pub fn rows(locale: Locale, reading: &Reading, now_ms: i64) -> Vec<wire::BackupA
     let fed: Vec<&Destination> = reading
         .destinations
         .iter()
+        .take(1)
         .filter(|device| !device.moved)
         .collect();
     if fed.is_empty() {
@@ -68,18 +59,16 @@ fn row(
         .iter()
         .filter(|device| holds_whole(device, class, aggregate.total))
         .collect();
-    let all = holders.len() == fed.len();
+    let all = holders.len() == fed.len()
+        && if media {
+            reading.discovery_pending == 0
+        } else {
+            reading.pending_writes == 0
+        };
     let (name, icon_key, key) = match class {
         Class::Records => (words::backup_class_records(locale), "FileText", "records"),
         Class::Thumbnails => (words::backup_class_previews(locale), "Grid", "previews"),
         _ => (words::backup_class_originals(locale), "Image", "originals"),
-    };
-    let held_names = || {
-        holders
-            .iter()
-            .map(|device| device_name(locale, device))
-            .collect::<Vec<_>>()
-            .join(", ")
     };
     let detail = if !media {
         match reading.last_ack_ms {
@@ -91,7 +80,7 @@ fn row(
         }
     } else if aggregate.total == 0 {
         String::new()
-    } else if all {
+    } else if all || reading.discovery_pending > 0 {
         let what = counted(locale, class, aggregate.total);
         match class {
             Class::Originals if reading.total_bytes > 0 => fill(
@@ -100,14 +89,6 @@ fn row(
             ),
             _ => what,
         }
-    } else if !holders.is_empty() {
-        fill(
-            &words::backup_class_all_on(locale),
-            &[
-                ("count", &grouped(aggregate.total)),
-                ("names", &held_names()),
-            ],
-        )
     } else {
         // NO DEVICE HOLDS IT WHOLE: the most any holds.
         let best = fed
@@ -131,7 +112,7 @@ fn row(
         )
     };
     let mut notes = if media && !all {
-        waiting_notes(locale, fed, class, &aggregate)
+        waiting_notes(locale, &aggregate)
     } else {
         Vec::new()
     };
@@ -151,21 +132,18 @@ fn row(
             )
         });
     }
+    if class == Class::Records && reading.pending_writes > 0 {
+        notes.push(words::backup_pending_edits_note(locale));
+    }
+    if media && reading.discovery_pending > 0 {
+        notes.push(words::backup_discovery_pending(locale));
+    }
     let (status, waiting) = if all {
         (words::backup_class_backed_up(locale), false)
-    } else if holders.is_empty() {
-        (words::backup_class_waiting(locale), true)
+    } else if media && reading.discovery_pending > 0 {
+        (words::backup_discovery_status(locale), true)
     } else {
-        (
-            fill(
-                &words::backup_class_some(locale),
-                &[
-                    ("held", &holders.len().to_string()),
-                    ("total", &fed.len().to_string()),
-                ],
-            ),
-            true,
-        )
+        (words::backup_class_waiting(locale), true)
     };
     let note = notes.join("\n");
     let accessibility_label = [name.as_str(), &detail, &note, &status]
@@ -195,37 +173,7 @@ fn counted(locale: Locale, class: Class, count: u64) -> String {
     fill(&template, &[("count", &grouped(count))])
 }
 
-/// What waits in a class: with several devices and some already holding it, one line per device
-/// that does not ("184 waiting for Office Mac"); otherwise the core's reasons.
-fn waiting_notes(
-    locale: Locale,
-    fed: &[&Destination],
-    class: Class,
-    aggregate: &ClassRow,
-) -> Vec<String> {
-    let behind: Vec<(&Destination, u64)> = fed
-        .iter()
-        .filter(|device| !device.pair_again)
-        .filter_map(|device| {
-            let row = theirs(device, class)?;
-            let owed = aggregate.total.saturating_sub(row.held);
-            (!holds_whole(device, class, aggregate.total) && owed > 0).then_some((*device, owed))
-        })
-        .collect();
-    if fed.len() > 1 && !behind.is_empty() && behind.len() < fed.len() {
-        return behind
-            .into_iter()
-            .map(|(device, owed)| {
-                fill(
-                    &words_home::device_waiting(locale),
-                    &[
-                        ("count", &grouped(owed)),
-                        ("name", &device_name(locale, device)),
-                    ],
-                )
-            })
-            .collect();
-    }
+fn waiting_notes(locale: Locale, aggregate: &ClassRow) -> Vec<String> {
     let mut reasons: Vec<&(i32, u64)> = aggregate
         .waiting
         .iter()

@@ -73,8 +73,8 @@ fn stage(handle: &Handle, media_type: &str, bytes: &[u8], os_ref: &str) -> wire:
         };
         stage.kind.expect("stage kind")
     };
-    let wire::stage_response::Kind::Begun(begun) =
-        frame(wire::stage_request::Kind::Begin(wire::StageBegin {
+    let wire::stage_response::Kind::Begun(begun) = frame(wire::stage_request::Kind::Begin(
+        wire::StageBegin {
             media_type: media_type.to_owned(),
             byte_size: bytes.len() as u64,
             source: if os_ref.is_empty() {
@@ -84,8 +84,9 @@ fn stage(handle: &Handle, media_type: &str, bytes: &[u8], os_ref: &str) -> wire:
             },
             os_ref: os_ref.to_owned(),
             ..Default::default()
-        }))
-    else {
+        }
+        .into(),
+    )) else {
         panic!("stage begin");
     };
     let wire::stage_response::Kind::Chunked(_) =

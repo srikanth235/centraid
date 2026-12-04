@@ -49,6 +49,7 @@ impl Member {
         put(&self.phone, &self.vault, &name, &Digest::of(&bytes), bytes)
             .await
             .expect("stores");
+        gateway.advance_clock(centraid_gateway::rules::limits::MIN_COLLECT_AGE_MS);
         self.generation += 1;
         let request = DeleteRequest {
             names: vec![name],

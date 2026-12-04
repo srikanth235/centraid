@@ -22,6 +22,17 @@ class RollDeletionsTest {
     private val known: suspend (String) -> Pair<List<String>, String>? = { after -> pages[after] }
 
     @Test
+    fun aFailedProviderReadDoesNotCompleteTheDeletionWatermark() = kotlinx.coroutines.runBlocking {
+        val failed = RollDeletions.scan(
+            fullAccess = true,
+            known = { listOf("image:1") to "" },
+            present = { throw java.io.IOException("fixture read failure") },
+        )
+        assertFalse(failed.complete)
+        assertTrue(failed.gone.isEmpty())
+    }
+
+    @Test
     fun onlyRefsTheLibraryPositivelyLacksAreReported() = runBlocking {
         val gone = RollDeletions.absent(true, known) { refs -> refs.filter { it != "image:2" && it != "video:3" }.toSet() }
 
@@ -65,10 +76,10 @@ class RollDeletionsTest {
     @Test
     fun theSnapshotCarriesTheGoneListOnlyWhenThereIsOne() {
         val page = RollPageResult(assets = emptyList(), nextCursor = "next", exhausted = true)
-        val without = JSONObject(CameraRollFollowReader.snapshotJson(page, emptyList()))
+        val without = JSONObject(CameraRollFollowReader.snapshotJson(page))
         assertFalse(without.has("gone"))
 
-        val with = JSONObject(CameraRollFollowReader.snapshotJson(page, emptyList(), gone = listOf("image:9")))
+        val with = JSONObject(CameraRollFollowReader.snapshotJson(page, gone = listOf("image:9")))
         assertEquals("image:9", with.getJSONArray("gone").getString(0))
     }
 }

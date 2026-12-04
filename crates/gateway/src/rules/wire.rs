@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rules::code::{Code, Refusal, RefusalBody};
 use crate::rules::ids::{
-    Digest, GatewayId, Name, Nonce, Secret, Signature, Token, TokenHash, VaultId,
+    Digest, GatewayId, Incarnation, Name, Nonce, Secret, Signature, Token, TokenHash, VaultId,
 };
 
 /// The iroh ALPN protocol identifier for Centraid backup gateways.
@@ -148,6 +148,7 @@ pub enum RpcResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Info {
     pub gateway_id: GatewayId,
+    pub incarnation: Incarnation,
     /// [`crate::rules::limits::PROTOCOL`].
     pub protocol: u32,
     /// The gateway's clock.
@@ -422,7 +423,7 @@ pub struct ObjectEntry {
     pub size: u64,
     pub digest: Digest,
     /// The gateway's own receipt time.
-    pub stored_at_ms: i64,
+    pub created_at_ms: i64,
 }
 
 /// One name a batch refused, and why.
@@ -607,6 +608,7 @@ impl BundleAnswer {
 /// What `POST delete` answers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteAnswer {
+    pub protected_young: Vec<Name>,
     /// Held now, held before, or never stored: either way, deleted.
     /// Deleting is idempotent (#1080, the root's ruling A15).
     pub deleted: Vec<Name>,
@@ -689,7 +691,8 @@ mod tests {
     fn info_label_is_omitted_when_none_and_carried_when_some() {
         let bare = Info {
             gateway_id: GatewayId::from_bytes([7; 32]),
-            protocol: 1,
+            incarnation: Incarnation::from_bytes([8; 16]),
+            protocol: crate::rules::limits::PROTOCOL,
             time_ms: 42,
             label: None,
         };

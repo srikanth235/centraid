@@ -160,7 +160,8 @@ fn stage(handle: &Handle, begin: wire::StageBegin, bytes: &[u8]) -> wire::StageH
         };
         answer.kind.expect("a stage answer has a kind")
     };
-    let wire::stage_response::Kind::Begun(begun) = send(wire::stage_request::Kind::Begin(begin))
+    let wire::stage_response::Kind::Begun(begun) =
+        send(wire::stage_request::Kind::Begin(begin.into()))
     else {
         panic!("begun");
     };
@@ -249,6 +250,7 @@ fn at_home() -> wire::DrainRequest {
         wants_snapshot: true,
         exclude_videos: false,
         asked: false,
+        records_only: false,
     }
 }
 

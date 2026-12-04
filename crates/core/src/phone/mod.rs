@@ -1,51 +1,9 @@
-//! THE PHONE'S BACKUP PLANE, AS THE CORE'S DOORS (#1029 W15,
-//! [#1209](https://github.com/srikanth235/centraid/issues/1209), `contracts/backup/spec.md`).
-//!
-//! `phone.proto` states the shapes and why none of them is a registered
-//! command. This module is the core's half of them: a thin I/O driver around
-//! `centraid_vault::backup` (the tree, the snapshot, the device state, the
-//! engine, retention and restore) and the gateway's pinned client. The engine
-//! decides what is owed and what is confirmed; this module owns the windows
-//! and deadlines, the member's rule per class, staging, the photo-library
-//! bytes the shell streams in, the OS bundle files, and the status.
-//!
-//! | Module | Door |
-//! |---|---|
-//! | [`pair`] | `pair_phone`: a scanned pairing payload becomes a gateway in the device state |
-//! | [`drive`] | `drain`, the pass: a snapshot when one is due, then the engine's passes over every reachable gateway |
-//! | [`fetch`] | `fetch_original`, and the derivatives a restore brings back |
-//! | [`restore`] | `restore`: every vault back from 24 words and a gateway's pairing payload |
-//! | [`link`] | the client to one gateway, and the plane's `Store` over it |
-//! | this file | `backup_status`, `pins`, `forget_destination`, `held_whole`, `releasable`, `released` |
-//!
-//! # WHERE THE PLANE'S STATE LIVES, AND WHY IT IS NOT IN THE VAULT
-//!
-//! Beside the vault file, never inside it, all of it device-local and derived:
-//! `<stem>.state.db` is the device state (the gateways this phone is paired
-//! with, never their tokens: those live in memory and the shell's secret
-//! store; what each confirmed; the tree nodes; where each content hash's bytes
-//! are on this phone); `<stem>.staging/` holds the few sealed bytes that cannot
-//! be rebuilt from their source; `<stem>.scratch/` exists only while a check
-//! restores a backup into it. No snapshot is ever copied to disk: the vault's
-//! pages are read through one pinned reader and sealed as they go. Lose the
-//! state and the phone re-pairs and re-asks the gateway what it holds; the
-//! backup is not lost. The shells exclude the whole directory from OS backup.
-//!
-//! # WHERE THE KEYS COME FROM, AND WHY THIS FILE HOLDS NONE
-//!
-//! Every object is sealed and named from the vault's root key, and a claim is
-//! signed by the vault's identity key; both derive from the 24 words at this
-//! vault's index. **This core does not write them down.** They arrive the way
-//! `CONTRACT.md` §4b says a secret arrives, from the shell's secure store,
-//! through the open configuration, and a core opened without them reads and
-//! writes its vault perfectly well and cannot back up, which is an honest
-//! state a shell draws ("unlock to back up") and not a failure.
-
 pub(crate) mod backup_reads;
 pub mod check;
 pub mod drive;
 pub mod fetch;
 pub mod link;
+pub(crate) mod native;
 pub mod pair;
 pub mod phrase;
 pub mod restore;
@@ -57,12 +15,9 @@ use std::path::{Path, PathBuf};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_gateway::rules::ids::VaultId;
-use centraid_media::sealed::Class;
 use centraid_vault::Vault;
 use centraid_vault::backup::PlaneError;
-use centraid_vault::backup::files::{ContentFile, content_files};
 use centraid_vault::backup::naming::{BackupKeys, PlaintextHash, keys_from_root};
-use centraid_vault::backup::staging::Staging;
 use centraid_vault::backup::state::{DeviceState, Gateway, LocalSource, Reach};
 use centraid_vault::backup::store::StoreError;
 
@@ -124,7 +79,7 @@ impl Keyring {
             identity,
             root,
         };
-        let backup = keys_from_root(vault.root.as_bytes());
+        let backup = keys_from_root(vault.root.as_bytes(), &vault.identity.public().to_bytes());
         Self {
             vault,
             backup,
@@ -164,27 +119,12 @@ pub(crate) struct GatewayNotes {
     /// Whether the last read-back found missing or damaged chunks at this gateway, until a clean
     /// repair or clean read-back clears it.
     pub damaged: bool,
-    /// Whether the last pass reached this gateway over a relayed connection (in-memory only).
-    pub relayed: bool,
 }
 
-/// THE PLANE'S FILES FOR ONE VAULT, beside the vault file, stated once.
-///
-/// One expression per path, because the shells exclude a directory from OS
-/// backup and a second call site that chose another name would be a member's
-/// sealed vault in somebody's cloud backup (#1029 W13, F5 rows 6-7).
-///
-/// **STAGING IS OPENED ONCE A CORE.** Opening it sweeps the partial files a
-/// crash left, and a file being written (a pass staging a sealed range, the
-/// stage door sealing a library item as it streams) is partial until it is
-/// renamed. A second open while either runs would delete it under its writer,
-/// so a core holds one `Plane` and opens its staging area once, under a lock.
 #[derive(Debug)]
 pub struct Plane {
     vault_file: PathBuf,
-    staging: std::sync::Mutex<Option<std::sync::Arc<Staging>>>,
-    /// The most staging may hold whatever the free space
-    /// (`CoreConfig::staging_ceiling`).
+    /// The byte ceiling for temporary exports.
     ceiling: u64,
     /// Whether a pass the member asked for ("Back up now") is running now.
     /// The status read draws the work as the tap's, not as waiting for a link
@@ -203,11 +143,11 @@ pub struct Plane {
     snapshot_owed: std::sync::atomic::AtomicBool,
     /// What the last pass learned of each gateway that the status shows and does not dial for.
     notes: std::sync::Mutex<BTreeMap<String, GatewayNotes>>,
-    /// The last snapshot could not be staged for want of room.
-    no_room: std::sync::atomic::AtomicBool,
     /// Whether an unlocked snapshot is actively running in this process, so in-process writes
     /// skip `fold_wal_if_oversized` while the snapshot pins the WAL.
     snapshot_in_flight: std::sync::atomic::AtomicBool,
+    snapshot_wait: std::sync::Mutex<()>,
+    snapshot_ready: std::sync::Condvar,
     /// Optional Pkarr relay override (`CoreConfig::pkarr_relays`).
     pkarr_relays: Option<Vec<String>>,
 }
@@ -218,16 +158,16 @@ impl Plane {
     pub fn of(vault_file: &Path) -> Self {
         Self {
             vault_file: vault_file.to_path_buf(),
-            staging: std::sync::Mutex::new(None),
-            ceiling: centraid_vault::backup::staging::BUDGET_CEILING,
+            ceiling: 512 * 1024 * 1024,
             asked: std::sync::atomic::AtomicBool::new(false),
             pretend_free: std::sync::atomic::AtomicU64::new(u64::MAX),
             tokens: std::sync::Mutex::new(link::Tokens::new()),
             conditions: std::sync::Mutex::new(None),
             snapshot_owed: std::sync::atomic::AtomicBool::new(false),
             notes: std::sync::Mutex::new(BTreeMap::new()),
-            no_room: std::sync::atomic::AtomicBool::new(false),
             snapshot_in_flight: std::sync::atomic::AtomicBool::new(false),
+            snapshot_wait: std::sync::Mutex::new(()),
+            snapshot_ready: std::sync::Condvar::new(),
             pkarr_relays: None,
         }
     }
@@ -325,28 +265,44 @@ impl Plane {
             .store(owed, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Whether the last snapshot could not be staged for want of room.
-    pub(crate) fn no_room(&self) -> bool {
-        self.no_room.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    pub(crate) fn set_no_room(&self, no_room: bool) {
-        self.no_room
-            .store(no_room, std::sync::atomic::Ordering::SeqCst);
-    }
-
     /// Whether an unlocked snapshot is currently in flight in this process.
     pub(crate) fn snapshot_in_flight(&self) -> bool {
         self.snapshot_in_flight
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Mark an unlocked snapshot as in flight until the returned guard drops.
-    #[must_use]
-    pub(crate) fn begin_snapshot(&self) -> SnapshotGuard<'_> {
+    pub(crate) fn try_begin_snapshot(&self) -> Option<SnapshotGuard<'_>> {
         self.snapshot_in_flight
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        SnapshotGuard(self)
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .ok()
+            .map(|_| SnapshotGuard(self))
+    }
+
+    pub(crate) fn begin_snapshot(
+        &self,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<SnapshotGuard<'_>> {
+        let mut waiting = self
+            .snapshot_wait
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            check()?;
+            if let Some(guard) = self.try_begin_snapshot() {
+                return Ok(guard);
+            }
+            self.set_snapshot_owed(true);
+            waiting = self
+                .snapshot_ready
+                .wait_timeout(waiting, std::time::Duration::from_millis(50))
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
     }
 
     /// Replace the gateway tokens held in memory (#1191, E12).
@@ -355,6 +311,19 @@ impl Plane {
             .tokens
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = tokens;
+    }
+
+    pub(crate) fn restored(&self, tokens: link::Tokens) {
+        self.set_tokens(tokens);
+        self.notes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        *self
+            .conditions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.set_snapshot_owed(false);
     }
 
     /// The gateway tokens held in memory.
@@ -389,9 +358,9 @@ impl Plane {
         self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// The same plane, its staging area held under `ceiling` bytes.
+    /// Limit temporary exports on this phone.
     #[must_use]
-    pub fn with_ceiling(mut self, ceiling: Option<u64>) -> Self {
+    pub fn with_export_ceiling(mut self, ceiling: Option<u64>) -> Self {
         if let Some(ceiling) = ceiling {
             self.ceiling = ceiling;
         }
@@ -402,12 +371,6 @@ impl Plane {
     #[must_use]
     pub fn state_path(&self) -> PathBuf {
         DeviceState::path_for(&self.vault_file)
-    }
-
-    /// `<stem>.staging/`.
-    #[must_use]
-    pub fn staging_dir(&self) -> PathBuf {
-        self.vault_file.with_extension("staging")
     }
 
     /// `<stem>.originals-owed`: present from a restore until every original it left behind has
@@ -442,37 +405,10 @@ impl Plane {
         DeviceState::open_beside(&self.vault_file).map_err(plane_error)
     }
 
-    /// The staging area, opened (and swept of the partial files a crash left) the first time it
-    /// is asked for, and only then. Its budget is the smaller of the ceiling and a tenth of the
-    /// free space, read when it is opened.
-    ///
-    /// # Errors
-    /// The filesystem's refusal.
-    pub fn staging(&self) -> Result<std::sync::Arc<Staging>> {
-        let mut held = self
-            .staging
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(staging) = held.as_ref() {
-            return Ok(std::sync::Arc::clone(staging));
-        }
-        std::fs::create_dir_all(self.staging_dir()).map_err(|error| plane_error(error.into()))?;
-        let opened = std::sync::Arc::new(
-            Staging::open(self.staging_dir(), self.budget()).map_err(plane_error)?,
-        );
-        // A SNAPSHOT'S COPY A CRASH LEFT in `<stem>.scratch/`: the next check would clear it but
-        // that may be a long while off. No check of this core's has begun.
-        self.sweep_scratch();
-        *held = Some(std::sync::Arc::clone(&opened));
-        Ok(opened)
-    }
-
-    /// How many bytes staging may hold: the ceiling, or a tenth of the free space on its volume,
-    /// whichever is smaller. A volume that will not say how much is free is read as full: staging
-    /// is then given nothing, and the phone fills no disk on a guess.
+    /// Temporary exports use at most one tenth of the free disk space.
     #[must_use]
-    pub fn budget(&self) -> u64 {
-        centraid_vault::backup::staging::budget_for(self.free_bytes()).min(self.ceiling)
+    pub fn export_budget(&self) -> u64 {
+        (self.free_bytes() / 10).min(self.ceiling)
     }
 
     /// How many bytes are free on the staging area's volume; zero for a volume that will not say,
@@ -506,13 +442,19 @@ pub struct Asked<'plane>(&'plane Plane);
 
 impl Drop for Asked<'_> {
     fn drop(&mut self) {
+        let _waiting = self
+            .0
+            .snapshot_wait
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.0
             .asked
             .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.0.snapshot_ready.notify_all();
     }
 }
 
-/// An unlocked snapshot running in this process ([`Plane::begin_snapshot`]).
+/// An unlocked snapshot running in this process ([`Plane::try_begin_snapshot`]).
 /// Dropping it on any exit path clears `snapshot_in_flight`.
 #[derive(Debug)]
 pub(crate) struct SnapshotGuard<'plane>(&'plane Plane);
@@ -540,7 +482,7 @@ pub fn now_ms() -> u64 {
 ///
 /// A gateway that could not be reached is [`CoreError::Unavailable`], one
 /// that superseded this phone is [`CoreError::VaultMoved`], one that refused is
-/// [`CoreError::GatewayRefused`], and the rest — the ledger, the spool, a seal
+/// [`CoreError::GatewayRefused`], and the rest — the ledger, a seal
 /// that would not open — is the core's own [`CoreError::Invariant`].
 pub(crate) fn plane_error(error: PlaneError) -> CoreError {
     match error {
@@ -638,43 +580,22 @@ pub(crate) fn is_custom_relay_url(relay: Option<&str>) -> bool {
         || lower == "iroh.link")
 }
 
-/// Allocate a free `CD2` discovery slot (`0..MAX_DISCOVERY_SLOTS`), reusing the
-/// gateway's existing slot on re-pair or any slot freed by forgetting.
 pub(crate) fn allocate_discovery_slot(
     state: &DeviceState,
     existing_gateway_id: Option<&str>,
 ) -> Result<u8> {
-    use centraid_gateway::rules::discovery::MAX_DISCOVERY_SLOTS;
-
-    let rows = state.gateways().map_err(plane_error)?;
-    if let Some(existing_id) = existing_gateway_id
-        && let Some(row) = rows.iter().find(|r| r.gateway_id == existing_id)
-        && let Some(slot) = row.discovery_slot
-        && slot < MAX_DISCOVERY_SLOTS
+    if state
+        .gateways()
+        .map_err(plane_error)?
+        .iter()
+        .any(|gateway| Some(gateway.gateway_id.as_str()) != existing_gateway_id)
     {
-        return Ok(slot);
+        return Err(CoreError::InvalidRequest {
+            detail: "one vault pairs with one backup device; forget it before pairing another"
+                .to_owned(),
+        });
     }
-    let mut used = [false; MAX_DISCOVERY_SLOTS as usize];
-    for row in &rows {
-        if existing_gateway_id.is_some_and(|id| row.gateway_id == id) {
-            continue;
-        }
-        if let Some(slot) = row.discovery_slot
-            && (slot as usize) < used.len()
-        {
-            used[slot as usize] = true;
-        }
-    }
-    for (index, taken) in used.iter().enumerate() {
-        if !taken {
-            return Ok(u8::try_from(index).unwrap_or(0));
-        }
-    }
-    Err(CoreError::InvalidRequest {
-        detail: format!(
-            "at most {MAX_DISCOVERY_SLOTS} gateways can be paired at once; forget one before pairing another"
-        ),
-    })
+    Ok(0)
 }
 
 /// Publish one gateway's `CD2` discovery slot (or an `active: false` tombstone)
@@ -1291,9 +1212,8 @@ pub(crate) fn first_item_ms(vault: &Vault) -> Option<i64> {
 
 // ─── held whole (R4) ────────────────────────────────────────────────────────
 
-/// **WHICH GATEWAYS HOLD ONE ORIGINAL WHOLE** (`held_whole`, R4): the delete warning's read. A
-/// photo is held whole at a gateway when every chunk of its original is reachable from that
-/// gateway's confirmed `oroot`; the same test the Backup screen draws. Nothing is dialled.
+/// Whether the paired gateway acknowledged every chunk and the manifest of each requested
+/// content hash. Reads the indexed per-hash confirmation flags without dialling the gateway.
 ///
 /// # Errors
 /// [`CoreError::InvalidRequest`] for a hash that is not 32 bytes; the device state's refusal.
@@ -1347,11 +1267,9 @@ fn item_of(os_ref: &str) -> &str {
 /// backup device only while one is reachable, so the newest month is not offered.
 pub const RECENT_PHOTO_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
-/// Whether a file made at `created_at` (as the vault stores it) is inside [`RECENT_PHOTO_MS`] of
-/// `now`. A date that cannot be read is not recent.
-fn is_recent(created_at: &str, now: u64) -> bool {
-    centraid_vault::clock::parse_iso_ms(created_at)
-        .and_then(|made| u64::try_from(made).ok())
+fn is_recent_ms(made: i64, now: u64) -> bool {
+    u64::try_from(made)
+        .ok()
         .is_some_and(|made| now.saturating_sub(made) < RECENT_PHOTO_MS)
 }
 
@@ -1376,103 +1294,134 @@ pub fn releasable(
         });
     }
     let state = plane.state()?;
-    // HELD WHOLE AND VERIFIED AT EVERY GATEWAY THIS PHONE FEEDS, and at least one: a file one
-    // gateway lacks, or a gateway whose current head has not passed "Check my backup", is not
-    // safe to release from the phone.
-    let mut fed = 0_usize;
-    let mut holders: BTreeMap<PlaintextHash, usize> = BTreeMap::new();
-    for gateway in state.gateways().map_err(plane_error)? {
-        if gateway.moved_epoch.is_some() {
-            continue;
-        }
-        fed += 1;
-        let verified_at_head = gateway.checked_ms.is_some_and(|time| {
-            let age = i64::try_from(now_ms())
-                .unwrap_or(i64::MAX)
-                .saturating_sub(time);
-            (0..=centraid_gateway::rules::limits::GRACE_MS).contains(&age)
-        }) && gateway.checked_head.is_some()
-            && gateway.checked_head == gateway.conf.map(|(head, _)| head);
-        if !verified_at_head {
-            continue;
-        }
-        for h in status::listed_hashes(&state, &keys.backup, gateway.oroot, Class::Originals) {
-            *holders.entry(h).or_default() += 1;
-        }
-    }
-    let now = now_ms();
-    let kept_albums = crate::originals::KeptAlbums::read(vault_file)?.album_ids;
-    let kept = centraid_vault::originals::kept_hashes(vault, &kept_albums)?;
-    let files: BTreeMap<PlaintextHash, ContentFile> = content_files(vault)
+    let now = u64::try_from(vault.clock().now_ms()).unwrap_or(0);
+    let checked = state
+        .gateways()
         .map_err(plane_error)?
         .into_iter()
-        .filter(ContentFile::is_original)
-        .map(|file| (file.h, file))
-        .collect();
-    // ONE LIBRARY ITEM, EVERY HASH UNDER IT (A20): a Live Photo is a still and
-    // a film under one identifier, and the item is offered whole or not at all.
-    let mut by_ref: BTreeMap<String, Vec<centraid_vault::backup::state::LocalBytes>> =
-        BTreeMap::new();
-    for local in state.locals().map_err(plane_error)? {
-        if local.source == LocalSource::Os
-            && let Some(os_ref) = local.os_ref.as_deref()
-        {
-            by_ref
-                .entry(item_of(os_ref).to_owned())
-                .or_default()
-                .push(local);
-        }
-    }
-    let mut items: Vec<(String, Vec<wire::Releasable>)> = Vec::new();
-    for (item, locals) in by_ref {
-        let mut group = Vec::with_capacity(locals.len());
-        let mut created = String::new();
-        let whole = locals.iter().all(|local| {
-            let Some(file) = files.get(&local.hash) else {
-                // A hash the vault no longer names is no original of it.
-                return false;
-            };
-            // BACKED UP, ROW AND BYTES: an original whose chunks and row are in no gateway's
-            // confirmed tree would, deleted from the library and lost with the phone, come back
-            // nowhere. `oroot` is only ever confirmed at a root whose records were.
-            let safe = !local.edited
-                && !is_recent(&file.created_at, now)
-                && !kept.contains(&local.hash.to_hex())
-                && fed > 0
-                && holders.get(&file.h).copied().unwrap_or(0) == fed;
-            if safe {
-                if created.is_empty() || file.created_at < created {
-                    created.clone_from(&file.created_at);
-                }
-                group.push(wire::Releasable {
-                    content_hash: file.h.as_bytes().to_vec(),
-                    os_ref: local.os_ref.clone().unwrap_or_else(|| item.clone()),
-                    size: file.len,
-                    media_type: file.media_type.clone(),
-                });
-            }
-            safe
+        .find(|gateway| gateway.moved_epoch.is_none())
+        .is_some_and(|gateway| {
+            gateway.checked_head.is_some()
+                && gateway.checked_head == gateway.conf.map(|head| head.0)
+                && gateway.checked_ms.is_some_and(|time| {
+                    i64::try_from(now)
+                        .unwrap_or(i64::MAX)
+                        .checked_sub(time)
+                        .is_some_and(|age| {
+                            (0..=centraid_gateway::rules::limits::GRACE_MS).contains(&age)
+                        })
+                })
         });
-        if whole && !group.is_empty() {
-            items.push((created, group));
-        }
+    if !checked {
+        return Ok(wire::ReleasableResponse::default());
     }
-    // OLDEST FIRST: the photographs a member is least likely to open again.
-    items.sort_by(|left, right| left.0.cmp(&right.0));
-    let total_bytes = items
-        .iter()
-        .flat_map(|(_, group)| group.iter().map(|item| item.size))
-        .fold(0_u64, u64::saturating_add);
-    let limit = usize::try_from(request.limit).unwrap_or(usize::MAX);
-    let mut answered: Vec<wire::Releasable> = Vec::new();
-    for (_, group) in items {
-        if answered.len() + group.len() > limit && !answered.is_empty() {
+    let kept_albums = crate::originals::KeptAlbums::read(vault_file)?.album_ids;
+    let kept = centraid_vault::originals::never_freed(vault, &kept_albums)?;
+    let mut seen = BTreeSet::new();
+    let mut cursor = 0;
+    let mut selected: BTreeMap<(i64, [u8; 16]), Vec<wire::Releasable>> = BTreeMap::new();
+    let mut total_bytes = 0_u64;
+    let limit = usize::try_from(request.limit.min(1000)).unwrap_or(1000);
+    loop {
+        let page = state.local_os_page(cursor, 200).map_err(plane_error)?;
+        if page.is_empty() {
             break;
         }
-        answered.extend(group);
+        for (seq, local) in page {
+            cursor = seq;
+            let Some(owner) = state
+                .photo_owner_for_hash(&local.hash)
+                .map_err(plane_error)?
+            else {
+                continue;
+            };
+            if !seen.insert(owner) || !state.entity_complete(&owner).map_err(plane_error)? {
+                continue;
+            }
+            let Some(item) = local.os_ref.as_deref().map(item_of) else {
+                continue;
+            };
+            let item_versions = state.local_os_item(item).map_err(plane_error)?;
+            let mut versions_complete = true;
+            for version in item_versions {
+                if version.edited || !state.blob_confirmed(&version.hash).map_err(plane_error)? {
+                    versions_complete = false;
+                    break;
+                }
+                for version_owner in state
+                    .photo_owners_for_hash(&version.hash)
+                    .map_err(plane_error)?
+                {
+                    if !state.entity_complete(&version_owner).map_err(plane_error)? {
+                        versions_complete = false;
+                        break;
+                    }
+                }
+                if !versions_complete {
+                    break;
+                }
+            }
+            if !versions_complete {
+                continue;
+            }
+            let mut group = Vec::new();
+            let mut priority = i64::MAX;
+            let mut safe = true;
+            for (hash, size, media_type, slot) in state.owner_blobs(&owner).map_err(plane_error)? {
+                if slot != "blob" && slot != "motion" {
+                    continue;
+                }
+                let Some(row) = state.blob_row(&hash).map_err(plane_error)? else {
+                    safe = false;
+                    break;
+                };
+                if kept.contains(&hash.to_hex())
+                    || !row.gateway_confirmed
+                    || is_recent_ms(row.priority_ts_ms, now)
+                {
+                    safe = false;
+                    break;
+                }
+                let matching = state
+                    .local_all(&hash)
+                    .map_err(plane_error)?
+                    .into_iter()
+                    .find(|local| {
+                        local.source == LocalSource::Os
+                            && !local.edited
+                            && local
+                                .os_ref
+                                .as_deref()
+                                .is_some_and(|reference| item_of(reference) == item)
+                    });
+                let Some(matching) = matching else {
+                    safe = false;
+                    break;
+                };
+                priority = priority.min(row.priority_ts_ms);
+                group.push(wire::Releasable {
+                    content_hash: hash.as_bytes().to_vec(),
+                    os_ref: matching.os_ref.unwrap_or_default(),
+                    size,
+                    media_type,
+                });
+            }
+            if !safe || group.is_empty() {
+                continue;
+            }
+            total_bytes = group
+                .iter()
+                .fold(total_bytes, |bytes, item| bytes.saturating_add(item.size));
+            selected.insert((priority, owner), group);
+            let count: usize = selected.values().map(Vec::len).sum();
+            if count > limit && selected.len() > 1 {
+                selected.pop_last();
+            }
+        }
     }
+    let _ = keys;
     Ok(wire::ReleasableResponse {
-        items: answered,
+        items: selected.into_values().flatten().collect(),
         total_bytes,
     })
 }
@@ -1491,19 +1440,10 @@ pub fn roll_refs(plane: &Plane, request: &wire::RollRefsRequest) -> Result<wire:
         Ok(limit) => limit.min(MAX_ROLL_REFS),
     };
     let state = plane.state()?;
-    let mut refs: Vec<String> = state
-        .locals()
-        .map_err(plane_error)?
-        .into_iter()
-        .filter(|local| local.source == LocalSource::Os)
-        .filter_map(|local| local.os_ref)
-        .filter(|os_ref| request.after.is_empty() || os_ref.as_str() > request.after.as_str())
-        .collect();
-    refs.sort();
-    refs.dedup();
-    let more = refs.len() > limit;
-    refs.truncate(limit);
-    let next = if more {
+    let refs = state
+        .os_refs_after(&request.after, limit as u32)
+        .map_err(plane_error)?;
+    let next = if refs.len() == limit {
         refs.last().cloned().unwrap_or_default()
     } else {
         String::new()
@@ -1526,7 +1466,7 @@ pub const MAX_LIBRARY_REFS: usize = 200;
 /// bytes; the ledger's refusal, or a vault that will not read.
 pub fn library_refs(
     plane: &Plane,
-    vault: &Vault,
+    _vault: &Vault,
     request: &wire::LibraryRefsRequest,
 ) -> Result<wire::LibraryRefsResponse> {
     if request.content_hashes.len() > MAX_LIBRARY_REFS {
@@ -1535,12 +1475,6 @@ pub fn library_refs(
         });
     }
     let state = plane.state()?;
-    let files: BTreeMap<PlaintextHash, ContentFile> = content_files(vault)
-        .map_err(plane_error)?
-        .into_iter()
-        .filter(ContentFile::is_original)
-        .map(|file| (file.h, file))
-        .collect();
     let mut items = Vec::new();
     for raw in &request.content_hashes {
         let hash = hash_of(raw)?;
@@ -1551,12 +1485,15 @@ pub fn library_refs(
             let Some(os_ref) = local.os_ref.clone() else {
                 continue;
             };
-            let file = files.get(&hash);
+            let row = state.blob_row(&hash).map_err(plane_error)?;
             items.push(wire::Releasable {
                 content_hash: raw.clone(),
                 os_ref,
-                size: file.map_or(0, |file| file.len),
-                media_type: file.map(|file| file.media_type.clone()).unwrap_or_default(),
+                size: row.map_or(0, |row| row.size),
+                media_type: state
+                    .blob_media_type(&hash)
+                    .map_err(plane_error)?
+                    .unwrap_or_default(),
             });
         }
     }
@@ -1632,24 +1569,12 @@ pub fn library_assets(
     if wanted.is_empty() {
         return Ok(wire::LibraryAssetsResponse::default());
     }
-    // THE NEWEST ITEM STAGED UNDER EACH REF: a ref an edit re-staged holds two
-    // hashes, and the edit's source is the version before it, which is the
-    // newer of the two at the moment the shell asks (it asks before staging).
-    let mut newest: BTreeMap<&str, centraid_vault::backup::state::LocalBytes> = BTreeMap::new();
-    let locals = plane.state()?.locals().map_err(plane_error)?;
-    for local in locals {
-        if local.source != LocalSource::Os {
-            continue;
+    let state = plane.state()?;
+    let mut newest = BTreeMap::new();
+    for reference in wanted {
+        if let Some(local) = state.latest_local_for_ref(reference).map_err(plane_error)? {
+            newest.insert(reference, local);
         }
-        let Some(os_ref) = local
-            .os_ref
-            .as_deref()
-            .and_then(|os_ref| wanted.get(os_ref).copied())
-        else {
-            continue;
-        };
-        // THE LAST RECORDED IS THE NEWEST (`DeviceState::locals` reads in recording order).
-        newest.insert(os_ref, local);
     }
     let hashes: Vec<String> = newest.values().map(|local| local.hash.to_hex()).collect();
     let live: BTreeMap<String, String> =
@@ -1922,21 +1847,17 @@ mod refresh_tests {
 
 #[cfg(test)]
 mod recent_photo_tests {
-    use super::{RECENT_PHOTO_MS, is_recent};
+    use super::{RECENT_PHOTO_MS, is_recent_ms};
 
     const NOW: u64 = 1_800_000_000_000;
 
-    fn iso(ms: u64) -> String {
-        centraid_vault::clock::format_iso_ms(i64::try_from(ms).unwrap())
-    }
-
     #[test]
     fn a_photo_inside_thirty_days_is_recent_and_older_or_undated_ones_are_not() {
-        assert!(is_recent(&iso(NOW - 1), NOW));
-        assert!(is_recent(&iso(NOW - RECENT_PHOTO_MS + 1), NOW));
-        assert!(!is_recent(&iso(NOW - RECENT_PHOTO_MS), NOW));
-        assert!(!is_recent(&iso(NOW - 2 * RECENT_PHOTO_MS), NOW));
-        assert!(!is_recent("", NOW));
-        assert!(!is_recent("not a date", NOW));
+        assert!(is_recent_ms((NOW - 1) as i64, NOW));
+        assert!(is_recent_ms((NOW - RECENT_PHOTO_MS + 1) as i64, NOW));
+        assert!(!is_recent_ms((NOW - RECENT_PHOTO_MS) as i64, NOW));
+        assert!(!is_recent_ms((NOW - 2 * RECENT_PHOTO_MS) as i64, NOW));
+        assert!(!is_recent_ms(0, NOW));
+        assert!(!is_recent_ms(-1, NOW));
     }
 }

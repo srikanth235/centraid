@@ -204,7 +204,7 @@ pub struct ObjectRecord {
     pub digest: Digest,
     pub size: u64,
     /// The gateway's own receipt time.
-    pub stored_at_ms: i64,
+    pub created_at_ms: i64,
     pub hold: Option<Hold>,
     /// When a scrub last found the bytes corrupt or gone. Cleared when a scrub
     /// finds them whole or a bundle frame replaces them.
@@ -228,7 +228,7 @@ impl ObjectRecord {
             name: self.name,
             size: self.size,
             digest: self.digest,
-            stored_at_ms: self.stored_at_ms,
+            created_at_ms: self.created_at_ms,
         }
     }
 }

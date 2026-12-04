@@ -1,4 +1,4 @@
-//! THE SWEEPS: purge & compact hourly, scrub quarterly (`CGW4`, #1080, #1212).
+//! THE SWEEPS: purge & compact hourly, scrub quarterly (`CGW5`, #1080, #1212).
 //!
 //! The rules are [`crate::rules::engine::Gateway::purge`] and
 //! [`crate::rules::engine::Gateway::record_scrub`]; what is here is a clock,

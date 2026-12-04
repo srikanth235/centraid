@@ -1,5 +1,8 @@
 package dev.centraid.android.screens.words
 
+import centraid.core.v1.WordsDismissed
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.DisposableEffect
 import dev.centraid.android.kit.SecureWindow
 import android.os.Build
 import android.text.InputType
@@ -150,6 +153,14 @@ import dev.centraid.android.theme.LocalCentraidTokens
 
 @Composable
 internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -> Unit) {
+    val latestState = rememberUpdatedState(state)
+    val latestEvent = rememberUpdatedState(onEvent)
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!latestState.value.finished) latestEvent.value(WordsMakeEvent(dismissed = WordsDismissed()))
+        }
+    }
+
     SecureWindow(state.secure)
     NoAutofill()
     WordsPage(

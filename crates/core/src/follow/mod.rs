@@ -240,7 +240,7 @@ impl crate::handle::HandleState {
         }
     }
 
-    fn follow_install(&self) -> String {
+    pub(crate) fn follow_install(&self) -> String {
         let Ok(device) = self.device() else {
             return "this-phone".to_owned();
         };
@@ -1184,6 +1184,145 @@ impl crate::handle::HandleState {
         Ok(response)
     }
 
+    fn camera_discovery_page(&self, snapshot: &Value) -> Result<u32> {
+        use centraid_vault::backup::state::DiscoveryCandidate;
+        let origin = snapshot
+            .get("origin")
+            .cloned()
+            .ok_or_else(|| refused("a camera page names its origin"))?;
+        let origin_ref = origin
+            .get("ref")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| refused("a camera page names its origin"))?;
+        let origin_hash = blake3::hash(origin_ref.as_bytes());
+        let mut origin_id = [0_u8; 16];
+        origin_id.copy_from_slice(&origin_hash.as_bytes()[..16]);
+        let records = snapshot
+            .get("records")
+            .and_then(Value::as_array)
+            .ok_or_else(|| refused("a camera page carries metadata records"))?;
+        if records.len() > 500 {
+            return Err(refused("a camera page contains at most 500 records"));
+        }
+        let mut candidates = Vec::with_capacity(records.len());
+        for record in records {
+            let external_id = record
+                .get("external_id")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| refused("a camera candidate names its library identifier"))?;
+            let fields = record
+                .get("fields")
+                .and_then(Value::as_object)
+                .ok_or_else(|| refused("a camera candidate carries metadata"))?;
+            if fields.contains_key("blob") || fields.contains_key("motion_blob") {
+                return Err(refused(
+                    "camera discovery carries metadata without file hashes",
+                ));
+            }
+            let media_type = fields
+                .get("media_type")
+                .and_then(Value::as_str)
+                .unwrap_or("application/octet-stream")
+                .to_owned();
+            let is_video = fields.get("form").and_then(Value::as_str) == Some("video");
+            let taken_at_ms = fields
+                .get("taken_at")
+                .and_then(Value::as_str)
+                .and_then(centraid_vault::clock::parse_iso_ms)
+                .unwrap_or(0);
+            let metadata = json!({"origin":origin,"record":record});
+            candidates.push(DiscoveryCandidate {
+                origin_id,
+                external_id: external_id.to_owned(),
+                version_token: record
+                    .get("version_token")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                media_type,
+                is_video,
+                size_hint: fields.get("size_hint").and_then(Value::as_u64),
+                taken_at_ms,
+                cloud_only: fields
+                    .get("cloud_only")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                paired_roles: fields
+                    .get("paired_roles")
+                    .cloned()
+                    .unwrap_or_else(|| json!([]))
+                    .to_string(),
+                metadata_json: metadata.to_string(),
+                ..Default::default()
+            });
+        }
+        self.plane()
+            .state()?
+            .upsert_discovery_candidates(&candidates)
+            .map_err(crate::phone::plane_error)?;
+        Ok(u32::try_from(candidates.len()).unwrap_or(u32::MAX))
+    }
+
+    fn camera_deleted(&self, snapshot: &mut Value, grant: wire::FollowGrant) -> Result<()> {
+        if grant != wire::FollowGrant::Granted {
+            if let Some(object) = snapshot.as_object_mut() {
+                object.remove("gone");
+            }
+            return Ok(());
+        }
+        let Some(gone) = snapshot.get("gone").and_then(Value::as_array) else {
+            return Ok(());
+        };
+        let origin = snapshot["origin"]["ref"]
+            .as_str()
+            .ok_or_else(|| refused("a camera page names its origin"))?;
+        let origin_hash = blake3::hash(origin.as_bytes());
+        let mut origin_id = [0_u8; 16];
+        origin_id.copy_from_slice(&origin_hash.as_bytes()[..16]);
+        let prefix = origin_id
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let state = self.plane().state()?;
+        let mut removed = BTreeSet::new();
+        for id in gone {
+            let id = id
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| refused("a deleted photo names its library identifier"))?;
+            removed.insert(id.to_owned());
+            removed.insert(format!("{id}#camera"));
+            if let Some(candidate) = state
+                .candidate_by_source_key(&format!("{prefix}:{id}"))
+                .map_err(crate::phone::plane_error)?
+            {
+                let roles: Value = serde_json::from_str(&candidate.paired_roles)
+                    .map_err(|_| refused("the discovered photo roles are invalid"))?;
+                removed.extend(
+                    roles
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|role| role.get("os_ref").and_then(Value::as_str))
+                        .map(str::to_owned),
+                );
+            }
+            state
+                .cancel_discovery_candidate(&origin_id, id)
+                .map_err(crate::phone::plane_error)?;
+            self.cancel_library_source(&format!("{prefix}:{id}"));
+            for local in state.local_os_item(id).map_err(crate::phone::plane_error)? {
+                state
+                    .forget_local_ref(&local.hash, local.source, local.os_ref.as_deref())
+                    .map_err(crate::phone::plane_error)?;
+            }
+        }
+        snapshot["gone"] = Value::Array(removed.into_iter().map(Value::String).collect());
+        Ok(())
+    }
+
     fn follow_merge(
         &self,
         store: Store,
@@ -1191,7 +1330,7 @@ impl crate::handle::HandleState {
         grant: wire::FollowGrant,
         response: &mut wire::FollowResponse,
     ) -> Result<()> {
-        let snapshot = if request.input_json.is_empty() {
+        let mut snapshot = if request.input_json.is_empty() {
             Value::Null
         } else {
             serde_json::from_str::<Value>(&request.input_json)
@@ -1210,6 +1349,21 @@ impl crate::handle::HandleState {
                 .is_some_and(|value| !value.is_boolean())
         {
             return Err(refused("the camera roll continuation flag is invalid"));
+        }
+        let discovered = if store == Store::CameraRoll
+            && snapshot.get("metadata_only").and_then(Value::as_bool) == Some(true)
+        {
+            let count = self.camera_discovery_page(&snapshot)?;
+            snapshot["records"] = Value::Array(Vec::new());
+            if let Some(object) = snapshot.as_object_mut() {
+                object.remove("metadata_only");
+            }
+            Some(count)
+        } else {
+            None
+        };
+        if store == Store::CameraRoll {
+            self.camera_deleted(&mut snapshot, grant)?;
         }
         let mut passes: Vec<(&str, Value)> = Vec::new();
         if store == Store::Health {
@@ -1238,8 +1392,11 @@ impl crate::handle::HandleState {
         }
         let multiple_passes = passes.len() > 1;
         let install = self.follow_install();
-        let (mut count, mut doubted, mut incomplete) =
-            (0u32, 0u32, grant == wire::FollowGrant::Limited);
+        let (mut count, mut doubted, mut incomplete) = (
+            discovered.unwrap_or(0),
+            0u32,
+            grant == wire::FollowGrant::Limited,
+        );
         let mut outputs = Vec::new();
         for (index, (command, mut input)) in passes.into_iter().enumerate() {
             if store == Store::CameraRoll {

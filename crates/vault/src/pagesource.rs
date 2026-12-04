@@ -1,35 +1,3 @@
-//! The vault's pages, read without a plaintext copy of the vault on disk
-//! (#1191 B11; the pages are read on a pinned reader through `sqlite_dbpage`, see `.claude/skills/backup/phone.md`).
-//!
-//! A snapshot used to copy the vault with SQLite's online-backup API into a
-//! scratch file and read that. This reads the pages themselves through
-//! `sqlite_dbpage`, on a **pinned read-only connection**: a WAL read
-//! transaction sees the file as it was when it began, however many commits land
-//! after, so every page read is one moment of the vault, and nothing is written
-//! anywhere. Memory is one 64 KiB range.
-//!
-//! ## THE PIN COVERS READING, HASHING AND SEALING, AND NEVER NETWORK I/O
-//!
-//! [`PinnedPages`] holds no store, no socket and no staging area. The caller reads a
-//! range, hashes it, compares its name with the previous head's, seals it if it
-//! changed, and drops the pin before it talks to a gateway. While the pin is open
-//! the WAL cannot be checkpointed past its mark, so the `-wal` file grows by the
-//! commits made meanwhile and is truncated by the first checkpoint after the pin
-//! ends: the cost the online-backup copy paid, no more.
-//!
-//! ## WHAT THE TABLE DOES NOT DO
-//!
-//! `sqlite_dbpage` returns a page exactly as the file holds it and verifies
-//! nothing, so [`PinnedPages::quick_check`] runs on the same pin after the last
-//! range: a page that is damaged is found, and no head is signed over it.
-//! `sqlite_dbpage` is writable by design; this connection is read-only, and the
-//! vault's own writer sets `SQLITE_DBCONFIG_DEFENSIVE` so it cannot write it
-//! either (`crate::file`).
-//!
-//! `db_hash` is the BLAKE3 over the pages in order. It is **not** the hash of an
-//! online-backup copy: that copy bumps three counters on page 1 that the live
-//! WAL file does not carry, and nothing may compare the two.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -69,8 +37,6 @@ thread_local! {
     static LIVE_PINS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Pins alive on this thread. A caller that is about to talk to a gateway asserts it is zero:
-/// the pin never spans network I/O.
 #[must_use]
 pub fn live_pins() -> usize {
     LIVE_PINS.with(std::cell::Cell::get)
@@ -104,6 +70,12 @@ impl PinnedPages {
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
+        #[cfg(feature = "backup-test-support")]
+        let connection = {
+            let mut connection = connection;
+            crate::testdoor::install_backup_blob_probe(&mut connection, path)?;
+            connection
+        };
         // R5: no connection to the vault file checkpoints on its own. (This one cannot write.)
         connection.pragma_update(None, "wal_autocheckpoint", 0)?;
         let journal: String = connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
@@ -142,6 +114,16 @@ impl PinnedPages {
             buffer: vec![0; usize::try_from(RANGE_BYTES).unwrap_or(usize::MAX)],
             reads: 0,
         })
+    }
+
+    pub(crate) fn read<T>(&self, read: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        read(&self.connection)
+    }
+
+    pub fn schema_digest(&self) -> Result<[u8; 32]> {
+        Ok(*crate::format::schema_digest(&self.connection)?
+            .parse::<centraid_media::sealed::PlaintextHash>()?
+            .as_bytes())
     }
 
     /// The page size in bytes.
@@ -225,9 +207,7 @@ impl PinnedPages {
         Ok(&self.buffer[..len])
     }
 
-    /// BLAKE3 over every page in order: the manifest's `db_hash`. Reads the
-    /// vault once; `each` sees every range as it goes by, so a caller can name
-    /// ranges in the same pass.
+    /// BLAKE3 over every page in order; `each` sees every range in the same pass.
     ///
     /// # Errors
     /// What [`Self::range`] refuses, or `each`'s.

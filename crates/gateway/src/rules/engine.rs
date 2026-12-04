@@ -30,9 +30,9 @@ use crate::rules::ids::{Digest, GatewayId, Name, Secret, Signature, Token, Token
 use crate::rules::limits::{
     BUSY_RETRY_MS, CHECK_WINDOW_MS, GRACE_MS, LIST_LIMIT, MAX_BUNDLE_BYTES, MAX_CHECKS_PER_WINDOW,
     MAX_CLOCK_AHEAD_MS, MAX_GENERATION_JUMP, MAX_LABEL_BYTES, MAX_LIVE_NONCES, MAX_LIVE_SECRETS,
-    MAX_NAMES, MAX_OBJECT_BYTES, MAX_REVOKED_PER_VAULT, NONCE_TTL_MS, ORPHAN_MIN_AGE_MS, PROTOCOL,
-    PURGE_GAP_INTERVALS, PURGE_INTERVAL_MS, READ_TOKEN_TTL_MS, REVOKED_TOKEN_KEEP_MS,
-    SECRET_KEEP_MS, SECRET_TTL_MS,
+    MAX_NAMES, MAX_OBJECT_BYTES, MAX_REVOKED_PER_VAULT, MIN_COLLECT_AGE_MS, NONCE_TTL_MS,
+    ORPHAN_MIN_AGE_MS, PROTOCOL, PURGE_GAP_INTERVALS, PURGE_INTERVAL_MS, READ_TOKEN_TTL_MS,
+    REVOKED_TOKEN_KEEP_MS, SECRET_KEEP_MS, SECRET_TTL_MS,
 };
 use crate::rules::nonce;
 use crate::rules::signing::{
@@ -178,6 +178,7 @@ pub struct Pairing {
 pub struct Gateway<S> {
     pub state: S,
     id: GatewayId,
+    incarnation: crate::rules::ids::Incarnation,
     /// The key nonces are MAC'd under: gateway-local, kept with the identity,
     /// handed to the rules as an argument like a clock.
     nonce_key: [u8; 32],
@@ -190,10 +191,17 @@ pub struct Gateway<S> {
 
 impl<S: State> Gateway<S> {
     /// The rules over `state`, for the gateway whose id is `id`.
-    pub const fn new(state: S, id: GatewayId, nonce_key: [u8; 32]) -> Self {
+    /// A fresh incarnation prevents restored catalogs from preserving stale media receipts.
+    pub const fn new(
+        state: S,
+        id: GatewayId,
+        nonce_key: [u8; 32],
+        incarnation: crate::rules::ids::Incarnation,
+    ) -> Self {
         Self {
             state,
             id,
+            incarnation,
             nonce_key,
             label: None,
             checks: std::collections::BTreeMap::new(),
@@ -229,6 +237,7 @@ impl<S: State> Gateway<S> {
     pub fn info(&self, now_ms: i64) -> Info {
         Info {
             gateway_id: self.id,
+            incarnation: self.incarnation,
             protocol: PROTOCOL,
             time_ms: now_ms,
             label: self.label.clone(),
@@ -557,32 +566,26 @@ impl<S: State> Gateway<S> {
         Ok(missing)
     }
 
-    /// The frames of `POST /v1/v/{vault}/bundle` the adapter has staged, each
-    /// judged on its own by **write-once by name and digest**: a live name
-    /// with this digest is `AlreadyStored`; a live name with another digest
-    /// is `NAME_TAKEN`; a name held for deletion under this digest is
-    /// `Lifted` (the hold is lifted, the file stays); a name held under
-    /// another digest or damaged is `NAME_TAKEN`; and an absent name, or a
-    /// damaged one sent its own bytes again, is stored. `commit(i)` moves
-    /// frame `i`'s staged bytes into place just before its row is written, so
-    /// a crash leaves unlisted files (the orphan sweep takes them), never a
-    /// row without bytes.
-    ///
-    /// The adapter calls this with **one frame per call as each frame
-    /// arrives**, so a frame is committed on its own and a connection that
-    /// drops leaves every finished frame in place (spec §4).
-    ///
-    /// # Errors
-    ///
-    /// `UNAUTHORIZED`, `MOVED`, `FROZEN`, or a store fault. A refused frame
-    /// is in the answer, not an error.
+    /// `commit(i)` must make frame `i` durable before its row becomes visible.
     pub fn put_bundle(
         &mut self,
         vault: &VaultId,
         token: &Token,
         arrivals: &[Arrival],
         now_ms: i64,
+        commit: impl FnMut(usize) -> Result<(), Fault>,
+    ) -> Result<Vec<Result<PutOutcome, Refusal>>, Fault> {
+        self.put_bundle_journaled(vault, token, arrivals, now_ms, commit, |_| Ok(()))
+    }
+
+    pub(crate) fn put_bundle_journaled(
+        &mut self,
+        vault: &VaultId,
+        token: &Token,
+        arrivals: &[Arrival],
+        now_ms: i64,
         mut commit: impl FnMut(usize) -> Result<(), Fault>,
+        mut unhold: impl FnMut(&[Name]) -> Result<(), Fault>,
     ) -> Result<Vec<Result<PutOutcome, Refusal>>, Fault> {
         self.state.atomically(|state| {
             authorize(state, vault, token, Access::Write)?;
@@ -593,6 +596,17 @@ impl<S: State> Gateway<S> {
                     Err(Fault::Refused(refusal)) => answers.push(Err(refusal)),
                     Err(fault @ Fault::Store(_)) => return Err(fault),
                 }
+            }
+            let unheld: Vec<Name> = answers
+                .iter()
+                .filter_map(|answer| match answer {
+                    Ok(PutOutcome::Stored(entry) | PutOutcome::Lifted(entry)) => Some(entry.name),
+                    _ => None,
+                })
+                .collect();
+            if !unheld.is_empty() {
+                // A rebuilt catalog must never resurrect a hold lifted by this transaction.
+                unhold(&unheld)?;
             }
             Ok(answers)
         })
@@ -803,6 +817,12 @@ impl<S: State> Gateway<S> {
                     answer.freed.push(name);
                     continue;
                 }
+                if object.is_live()
+                    && now_ms.saturating_sub(object.created_at_ms) < MIN_COLLECT_AGE_MS
+                {
+                    answer.protected_young.push(name);
+                    continue;
+                }
                 if object.hold.is_none() {
                     state.set_hold(
                         vault,
@@ -904,6 +924,16 @@ impl<S: State> Gateway<S> {
         token: &Token,
         request: &UndoRequest,
     ) -> Result<Undone, Fault> {
+        self.undo_journaled(vault, token, request, || Ok(()))
+    }
+
+    pub(crate) fn undo_journaled(
+        &mut self,
+        vault: &VaultId,
+        token: &Token,
+        request: &UndoRequest,
+        unhold: impl FnOnce() -> Result<(), Fault>,
+    ) -> Result<Undone, Fault> {
         let gateway = self.id;
         self.state.atomically(|state| {
             let caller = authorize(state, vault, token, Access::Write)?;
@@ -940,6 +970,7 @@ impl<S: State> Gateway<S> {
             };
             record.generation = request.generation;
             state.put_vault(&record)?;
+            unhold()?;
             Ok(Undone { undone })
         })
     }
@@ -1101,7 +1132,7 @@ impl<S: State> Gateway<S> {
             let Some(mut object) = state.object(vault, &scrubbed.name)? else {
                 return Ok(());
             };
-            if object.digest != scrubbed.digest || object.stored_at_ms != scrubbed.stored_at_ms {
+            if object.digest != scrubbed.digest || object.created_at_ms != scrubbed.created_at_ms {
                 return Ok(());
             }
             let damaged = match finding {
@@ -1465,7 +1496,7 @@ fn put_one<S: State>(
         name: arrival.name,
         digest: arrival.digest,
         size: arrival.size,
-        stored_at_ms: now_ms,
+        created_at_ms: now_ms,
         hold: None,
         damaged_at_ms: None,
     };

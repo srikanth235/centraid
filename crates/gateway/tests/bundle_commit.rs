@@ -1,5 +1,5 @@
 //! A BUNDLE COMMITS IN ONE TRANSACTION, AND A CRASH LEAVES ONLY AN ORPHAN PACK
-//! (`CGW4`, #1209, #1212, spec §4; #1191, B7, E14).
+//! (`CGW5`, #1209, #1212, spec §4; #1191, B7, E14).
 //!
 //! Each `POST bundle` streams valid frames into one staged packfile, `fsync`s
 //! it once, renames it into `packs/<vault>/<pack>.pack`, and commits all

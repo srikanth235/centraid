@@ -114,7 +114,7 @@ CREATE TABLE object (
   size             INTEGER NOT NULL CHECK (size >= 0),
   pack_id          BLOB    NOT NULL CHECK (length(pack_id) = 16),
   pack_pos         INTEGER NOT NULL CHECK (pack_pos >= 0),
-  stored_at_ms     INTEGER NOT NULL,
+  created_at_ms     INTEGER NOT NULL,
   held_at_ms       INTEGER,
   purge_after_ms   INTEGER,
   damaged_at_ms    INTEGER,
@@ -166,7 +166,7 @@ CREATE TABLE head (
 -- the gateway without holding any signing or decryption key.
 CREATE TABLE discovery_packet (
   vault         BLOB    PRIMARY KEY REFERENCES vault (vault) ON DELETE CASCADE,
-  slot          INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 7),
+  slot          INTEGER NOT NULL CHECK (slot = 0),
   packet        BLOB    NOT NULL CHECK (length(packet) <= 1000),
   updated_ms    INTEGER NOT NULL
 ) STRICT;

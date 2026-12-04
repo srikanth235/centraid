@@ -740,10 +740,9 @@ fn started() -> (Driver, u64) {
 }
 
 #[test]
-fn a_rediscovery_offers_the_core_each_matched_gateways_new_addresses() {
+fn a_rediscovery_offers_only_the_paired_gateways_new_addresses() {
     let (mut driver, id) = started();
     record(&driver, &id_of("ab"), &["192.168.1.20:7443"]);
-    record(&driver, &id_of("ef"), &[]);
     sight(
         &mut driver,
         id,
@@ -752,8 +751,6 @@ fn a_rediscovery_offers_the_core_each_matched_gateways_new_addresses() {
             sighting("b", &id_of("cd"), &["192.168.1.99:7443"]),
         ],
     );
-    // One recorded gateway matched a sighting; the other matched none, and the
-    // sighting of a gateway this phone is not paired with is nobody's.
     assert_eq!(title(&driver, id), "asked 1 heard 0");
     driver.pump(Duration::from_secs(15));
     assert_eq!(title(&driver, id), "asked 1 heard 1");

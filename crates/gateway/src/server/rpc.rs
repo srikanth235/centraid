@@ -1,4 +1,4 @@
-//! iroh QUIC RPC over the rules: the handlers of protocol 1 (`CGW4`, #1080, #1212).
+//! iroh QUIC RPC over the rules: the handlers of protocol 2 (`CGW5`, #1080, #1212).
 //!
 //! **Every answer comes out of [`crate::rules`].** Each RPC runs on one
 //! bidirectional QUIC stream:
@@ -660,6 +660,8 @@ async fn handle_get(
     if write_response_header(send, cable, &header).await.is_err() {
         return;
     }
+    #[cfg(feature = "test-harness")]
+    shared.store().knobs().note_get(name.as_bytes());
     let _ = stream_slice(send, cable, file, start_offset, length).await;
 }
 
@@ -732,6 +734,8 @@ async fn handle_bundle(
     content_length: u64,
     recv: &mut RecvStream,
 ) -> RpcResponse {
+    #[cfg(feature = "test-harness")]
+    shared.store().knobs().note_bundle();
     let outcome: Result<BundleAnswer, Fault> = async {
         let token = require_token(token)?;
         // A stranger is answered before a byte of the body is read.
@@ -1017,22 +1021,38 @@ async fn commit_pack_bundle(
                 }
             }
             let slot = gateway.state.pack_slot();
-            let outcomes = gateway.put_bundle(&vault, &token, &arrivals, now, |index| {
-                #[cfg(feature = "test-harness")]
-                if store.knobs().commit_fails() {
-                    return Err(StoreFault::new("a commit the test made fail").into());
-                }
-                *slot
-                    .lock()
-                    .map_err(|_| StoreFault::new("the pack slot lock was poisoned"))? =
-                    Some(PackLocation {
-                        pack_id,
-                        pack_offset: offsets[index],
-                    });
-                #[cfg(feature = "test-harness")]
-                store.knobs().object_committed();
-                Ok(())
-            })?;
+            let outcomes = gateway.put_bundle_journaled(
+                &vault,
+                &token,
+                &arrivals,
+                now,
+                |index| {
+                    #[cfg(feature = "test-harness")]
+                    if store.knobs().commit_fails() {
+                        return Err(StoreFault::new("a commit the test made fail").into());
+                    }
+                    *slot
+                        .lock()
+                        .map_err(|_| StoreFault::new("the pack slot lock was poisoned"))? =
+                        Some(PackLocation {
+                            pack_id,
+                            pack_offset: offsets[index],
+                        });
+                    #[cfg(feature = "test-harness")]
+                    store.knobs().object_committed();
+                    Ok(())
+                },
+                |names| {
+                    recovery::append_journal(
+                        worker.data_dir(),
+                        &vault,
+                        &JournalEntry::Unhold {
+                            names: Some(names.to_vec()),
+                        },
+                    )?;
+                    Ok(())
+                },
+            )?;
             let any_stored = outcomes
                 .iter()
                 .any(|outcome| matches!(outcome, Ok(PutOutcome::Stored(_))));
@@ -1130,6 +1150,8 @@ async fn handle_fetch(
         if write_cabled(send, cable, &header).await.is_err() {
             return;
         }
+        #[cfg(feature = "test-harness")]
+        shared.store().knobs().note_get(record.name.as_bytes());
         if record.size > 0
             && stream_slice(send, cable, file, pack_offset, record.size)
                 .await
@@ -1233,9 +1255,10 @@ async fn handle_undo(
     let data_dir = shared.data_dir().to_path_buf();
     let names = request.names.clone();
     let outcome = blocking(shared, move |gateway| {
-        let answer = gateway.undo(&vault, &token, &request)?;
-        recovery::append_journal(&data_dir, &vault, &JournalEntry::Unhold { names })?;
-        Ok(answer)
+        gateway.undo_journaled(&vault, &token, &request, || {
+            recovery::append_journal(&data_dir, &vault, &JournalEntry::Unhold { names })?;
+            Ok(())
+        })
     })
     .await;
     ok_response(shared, outcome)

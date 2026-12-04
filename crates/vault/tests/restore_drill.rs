@@ -7,13 +7,13 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use backup_support::{Rig, T0, common};
-use centraid_media::sealed::{Class, Name, PlaintextHash};
+use centraid_media::sealed::{self, Class, Name, PlaintextHash};
 use centraid_vault::Vault;
 use centraid_vault::backup::drill::dump;
-use centraid_vault::backup::engine::{Env, GatewayPass, Policy, Scheduler};
+use centraid_vault::backup::engine::{Env, GatewayPass, Policy, Step};
 use centraid_vault::backup::restore::{self, Restore};
 use centraid_vault::backup::store::{MemoryStore, Store};
-use centraid_vault::backup::tree::Entry;
+use centraid_vault::backup::tree::BlobSetItem as Entry;
 use common::index as index_dump;
 
 fn back_up(
@@ -21,24 +21,25 @@ fn back_up(
     stores: &[&MemoryStore],
     now_ms: u64,
 ) -> centraid_vault::backup::snapshot::Taken {
-    for store in stores {
-        store.set_clock_ms(T0 * 2);
-        rig.pair(store);
-    }
+    assert_eq!(stores.len(), 1, "v0 has one gateway");
+    let store = stores[0];
+    store.set_clock_ms(T0 * 2);
+    rig.pair(store);
     let taken = rig.snapshot(now_ms);
-    let env = Env::new(
-        rig.vault(),
-        &rig.keys,
-        &rig.state,
-        &rig.staging,
-        Policy::WIFI,
-        now_ms,
-    );
-    let passes = stores
-        .iter()
-        .map(|store| GatewayPass::new(&env, *store as &dyn Store).expect("a pass"))
-        .collect();
-    Scheduler::new(passes, 8).run(10_000).expect("runs");
+    let env = Env::new(rig.vault(), &rig.keys, &rig.state, Policy::WIFI, now_ms);
+    let mut pass = GatewayPass::new(&env, store).expect("pass");
+    let mut done = false;
+    for _ in 0..10000 {
+        match pass.step().expect("step") {
+            Step::Done => {
+                done = true;
+                break;
+            }
+            Step::Stopped(why) => panic!("backup stopped: {why:?}"),
+            _ => {}
+        }
+    }
+    assert!(done, "backup completes within its structural work bound");
     taken
 }
 
@@ -92,14 +93,28 @@ fn back_up_lose_everything_restore_in_the_order_of_r3_and_prove_it() {
         );
         Ok(())
     };
+    let metadata = centraid_vault::backup::files::content_files(rig.vault())
+        .expect("metadata")
+        .into_iter()
+        .map(|f| {
+            (
+                f.h,
+                (
+                    if f.variant.is_some() {
+                        Class::Thumbnails
+                    } else {
+                        Class::Originals
+                    },
+                    centraid_vault::clock::parse_iso_ms(&f.created_at).unwrap_or(0),
+                ),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
     let mut order: Vec<(i64, Class)> = Vec::new();
     let mut sink = |entry: &Entry, bytes: &[u8]| -> centraid_vault::backup::Result<()> {
         assert_eq!(PlaintextHash::of(bytes), entry.h);
-        let class = match entry.kind {
-            centraid_vault::backup::tree::EntryKind::Thumbnail => Class::Thumbnails,
-            _ => Class::Originals,
-        };
-        order.push((entry.taken_at_ms, class));
+        let (class, time) = metadata.get(&entry.h).copied().expect("blob metadata");
+        order.push((time, class));
         restored_media.borrow_mut().insert(entry.h, bytes.to_vec());
         events.borrow_mut().push(format!("media:{class:?}"));
         Ok(())
@@ -113,11 +128,11 @@ fn back_up_lose_everything_restore_in_the_order_of_r3_and_prove_it() {
         checks,
         [
             "ranges",
-            "db_hash",
+            "db_accumulator",
             "integrity_check",
+            "application_id",
             "header",
             "schema",
-            "census",
             "semantic"
         ]
     );
@@ -160,37 +175,23 @@ fn back_up_lose_everything_restore_in_the_order_of_r3_and_prove_it() {
 }
 
 #[test]
-fn a_gateway_that_lost_an_object_is_made_up_by_another() {
-    let (rig, _) = rig_with_a_library("two");
-    let (one, two) = (MemoryStore::new("one"), MemoryStore::new("two"));
-    let taken = back_up(&rig, &[&one, &two], T0);
-    let victim = *centraid_vault::backup::tree::media_of(&rig.state, &taken.root, Class::Originals)
-        .expect("media")
-        .keys()
-        .next()
-        .expect("an original");
-    assert!(one.lose_bytes(&victim), "the first gateway lost a file");
-    let dir = tempfile::tempdir().expect("a directory");
-
-    let alone = Restore::open(&rig.keys, &[&one as &dyn Store], &taken.root.name).expect("opens");
-    alone
-        .records(&dir.path().join("a.db"))
-        .expect("records are fine");
-    let report = alone.originals(&mut |_, _| Ok(())).expect("walks");
-    assert_eq!(
-        (report.restored, report.missing),
-        (3, 1),
-        "one original is missing"
-    );
-
-    let both =
-        Restore::open(&rig.keys, &[&one as &dyn Store, &two], &taken.root.name).expect("opens");
-    let report = both.originals(&mut |_, _| Ok(())).expect("walks");
-    assert_eq!(
-        (report.restored, report.missing),
-        (4, 0),
-        "the second gateway supplies it"
-    );
+fn one_gateway_reports_missing_originals_and_refuses_multi_gateway_restore() {
+    let (rig, originals) = rig_with_a_library("single");
+    let one = MemoryStore::new("one");
+    let two = MemoryStore::new("two");
+    let taken = back_up(&rig, &[&one], T0);
+    assert!(one.lose_bytes(&centraid_media::sealed::chunk_name(
+        &rig.keys,
+        &originals[0]
+    )));
+    let dir = tempfile::tempdir().expect("directory");
+    let restore = Restore::open(&rig.keys, &[&one], &taken.root.name).expect("root");
+    restore
+        .records(&dir.path().join("vault.db"))
+        .expect("records");
+    let report = restore.originals(&mut |_, _| Ok(())).expect("walks");
+    assert_eq!((report.restored, report.missing), (3, 1));
+    assert!(Restore::open(&rig.keys, &[&one, &two], &taken.root.name).is_err());
 }
 
 #[test]
@@ -225,15 +226,12 @@ fn check_my_backup_restores_into_scratch_and_removes_it() {
     assert!(!scratch.exists(), "the scratch directory is gone");
 
     // A media chunk the gateway lost is reported, not hidden.
-    let lost = *centraid_vault::backup::tree::media_of(
-        &rig.state,
-        &rig.env(T0).newest().expect("newest").expect("a root"),
-        Class::Thumbnails,
-    )
-    .expect("media")
-    .keys()
-    .next()
-    .expect("a thumbnail");
+    let thumb = centraid_vault::backup::files::content_files(rig.vault())
+        .expect("metadata")
+        .into_iter()
+        .find(|f| f.variant.is_some())
+        .expect("thumbnail");
+    let lost = centraid_media::sealed::chunk_name(&rig.keys, &thumb.h);
     assert!(store.lose_bytes(&lost));
     store.check_name(&lost).expect("the gateway notices");
     let report = restore::check(&rig.keys, &store, &scratch).expect("checks");
@@ -548,14 +546,470 @@ fn a_backup_of_an_earlier_baseline_is_refused_with_a_sentence_before_anything_is
         sql: "CREATE TABLE a_table_of_another_baseline (id TEXT PRIMARY KEY) STRICT;",
     }];
     let error = restore.records_on(&ladder, &path).expect_err("refused");
-    assert!(matches!(error, RestoreError::EarlierModel), "{error:?}");
-    assert_eq!(
-        error.to_string(),
-        "this backup is of an earlier model of the vault, which this version does not read"
+    assert!(
+        matches!(error, RestoreError::SchemaMismatch { .. }),
+        "{error:?}"
     );
+    assert!(error.to_string().contains("tables are not rung"));
     assert_eq!(
         std::fs::read_dir(dir.path()).expect("lists").count(),
         0,
         "nothing was written"
     );
+}
+
+#[test]
+fn every_restore_verifies_the_accumulator_and_preserves_the_existing_target_on_failure() {
+    use centraid_vault::backup::store::Outgoing;
+    use centraid_vault::backup::tree::{self, Node};
+    let rig = Rig::new("bad-accumulator");
+    rig.grow(20, "records");
+    let store = MemoryStore::new("desk");
+    let taken = back_up(&rig, &[&store], T0);
+    let mut root = tree::root_of(&rig.state, &taken.root).expect("root");
+    root.db_accumulator[0] ^= 1;
+    let object = Node::Root(Box::new(root))
+        .seal(&rig.keys)
+        .expect("sealed root");
+    let name = object.name;
+    store
+        .bundle(&[Outgoing::of(name, object.object)])
+        .expect("stores");
+    let restore = Restore::open(&rig.keys, &[&store], &name).expect("opens root");
+    let dir = tempfile::tempdir().expect("directory");
+    let target = dir.path().join("vault.db");
+    std::fs::write(&target, b"existing member vault").expect("existing file");
+    let error = restore.records(&target).expect_err("accumulator mismatch");
+    assert!(error.to_string().contains("db_accumulator"));
+    assert_eq!(
+        std::fs::read(&target).expect("existing file"),
+        b"existing member vault"
+    );
+    assert!(!restore::partial_checkpoint_path(&target).exists());
+}
+
+#[test]
+fn a_newer_schema_is_refused_before_creating_a_partial_target() {
+    use centraid_vault::backup::store::Outgoing;
+    use centraid_vault::backup::tree::{self, Node};
+    let rig = Rig::new("newer-schema");
+    let store = MemoryStore::new("desk");
+    let taken = back_up(&rig, &[&store], T0);
+    let mut root = tree::root_of(&rig.state, &taken.root).expect("root");
+    root.user_version += 1;
+    let object = Node::Root(Box::new(root)).seal(&rig.keys).expect("root");
+    let name = object.name;
+    store
+        .bundle(&[Outgoing::of(name, object.object)])
+        .expect("stores");
+    let restore = Restore::open(&rig.keys, &[&store], &name).expect("opens");
+    let dir = tempfile::tempdir().expect("directory");
+    assert!(matches!(
+        restore.records(&dir.path().join("vault.db")),
+        Err(restore::RestoreError::NewerBuild { .. })
+    ));
+    assert_eq!(std::fs::read_dir(dir.path()).expect("directory").count(), 0);
+}
+
+#[test]
+fn intact_sqlite_pages_with_a_missing_host_row_are_refused() {
+    let rig = Rig::new("semantic-orphan");
+    let id = common::insert_note(rig.vault(), "must have a host").expect("note");
+    let raw = rig.raw();
+    raw.pragma_update(None, "foreign_keys", false)
+        .expect("foreign keys");
+    raw.execute(
+        "DELETE FROM note WHERE id=?1",
+        [centraid_vault::id::parse_id_bytes(&id).expect("id")],
+    )
+    .expect("delete host");
+    drop(raw);
+    let store = MemoryStore::new("desk");
+    rig.pair(&store);
+    let taken = rig.snapshot(T0);
+    let restore = Restore::open(&rig.keys, &[&store], &taken.root.name).expect("opens");
+    let dir = tempfile::tempdir().expect("directory");
+    let target = dir.path().join("vault.db");
+    let error = restore.records(&target).expect_err("missing host");
+    assert!(error.to_string().contains("semantic"));
+    assert!(!target.exists());
+}
+
+struct InterruptingStore {
+    inner: MemoryStore,
+    remaining: std::cell::Cell<Option<usize>>,
+    fetched: std::cell::RefCell<Vec<Name>>,
+    generated_leaves: Option<(sealed::BackupKeys, BTreeMap<Name, u64>)>,
+}
+impl Store for InterruptingStore {
+    fn gateway_id(&self) -> &str {
+        self.inner.gateway_id()
+    }
+    fn incarnation(&self) -> Result<[u8; 16], centraid_vault::backup::store::StoreError> {
+        self.inner.incarnation()
+    }
+    fn exists(
+        &self,
+        names: &[Name],
+    ) -> Result<Vec<Name>, centraid_vault::backup::store::StoreError> {
+        self.inner.exists(names)
+    }
+    fn bundle(
+        &self,
+        parts: &[centraid_vault::backup::store::Outgoing],
+    ) -> Result<
+        Vec<(Name, centraid_vault::backup::store::FrameAnswer)>,
+        centraid_vault::backup::store::StoreError,
+    > {
+        self.inner.bundle(parts)
+    }
+    fn get(
+        &self,
+        name: &Name,
+        sink: &mut dyn std::io::Write,
+    ) -> Result<u64, centraid_vault::backup::store::StoreError> {
+        if let Some(left) = self.remaining.get() {
+            if left == 0 {
+                return Err(centraid_vault::backup::store::StoreError::Unreachable(
+                    "interrupted".into(),
+                ));
+            }
+            self.remaining.set(Some(left - 1));
+        }
+        self.fetched.borrow_mut().push(*name);
+        if let Some((keys, leaves)) = &self.generated_leaves
+            && let Some(first) = leaves.get(name)
+        {
+            let object = sealed::seal_records(keys, &synthetic_range_leaf(*first))
+                .expect("generated leaf")
+                .object;
+            sink.write_all(&object)?;
+            return Ok(object.len() as u64);
+        }
+        self.inner.get(name, sink)
+    }
+    fn head(
+        &self,
+    ) -> Result<
+        Option<centraid_vault::backup::store::Head>,
+        centraid_vault::backup::store::StoreError,
+    > {
+        self.inner.head()
+    }
+    fn set_head(
+        &self,
+        name: &Name,
+        prev: Option<&Name>,
+        at: u64,
+        writes: u64,
+    ) -> Result<centraid_vault::backup::store::Head, centraid_vault::backup::store::StoreError>
+    {
+        self.inner.set_head(name, prev, at, writes)
+    }
+    fn snapshots(
+        &self,
+    ) -> Result<
+        Vec<centraid_vault::backup::store::SnapshotEntry>,
+        centraid_vault::backup::store::StoreError,
+    > {
+        self.inner.snapshots()
+    }
+    fn list(
+        &self,
+        after: Option<&Name>,
+        limit: usize,
+    ) -> Result<
+        Vec<centraid_vault::backup::store::ObjectEntry>,
+        centraid_vault::backup::store::StoreError,
+    > {
+        self.inner.list(after, limit)
+    }
+    fn delete(
+        &self,
+        names: &[Name],
+        root: Option<&Name>,
+    ) -> Result<centraid_vault::backup::store::Deleted, centraid_vault::backup::store::StoreError>
+    {
+        self.inner.delete(names, root)
+    }
+    fn held(
+        &self,
+        after: Option<&Name>,
+        limit: usize,
+    ) -> Result<
+        Vec<centraid_vault::backup::store::HeldEntry>,
+        centraid_vault::backup::store::StoreError,
+    > {
+        self.inner.held(after, limit)
+    }
+    fn undo(
+        &self,
+        names: Option<&[Name]>,
+    ) -> Result<u64, centraid_vault::backup::store::StoreError> {
+        self.inner.undo(names)
+    }
+}
+
+#[test]
+fn interrupted_records_restore_resumes_after_the_last_durable_batch() {
+    let rig = Rig::new("resume-ranges");
+    for i in 0..3 {
+        common::insert_note_with(
+            rig.vault(),
+            &format!("large {i}"),
+            &"large records body ".repeat(150_000),
+        )
+        .expect("note");
+    }
+    let store = MemoryStore::new("desk");
+    let taken = back_up(&rig, &[&store], T0);
+    let interrupted = InterruptingStore {
+        inner: store.clone(),
+        remaining: std::cell::Cell::new(None),
+        fetched: std::cell::RefCell::new(Vec::new()),
+        generated_leaves: None,
+    };
+    let restore = Restore::open(&rig.keys, &[&interrupted], &taken.root.name).expect("opens");
+    let ranges = centraid_vault::backup::tree::ranges_of(&restore, &restore.root).expect("ranges");
+    assert!(ranges.len() > 64);
+    interrupted.fetched.borrow_mut().clear();
+    interrupted.remaining.set(Some(64));
+    let dir = tempfile::tempdir().expect("directory");
+    let target = dir.path().join("vault.db");
+    assert!(restore.records(&target).is_err());
+    assert!(!target.exists());
+    assert!(restore::partial_checkpoint_path(&target).exists());
+    interrupted.remaining.set(None);
+    interrupted.fetched.borrow_mut().clear();
+    restore.records(&target).expect("resumes");
+    let requested = interrupted.fetched.borrow().clone();
+    let completed = ranges[..64]
+        .iter()
+        .map(|r| r.name)
+        .collect::<std::collections::BTreeSet<_>>();
+    let remaining = ranges[64..]
+        .iter()
+        .map(|r| r.name)
+        .collect::<std::collections::BTreeSet<_>>();
+    for name in completed.difference(&remaining) {
+        assert!(
+            !requested.contains(name),
+            "completed range was downloaded twice"
+        );
+    }
+    assert!(!restore::partial_checkpoint_path(&target).exists());
+    let opened = Vault::open(&target).expect("opens");
+    assert_eq!(
+        dump(&opened).expect("dump"),
+        dump(rig.vault()).expect("source")
+    );
+}
+
+#[test]
+fn adopted_records_seed_incremental_tags_without_another_gateway_read() {
+    use centraid_vault::backup::{snapshot, state::DeviceState, tree, wal};
+    let rig = Rig::new("adopt-baseline");
+    rig.grow(40, "records");
+    rig.add_original(b"original");
+    let store = MemoryStore::new("desk");
+    let taken = back_up(&rig, &[&store], T0);
+    let restore = Restore::open(&rig.keys, &[&store], &taken.root.name).expect("root");
+    let dir = tempfile::tempdir().expect("directory");
+    let partial = dir.path().join("incoming.db");
+    let target = dir.path().join("vault.db");
+    restore.records(&partial).expect("records");
+    let state = DeviceState::open_beside(&target).expect("state");
+    assert!(snapshot::record_restored_disk_mark(&partial, &state).is_err());
+    let fetches = store.fetches();
+    let source = DeviceState::open_beside(&partial).expect("verified metadata");
+    restore::adopt_baseline(&rig.keys, &restore.root_ref, &source, &state, &partial)
+        .expect("baseline");
+    assert_eq!(store.fetches(), fetches);
+    std::fs::rename(&partial, &target).expect("installs");
+    snapshot::record_restored_disk_mark(&target, &state).expect("mark");
+    let probe = centraid_vault::testdoor::backup_open_probe(&target);
+    let vault = Vault::open(&target).expect("opens");
+    assert_eq!(probe.load(std::sync::atomic::Ordering::Relaxed), 0);
+    vault.close().expect("closes after deriving index");
+    let vault = Vault::open(&target).expect("reopens adopted vault");
+    assert_eq!(probe.load(std::sync::atomic::Ordering::Relaxed), 0);
+    let mut expected_dirty = state.dirty_ranges().expect("dirty ranges");
+    let tail = wal::frames_after(&target, state.wal_position().expect("position")).expect("tail");
+    expected_dirty.extend(tail.ranges);
+    let opened = snapshot::take_streaming(
+        &vault,
+        &rig.keys,
+        &state,
+        &store,
+        snapshot::Options::at(T0 + 1),
+    )
+    .expect("derived index changes");
+    assert!(!opened.full);
+    assert_eq!(opened.ranges_read, expected_dirty.len() as u64);
+    let quiet = snapshot::take_streaming(
+        &vault,
+        &rig.keys,
+        &state,
+        &store,
+        snapshot::Options::at(T0 + 2),
+    )
+    .expect("quiet");
+    assert!(!quiet.full);
+    assert_eq!(quiet.ranges_read, 0);
+    common::insert_note(&vault, "first edit after restore").expect("edit");
+    let next = snapshot::take_streaming(
+        &vault,
+        &rig.keys,
+        &state,
+        &store,
+        snapshot::Options::at(T0 + 3),
+    )
+    .expect("incremental edit");
+    assert!(!next.full);
+    assert_eq!(next.range_leaves_read, 1);
+    assert_ne!(
+        tree::root_of(&state, &next.root)
+            .expect("root")
+            .db_accumulator,
+        restore.root.db_accumulator
+    );
+    let verified = dir.path().join("verified.db");
+    Restore::open(&rig.keys, &[&store], &next.root.name)
+        .expect("incremental root")
+        .records(&verified)
+        .expect("derived and member edits verify against the updated accumulator");
+    let checked = Vault::open(&verified).expect("verified vault");
+    assert_eq!(
+        dump(&checked).expect("restored"),
+        dump(&vault).expect("adopted")
+    );
+}
+
+fn synthetic_range_leaf(first: u64) -> Vec<u8> {
+    use centraid_vault::backup::tree::{LEAF_RANGES, Node, RANGE_BYTES, RangeLeaf};
+    Node::Leaf(RangeLeaf {
+        first,
+        ranges: (0..LEAF_RANGES)
+            .map(|offset| {
+                let mut name = [0; 32];
+                name[..8].copy_from_slice(&(first + offset as u64).to_be_bytes());
+                name[31] = 1;
+                sealed::RecordsRef {
+                    name: Name::from_bytes(name),
+                    digest: sealed::Digest::of(&name),
+                    len: RANGE_BYTES as u32,
+                    profile: sealed::EncodingProfile::Raw,
+                }
+            })
+            .collect(),
+    })
+    .encode()
+}
+
+#[test]
+fn the_largest_range_tree_is_walked_with_one_leaf_and_bounded_batches() {
+    use centraid_vault::backup::store::Outgoing;
+    use centraid_vault::backup::tree::{self, Node, RangeBranch, Root};
+    let keys = sealed::BackupKeys::from_root(&[7; 32], &[42; 32]);
+    let inner = MemoryStore::new("max-range-tree");
+    let mut generated = BTreeMap::new();
+    let mut leaves = Vec::new();
+    for index in 0..tree::LEAF_RANGES {
+        let first = (index * tree::LEAF_RANGES) as u64;
+        let leaf = sealed::seal_records(&keys, &synthetic_range_leaf(first)).expect("leaf");
+        generated.insert(leaf.name, first);
+        leaves.push(leaf.records_reference().expect("reference"));
+    }
+    let branch = sealed::seal_records(&keys, &Node::Branch(RangeBranch { leaves }).encode())
+        .expect("branch");
+    let mut entries = (0_u64..5000)
+        .map(|index| tree::BlobSetItem {
+            h: PlaintextHash::of(&index.to_be_bytes()),
+            size: index,
+        })
+        .collect::<Vec<_>>();
+    entries.sort_by_key(|entry| entry.h);
+    let mut blob_nodes = Vec::new();
+    let blobs = tree::build_blobs(&keys, &entries, &mut blob_nodes).expect("blobs");
+    let blob_node_count = blob_nodes.len();
+    for batch in blob_nodes.chunks(32) {
+        inner
+            .bundle(
+                &batch
+                    .iter()
+                    .map(|node| Outgoing::of(node.sealed.name, node.sealed.object.clone()))
+                    .collect::<Vec<_>>(),
+            )
+            .expect("blob metadata");
+    }
+    drop(blob_nodes);
+    let root = sealed::seal_records(
+        &keys,
+        &Node::Root(Box::new(Root {
+            writes: 1,
+            user_version: 1,
+            page_size: 4096,
+            page_count: (tree::LEAF_RANGES * tree::LEAF_RANGES) as u64 * tree::RANGE_BYTES as u64
+                / 4096,
+            schema_digest: [0; 32],
+            taken_at_ms: T0,
+            db_accumulator: [0; 32],
+            range_root: branch.records_reference().expect("branch ref"),
+            blob_set_root: blobs,
+            parent_root: None,
+            ancestors: Vec::new(),
+        }))
+        .encode(),
+    )
+    .expect("root");
+    let name = root.name;
+    inner
+        .bundle(&[
+            Outgoing::of(root.name, root.object),
+            Outgoing::of(branch.name, branch.object),
+        ])
+        .expect("metadata");
+    let store = InterruptingStore {
+        inner,
+        remaining: std::cell::Cell::new(None),
+        fetched: std::cell::RefCell::new(Vec::new()),
+        generated_leaves: Some((keys.clone(), generated)),
+    };
+    let restore = Restore::open(&keys, &[&store], &name).expect("lazy root");
+    assert_eq!(store.fetched.borrow().len(), 2);
+    let mut ranges = 0;
+    let mut batches = 0;
+    let mut maximum = 0;
+    restore
+        .visit_range_batches(&mut |first, references| {
+            assert_eq!(first, ranges);
+            assert!(references.len() <= 64);
+            ranges += references.len() as u64;
+            batches += 1;
+            maximum = maximum.max(restore.cached_range_metadata_bytes());
+            Ok(())
+        })
+        .expect("bounded walk");
+    assert_eq!(ranges, 1024 * 1024);
+    assert_eq!(batches, 1024 * 16);
+    assert_eq!(store.fetched.borrow().len(), 1024 + 2);
+    assert!(maximum < 256 * 1024, "retained metadata: {maximum}");
+    assert!(maximum + 2 * tree::MAX_NODE_PLAINTEXT_BYTES < 512 * 1024);
+    let retained = restore.cached_range_metadata_bytes();
+    let mut visited = 0;
+    let stats = restore
+        .visit_entries(&mut |entry| {
+            assert_eq!(entry, entries[visited]);
+            visited += 1;
+            assert_eq!(restore.cached_range_metadata_bytes(), retained);
+            Ok(())
+        })
+        .expect("sorted bounded blob walk");
+    assert_eq!(visited, entries.len());
+    assert_eq!(stats.blob_count, entries.len() as u64);
+    assert_eq!(
+        stats.total_bytes,
+        entries.iter().map(|entry| entry.size).sum::<u64>()
+    );
+    assert_eq!(store.fetched.borrow().len(), 1024 + 2 + blob_node_count);
 }

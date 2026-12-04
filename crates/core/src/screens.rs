@@ -54,23 +54,18 @@ fn room_export_bytes(dir: &std::path::Path) -> std::io::Result<u64> {
 }
 
 fn room_export_over_budget(
-    staging: &centraid_vault::backup::staging::Staging,
     blob_staging_dir: &std::path::Path,
     export_dir: &std::path::Path,
     additional: u64,
     ceiling: u64,
 ) -> bool {
-    let Ok(staged) = room_export_bytes(staging.root()) else {
-        return true;
-    };
     let Ok(exports) = room_export_bytes(export_dir) else {
         return true;
     };
     let Ok(blob_staging) = room_export_bytes(blob_staging_dir) else {
         return true;
     };
-    staged
-        .saturating_add(blob_staging)
+    blob_staging
         .saturating_add(exports)
         .saturating_add(additional)
         > ceiling
@@ -454,18 +449,11 @@ impl ScreenCtx for HandleState {
                 .parent()
                 .unwrap_or(staging.as_path())
                 .join("room-exports");
-            let budget_staging =
-                self.plane()
-                    .staging()
-                    .map_err(|_| crate::error::CoreError::Unavailable {
-                        reason: "the vault staging area is unavailable".to_owned(),
-                    })?;
             if room_export_over_budget(
-                &budget_staging,
                 &staging,
                 &export_dir,
                 u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-                self.plane().budget(),
+                self.plane().export_budget(),
             ) {
                 return Err(crate::error::CoreError::Unavailable {
                     reason: "the vault staging area is full".to_owned(),
@@ -529,20 +517,13 @@ impl ScreenCtx for HandleState {
                 .parent()
                 .unwrap_or(staging.as_path())
                 .join("room-exports");
-            let budget_staging =
-                self.plane()
-                    .staging()
-                    .map_err(|_| crate::error::CoreError::Unavailable {
-                        reason: "the vault staging area is unavailable".to_owned(),
-                    })?;
             // The ordinary archive is already counted in `used`; this extra reservation accounts
             // for its private copy until the ordinary staging file is removed below.
             if room_export_over_budget(
-                &budget_staging,
                 &staging,
                 &export_dir,
                 source_size,
-                self.plane().budget(),
+                self.plane().export_budget(),
             ) {
                 return Err(crate::error::CoreError::Unavailable {
                     reason: "the vault staging area is full".to_owned(),
@@ -1866,7 +1847,6 @@ mod room_export_budget_tests {
     use super::{
         HeldContent, ScreenCtx, read_held_bounded, room_export_budget_lock, room_export_over_budget,
     };
-    use centraid_vault::backup::staging::Staging;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1901,16 +1881,13 @@ mod room_export_budget_tests {
     #[test]
     fn private_exports_share_the_plane_budget_and_release_it_on_cleanup() {
         let root = tempfile::tempdir().expect("tempdir");
-        let staging_dir = root.path().join("vault.staging");
         let blob_staging_dir = root.path().join("vault.exports");
         let export_dir = root.path().join("room-exports");
         std::fs::create_dir_all(&export_dir).expect("export dir");
         std::fs::create_dir_all(&blob_staging_dir).expect("blob staging dir");
-        let staging = Staging::open(&staging_dir, 10).expect("staging");
 
         std::fs::write(export_dir.join("one.tmp"), b"12345").expect("private export");
         assert!(room_export_over_budget(
-            &staging,
             &blob_staging_dir,
             &export_dir,
             6,
@@ -1918,7 +1895,6 @@ mod room_export_budget_tests {
         ));
         std::fs::remove_file(export_dir.join("one.tmp")).expect("cleanup");
         assert!(!room_export_over_budget(
-            &staging,
             &blob_staging_dir,
             &export_dir,
             10,
@@ -1927,9 +1903,8 @@ mod room_export_budget_tests {
 
         // `export.zip` remains in ordinary staging until its adopted copy is complete, so the
         // requested extra reservation must count both copies at once.
-        std::fs::write(staging_dir.join("export.zip"), b"123456").expect("archive source");
+        std::fs::write(blob_staging_dir.join("export.zip"), b"123456").expect("archive source");
         assert!(room_export_over_budget(
-            &staging,
             &blob_staging_dir,
             &export_dir,
             6,
@@ -1940,22 +1915,19 @@ mod room_export_budget_tests {
     #[test]
     fn concurrent_private_exports_cannot_both_spend_the_same_remaining_budget() {
         let root = tempfile::tempdir().expect("tempdir");
-        let staging_dir = root.path().join("vault.staging");
         let blob_staging_dir = root.path().join("vault.exports");
         let export_dir = root.path().join("room-exports");
         std::fs::create_dir_all(&export_dir).expect("export dir");
         std::fs::create_dir_all(&blob_staging_dir).expect("blob staging dir");
-        let staging = Arc::new(Staging::open(&staging_dir, 8).expect("staging"));
         let accepted = Arc::new(AtomicUsize::new(0));
         let mut workers = Vec::new();
         for index in 0..2 {
-            let staging = Arc::clone(&staging);
             let accepted = Arc::clone(&accepted);
             let dir = export_dir.clone();
             let blob_dir = blob_staging_dir.clone();
             workers.push(std::thread::spawn(move || {
                 let _guard = room_export_budget_lock();
-                if !room_export_over_budget(&staging, &blob_dir, &dir, 5, 8) {
+                if !room_export_over_budget(&blob_dir, &dir, 5, 8) {
                     std::fs::write(dir.join(format!("{index}.tmp")), b"12345")
                         .expect("private export");
                     accepted.fetch_add(1, Ordering::SeqCst);
@@ -1973,7 +1945,7 @@ mod room_export_budget_tests {
         let root = tempfile::tempdir().expect("tempdir");
         let path = root.path().join("vault.db");
         let handle =
-            crate::Core::open(crate::CoreConfig::new(&path).with_staging_ceiling(5)).expect("core");
+            crate::Core::open(crate::CoreConfig::new(&path).with_export_ceiling(5)).expect("core");
         handle
             .open_own_bytes(root.path().join("vault.bytes"))
             .expect("byte store");
@@ -1997,7 +1969,7 @@ mod room_export_budget_tests {
         let path = root.path().join("vault.db");
         let bytes = root.path().join("vault.bytes");
         let open = || {
-            let handle = crate::Core::open(crate::CoreConfig::new(&path).with_staging_ceiling(5))
+            let handle = crate::Core::open(crate::CoreConfig::new(&path).with_export_ceiling(5))
                 .expect("core");
             handle.open_own_bytes(&bytes).expect("byte store");
             handle

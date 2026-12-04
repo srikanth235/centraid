@@ -129,6 +129,8 @@ message StageRequest {
     // The shell's read broke or its task was cancelled after `begin`: the
     // session and its partial bytes are dropped.
     StageAbort abort = 4;
+    StageFailure failure = 6;
+    StagePause pause = 7;
   }
 }
 
@@ -143,9 +145,8 @@ message StageBegin {
   //
   // 0 is "not known" (#1080) — an operating system's library does not always
   // say how long an item is before it is read — and the session then takes
-  // what arrives: the bytes stream to a file, never into memory, and the
-  // sealing that runs beside an item from the library stops at the spool's
-  // budget and leaves the item to be asked for again (`NeedBytes`).
+  // what arrives. Owned bytes stream to their store; library bytes are hashed
+  // and sealed through the bounded in-memory pipeline without a second file.
   uint64 byte_size = 2;
   // WHERE THESE BYTES LIVE ON THIS PHONE (#1080 ruling 6). Unspecified is
   // OWNED. See `StageSource`.
@@ -173,6 +174,19 @@ message StageBegin {
   string export_job_id = 8;
   string export_photo_id = 9;
   bytes export_hash = 10;
+  string source_key = 11;
+  string version_token = 12;
+  string paired_role = 13;
+  uint64 resume_offset = 14;
+  bytes resume_prefix = 15;
+  bytes resume_boundary = 16;
+  optional sint32 capture_offset_min = 17;
+  optional double capture_latitude = 18;
+  optional double capture_longitude = 19;
+  // The core's cursor lane; zero leaves ordinary one-file staging unchanged.
+  uint32 stream_lane = 20;
+  // Yield at a complete 4 MiB boundary after this many bytes; zero runs to EOF.
+  uint64 quantum_bytes = 21;
 }
 
 // WHERE STAGED BYTES LIVE ON THIS PHONE (#1080 ruling 6).
@@ -185,9 +199,8 @@ enum StageSource {
   // derivative. The core keeps the plaintext as a file named by its hash.
   STAGE_SOURCE_OWNED = 1;
   // The operating system's library holds the bytes, under `os_ref`. The core
-  // hashes them and, when a gateway is paired and the spool has room, seals
-  // them into the spool in the same stream (#1080, the root's ruling A8); it
-  // keeps no plaintext copy.
+  // hashes them and seals admitted chunks directly to the paired gateway in
+  // the same stream; it keeps no plaintext copy.
   STAGE_SOURCE_OS_LIBRARY = 2;
   // One OS original streamed into a core-owned whole-vault ZIP job. It is
   // hashed and checked against that job's snapshot, never stored in ByteStore.
@@ -213,6 +226,25 @@ message StageAbort {
   string staging_id = 1;
 }
 
+message StagePause {
+  // Retains the session, sequence and hash frontier at a complete chunk boundary.
+  string staging_id = 1;
+}
+
+message StageFailure {
+  string source_key = 1;
+  string version_token = 2;
+  string paired_role = 3;
+  Reason reason = 4;
+  bytes content_hash = 5;
+
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_UNAVAILABLE = 1;
+    REASON_CLOUD_ONLY = 2;
+  }
+}
+
 message StageResponse {
   oneof kind {
     StageBegun begun = 1;
@@ -230,6 +262,7 @@ message StageBegun {
   // The chunk ceiling this core accepts, so the sender's split and the
   // assembler's agree before the first frame rather than at the first refusal.
   uint64 chunk_bytes = 2;
+  uint64 resume_offset = 3;
 }
 
 message StageChunked {

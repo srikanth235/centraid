@@ -12,7 +12,7 @@
   - `restore-drill` runs every `restore_drill` integration test by name, so the narrowed `test` leaves those binaries out.
   - `registry` runs `crates/domain`'s `kind_action_registry` and `read_registry` tests by name: a kind missing a promise, an action with no inverse and no confirm class, a screen-only action, and a read with a full scan, a temp B-tree outside the allowlist, a sealed column, no cursor or a table it did not declare each fail there.
 - **`pr`** adds `buf`, `deny`, `ci-policy`, `release-build`, `sites` (runs when `docs/**`, `contracts/schema/**`, or `scripts/*-site/**` changed; always runs in `nightly` and `release`), `design`, `design-render` (every light board in headless Chrome; needs Chrome or Chromium), `lockfile`, `prompt-injection`, `model-record` and `fault-door`. Its `test` runs the whole workspace plus doctests. CI runs this profile.
-- **`nightly`** adds `device-lanes`. They need a runner with devices (`CENTRAID_DEVICE_RUNNER=1`) and are a loud `SKIP` elsewhere.
+- **`nightly`** adds `device-lanes` and `backup-volume`. The device lanes need a runner with devices (`CENTRAID_DEVICE_RUNNER=1`) and are a loud `SKIP` elsewhere. `cargo xtask gate --profile nightly --lane backup-volume` runs the ignored Rust `centraid-core` volume tests without a device runner; they prove data and work counts, never elapsed seconds.
 - **`release`** adds `artifact-identity` and `prebuilt-core-required`.
 - **`mobile-jvm`** is one step and is not a superset of anything: it builds `centraid-core-ffi`, runs `./gradlew mobileJvm`, then the `design` drift check. It does not compile Compose or touch a device; see [mobile](mobile.md).
 - `--lane <name>` runs one step, or one device lane. A name that matches nothing is an error.
@@ -50,7 +50,7 @@ All of them are counts or sizes, and all only fall.
 - **`contracts/ledgers/library-size.json`**: the prebuilt core's stripped size per ABI. A `null` gates nothing.
 - **`contracts/ledgers/query-plans.json`**: the statements allowed to scan a big table or sort a paged read. `crates/domain/tests/read_registry.rs` reads it.
 - The `ledgers` step compares each ledger with its copy at the merge base. A risen number is a finding, and so is a removed one. A gate run never writes a ledger.
-- **The backup staging area's byte budget**, in `crates/vault/src/backup/staging.rs`: 512 MiB or a tenth of the free space, whichever is smaller. It is code, and tests assert on its bytes.
+- **The backup streaming memory limit**, in `crates/vault/src/backup/content.rs`: at most 16 MiB across the phone's pipeline, with reserved memory for native readers. Backup does not spool SQLite ranges or sealed uploads to disk.
 
 ## Fix the code, not the check
 

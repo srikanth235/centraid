@@ -486,7 +486,7 @@ pub fn rebuild_catalog(shared: &Shared) -> Result<RebuildReport, Fault> {
                             name: *name,
                             digest: *digest,
                             size: *size,
-                            stored_at_ms: now_ms,
+                            created_at_ms: now_ms,
                             hold,
                             damaged_at_ms: (!*intact).then_some(now_ms),
                         },

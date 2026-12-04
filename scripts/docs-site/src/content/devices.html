@@ -6,7 +6,7 @@
           having it. <b>Your phone holds the vault</b>: the one copy anything writes to, and the
           only device that holds its keys. <b>Gateways</b> — any machine you control running
           <code>centraid-gateway</code>, the laptop at home, a VPS, a NAS — keep sealed copies they
-          cannot open, reached straight over HTTPS with no relay service to subscribe to. This
+          cannot open, reached over authenticated iroh QUIC. Each vault pairs with one gateway in v0. This
           chapter is that arrangement, wire by wire.
         </p>
       </section>
@@ -41,7 +41,7 @@
             <p>
               <code>centraid-gateway serve</code> on a laptop, a spare machine or a VPS. It keeps
               sealed objects and a snapshot history per vault — no key, no plaintext, no schema —
-              and a phone may back up to several.
+              and each vault pairs with one gateway in v0.
             </p>
           </div>
         </div>
@@ -58,8 +58,7 @@
           <h2 class="r" style="--d: 0.06s">Every request names <em>its vault.</em></h2>
           <p class="lede r" style="--d: 0.12s">
             A gateway can keep the backups of several vaults — yours, a household member's — so no
-            request is ever "to the gateway": every route lives under <code>/v1/v/{vault}</code>,
-            where a vault's id is its identity public key, and the bearer token a request carries
+            request is ambiguous: each operation names the vault's identity public key, and the bearer token it carries
             was minted for that vault alone. A token for one vault opens nothing of another's, and an
             unknown vault gets the same refusal as a foreign token, so neither is an oracle.
           </p>
@@ -96,22 +95,20 @@
             Adding a gateway is a one-time QR: <code>centraid-gateway serve</code> prints one while
             nothing has paired, and <code>centraid-gateway pair</code> prints a fresh one beside a
             running <code>serve</code>. It carries the gateway's id, the addresses to dial, the
-            <b>pin</b> — the BLAKE3 hash of the gateway's certificate — and a secret that admits one
+            <b>identity</b> — its Ed25519 endpoint id — and a secret that admits one
             vault, once, within 24 hours. The gateway keeps only the secret's hash.
           </p>
           <p>
-            The phone — <b>Pair with your laptop</b> on the More sheet, or <b>Add a gateway</b> on
-            the Backup screen — scans it, dials the addresses in order, refuses any certificate whose
-            hash is not the pin, and trades the secret for a bearer token for its vault. No password,
+            The phone scans it from Backup, authenticates that gateway over iroh QUIC, proves its
+            vault key, and trades the one-time secret for a bearer token scoped to that vault. No password,
             no account, nothing reusable to intercept: a spent, an expired and an unknown secret all
             get the same refusal.
           </p>
           <p>
             Then you compare a <b>safety number</b> — 60 digits in 12 groups of 5, drawn by one
-            function on both screens from the vault's identity key and the certificate's pin. A
-            phone may pair with more than one gateway from the first day, each with its own QR, and
-            backs up to whichever it can reach; a second gateway somewhere else is your off-site
-            copy.
+            function on both screens from the vault and gateway identity keys. Each vault pairs
+            with one gateway in v0. Vault identities, writer epochs and authenticated checkpoint
+            lineage remain separate so takeover can fence an old phone without losing its local edits.
           </p>
         </div>
         <div class="term r" style="--d: 0.2s; margin-top: 24px; max-width: 720px">
@@ -122,8 +119,8 @@
               <code>centraid-gateway pair --data-dir ~/centraid-gateway</code>
             </div>
             <div class="out">
-              { "v": 2, "gw": "…", "addrs": ["192.168.1.20:8443", "laptop.local:8443"], "pin":
-              "…", "secret": "…", "exp_ms": … } # and the same text as a QR
+              { "v": 3, "gw": "…", "relay": "…", "addrs": ["192.168.1.20:45823"],
+              "secret": "…", "exp_ms": … } # and the same text as a QR
             </div>
             <div class="ln">
               <span class="p">$</span>
@@ -138,62 +135,15 @@
       <section class="dark" id="iroh">
         <div class="wrap">
           <p class="eyebrow r">§04 · connectivity</p>
-          <h2 class="r" style="--d: 0.06s">HTTPS to a machine you own, <em>no rented middleman.</em></h2>
-          <p class="lede r" style="--d: 0.12s">
-            Phone and gateway speak plain HTTPS, straight from one to the other. The gateway mints
-            its own certificate — ECDSA P-256, because Apple's TLS stack refuses an Ed25519 one — and
-            no certificate authority vouches for it: the phone trusts exactly the certificate whose
-            hash the pairing QR named. No relay, no push service, no sync fleet, no domain to buy.
-          </p>
-          <div class="steps r" style="--d: 0.16s; max-width: 880px">
-            <div class="step">
-              <span class="dot">1</span>
-              <div>
-                <h3>LAN first</h3>
-                <p>
-                  At home the phone finds its gateway on the local network — <code>serve</code>
-                  advertises itself over Bonjour — and keeps the last addresses that answered, so an
-                  upload the system runs in the background needs no lookup. Away from home a gateway
-                  works at any address the phone can dial directly: a VPS, a name on your own VPN.
-                  Nothing punches holes through NATs and nothing relays; a gateway the phone cannot
-                  reach is one it waits for.
-                </p>
-              </div>
-            </div>
-            <div class="step">
-              <span class="dot">2</span>
-              <div>
-                <h3>HTTPS because of the iPhone</h3>
-                <p>
-                  An iPhone keeps uploading for a suspended app only through the system's background
-                  upload session, and that session speaks HTTPS. So the phone seals what it backs up
-                  into a bounded spool and hands the files to the system, which uploads them while
-                  the app sleeps — under the cellular allowance you set — and wakes it to record
-                  each acknowledgement. Android moves them in its own background windows.
-                </p>
-              </div>
-            </div>
-            <div class="step">
-              <span class="dot">3</span>
-              <div>
-                <h3>One version, in the path</h3>
-                <p>
-                  Every route lives under <code>/v2</code> and a pairing QR carries <code>v: 2</code>;
-                  a phone refuses a QR it cannot read, and a change that breaks a route is
-                  <code>/v3</code>. No negotiation, no fallback — and every refusal is a typed code
-                  the phone turns into its own sentence, never a bare status it has to guess at.
-                </p>
-              </div>
-            </div>
+          <h2 class="r" style="--d: 0.06s">iroh QUIC to <em>your authenticated gateway.</em></h2>
+          <div class="prose r" style="--d: 0.12s">
+            <p>The phone authenticates the gateway's identity over iroh QUIC. LAN discovery supplies address hints, and direct connectivity is preferred. The gateway's relay configuration determines the available fallback path.</p>
+            <p>Records and eligible previews may travel over a public relay while heavy originals wait for a direct path. The phone re-evaluates the selected path and transfer rules between bundles.</p>
+            <p>Both native apps run the Rust engine in their foreground and background windows. SQLite ranges and file chunks stream through bounded memory; there is no ciphertext disk spool or OS-owned upload handoff.</p>
           </div>
-          <p class="note r" style="--d: 0.24s; margin-top: 16px">
-            A proxy that terminates TLS in front of a gateway presents its own certificate, and the
-            phone refuses it; a port forward or a TCP pass-through is fine.
-          </p>
         </div>
       </section>
 
-      <!-- §05 ONE WRITER -->
       <section class="sec wrap" id="replica">
         <p class="eyebrow r">§05 · one writer</p>
         <h2 class="r" style="--d: 0.06s">Offline, <em>without a second writer.</em></h2>
@@ -290,23 +240,24 @@
         <h2 class="r" style="--d: 0.06s">Native on both platforms, <em>and the vault itself.</em></h2>
         <div class="prose r" style="--d: 0.12s">
           <p>
-            The phone app is native on iOS and Android — SwiftUI and Jetpack Compose views over one
-            Kotlin Multiplatform module and the Rust core, linked through a C interface. The core
+            The phone app is native on iOS and Android — SwiftUI and Jetpack Compose views over the same
+            Rust core, linked through its C interface. The core
             holds the vault; the views draw what it answers. Every first-party app is a native
             screen, and everything works in airplane mode, because the vault every screen reads is on
             the phone.
           </p>
           <p>
-            The backup runs on its own. Each <b>pass</b> prepares — a snapshot when one is due, then
-            everything no gateway has confirmed, sealed into a bounded spool — moves it to a
-            reachable gateway, and settles what was acknowledged. Your transfer rule decides what
-            may cross a metered link: by default no original does, and a video's original never
-            does; thumbnails and previews always go first, because they are the grid.
+            The backup runs in two independent planes. Records publish changed SQLite ranges,
+            while files stream in bounded chunks without a disk spool. Your transfer rule controls
+            file eligibility between bundles. Standalone videos and video Note or Document assets
+            wait on metered links; Live Photo motion follows its photo rule. Previews have priority
+            over originals, and a pending large file does not block a new records checkpoint.
           </p>
           <p>
             Two touches earn a mention. <b>Backed up</b> means a gateway acknowledged it — the Backup
             screen and the line on Home never claim more. And <b>Free up space</b> offers only
-            originals a gateway has acknowledged and no kept album holds, then hands them to the
+            originals whose latest metadata and all required files are acknowledged, subject to age
+            and kept-album rules, then hands them to the
             system's own delete confirmation; the photo stays in Centraid's grid with its thumbnail,
             and its original comes back from a gateway when you open it.
           </p>

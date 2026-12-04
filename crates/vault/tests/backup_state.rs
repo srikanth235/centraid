@@ -1,12 +1,11 @@
-//! The device state and the staging area (spec §6.1, §6.4, #1209, L4): the schema, every
-//! constraint the code states written with raw SQL, and the crash a rename leaves behind.
-//! Counts and rows, never durations.
-
-use centraid_media::sealed::{Class, Digest, EncodingProfile, Name, PlaintextHash, Ref};
+use centraid_media::sealed::{BlobManifest, CHUNK_BYTES, Name, PlaintextHash};
 use centraid_vault::backup::PlaneError;
-use centraid_vault::backup::staging::{self, Staging};
+use centraid_vault::backup::content::{
+    MEMORY_LIMIT_BYTES, MemoryBudget, RUST_PIPELINE_BYTES, SEAL_RESERVATION_BYTES,
+};
 use centraid_vault::backup::state::{
-    Device, DeviceState, Gateway, GatewayNotesRecord, LocalBytes, LocalSource, STATE_APPLICATION_ID,
+    Device, DeviceState, DiscoveryCandidate, Gateway, GatewayNotesRecord, LocalBytes, LocalSource,
+    PartialIngest, STATE_APPLICATION_ID, WalPosition,
 };
 use rusqlite::Connection;
 
@@ -40,262 +39,177 @@ fn refused(connection: &Connection, sql: &str, params: impl rusqlite::Params) ->
     })
 }
 
+fn memory_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().expect("memory assertions serialize one phone")
+}
+
 #[test]
-fn the_device_state_keeps_pending_discovery_removals() {
+fn cbs3_has_one_founding_rung_and_no_disk_spool_or_upload_ref_tables() {
     let (_dir, state) = open();
     let connection = state.connection();
-    let mut tables: Vec<String> = connection
-        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+    let tables: std::collections::BTreeSet<String> = connection
+        .prepare("SELECT name FROM sqlite_schema WHERE type='table'")
         .expect("prepares")
         .query_map([], |row| row.get(0))
         .expect("lists")
         .collect::<rusqlite::Result<_>>()
         .expect("rows");
-    tables.sort();
-    assert_eq!(
-        tables,
-        [
-            "blob_chunk",
-            "device",
-            "dirty_range",
-            "discovery_removal",
-            "gateway",
-            "local_bytes",
-            "media_receipt",
-            "node",
-            "pinned_checkpoint",
-            "record_attempt",
-            "sqlite_sequence",
-            "staged",
-            "undone"
-        ],
-        "pairings, what each confirmed, the node cache, pinned checkpoints, staging, the device row, folded dirty ranges, undone names, local bytes and blob chunk refs"
-    );
-    assert!(!tables.iter().any(|table| table.contains("outbox")));
-    let (application_id, version): (i64, i64) = (
-        connection
-            .query_row("PRAGMA application_id", [], |row| row.get(0))
-            .expect("id"),
-        connection
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .expect("version"),
-    );
-    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 3));
-    assert_eq!(STATE_APPLICATION_ID, 0x4342_5332);
+    for required in [
+        "sync_meta",
+        "gateway",
+        "blob_state",
+        "blob_owner",
+        "blob_manifest_cache",
+        "partial_ingest",
+        "discovery_candidate",
+        "dirty_range",
+        "snapshot_range",
+        "snapshot_dirty",
+        "native_pause",
+        "pinned_checkpoint",
+    ] {
+        assert!(tables.contains(required), "missing {required}");
+    }
+    for obsolete in [
+        "staged",
+        "blob_chunk",
+        "media_receipt",
+        "record_attempt",
+        "device",
+    ] {
+        assert!(!tables.contains(obsolete), "obsolete {obsolete}");
+    }
+    let id: i64 = connection
+        .query_row("PRAGMA application_id", [], |row| row.get(0))
+        .expect("id");
+    let version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("version");
+    assert_eq!(id, STATE_APPLICATION_ID);
+    assert_eq!(id, 0x4342_5333);
+    assert_eq!(version, 1);
 }
 
 #[test]
-fn every_constraint_the_code_states_is_in_the_database_too() {
+fn every_gateway_constraint_is_enforced_with_raw_updates() {
     let (_dir, state) = open();
-    let c = state.connection();
     state.add_gateway(&paired(GATEWAY, 1)).expect("pairs");
-    let raw = [0xab_u8; 32];
-    let blob: &[u8] = &raw;
-
-    // gateway
-    assert!(
-        refused(
-            c,
-            "INSERT INTO gateway (gateway_id, addrs, label, epoch, paired_ms) VALUES ('g', '[]', 'l', 0, 1)",
-            []
-        ),
-        "epoch >= 1"
-    );
-    assert!(
-        refused(
-            c,
-            "INSERT INTO gateway (gateway_id, addrs, label, epoch, paired_ms) VALUES ('', '[]', 'l', 1, 1)",
-            []
-        ),
-        "an id"
-    );
-    assert!(
-        refused(
-            c,
-            "INSERT INTO gateway (gateway_id, addrs, relay_url, label, epoch, paired_ms) VALUES ('g2', '[]', '', 'l', 1, 1)",
-            []
-        ),
-        "relay_url is null or non-empty"
-    );
-    assert!(
-        refused(
-            c,
-            "INSERT INTO gateway (gateway_id, addrs, relay_url, relay_custom, label, epoch, paired_ms) VALUES ('g3', '[]', NULL, 1, 'l', 1, 1)",
-            []
-        ),
-        "relay_custom requires a relay_url"
-    );
-    assert!(
-        refused(c, "UPDATE gateway SET reach = 'asleep'", []),
-        "a closed set of reaches"
-    );
-    assert!(
-        refused(c, "UPDATE gateway SET reach = 'moved'", []),
-        "moved needs its epoch"
-    );
-    assert!(
-        refused(c, "UPDATE gateway SET moved_epoch = 2", []),
-        "an epoch needs moved"
-    );
-    assert!(
-        refused(c, "UPDATE gateway SET conf = ?1", [blob]),
-        "a confirmation needs its time"
-    );
-    assert!(
-        refused(c, "UPDATE gateway SET troot = x'0102', troot_ms = 1", []),
-        "a name is 32 bytes"
-    );
-    assert!(
-        refused(c, "UPDATE gateway SET oroot = ?1", [blob]),
-        "a confirmation needs its time"
-    );
-    assert!(refused(c, "UPDATE gateway SET sample_counter = -1", []));
-    assert!(refused(c, "UPDATE gateway SET generation = -1", []));
-    assert!(refused(c, "UPDATE gateway SET directory_dirty = 2", []));
-    assert!(refused(c, "UPDATE gateway SET scrub_cursor = x'01'", []));
-    assert!(refused(c, "UPDATE gateway SET regressed = 2", []));
-    assert!(
-        refused(c, "UPDATE gateway SET collected_ms = -1", []),
-        "collected_ms >= 0"
-    );
-    assert!(refused(c, "UPDATE gateway SET held_count = -1", []));
-    assert!(refused(c, "UPDATE gateway SET held_purge_at_ms = -1", []));
-    assert!(
-        refused(c, "UPDATE gateway SET damaged_flag = 2", []),
-        "damaged_flag is boolean"
-    );
-    assert!(refused(c, "UPDATE gateway SET sample_checked = -1", []));
-    assert!(refused(c, "UPDATE gateway SET manifest_unreadable = 2", []));
-    // node
+    let c = state.connection();
+    for assignment in [
+        "gateway_id=''",
+        "epoch=0",
+        "relay_url=''",
+        "relay_custom=1,relay_url=NULL",
+        "reach='asleep'",
+        "reach='moved'",
+        "moved_epoch=2",
+        "conf=zeroblob(32)",
+        "sample_counter=-1",
+        "generation=-1",
+        "acked_writes=-1",
+        "scrub_cursor=x'01'",
+        "regressed=2",
+        "collected_ms=-1",
+        "held_count=-1",
+        "held_purge_at_ms=-1",
+        "damaged_flag=2",
+        "sample_checked=-1",
+        "manifest_unreadable=2",
+        "discovery_slot=1",
+        "claim_owed=2",
+        "checked_bytes=-1",
+        "checked_head=x'01'",
+    ] {
+        assert!(
+            refused(c, &format!("UPDATE gateway SET {assignment}"), []),
+            "{assignment}"
+        );
+    }
+    assert!(state.add_gateway(&paired("another", 1)).is_err());
     assert!(refused(
         c,
-        "INSERT INTO node (name, plaintext) VALUES (x'0102', x'01')",
+        "INSERT INTO gateway(gateway_id,addrs,label,epoch,paired_ms) VALUES('raw-second','[]','second',1,1)",
         []
     ));
-    assert!(
-        refused(
-            c,
-            "INSERT INTO node (name, plaintext) VALUES (?1, x'')",
-            [blob]
-        ),
-        "a node has bytes"
-    );
-    // staged
-    assert!(refused(
-        c,
-        "INSERT INTO staged (name, path, size) VALUES (?1, 'p', -1)",
-        [blob]
-    ));
-    assert!(refused(
-        c,
-        "INSERT INTO staged (name, path, size) VALUES (?1, '', 1)",
-        [blob]
-    ));
-    // device
-    assert!(
-        refused(c, "INSERT INTO device (id) VALUES (2)", []),
-        "one row"
-    );
-    assert!(
-        refused(c, "UPDATE device SET newest = ?1", [blob]),
-        "a root needs its time"
-    );
-    assert!(
-        refused(c, "UPDATE device SET carry = x'010203'", []),
-        "pages are four bytes"
-    );
-    assert!(refused(c, "UPDATE device SET since_full = -1", []));
-    assert!(
-        refused(c, "UPDATE device SET disk_mark = x'0102'", []),
-        "disk_mark is 32 bytes"
-    );
-    assert!(
-        refused(c, "UPDATE device SET exclude_videos = 2", []),
-        "exclude_videos is boolean"
-    );
-    // undone
+}
+
+#[test]
+fn raw_sync_ledger_constraints_reject_malformed_work() {
+    let (_dir, state) = open();
+    let c = state.connection();
+    for assignment in [
+        "applied_vault_writes=-1",
+        "db_accumulator=x'01'",
+        "saved_disk_mark=x'01'",
+        "wal_consumed_frames=-1",
+        "newest_root=x'01'",
+        "newest_writes=-1",
+        "exclude_videos=2",
+        "discovery_pending=-1",
+    ] {
+        assert!(
+            refused(c, &format!("UPDATE sync_meta SET {assignment}"), []),
+            "{assignment}"
+        );
+    }
+    assert!(refused(c, "INSERT INTO sync_meta(id) VALUES(2)", []));
+    c.execute("INSERT INTO blob_state(hash,size,tier,must_backup,forbid_metered,priority_ts_ms) VALUES(zeroblob(32),10,1,1,0,0)",[]).expect("valid blob");
+    for assignment in [
+        "hash=x'01'",
+        "size=-1",
+        "tier=3",
+        "must_backup=2",
+        "forbid_metered=2",
+        "gateway_confirmed=2",
+        "source_kind=3",
+        "wait_reason=-1",
+        "retry_after_ms=-1",
+        "attempts=-1",
+    ] {
+        assert!(
+            refused(c, &format!("UPDATE blob_state SET {assignment}"), []),
+            "{assignment}"
+        );
+    }
+    c.execute("INSERT INTO blob_owner(owner_id,slot,hash,owner_kind,media_type,is_video,is_sealed,priority_ts_ms) VALUES(zeroblob(16),'blob',zeroblob(32),2,'image/jpeg',0,0,0)",[]).expect("valid owner");
+    for assignment in [
+        "owner_id=x'01'",
+        "slot=''",
+        "hash=x'01'",
+        "owner_kind=8",
+        "is_video=2",
+        "is_sealed=2",
+        "is_sealed=1,is_video=1",
+    ] {
+        assert!(
+            refused(c, &format!("UPDATE blob_owner SET {assignment}"), []),
+            "{assignment}"
+        );
+    }
+    for sql in [
+        "INSERT INTO node(name,plaintext) VALUES(x'01',x'01')",
+        "INSERT INTO node(name,plaintext) VALUES(zeroblob(32),x'')",
+        "INSERT INTO dirty_range(range_index,noted_ms) VALUES(-1,0)",
+        "INSERT INTO dirty_range(range_index,noted_ms) VALUES(0,-1)",
+        "INSERT INTO snapshot_range(range_index,range_ref,range_tag) VALUES(0,zeroblob(70),zeroblob(32))",
+        "INSERT INTO snapshot_range(range_index,range_ref,range_tag) VALUES(0,zeroblob(69),x'01')",
+        "INSERT INTO blob_manifest_cache(hash,total_size,chunk_hashes) VALUES(zeroblob(32),4194304,zeroblob(64))",
+        "INSERT INTO blob_manifest_cache(hash,total_size,chunk_hashes) VALUES(zeroblob(32),4194305,x'01')",
+        "INSERT INTO local_bytes(hash,source) VALUES(zeroblob(32),'os')",
+        "INSERT INTO local_bytes(hash,source,ref) VALUES(zeroblob(32),'store','x')",
+        "INSERT INTO local_bytes(hash,source,edited) VALUES(zeroblob(32),'store',1)",
+        "INSERT INTO partial_ingest(source_key,version_token,declared_size,confirmed_chunks,chunk_hashes,blake3_frontier,updated_at_ms) VALUES('too-many','v1',4194304,2,zeroblob(64),x'',0)",
+        "INSERT INTO partial_ingest(source_key,version_token,declared_size,confirmed_chunks,chunk_hashes,blake3_frontier,updated_at_ms) VALUES('unhashed','v1',8388608,2,zeroblob(32),x'',0)",
+    ] {
+        assert!(refused(c, sql, []), "{sql}");
+    }
     assert!(
         c.execute(
-            "INSERT INTO undone (gateway_id, name, until_ms) VALUES ('nobody', ?1, 1)",
-            [blob]
+            "INSERT INTO undone(gateway_id,name,until_ms) VALUES('absent',zeroblob(32),1)",
+            []
         )
-        .is_err(),
-        "an undone name belongs to a paired gateway"
-    );
-    // local_bytes
-    assert!(
-        refused(
-            c,
-            "INSERT INTO local_bytes (hash, source) VALUES (?1, 'os')",
-            [blob]
-        ),
-        "a library row needs its reference"
-    );
-    assert!(
-        refused(
-            c,
-            "INSERT INTO local_bytes (hash, source, ref) VALUES (?1, 'store', 'x')",
-            [blob]
-        ),
-        "a store row has none"
-    );
-    assert!(
-        refused(
-            c,
-            "INSERT INTO local_bytes (hash, source, edited) VALUES (?1, 'store', 1)",
-            [blob]
-        ),
-        "only a library item is edited"
-    );
-    // blob_chunk
-    assert!(
-        refused(
-            c,
-            "INSERT INTO blob_chunk (hash, class, idx, name, digest, len) VALUES (?1, 1, 0, ?1, ?1, 100)",
-            [blob]
-        ),
-        "blob_chunk class is only 2 (Thumbnails) or 3 (Originals)"
-    );
-    assert!(
-        refused(
-            c,
-            "INSERT INTO blob_chunk (hash, class, idx, name, digest, len) VALUES (?1, 4, 0, ?1, ?1, 100)",
-            [blob]
-        ),
-        "blob_chunk class rejects out-of-range values"
-    );
-    assert!(
-        refused(
-            c,
-            "INSERT INTO blob_chunk (hash, class, idx, name, digest, len) VALUES (?1, 2, -1, ?1, ?1, 100)",
-            [blob]
-        ),
-        "blob_chunk idx >= 0"
-    );
-    assert!(
-        refused(
-            c,
-            "INSERT INTO blob_chunk (hash, class, idx, name, digest, len) VALUES (?1, 3, 0, ?1, ?1, 0)",
-            [blob]
-        ),
-        "blob_chunk len > 0"
-    );
-    // dirty_range
-    assert!(
-        refused(
-            c,
-            "INSERT INTO dirty_range (range_index, noted_ms) VALUES (-1, 0)",
-            []
-        ),
-        "dirty_range range_index >= 0"
-    );
-    assert!(
-        refused(
-            c,
-            "INSERT INTO dirty_range (range_index, noted_ms) VALUES (0, -1)",
-            []
-        ),
-        "dirty_range noted_ms >= 0"
+        .is_err()
     );
 }
 
@@ -306,23 +220,17 @@ fn what_a_gateway_confirmed_survives_a_reopen_and_a_new_epoch_is_a_new_ask() {
     {
         let state = DeviceState::open(&path).expect("opens");
         state.add_gateway(&paired(GATEWAY, 1)).expect("pairs");
-        state.confirm_records(GATEWAY, &name(1), 10).expect("conf");
         state
-            .confirm_thumbnails(GATEWAY, &name(1), 11)
-            .expect("troot");
-        state
-            .confirm_originals(GATEWAY, &name(1), 12)
-            .expect("oroot");
+            .confirm_records_writes(GATEWAY, &name(1), 42, 10)
+            .expect("records");
         state.set_generation(GATEWAY, 7).expect("generation");
     }
     let state = DeviceState::open(&path).expect("reopens");
     let gateway = state.gateway(GATEWAY).expect("reads").expect("there");
     assert_eq!(gateway.conf, Some((name(1), 10)));
-    assert_eq!(gateway.troot, Some((name(1), 11)));
-    assert_eq!(gateway.oroot, Some((name(1), 12)));
+    assert_eq!(gateway.acked_writes, 42);
     assert_eq!(gateway.generation, 7);
 
-    // The same writer pairs again (an address moved): what it confirmed is kept.
     let mut again = paired(GATEWAY, 1);
     again.addrs = vec!["10.0.0.9:7443".to_owned()];
     state.add_gateway(&again).expect("repairs");
@@ -330,18 +238,19 @@ fn what_a_gateway_confirmed_survives_a_reopen_and_a_new_epoch_is_a_new_ask() {
     assert_eq!(kept.addrs, vec!["10.0.0.9:7443".to_owned()]);
     assert_eq!(kept.conf, Some((name(1), 10)));
 
-    // A takeover is the next epoch: nothing confirmed under the last one is believed.
     state.add_gateway(&paired(GATEWAY, 2)).expect("a new epoch");
     let moved = state.gateway(GATEWAY).expect("reads").expect("there");
     assert_eq!(
-        (moved.conf, moved.troot, moved.oroot, moved.generation),
-        (None, None, None, 0)
+        (moved.conf, moved.acked_writes, moved.generation),
+        (None, 0, 0)
     );
 
-    state.confirm_records(GATEWAY, &name(2), 20).expect("conf");
+    state
+        .confirm_records_writes(GATEWAY, &name(2), 43, 20)
+        .expect("conf");
     state.withdraw(GATEWAY).expect("withdraws");
     let withdrawn = state.gateway(GATEWAY).expect("reads").expect("there");
-    assert!(withdrawn.conf.is_none() && withdrawn.troot.is_none() && withdrawn.oroot.is_none());
+    assert!(withdrawn.conf.is_none() && withdrawn.acked_writes == 0);
 }
 
 #[test]
@@ -362,16 +271,18 @@ fn a_regressed_head_is_kept_until_a_new_head_is_confirmed_there() {
         read.regressed
     };
     assert!(!flag(&state), "a pairing has gone backwards from nothing");
-    state.confirm_records(GATEWAY, &name(1), 10).expect("conf");
+    state
+        .confirm_records_writes(GATEWAY, &name(1), 42, 10)
+        .expect("conf");
     state.set_regressed(GATEWAY, true).expect("flags");
     assert!(flag(&state));
-    // A recovery drops what was confirmed; the claim that it went backwards stays.
     state.withdraw(GATEWAY).expect("withdraws");
     assert!(flag(&state), "withdrawing is not a new head");
-    // The same writer pairing again keeps it; a new writer epoch is a new ask.
     state.add_gateway(&paired(GATEWAY, 1)).expect("repairs");
     assert!(flag(&state));
-    state.confirm_records(GATEWAY, &name(2), 20).expect("conf");
+    state
+        .confirm_records_writes(GATEWAY, &name(2), 43, 20)
+        .expect("conf");
     assert!(!flag(&state), "a new confirmed head clears it");
     state.set_regressed(GATEWAY, true).expect("flags");
     state.add_gateway(&paired(GATEWAY, 2)).expect("a new epoch");
@@ -396,6 +307,7 @@ fn unsupported_files_are_refused_without_rewriting_them() {
     for (id, version) in [
         (0, 0),
         (1234, 3),
+        (0x4342_5332, 3),
         (STATE_APPLICATION_ID, 2),
         (STATE_APPLICATION_ID, 4),
     ] {
@@ -434,14 +346,11 @@ fn the_node_cache_keeps_and_forgets_by_name() {
 }
 
 #[test]
-fn the_device_row_and_staged_rows_and_undone_names_round_trip() {
+fn the_snapshot_marker_and_undone_names_round_trip() {
     let (_dir, state) = open();
     assert_eq!(state.device().expect("row"), Device::default());
     let device = Device {
         newest: Some((name(9), 55)),
-        since_full: 2,
-        full_ms: Some(40),
-        carry: vec![1, 7, 70_000],
     };
     state.set_device(&device).expect("writes");
     assert_eq!(state.device().expect("row"), device);
@@ -450,16 +359,6 @@ fn the_device_row_and_staged_rows_and_undone_names_round_trip() {
     assert!(state.exclude_videos().expect("true"));
     state.set_exclude_videos(false).expect("clears");
     assert!(!state.exclude_videos().expect("false"));
-
-    state.stage(&name(3), "/tmp/a", 10).expect("stages");
-    state.stage(&name(3), "/tmp/b", 11).expect("restages");
-    assert_eq!(
-        state.staged(&name(3)).expect("row").expect("there").size,
-        11
-    );
-    assert_eq!(state.staged_all().expect("all").len(), 1);
-    state.unstage(&name(3)).expect("unstages");
-    assert!(state.staged(&name(3)).expect("row").is_none());
 
     state.add_gateway(&paired(GATEWAY, 1)).expect("pairs");
     state
@@ -510,68 +409,91 @@ fn local_bytes_keep_the_blobs_doors_contract() {
 }
 
 #[test]
-fn the_budget_is_the_smaller_of_512_mib_and_a_tenth_of_free_space() {
-    assert_eq!(staging::budget_for(1_000), 100);
-    assert_eq!(
-        staging::budget_for(100 * 1024 * 1024 * 1024),
-        staging::BUDGET_CEILING
-    );
-    assert_eq!(staging::BUDGET_CEILING, 512 * 1024 * 1024);
+fn the_phone_wide_ram_budget_bounds_overlapped_sealing() {
+    let _serial = memory_test_lock();
+    assert_eq!(MEMORY_LIMIT_BYTES, 16 * 1024 * 1024);
+    assert_eq!(RUST_PIPELINE_BYTES, 13 * 1024 * 1024);
+    assert!(MemoryBudget::acquire(MEMORY_LIMIT_BYTES + 1).is_err());
+    let mut reservation =
+        MemoryBudget::acquire(SEAL_RESERVATION_BYTES).expect("producer reservation");
+    assert!(reservation.resize(SEAL_RESERVATION_BYTES + 1).is_err());
+    reservation
+        .resize(CHUNK_BYTES)
+        .expect("queued ciphertext reservation");
+    let other = MemoryBudget::acquire(SEAL_RESERVATION_BYTES).expect("overlapped producer");
+    assert!(MemoryBudget::peak_bytes().expect("peak") <= MEMORY_LIMIT_BYTES);
+    drop(other);
+    drop(reservation);
+    drop(MemoryBudget::acquire(RUST_PIPELINE_BYTES).expect("all reservations released"));
 }
 
 #[test]
-fn staging_refuses_past_its_budget_and_a_name_is_whole_or_absent() {
-    let dir = tempfile::tempdir().expect("a temp dir");
-    let staging = Staging::open(dir.path().join("s"), 100).expect("opens");
-    staging.put(&name(1), &[0; 60]).expect("fits");
-    assert_eq!(staging.used().expect("used"), 60);
-    assert!(matches!(
-        staging.put(&name(2), &[0; 60]),
-        Err(PlaneError::StagingFull)
-    ));
-    assert!(
-        staging.get(&name(2)).expect("reads").is_none(),
-        "nothing half-written is named"
-    );
-    // The same name is the same bytes: staged again, nothing changes.
-    staging.put(&name(1), &[0; 60]).expect("again");
-    assert_eq!(staging.used().expect("used"), 60);
-    staging.release(&name(1)).expect("releases");
-    staging.release(&name(1)).expect("absent is fine");
-    staging.put(&name(2), &[0; 60]).expect("fits now");
-    assert_eq!(staging.names().expect("names"), vec![name(2)]);
-}
-
-#[test]
-fn a_crash_between_fsync_and_rename_leaves_only_a_partial_which_open_sweeps() {
-    let dir = tempfile::tempdir().expect("a temp dir");
-    let path = dir.path().join("s");
-    {
-        let staging = Staging::open(&path, 1_000).expect("opens");
-        staging.put(&name(1), b"whole").expect("a whole file");
-        // The crash: the partial is written and fsynced, the rename never happens.
-        let partial = staging.write_partial(&name(2), b"half").expect("a partial");
-        assert!(partial.exists());
-        assert!(
-            staging.get(&name(2)).expect("reads").is_none(),
-            "the name is absent"
-        );
-        assert_eq!(staging.used().expect("used"), 5, "a partial does not count");
+fn partial_ingest_survives_restart_and_its_lru_is_bounded() {
+    let (dir, state) = open();
+    let hash = PlaintextHash::of(b"chunk");
+    for index in 0..65 {
+        state
+            .put_partial_ingest(&PartialIngest {
+                source_key: format!("asset-{index:03}"),
+                version_token: "generation-7".into(),
+                declared_size: CHUNK_BYTES as u64 * 2,
+                confirmed_chunks: 1,
+                chunk_hashes: vec![hash],
+                first_64k_hash: Some([1; 32]),
+                boundary_64k_hash: Some([2; 32]),
+                blake3_frontier: vec![],
+                updated_at_ms: index,
+            })
+            .expect("records restart progress");
     }
-    let reopened = Staging::open(&path, 1_000).expect("reopens");
-    assert!(
-        std::fs::read_dir(&path).expect("lists").all(|entry| !entry
-            .expect("entry")
-            .file_name()
-            .to_string_lossy()
-            .ends_with(".part")),
-        "no partial survives an open"
-    );
+    let count: i64 = state
+        .connection()
+        .query_row("SELECT count(*) FROM partial_ingest", [], |r| r.get(0))
+        .expect("count");
+    assert_eq!(count, 64);
+    assert!(state.partial_ingest("asset-000").expect("read").is_none());
+    drop(state);
+    let state = DeviceState::open(dir.path().join("v.state.db")).expect("reopens");
+    let partial = state
+        .partial_ingest("asset-064")
+        .expect("reads")
+        .expect("kept");
+    assert_eq!(partial.version_token, "generation-7");
+    assert_eq!(partial.confirmed_chunks, 1);
+    assert_eq!(partial.chunk_hashes, vec![hash]);
+    assert_eq!(partial.first_64k_hash, Some([1; 32]));
+    assert_eq!(partial.boundary_64k_hash, Some([2; 32]));
+    assert!(!dir.path().join("v.staging").exists());
+    state
+        .remove_partial_ingest("asset-064")
+        .expect("forgets completed ingest");
+    assert!(state.partial_ingest("asset-064").expect("reads").is_none());
+}
+
+#[test]
+fn large_manifest_cache_is_keyed_by_whole_hash_and_survives_reopen() {
+    let (dir, state) = open();
+    let manifest = BlobManifest {
+        blob_hash: PlaintextHash::of(b"whole"),
+        total_size: CHUNK_BYTES as u64 + 1,
+        chunk_hashes: vec![PlaintextHash::of(b"first"), PlaintextHash::of(b"tail")],
+    };
+    state.put_blob_manifest(&manifest).expect("caches");
+    let invalid = BlobManifest {
+        total_size: CHUNK_BYTES as u64,
+        ..manifest.clone()
+    };
+    assert!(state.put_blob_manifest(&invalid).is_err());
     assert_eq!(
-        reopened.get(&name(1)).expect("reads").as_deref(),
-        Some(&b"whole"[..])
+        state.blob_manifest(&manifest.blob_hash).expect("reads"),
+        Some(manifest.clone())
     );
-    assert!(reopened.get(&name(2)).expect("reads").is_none());
+    drop(state);
+    let state = DeviceState::open(dir.path().join("v.state.db")).expect("reopens");
+    assert_eq!(
+        state.blob_manifest(&manifest.blob_hash).expect("reads"),
+        Some(manifest)
+    );
 }
 
 #[test]
@@ -614,9 +536,8 @@ fn gateway_relay_fields_round_trip_and_update_on_re_pair() {
 }
 
 #[test]
-fn gateway_notes_blob_chunks_and_dirty_ranges_round_trip() {
+fn gateway_notes_and_dirty_ranges_round_trip() {
     let (_dir, state) = open();
-    // Unpaired gateway returns default notes.
     assert_eq!(
         state.gateway_notes(GATEWAY).expect("default"),
         GatewayNotesRecord::default()
@@ -644,61 +565,9 @@ fn gateway_notes_blob_chunks_and_dirty_ranges_round_trip() {
             .notes,
         notes
     );
-    // Re-adding the same gateway preserves persisted notes.
     state.add_gateway(&paired(GATEWAY, 1)).expect("re-adds");
     assert_eq!(state.gateway_notes(GATEWAY).expect("kept"), notes);
 
-    // blob_chunk stores Thumbnails and Originals independently and refuses Records.
-    let hash = PlaintextHash::of(b"sample media");
-    let thumb_ref = Ref {
-        name: name(10),
-        digest: Digest::of(b"thumb"),
-        len: 120,
-        class: Class::Thumbnails,
-        profile: EncodingProfile::Raw,
-    };
-    let orig_ref = Ref {
-        name: name(11),
-        digest: Digest::of(b"orig"),
-        len: 4096,
-        class: Class::Originals,
-        profile: EncodingProfile::Raw,
-    };
-    assert!(
-        state
-            .put_blob_chunks(&hash, Class::Records, &[thumb_ref])
-            .is_err(),
-        "Class::Records must be refused"
-    );
-    state
-        .put_blob_chunks(&hash, Class::Thumbnails, &[thumb_ref])
-        .expect("puts thumb");
-    state
-        .put_blob_chunks(&hash, Class::Originals, &[orig_ref])
-        .expect("puts os orig");
-    assert_eq!(
-        state.blob_chunks(&hash, Class::Thumbnails).expect("thumbs"),
-        vec![thumb_ref]
-    );
-    assert_eq!(
-        state.blob_chunks(&hash, Class::Originals).expect("os"),
-        vec![orig_ref]
-    );
-    state.remove_blob_chunks(&hash).expect("removes");
-    assert!(
-        state
-            .blob_chunks(&hash, Class::Thumbnails)
-            .expect("empty")
-            .is_empty()
-    );
-    assert!(
-        state
-            .blob_chunks(&hash, Class::Originals)
-            .expect("empty")
-            .is_empty()
-    );
-
-    // dirty_ranges persist, union across calls, and clear cleanly.
     assert!(state.dirty_ranges().expect("empty").is_empty());
     state.add_dirty_ranges([3_u64, 1], 1_000).expect("adds");
     state.add_dirty_ranges([5_u64, 3], 2_000).expect("adds");
@@ -709,27 +578,652 @@ fn gateway_notes_blob_chunks_and_dirty_ranges_round_trip() {
     state.clear_dirty_ranges().expect("clears");
     assert!(state.dirty_ranges().expect("cleared").is_empty());
 
-    // dirty_ranges_with_stamp + clear_dirty_ranges_matching preserve concurrent additions and
-    // same-millisecond updates made after the snapshot read them.
     state.add_dirty_ranges([2_u64, 4], 5_000).expect("adds");
-    let consumed = state.dirty_ranges_with_stamp().expect("stamps");
-    assert_eq!(consumed, vec![(2, 5_000), (4, 5_000)]);
+    state
+        .transaction(|state| state.begin_range_capture(false))
+        .expect("copies capture stamps");
+    let mut consumed = centraid_vault::backup::wal::RangeSet::default();
+    state
+        .captured_dirty_ranges(&mut consumed)
+        .expect("streams captured indices");
+    assert_eq!(consumed.iter().collect::<Vec<_>>(), vec![2, 4]);
+    let stamps = || -> Vec<(u64, i64)> {
+        state
+            .connection()
+            .prepare("SELECT range_index,noted_ms FROM dirty_range ORDER BY range_index")
+            .expect("prepares stamps")
+            .query_map([], |row| Ok((row.get::<_, i64>(0)? as u64, row.get(1)?)))
+            .expect("reads stamps")
+            .collect::<rusqlite::Result<_>>()
+            .expect("stamps")
+    };
+    assert_eq!(stamps(), vec![(2, 5_000), (4, 5_000)]);
 
-    // Concurrent fold adds range 6 and bumps range 4 using the SAME timestamp `5_000`.
     state
         .add_dirty_ranges([4_u64, 6], 5_000)
         .expect("concurrent fold bumps 4 and adds 6");
-    assert_eq!(
-        state.dirty_ranges_with_stamp().expect("after bump"),
-        vec![(2, 5_000), (4, 5_001), (6, 5_000)]
-    );
+    assert_eq!(stamps(), vec![(2, 5_000), (4, 5_001), (6, 5_000)]);
 
-    // Clearing what the snapshot read deletes only range 2, preserving bumped 4 and new 6.
     state
-        .clear_dirty_ranges_matching(&consumed)
+        .transaction(|state| state.clear_captured_dirty_ranges())
         .expect("clears matching");
-    assert_eq!(
-        state.dirty_ranges_with_stamp().expect("preserved"),
-        vec![(4, 5_001), (6, 5_000)]
+    assert_eq!(stamps(), vec![(4, 5_001), (6, 5_000)]);
+    let mut cleared = centraid_vault::backup::wal::RangeSet::default();
+    state
+        .captured_dirty_ranges(&mut cleared)
+        .expect("capture stamps cleared");
+    assert_eq!(cleared.iter().count(), 0);
+}
+
+fn insert_blob(state: &DeviceState, hash: &PlaintextHash, size: u64, tier: u8, at: i64) {
+    state.connection().execute(
+        "INSERT INTO blob_state(hash,size,tier,must_backup,forbid_metered,priority_ts_ms) VALUES(?1,?2,?3,1,0,?4)",
+        rusqlite::params![hash.as_bytes().as_slice(),size as i64,tier,at],
+    ).expect("inserts blob");
+}
+
+#[test]
+fn item_recoverability_requires_its_latest_records_and_every_required_blob() {
+    let (_dir, state) = open();
+    state.add_gateway(&paired(GATEWAY, 1)).expect("pairs");
+    let owner = [7; 16];
+    let still = PlaintextHash::of(b"still");
+    let motion = PlaintextHash::of(b"motion");
+    for (slot, hash) in [("blob", still), ("motion", motion)] {
+        state.connection().execute("INSERT INTO blob_owner(owner_id,slot,hash,owner_kind,media_type,is_video,is_sealed,priority_ts_ms) VALUES(?1,?2,?3,2,'image/live-photo',0,0,100)",rusqlite::params![owner.as_slice(),slot,hash.as_bytes().as_slice()]).expect("records paired owner");
+    }
+    state
+        .connection()
+        .execute(
+            "INSERT INTO entity_backup_edit(owner_id,writes) VALUES(?1,12)",
+            [owner.as_slice()],
+        )
+        .expect("latest edit");
+    state
+        .confirm_records_writes(GATEWAY, &name(1), 12, 100)
+        .expect("records acknowledged");
+    assert!(
+        !state
+            .entity_complete(&owner)
+            .expect("missing ledger entries")
     );
+    insert_blob(&state, &still, 5, 2, 100);
+    insert_blob(&state, &motion, 6, 2, 100);
+    state.mark_blob_confirmed(&still, true).expect("still held");
+    assert!(!state.entity_complete(&owner).expect("motion missing"));
+    state
+        .mark_blob_confirmed(&motion, true)
+        .expect("motion held");
+    assert!(state.entity_complete(&owner).expect("both parts held"));
+    state
+        .connection()
+        .execute(
+            "UPDATE entity_backup_edit SET writes=13 WHERE owner_id=?1",
+            [owner.as_slice()],
+        )
+        .expect("a newer caption edit");
+    assert!(
+        !state
+            .entity_complete(&owner)
+            .expect("local records pending")
+    );
+    state
+        .confirm_records_writes(GATEWAY, &name(2), 13, 110)
+        .expect("new edit acknowledged");
+    assert!(state.entity_complete(&owner).expect("records current"));
+    state
+        .connection()
+        .execute(
+            "UPDATE blob_state SET must_backup=0,gateway_confirmed=0 WHERE hash=?1",
+            [motion.as_bytes().as_slice()],
+        )
+        .expect("excluded by policy");
+    assert!(
+        !state
+            .entity_complete(&owner)
+            .expect("exclusion is not recoverability")
+    );
+}
+
+#[test]
+fn byte_store_locators_win_over_stale_os_locators_and_restore_pages_advance() {
+    let (_dir, state) = open();
+    let newest = PlaintextHash::of(b"newest");
+    let oldest = PlaintextHash::of(b"oldest");
+    insert_blob(&state, &newest, 1, 2, 200);
+    insert_blob(&state, &oldest, 1, 2, 100);
+    state
+        .mark_restore_sources()
+        .expect("new phone needs originals");
+    assert_eq!(
+        state.restore_blob_page(None, 1).expect("page")[0].hash,
+        newest
+    );
+    state
+        .put_local(&LocalBytes {
+            hash: newest,
+            source: LocalSource::Store,
+            os_ref: None,
+            edited: false,
+        })
+        .expect("original fetched");
+    state
+        .put_local(&LocalBytes {
+            hash: newest,
+            source: LocalSource::Os,
+            os_ref: Some("stale-library-ref".into()),
+            edited: false,
+        })
+        .expect("os locator arrives later");
+    assert_eq!(
+        state
+            .blob_row(&newest)
+            .expect("blob")
+            .expect("there")
+            .source_kind,
+        0
+    );
+    assert_eq!(
+        state.local(&newest).expect("local").expect("there").source,
+        LocalSource::Store
+    );
+    assert_eq!(
+        state
+            .restore_blob_page(None, 10)
+            .expect("remaining")
+            .into_iter()
+            .map(|b| b.hash)
+            .collect::<Vec<_>>(),
+        vec![oldest]
+    );
+    state
+        .forget_local_ref(&newest, LocalSource::Os, Some("stale-library-ref"))
+        .expect("library deletion");
+    assert_eq!(
+        state
+            .blob_row(&newest)
+            .expect("blob")
+            .expect("there")
+            .source_kind,
+        0
+    );
+}
+
+#[test]
+fn summary_counters_follow_blob_size_tier_confirmation_exclusion_and_deletion() {
+    let (_dir, state) = open();
+    let hash = PlaintextHash::of(b"blob");
+    insert_blob(&state, &hash, 10, 1, 100);
+    let status = state.blob_status().expect("status");
+    assert_eq!(
+        (
+            status.tiers[1].total,
+            status.tiers[1].total_bytes,
+            status.tiers[1].held
+        ),
+        (1, 10, 0)
+    );
+    state.mark_blob_confirmed(&hash, true).expect("held");
+    assert_eq!(
+        (
+            state.blob_status().expect("status").tiers[1].held,
+            state.blob_status().expect("status").tiers[1].held_bytes
+        ),
+        (1, 10)
+    );
+    state
+        .connection()
+        .execute(
+            "UPDATE blob_state SET size=20,tier=0 WHERE hash=?1",
+            [hash.as_bytes().as_slice()],
+        )
+        .expect("preview changes size");
+    let status = state.blob_status().expect("status");
+    assert_eq!(
+        (
+            status.tiers[1].total,
+            status.tiers[0].total,
+            status.tiers[0].held_bytes
+        ),
+        (0, 1, 20)
+    );
+    state
+        .connection()
+        .execute(
+            "UPDATE blob_state SET must_backup=0 WHERE hash=?1",
+            [hash.as_bytes().as_slice()],
+        )
+        .expect("excludes");
+    let status = state.blob_status().expect("status");
+    assert_eq!(
+        (
+            status.tiers[0].total,
+            status.excluded_count,
+            status.excluded_bytes
+        ),
+        (0, 1, 20)
+    );
+    state
+        .connection()
+        .execute(
+            "DELETE FROM blob_state WHERE hash=?1",
+            [hash.as_bytes().as_slice()],
+        )
+        .expect("deletes");
+    let status = state.blob_status().expect("status");
+    assert_eq!(
+        (
+            status.excluded_count,
+            status.excluded_bytes,
+            status.tiers[0].total
+        ),
+        (0, 0, 0)
+    );
+}
+
+#[test]
+fn discovery_persists_metadata_before_progress_and_version_changes_requeue() {
+    let (_dir, state) = open();
+    let mut candidate = DiscoveryCandidate {
+        origin_id: [8; 16],
+        external_id: "photo-1".into(),
+        version_token: "v1".into(),
+        media_type: "image/jpeg".into(),
+        is_video: false,
+        size_hint: Some(50),
+        taken_at_ms: 123,
+        cloud_only: false,
+        paired_roles: "still,motion".into(),
+        metadata_json: "{}".into(),
+        ..DiscoveryCandidate::default()
+    };
+    state
+        .put_discovery_candidates(std::slice::from_ref(&candidate))
+        .expect("metadata commits");
+    assert_eq!(state.blob_status().expect("status").discovery_pending, 1);
+    let read = state.discovery_candidates(500).expect("pending");
+    assert_eq!(read, vec![candidate.clone()]);
+    assert!(
+        state
+            .commit_discovery_candidate(
+                &candidate.origin_id,
+                &candidate.external_id,
+                &candidate.version_token,
+                10,
+            )
+            .expect("commits item")
+    );
+    assert_eq!(state.blob_status().expect("status").discovery_pending, 0);
+    state
+        .put_discovery_candidates(std::slice::from_ref(&candidate))
+        .expect("boundary replay");
+    assert!(
+        state
+            .discovery_candidates(500)
+            .expect("same version stays done")
+            .is_empty()
+    );
+    candidate.version_token = "v2".into();
+    state
+        .put_discovery_candidates(std::slice::from_ref(&candidate))
+        .expect("asset changed");
+    assert_eq!(
+        state.discovery_candidates(1).expect("requeued"),
+        vec![candidate]
+    );
+    assert_eq!(state.blob_status().expect("status").discovery_pending, 1);
+}
+
+#[test]
+fn wal_position_range_tags_and_accumulator_survive_reopen() {
+    let (dir, state) = open();
+    let position = WalPosition {
+        salt1: 7,
+        salt2: 8,
+        consumed_frames: 123,
+    };
+    state
+        .set_wal_position(Some(position))
+        .expect("records consumed frames");
+    state.set_db_accumulator(&[3; 32]).expect("accumulator");
+    state
+        .set_disk_mark(Some(&[4; 32]))
+        .expect("disk fingerprint");
+    state.put_range_tag(0, &[1; 32]).expect("first range");
+    state.put_range_tag(1, &[2; 32]).expect("second range");
+    drop(state);
+    let state = DeviceState::open(dir.path().join("v.state.db")).expect("reopens");
+    assert_eq!(state.wal_position().expect("position"), Some(position));
+    assert_eq!(state.db_accumulator().expect("accumulator"), [3; 32]);
+    assert_eq!(state.disk_mark().expect("disk fingerprint"), Some([4; 32]));
+    assert_eq!(state.range_tag(1).expect("tag"), Some([2; 32]));
+    state.truncate_range_tags(1).expect("database shrank");
+    assert_eq!(state.range_tags().expect("remaining"), vec![(0, [1; 32])]);
+}
+
+#[test]
+fn queue_restore_retry_discovery_and_owner_reads_use_indexes_without_sorting() {
+    let (_dir, state) = open();
+    for (sql, expected) in [
+        (
+            centraid_vault::backup::state::READY_SMALL_SQL,
+            "idx_blob_ready_small",
+        ),
+        (
+            centraid_vault::backup::state::READY_LARGE_SQL,
+            "idx_blob_ready",
+        ),
+        (
+            centraid_vault::backup::state::READY_LIBRARY_NEWEST_SQL,
+            "idx_blob_ready",
+        ),
+        (
+            centraid_vault::backup::state::READY_LIBRARY_OLDEST_SQL,
+            "idx_blob_ready",
+        ),
+    ] {
+        let plan: Vec<String> = state
+            .connection()
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .expect("plans real queue SQL")
+            .query_map([1_i64, 32], |row| row.get(3))
+            .expect("rows")
+            .collect::<rusqlite::Result<_>>()
+            .expect("plan");
+        assert!(
+            plan.iter().any(|row| row.contains(expected)),
+            "{sql}: {plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|row| row.contains("TEMP B-TREE")),
+            "{sql}: {plan:?}"
+        );
+    }
+    for (sql, expected) in [
+        (
+            centraid_vault::backup::state::DISCOVERY_READY_NEWEST_SQL,
+            "idx_discovery_ready",
+        ),
+        (
+            centraid_vault::backup::state::DISCOVERY_READY_OLDEST_SQL,
+            "idx_discovery_ready",
+        ),
+        (
+            centraid_vault::backup::state::READY_OS_NEWEST_SQL,
+            "idx_blob_os_ready",
+        ),
+        (
+            centraid_vault::backup::state::READY_OS_OLDEST_SQL,
+            "idx_blob_os_oldest",
+        ),
+    ] {
+        let plan: Vec<String> = state
+            .connection()
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .expect("plans real native queue SQL")
+            .query_map([32_i64], |row| row.get(3))
+            .expect("rows")
+            .collect::<rusqlite::Result<_>>()
+            .expect("plan");
+        assert!(
+            plan.iter().any(|row| row.contains(expected)),
+            "{sql}: {plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|row| row.contains("TEMP B-TREE")),
+            "{sql}: {plan:?}"
+        );
+    }
+    for (sql, expected) in [
+        (
+            "SELECT hash FROM blob_state WHERE gateway_confirmed=0 AND must_backup=1 AND retry_after_ms>0 AND retry_after_ms<=100 ORDER BY retry_after_ms LIMIT 32",
+            "idx_blob_retry",
+        ),
+        (
+            "SELECT hash FROM blob_state WHERE source_kind=2 AND must_backup=1 AND restore_pending=1 ORDER BY tier,-priority_ts_ms,hash LIMIT 32",
+            "idx_restore_ready",
+        ),
+        (
+            "SELECT media_type FROM blob_owner WHERE hash=zeroblob(32) AND is_sealed=0 AND owner_kind=7 LIMIT 1",
+            "blob_owner_by_media",
+        ),
+    ] {
+        let plan: Vec<String> = state
+            .connection()
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .expect("plans")
+            .query_map([], |row| row.get(3))
+            .expect("rows")
+            .collect::<rusqlite::Result<_>>()
+            .expect("plan rows");
+        assert!(
+            plan.iter().any(|row| row.contains(expected)),
+            "{sql}: {plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|row| row.contains("TEMP B-TREE")),
+            "{sql}: {plan:?}"
+        );
+    }
+}
+
+#[test]
+fn discovery_completion_binds_only_the_current_pending_version_and_its_sources() {
+    let (_dir, state) = open();
+    let candidate = DiscoveryCandidate {
+        origin_id: [8; 16],
+        external_id: "photo".into(),
+        version_token: "v2".into(),
+        paired_roles: r#"[{"role":"motion"}]"#.into(),
+        metadata_json: "{}".into(),
+        ..DiscoveryCandidate::default()
+    };
+    state
+        .put_discovery_candidates(std::slice::from_ref(&candidate))
+        .expect("candidate persists");
+    let source = format!(
+        "{}:{}",
+        hex::encode(candidate.origin_id),
+        candidate.external_id
+    );
+    state
+        .finish_discovery_part(&source, "v2", "preview", &PlaintextHash::of(b"preview"), 7)
+        .expect("preview role persists");
+    let associated = [
+        (name(1), source.clone()),
+        (name(2), format!("{source}#original")),
+        (name(3), format!("{source}#thumb")),
+        (name(4), format!("{source}#motion")),
+        (name(5), format!("{source}#preview")),
+    ];
+    for (name, source) in &associated {
+        state
+            .note_pending_ingest_name(source, name, 1)
+            .expect("unreferenced bytes protected");
+    }
+    let unrelated = name(6);
+    state
+        .note_pending_ingest_name("another-source#original", &unrelated, 1)
+        .expect("another upload remains pending");
+    let bound_writes = |name: &Name| -> Option<i64> {
+        state
+            .connection()
+            .query_row(
+                "SELECT vault_writes FROM ingest_pending_name WHERE name=?1",
+                [name.as_bytes().as_slice()],
+                |row| row.get(0),
+            )
+            .expect("binding")
+    };
+    assert!(
+        !state
+            .commit_discovery_candidate(&candidate.origin_id, "photo", "v1", 22)
+            .expect("old completion is refused")
+    );
+    assert!(
+        associated
+            .iter()
+            .all(|(name, _)| bound_writes(name).is_none())
+    );
+    assert!(
+        !state
+            .set_discovery_metadata(&candidate.origin_id, "photo", "v1", r#"{"old":true}"#)
+            .expect("old metadata is refused")
+    );
+    assert!(
+        state
+            .set_discovery_metadata(&candidate.origin_id, "photo", "v2", r#"{"current":true}"#)
+            .expect("current metadata is accepted")
+    );
+    assert!(
+        state
+            .commit_discovery_candidate(&candidate.origin_id, "photo", "v2", 23)
+            .expect("current completion commits")
+    );
+    assert!(
+        associated
+            .iter()
+            .all(|(name, _)| bound_writes(name) == Some(23))
+    );
+    assert_eq!(bound_writes(&unrelated), None);
+    assert_eq!(state.blob_status().expect("status").discovery_pending, 0);
+    assert!(
+        !state
+            .commit_discovery_candidate(&candidate.origin_id, "photo", "v2", 99)
+            .expect("a completed candidate cannot be completed again")
+    );
+    assert!(
+        !state
+            .set_discovery_metadata(&candidate.origin_id, "photo", "v2", "{}")
+            .expect("a completed candidate cannot be changed")
+    );
+    assert!(
+        associated
+            .iter()
+            .all(|(name, _)| bound_writes(name) == Some(23))
+    );
+    assert_eq!(
+        state
+            .candidate_by_source_key(&source)
+            .expect("candidate")
+            .expect("retained candidate")
+            .metadata_json,
+        r#"{"current":true}"#
+    );
+}
+
+#[test]
+fn oversized_cached_hashes_and_frontiers_are_refused_before_decoding() {
+    let (_dir, state) = open();
+    let connection = state.connection();
+    let too_many = i64::try_from((centraid_media::sealed::MAX_MANIFEST_CHUNKS + 1) * 32)
+        .expect("bounded fixture size");
+    let hash = PlaintextHash::of(b"oversized manifest");
+    let manifest_sql = "INSERT INTO blob_manifest_cache(hash,total_size,chunk_hashes) VALUES(?1,8388608,zeroblob(?2))";
+    let partial_sql = "INSERT INTO partial_ingest(source_key,version_token,declared_size,confirmed_chunks,chunk_hashes,blake3_frontier,updated_at_ms) VALUES('source','v1',8388608,1,zeroblob(?1),zeroblob(?2),0)";
+    assert!(refused(
+        connection,
+        manifest_sql,
+        rusqlite::params![hash.as_bytes().as_slice(), too_many],
+    ));
+    assert!(refused(
+        connection,
+        partial_sql,
+        rusqlite::params![too_many, 0],
+    ));
+    assert!(refused(
+        connection,
+        partial_sql,
+        rusqlite::params![32, 4097],
+    ));
+    connection
+        .execute_batch("PRAGMA ignore_check_constraints=ON")
+        .expect("simulates damaged derived rows");
+    connection
+        .execute(
+            manifest_sql,
+            rusqlite::params![hash.as_bytes().as_slice(), too_many],
+        )
+        .expect("plants oversized manifest");
+    connection
+        .execute(partial_sql, rusqlite::params![too_many, 4097])
+        .expect("plants oversized ingest");
+    connection
+        .execute_batch("PRAGMA ignore_check_constraints=OFF")
+        .expect("restores constraints");
+    assert!(state.blob_manifest(&hash).is_err());
+    assert!(state.blob_manifest_budgeted(&hash).is_err());
+    assert!(state.partial_ingest("source").is_err());
+    assert!(state.partial_ingest_budgeted("source").is_err());
+}
+
+#[test]
+fn cached_manifest_owns_its_hash_reservation_until_the_guard_is_dropped() {
+    let _serial = memory_test_lock();
+    let (_dir, state) = open();
+    let hash = PlaintextHash::of(b"maximum cached manifest");
+    let manifest = BlobManifest {
+        blob_hash: hash,
+        total_size: centraid_media::sealed::MAX_MANIFEST_CHUNKS as u64 * CHUNK_BYTES as u64,
+        chunk_hashes: vec![
+            PlaintextHash::of(b"chunk");
+            centraid_media::sealed::MAX_MANIFEST_CHUNKS
+        ],
+    };
+    state
+        .put_blob_manifest(&manifest)
+        .expect("persists manifest");
+    drop(manifest);
+    let foreign = MemoryBudget::acquire(5 * 1024 * 1024).expect("other pipeline work");
+    let (manifest, memory) = state
+        .blob_manifest_budgeted(&hash)
+        .expect("bounded cache read")
+        .expect("cached manifest");
+    assert_eq!(
+        manifest.chunk_hashes.len(),
+        centraid_media::sealed::MAX_MANIFEST_CHUNKS
+    );
+    assert!(
+        MemoryBudget::try_acquire(9 * 1024 * 1024 / 2)
+            .expect("reservation check")
+            .is_none()
+    );
+    drop(manifest);
+    assert!(
+        MemoryBudget::try_acquire(9 * 1024 * 1024 / 2)
+            .expect("lease still owns the hash allocation")
+            .is_none()
+    );
+    drop(memory);
+    drop(
+        MemoryBudget::try_acquire(8 * 1024 * 1024)
+            .expect("reservation check")
+            .expect("cache lease released"),
+    );
+    drop(foreign);
+}
+
+#[test]
+fn a_terminal_restore_attempt_keeps_unavailable_bytes_unconfirmed() {
+    let (_dir, state) = open();
+    let hash = PlaintextHash::of(b"unavailable original");
+    insert_blob(&state, &hash, 1_024, 2, 100);
+    state.mark_restore_sources().expect("restore begins");
+    assert_eq!(state.restore_blob_page(None, 1).expect("pending").len(), 1);
+    state
+        .finish_restore_blob(&hash)
+        .expect("gateway confirmed the copy unavailable");
+    assert!(
+        state
+            .restore_blob_page(None, 1)
+            .expect("finished attempt")
+            .is_empty()
+    );
+    let row = state.blob_row(&hash).expect("row").expect("retained debt");
+    assert_eq!(row.source_kind, 2);
+    assert!(!row.gateway_confirmed);
+    let status = state.blob_status().expect("status");
+    assert_eq!(status.tiers[2].total, 1);
+    assert_eq!(status.tiers[2].held, 0);
+    assert_eq!(status.tiers[2].local_count, 0);
 }

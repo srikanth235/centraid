@@ -155,14 +155,15 @@ fn stage_pdf(handle: &Handle) -> String {
         };
         response.kind.expect("stage response has a kind")
     };
-    let wire::stage_response::Kind::Begun(begun) =
-        stage(wire::stage_request::Kind::Begin(wire::StageBegin {
+    let wire::stage_response::Kind::Begun(begun) = stage(wire::stage_request::Kind::Begin(
+        wire::StageBegin {
             media_type: "application/pdf".to_owned(),
             byte_size: bytes.len() as u64,
             source: wire::StageSource::Owned as i32,
             ..Default::default()
-        }))
-    else {
+        }
+        .into(),
+    )) else {
         panic!("stage begins");
     };
     let wire::stage_response::Kind::Chunked(_) =
@@ -699,6 +700,230 @@ fn camera_roll_pages_merge_then_continue_from_the_committed_cursor() {
     assert!(status.read);
     assert_eq!(status.count, 1);
     assert!(!status.incomplete);
+}
+
+#[test]
+fn changed_camera_bytes_keep_the_original_and_inherit_its_moment() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let record = |hash: &str, motion: &str, taken_at: &str| {
+        json!({"external_id":"photo-1","device_id":"this-phone","size":5,
+            "fields":{"blob":hash,"motion_blob":motion,"motion_size":5,
+                "media_type":"image/jpeg","title":"Camera caption","taken_at":taken_at,
+                "lat":12.0,"lon":77.0,"offset_min":330}})
+    };
+    let pass =
+        |records: Value, key: &str| {
+            let outcome = handle.command("follow.camera_roll", &json!({
+            "origin":{"ref":"camera-roll","label":"Camera roll","device_id":"this-phone"},
+            "records":records,"complete":false
+        }), key).expect("the camera roll merges");
+            assert_eq!(
+                outcome.status,
+                centraid_vault::CommandStatus::Executed,
+                "{:?}",
+                outcome.reason
+            );
+        };
+    let rows = || {
+        handle
+            .with_vault(|vault| Ok(centraid_vault::testdoor::camera_photos(vault)?))
+            .expect("photographs")
+    };
+    let original = record(
+        &"aa".repeat(32),
+        &"cc".repeat(32),
+        "2025-07-01T10:00:00.000Z",
+    );
+    pass(json!([original.clone()]), "camera-original");
+    let before = rows().remove(0);
+    let rendered = record(
+        &"bb".repeat(32),
+        &"dd".repeat(32),
+        "2026-01-01T12:00:00.000Z",
+    );
+    pass(json!([rendered.clone()]), "camera-rendition");
+    let after = rows();
+    assert_eq!(after.len(), 2);
+    assert_eq!(
+        after[0], before,
+        "the original facts and revision stay unchanged"
+    );
+    assert_eq!(after[1].edited_from.as_deref(), Some(before.id.as_str()));
+    assert_eq!(after[1].taken_at, before.taken_at);
+    assert_eq!(after[1].effective_at, before.effective_at);
+    assert_eq!(after[1].title, before.title);
+    pass(json!([rendered]), "camera-rendition-reoffered");
+    assert_eq!(rows().len(), 2, "a re-offered rendition commits once");
+    pass(json!([original]), "camera-rendition-reverted");
+    assert_eq!(rows().len(), 2, "a reverted rendition reuses its ancestor");
+    let current = handle
+        .with_vault(|vault| {
+            Ok(centraid_vault::testdoor::camera_source_photo(
+                vault, "photo-1",
+            )?)
+        })
+        .expect("the current source");
+    assert_eq!(current.as_deref(), Some(before.id.as_str()));
+}
+
+#[test]
+fn an_initial_camera_original_is_the_rendered_photographs_source() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let ask = enrol_store(&handle, "camera_roll");
+    let response = pass_store(
+        &handle,
+        "camera_roll",
+        &ask,
+        json!({
+            "origin":{"ref":"camera-roll","label":"Camera roll","cursor":"done"},
+            "records":[
+                {"external_id":"photo-1#camera","size":5,"fields":{"blob":"aa".repeat(32),"media_type":"image/jpeg","taken_at":"2025-07-01T10:00:00.000Z"}},
+                {"external_id":"photo-1","size":5,"fields":{"blob":"bb".repeat(32),"media_type":"image/jpeg","taken_at":"2026-01-01T12:00:00.000Z"}}
+            ],"complete":true
+        }),
+    );
+    assert!(!response.declined, "{}", response.sentence);
+    let photos = handle
+        .with_vault(|vault| Ok(centraid_vault::testdoor::camera_photos(vault)?))
+        .expect("the paired photographs");
+    assert_eq!(photos.len(), 2);
+    assert_ne!(photos[0].id, photos[1].id);
+    assert_eq!(
+        photos[1].edited_from.as_deref(),
+        Some(photos[0].id.as_str())
+    );
+    assert_eq!(photos[1].taken_at, photos[0].taken_at);
+}
+
+#[test]
+fn explicit_full_access_deletion_cancels_discovery_and_its_late_stream() {
+    use centraid_vault::backup::state::DeviceState;
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let path = dir.path().join("vault.sqlite3");
+    let handle = open(&path);
+    let ask = enrol_store(&handle, "camera_roll");
+    let response = pass_store(
+        &handle,
+        "camera_roll",
+        &ask,
+        json!({
+            "origin":{"ref":"camera-roll","label":"Camera roll","cursor":"discovered"},
+            "records":[{"external_id":"photo-1","version_token":"version-1","fields":{
+                "media_type":"image/jpeg","form":"image","paired_roles":[
+                    {"role":"original","os_ref":"photo-1","media_type":"image/jpeg"},
+                    {"role":"camera_original","os_ref":"photo-1#camera","media_type":"image/jpeg"}
+                ]}}],"metadata_only":true,"complete":true
+        }),
+    );
+    assert!(!response.declined, "{}", response.sentence);
+    let ledger = DeviceState::open_beside(&path).expect("the discovery ledger");
+    let candidate = ledger.discovery_candidates(1).expect("candidate").remove(0);
+    let source_key = format!(
+        "{}:photo-1",
+        candidate
+            .origin_id
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
+    let stage = |kind| {
+        let response = handle
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::Stage(wire::StageRequest {
+                    kind: Some(kind),
+                    ..Default::default()
+                })),
+            })
+            .expect("stage response");
+        let Some(wire::response::Kind::Stage(response)) = response.kind else {
+            panic!("stage response")
+        };
+        response.kind.expect("stage kind")
+    };
+    let wire::stage_response::Kind::Begun(begun) = stage(wire::stage_request::Kind::Begin(
+        wire::StageBegin {
+            media_type: "image/jpeg".to_owned(),
+            byte_size: 5,
+            source: wire::StageSource::OsLibrary as i32,
+            os_ref: "photo-1".to_owned(),
+            source_key: source_key.clone(),
+            version_token: "version-1".to_owned(),
+            paired_role: "original".to_owned(),
+            ..Default::default()
+        }
+        .into(),
+    )) else {
+        panic!("the native stream opens")
+    };
+    stage(wire::stage_request::Kind::Chunk(wire::StageChunk {
+        staging_id: begun.staging_id.clone(),
+        seq: 0,
+        payload: b"photo".to_vec(),
+    }));
+    for grant in [wire::FollowGrant::Limited, wire::FollowGrant::Granted] {
+        drain_events(&handle);
+        assert_eq!(
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::Trigger as i32,
+                    system: "camera_roll".to_owned(),
+                    ..Default::default()
+                }
+            )
+            .asked,
+            1
+        );
+        let next = next_store_read(&handle, "camera_roll");
+        let response=call(&handle,wire::FollowRequest{verb:wire::FollowVerb::Pass as i32,system:"camera_roll".to_owned(),ask_id:next.effect_id,grant:grant as i32,input_json:json!({"origin":{"ref":"camera-roll","label":"Camera roll","cursor":"deleted"},"records":[],"gone":["photo-1"],"metadata_only":true,"complete":true}).to_string(),..Default::default()});
+        assert!(!response.declined, "{}", response.sentence);
+        assert_eq!(
+            ledger
+                .candidate_by_source_key(&source_key)
+                .expect("candidate")
+                .is_some(),
+            grant == wire::FollowGrant::Limited
+        );
+    }
+    assert!(
+        handle
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::Stage(wire::StageRequest {
+                    kind: Some(wire::stage_request::Kind::End(wire::StageEnd {
+                        staging_id: begun.staging_id
+                    })),
+                    ..Default::default()
+                }))
+            })
+            .is_err(),
+        "the deleted source's stream is cancelled"
+    );
+    assert!(
+        ledger
+            .discovery_parts(&source_key, "version-1")
+            .expect("late parts")
+            .is_empty()
+    );
+    assert_eq!(
+        ledger
+            .blob_status()
+            .expect("discovery status")
+            .discovery_pending,
+        0
+    );
+    let photos = handle
+        .with_vault(|vault| {
+            Ok(vault
+                .read(|connection| Ok(centraid_vault::testdoor::photo_ids(connection)))?
+                .len())
+        })
+        .expect("photographs");
+    assert_eq!(
+        photos, 0,
+        "a deleted candidate cannot be revived by a late StageEnd"
+    );
 }
 
 #[test]

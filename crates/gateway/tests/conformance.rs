@@ -167,7 +167,7 @@ fn the_suite_catches_a_target_that_lies() {
                     name: *name,
                     size: bytes.len() as u64,
                     digest: honest,
-                    stored_at_ms: 0,
+                    created_at_ms: 0,
                 }),
             })
         }
@@ -302,6 +302,7 @@ named_in_memory!(
     a_signed_delete_frees_a_damaged_name_and_a_token_alone_cannot,
     the_extremes_of_every_number_are_refused_without_a_fault,
     a_claim_or_read_grant_for_another_gateway_or_vault_moves_nothing,
+    young_objects_survive_delete,
 );
 
 /// Every name in `NAMED` has a test above.

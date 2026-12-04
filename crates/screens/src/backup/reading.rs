@@ -163,6 +163,8 @@ pub struct Reading {
     /// Content hashes the vault knows, originals and derivatives.
     pub content_total: u64,
     pub content_confirmed: u64,
+    pub pending_writes: u64,
+    pub discovery_pending: u64,
     /// Sealed bytes waiting to move.
     pub pending_bytes: u64,
     /// What the spool holds on this phone right now.
@@ -204,14 +206,17 @@ impl Reading {
         self.content_total
             .saturating_sub(self.content_confirmed)
             .saturating_sub(self.left_out_items)
+            .saturating_add(self.discovery_pending)
     }
 
     /// Whether every paired device holds the vault's records as of the newest snapshot. A core
     /// that names no classes says nothing against it.
     #[must_use]
     pub fn records_held(&self) -> bool {
-        self.class(wire::BackupClass::Records)
-            .is_none_or(|class| class.backed_up)
+        self.pending_writes == 0
+            && self
+                .class(wire::BackupClass::Records)
+                .is_none_or(|class| class.backed_up)
     }
 
     /// One class's aggregate row, when the core sent it.
@@ -239,6 +244,7 @@ impl Reading {
             destinations: status
                 .destinations
                 .iter()
+                .take(1)
                 .map(|destination| Destination {
                     gateway_id: destination.gateway_id.clone(),
                     label: destination.label.clone(),
@@ -278,6 +284,8 @@ impl Reading {
             last_ack_ms: status.acked_at_ms,
             content_total: status.content_total,
             content_confirmed: status.content_confirmed,
+            pending_writes: status.pending_writes,
+            discovery_pending: status.discovery_pending,
             pending_bytes: status.pending_bytes,
             spool_bytes: status.spool_bytes,
             waiting,

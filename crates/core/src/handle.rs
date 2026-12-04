@@ -67,13 +67,18 @@ pub struct Handle {
 pub(crate) struct Cancellation {
     state: std::sync::Weak<HandleState>,
     request_id: u64,
+    file_generation: Option<u64>,
 }
 
 impl Cancellation {
     pub(crate) fn check(&self) -> Result<()> {
         let state = self.state.upgrade().ok_or(CoreError::Closed)?;
         state.check_open()?;
-        if state.lock_cancelled().contains(&self.request_id) {
+        if self
+            .file_generation
+            .is_some_and(|generation| generation != state.file_generation.load(Ordering::SeqCst))
+            || state.lock_cancelled().contains(&self.request_id)
+        {
             return Err(CoreError::Cancelled {
                 request_id: self.request_id,
             });
@@ -251,6 +256,8 @@ pub struct HandleState {
     /// reaches the vault through [`crate::assist::door::CoreDoor`], which holds
     /// a clone of this very lock: one lock, one open file, whoever asks.
     pub(crate) vault: Arc<Mutex<Option<Vault>>>,
+    stamp: Option<Stamp>,
+    file_generation: AtomicU64,
     registry: Arc<Registry>,
     ui_thread_name: Option<String>,
     events: Arc<EventQueue>,
@@ -294,6 +301,7 @@ pub struct HandleState {
     /// what a pass cost by, never how long it took.
     walks: AtomicU64,
     ranges_sealed: AtomicU64,
+    blob_source_read_bytes: AtomicU64,
     /// How far a running "Check my backup" has got (#1188, B6).
     check_progress: crate::phone::check::Progress,
     /// One check at a time.
@@ -325,6 +333,7 @@ pub struct HandleState {
     /// stream. A `begin` for one takes its plan; the next pass replaces them
     /// all.
     library_plan: Mutex<std::collections::BTreeMap<String, crate::stage::Planned>>,
+    pub(crate) native_drr: Mutex<crate::phone::native::Drr>,
     /// THE FILE THIS CORE WAS OPENED ON, KEPT (#1029 W15).
     ///
     /// The backup plane's files sit **beside the vault file**
@@ -348,8 +357,7 @@ pub struct HandleState {
     /// How many password fields the reuse comparison has opened, for a test that counts them.
     pub(crate) locker_password_opens: AtomicU64,
     pub(crate) locker_command_nonce: u64,
-    /// THE BACKUP PLANE'S FILES BESIDE THE VAULT (#1080), with the spool
-    /// opened once for the life of the core (see [`crate::phone::Plane`]).
+    /// The backup ledger beside the vault (see [`crate::phone::Plane`]).
     plane: crate::phone::Plane,
     /// THE ON-DEVICE CHAT'S SESSIONS AND ITS VIEW OF THE MODEL SLOT. In memory
     /// only; see [`crate::assist`]. `pub(crate)` because that module is where
@@ -430,7 +438,7 @@ impl Core {
             ids,
             expected_digest,
             seed,
-            staging_ceiling,
+            export_ceiling,
             shelf: shelf_config,
             without_vault,
             pkarr_relays,
@@ -500,7 +508,7 @@ impl Core {
         let registry = Arc::new(Registry::with_system_commands()?);
         let launched = std::time::SystemTime::now();
         let plane = crate::phone::Plane::of(&path)
-            .with_ceiling(staging_ceiling)
+            .with_export_ceiling(export_ceiling)
             .with_pkarr_relays(pkarr_relays);
         plane.sweep_scratch();
         let handle = Handle::new(|me| HandleState {
@@ -514,6 +522,8 @@ impl Core {
             locker_password_opens: AtomicU64::new(0),
             locker_command_nonce: rand::random(),
             vault: Arc::new(Mutex::new(vault)),
+            stamp,
+            file_generation: AtomicU64::new(0),
             registry,
             ui_thread_name,
             events: Arc::new(EventQueue::new()),
@@ -525,6 +535,7 @@ impl Core {
             vault_export_stages: Mutex::new(std::collections::BTreeMap::new()),
             vault_export_completed: Mutex::new(std::collections::BTreeMap::new()),
             library_plan: Mutex::new(std::collections::BTreeMap::new()),
+            native_drr: Mutex::new(crate::phone::native::Drr::default()),
             closed: AtomicBool::new(false),
             poison: Mutex::new(None),
             session: Mutex::new(Session::new()),
@@ -536,6 +547,7 @@ impl Core {
             draining: AtomicBool::new(false),
             walks: AtomicU64::new(0),
             ranges_sealed: AtomicU64::new(0),
+            blob_source_read_bytes: AtomicU64::new(0),
             check_progress: crate::phone::check::Progress::default(),
             checking: AtomicBool::new(false),
             owned_bytes: Mutex::new(None),
@@ -781,7 +793,7 @@ impl HandleState {
 
     /// Run a pass on a thread of its own. **The thread holds the core only for
     /// the length of a batch**: a handle dropped between two batches really is
-    /// dropped (its files released, its spool free) and the thread ends with it.
+    /// dropped, its files released, and the thread ends with it.
     fn tidy_in_background(&self, name: &str, which: Tidy) {
         let weak = self.me.clone();
         let spawned = std::thread::Builder::new()
@@ -1083,6 +1095,7 @@ impl HandleState {
         Cancellation {
             state: self.me.clone(),
             request_id,
+            file_generation: Some(self.file_generation.load(Ordering::SeqCst)),
         }
     }
 
@@ -1204,8 +1217,8 @@ impl HandleState {
         if self.plane.snapshot_in_flight() {
             return;
         }
-        if centraid_vault::backup::wal::frame_pages(vault.path())
-            .is_ok_and(|f| f.len() >= centraid_vault::backup::snapshot::WAL_FOLD_FRAMES)
+        if std::fs::metadata(centraid_vault::backup::wal::wal_path(vault.path()))
+            .is_ok_and(|wal| wal.len() >= 16 * 1024 * 1024)
             && let Ok(state) = self.plane.state()
         {
             let _ = centraid_vault::backup::snapshot::fold_wal_if_needed(
@@ -1447,7 +1460,7 @@ impl HandleState {
     /// connection closed — and a refusal is returned rather than swallowed, a
     /// file that would not close being a fixture that lies. `Vault::finish`
     /// carries the rest of the argument, including why a plain close cannot do
-    /// this and why a vault a spool is tracking must not come through here.
+    /// this.
     ///
     /// Idempotent, and everything after it is [`CoreError::Unpaired`]:
     /// [`Self::with_vault`] answers that for a core holding no file, which is
@@ -1554,12 +1567,114 @@ impl HandleState {
         body(held.as_ref())
     }
 
+    pub(crate) fn install_restored_file<T>(
+        &self,
+        vault_id: &str,
+        path: &std::path::Path,
+        paired: &crate::phone::pair::GrantedToken,
+        cancellation: Option<&Cancellation>,
+        install: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let target = self
+            .vaults
+            .get()
+            .and_then(|vaults| vaults.core_of(vault_id))
+            .or_else(|| (self.path == path).then(|| Handle::of(self)).flatten());
+        let Some(target) = target else {
+            if let Some(stop) = cancellation {
+                stop.check()?;
+            }
+            return install();
+        };
+        if target.path != path {
+            return Err(CoreError::Invariant {
+                context: "the held vault's restore path changed".to_owned(),
+            });
+        }
+        target.file_generation.fetch_add(1, Ordering::SeqCst);
+        target.check_progress.ask_stop();
+        target.staging.cancel_library_source(None);
+        let bytes = target.bytes();
+        let mut slot = target
+            .vault
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(stop) = cancellation {
+            stop.check()?;
+        }
+        if let Some(vault) = slot.take()
+            && let Err(error) = vault.finish()
+        {
+            *slot = Some(Core::open_vault(
+                path,
+                true,
+                false,
+                target.stamp.as_ref(),
+                bytes.as_ref(),
+            )?);
+            return Err(error.into());
+        }
+        let answer = install();
+        *slot = Some(Core::open_vault(
+            path,
+            true,
+            false,
+            target.stamp.as_ref(),
+            bytes.as_ref(),
+        )?);
+        let state = target.plane.state()?;
+        let gateway_id = paired.gateway_id.hex();
+        if let Some(mut gateway) = state
+            .gateway(&gateway_id)
+            .map_err(crate::phone::plane_error)?
+            && gateway.epoch != paired.epoch
+        {
+            gateway.epoch = paired.epoch;
+            state
+                .add_gateway(&gateway)
+                .map_err(crate::phone::plane_error)?;
+        }
+        let mut tokens = crate::phone::link::Tokens::new();
+        let now = slot.as_ref().map_or(0, |vault| {
+            u64::try_from(vault.clock().now_ms()).unwrap_or(0)
+        });
+        state
+            .set_reach(
+                &gateway_id,
+                centraid_vault::backup::state::Reach::Ok,
+                None,
+                now,
+            )
+            .map_err(crate::phone::plane_error)?;
+        tokens.insert(gateway_id, paired.token);
+        target.plane.restored(tokens);
+        target
+            .library_plan
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        *target
+            .native_drr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            crate::phone::native::Drr::default();
+        *target
+            .locker_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        target
+            .locker_epoch
+            .store(next_locker_epoch(), Ordering::SeqCst);
+        drop(slot);
+        answer
+    }
+
     /// The backup's standing as the ledger and the vault say it: the one
     /// reading behind the `backup_status` door and the shell's `backup-status`
     /// query. It dials nobody.
     ///
     /// # Errors
-    /// The ledger's or the spool's refusal, or a vault that will not read.
+    /// The ledger's refusal, or a vault that will not read.
     pub(crate) fn backup_standing(&self) -> Result<wire::BackupStatusResponse> {
         self.with_vault_if_any(|vault| {
             let mut status = crate::phone::backup_status(&self.plane, vault, self.keys.as_ref())?;
@@ -1721,6 +1836,7 @@ impl HandleState {
         let cancellation = Cancellation {
             state: self.me.clone(),
             request_id,
+            file_generation: Some(self.file_generation.load(Ordering::SeqCst)),
         };
 
         // THE FAULT-INJECTION DOOR, behind a feature that is never on in a
@@ -1808,6 +1924,10 @@ impl HandleState {
             // vault it is about does not exist on this device yet. That is the
             // whole of what it is for (F2).
             K::Restore(request) => {
+                let cancellation = Cancellation {
+                    file_generation: None,
+                    ..cancellation
+                };
                 let runtime = self.runtime_handle()?;
                 // A CORE THAT HOLDS NO VAULT OVER A FILE THAT IS THERE is the handle a shell asked
                 // for after the vault failed to open as damaged (decision 35): the restore may
@@ -1829,6 +1949,7 @@ impl HandleState {
                         &runtime,
                         cancellation,
                         self.plane.pkarr_relays(),
+                        self,
                     )?
                 })))
             }
@@ -2493,6 +2614,52 @@ impl HandleState {
             .remove(job_id);
     }
 
+    pub(crate) fn native_backup_stream_active(&self) -> bool {
+        self.staging.backup_stream_open()
+    }
+
+    pub(crate) fn media_pass_running(&self) -> bool {
+        self.draining.load(Ordering::SeqCst)
+    }
+
+    fn charge_native_work(&self) -> Result<()> {
+        let mut drr = self
+            .native_drr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let charges = drr.charges();
+        if charges == [0, 0] {
+            return Ok(());
+        }
+        let state = self.plane.state()?;
+        for (lane, mut bytes) in charges.into_iter().enumerate() {
+            while bytes > 0 {
+                let piece = bytes.min(8 * 1024 * 1024);
+                state
+                    .charge_library(lane == 1, piece)
+                    .map_err(crate::phone::plane_error)?;
+                bytes -= piece;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn abort_library_session(&self, session: &str) {
+        self.staging.abort(session);
+    }
+
+    pub(crate) fn cancel_library_source(&self, source_key: &str) {
+        self.staging.cancel_library_source(Some(source_key));
+        self.native_drr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cancel_source(source_key);
+    }
+
+    pub(crate) fn backup_keyring(&self) -> Option<&crate::phone::Keyring> {
+        self.keys.as_ref()
+    }
+
     /// The keys a door that seals, signs or names needs, or the refusal a
     /// shell draws as "unlock to back up".
     fn keyring(&self) -> Result<&crate::phone::Keyring> {
@@ -2537,7 +2704,7 @@ impl HandleState {
         // order of the two flags (each side sets its own, then reads the other's) means one of
         // them always sees the other.
         self.check_progress.reset();
-        if self.draining.load(Ordering::SeqCst) {
+        if self.draining.load(Ordering::SeqCst) || self.staging.backup_stream_open() {
             self.checking.store(false, Ordering::SeqCst);
             return Ok(self.check_refused(request, wire::device_check::NotRun::BackupRunning));
         }
@@ -2584,6 +2751,16 @@ impl HandleState {
             self.walks.load(Ordering::Relaxed),
             self.ranges_sealed.load(Ordering::Relaxed),
         )
+    }
+
+    pub(crate) fn note_blob_source_bytes(&self, bytes: u64) {
+        self.blob_source_read_bytes
+            .fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    #[doc(hidden)]
+    pub fn backup_source_bytes(&self) -> u64 {
+        self.blob_source_read_bytes.load(Ordering::Relaxed)
     }
 
     /// Pretend a check is running (or is not): see [`Self::pretend_a_pass_is_running`].
@@ -2633,14 +2810,41 @@ impl HandleState {
         cancellation: Cancellation,
     ) -> Result<wire::DrainResponse> {
         let keyring = self.keyring()?;
-        if !self.holds_a_replica() {
+        if !self.holds_a_replica()
+            && self
+                .plane
+                .state()?
+                .discovery_candidates(1)
+                .map_err(crate::phone::plane_error)?
+                .is_empty()
+        {
             return Err(CoreError::Unpaired);
+        }
+        if request.records_only {
+            let runtime = self.runtime_handle()?;
+            return crate::phone::drive::flush_now(
+                self,
+                keyring,
+                request,
+                &runtime,
+                Some(cancellation),
+            );
         }
         if self
             .draining
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
+            if request.wants_snapshot {
+                let runtime = self.runtime_handle()?;
+                return crate::phone::drive::flush_now(
+                    self,
+                    keyring,
+                    request,
+                    &runtime,
+                    Some(cancellation),
+                );
+            }
             return Err(CoreError::InvalidRequest {
                 detail: "a drain is already running".to_owned(),
             });
@@ -2681,6 +2885,57 @@ impl HandleState {
             });
         }
         let kind = match frame.kind.as_ref() {
+            Some(S::Failure(failure)) => {
+                self.charge_native_work()?;
+                if !failure.source_key.is_empty() {
+                    self.staging
+                        .cancel_library_source(Some(&failure.source_key));
+                }
+                self.native_drr
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .failed(failure);
+                let state = self.plane.state()?;
+                if let Some(candidate) = state
+                    .candidate_by_source_key(&failure.source_key)
+                    .map_err(crate::phone::plane_error)?
+                    && candidate.version_token == failure.version_token
+                    && candidate.state == 0
+                {
+                    let now = self.with_vault(|vault| {
+                        Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0))
+                    })?;
+                    let shift = candidate.attempts.min(8);
+                    let retry = now.saturating_add(60_000_u64.saturating_mul(1_u64 << shift));
+                    state
+                        .wait_discovery_candidate(
+                            &candidate.origin_id,
+                            &candidate.external_id,
+                            u8::try_from(failure.reason.max(1)).unwrap_or(1),
+                            retry,
+                        )
+                        .map_err(crate::phone::plane_error)?;
+                }
+                if failure.source_key.is_empty() && !failure.content_hash.is_empty() {
+                    let hash = crate::phone::hash_of(&failure.content_hash)?;
+                    if let Some(row) = state.blob_row(&hash).map_err(crate::phone::plane_error)? {
+                        let now = self.with_vault(|vault| {
+                            Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0))
+                        })?;
+                        let retry = now.saturating_add(
+                            60_000_u64.saturating_mul(1_u64 << row.attempts.min(8)),
+                        );
+                        state
+                            .set_blob_wait(
+                                &hash,
+                                u8::try_from(failure.reason.max(1)).unwrap_or(1),
+                                retry,
+                            )
+                            .map_err(crate::phone::plane_error)?;
+                    }
+                }
+                wire::stage_response::Kind::Aborted(wire::StageAborted {})
+            }
             Some(S::Begin(begin)) => {
                 let doors = self.stage_doors(begin)?;
                 let export = doors.export.as_ref().map(|door| {
@@ -2692,6 +2947,10 @@ impl HandleState {
                 });
                 match self.staging.begin(begin, doors) {
                     Ok(begun) => {
+                        self.native_drr
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .started(begin, &begun.staging_id);
                         if let Some((job_id, photo_id, cancelled)) = export {
                             self.register_export_stage_session(
                                 begun.staging_id.clone(),
@@ -2715,22 +2974,60 @@ impl HandleState {
                     .staging
                     .chunk(&chunk.staging_id, chunk.seq, &chunk.payload)
                 {
-                    Ok(answer) => wire::stage_response::Kind::Chunked(answer),
+                    Ok(answer) => {
+                        self.native_drr
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .progress(&chunk.staging_id, chunk.payload.len() as u64);
+                        if answer
+                            .received
+                            .is_multiple_of(centraid_media::sealed::CHUNK_BYTES as u64)
+                        {
+                            self.charge_native_work()?;
+                        }
+                        wire::stage_response::Kind::Chunked(answer)
+                    }
                     Err(error) => {
                         self.release_export_stage_session(&chunk.staging_id);
+                        self.native_drr
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .finish(&chunk.staging_id);
                         return Err(error);
                     }
                 }
             }
-            Some(S::End(end)) => match self.staging.end(&end.staging_id) {
-                Ok(staged) => wire::stage_response::Kind::Handle(self.record_staged(staged)?),
-                Err(error) => {
-                    self.release_export_stage_session(&end.staging_id);
-                    return Err(error);
+            Some(S::Pause(pause)) => {
+                self.charge_native_work()?;
+                let answer = self.staging.pause(&pause.staging_id)?;
+                self.native_drr
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pause(&pause.staging_id);
+                wire::stage_response::Kind::Chunked(answer)
+            }
+            Some(S::End(end)) => {
+                self.charge_native_work()?;
+                let staged = self.staging.end(&end.staging_id);
+                self.native_drr
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .finish(&end.staging_id);
+                match staged {
+                    Ok(staged) => wire::stage_response::Kind::Handle(self.record_staged(staged)?),
+                    Err(error) => {
+                        self.release_export_stage_session(&end.staging_id);
+                        return Err(error);
+                    }
                 }
-            },
+            }
             Some(S::Abort(abort)) => {
+                self.charge_native_work()?;
                 self.staging.abort(&abort.staging_id);
+                self.native_drr
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .finish(&abort.staging_id);
                 self.release_export_stage_session(&abort.staging_id);
                 wire::stage_response::Kind::Aborted(wire::StageAborted {})
             }
@@ -2798,10 +3095,8 @@ impl HandleState {
         Ok(())
     }
 
-    /// What a staging session may write to: the content store, and — for an
-    /// item from the library, when a gateway is paired and the keys are here —
-    /// the spool, under its budget, with what the last pass planned for the
-    /// item if it asked for it.
+    /// The content store and, for a library item admitted by the transfer rule, the bounded
+    /// in-memory sealer and paired gateway.
     fn stage_doors(&self, begin: &wire::StageBegin) -> Result<crate::stage::Doors> {
         if wire::StageSource::try_from(begin.source) == Ok(wire::StageSource::HashOnly) {
             return Ok(crate::stage::Doors {
@@ -2873,25 +3168,328 @@ impl HandleState {
         };
         let seal = if export.is_some() {
             None
-        } else {
-            let plane = &self.plane;
-            let paired = !plane
-                .state()?
+        } else if let Some(keys) = self.keys.as_ref() {
+            let planned = self.take_planned(&begin.os_ref);
+            let state = self.plane.state()?;
+            let video = if !begin.source_key.is_empty() {
+                state
+                    .candidate_by_source_key(&begin.source_key)
+                    .map_err(crate::phone::plane_error)?
+                    .map_or(
+                        begin.media_type.starts_with("video/") && begin.paired_role != "motion",
+                        |candidate| candidate.is_video,
+                    )
+            } else if let Some(plan) = planned.as_ref() {
+                state
+                    .blob_row(&plan.h)
+                    .map_err(crate::phone::plane_error)?
+                    .is_some_and(|row| row.forbid_metered)
+            } else {
+                begin.media_type.starts_with("video/") && begin.paired_role != "motion"
+            };
+            let asked = planned.as_ref().is_some_and(|plan| plan.asked);
+            let admitted = crate::phone::drive::Conditions::remembered(&self.plane, asked)
+                .admits(centraid_media::sealed::Class::Originals, video);
+            let gateway = state
                 .gateways()
                 .map_err(crate::phone::plane_error)?
-                .is_empty();
-            match (&self.keys, paired) {
-                (Some(keys), true) => Some(crate::stage::SealInto {
-                    keys: keys.backup.clone(),
-                    area: plane.staging()?,
-                    planned: if begin.os_ref.is_empty() {
-                        None
-                    } else {
-                        self.take_planned(&begin.os_ref)
-                    },
+                .into_iter()
+                .next();
+            let partial_key = if begin.source_key.is_empty() {
+                format!("os:{}", begin.os_ref)
+            } else {
+                format!("{}#{}", begin.source_key, begin.paired_role)
+            };
+            let mut verify_prefix: Option<crate::stage::VerifyPrefix> = None;
+            let mut final_check: Option<crate::stage::Boundary> = None;
+            let gateway_session = Arc::new(Mutex::new(None::<crate::stage::GatewayProof>));
+            let (upload, missing, boundary): (
+                Option<crate::stage::Upload>,
+                Option<crate::stage::NeedsUpload>,
+                Option<crate::stage::Boundary>,
+            ) = if let Some(gateway) = gateway.filter(|_| admitted) {
+                if let Some(token) = self.plane.tokens().get(&gateway.gateway_id).copied() {
+                    let runtime = self.runtime_handle()?;
+                    let store = crate::phone::link::GatewayStore::for_gateway(
+                        &gateway,
+                        token,
+                        keys.vault.identity.signing(),
+                        &runtime,
+                    )?;
+                    let store = Arc::new(store);
+                    let checked_store = Arc::clone(&store);
+                    let checked_path = self.plane.state_path();
+                    let checked_gateway = gateway.gateway_id.clone();
+                    let checked_session = Arc::clone(&gateway_session);
+                    let check_gateway: Arc<dyn Fn() -> Result<()> + Send + Sync> =
+                        Arc::new(move || {
+                            use centraid_vault::backup::store::Store;
+                            let incarnation = checked_store
+                                .incarnation()
+                                .map_err(crate::phone::store_error)?;
+                            let state =
+                                centraid_vault::backup::state::DeviceState::open(&checked_path)
+                                    .map_err(crate::phone::plane_error)?;
+                            state
+                                .observe_gateway_incarnation(&checked_gateway, &incarnation)
+                                .map_err(crate::phone::plane_error)?;
+                            let mut proof = checked_session
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if proof
+                                .as_ref()
+                                .is_some_and(|proof| proof.incarnation != incarnation)
+                            {
+                                return Err(CoreError::Unavailable {
+                                    reason: "the backup device restarted during this file"
+                                        .to_owned(),
+                                });
+                            }
+                            *proof = Some(crate::stage::GatewayProof {
+                                gateway_id: checked_gateway.clone(),
+                                incarnation,
+                            });
+                            Ok(())
+                        });
+                    final_check = Some(Arc::clone(&check_gateway));
+                    let prefix_check = Arc::clone(&check_gateway);
+                    let prefix_store = Arc::clone(&store);
+                    let prefix_keys = keys.backup.clone();
+                    verify_prefix = Some(Arc::new(move |hashes| {
+                        use centraid_vault::backup::store::Store;
+                        prefix_check()?;
+                        for page in hashes.chunks(centraid_vault::backup::store::NAMES_PER_CALL) {
+                            let names = page
+                                .iter()
+                                .map(|hash| centraid_media::sealed::chunk_name(&prefix_keys, hash))
+                                .collect::<Vec<_>>();
+                            if !prefix_store
+                                .exists(&names)
+                                .map_err(crate::phone::store_error)?
+                                .is_empty()
+                            {
+                                return Ok(false);
+                            }
+                        }
+                        prefix_check()?;
+                        Ok(true)
+                    }));
+                    let boundary_store = Arc::clone(&store);
+                    let boundary_weak = self.me.clone();
+                    let generation = self.file_generation.load(Ordering::SeqCst);
+                    let boundary: crate::stage::Boundary = Arc::new(move || {
+                        let handle = boundary_weak.upgrade().ok_or(CoreError::Closed)?;
+                        if handle.file_generation.load(Ordering::SeqCst) != generation {
+                            return Err(CoreError::Cancelled { request_id: 0 });
+                        }
+                        let state = handle.plane.state()?;
+                        crate::phone::drive::flush_priority_blobs(
+                            &handle,
+                            &state,
+                            boundary_store.as_ref(),
+                            asked,
+                        )
+                    });
+                    let for_missing = Arc::clone(&store);
+                    let pending_key = partial_key.clone();
+                    let upload_key = partial_key.clone();
+                    let upload_state = self.plane.state_path();
+                    let upload_weak = self.me.clone();
+                    let weak = self.me.clone();
+                    let missing_check = Arc::clone(&check_gateway);
+                    let missing: crate::stage::NeedsUpload = Arc::new(move |name| {
+                        use centraid_vault::backup::store::Store;
+                        missing_check()?;
+                        if let Some(handle) = weak.upgrade()
+                            && !crate::phone::drive::Conditions::remembered(&handle.plane, asked)
+                                .admits(centraid_media::sealed::Class::Originals, video)
+                        {
+                            return Err(CoreError::Unavailable {
+                                reason: "the file is waiting for its transfer rule".to_owned(),
+                            });
+                        }
+                        if let Some(handle) = weak.upgrade()
+                            && handle.plane.snapshot_owed()
+                            && let Some(keys) = handle.keys.as_ref()
+                        {
+                            let state = handle.plane.state()?;
+                            let now = handle.with_vault(|vault| {
+                                Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0))
+                            })?;
+                            let conditions =
+                                crate::phone::drive::Conditions::remembered(&handle.plane, asked);
+                            crate::phone::drive::flush_records(
+                                &handle,
+                                keys,
+                                &state,
+                                for_missing.as_ref(),
+                                now,
+                                conditions,
+                                None,
+                            )?;
+                        }
+                        if let Some(handle) = weak.upgrade() {
+                            let state = handle.plane.state()?;
+                            let now = handle.with_vault(|vault| Ok(vault.clock().now_ms()))?;
+                            state
+                                .note_pending_ingest_name(&pending_key, name, now)
+                                .map_err(crate::phone::plane_error)?;
+                        }
+                        let missing = for_missing
+                            .exists(&[*name])
+                            .map_err(crate::phone::store_error)?;
+                        if for_missing.selected_path()
+                            == centraid_gateway::client::SelectedPath::PublicRelay
+                        {
+                            return Err(CoreError::Unavailable {
+                                reason: "the file is waiting for a direct connection".to_owned(),
+                            });
+                        }
+                        Ok(!missing.is_empty())
+                    });
+                    (
+                        Some(Arc::new(move |sealed, memory| {
+                            use centraid_vault::backup::store::{FrameAnswer, Outgoing, Store};
+                            check_gateway()?;
+                            let state =
+                                centraid_vault::backup::state::DeviceState::open(&upload_state)
+                                    .map_err(crate::phone::plane_error)?;
+                            let now = upload_weak
+                                .upgrade()
+                                .map(|handle| handle.with_vault(|vault| Ok(vault.clock().now_ms())))
+                                .transpose()?
+                                .unwrap_or(0);
+                            state
+                                .note_pending_ingest_name(&upload_key, &sealed.name, now)
+                                .map_err(crate::phone::plane_error)?;
+                            let missing = store
+                                .exists(&[sealed.name])
+                                .map_err(crate::phone::store_error)?;
+                            if missing.is_empty() {
+                                return check_gateway();
+                            }
+                            let answer = store
+                                .bundle(&[Outgoing::with_shared_memory(
+                                    sealed.name,
+                                    sealed.object,
+                                    memory,
+                                )])
+                                .map_err(crate::phone::store_error)?;
+                            if answer.len() == 1
+                                && matches!(
+                                    answer[0].1,
+                                    FrameAnswer::Stored | FrameAnswer::There | FrameAnswer::Held
+                                )
+                            {
+                                check_gateway()
+                            } else {
+                                Err(CoreError::Unavailable {
+                                    reason: "the backup device did not acknowledge this file"
+                                        .to_owned(),
+                                })
+                            }
+                        })),
+                        Some(missing),
+                        Some(boundary),
+                    )
+                } else {
+                    (None, None, None)
+                }
+            } else {
+                (None, None, None)
+            };
+            let (saved, saved_memory) = match state
+                .partial_ingest_budgeted(&partial_key)
+                .map_err(crate::phone::plane_error)?
+            {
+                Some((saved, memory)) => (Some(saved), Some(memory)),
+                None => (None, None),
+            };
+            let pause_key = partial_key.clone();
+            let pause_version = format!(
+                "{}:{}",
+                begin.version_token,
+                planned
+                    .as_ref()
+                    .map_or_else(String::new, |plan| plan.h.to_hex())
+            );
+            let pause_path = self.plane.state_path();
+            let save_path = pause_path.clone();
+            let save_key = pause_key.clone();
+            let save_version = pause_version.clone();
+            let load_path = pause_path.clone();
+            let load_key = pause_key.clone();
+            let load_version = pause_version.clone();
+            let weak_pause = self.me.clone();
+            let pause = crate::stage::PauseStore {
+                save: Arc::new(move |hashes| {
+                    let state = centraid_vault::backup::state::DeviceState::open(&save_path)
+                        .map_err(crate::phone::plane_error)?;
+                    let now = weak_pause
+                        .upgrade()
+                        .ok_or(CoreError::Closed)?
+                        .with_vault(|vault| Ok(vault.clock().now_ms()))?;
+                    state
+                        .put_native_pause(&save_key, &save_version, hashes, now)
+                        .map_err(crate::phone::plane_error)
                 }),
-                _ => None,
-            }
+                load: Arc::new(move || {
+                    let state = centraid_vault::backup::state::DeviceState::open(&load_path)
+                        .map_err(crate::phone::plane_error)?;
+                    state
+                        .native_pause_budgeted(&load_key, &load_version)
+                        .map_err(crate::phone::plane_error)?
+                        .ok_or_else(|| CoreError::InvalidRequest {
+                            detail: "the paused library metadata is no longer available".to_owned(),
+                        })
+                }),
+                clear: Arc::new(move || {
+                    if let Ok(state) = centraid_vault::backup::state::DeviceState::open(&pause_path)
+                    {
+                        let _ = state.remove_native_pause(&pause_key, &pause_version);
+                    }
+                }),
+            };
+            let state_path = self.plane.state_path();
+            let weak = self.me.clone();
+            let resume = Some(crate::stage::ResumeInto {
+                source_key: partial_key,
+                version_token: begin.version_token.clone(),
+                declared_size: if begin.byte_size > 0 {
+                    begin.byte_size
+                } else {
+                    planned.as_ref().map_or(0, |plan| plan.len)
+                },
+                saved,
+                saved_memory,
+                verify_prefix,
+                save: Arc::new(move |partial, hashes| {
+                    let state = centraid_vault::backup::state::DeviceState::open(&state_path)
+                        .map_err(crate::phone::plane_error)?;
+                    let mut partial = partial.clone();
+                    partial.updated_at_ms = weak
+                        .upgrade()
+                        .map(|handle| handle.with_vault(|vault| Ok(vault.clock().now_ms())))
+                        .transpose()?
+                        .unwrap_or(0);
+                    state
+                        .put_partial_ingest_hashes(&partial, hashes)
+                        .map_err(crate::phone::plane_error)
+                }),
+            });
+            Some(crate::stage::SealInto {
+                keys: keys.backup.clone(),
+                gateway: Some(gateway_session),
+                final_check,
+                upload,
+                missing,
+                boundary,
+                pause: Some(pause),
+                planned,
+                resume,
+            })
+        } else {
+            None
         };
         Ok(crate::stage::Doors {
             store,
@@ -2921,6 +3519,134 @@ impl HandleState {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = plan;
     }
 
+    pub(crate) fn finish_camera_candidate(
+        &self,
+        ledger: &centraid_vault::backup::state::DeviceState,
+        source_key: &str,
+        version_token: &str,
+    ) -> Result<()> {
+        use serde_json::{Value, json};
+        let Some(candidate) = ledger
+            .candidate_by_source_key(source_key)
+            .map_err(crate::phone::plane_error)?
+        else {
+            return Ok(());
+        };
+        if candidate.state != 0 || candidate.version_token != version_token {
+            return Ok(());
+        }
+        let parts = ledger
+            .discovery_parts(source_key, version_token)
+            .map_err(crate::phone::plane_error)?;
+        let Some((_, original, size)) = parts.iter().find(|(role, _, _)| role == "original") else {
+            return Ok(());
+        };
+        let roles: Value = serde_json::from_str(&candidate.paired_roles).map_err(|_| {
+            CoreError::InvalidRequest {
+                detail: "the discovered photo roles are invalid".to_owned(),
+            }
+        })?;
+        for role in roles.as_array().into_iter().flatten() {
+            let required = role
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or("original");
+            if !parts.iter().any(|(role, _, _)| role == required) {
+                return Ok(());
+            }
+        }
+        if self
+            .with_vault(|vault| Ok(vault.derivatives_of(&original.to_hex())?))?
+            .is_empty()
+        {
+            return Ok(());
+        }
+        let metadata: Value = serde_json::from_str(&candidate.metadata_json).map_err(|_| {
+            CoreError::InvalidRequest {
+                detail: "the discovered photo metadata is invalid".to_owned(),
+            }
+        })?;
+        let mut record = metadata["record"].clone();
+        let fields = record
+            .get_mut("fields")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| CoreError::InvalidRequest {
+                detail: "a discovered photo has fields".to_owned(),
+            })?;
+        for key in ["size_hint", "cloud_only", "paired_roles"] {
+            fields.remove(key);
+        }
+        if fields.get("form").and_then(Value::as_str) == Some("image") {
+            fields.insert("form".to_owned(), json!("photo"));
+        }
+        fields.insert("blob".to_owned(), json!(original.to_hex()));
+        if let Some((_, motion, size)) = parts.iter().find(|(role, _, _)| role == "motion") {
+            fields.insert("motion_blob".to_owned(), json!(motion.to_hex()));
+            fields.insert("motion_size".to_owned(), json!(size));
+        }
+        record["size"] = json!(size);
+        record["device_id"] = json!(self.follow_install());
+        if let Some(object) = record.as_object_mut() {
+            object.remove("version_token");
+        }
+        let mut origin = metadata["origin"].clone();
+        if let Some(object) = origin.as_object_mut() {
+            object.remove("cursor");
+            object.insert("device_id".to_owned(), json!(self.follow_install()));
+        }
+        let mut records = vec![record];
+        if let Some((_, hash, size)) = parts.iter().find(|(role, _, _)| role == "camera_original")
+            && let Some(role) = roles
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|role| role["role"] == "camera_original")
+            && let Some(reference) = role.get("os_ref").and_then(Value::as_str)
+        {
+            let mut camera = records[0].clone();
+            camera["external_id"] = json!(reference);
+            camera["size"] = json!(size);
+            if let Some(fields) = camera.get_mut("fields").and_then(Value::as_object_mut) {
+                fields.insert("blob".to_owned(), json!(hash.to_hex()));
+                fields.insert(
+                    "media_type".to_owned(),
+                    json!(
+                        role.get("media_type")
+                            .and_then(Value::as_str)
+                            .unwrap_or(&candidate.media_type)
+                    ),
+                );
+                fields.remove("motion_blob");
+                fields.remove("motion_size");
+                fields.remove("motion_duration_s");
+            }
+            records.insert(0, camera);
+        }
+        let input = json!({"origin":origin,"records":records,"complete":false});
+        let key = format!("camera-ingest:{source_key}:{version_token}:{original}");
+        let outcome = self.command("follow.camera_roll", &input, &key)?;
+        if outcome.status != centraid_vault::CommandStatus::Executed {
+            return Err(CoreError::Unavailable {
+                reason: "the photo could not be added to the vault".to_owned(),
+            });
+        }
+        let writes = self.with_vault(|vault| {
+            Ok(
+                u64::try_from(vault.read(centraid_vault::clock::writes_and_written_at)?.0)
+                    .unwrap_or(0),
+            )
+        })?;
+        ledger
+            .commit_discovery_candidate(
+                &candidate.origin_id,
+                &candidate.external_id,
+                version_token,
+                writes,
+            )
+            .map_err(crate::phone::plane_error)?;
+        Ok(())
+    }
+
     /// Record a closed session: owned bytes are held for the command that names
     /// and claims them, a derivative is claimed beside its parent, and a library
     /// item is in the ledger — where it lives, and its sealed parts in the queue.
@@ -2932,43 +3658,16 @@ impl HandleState {
                 media_type,
                 derivative,
             } => {
-                if let Some(keys) = self.keys.as_ref() {
-                    let hash =
-                        centraid_media::sealed::PlaintextHash::from_bytes(*stored.hash.as_bytes());
-                    let class = if derivative.is_some() {
-                        centraid_media::sealed::Class::Thumbnails
-                    } else {
-                        centraid_media::sealed::Class::Originals
-                    };
-                    let state = self.plane.state()?;
-                    if state
-                        .blob_chunks(&hash, class)
-                        .map_err(crate::phone::plane_error)?
-                        .is_empty()
-                    {
-                        let bytes = self.bytes();
-                        if let Some(refs) = centraid_vault::backup::content::refs_of_from(
-                            bytes
-                                .as_ref()
-                                .map(|bytes| bytes as &dyn centraid_vault::bytes::BlobStore),
-                            &keys.backup,
-                            &hash,
-                            stored.bytes,
-                            class,
-                        )
-                        .map_err(crate::phone::plane_error)?
-                        {
-                            state
-                                .put_blob_chunks(&hash, class, &refs)
-                                .map_err(crate::phone::plane_error)?;
-                        }
-                    }
-                }
                 let hash = stored.hash.to_hex();
                 // A derivative is claimed beside its parent; an original is claimed
                 // by the command that names it (`document.add`, `photo.add`), so
                 // bytes staged and never named leave no row to collect.
                 if let Some((variant_of, variant)) = derivative {
+                    let parent_hash = variant_of
+                        .parse::<centraid_media::sealed::PlaintextHash>()
+                        .map_err(|_| CoreError::InvalidRequest {
+                            detail: "a derivative names a content hash".to_owned(),
+                        })?;
                     let byte_size = i64::try_from(stored.bytes).unwrap_or(i64::MAX);
                     self.with_vault(|vault| {
                         Ok(
@@ -2981,6 +3680,13 @@ impl HandleState {
                             })?,
                         )
                     })?;
+                    let ledger = self.plane.state()?;
+                    for (source, version) in ledger
+                        .discovery_sources_for_hash(&parent_hash)
+                        .map_err(crate::phone::plane_error)?
+                    {
+                        self.finish_camera_candidate(&ledger, &source, &version)?;
+                    }
                 }
                 Ok(wire::StageHandle {
                     content_hash: hash,
@@ -2997,8 +3703,20 @@ impl HandleState {
                 media_type,
                 os_ref,
                 edited,
+                source_key,
+                version_token,
+                paired_role,
+                capture_offset_min,
+                capture_latitude,
+                capture_longitude,
                 sealed,
             } => {
+                self.with_vault(|vault| {
+                    Ok(vault.stage_bytes(&[centraid_vault::blob::NeededBytes {
+                        hash: h.to_hex(),
+                        byte_size: i64::try_from(len).unwrap_or(i64::MAX),
+                    }])?)
+                })?;
                 let plane = &self.plane;
                 let ledger = plane.state()?;
                 let in_store = self.bytes().is_some_and(|door| {
@@ -3015,22 +3733,101 @@ impl HandleState {
                     .put_local(&centraid_vault::backup::state::LocalBytes {
                         hash: h,
                         source: centraid_vault::backup::state::LocalSource::Os,
-                        os_ref: Some(os_ref),
+                        os_ref: Some(os_ref.clone()),
                         edited,
                     })
                     .map_err(crate::phone::plane_error)?;
-                // THE ITEM'S CHUNKS WERE SEALED AS IT STREAMED (a pass asked for it): their refs are
-                // what the next snapshot lists, and the ones that fit are staged for a gateway.
                 if let Some(sealed) = sealed {
-                    ledger
-                        .put_blob_chunks(&h, centraid_media::sealed::Class::Originals, &sealed.refs)
-                        .map_err(crate::phone::plane_error)?;
-                    for chunk in &sealed.staged {
+                    if len > centraid_media::sealed::CHUNK_BYTES as u64 {
                         ledger
-                            .stage(&chunk.name, &chunk.path.to_string_lossy(), chunk.size)
+                            .put_blob_manifest(&centraid_media::sealed::BlobManifest {
+                                blob_hash: h,
+                                total_size: len,
+                                chunk_hashes: sealed.chunk_hashes,
+                            })
                             .map_err(crate::phone::plane_error)?;
                     }
-                    plane.set_snapshot_owed(true);
+                    if sealed.confirmed
+                        && let Some(proof) = sealed.gateway.as_ref()
+                        && ledger
+                            .mark_blob_uploaded_at_incarnation(
+                                &proof.gateway_id,
+                                &proof.incarnation,
+                                &h,
+                                len,
+                            )
+                            .map_err(crate::phone::plane_error)?
+                    {
+                        let partial_key = if source_key.is_empty() {
+                            format!("os:{os_ref}")
+                        } else {
+                            format!("{source_key}#{paired_role}")
+                        };
+                        ledger
+                            .remove_partial_ingest(&partial_key)
+                            .map_err(crate::phone::plane_error)?;
+                    }
+                }
+                if !source_key.is_empty() {
+                    if paired_role == "original"
+                        && (capture_offset_min.is_some()
+                            || capture_latitude.is_some()
+                            || capture_longitude.is_some())
+                        && let Some(mut candidate) = ledger
+                            .candidate_by_source_key(&source_key)
+                            .map_err(crate::phone::plane_error)?
+                        && candidate.state == 0
+                        && candidate.version_token == version_token
+                    {
+                        let mut metadata: serde_json::Value =
+                            serde_json::from_str(&candidate.metadata_json).map_err(|_| {
+                                CoreError::InvalidRequest {
+                                    detail: "the discovered photo metadata is invalid".to_owned(),
+                                }
+                            })?;
+                        if let Some(offset) = capture_offset_min {
+                            metadata["record"]["fields"]["offset_min"] = serde_json::json!(offset);
+                        }
+                        if let Some(latitude) = capture_latitude
+                            .filter(|lat| lat.is_finite() && (-90.0..=90.0).contains(lat))
+                        {
+                            metadata["record"]["fields"]["lat"] = serde_json::json!(latitude);
+                        }
+                        if let Some(longitude) = capture_longitude
+                            .filter(|lon| lon.is_finite() && (-180.0..=180.0).contains(lon))
+                        {
+                            metadata["record"]["fields"]["lon"] = serde_json::json!(longitude);
+                        }
+                        candidate.metadata_json = metadata.to_string();
+                        ledger
+                            .set_discovery_metadata(
+                                &candidate.origin_id,
+                                &candidate.external_id,
+                                &version_token,
+                                &candidate.metadata_json,
+                            )
+                            .map_err(crate::phone::plane_error)?;
+                    }
+                    ledger
+                        .finish_discovery_part(&source_key, &version_token, &paired_role, &h, len)
+                        .map_err(crate::phone::plane_error)?;
+                    self.finish_camera_candidate(&ledger, &source_key, &version_token)?;
+                }
+                let writes = self.with_vault(|vault| {
+                    Ok(
+                        u64::try_from(vault.read(centraid_vault::clock::writes_and_written_at)?.0)
+                            .unwrap_or(0),
+                    )
+                })?;
+                let partial_key = if source_key.is_empty() {
+                    format!("os:{os_ref}")
+                } else {
+                    format!("{source_key}#{paired_role}")
+                };
+                if source_key.is_empty() {
+                    ledger
+                        .commit_pending_ingest(&partial_key, writes)
+                        .map_err(crate::phone::plane_error)?;
                 }
                 let _ = &media_type;
                 let hash = h.to_hex();
@@ -3219,8 +4016,7 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             // own limit", and a pairing that cannot reach the gateway fails
             // rather than running on.
             | K::PairPhone(_)
-            // A STATUS READ IS BOUNDED AND DIALS NOTHING: the ledger, a spool
-            // measurement and one read of the vault's content rows.
+            // Status reads indexed ledger summaries and the vault write counter.
             | K::BackupStatus(_)
             // WHICH GATEWAYS HOLD ONE ORIGINAL WHOLE reads the device state and dials nothing.
             | K::HeldWhole(_)
@@ -3382,6 +4178,137 @@ mod tests {
                 .expect("it founds");
             Self { dir, handle }
         }
+    }
+
+    #[test]
+    fn restore_keeps_the_writer_slot_through_swap_and_reopens_retained_handles() {
+        use centraid_gateway::rules::ids::{GatewayId, Token};
+        use centraid_vault::clock::{Clock, FixedClock, SeededIds};
+        let dir = centraid_ontology::scratch::scratch_dir();
+        std::fs::create_dir_all(&dir).expect("directory");
+        let clock = Arc::new(FixedClock::at(1_795_687_200_000));
+        let handle = Core::open(CoreConfig::new(dir.join("vault.db")).with_clock(
+            clock.clone(),
+            Arc::new(SeededIds::new("restore-writer-slot")),
+        ))
+        .expect("held core");
+        handle
+            .with_vault(|vault| Ok(vault.found("Held", "Owner")?))
+            .expect("held vault");
+        handle
+            .open_own_bytes(dir.join("vault.bytes"))
+            .expect("existing ByteStore");
+        let scratch = Scratch { dir, handle };
+        let incoming = scratch.dir.join("incoming.db");
+        let vault = Vault::create(&incoming).expect("restored file");
+        vault.found("Restored", "Owner").expect("restored vault");
+        centraid_vault::testdoor::seed_backup_notes(&vault, 1, 16).expect("restored note");
+        vault.finish().expect("pristine restored file");
+        let paired = crate::phone::pair::GrantedToken {
+            token: Token::from_bytes([0x31; 32]),
+            epoch: 2,
+            gateway_id: GatewayId::from_bytes([0x51; 32]),
+        };
+        let gateway_id = paired.gateway_id.hex();
+        scratch
+            .handle
+            .plane
+            .state()
+            .expect("ledger")
+            .add_gateway(&centraid_vault::backup::state::Gateway::paired(
+                gateway_id.clone(),
+                Vec::new(),
+                None,
+                false,
+                "local".to_owned(),
+                1,
+                1,
+            ))
+            .expect("old gateway epoch");
+        let stale = scratch.handle.registered_cancellation(900);
+        let restore_cancellation = Cancellation {
+            file_generation: None,
+            ..scratch.handle.registered_cancellation(902)
+        };
+        let (checked_tx, checked_rx) = std::sync::mpsc::sync_channel(0);
+        let (install_tx, install_rx) = std::sync::mpsc::sync_channel(0);
+        let restore = scratch.handle.clone();
+        let path = restore.path().to_owned();
+        let restore_thread = std::thread::spawn(move || {
+            restore.install_restored_file(
+                "held",
+                &path,
+                &paired,
+                Some(&restore_cancellation),
+                || {
+                    checked_tx.send(()).expect("final held-file check");
+                    install_rx.recv().expect("install permitted");
+                    std::fs::rename(&path, path.with_extension("previous.db"))
+                        .expect("old file aside");
+                    std::fs::rename(incoming, &path).expect("restored file installs");
+                    Ok(())
+                },
+            )
+        });
+        checked_rx.recv().expect("restore owns the writer slot");
+        let writer = scratch.handle.clone();
+        let (started_tx, started_rx) = std::sync::mpsc::sync_channel(0);
+        let writer_thread = std::thread::spawn(move || {
+            started_tx.send(()).expect("writer starts");
+            writer
+                .with_vault(|vault| Ok(centraid_vault::testdoor::seed_backup_notes(vault, 1, 16)?))
+        });
+        started_rx.recv().expect("concurrent writer queued");
+        install_tx.send(()).expect("finish the swap");
+        restore_thread
+            .join()
+            .expect("restore thread")
+            .expect("restore installs");
+        writer_thread
+            .join()
+            .expect("writer thread")
+            .expect("writer reaches installed file");
+        let (titles, now) = scratch
+            .handle
+            .with_vault(|vault| {
+                Ok((
+                    vault
+                        .read(|connection| Ok(centraid_vault::testdoor::note_titles(connection)))?,
+                    vault.clock().now_ms(),
+                ))
+            })
+            .expect("retained handle reads installed vault");
+        assert_eq!(
+            titles.len(),
+            2,
+            "the queued edit lands in the installed file"
+        );
+        assert_eq!(now, clock.now_ms(), "the injected clock survives reopen");
+        assert!(
+            scratch.handle.bytes().is_some(),
+            "the same ByteStore remains attached"
+        );
+        assert!(
+            matches!(stale.check(), Err(CoreError::Cancelled { .. })),
+            "old work cannot reuse the replaced file generation"
+        );
+        assert!(scratch.handle.registered_cancellation(901).check().is_ok());
+        assert_eq!(
+            scratch.handle.plane.tokens().get(&gateway_id),
+            Some(&Token::from_bytes([0x31; 32]))
+        );
+        assert_eq!(
+            scratch
+                .handle
+                .plane
+                .state()
+                .expect("new ledger")
+                .gateway(&gateway_id)
+                .expect("gateway")
+                .expect("held gateway")
+                .epoch,
+            2
+        );
     }
 
     fn export_call(
@@ -4516,8 +5443,8 @@ mod tests {
                 "{bounded:?} is one batch, one ledger read or write, or a ledger-bounded ask"
             );
         }
-        // AND THE TWO BESIDE THEM ARE BOUNDED. A status read is a spool
-        // measurement; a pairing is one ticket and one redemption. Talking to
+        // A status read uses cached ledger summaries; a pairing is one ticket
+        // and one redemption. Talking to
         // the network is not the same question as being unbounded.
         assert_eq!(
             request_kind(&wire::Request {
@@ -4784,7 +5711,7 @@ mod tests {
         let put = |begin: wire::StageBegin, bytes: &[u8]| -> wire::StageHandle {
             let Ok(wire::response::Kind::Stage(wire::StageResponse {
                 kind: Some(wire::stage_response::Kind::Begun(begun)),
-            })) = stage(wire::stage_request::Kind::Begin(begin))
+            })) = stage(wire::stage_request::Kind::Begin(begin.into()))
             else {
                 panic!("begun");
             };
@@ -4854,11 +5781,14 @@ mod tests {
                 "staged bytes are in the store"
             );
         }
-        let refusal = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
-            media_type: "image/jpeg".to_owned(),
-            source: 9,
-            ..wire::StageBegin::default()
-        }))
+        let refusal = stage(wire::stage_request::Kind::Begin(
+            wire::StageBegin {
+                media_type: "image/jpeg".to_owned(),
+                source: 9,
+                ..wire::StageBegin::default()
+            }
+            .into(),
+        ))
         .expect_err("an unknown source");
         assert_eq!(refusal.code(), wire::ErrorCode::InvalidRequest);
     }
@@ -4878,12 +5808,15 @@ mod tests {
         };
         let Ok(wire::response::Kind::Stage(wire::StageResponse {
             kind: Some(wire::stage_response::Kind::Begun(begun)),
-        })) = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
-            media_type: "image/jpeg".to_owned(),
-            byte_size: 0,
-            source: wire::StageSource::HashOnly as i32,
-            ..wire::StageBegin::default()
-        }))
+        })) = stage(wire::stage_request::Kind::Begin(
+            wire::StageBegin {
+                media_type: "image/jpeg".to_owned(),
+                byte_size: 0,
+                source: wire::StageSource::HashOnly as i32,
+                ..wire::StageBegin::default()
+            }
+            .into(),
+        ))
         else {
             panic!("stage begin response");
         };
@@ -4929,10 +5862,13 @@ mod tests {
 
         let Ok(wire::response::Kind::Stage(wire::StageResponse {
             kind: Some(wire::stage_response::Kind::Begun(cancelled)),
-        })) = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
-            source: wire::StageSource::HashOnly as i32,
-            ..wire::StageBegin::default()
-        }))
+        })) = stage(wire::stage_request::Kind::Begin(
+            wire::StageBegin {
+                source: wire::StageSource::HashOnly as i32,
+                ..wire::StageBegin::default()
+            }
+            .into(),
+        ))
         else {
             panic!("second hash-only stage begins");
         };
@@ -4946,11 +5882,14 @@ mod tests {
         .expect_err("an aborted hash-only stream cannot produce a digest");
         assert_eq!(cancelled_end.code(), wire::ErrorCode::InvalidRequest);
 
-        let refused = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
-            source: wire::StageSource::HashOnly as i32,
-            os_ref: "must-not-name-a-library-resource".to_owned(),
-            ..wire::StageBegin::default()
-        }))
+        let refused = stage(wire::stage_request::Kind::Begin(
+            wire::StageBegin {
+                source: wire::StageSource::HashOnly as i32,
+                os_ref: "must-not-name-a-library-resource".to_owned(),
+                ..wire::StageBegin::default()
+            }
+            .into(),
+        ))
         .expect_err("contradictory hash-only metadata is refused");
         assert_eq!(refused.code(), wire::ErrorCode::InvalidRequest);
     }
@@ -4971,12 +5910,15 @@ mod tests {
             };
             let Ok(wire::response::Kind::Stage(wire::StageResponse {
                 kind: Some(wire::stage_response::Kind::Begun(begun)),
-            })) = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
-                media_type: "image/jpeg".to_owned(),
-                source: wire::StageSource::OsLibrary as i32,
-                os_ref: (*os_ref).to_owned(),
-                ..wire::StageBegin::default()
-            }))
+            })) = stage(wire::stage_request::Kind::Begin(
+                wire::StageBegin {
+                    media_type: "image/jpeg".to_owned(),
+                    source: wire::StageSource::OsLibrary as i32,
+                    os_ref: (*os_ref).to_owned(),
+                    ..wire::StageBegin::default()
+                }
+                .into(),
+            ))
             else {
                 panic!("a library stage begins");
             };
@@ -5027,13 +5969,16 @@ mod tests {
         };
         let Ok(wire::response::Kind::Stage(wire::StageResponse {
             kind: Some(wire::stage_response::Kind::Begun(begun)),
-        })) = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
-            media_type: "image/jpeg".to_owned(),
-            byte_size: 0,
-            source: wire::StageSource::OsLibrary as i32,
-            os_ref: "library-item-1".to_owned(),
-            ..wire::StageBegin::default()
-        }))
+        })) = stage(wire::stage_request::Kind::Begin(
+            wire::StageBegin {
+                media_type: "image/jpeg".to_owned(),
+                byte_size: 0,
+                source: wire::StageSource::OsLibrary as i32,
+                os_ref: "library-item-1".to_owned(),
+                ..wire::StageBegin::default()
+            }
+            .into(),
+        ))
         else {
             panic!("a library stage begins");
         };

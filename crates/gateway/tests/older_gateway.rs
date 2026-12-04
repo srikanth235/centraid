@@ -1,15 +1,11 @@
-//! A GATEWAY BELOW PROTOCOL 1 IS REFUSED, OVER THE WIRE (#1191, B1, E13).
-//!
-//! A stub over real iroh QUIC answers `Info` with protocol 0. The real client
-//! must return `GatewayTooOld { found: 0, required: 1 }` and must not send a
-//! second request.
+//! Protocol 1 has no runtime incarnation; the client must classify it as too old before parsing protocol 2 fields.
 
 use std::sync::{Arc, Mutex};
 
 use centraid_gateway::client::{Client, ClientError, Destination};
 use centraid_gateway::rules::code::RefusalBody;
 use centraid_gateway::rules::limits::REQUIRED_PROTOCOL;
-use centraid_gateway::rules::wire::{Info, RpcOp, RpcResponse};
+use centraid_gateway::rules::wire::{RpcOp, RpcResponse};
 use centraid_gateway::server::identity::Identity;
 use centraid_gateway::server::rpc::{read_request_header, write_response_header};
 use centraid_gateway::server::serve::{Cable, GatewayEndpoint, RelayConfig, run_custom};
@@ -51,15 +47,11 @@ async fn a_gateway_below_required_protocol_is_refused() {
             seen.lock().expect("ops").push(label.to_owned());
             let resp = if matches!(req.op, RpcOp::Info) {
                 RpcResponse::Ok {
-                    body: Some(
-                        serde_json::to_value(Info {
-                            gateway_id: gw_id,
-                            protocol: 0,
-                            time_ms: 1,
-                            label: None,
-                        })
-                        .expect("json"),
-                    ),
+                    body: Some(serde_json::json!({
+                        "gateway_id": gw_id,
+                        "protocol": 1,
+                        "time_ms": 1,
+                    })),
                 }
             } else {
                 RpcResponse::Refused {
@@ -83,7 +75,7 @@ async fn a_gateway_below_required_protocol_is_refused() {
     });
     match phone.info().await {
         Err(ClientError::GatewayTooOld { found, required }) => {
-            assert_eq!((found, required), (0, REQUIRED_PROTOCOL));
+            assert_eq!((found, required), (1, REQUIRED_PROTOCOL));
         }
         other => panic!("an older gateway was not refused as too old: {other:?}"),
     }

@@ -1,0 +1,136 @@
+mod common;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_media::sealed::PlaintextHash;
+use centraid_vault::backup::state::{LocalBytes, LocalSource};
+use centraid_vault::clock::{FixedClock, SeededIds};
+use common::*;
+
+fn releasable(phone: &centraid_core::Handle) -> wire::ReleasableResponse {
+    let wire::response::Kind::Releasable(answer) = ask(
+        phone,
+        wire::request::Kind::Releasable(wire::ReleasableRequest { limit: 10 }),
+    ) else {
+        panic!("release eligibility")
+    };
+    answer
+}
+
+#[test]
+fn a_shared_still_never_releases_a_live_photo_before_its_motion_is_confirmed() {
+    const NOW: i64 = 1_800_000_000_000;
+    let home = gateway();
+    home.spawned.set_clock(NOW);
+    let dir = tempfile::tempdir().expect("phone directory");
+    let phone = phone_with(dir.path(), |config| {
+        config.with_clock(
+            Arc::new(FixedClock::at(NOW)),
+            Arc::new(SeededIds::new("shared-live-photo-release")),
+        )
+    });
+    pair(&phone, &home);
+    let still = bytes_of("a still shared by plain and live photos", 16_000);
+    let motion = bytes_of("the Live Photo motion clip", 24_000);
+    let still_stage = stage(&phone, owned("image/jpeg", &still), &still);
+    let motion_stage = stage(&phone, owned("video/quicktime", &motion), &motion);
+    let still_hash = PlaintextHash::from_hex(&still_stage.content_hash).expect("still hash");
+    let motion_hash = PlaintextHash::from_hex(&motion_stage.content_hash).expect("motion hash");
+    let (plain, live) = phone
+        .with_vault(|vault| {
+            Ok(centraid_vault::testdoor::seed_shared_live_photo(
+                vault,
+                (still_hash, still.len() as u64),
+                (motion_hash, motion.len() as u64),
+                NOW - 60 * 86_400_000,
+            )?)
+        })
+        .expect("paired photo records");
+    let ledger = state(phone.path());
+    for reference in ["plain#still", "live#still"] {
+        ledger
+            .put_local(&LocalBytes {
+                hash: still_hash,
+                source: LocalSource::Os,
+                os_ref: Some(reference.to_owned()),
+                edited: false,
+            })
+            .expect("native still locator");
+    }
+    drain(&phone, at_home());
+    let wire::response::Kind::CheckBackup(checked) = ask(
+        &phone,
+        wire::request::Kind::CheckBackup(wire::CheckBackupRequest {
+            rule: wire::TransferRule::WifiOnly as i32,
+            ..Default::default()
+        }),
+    ) else {
+        panic!("checked backup")
+    };
+    assert_eq!(checked.devices.len(), 1);
+    assert_eq!(
+        checked.devices[0].verdict,
+        wire::device_check::Verdict::Opens as i32,
+        "{checked:?}"
+    );
+    assert_eq!(
+        ledger
+            .photo_owner_for_hash(&still_hash)
+            .expect("first owner"),
+        Some(plain)
+    );
+    assert_eq!(
+        ledger
+            .photo_owners_for_hash(&still_hash)
+            .expect("all owners"),
+        vec![plain, live]
+    );
+    assert!(ledger.entity_complete(&plain).expect("plain complete"));
+    ledger
+        .mark_blob_confirmed(&motion_hash, false)
+        .expect("withdraw unproven motion receipt");
+    assert!(
+        !ledger
+            .entity_complete(&live)
+            .expect("Live Photo incomplete")
+    );
+    let held = releasable(&phone);
+    assert!(
+        held.items.is_empty(),
+        "a shared still must not bypass its incomplete Live Photo parent: {held:?}"
+    );
+    ledger
+        .put_local(&LocalBytes {
+            hash: motion_hash,
+            source: LocalSource::Os,
+            os_ref: Some("live#motion".to_owned()),
+            edited: false,
+        })
+        .expect("native motion locator");
+    ledger
+        .mark_blob_confirmed(&motion_hash, true)
+        .expect("verified motion receipt");
+    let released = releasable(&phone);
+    let references: BTreeSet<_> = released
+        .items
+        .iter()
+        .map(|item| item.os_ref.as_str())
+        .collect();
+    assert_eq!(
+        references,
+        BTreeSet::from(["plain#still", "live#still", "live#motion"])
+    );
+    assert_eq!(
+        released.total_bytes,
+        (still.len() * 2 + motion.len()) as u64
+    );
+    ledger
+        .mark_blob_confirmed(&motion_hash, false)
+        .expect("withdraw motion receipt again");
+    assert!(
+        releasable(&phone).items.is_empty(),
+        "a present locator alone never confirms a Live Photo"
+    );
+}

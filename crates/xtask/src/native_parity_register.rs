@@ -84,22 +84,6 @@ pub const REGISTER: &[Entry] = &[
         platform(Shell::Android, ALERT_LIMITS),
     ),
     // Platform, iOS only: Android has no such thing.
-    // Agenda's "Import reminders" More row and its option sheet: only where the platform has a
-    // Reminders store (`Ctx::reminders_source`), so Android's More draws no such row.
-    (
-        "EffectFailed.limited",
-        platform(
-            Shell::Ios,
-            "iOS 17's write-only access to Calendar and Reminders is a grant that cannot read; Android's runtime permissions are all or nothing for those stores, so Android never reports a limited grant there (kit::permission words it)",
-        ),
-    ),
-    (
-        "LibraryStage.allow_network",
-        platform(
-            Shell::Ios,
-            "an original that lives only in iCloud; Android's media store holds what is on the device",
-        ),
-    ),
     ("HeldFrozen.since", gap("F", Missing::Android)),
     ("HeldFrozen.unacked", gap("F", Missing::Both)),
     ("HeldVault.keyed", gap("F", Missing::Both)),

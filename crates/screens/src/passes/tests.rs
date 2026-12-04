@@ -19,6 +19,7 @@ fn need(byte: u8) -> wire::NeedBytes {
         os_ref: format!("L/{byte}"),
         media_type: "image/heic".to_owned(),
         size: 7,
+        ..Default::default()
     }
 }
 
@@ -68,9 +69,10 @@ struct Sim {
     answer: Box<dyn FnMut(&wire::DrainRequest) -> Drained>,
     /// How many items a stream lands.
     land: Landed,
+    progressed_bytes: u64,
     /// Drains held until the test releases them.
     hold: bool,
-    held_drains: Vec<String>,
+    held_drains: Vec<(String, bool)>,
 }
 
 impl Sim {
@@ -93,6 +95,7 @@ impl Sim {
             changed: 0,
             answer: Box::new(|_| empty()),
             land: Box::new(|needs| u32::try_from(needs.len()).unwrap()),
+            progressed_bytes: 0,
             hold: false,
             held_drains: Vec::new(),
         }
@@ -108,26 +111,32 @@ impl Sim {
         let mut work: std::collections::VecDeque<Action> = actions.into();
         while let Some(action) = work.pop_front() {
             let more = match action {
-                Action::Walk => {
-                    self.order.push("walk".to_owned());
-                    self.conductor.walked()
-                }
                 Action::Drain { vault, request } => {
                     self.seen.push((vault.clone(), request));
                     self.order
                         .push(if request.asked { "pass asked" } else { "pass" }.to_owned());
                     if self.hold {
-                        self.held_drains.push(vault);
+                        self.held_drains.push((vault, false));
                         Vec::new()
                     } else {
                         let answer = (self.answer)(&request);
                         self.conductor.drained(&vault, &answer)
                     }
                 }
+                Action::FlushRecords { vault, request } => {
+                    self.seen.push((vault.clone(), request));
+                    if self.hold {
+                        self.held_drains.push((vault, true));
+                        Vec::new()
+                    } else {
+                        let answer = (self.answer)(&request);
+                        self.conductor.records_flushed(&vault, &answer)
+                    }
+                }
                 Action::Stream { vault, needs } => {
                     let landed = (self.land)(&needs);
                     self.streamed.push((vault, needs));
-                    self.conductor.streamed(landed)
+                    self.conductor.streamed(landed, self.progressed_bytes)
                 }
                 Action::Schedule | Action::Nudge => {
                     self.scheduled += 1;
@@ -157,8 +166,23 @@ impl Sim {
 
     /// Release the oldest held drain with `answer`.
     fn release(&mut self, answer: &Drained) {
-        let vault = self.held_drains.remove(0);
-        let more = self.conductor.drained(&vault, answer);
+        let (vault, records) = self.held_drains.remove(0);
+        let more = if records {
+            self.conductor.records_flushed(&vault, answer)
+        } else {
+            self.conductor.drained(&vault, answer)
+        };
+        self.run(more);
+    }
+
+    fn release_records(&mut self, answer: &Drained) {
+        let at = self
+            .held_drains
+            .iter()
+            .position(|(_, records)| *records)
+            .expect("a records flush");
+        let (vault, _) = self.held_drains.remove(at);
+        let more = self.conductor.records_flushed(&vault, answer);
         self.run(more);
     }
 
@@ -252,34 +276,49 @@ fn a_granted_window_is_told_whether_every_gateway_was_fed() {
 }
 
 #[test]
-fn a_commit_inside_the_debounce_arms_one_timer_for_its_end_instead_of_a_pass() {
+fn edits_coalesce_and_a_stale_debounce_timer_cannot_drop_the_last_edit() {
     let mut sim = Sim::new(vec![held("a", true)]);
-    // THE FIRST COMMIT AFTER LAUNCH RUNS.
     let first = sim.conductor.commit_landed();
     sim.run(first);
-    assert_eq!(sim.seen.len(), 1);
-    sim.set_clock(4_999);
+    assert!(sim.seen.is_empty());
+    sim.set_clock(1_499);
     let inside = sim.conductor.commit_landed();
-    assert_eq!(
-        inside,
-        [Action::Timer {
-            name: "commit".to_owned(),
-            after: Duration::from_millis(1)
-        }]
-    );
-    // A BURST IS ONE TIMER, not one per commit.
-    assert!(sim.conductor.commit_landed().is_empty());
+    sim.run(inside);
+    sim.set_clock(1_500);
+    let early = sim.conductor.timer(COMMIT_TIMER);
+    sim.run(early);
+    assert!(sim.seen.is_empty());
+    sim.set_clock(2_999);
+    let due = sim.conductor.timer(COMMIT_TIMER);
+    sim.run(due);
     assert_eq!(sim.seen.len(), 1);
-    // THE TIMER'S END RUNS THE PASS the last commit of the burst is owed.
-    sim.set_clock(5_000);
-    let later = sim.conductor.timer("commit");
-    sim.run(later);
-    assert_eq!(sim.seen.len(), 2);
-    // AND A COMMIT AFTER THE WINDOW RUNS AT ONCE.
-    sim.set_clock(10_001);
-    let after = sim.conductor.commit_landed();
-    sim.run(after);
-    assert_eq!(sim.seen.len(), 3);
+    assert!(sim.requests()[0].wants_snapshot);
+    let stale = sim.conductor.timer(MAX_STALENESS_TIMER);
+    sim.run(stale);
+    assert_eq!(sim.seen.len(), 1);
+}
+
+#[test]
+fn continuous_edits_arm_one_max_age_timer_and_flush_even_while_typing_continues() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    for index in 0..10 {
+        sim.set_clock(index * 1_000);
+        let commit = sim.conductor.commit_landed();
+        sim.run(commit);
+    }
+    assert!(sim.seen.is_empty());
+    assert_eq!(
+        sim.timers
+            .iter()
+            .filter(|(name, _)| name == MAX_STALENESS_TIMER)
+            .count(),
+        1
+    );
+    sim.set_clock(10_000);
+    let maximum = sim.conductor.timer(MAX_STALENESS_TIMER);
+    sim.run(maximum);
+    assert_eq!(sim.seen.len(), 1);
+    assert!(sim.requests()[0].wants_snapshot);
 }
 
 #[test]
@@ -322,7 +361,7 @@ fn the_rule_and_the_link_cross_with_every_pass_and_an_unknown_reading_is_the_exp
 }
 
 #[test]
-fn only_the_members_own_asks_and_the_app_leaving_force_a_snapshot() {
+fn commits_imports_and_immediate_requests_flush_records() {
     let mut sim = Sim::new(vec![held("a", true)]);
     for (reason, deadline) in [
         (Reason::SessionOpened, 0),
@@ -340,7 +379,7 @@ fn only_the_members_own_asks_and_the_app_leaving_force_a_snapshot() {
     let snapshots: Vec<_> = sim.requests().iter().map(|r| r.wants_snapshot).collect();
     assert_eq!(
         snapshots,
-        [false, false, false, false, true, true, true, true]
+        [false, false, true, false, true, true, true, true]
     );
     let forcing: Vec<_> = Reason::ALL
         .into_iter()
@@ -349,6 +388,8 @@ fn only_the_members_own_asks_and_the_app_leaving_force_a_snapshot() {
     assert_eq!(
         forcing,
         [
+            Reason::AfterCommit,
+            Reason::AfterImport,
             Reason::BackUpNow,
             Reason::EnteredBackground,
             Reason::Restored,
@@ -386,10 +427,7 @@ fn only_the_button_is_the_member_asking_leaving_the_screen_times_a_snapshot_and_
 }
 
 #[test]
-fn opening_becoming_active_and_back_up_now_walk_the_camera_roll_before_their_pass() {
-    // ON THE SIMULATOR, a photograph added while Centraid was closed was still
-    // not in the vault after a launch and a "Back up now": nothing walked the
-    // roll but "Import now", a grant, or a library change while the app was open.
+fn opening_becoming_active_and_back_up_now_start_the_engine() {
     let mut sim = Sim::new(vec![held("a", true)]);
     for reason in [
         Reason::SessionOpened,
@@ -399,24 +437,7 @@ fn opening_becoming_active_and_back_up_now_walk_the_camera_roll_before_their_pas
         let actions = sim.conductor.trigger(reason, 0);
         sim.run(actions);
     }
-    assert_eq!(
-        sim.order,
-        ["walk", "pass", "walk", "pass", "walk", "pass asked"]
-    );
-    // NOTHING ELSE WALKS: an import's own pass would walk itself in a loop, and
-    // a window or the grace has no time for a camera roll.
-    sim.order.clear();
-    let mut all = sim.conductor.commit_landed();
-    all.extend(sim.conductor.trigger(Reason::AfterImport, 0));
-    all.extend(
-        sim.conductor
-            .link_changed(&link(true, Some(false), Some(false))),
-    );
-    all.extend(sim.conductor.trigger(Reason::Scheduled, 60_000));
-    all.extend(sim.conductor.entered_background());
-    all.extend(sim.conductor.trigger(Reason::Restored, 0));
-    sim.run(all);
-    assert!(!sim.order.iter().any(|step| step == "walk"));
+    assert_eq!(sim.order, ["pass", "pass", "pass asked"]);
 }
 
 #[test]
@@ -455,6 +476,9 @@ fn a_commit_a_moment_ago_does_not_swallow_the_move_to_wifi() {
     let mut sim = Sim::new(vec![held("a", true)]);
     let commit = sim.conductor.commit_landed();
     sim.run(commit);
+    sim.set_clock(1_500);
+    let flushed = sim.conductor.timer(COMMIT_TIMER);
+    sim.run(flushed);
     let up = sim
         .conductor
         .link_changed(&link(true, Some(false), Some(false)));
@@ -491,18 +515,68 @@ fn the_same_ask_twice_is_no_progress_and_a_library_that_will_not_produce_bytes_c
     let actions = sim.conductor.trigger(Reason::BecameActive, 0);
     sim.run(actions);
     assert_eq!(sim.seen.len(), 2);
-    // AND A FEED THAT LANDED NOTHING ENDS THE PASS AT ONCE.
     let mut again = Sim::new(vec![held("a", true)]);
     again.answer = Box::new(|_| with_needs(vec![need(2)], 0));
     again.land = Box::new(|_| 0);
     let actions = again.conductor.trigger(Reason::BecameActive, 0);
     again.run(actions);
-    assert_eq!(again.seen.len(), 1);
+    assert_eq!(again.seen.len(), 2);
 }
 
 #[test]
-fn an_original_larger_than_the_spool_is_fed_again_while_its_windows_move_and_stops_when_one_does_not()
- {
+fn local_candidates_are_ingested_even_when_no_gateway_can_be_reached() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    let candidate = wire::NeedBytes {
+        os_ref: "image:external_primary:1".to_owned(),
+        source_key: "origin:asset".to_owned(),
+        version_token: "volume:7".to_owned(),
+        paired_role: "original".to_owned(),
+        ..Default::default()
+    };
+    let expected = candidate.clone();
+    let mut round = 0;
+    sim.answer = Box::new(move |_| {
+        round += 1;
+        Drained::Response(wire::DrainResponse {
+            stopped: wire::DrainStop::Unreachable as i32,
+            need_bytes: if round == 1 {
+                vec![need(1), candidate.clone()]
+            } else {
+                Vec::new()
+            },
+            ..Default::default()
+        })
+    });
+    let actions = sim.conductor.trigger(Reason::AfterImport, 0);
+    sim.run(actions);
+    assert_eq!(sim.streamed, [("a".to_owned(), vec![expected])]);
+    assert_eq!(sim.seen.len(), 2);
+    assert!(
+        matches!(&sim.conductor.facts().last["a"], Pass::Ran(answer) if answer.stopped == Stopped::Unreachable)
+    );
+}
+
+#[test]
+fn provider_failures_that_advance_the_core_wait_queue_reach_older_candidates() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    let mut round = 0;
+    sim.answer = Box::new(move |_| {
+        round += 1;
+        if round <= 3 {
+            with_needs(vec![need(round)], 0)
+        } else {
+            empty()
+        }
+    });
+    sim.land = Box::new(|_| 0);
+    let actions = sim.conductor.trigger(Reason::AfterImport, 0);
+    sim.run(actions);
+    assert_eq!(sim.streamed.len(), 3);
+    assert_eq!(sim.seen.len(), 4);
+}
+
+#[test]
+fn a_large_original_continues_while_bundles_progress_and_stops_when_one_does_not() {
     let mut sim = Sim::new(vec![held("a", true)]);
     let mut round = 0;
     sim.answer = Box::new(move |_| {
@@ -514,16 +588,23 @@ fn an_original_larger_than_the_spool_is_fed_again_while_its_windows_move_and_sto
     let actions = sim.conductor.trigger(Reason::BackUpNow, 0);
     sim.run(actions);
     assert_eq!(sim.seen.len(), 4);
-    // A WINDOW THAT KEEPS MOVING STILL ENDS AT THE ROUND LIMIT.
-    let mut bounded = Sim::new(vec![held("a", true)]);
-    bounded.answer = Box::new(|_| with_needs(vec![need(3)], 1));
-    let actions = bounded.conductor.trigger(Reason::BackUpNow, 0);
-    bounded.run(actions);
-    assert_eq!(bounded.seen.len(), MAX_ROUNDS as usize);
+    let mut progressing = Sim::new(vec![held("a", true)]);
+    let mut remaining = 20;
+    progressing.answer = Box::new(move |_| {
+        if remaining == 0 {
+            empty()
+        } else {
+            remaining -= 1;
+            with_needs(vec![need(3)], 1)
+        }
+    });
+    let actions = progressing.conductor.trigger(Reason::BackUpNow, 0);
+    progressing.run(actions);
+    assert_eq!(progressing.seen.len(), 21);
 }
 
 #[test]
-fn back_up_now_streams_all_batches_past_max_rounds_while_asks_advance() {
+fn productive_batches_run_until_the_engine_finishes() {
     let mut sim = Sim::new(vec![held("a", true)]);
     let mut round = 0u8;
     sim.answer = Box::new(move |_| {
@@ -539,7 +620,6 @@ fn back_up_now_streams_all_batches_past_max_rounds_while_asks_advance() {
     assert_eq!(sim.seen.len(), 21);
     assert!(!sim.conductor.facts().backing_up);
 
-    // Non-BackUpNow runs remain bounded at MAX_ROUNDS even when asks advance.
     let mut active = Sim::new(vec![held("a", true)]);
     let mut active_round = 0u8;
     active.answer = Box::new(move |_| {
@@ -552,11 +632,32 @@ fn back_up_now_streams_all_batches_past_max_rounds_while_asks_advance() {
     });
     let actions = active.conductor.trigger(Reason::BecameActive, 0);
     active.run(actions);
-    assert_eq!(active.seen.len(), MAX_ROUNDS as usize);
+    assert_eq!(active.seen.len(), 21);
 }
 
 #[test]
-fn back_up_now_stops_at_max_rounds_on_alternating_asks_without_progress() {
+fn a_paused_native_reader_keeps_going_while_its_byte_offset_advances() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    let mut round = 0;
+    sim.answer = Box::new(move |_| {
+        round += 1;
+        if round <= 20 {
+            with_needs(vec![need(1)], 0)
+        } else {
+            empty()
+        }
+    });
+    sim.land = Box::new(|_| 0);
+    sim.progressed_bytes = 4 * 1024 * 1024;
+    let actions = sim.conductor.trigger(Reason::BackUpNow, 0);
+    sim.run(actions);
+    assert_eq!(sim.streamed.len(), 20);
+    assert_eq!(sim.seen.len(), 21);
+    assert!(!sim.conductor.facts().backing_up);
+}
+
+#[test]
+fn alternating_unproductive_asks_stop_when_the_cycle_repeats() {
     let mut sim = Sim::new(vec![held("a", true)]);
     let mut round = 0u32;
     sim.answer = Box::new(move |_| {
@@ -566,7 +667,7 @@ fn back_up_now_stops_at_max_rounds_on_alternating_asks_without_progress() {
     });
     let actions = sim.conductor.trigger(Reason::BackUpNow, 0);
     sim.run(actions);
-    assert_eq!(sim.seen.len(), MAX_ROUNDS as usize);
+    assert_eq!(sim.seen.len(), 3);
     assert!(!sim.conductor.facts().backing_up);
 }
 
@@ -599,21 +700,22 @@ fn a_second_back_up_now_joins_the_first_and_both_answer_when_it_ends() {
 }
 
 #[test]
-fn a_pass_that_is_owed_a_snapshot_waits_for_the_running_one_instead_of_taking_busy() {
+fn leaving_the_app_flushes_records_while_the_media_pass_is_still_running() {
     let mut sim = Sim::new(vec![held("a", true)]);
     sim.hold = true;
     let foreground = sim.conductor.trigger(Reason::BecameActive, 0);
     sim.run(foreground);
     let leaving = sim.conductor.entered_background();
     sim.run(leaving);
-    // ONE DRAIN IS RUNNING; THE OTHER WAITS.
-    assert_eq!(sim.seen.len(), 1);
-    sim.release(&empty());
     assert_eq!(sim.seen.len(), 2);
     assert!(sim.seen[1].1.wants_snapshot);
+    assert!(sim.seen[1].1.records_only);
     assert!(!sim.seen[0].1.wants_snapshot);
-    sim.release(&empty());
+    sim.release_records(&empty());
     assert_eq!(sim.done, [(BACKGROUND_WINDOW.to_owned(), true)]);
+    assert!(sim.conductor.facts().busy.contains("a"));
+    sim.release(&empty());
+    assert!(!sim.conductor.facts().busy.contains("a"));
 }
 
 #[test]
@@ -622,7 +724,7 @@ fn a_pass_that_is_not_owed_a_snapshot_is_refused_while_one_runs() {
     sim.hold = true;
     let first = sim.conductor.trigger(Reason::Scheduled, 60_000);
     sim.run(first);
-    let second = sim.conductor.trigger(Reason::AfterImport, 0);
+    let second = sim.conductor.trigger(Reason::Connectivity, 0);
     sim.run(second);
     // THE DOOR IS CALLED ONCE, and the second run reports Busy.
     assert_eq!(sim.seen.len(), 1);
@@ -632,24 +734,20 @@ fn a_pass_that_is_not_owed_a_snapshot_is_refused_while_one_runs() {
 }
 
 #[test]
-fn a_snapshot_owed_pass_gives_up_when_its_budget_ran_out_waiting() {
+fn a_failed_immediate_records_flush_ends_its_window_without_cancelling_the_video() {
     let mut sim = Sim::new(vec![held("a", true)]);
     sim.hold = true;
     let first = sim.conductor.trigger(Reason::BecameActive, 0);
     sim.run(first);
     let leaving = sim.conductor.entered_background();
     sim.run(leaving);
-    assert!(
-        sim.timers
-            .iter()
-            .any(|(name, after)| name.starts_with("idle:")
-                && *after == Duration::from_millis(BACKGROUND_GRACE_MS))
-    );
-    let name = sim.timers.last().unwrap().0.clone();
-    let more = sim.conductor.timer(&name);
-    sim.run(more);
+    sim.release_records(&Drained::Response(wire::DrainResponse {
+        stopped: wire::DrainStop::Refused as i32,
+        ..Default::default()
+    }));
     assert_eq!(sim.done, [(BACKGROUND_WINDOW.to_owned(), false)]);
-    assert_eq!(sim.seen.len(), 1);
+    assert_eq!(sim.held_drains.len(), 1);
+    assert!(sim.conductor.facts().busy.contains("a"));
 }
 
 #[test]
@@ -969,14 +1067,14 @@ fn every_reason_a_pass_is_named_for_has_a_trigger() {
         let mut sim = Sim::new(vec![held("a", true)]);
         let actions = start(&sim.conductor);
         sim.run(actions);
+        if reason == Reason::AfterCommit {
+            sim.set_clock(1_500);
+            let due = sim.conductor.timer(COMMIT_TIMER);
+            sim.run(due);
+        }
         assert_eq!(sim.seen.len(), 1, "{reason:?} starts one pass");
         let sent = sim.requests()[0];
         assert_eq!(sent.wants_snapshot, reason.wants_snapshot(), "{reason:?}");
         assert_eq!(sent.asked, reason.asked(), "{reason:?}");
-        assert_eq!(
-            sim.order.contains(&"walk".to_owned()),
-            reason.walks_first(),
-            "{reason:?}"
-        );
     }
 }

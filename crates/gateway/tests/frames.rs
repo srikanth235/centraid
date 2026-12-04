@@ -116,7 +116,7 @@ async fn a_put_of_an_object_is_answered_not_found_and_stores_nothing() {
 /// G1: A FULL DISK AND A FRAME OVER THE CAP ARE ANSWERED PER FRAME. With the
 /// disk pretending to be full, every frame is `full` and nothing is stored;
 /// mended, the same frames are `stored`. A frame one byte over the object cap
-/// (`MAX_OBJECT_BYTES = 4,194,355` for `CSB4`) is read past and `too_large`,
+/// (`MAX_OBJECT_BYTES = 4,194,356` for `CSB5`) is read past and `too_large`,
 /// and the frames either side of it are stored.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn full_and_too_large_are_answered_for_the_frame_alone() {
@@ -164,7 +164,7 @@ async fn full_and_too_large_are_answered_for_the_frame_alone() {
             FrameResult::Stored { name: after.name },
         ]
     );
-    // A frame at exactly the CSB4 cap (4_194_355 bytes) is accepted.
+    // A frame at exactly the CSB5 cap (4_194_356 bytes) is accepted.
     let at_cap_name = Name::from_bytes([0x78; 32]);
     let at_cap = vec![6_u8; usize::try_from(MAX_OBJECT_BYTES).expect("fits")];
     let answer = phone

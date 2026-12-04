@@ -134,6 +134,8 @@ fn reading(value: &Value) -> Reading {
         acked_at_ms: time(value, "last_ack_ms"),
         content_total: number(value, "content_total"),
         content_confirmed: number(value, "content_confirmed"),
+        pending_writes: number(value, "pending_writes"),
+        discovery_pending: number(value, "discovery_pending"),
         total_bytes: number(value, "total_bytes"),
         confirmed_bytes: number(value, "confirmed_bytes"),
         left_out_items: number(value, "left_out_items"),

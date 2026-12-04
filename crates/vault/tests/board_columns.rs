@@ -5,7 +5,7 @@
 mod backup_support;
 
 use backup_support::{Rig, T0};
-use centraid_vault::backup::engine::{Env, GatewayPass, Policy, Scheduler};
+use centraid_vault::backup::engine::{Env, GatewayPass, Policy, Step};
 use centraid_vault::backup::restore::Restore;
 use centraid_vault::backup::store::{MemoryStore, Store};
 use centraid_vault::commands::Registry;
@@ -100,12 +100,18 @@ fn restored(phone: &Phone, dir: &std::path::Path) -> Vault {
         phone.rig.vault(),
         &phone.rig.keys,
         &phone.rig.state,
-        &phone.rig.staging,
         Policy::WIFI,
         T0,
     );
-    let pass = GatewayPass::new(&env, &store as &dyn Store).expect("a pass");
-    Scheduler::new(vec![pass], 8).run(10_000).expect("runs");
+    let mut pass = GatewayPass::new(&env, &store as &dyn Store).expect("a pass");
+    for _ in 0..10_000 {
+        match pass.step().expect("step") {
+            Step::Worked | Step::Restarted => {}
+            Step::Done => break,
+            Step::Stopped(stop) => panic!("stopped: {stop:?}"),
+        }
+    }
+    assert!(pass.is_over(), "records pass completed");
     let head = store.head().expect("head").expect("a head");
     let path = dir.join("restored.db");
     Restore::open(&phone.rig.keys, &[&store as &dyn Store], &head.name)

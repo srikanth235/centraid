@@ -1,14 +1,3 @@
-//! WHAT THE BACKUP SCREEN READS OF EACH GATEWAY, AGAINST REAL GATEWAYS (#1209 wave 3b,
-//! `contracts/backup/spec.md` §6.2 step 1 and §6.6).
-//!
-//! | Case | What it proves |
-//! |---|---|
-//! | [`a_gateway_whose_head_went_backwards_reads_as_rolled_back_until_a_new_head_is_confirmed`] | F1: a gateway restored from an older data directory is flagged on its row; the next confirmed head clears it |
-//! | [`a_full_gateway_is_named_while_the_other_is_fed`] | F3: a refusal is named by its reason at the gateway that gave it, and the other still receives the pass |
-//! | [`a_refusal_is_read_as_the_reason_the_gateway_gave`] | a size limit is named as its own reason, not as a full disk |
-//!
-//! Assertions are on counts and rows, never on how long anything took.
-
 mod common;
 
 use std::path::Path;
@@ -90,8 +79,8 @@ fn roll_back(gateway: Gateway, older: &Path) -> Gateway {
 fn a_gateway_whose_head_went_backwards_reads_as_rolled_back_until_a_new_head_is_confirmed() {
     let dir = tempfile::tempdir().expect("a directory");
     let phone = phone(dir.path());
-    let (steady, shaky) = (gateway(), gateway());
-    let (steady_id, shaky_id) = (id_of(&phone, &steady), id_of(&phone, &shaky));
+    let shaky = gateway();
+    let shaky_id = id_of(&phone, &shaky);
     photo(&phone, "a photograph before yesterday", 40_000);
     drain(&phone, at_home());
 
@@ -100,7 +89,7 @@ fn a_gateway_whose_head_went_backwards_reads_as_rolled_back_until_a_new_head_is_
     let yesterday = tempfile::tempdir().expect("a directory");
     copy_dir(shaky.dir.path(), yesterday.path());
 
-    // TODAY the phone moves both heads on.
+    // Today the phone publishes a newer checkpoint.
     command(
         &phone,
         "note.create",
@@ -124,10 +113,7 @@ fn a_gateway_whose_head_went_backwards_reads_as_rolled_back_until_a_new_head_is_
     assert_eq!(found.stopped, wire::DrainStop::Refused as i32, "{found:?}");
     let backwards = status(&phone);
     assert!(row(&backwards, &shaky_id).rolled_back, "{backwards:?}");
-    assert!(
-        !row(&backwards, &steady_id).rolled_back,
-        "only the gateway that went backwards"
-    );
+
     assert!(
         state(&path)
             .gateway(&shaky_id)
@@ -153,76 +139,59 @@ fn a_gateway_whose_head_went_backwards_reads_as_rolled_back_until_a_new_head_is_
 }
 
 #[test]
-fn a_full_gateway_is_named_while_the_other_is_fed() {
-    let (first, second) = (gateway(), gateway());
-    let dir = tempfile::tempdir().expect("a directory");
+fn a_full_gateway_is_named_and_pending_items_resume_when_space_returns() {
+    let backup = gateway();
+    let dir = tempfile::tempdir().expect("directory");
     let phone = phone(dir.path());
-    let (one, two) = (id_of(&phone, &first), id_of(&phone, &second));
+    let id = id_of(&phone, &backup);
     photo(&phone, "a photograph for a full disk", 60_000);
-
-    second.spawned.fill_disk(true);
+    backup.spawned.fill_disk(true);
     let drained = drain(&phone, at_home());
     assert_eq!(
         drained.stopped,
         wire::DrainStop::Refused as i32,
         "{drained:?}"
     );
-    assert!(!first.held(&vault_id()).is_empty(), "the first is fed");
-    assert!(
-        second.held(&vault_id()).is_empty(),
-        "the full one took nothing"
-    );
-    assert!(
-        conf_of(phone.path(), &one).is_some(),
-        "records are confirmed at the first"
-    );
+    assert!(backup.held(&vault_id()).is_empty());
+    assert!(conf_of(phone.path(), &id).is_none());
     let behind = status(&phone);
     assert_eq!(
-        row(&behind, &two).reach,
+        row(&behind, &id).reach,
         wire::WaitReason::Refused as i32,
         "{behind:?}"
     );
     assert_eq!(
-        row(&behind, &two).reach_state,
+        row(&behind, &id).reach_state,
         wire::DestinationReach::Refused as i32
-    );
-    assert_eq!(
-        row(&behind, &one).reach,
-        wire::WaitReason::Unspecified as i32,
-        "the other is not named"
-    );
-    assert_eq!(
-        row(&behind, &one).reach_state,
-        wire::DestinationReach::Ok as i32
     );
     assert!(
         waiting(&behind, wire::WaitReason::Refused) > 0,
         "{:?}",
         behind.waiting
     );
-
-    // ROOM MADE, the next pass feeds it and the name goes.
-    second.spawned.fill_disk(false);
-    let moved = drain(&phone, quietly());
-    assert_eq!(moved.stopped, wire::DrainStop::Empty as i32, "{moved:?}");
+    backup.spawned.fill_disk(false);
+    let resumed = drain(&phone, quietly());
+    assert_eq!(
+        resumed.stopped,
+        wire::DrainStop::Empty as i32,
+        "{resumed:?}"
+    );
     let backed = status(&phone);
     assert_eq!(backed.content_confirmed, backed.content_total, "{backed:?}");
     assert_eq!(
-        row(&backed, &two).reach,
-        wire::WaitReason::Unspecified as i32,
-        "{backed:?}"
+        row(&backed, &id).reach,
+        wire::WaitReason::Unspecified as i32
     );
 }
 
 #[test]
 fn a_refusal_is_read_as_the_reason_the_gateway_gave() {
-    let (first, second) = (gateway(), gateway());
-    let dir = tempfile::tempdir().expect("a directory");
+    let backup = gateway();
+    let dir = tempfile::tempdir().expect("directory");
     let phone = phone(dir.path());
-    let (one, two) = (id_of(&phone, &first), id_of(&phone, &second));
+    let id = id_of(&phone, &backup);
     photo(&phone, "a photograph for a size limit", 60_000);
-
-    second.spawned.refuse_as_too_large(true);
+    backup.spawned.refuse_as_too_large(true);
     let drained = drain(&phone, at_home());
     assert_eq!(
         drained.stopped,
@@ -231,13 +200,9 @@ fn a_refusal_is_read_as_the_reason_the_gateway_gave() {
     );
     let refused = status(&phone);
     assert_eq!(
-        row(&refused, &two).reach,
+        row(&refused, &id).reach,
         wire::WaitReason::TooLarge as i32,
-        "a size limit is its own reason, not a full disk: {refused:?}"
-    );
-    assert_eq!(
-        row(&refused, &one).reach,
-        wire::WaitReason::Unspecified as i32
+        "a size limit is its own reason: {refused:?}"
     );
     assert!(
         waiting(&refused, wire::WaitReason::TooLarge) > 0,
@@ -292,6 +257,9 @@ fn read_back_damage_drives_repairing_until_repaired() {
             )
             .expect("a bit flips");
     }
+    state(phone.path())
+        .set_readback_ms(&id, 0)
+        .expect("the next background sample is due");
     let found = drain(&phone, quietly());
     assert_eq!(found.stopped, wire::DrainStop::Empty as i32, "{found:?}");
     let after_damage = status(&phone);

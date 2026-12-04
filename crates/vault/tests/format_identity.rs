@@ -108,6 +108,22 @@ fn is_vault_file_or_index_sidecar(vault: &std::path::Path, candidate: &std::path
     vault_sidecar || centraid_vault::index::is_index_file(vault, candidate)
 }
 
+fn is_backup_state_sidecar(vault: &std::path::Path, candidate: &std::path::Path) -> bool {
+    let state = centraid_vault::backup::state::DeviceState::path_for(vault);
+    let Some(name) = state.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    candidate.parent() == state.parent()
+        && candidate
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|file| {
+                ["", "-wal", "-shm", "-journal"]
+                    .iter()
+                    .any(|suffix| file == format!("{name}{suffix}"))
+            })
+}
+
 #[test]
 fn a_vault_opened_through_a_migration_has_foreign_keys_and_its_clock() {
     let dir = centraid_ontology::scratch::scratch_dir().join("migrated");
@@ -183,7 +199,9 @@ fn a_migration_leaves_no_plaintext_copy_of_the_vault() {
         if is_vault_file_or_index_sidecar(&file, &path) {
             continue;
         }
-        others.push(name.clone());
+        if !is_backup_state_sidecar(&file, &path) {
+            others.push(name.clone());
+        }
         if path.is_file() {
             let bytes = std::fs::read(&path).expect("reads");
             assert!(
@@ -192,6 +210,22 @@ fn a_migration_leaves_no_plaintext_copy_of_the_vault() {
             );
         }
     }
+    let state = rusqlite::Connection::open_with_flags(
+        centraid_vault::backup::state::DeviceState::path_for(&file),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .expect("state");
+    state
+        .pragma_update(None, "wal_autocheckpoint", 0)
+        .expect("manual checkpoint");
+    assert_eq!(
+        state
+            .query_row("PRAGMA application_id", [], |row| row.get::<_, i64>(0))
+            .expect("state identity"),
+        centraid_vault::backup::state::STATE_APPLICATION_ID
+    );
+    assert_eq!(state.query_row("SELECT count(*) FROM sqlite_schema WHERE name IN('vault','entity','note','locker_item','locker_item_field','revision')",[],|row|row.get::<_,i64>(0)).expect("state schema"),0,"the ledger is not a plaintext vault copy");
+    drop(state);
     assert!(others.is_empty(), "files beside the vault: {others:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -210,6 +244,10 @@ fn a_prefix_lookalike_is_scanned_instead_of_exempted_as_an_index_sidecar() {
         &actual_index.with_file_name("vault.index.db-wal")
     ));
     assert!(!is_vault_file_or_index_sidecar(&vault, &alias));
+    assert!(!is_backup_state_sidecar(
+        &vault,
+        &dir.join("vault.state.db.bak")
+    ));
     let bytes = std::fs::read(&alias).expect("reads lookalike");
     assert!(bytes.windows(11).any(|window| window == b"quokka-body"));
     let _ = std::fs::remove_dir_all(&dir);

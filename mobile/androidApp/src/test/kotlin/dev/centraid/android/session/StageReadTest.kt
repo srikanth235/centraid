@@ -130,6 +130,90 @@ class StageReadTest {
         assertEquals(listOf("begin", "chunk", "end"), requests.map(::requestKind))
     }
 
+    @Test
+    fun candidateIdentityAndBoundedOriginalBytesCrossTheStageDoorOnce() = runTest {
+        val size = 9 * 1024 * 1024 + 17
+        var supplied = 0
+        var received = 0
+        var chunks = 0
+        val outcome = Stage.stage(
+            sendStage = { request ->
+                when {
+                    request.begin != null -> {
+                        val begin = requireNotNull(request.begin)
+                        assertEquals("candidate-1", begin.source_key)
+                        assertEquals("generation-12", begin.version_token)
+                        assertEquals("motion", begin.paired_role)
+                        assertEquals(StageSource.STAGE_SOURCE_OS_LIBRARY, begin.source)
+                        answered(StageResponse(begun = StageBegun(staging_id = STAGE_ID, chunk_bytes = 512 * 1024)))
+                    }
+                    request.chunk != null -> {
+                        val chunk = requireNotNull(request.chunk)
+                        assertEquals(chunks.toLong(), chunk.seq)
+                        assertTrue(chunk.payload.size <= 256 * 1024)
+                        received += chunk.payload.size
+                        chunks += 1
+                        answered(StageResponse(chunked = centraid.core.v1.StageChunked()))
+                    }
+                    request.end != null -> answered(StageResponse(handle = StageHandle(content_hash = "ab".repeat(32), byte_size = size.toLong())))
+                    else -> error("unexpected abort")
+                }
+            },
+            mediaType = "video/quicktime", byteSize = size.toLong(), osLibrary = true,
+            osRef = "capture::motion", sourceKey = "candidate-1", versionToken = "generation-12", pairedRole = "motion",
+            read = { max ->
+                val next = minOf(max, size - supplied)
+                supplied += next
+                ByteArray(next)
+            },
+        )
+        assertTrue(outcome is Stage.Outcome.Staged)
+        assertEquals(size, supplied)
+        assertEquals(size, received)
+        assertEquals(37, chunks)
+    }
+
+    @Test
+    fun seekableResumeUsesOnlyTheOffsetTheCoreAcceptedAndRestartsChunkSequence() = runTest {
+        val requested = 4L * 1024 * 1024
+        for (accepted in listOf(requested, 0L)) {
+            val size = requested + 3
+            var position = 0L
+            var transferred = 0L
+            var sequence = 0L
+            val seeks = mutableListOf<Long>()
+            val outcome = Stage.stage(
+                sendStage = { request ->
+                    when {
+                        request.begin != null -> {
+                            assertEquals(requested, request.begin!!.resume_offset)
+                            answered(StageResponse(begun = StageBegun(staging_id = STAGE_ID, chunk_bytes = 512 * 1024, resume_offset = accepted)))
+                        }
+                        request.chunk != null -> {
+                            assertEquals(sequence++, request.chunk!!.seq)
+                            transferred += request.chunk!!.payload.size
+                            answered(StageResponse(chunked = centraid.core.v1.StageChunked()))
+                        }
+                        request.end != null -> answered(StageResponse(handle = StageHandle(content_hash = "ab".repeat(32), byte_size = size)))
+                        else -> error("unexpected abort")
+                    }
+                },
+                mediaType = "image/jpeg", byteSize = size, osLibrary = true,
+                resumeOffset = requested,
+                seek = { offset -> seeks += offset; position = offset },
+                read = { max ->
+                    val count = minOf(max.toLong(), size - position).toInt()
+                    position += count
+                    ByteArray(count)
+                },
+            )
+            assertTrue(outcome is Stage.Outcome.Staged)
+            assertEquals(listOf(accepted), seeks)
+            assertEquals(size - accepted, transferred)
+            assertEquals(size, position)
+        }
+    }
+
     private suspend fun stageWithEndAnswer(
         endAnswer: CoreOutcome<Envelope>,
     ): Pair<Stage.Outcome, List<String>> {

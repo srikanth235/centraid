@@ -3,12 +3,11 @@ mod backup_support;
 use std::collections::BTreeMap;
 
 use backup_support::{Rig, T0};
-use centraid_media::sealed::{Class, PlaintextHash};
+use centraid_media::sealed::PlaintextHash;
 use centraid_vault::backup::{
-    content, drill,
+    drill,
     engine::{Env, GatewayPass, Step},
     restore::Restore,
-    snapshot::{self, Options},
     store::{MemoryStore, Store},
     tree,
 };
@@ -64,9 +63,10 @@ fn first_backup_accumulates_across_repeated_cuts_before_publication() {
     let target = rig.snapshot(T0);
     let env = rig.env(T0);
     let mut first = GatewayPass::new(&env, &store).expect("pass");
-    while first.stats.bundles == 0 {
-        assert!(matches!(first.step().expect("step"), Step::Worked));
-    }
+    assert!(matches!(
+        first.step().expect("discover streamed records"),
+        Step::Worked
+    ));
     assert!(store.head().expect("head").is_none());
     drop(first);
     let stored = store.counts().frames;
@@ -104,43 +104,38 @@ fn records_restore_before_local_media_is_read_then_media_catches_up() {
     let store = MemoryStore::new("desk");
     store.set_clock_ms(T0 * 2);
     rig.pair(&store);
-    let options = Options {
-        defer_content: true,
-        ..Options::at(T0)
-    };
-    let first = rig.snapshot_with(options);
+    let first = rig.snapshot(T0);
     let env = rig.env(T0);
-    finish(&env, &store);
+    let mut records = GatewayPass::new(&env, &store).expect("pass");
+    while !records.past_records() {
+        assert!(matches!(records.step().expect("records"), Step::Worked));
+    }
     assert_eq!(env.source_reads(), 0);
+    assert!(
+        !rig.state
+            .blob_confirmed(&hash)
+            .expect("unconfirmed original")
+    );
     let root = tree::root_of(&rig.state, &first.root).expect("root");
-    assert!(tree::entries_of(&rig.state, &root.blobs).expect("entries")[0].is_unheld());
+    let entries = tree::entries_of(&rig.state, &root.blob_set_root).expect("entries");
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.h == hash && entry.size == original.len() as u64)
+    );
     assert!(recovered(&rig, &store).is_empty());
-
-    let refs = content::refs_of(
-        rig.vault(),
-        &rig.keys,
-        &hash,
-        original.len() as u64,
-        Class::Originals,
-    )
-    .expect("read")
-    .expect("available");
-    rig.state
-        .put_blob_chunks(&hash, Class::Originals, &refs)
-        .expect("durable manifest");
-    snapshot::take(
-        rig.vault(),
-        &rig.keys,
-        &rig.state,
-        &rig.staging,
-        &rig.directory,
-        Options {
-            defer_content: true,
-            ..Options::at(T0 + 1_000)
-        },
-    )
-    .expect("media checkpoint");
+    drop(records);
+    let heads = store.counts().heads;
     finish(&rig.env(T0 + 1_000), &store);
+    assert_eq!(
+        store.counts().heads,
+        heads,
+        "media confirmation never rewrites the head"
+    );
+    assert_eq!(
+        store.head().expect("head").expect("published").name,
+        first.root.name
+    );
     assert_eq!(
         recovered(&rig, &store).get(&hash).map(Vec::as_slice),
         Some(original.as_slice())
@@ -228,12 +223,16 @@ fn an_unavailable_original_does_not_hide_an_acknowledged_file() {
         .expect("unavailable source");
     let env = rig.env(T0);
     finish(&env, &store);
-    let confirmed = rig
-        .state
-        .confirmed_media("desk", &target.root.name, Class::Originals)
-        .expect("receipts");
-    assert!(confirmed.contains(&present));
-    assert!(!confirmed.contains(&missing));
+    assert_eq!(
+        store.head().expect("head").expect("published").name,
+        target.root.name
+    );
+    assert!(
+        rig.state
+            .blob_confirmed(&present)
+            .expect("available receipt")
+    );
+    assert!(!rig.state.blob_confirmed(&missing).expect("missing receipt"));
     assert!(centraid_vault::backup::engine::held_whole(&env, "desk", &present).expect("holding"));
     assert!(!centraid_vault::backup::engine::held_whole(&env, "desk", &missing).expect("missing"));
     let restored = recovered(&rig, &store);

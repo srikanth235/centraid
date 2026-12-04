@@ -38,12 +38,13 @@ fn library_stream_frames_name_the_vault_that_requested_them() {
             &source,
             wire::request::Kind::Stage(wire::StageRequest {
                 owner_vault_id: "another-vault".to_owned(),
-                kind: Some(wire::stage_request::Kind::Begin(begin.clone())),
+                kind: Some(wire::stage_request::Kind::Begin(begin.clone().into())),
             })
         )
         .is_err()
     );
-    let wire::stage_response::Kind::Begun(begun) = send(wire::stage_request::Kind::Begin(begin))
+    let wire::stage_response::Kind::Begun(begun) =
+        send(wire::stage_request::Kind::Begin(begin.into()))
     else {
         panic!("begun");
     };
@@ -63,12 +64,10 @@ fn library_stream_frames_name_the_vault_that_requested_them() {
 }
 
 #[test]
-fn first_database_larger_than_staging_restores_on_a_fresh_phone() {
+fn first_database_streams_without_a_spool_and_restores_on_a_fresh_phone() {
     let home = gateway();
     let original = tempfile::tempdir().expect("old phone");
-    let source = phone_with(original.path(), |config| {
-        config.with_staging_ceiling(150 * 1024)
-    });
+    let source = phone(original.path());
     for index in 0..160 {
         let body = bytes_of(&format!("database range {index}"), 32 * 1024);
         command(
@@ -83,7 +82,7 @@ fn first_database_larger_than_staging_restores_on_a_fresh_phone() {
     assert!(first.acked_at_ms.is_some(), "{first:?}");
     assert!(
         source.walks_taken().1 > 10,
-        "the database exceeds its staging window"
+        "the database contains multiple range bundles"
     );
     let before = rows(&original.path().join("vault.db"));
     source.close();
@@ -151,16 +150,11 @@ fn first_setup_records_restore_on_a_fresh_phone_while_media_waits() {
 }
 
 #[test]
-fn video_larger_than_staging_finishes_with_an_offline_replica_and_restores_on_a_fresh_phone() {
-    let (home, away) = (gateway(), gateway());
+fn a_large_library_video_streams_without_a_spool_and_restores_on_a_fresh_phone() {
+    let home = gateway();
     let original = tempfile::tempdir().expect("old phone");
-    let ceiling = CHUNK_BYTES as u64 + 4096;
-    let source = phone_with(original.path(), |config| {
-        config.with_staging_ceiling(ceiling)
-    });
+    let source = phone(original.path());
     pair(&source, &home);
-    pair(&source, &away);
-    away.cable().cut();
     let video = bytes_of("camera roll video", 3 * CHUNK_BYTES);
     followed_library_photo(&source, "movie", "video/mp4", &video);
     for _ in 0..5 {
@@ -173,7 +167,8 @@ fn video_larger_than_staging_finishes_with_an_offline_replica_and_restores_on_a_
             library("video/mp4", "movie", &video, false),
             &video,
         );
-        assert!(status(&source).spool_bytes <= ceiling);
+        assert_eq!(status(&source).spool_bytes, 0);
+        assert!(!source.path().with_extension("staging").exists());
     }
     let expected: std::collections::BTreeSet<_> = video
         .chunks(CHUNK_BYTES)

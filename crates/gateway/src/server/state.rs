@@ -54,10 +54,10 @@ pub struct SqliteState {
 /// The state file inside a data directory.
 pub const STATE_FILE: &str = "state.db";
 
-/// `PRAGMA application_id` of a gateway's `state.db`: `CGW4`, so no other
+/// `PRAGMA application_id` of a gateway's `state.db`: `CGW5`, so no other
 /// SQLite file, and no gateway of an earlier protocol or store layout, is
 /// mistaken for one (#1191, #1212, E13).
-pub const APPLICATION_ID: i32 = 0x4347_5734;
+pub const APPLICATION_ID: i32 = 0x4347_5735;
 
 /// What `serve` and `pairings` say, with exit code 2, to a data folder an
 /// earlier gateway made. The words are the owner's (decision 8).
@@ -314,7 +314,7 @@ fn object_record(row: &Row<'_>, at: usize) -> Result<ObjectRecord, StoreFault> {
         name: Name::from_bytes(blob(row, at)?),
         digest: Digest::from_bytes(blob(row, at + 1)?),
         size: unsigned(row.get(at + 2).map_err(fault)?)?,
-        stored_at_ms: row.get(at + 3).map_err(fault)?,
+        created_at_ms: row.get(at + 3).map_err(fault)?,
         hold: hold_of(row, at + 4)?,
         damaged_at_ms: row.get(at + 6).map_err(fault)?,
     })
@@ -642,7 +642,7 @@ impl SqliteState {
     }
 
     /// Record a scrub finding for `scrubbed` only if the object row is still
-    /// at `loc` with matching `(digest, stored_at_ms)`. Returns `Ok(false)` if
+    /// at `loc` with matching `(digest, created_at_ms)`. Returns `Ok(false)` if
     /// the object was removed, replaced, or relocated by compaction.
     ///
     /// # Errors
@@ -664,7 +664,7 @@ impl SqliteState {
             };
             if current_loc != loc
                 || current.digest != scrubbed.digest
-                || current.stored_at_ms != scrubbed.stored_at_ms
+                || current.created_at_ms != scrubbed.created_at_ms
             {
                 return Ok(false);
             }
@@ -1127,7 +1127,7 @@ impl State for SqliteState {
                     signed(record.size)?,
                     loc.pack_id.as_bytes(),
                     signed(loc.pack_offset)?,
-                    record.stored_at_ms,
+                    record.created_at_ms,
                     record.hold.map(|hold| hold.at_ms),
                     record.hold.map(|hold| hold.purge_after_ms),
                     record.damaged_at_ms,
@@ -1141,7 +1141,7 @@ impl State for SqliteState {
                     record.name.as_bytes(),
                     record.digest.as_bytes(),
                     signed(record.size)?,
-                    record.stored_at_ms,
+                    record.created_at_ms,
                     record.hold.map(|hold| hold.at_ms),
                     record.hold.map(|hold| hold.purge_after_ms),
                     record.damaged_at_ms,
@@ -1457,7 +1457,7 @@ mod tests {
             name: Name::from_bytes([2; 32]),
             digest: Digest::of(b"sealed"),
             size: 6,
-            stored_at_ms: 30,
+            created_at_ms: 30,
             hold: Some(Hold {
                 at_ms: 40,
                 purge_after_ms: 50,
@@ -1578,6 +1578,7 @@ mod tests {
             SqliteState::in_memory().expect("opens"),
             gateway_id,
             [9; 32],
+            crate::rules::ids::Incarnation::from_bytes([8; 16]),
         );
         let secret = crate::rules::ids::Secret::from_bytes([4; 16]);
         gateway.mint_secret(&secret, 0).expect("mints");

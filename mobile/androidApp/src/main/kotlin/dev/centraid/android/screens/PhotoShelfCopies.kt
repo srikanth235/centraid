@@ -165,9 +165,9 @@ private suspend fun performArchiveOriginal(
             OriginalsExported.Status.STATUS_NONE_HERE,
         )
     val baseUri = if (row.video) {
-        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        MediaStore.Video.Media.getContentUri(row.volume)
     } else {
-        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        MediaStore.Images.Media.getContentUri(row.volume)
     }
     val uri = ContentUris.withAppendedId(baseUri, row.id)
     val stream = try {
@@ -265,13 +265,13 @@ private suspend fun locateOriginals(
             } else if (url.source == ContentSource.CONTENT_SOURCE_OS_LIBRARY && url.os_ref.isNotEmpty()) {
                 val row = LibraryRefs.row(url.os_ref) ?: continue
                 val baseUri = if (row.video) {
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    MediaStore.Video.Media.getContentUri(row.volume)
                 } else {
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    MediaStore.Images.Media.getContentUri(row.volume)
                 }
                 val uri = ContentUris.withAppendedId(baseUri, row.id)
                 val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime).orEmpty().ifEmpty { "bin" }
-                val dest = File(scratch, "${row.id}.$ext")
+                val dest = File(scratch, "${row.volume}-${row.id}.$ext")
                 val copied = runCatching { copyLibrary(uri, dest) }.getOrDefault(false)
                 if (copied) found.add(LocatedOriginal(dest, mime, isVideo))
             }

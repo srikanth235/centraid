@@ -7,29 +7,31 @@
 
 /// The protocol version `GET /v1/info` answers. A gateway serves one protocol
 /// and no other (#1191, E13).
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// The lowest protocol a phone will talk to. A gateway below it is told to
 /// update, never spoken to in its own older dialect.
-pub const REQUIRED_PROTOCOL: u32 = 1;
+pub const REQUIRED_PROTOCOL: u32 = 2;
 
 /// One day, in milliseconds.
 pub const DAY_MS: i64 = 86_400_000;
 
+pub const MIN_COLLECT_AGE_MS: i64 = DAY_MS;
+
 /// The plaintext of one chunk: 4 MiB (`CHUNK_BYTES`, spec §1 R2).
 pub const CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 
-/// What sealing adds to a full chunk (`centraid-sealed/4`, spec §2):
-/// the outer header `"CSB4"` (4) ‖ `u8(4)` (1) ‖ XChaCha20 `nonce` (24) = 29,
-/// the inner header `flags` (1) ‖ `class` (1) ‖ `u32be(len)` (4) = 6,
-/// and the Poly1305 `tag` (16) = 51 bytes (Padmé adds zero padding at `CHUNK_BYTES`).
+/// What sealing adds to a full chunk (`centraid-sealed/5`, spec §2):
+/// the outer header `"CSB5"` (4) ‖ `u8(5)` (1) ‖ XChaCha20 `nonce` (24) = 29,
+/// the inner header `flags` (1) ‖ `kind` (1) ‖ `profile` (1) ‖ `u32be(len)` (4) = 7,
+/// and the Poly1305 `tag` (16) = 52 bytes (Padmé adds zero padding at `CHUNK_BYTES`).
 pub const SEAL_OVERHEAD_BYTES: u64 = (4 + 1 + 24) + (1 + 1 + 1 + 4) + 16;
 
 /// THE LARGEST OBJECT A BUNDLE FRAME MAY CARRY: one sealed chunk.
 ///
 /// The body is `zstd(p)` only when strictly shorter than `p`, so it never
 /// exceeds the chunk; the object is that body plus [`SEAL_OVERHEAD_BYTES`]:
-/// 4 MiB + 51 bytes (`4,194,355`). One object per chunk, no parts; anything
+/// 4 MiB + 52 bytes (`4,194,356`). One object per chunk, no parts; anything
 /// above it is refused `TOO_LARGE`.
 pub const MAX_OBJECT_BYTES: u64 = CHUNK_BYTES + SEAL_OVERHEAD_BYTES;
 
@@ -123,7 +125,7 @@ mod tests {
     use super::*;
 
     /// The object cap is exactly the largest sealed 4 MiB chunk: 29 outer
-    /// header bytes (`"CSB4"` + version + 24-byte nonce), 6 inner header bytes,
+    /// header bytes (`"CSB5"` + version + 24-byte nonce), 6 inner header bytes,
     /// 16 tag bytes, and a body of at most the chunk.
     #[test]
     fn the_object_cap_is_the_largest_sealed_chunk() {

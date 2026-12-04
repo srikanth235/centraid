@@ -7,7 +7,9 @@
 mod common;
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_media::sealed::Class;
+use centraid_gateway::rules::state::State;
+use centraid_media::sealed::{self, Class, PlaintextHash};
+use serde_json::json;
 use wire::device_check::{NotRun, Verdict};
 
 use common::*;
@@ -173,6 +175,12 @@ fn a_pass_reads_back_a_sample_and_finds_a_chunk_a_gateway_damaged() {
         .corrupt(&vault_id(), &chunk)
         .expect("a bit flips");
 
+    let gateway_id = state(phone.path()).gateways().expect("gateway")[0]
+        .gateway_id
+        .clone();
+    state(phone.path())
+        .set_readback_ms(&gateway_id, 0)
+        .expect("the next background sample is due");
     drain(&phone, quietly());
     assert!(
         !originals_backed_up(&phone),
@@ -242,5 +250,243 @@ fn a_device_never_backed_up_has_nothing_to_open() {
         only(&answer).not_run,
         NotRun::NoBackupYet as i32,
         "{answer:?}"
+    );
+}
+
+#[test]
+fn a_check_uses_every_owner_and_preserves_unrelated_media_receipts() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("phone directory");
+    let phone = phone(dir.path());
+    let still = bytes_of("shared photo and note video bytes", 24_000);
+    let staged = stage(&phone, owned("image/jpeg", &still), &still);
+    let motion = bytes_of("the paired Live Photo motion", 32_000);
+    let motion_stage = stage(&phone, owned("video/quicktime", &motion), &motion);
+    let motion_hash = PlaintextHash::from_hex(&motion_stage.content_hash).expect("motion hash");
+    command(
+        &phone,
+        "photo.add",
+        &json!({
+            "blob":staged.content_hash,
+            "size":staged.byte_size,
+            "media_type":"image/jpeg",
+            "motion_blob":motion_stage.content_hash,
+            "motion_size":motion_stage.byte_size,
+        }),
+        "paired-live-photo",
+    );
+    let note = command(
+        &phone,
+        "note.create",
+        &json!({"title":"Shared original","body":"A video attachment","format":"plain"}),
+        "shared-original-note",
+    )["id"]
+        .as_str()
+        .expect("note id")
+        .to_owned();
+    command(
+        &phone,
+        "note.asset_add",
+        &json!({"id":note,"blob":staged.content_hash,"name":"shared.mp4","media_type":"video/mp4"}),
+        "attach-shared-video",
+    );
+    let excluded = bytes_of("a standalone note video", 48_000);
+    let excluded_stage = stage(&phone, owned("video/mp4", &excluded), &excluded);
+    command(
+        &phone,
+        "note.asset_add",
+        &json!({"id":note,"blob":excluded_stage.content_hash,"name":"excluded.mp4","media_type":"video/mp4"}),
+        "attach-excluded-video",
+    );
+    let gateway_id = pair(&phone, &gateway)
+        .destination
+        .expect("paired gateway")
+        .gateway_id;
+    drain(
+        &phone,
+        wire::DrainRequest {
+            exclude_videos: true,
+            ..at_home()
+        },
+    );
+    let still_hash = PlaintextHash::of(&still);
+    let excluded_hash = PlaintextHash::of(&excluded);
+    let ledger = state(phone.path());
+    let confirmed = ledger
+        .gateway(&gateway_id)
+        .expect("gateway ledger")
+        .expect("paired")
+        .conf;
+    let request = wire::CheckBackupRequest {
+        exclude_videos: true,
+        ..at_home_check()
+    };
+    let answer = check(&phone, request.clone());
+    let device = only(&answer);
+    assert_eq!(device.verdict, Verdict::Opens as i32, "{device:?}");
+    assert_eq!((device.files_held, device.files_opened), (2, 2));
+    assert!(ledger.blob_confirmed(&still_hash).expect("shared still"));
+    assert!(ledger.blob_confirmed(&motion_hash).expect("paired motion"));
+    assert!(
+        !ledger
+            .blob_confirmed(&excluded_hash)
+            .expect("excluded video")
+    );
+    gateway
+        .spawned
+        .lose(&vault_id(), &chunk_of(&still, 0, Class::Originals))
+        .expect("gateway loses shared chunk");
+    let answer = check(&phone, request);
+    let device = only(&answer);
+    assert_eq!(device.verdict, Verdict::MissingFiles as i32, "{device:?}");
+    assert_eq!((device.files_missing, device.files_held), (1, 1));
+    assert!(!ledger.blob_confirmed(&still_hash).expect("lost still"));
+    assert!(ledger.blob_confirmed(&motion_hash).expect("intact motion"));
+    assert!(
+        !ledger
+            .blob_confirmed(&excluded_hash)
+            .expect("excluded video")
+    );
+    assert_eq!(
+        ledger
+            .gateway(&gateway_id)
+            .expect("gateway ledger")
+            .expect("paired")
+            .conf,
+        confirmed,
+        "one missing original never withdraws the records acknowledgement"
+    );
+}
+
+#[test]
+fn a_damaged_large_manifest_repairs_without_withdrawing_other_receipts() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("phone directory");
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    let small = photos(&phone, 1).remove(0);
+    let large = bytes_of("a large original with a damaged manifest", 9 * 1024 * 1024);
+    let staged = stage(&phone, owned("image/jpeg", &large), &large);
+    add_asset(&phone, &staged, "photo");
+    drain(&phone, at_home());
+    let head = || {
+        gateway
+            .spawned
+            .shared()
+            .rules(|rules| Ok(rules.state.head(&vault_id())?.expect("signed head")))
+            .expect("gateway head")
+    };
+    let original_head = head();
+    let small_hash = PlaintextHash::of(&small);
+    let large_hash = PlaintextHash::of(&large);
+    let name = sealed::manifest_name(&keys().backup, &large_hash);
+    gateway
+        .spawned
+        .corrupt(
+            &vault_id(),
+            &centraid_gateway::rules::ids::Name::from_bytes(*name.as_bytes()),
+        )
+        .expect("manifest ciphertext is damaged");
+    let answer = check(&phone, at_home_check());
+    let device = only(&answer);
+    assert_eq!(device.verdict, Verdict::DamagedFile as i32, "{device:?}");
+    assert_eq!((device.files_damaged, device.files_held), (1, 1));
+    let ledger = state(phone.path());
+    assert!(
+        ledger
+            .blob_confirmed(&small_hash)
+            .expect("intact small file")
+    );
+    assert!(
+        !ledger
+            .blob_confirmed(&large_hash)
+            .expect("damaged large file")
+    );
+    let conf = ledger.gateways().expect("gateway")[0]
+        .conf
+        .map(|(name, _)| name);
+    let repaired = drain(&phone, at_home());
+    assert_eq!(
+        repaired.stopped,
+        wire::DrainStop::Empty as i32,
+        "{repaired:?}"
+    );
+    let answer = check(&phone, at_home_check());
+    let device = only(&answer);
+    assert_eq!(device.verdict, Verdict::Opens as i32, "{device:?}");
+    assert_eq!((device.files_held, device.files_opened), (2, 2));
+    assert!(
+        ledger
+            .blob_confirmed(&large_hash)
+            .expect("repaired large file")
+    );
+    assert_eq!(
+        ledger.gateways().expect("gateway")[0]
+            .conf
+            .map(|(name, _)| name),
+        conf
+    );
+    assert_eq!(
+        head(),
+        original_head,
+        "repair never signs another records head"
+    );
+}
+
+#[test]
+fn a_check_pages_every_signed_blob_and_keeps_its_sample_bounded() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("phone directory");
+    let phone = phone(dir.path());
+    phone
+        .with_vault(|vault| Ok(centraid_vault::testdoor::seed_backup_files(vault, 1_001)?))
+        .expect("real fixture files");
+    pair(&phone, &gateway);
+    drain(&phone, at_home());
+    let asked_before = gateway.spawned.exists_asked();
+    let answer = check(&phone, at_home_check());
+    let device = only(&answer);
+    assert_eq!(device.verdict, Verdict::Opens as i32, "{device:?}");
+    assert_eq!(device.files_held, 1_001);
+    assert_eq!(
+        device.files_opened,
+        centraid_core::phone::check::SAMPLE_FILES as u64
+    );
+    assert_eq!(device.checked_bytes, 4 * device.files_opened);
+    let asked_after = gateway.spawned.exists_asked();
+    assert_eq!(
+        (
+            asked_after.0 - asked_before.0,
+            asked_after.1 - asked_before.1
+        ),
+        (3, 1_001),
+        "every required hash is checked in bounded metadata pages"
+    );
+    for index in [0_u32, 1_000] {
+        gateway
+            .spawned
+            .lose(
+                &vault_id(),
+                &chunk_of(&index.to_be_bytes(), 0, Class::Originals),
+            )
+            .expect("a separated fixture chunk is lost");
+    }
+    let answer = check(&phone, at_home_check());
+    let device = only(&answer);
+    assert_eq!(device.verdict, Verdict::MissingFiles as i32, "{device:?}");
+    assert_eq!((device.files_missing, device.files_held), (2, 999));
+    assert!(device.files_opened <= centraid_core::phone::check::SAMPLE_FILES as u64);
+    let ledger = state(phone.path());
+    for index in [0_u32, 1_000] {
+        assert!(
+            !ledger
+                .blob_confirmed(&PlaintextHash::of(&index.to_be_bytes()))
+                .expect("missing receipt")
+        );
+    }
+    assert!(
+        ledger
+            .blob_confirmed(&PlaintextHash::of(&500_u32.to_be_bytes()))
+            .expect("intact receipt")
     );
 }

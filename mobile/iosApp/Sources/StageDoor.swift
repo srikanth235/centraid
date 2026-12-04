@@ -4,7 +4,7 @@ import SwiftProtobuf
 /// THE STAGE DOOR, STREAMED (#1025 S5; #1080 ruling 6; #1135): bytes go in,
 /// the core names them.
 ///
-/// Four frames: `begin` declares the media type, the length (0 when the
+/// `begin` declares the media type, the length (0 when the
 /// platform does not know it before the read) and where the bytes live;
 /// `chunk` is numbered from zero and sized by the core's own ceiling
 /// (`StageBegun.chunk_bytes`, never this shell's guess); `end` answers the
@@ -12,8 +12,8 @@ import SwiftProtobuf
 /// task was cancelled after `begin`, so a failed stage never holds one of the
 /// core's four places. A BLAKE3 is the vault's identity and no Apple API
 /// computes one, so the shell never names its own bytes. A refusal ends the stage where it
-/// happened; there is no resume, and the core's `already_held` makes a retry
-/// cheap. For an archive original, `end` returns an opaque staged receipt and
+/// happened. A library cursor uses `pause` between quanta, preserving its reader,
+/// staging id and chunk sequence; restart proofs remain the core's decision. For an archive original, `end` returns an opaque staged receipt and
 /// Rust commits it into the ZIP asynchronously. On the front core a normal
 /// stage goes to the vault in front.
 enum StageDoor {
@@ -34,7 +34,17 @@ enum StageDoor {
         /// A PhotoKit local identifier with its role suffix, for bytes the
         /// operating system's library holds: no second copy is kept.
         var osRef = ""
-        var osEdited = false
+        var sourceKey = ""
+        var versionToken = ""
+        var pairedRole = ""
+        var quantumBytes: UInt64 = 0
+        var streamLane: UInt32 = 0
+        var captureOffsetMinutes: Int?
+        var captureLatitude: Double?
+        var captureLongitude: Double?
+        var resumeOffset: UInt64 = 0
+        var resumeFirst64K = Data()
+        var resumeBoundary64K = Data()
         /// A derivative: the original's content hash (64 hex) and the tier.
         var forHash = ""
         var tier = ""
@@ -51,24 +61,18 @@ enum StageDoor {
         _ begin: Begin,
         read: (Int) async throws -> Data
     ) async -> Outcome {
-        var frame = Centraid_Core_V1_StageBegin()
-        frame.mediaType = begin.mediaType.isEmpty ? "application/octet-stream" : begin.mediaType
-        frame.byteSize = begin.byteSize
-        frame.source = !begin.exportJobID.isEmpty ? .exportArchive : (begin.hashOnly ? .hashOnly : (begin.osRef.isEmpty ? .owned : .osLibrary))
-        frame.osRef = begin.osRef
-        frame.osEdited = begin.osEdited
-        frame.forHash = raw(begin.forHash)
-        frame.tier = begin.tier
-        frame.exportJobID = begin.exportJobID
-        frame.exportPhotoID = begin.exportPhotoID
-        frame.exportHash = raw(begin.exportHash)
+        let frame = Self.frame(begin)
         let begun: Centraid_Core_V1_StageBegun
         switch await send(core, owner: begin.ownerVaultID, .begin(frame)) {
         case let .success(.begun(answer)?): begun = answer
         case let .failure(refusal): return .refused(refusal.error)
         default: return .refused(nil)
         }
-        let chunkBytes = max(Int(begun.chunkBytes), 1)
+        guard begun.resumeOffset == 0 else {
+            await abort(core, begun.stagingID, owner: begin.ownerVaultID)
+            return .refused(nil)
+        }
+        let chunkBytes = min(max(Int(begun.chunkBytes), 1), StageCursor.sliceBytes)
         var seq: UInt64 = 0
         while true {
             let slice: Data
@@ -123,6 +127,31 @@ enum StageDoor {
         }
     }
 
+    static func frame(_ begin: Begin) -> Centraid_Core_V1_StageBegin {
+        var frame = Centraid_Core_V1_StageBegin()
+        frame.mediaType = begin.mediaType.isEmpty ? "application/octet-stream" : begin.mediaType
+        frame.byteSize = begin.byteSize
+        frame.source = !begin.exportJobID.isEmpty ? .exportArchive : (begin.hashOnly ? .hashOnly : (begin.osRef.isEmpty ? .owned : .osLibrary))
+        frame.osRef = begin.osRef
+        frame.sourceKey = begin.sourceKey
+        frame.versionToken = begin.versionToken
+        frame.pairedRole = begin.pairedRole
+        frame.quantumBytes = begin.quantumBytes
+        frame.streamLane = begin.streamLane
+        if let offset = begin.captureOffsetMinutes { frame.captureOffsetMin = Int32(offset) }
+        if let latitude = begin.captureLatitude { frame.captureLatitude = latitude }
+        if let longitude = begin.captureLongitude { frame.captureLongitude = longitude }
+        frame.resumeOffset = begin.resumeOffset
+        frame.resumePrefix = begin.resumeFirst64K
+        frame.resumeBoundary = begin.resumeBoundary64K
+        frame.forHash = raw(begin.forHash)
+        frame.tier = begin.tier
+        frame.exportJobID = begin.exportJobID
+        frame.exportPhotoID = begin.exportPhotoID
+        frame.exportHash = raw(begin.exportHash)
+        return frame
+    }
+
     /// A file this app owns, streamed from its path. `progress` hears the bytes sent so far.
     static func stage(
         _ core: any ScreenCore,
@@ -157,19 +186,45 @@ enum StageDoor {
         }
     }
 
+    static func pause(_ core: any ScreenCore, owner: String, stagingID: String) async -> Bool {
+        let frame = Centraid_Core_V1_StagePause.with { $0.stagingID = stagingID }
+        if case .success(.chunked?) = await send(core, owner: owner, .pause(frame)) { return true }
+        return false
+    }
+
+    static func failed(
+        _ core: any ScreenCore,
+        owner: String,
+        sourceKey: String,
+        versionToken: String,
+        pairedRole: String,
+        contentHash: String,
+        cloudOnly: Bool
+    ) async {
+        guard !sourceKey.isEmpty || raw(contentHash).count == 32 else { return }
+        let failure = Centraid_Core_V1_StageFailure.with {
+            $0.sourceKey = sourceKey
+            $0.versionToken = versionToken
+            $0.pairedRole = pairedRole
+            $0.reason = cloudOnly ? .cloudOnly : .unavailable
+            $0.contentHash = raw(contentHash)
+        }
+        _ = await send(core, owner: owner, .failure(failure))
+    }
+
     /// Drop a session this shell will not finish. The core answers nothing and forgives an unknown id.
-    private static func abort(_ core: any ScreenCore, _ stagingID: String, owner: String = "") async {
+    static func abort(_ core: any ScreenCore, _ stagingID: String, owner: String = "") async {
         var frame = Centraid_Core_V1_StageAbort()
         frame.stagingID = stagingID
         _ = await send(core, owner: owner, .abort(frame))
     }
 
     /// A `Result`'s failure must be an `Error`, and `nil` (no refusal on the wire) is a failure too.
-    private struct Refusal: Error {
+    struct Refusal: Error {
         let error: Centraid_Core_V1_Error?
     }
 
-    private static func send(
+    static func send(
         _ core: any ScreenCore,
         owner: String = "",
         _ kind: Centraid_Core_V1_StageRequest.OneOf_Kind

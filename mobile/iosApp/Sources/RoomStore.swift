@@ -14,74 +14,6 @@ import UserNotifications
 @preconcurrency import HealthKit
 #endif
 
-struct CameraRollCursor: Codable, Equatable {
-    var v = 2
-    var scan: String
-    var deferred: [String]
-    var rescan: Bool? = nil
-
-    static let prefix = "ios2:"
-    static let deferredLimit = 32
-    static let encodedLimit = 4096
-    static let pageStageLimit = UInt64(128 * 1024 * 1024)
-
-    static func stagedPageTotal(current: UInt64, incoming: UInt64) -> UInt64? {
-        let (total, overflow) = current.addingReportingOverflow(incoming)
-        guard !overflow, current == 0 || total <= pageStageLimit else { return nil }
-        return total
-    }
-
-    static func decode(_ value: String) -> CameraRollCursor? {
-        if value.hasPrefix(prefix) {
-            var encoded = String(value.dropFirst(prefix.count))
-                .replacingOccurrences(of: "-", with: "+")
-                .replacingOccurrences(of: "_", with: "/")
-            while encoded.count % 4 != 0 { encoded.append("=") }
-            guard let data = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters),
-                  let cursor = try? JSONDecoder().decode(CameraRollCursor.self, from: data), cursor.v == 2
-            else { return nil }
-            return cursor
-        }
-        return CameraRollCursor(scan: value, deferred: [])
-    }
-
-    var encoded: String? {
-        guard deferred.count <= Self.deferredLimit else { return nil }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(self) else { return nil }
-        let token = Self.prefix + data.base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-        return token.utf8.count <= Self.encodedLimit ? token : nil
-    }
-
-    mutating func rememberFailure(_ identifier: String, advancingTo nextScan: String) -> Bool {
-        if !deferred.contains(identifier) {
-            guard deferred.count < Self.deferredLimit else {
-                rescan = true
-                scan = nextScan
-                return true
-            }
-            deferred.append(identifier)
-            deferred.sort()
-            guard encoded != nil else {
-                deferred.removeAll { $0 == identifier }
-                rescan = true
-                scan = nextScan
-                return true
-            }
-        }
-        scan = nextScan
-        return true
-    }
-
-    mutating func resolved(_ identifier: String) {
-        deferred.removeAll { $0 == identifier }
-    }
-}
-
 private final class RoomDirectoryEnumerationStatus: @unchecked Sendable {
     private let lock = NSLock()
     private var failed = false
@@ -814,8 +746,14 @@ final class RoomStore: ObservableObject {
             guard let request = Self.followAnswer(effect, grant: grant, inputJSON: inputJSON) else { return }
             do {
                 let response = try await core.call(request)
-                if case .follow(let answer)? = response.kind, !answer.sentence.isEmpty {
-                    followSentence = answer.sentence
+                if case .follow(let answer)? = response.kind {
+                    if !answer.sentence.isEmpty { followSentence = answer.sentence }
+                    if read.system == "camera_roll", !answer.stale, !answer.declined,
+                       let data = inputJSON.data(using: .utf8),
+                       let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let removed = payload["gone"] as? [String] {
+                        cameraRollRemoved.subtract(removed)
+                    }
                 }
             } catch let Core.Failure.refused(error) {
                 errorSentence = error.sentence
@@ -1050,143 +988,45 @@ final class RoomStore: ObservableObject {
         let grant = Self.followGrant(status)
         guard grant == .granted || grant == .limited else { return (grant, "") }
 
-        // One PASS is bounded by item count and stage bytes. Unstageable originals remain in the
-        // opaque cursor's deferred set while the scan advances to later good photos. Deferred
-        // assets are retried on the next trigger, not through an immediate hot loop.
-        guard var cursor = CameraRollCursor.decode(read.cursor) else { return (.unavailable, "") }
-        let page = await PhoneLibrary.page(cursor: cursor.scan, limit: 64)
-        let deferredAssets = await PhoneLibrary.assets(localIdentifiers: cursor.deferred)
-        let foundDeferred = Set(deferredAssets.map(\.localIdentifier))
-        cursor.deferred.removeAll { !foundDeferred.contains($0) }
-        var stagedBytes: UInt64 = 0
-        var records: [[String: Any]] = []
-        records.reserveCapacity(deferredAssets.count + page.assets.count)
-        var stoppedAtCursorBound = false
-
-        let candidates = deferredAssets.map { (asset: $0, isDeferred: true) }
-            + page.assets.map { (asset: $0, isDeferred: false) }
-        var visitedAssets = Set<String>()
-        for candidate in candidates {
-            let asset = candidate.asset
-            guard visitedAssets.insert(asset.localIdentifier).inserted else { continue }
-            guard let original = asset.resources.first(where: { if case .original = $0.role { return true }; return false }) else {
-                if !candidate.isDeferred {
-                    guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
-                        stoppedAtCursorBound = true
-                        break
-                    }
-                }
-                continue
-            }
-            let assetStartsPage = records.isEmpty
-            let primary = await stageRollResource(original.ref)
-            guard case .ready = primary.outcome, let handle = primary.handle else {
-                if !candidate.isDeferred {
-                    guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
-                        stoppedAtCursorBound = true
-                        break
-                    }
-                }
-                continue
-            }
-            guard let primaryTotal = CameraRollCursor.stagedPageTotal(current: stagedBytes, incoming: handle.byteSize) else {
-                if !candidate.isDeferred {
-                    guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
-                        stoppedAtCursorBound = true
-                        break
-                    }
-                }
-                continue
-            }
-            stagedBytes = primaryTotal
-            var fields: [String: Any] = [
-                "blob": primary.contentHash,
-                "media_type": primary.mediaType,
-            ]
-            if !asset.capturedAt.isEmpty { fields["taken_at"] = asset.capturedAt }
-            if asset.width > 0 { fields["width"] = asset.width }
-            if asset.height > 0 { fields["height"] = asset.height }
-            if asset.video { fields["duration_s"] = asset.durationSeconds }
-            if asset.offsetMinutes != 0 { fields["offset_min"] = asset.offsetMinutes }
-            if let latitude = asset.latitude, let longitude = asset.longitude {
-                fields["lat"] = latitude
-                fields["lon"] = longitude
-            }
-            if !asset.captureGroup.isEmpty { fields["burst"] = asset.captureGroup }
-
-            if let motion = asset.resources.first(where: { if case .pairedVideo = $0.role { return true }; return false }) {
-                let staged = await stageRollResource(motion.ref)
-                let (total, overflow) = stagedBytes.addingReportingOverflow(staged.byteSize)
-                if case .ready = staged.outcome, let motionHandle = staged.handle,
-                   !overflow, assetStartsPage || total <= CameraRollCursor.pageStageLimit {
-                    fields["motion_blob"] = staged.contentHash
-                    fields["motion_size"] = motionHandle.byteSize
-                    stagedBytes = total
-                } else {
-                    if !candidate.isDeferred {
-                        guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
-                            stoppedAtCursorBound = true
-                            break
-                        }
-                    }
-                    continue
-                }
-            }
-            if let camera = asset.resources.first(where: { if case .cameraOriginal = $0.role { return true }; return false }) {
-                let staged = await stageRollResource(camera.ref)
-                guard case .ready = staged.outcome, let cameraHandle = staged.handle else {
-                    if !candidate.isDeferred {
-                        _ = cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after)
-                    }
-                    continue
-                }
-                var cameraFields = fields
-                cameraFields["blob"] = staged.contentHash
-                cameraFields["media_type"] = staged.mediaType
-                cameraFields.removeValue(forKey: "motion_blob")
-                cameraFields.removeValue(forKey: "motion_size")
-                records.append(["external_id": camera.ref, "size": cameraHandle.byteSize, "fields": cameraFields])
-            }
-            records.append([
-                "external_id": asset.localIdentifier,
-                "size": handle.byteSize,
-                "fields": fields,
-            ])
-            cursor.resolved(asset.localIdentifier)
-            if !candidate.isDeferred { cursor.scan = asset.after }
-        }
-        if !stoppedAtCursorBound {
-            cursor.scan = page.nextCursor
-        }
-        let needsRescan = page.exhausted && cursor.rescan == true
-        if needsRescan {
-            cursor.scan = ""
-            cursor.rescan = nil
-        }
-        guard let nextCursor = cursor.encoded else { return (.unavailable, "") }
-        let hasMore = !page.exhausted && !stoppedAtCursorBound
-        let complete = page.exhausted && cursor.deferred.isEmpty && !stoppedAtCursorBound && !needsRescan
-        // The deletion signal is believed under full access only: a limited selection that loses an
-        // asset has not deleted it. The report is taken now and dropped with the pass; a photograph
-        // whose report is lost is simply not marked.
+        let page = await PhoneLibrary.page(cursor: read.cursor, limit: 500)
+        let records = page.assets.map(Self.cameraRollMetadata)
         let removed = status == .limited ? [] : cameraRollRemoved.sorted()
-        if status != .limited { cameraRollRemoved.removeAll() }
         guard let inputJSON = Self.cameraRollInputJSON(
-            cursor: nextCursor,
+            cursor: page.exhausted && status == .limited ? "" : page.nextCursor,
             records: records,
-            complete: complete,
-            hasMore: hasMore,
+            complete: page.exhausted && status != .limited,
+            hasMore: !page.exhausted,
             gone: removed
         ) else { return (.unavailable, "") }
         return (grant, inputJSON)
     }
 
-    private func stageRollResource(_ ref: String) async -> LibraryStageOutcome {
-        let asked = Centraid_Core_V1_LibraryStage.with {
-            $0.ref = ref
-            $0.allowNetwork = false
+    static func cameraRollMetadata(_ asset: RollAssetRecord) -> [String: Any] {
+        let original = asset.resources.first { if case .original = $0.role { return true }; return false }
+        let roles = asset.resources.map { resource -> [String: Any] in
+            let role: String
+            switch resource.role {
+            case .original: role = "original"
+            case .pairedVideo: role = "motion"
+            case .cameraOriginal: role = "camera_original"
+            }
+            return ["role": role, "os_ref": resource.ref, "media_type": resource.mediaType]
         }
-        return await PhoneLibrary.stage(asked, core: core)
+        var fields: [String: Any] = [
+            "media_type": original?.mediaType ?? (asset.video ? "video/quicktime" : "image/heic"),
+            "form": asset.video ? "video" : "image",
+            "paired_roles": roles,
+        ]
+        if !asset.capturedAt.isEmpty { fields["taken_at"] = asset.capturedAt }
+        if asset.width > 0 { fields["width"] = asset.width }
+        if asset.height > 0 { fields["height"] = asset.height }
+        if asset.video { fields["duration_s"] = asset.durationSeconds }
+        if let latitude = asset.latitude, let longitude = asset.longitude {
+            fields["lat"] = latitude
+            fields["lon"] = longitude
+        }
+        if !asset.captureGroup.isEmpty { fields["burst"] = asset.captureGroup }
+        return ["external_id": asset.localIdentifier, "version_token": asset.versionToken, "fields": fields]
     }
 
     static func cameraRollInputJSON(
@@ -1196,17 +1036,19 @@ final class RoomStore: ObservableObject {
         hasMore: Bool = false,
         gone: [String] = []
     ) -> String? {
-        guard records.allSatisfy({
+        guard records.count <= 500, records.allSatisfy({
             guard let externalID = $0["external_id"] as? String, !externalID.isEmpty,
-                  let size = $0["size"] as? NSNumber, size.int64Value >= 0,
+                  let version = $0["version_token"] as? String, !version.isEmpty,
                   let fields = $0["fields"] as? [String: Any],
-                  let blob = fields["blob"] as? String, blob.count == 64,
+                  fields["blob"] == nil,
+                  let roles = fields["paired_roles"] as? [[String: Any]], !roles.isEmpty,
                   let mediaType = fields["media_type"] as? String, !mediaType.isEmpty
             else { return false }
-            return true
+            return roles.allSatisfy { ($0["os_ref"] as? String)?.isEmpty == false }
         }) else { return nil }
         var payload: [String: Any] = [
             "origin": ["ref": "camera-roll", "label": "Photos", "cursor": cursor],
+            "metadata_only": true,
             "records": records,
             "complete": complete,
             "has_more": hasMore,

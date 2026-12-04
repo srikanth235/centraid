@@ -4,14 +4,22 @@ internal object LibraryRefs {
     const val IMAGE: String = "image:"
     const val VIDEO: String = "video:"
 
-    data class Row(val video: Boolean, val id: Long)
+    data class Row(val video: Boolean, val id: Long, val volume: String = "external")
 
-    fun of(video: Boolean, id: Long): String = (if (video) VIDEO else IMAGE) + id
+    fun of(video: Boolean, id: Long, volume: String = "external"): String =
+        (if (video) VIDEO else IMAGE) + if (volume == "external") "$id" else "$volume:$id"
 
     fun row(ref: String): Row? {
-        val id = ref.removePrefix(VIDEO).removePrefix(IMAGE).toLongOrNull() ?: return null
-        return Row(video = ref.startsWith(VIDEO), id = id)
+        val typed = ref.startsWith(VIDEO) || ref.startsWith(IMAGE)
+        val body = ref.removePrefix(VIDEO).removePrefix(IMAGE)
+        val pieces = body.split(':')
+        val volume = if (pieces.size == 2) pieces[0] else "external"
+        if (pieces.size !in 1..2 || !volume.all { it.isLetterOrDigit() || it == '_' || it == '-' }) return null
+        val id = pieces.last().toLongOrNull()?.takeIf { it >= 0 } ?: return null
+        if (!typed && pieces.size != 1) return null
+        return Row(video = ref.startsWith(VIDEO), id = id, volume = volume)
     }
+
 }
 
 internal object LibraryDeletion {
@@ -29,7 +37,7 @@ internal object LibraryDeletion {
         if (osRef.startsWith(LibraryRefs.VIDEO) && !video) return null
         if (osRef.startsWith(LibraryRefs.IMAGE) && video) return null
         val row = LibraryRefs.row(osRef) ?: return null
-        return LibraryRefs.Row(video = video, id = row.id)
+        return row.copy(video = video)
     }
 
     fun unchanged(stored: Long?, backedUp: Long): Boolean = stored == backedUp

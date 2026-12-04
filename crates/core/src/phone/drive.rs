@@ -1,40 +1,15 @@
-//! **THE DRIVER: ONE PASS OVER EVERY GATEWAY** (`drain`, spec §6,
-//! [#1209](https://github.com/srikanth235/centraid/issues/1209)).
-//!
-//! The engine (`centraid_vault::backup::engine`) is the library's: it decides what a gateway is
-//! owed, sends it, and is the only thing that confirms. This file is the I/O around it, and
-//! nothing else:
-//!
-//! | Step | Who |
-//! |---|---|
-//! | the windows and the deadline | here: a pass stops between two engine steps, never inside one |
-//! | the member's rule per class | here, as [`Conditions`], read by the engine as a `Policy` |
-//! | a snapshot when one is due | the library's `snapshot::take`, under the vault, briefly |
-//! | the gateways' answers | `link::reach_all`, every gateway at once under one cap |
-//! | the work | `engine::GatewayPass`, one per reached gateway, stepped here in the order of §6.3 |
-//! | read-back, retention, housekeeping | the library's, after a pass that ended whole |
-//! | photo-library originals | `need_bytes`: the shell streams them in through the stage door, which seals into staging (`crate::stage`) |
-//! | the status | `phone::status`, read once at the end |
-//!
-//! **A pass holds the vault only to take a snapshot.** The engine's source reads go through a
-//! real vault path and the independent content store, so a pass that runs for minutes never
-//! stops the app's own commits.
-
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_gateway::client::SelectedPath;
-use centraid_media::sealed::{Class, Name, PlaintextHash};
+use centraid_media::sealed::Class;
 use centraid_vault::Vault;
 use centraid_vault::backup::PlaneError;
-use centraid_vault::backup::directory::{Directory, Entry as DirectoryEntry};
-use centraid_vault::backup::engine::{self, Env, GatewayPass, Link, PassStats, Policy, Step, Stop};
-use centraid_vault::backup::files::{ContentFile, content_files};
-use centraid_vault::backup::retention::{self, Collected};
+use centraid_vault::backup::engine::{self, Env, GatewayPass, Link, Policy, Stop};
+use centraid_vault::backup::retention;
 use centraid_vault::backup::snapshot::{self, Options};
-use centraid_vault::backup::state::{DeviceState, Gateway, LocalSource};
-use centraid_vault::backup::store::{NAMES_PER_CALL, Store as _};
+use centraid_vault::backup::state::DeviceState;
+use centraid_vault::backup::store::Store as _;
 use centraid_vault::backup::tree;
 
 use super::link::{self, Fleet};
@@ -42,11 +17,6 @@ use super::{Keyring, Plane, plane_error, status};
 use crate::error::{CoreError, Result};
 use crate::handle::{Cancellation, HandleState as Handle};
 use crate::stage::Planned;
-
-/// How long a changed vault settles before the next snapshot of it, unless something asks for
-/// one at once: a burst of typing is one snapshot (the conductor's debounce keeps the passes
-/// themselves apart).
-pub const SNAPSHOT_SETTLE_MS: u64 = 30_000;
 
 /// How long a gateway goes between two retention collections. Collecting lists every name the
 /// gateway holds, so it is not worth doing on every pass.
@@ -57,10 +27,6 @@ pub const NEED_BYTES_MAX: usize = 64;
 
 /// The most originals a restore's third phase brings back in one pass.
 pub const ORIGINALS_PER_PASS: usize = 32;
-
-/// How many engine steps make one window: a chunk is read and sealed once per window and sent
-/// to every gateway that owes it.
-pub const WINDOW_STEPS: usize = 8;
 
 /// The member's rule and the link, as the pass saw them (§6.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,9 +73,6 @@ impl Conditions {
         held
     }
 
-    /// The rule as the engine reads it. Excluded videos are left out of the snapshot's originals
-    /// class rather than blocked here, so an unmetered pass stays [`Link::Unmetered`] (keeping
-    /// full read-back sampling) and confirms `oroot` once all included originals are held.
     #[must_use]
     pub const fn policy(&self) -> Policy {
         let photos_on_cellular = matches!(self.rule, wire::TransferRule::WifiAndCellularPhotos);
@@ -160,27 +123,8 @@ fn history(vault: &Vault) -> Result<History> {
     })
 }
 
-/// The directory of gateways a snapshot writes (E8): every paired gateway, never a token.
-fn directory_of(state: &DeviceState) -> Result<Directory> {
-    let entries = state
-        .gateways()
-        .map_err(plane_error)?
-        .into_iter()
-        .map(|gateway| DirectoryEntry {
-            relay_custom: Some(gateway.relay_custom),
-            gateway_id: gateway.gateway_id,
-            relay_url: gateway.relay_url,
-            addrs: gateway.addrs,
-            label: gateway.label,
-        })
-        .collect();
-    Directory::new(entries).map_err(plane_error)
-}
-
-/// Whether a snapshot is due (§5): never while the vault is unchanged and nothing owes one; at
-/// once when asked, when a gateway's directory is stale, when a gateway's head went backwards,
-/// or when something staged since the last snapshot needs listing; otherwise once a change has
-/// settled.
+/// A checkpoint is due when records changed, a capture was deferred, the gateway regressed,
+/// or the local checkpoint metadata is missing.
 fn snapshot_due(
     plane: &Plane,
     state: &DeviceState,
@@ -197,13 +141,11 @@ fn snapshot_due(
     let Some((name, _)) = device.newest else {
         return Ok(true);
     };
-    let dirty = gateways.iter().any(|gateway| gateway.directory_dirty);
+
     let regressed = gateways
         .iter()
         .any(|gateway| gateway.moved_epoch.is_none() && gateway.regressed);
-    let video_setting_changed =
-        state.exclude_videos().map_err(plane_error)? != request.exclude_videos;
-    if plane.snapshot_owed() || dirty || regressed || video_setting_changed {
+    if plane.snapshot_owed() || regressed {
         return Ok(true);
     }
     let reference = status::node_ref(state, &keyring.backup, &name);
@@ -215,7 +157,8 @@ fn snapshot_due(
     if !changed {
         return Ok(false);
     }
-    Ok(request.wants_snapshot || now_ms.saturating_sub(root.taken_at_ms) >= SNAPSHOT_SETTLE_MS)
+    let _ = (request, now_ms);
+    Ok(true)
 }
 
 /// What the stops of a pass add up to, as the shell is told.
@@ -232,9 +175,7 @@ fn stop_of(stops: &[Stop]) -> Option<wire::DrainStop> {
             Stop::Unreachable | Stop::Busy | Stop::Frozen => wire::DrainStop::Unreachable,
             Stop::Untrusted => wire::DrainStop::Untrusted,
             Stop::TooOld => wire::DrainStop::TooOld,
-            Stop::PairAgain | Stop::Full | Stop::Restage | Stop::Refused(_) => {
-                wire::DrainStop::Refused
-            }
+            Stop::PairAgain | Stop::Full | Stop::Refused(_) => wire::DrainStop::Refused,
             // A gateway that proved a takeover stops its own pass and is told apart by the
             // status; it does not stop the others.
             Stop::Moved { .. } => continue,
@@ -246,8 +187,95 @@ fn stop_of(stops: &[Stop]) -> Option<wire::DrainStop> {
     worst
 }
 
-/// For any reached gateway with `claim_owed == true` (e.g. an offline gateway
-/// from `Directory` / discovery during restore), inspect its head first,
+fn flush_stop(error: CoreError) -> Result<Stop> {
+    match error {
+        CoreError::Unavailable { .. } => Ok(Stop::Unreachable),
+        CoreError::GatewayRefused { reason }
+            if reason == centraid_vault::backup::store::Refusal::DiskFull.code() =>
+        {
+            Ok(Stop::Full)
+        }
+        CoreError::GatewayRefused { reason } => Ok(Stop::Refused(reason)),
+        other => Err(other),
+    }
+}
+
+fn note_refusal(plane: &Plane, gateway: &str, stop: Option<&Stop>) {
+    let refusal = match stop {
+        Some(Stop::Full) => Some(wire::WaitReason::Refused),
+        Some(Stop::Refused(code)) if code == "TOO_LARGE" => Some(wire::WaitReason::TooLarge),
+        Some(Stop::Refused(_)) => Some(wire::WaitReason::RefusedOther),
+        None => None,
+        _ => return,
+    };
+    plane.note(gateway, |notes| notes.refusal = refusal);
+}
+
+fn native_precedes_store(state: &DeviceState, conditions: &Conditions) -> Result<bool> {
+    for tier in 0..2 {
+        if state
+            .ready_blobs(tier, false, 32)
+            .map_err(plane_error)?
+            .iter()
+            .any(|row| {
+                row.source_kind == 0
+                    && conditions.admits(
+                        if tier == 0 {
+                            Class::Thumbnails
+                        } else {
+                            Class::Originals
+                        },
+                        row.forbid_metered,
+                    )
+            })
+        {
+            return Ok(false);
+        }
+    }
+    let oldest = state.library_schedule().map_err(plane_error)?.oldest;
+    let mut native = state
+        .discovery_candidates_ordered(oldest, 1)
+        .map_err(plane_error)?
+        .first()
+        .map(|candidate| candidate.taken_at_ms);
+    for row in state
+        .ready_os_blobs_ordered(oldest, 32)
+        .map_err(plane_error)?
+    {
+        if !conditions.admits(Class::Originals, row.forbid_metered) {
+            continue;
+        }
+        if row.tier < 2 {
+            return Ok(true);
+        }
+        native = Some(native.map_or(row.priority_ts_ms, |prior| {
+            if oldest {
+                prior.min(row.priority_ts_ms)
+            } else {
+                prior.max(row.priority_ts_ms)
+            }
+        }));
+    }
+    let Some(native) = native else {
+        return Ok(false);
+    };
+    let local = state
+        .ready_blobs(2, oldest, 32)
+        .map_err(plane_error)?
+        .into_iter()
+        .find(|row| {
+            row.source_kind == 0 && conditions.admits(Class::Originals, row.forbid_metered)
+        });
+    Ok(local.is_none_or(|row| {
+        if oldest {
+            native <= row.priority_ts_ms
+        } else {
+            native >= row.priority_ts_ms
+        }
+    }))
+}
+
+/// For the reachable gateway with an outstanding claim, inspect its head first,
 /// durably pin its checkpoint if incomparable with or ahead of our lineage,
 /// then claim the writer epoch and clear `claim_owed` before any upload runs.
 fn resolve_owed_claims(
@@ -352,14 +380,277 @@ fn resolve_owed_claims(
     Ok(())
 }
 
-/// One pass: a snapshot when one is due, then every reached gateway's engine pass until nothing
-/// the rule admits is left, the deadline, or a stop.
-///
-/// # Errors
-/// [`CoreError::VaultMoved`] when every paired gateway superseded this phone;
-/// [`CoreError::InvalidRequest`] for a request that names no rule the core reads; a cancelled
-/// request; the device state's, staging's or vault's refusal.
-#[allow(clippy::too_many_lines)]
+pub(crate) fn flush_records(
+    handle: &Handle,
+    keyring: &Keyring,
+    state: &DeviceState,
+    store: &dyn centraid_vault::backup::store::Store,
+    now_ms: u64,
+    conditions: Conditions,
+    cancellation: Option<&Cancellation>,
+) -> Result<()> {
+    if !conditions.admits(Class::Records, false) {
+        handle.plane().set_snapshot_owed(true);
+        return Ok(());
+    }
+    flush_records_force(
+        handle,
+        keyring,
+        state,
+        store,
+        Options {
+            exclude_videos: conditions.exclude_videos,
+            ..Options::at(now_ms)
+        },
+        cancellation,
+    )
+}
+
+fn flush_records_force(
+    handle: &Handle,
+    keyring: &Keyring,
+    state: &DeviceState,
+    store: &dyn centraid_vault::backup::store::Store,
+    options: Options<'_>,
+    cancellation: Option<&Cancellation>,
+) -> Result<()> {
+    let _guard = handle
+        .plane()
+        .begin_snapshot(&|| cancellation.map_or(Ok(()), Cancellation::check))?;
+    let now_ms = options.now_ms;
+    handle.plane().set_snapshot_owed(false);
+    let mut core_error = None;
+    let preflight = if state
+        .incarnation_checkpoint(store.gateway_id())
+        .map_err(plane_error)?
+        .is_some()
+    {
+        store
+            .head()
+            .map_err(PlaneError::from)
+            .and_then(|head| state.observe_incarnation_head(store.gateway_id(), head.as_ref()))
+    } else {
+        Ok(())
+    };
+    let taken = match preflight {
+        Ok(()) => loop {
+            let taken = snapshot::take_streaming_with_vault_slot(
+                &keyring.backup,
+                state,
+                store,
+                options,
+                |step| {
+                    handle
+                        .with_vault(|vault| Ok(step(vault)?))
+                        .map_err(|error| {
+                            core_error = Some(error);
+                            centraid_vault::VaultError::Invariant {
+                                context: "the snapshot could not access its vault".to_owned(),
+                            }
+                        })
+                },
+            );
+            if matches!(taken, Err(PlaneError::SnapshotRestart)) {
+                continue;
+            }
+            break taken;
+        },
+        Err(error) => Err(error),
+    };
+    if let Some(error) = core_error {
+        handle.plane().set_snapshot_owed(true);
+        return Err(error);
+    }
+    if let Err(PlaneError::Store(centraid_vault::backup::store::StoreError::Refused(refusal))) =
+        &taken
+    {
+        let stop = if *refusal == centraid_vault::backup::store::Refusal::DiskFull {
+            Stop::Full
+        } else {
+            Stop::Refused(refusal.code().to_owned())
+        };
+        note_refusal(handle.plane(), store.gateway_id(), Some(&stop));
+    }
+    if let Err(PlaneError::Store(centraid_vault::backup::store::StoreError::Moved { epoch })) =
+        &taken
+    {
+        state
+            .set_reach(
+                store.gateway_id(),
+                centraid_vault::backup::state::Reach::Moved,
+                Some(*epoch),
+                now_ms,
+            )
+            .map_err(plane_error)?;
+    }
+    let taken = taken
+        .inspect_err(|_| handle.plane().set_snapshot_owed(true))
+        .map_err(plane_error)?;
+    handle.note_walk(taken.ranges_read);
+    let path = handle.with_vault(|vault| Ok(vault.path().to_owned()))?;
+    let bytes = handle.bytes();
+    let env = Env::from_sources(
+        &path,
+        bytes
+            .as_ref()
+            .map(|bytes| bytes as &dyn centraid_vault::bytes::BlobStore),
+        &keyring.backup,
+        state,
+        Policy::WIFI,
+        now_ms,
+    );
+    let mut pass = GatewayPass::new(&env, store).map_err(plane_error)?;
+    while pass.next_class() == Some(Class::Records) && !pass.is_over() {
+        pass.step().map_err(plane_error)?;
+    }
+    if let Some(stop) = pass.stop_reason() {
+        note_refusal(handle.plane(), store.gateway_id(), Some(stop));
+        if let Stop::Moved { epoch } = stop {
+            return Err(CoreError::VaultMoved {
+                current_epoch: *epoch,
+                moved_at_ms: 0,
+            });
+        }
+        return Err(CoreError::GatewayRefused {
+            reason: match stop {
+                Stop::Full => centraid_vault::backup::store::Refusal::DiskFull
+                    .code()
+                    .to_owned(),
+                Stop::Refused(code) => code.clone(),
+                other => format!("{other:?}"),
+            },
+        });
+    }
+    if pass.stats.heads_set > 0 || pass.stats.bundles > 0 || taken.ranges_new > 0 {
+        note_refusal(handle.plane(), store.gateway_id(), None);
+    }
+    Ok(())
+}
+
+pub(crate) fn flush_priority_blobs(
+    handle: &Handle,
+    state: &DeviceState,
+    store: &dyn centraid_vault::backup::store::Store,
+    asked: bool,
+) -> Result<()> {
+    if handle.media_pass_running() {
+        return Ok(());
+    }
+    if state
+        .ready_blobs(0, false, 1)
+        .map_err(plane_error)?
+        .is_empty()
+        && state
+            .ready_blobs(1, false, 1)
+            .map_err(plane_error)?
+            .is_empty()
+    {
+        return Ok(());
+    }
+    let Some(keys) = handle.backup_keyring() else {
+        return Ok(());
+    };
+    let path = handle.with_vault(|vault| Ok(vault.path().to_owned()))?;
+    let now = handle.with_vault(|vault| Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0)))?;
+    let bytes = handle.bytes();
+    let policy = Conditions::remembered(handle.plane(), asked).policy();
+    let env = Env::from_sources(
+        &path,
+        bytes
+            .as_ref()
+            .map(|bytes| bytes as &dyn centraid_vault::bytes::BlobStore),
+        &keys.backup,
+        state,
+        policy,
+        now,
+    );
+    let result = engine::sync_priority_blobs(&env, store);
+    handle.note_blob_source_bytes(env.source_bytes());
+    result.map_err(plane_error)?;
+    Ok(())
+}
+
+pub(crate) fn flush_now(
+    handle: &Handle,
+    keyring: &Keyring,
+    request: &wire::DrainRequest,
+    runtime: &tokio::runtime::Handle,
+    cancellation: Option<Cancellation>,
+) -> Result<wire::DrainResponse> {
+    if request.wants_snapshot {
+        handle.plane().set_snapshot_owed(true);
+    }
+    let conditions = Conditions::of(request);
+    handle.plane().remember(conditions);
+    let state = handle.plane().state()?;
+    let gateways = state.gateways().map_err(plane_error)?;
+    if let Some(cancellation) = &cancellation {
+        cancellation.check()?;
+    }
+    let mut fleet = link::reach_all(
+        &gateways,
+        &state,
+        &handle.plane().tokens(),
+        keyring.vault.identity.signing(),
+        runtime,
+    )?;
+    if let Some(epoch) = super::superseded_everywhere(&state)? {
+        return Err(CoreError::VaultMoved {
+            current_epoch: epoch,
+            moved_at_ms: 0,
+        });
+    }
+    for reached in &mut fleet.reached {
+        reached.store.set_cancellation(cancellation.clone());
+    }
+    let mut stops = Vec::new();
+    if let Some(reached) = fleet.reached.first() {
+        let now_ms =
+            handle.with_vault(|vault| Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0)))?;
+        let due = request.wants_snapshot
+            || handle.with_vault(|vault| {
+                if snapshot_due(handle.plane(), &state, vault, keyring, request, now_ms)?
+                    || !snapshot::has_trusted_disk_mark(vault, &state).map_err(plane_error)?
+                {
+                    return Ok(true);
+                }
+                let writes = history(vault)?.writes;
+                Ok(state
+                    .gateway(&reached.gateway.gateway_id)
+                    .map_err(plane_error)?
+                    .is_some_and(|gateway| gateway.conf.is_none() || gateway.acked_writes < writes))
+            })?;
+        if due
+            && let Err(error) = flush_records(
+                handle,
+                keyring,
+                &state,
+                &reached.store,
+                now_ms,
+                conditions,
+                cancellation.as_ref(),
+            )
+        {
+            stops.push(flush_stop(error)?);
+        }
+    }
+    let status = handle
+        .with_vault(|vault| status::backup_status(handle.plane(), Some(vault), Some(keyring)))?;
+    Ok(wire::DrainResponse {
+        pending_bytes: status.pending_bytes,
+        stopped: stop_of(&stops).unwrap_or({
+            if fleet.reached.is_empty() {
+                wire::DrainStop::Unreachable
+            } else {
+                wire::DrainStop::Empty
+            }
+        }) as i32,
+        acked_at_ms: status.acked_at_ms,
+        classes: status.classes,
+        ..Default::default()
+    })
+}
+
 pub(crate) fn run_cancellable(
     handle: &Handle,
     keyring: &Keyring,
@@ -369,9 +660,17 @@ pub(crate) fn run_cancellable(
 ) -> Result<wire::DrainResponse> {
     let plane = handle.plane();
     let conditions = Conditions::of(request);
+    let prior = plane.remembered();
+    let retry_cloud = prior.is_some_and(|prior| {
+        prior.metered && !conditions.metered
+            || prior.rule != conditions.rule
+            || prior.exclude_videos && !conditions.exclude_videos
+    });
     plane.remember(conditions);
     let state = plane.state()?;
-    let staging = plane.staging()?;
+    state
+        .set_exclude_videos(conditions.exclude_videos)
+        .map_err(plane_error)?;
     if let Some(epoch) = super::superseded_everywhere(&state)? {
         return Err(CoreError::VaultMoved {
             current_epoch: epoch,
@@ -382,431 +681,228 @@ pub(crate) fn run_cancellable(
     let deadline = (request.deadline_ms > 0).then(|| Duration::from_millis(request.deadline_ms));
     let check = || cancellation.as_ref().map_or(Ok(()), Cancellation::check);
     check()?;
-
-    let phone_ms =
+    let now_ms =
         handle.with_vault(|vault| Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0)))?;
-
-    // The gateways, all at once under one cap.
     let gateways = state.gateways().map_err(plane_error)?;
-    let mut fleet: Fleet = link::reach_all(
+    let mut fleet = link::reach_all(
         &gateways,
         &state,
         &plane.tokens(),
         keyring.vault.identity.signing(),
         runtime,
     )?;
-    for reached in &mut fleet.reached {
-        reached.store.set_cancellation(cancellation.clone());
-    }
-    let now_ms = fleet
-        .reached
-        .iter()
-        .map(|reached| u64::try_from(reached.gateway_ms).unwrap_or(0))
-        .filter(|ms| *ms > 0)
-        .min()
-        .unwrap_or_else(super::now_ms);
-
-    resolve_owed_claims(plane, &state, keyring, &mut fleet, now_ms, runtime)?;
-
-    let records_path = handle.with_vault(|vault| Ok(vault.path().to_owned()))?;
-    let blobs_door = handle.bytes();
-    let blobs_ref: Option<&dyn centraid_vault::bytes::BlobStore> = blobs_door
-        .as_ref()
-        .map(|bytes| bytes as &dyn centraid_vault::bytes::BlobStore);
-    let peer_stores: Vec<&dyn centraid_vault::backup::store::Store> = fleet
-        .reached
-        .iter()
-        .map(|reached| &reached.store as &dyn centraid_vault::backup::store::Store)
-        .collect();
-    let env = Env::from_sources(
-        &records_path,
-        blobs_ref,
-        &keyring.backup,
-        &state,
-        &staging,
-        conditions.policy(),
-        now_ms,
-    )
-    .with_peers(peer_stores);
-    let mut room_stop = false;
-    let mut restage = false;
-    let mut attempts = 0_u8;
-    let mut stats;
-    let mut stops: Vec<Stop> = Vec::new();
-    let mut stopped_gateways: BTreeSet<String> = BTreeSet::new();
-    let mut deadline_hit;
-    loop {
-        let new_gateway = state
-            .gateways()
-            .map_err(plane_error)?
-            .iter()
-            .any(|gateway| gateway.moved_epoch.is_none() && gateway.conf.is_none());
-        // A snapshot, when one is due: the vault is held only briefly for metadata before the pin
-        // and for checkpointing after tree assembly, never during the pin/sealing work.
-        let due = handle
-            .with_vault(|vault| snapshot_due(plane, &state, vault, keyring, request, phone_ms))?;
-        if due || restage {
-            let _snap_guard = plane.begin_snapshot();
-            let directory = directory_of(&state)?;
-            let take_snapshot = || -> Result<std::result::Result<snapshot::Taken, PlaneError>> {
-                let mut core_err: Option<CoreError> = None;
-                let out = snapshot::take_with_vault_slot(
-                    blobs_ref,
-                    &keyring.backup,
-                    &state,
-                    &staging,
-                    &directory,
-                    Options {
-                        // A gateway that confirmed nothing yet is owed every range, and ranges a
-                        // gateway confirmed were released: the snapshot stages them all again.
-                        restage_all: restage || new_gateway,
-                        // Every range is read to be staged: a clean one is not otherwise read.
-                        force_full: restage || new_gateway,
-                        exclude_videos: conditions.exclude_videos,
-                        defer_content: true,
-                        ..Options::at(phone_ms)
-                    },
-                    |step| {
-                        handle.with_vault(|vault| Ok(step(vault)?)).map_err(|err| {
-                            core_err = Some(err);
-                            centraid_vault::VaultError::Invariant {
-                                context: "core vault slot unavailable during snapshot".to_owned(),
-                            }
-                        })
-                    },
-                );
-                if let Some(err) = core_err {
-                    return Err(err);
-                }
-                Ok(out)
-            };
-            let outcome = take_snapshot()?;
-            match outcome {
-                Ok(taken) => {
-                    handle.note_walk(taken.ranges_read);
-                    plane.set_snapshot_owed(false);
-                    plane.set_no_room(false);
-                    for gateway in state.gateways().map_err(plane_error)? {
-                        // The directory in the new root is the one just written.
-                        state
-                            .set_directory_dirty(&gateway.gateway_id, false)
-                            .map_err(plane_error)?;
-                    }
-                }
-                Err(PlaneError::StagingFull) => {
-                    plane.set_no_room(true);
-                    room_stop = true;
-                }
-                Err(error) => return Err(plane_error(error)),
-            }
-        } else {
-            // Unpaired, offline, or inside the settle window: fold oversized WALs so `-wal`
-            // stays bounded while preserving `dirty_range` for the next snapshot (spec §5, R5).
-            handle.with_vault(|vault| {
-                let _ = snapshot::fold_wal_if_needed(
-                    vault,
-                    &state,
-                    phone_ms,
-                    snapshot::WAL_FOLD_FRAMES,
-                );
-                Ok(())
-            })?;
-        }
-
-        stats = PassStats::default();
-        stops.clear();
-        stopped_gateways.clear();
-        deadline_hit = false;
-        if env.newest().map_err(plane_error)?.is_some() {
-            engine::housekeeping(&env, &[]).map_err(plane_error)?;
-            let mut passes: Vec<GatewayPass<'_, '_>> = Vec::new();
-            for reached in &fleet.reached {
-                passes.push(GatewayPass::new(&env, &reached.store).map_err(plane_error)?);
-            }
-            let recheck = engine::head_recheck_every(passes.len(), WINDOW_STEPS);
-            let mut stepped = vec![false; passes.len()];
-            let mut steps = 0_usize;
-            let mut turn = 0_usize;
-            'run: loop {
-                check()?;
-                if deadline.is_some_and(|limit| started.elapsed() >= limit) {
-                    deadline_hit = passes.iter().any(|pass| !pass.is_over());
-                    break;
-                }
-                if steps.is_multiple_of(WINDOW_STEPS) {
-                    env.new_window();
-                }
-                if steps > 0 && steps.is_multiple_of(recheck * WINDOW_STEPS) {
-                    for pass in &mut passes {
-                        pass.recheck_head().map_err(plane_error)?;
-                    }
-                }
-                // Records of every gateway before thumbnails of any, before originals of any; round
-                // robin inside a class (§6.3). A class the member's rule keeps home is not owed now.
-                let owed = |pass: &GatewayPass<'_, '_>| {
-                    pass.next_class()
-                        .filter(|class| conditions.admits(*class, false))
-                };
-                let Some(best) = passes.iter().filter_map(owed).min() else {
-                    break;
-                };
-                let count = passes.len();
-                for offset in 0..count {
-                    let index = (turn + offset) % count;
-                    if owed(&passes[index]) == Some(best) {
-                        turn = index + 1;
-                        steps += 1;
-                        stepped[index] = true;
-                        match passes[index].step().map_err(plane_error)? {
-                            Step::Worked | Step::Done | Step::Restarted | Step::Stopped(_) => {}
-                        }
-                        let path = fleet.reached[index].store.selected_path();
-                        let relayed =
-                            matches!(path, SelectedPath::PublicRelay | SelectedPath::CustomRelay);
-                        plane.note(&fleet.reached[index].gateway.gateway_id, |notes| {
-                            notes.relayed = relayed;
-                        });
-                        continue 'run;
-                    }
-                }
-                break;
-            }
-            for (pass, ran) in passes.iter().zip(stepped) {
-                stats.stored += pass.stats.stored;
-                stats.there += pass.stats.there;
-                stats.held += pass.stats.held;
-                stats.bundles += pass.stats.bundles;
-                stats.waiting += pass.stats.waiting;
-                stats.waiting_relayed += pass.stats.waiting_relayed;
-                if let Some(stop) = pass.stop_reason() {
-                    stops.push(stop.clone());
-                    stopped_gateways.insert(pass.gateway_id().to_owned());
-                }
-                if ran {
-                    // A REFUSAL IS NAMED BY ITS REASON, at the gateway that gave it and no other.
-                    // Only updated when this pass actually stepped the gateway: a zero-step pass
-                    // (e.g. metered under Wi-Fi-only) must not clear an earlier refusal.
-                    let refusal = match pass.stop_reason() {
-                        Some(Stop::Full) => Some(wire::WaitReason::Refused),
-                        Some(Stop::Refused(code)) if code == "TOO_LARGE" => {
-                            Some(wire::WaitReason::TooLarge)
-                        }
-                        Some(Stop::Refused(_)) => Some(wire::WaitReason::RefusedOther),
-                        _ => None,
-                    };
-                    let repaired = pass.stop_reason().is_none()
-                        && pass.is_over()
-                        && state
-                            .gateway(pass.gateway_id())
-                            .ok()
-                            .flatten()
-                            .is_some_and(|row| row.conf.is_some());
-                    plane.note(pass.gateway_id(), |notes| {
-                        notes.refusal = refusal;
-                        if repaired {
-                            notes.damaged = false;
-                        }
-                    });
-                }
-            }
-            drop(passes);
-            for reached in &fleet.reached {
-                let relayed = matches!(
-                    reached.store.selected_path(),
-                    SelectedPath::PublicRelay | SelectedPath::CustomRelay
-                );
-                plane.note(&reached.gateway.gateway_id, |notes| {
-                    notes.relayed = relayed;
-                });
-            }
-        }
-        // A GATEWAY OWED A RANGE STAGING NO LONGER HOLDS (it was paired after the others
-        // confirmed, and the ranges were released) is fed by a snapshot that stages them all
-        // again: one more attempt, then the pass is what it was.
-        if attempts == 0 && stops.iter().any(|stop| matches!(stop, Stop::Restage)) {
-            attempts += 1;
-            restage = true;
-            continue;
-        }
-        if !deadline_hit && !room_stop && prepare_local_content(handle, &env, &conditions)? {
-            plane.set_snapshot_owed(true);
-            continue;
-        }
-        break;
-    }
-
-    // Every gateway that is not whole at records stops the claim "backed up" on its own: the
-    // engine wrote the reach; what a stop says of the member's gateway is the status's to draw.
     if let Some(epoch) = super::superseded_everywhere(&state)? {
         return Err(CoreError::VaultMoved {
             current_epoch: epoch,
             moved_at_ms: 0,
         });
     }
-
-    // R3, PHASE 3: the originals a restore left behind come back, newest first; an asked or
-    // unbounded pass fetches until done, cancellation, or deadline.
-    if !deadline_hit && !room_stop {
-        let admits = |video: bool| conditions.admits(Class::Originals, video);
-        let out_of_time = || deadline.is_some_and(|limit| started.elapsed() >= limit);
-        let restore_limit = if deadline.is_none() || conditions.asked {
-            usize::MAX
-        } else {
-            ORIGINALS_PER_PASS
-        };
-        super::fetch::bring_originals(
-            handle,
-            keyring,
-            runtime,
-            cancellation.clone(),
-            &admits,
-            &out_of_time,
-            restore_limit,
-        )?;
+    for reached in &mut fleet.reached {
+        reached.store.set_cancellation(cancellation.clone());
     }
-
-    if !deadline_hit {
-        super::sync_dirty_discovery_slots(plane, keyring, &state, runtime);
-    }
-
-    // Read-back and retention, only for a gateway whose pass ended whole, and retention only once
-    // in a while: it lists everything the gateway holds. On a metered link, read-back only runs
-    // when the member's rule allows cellular transfers (never under Wi-Fi-only or Manual).
-    let read_back_allowed =
-        !conditions.metered || conditions.rule == wire::TransferRule::WifiAndCellularPhotos;
-    if !deadline_hit && !room_stop {
-        for reached in &fleet.reached {
-            check()?;
-            let gateway_id = &reached.gateway.gateway_id;
-            let Some(row) = state.gateway(gateway_id).map_err(plane_error)? else {
-                continue;
-            };
-            if row.reach != centraid_vault::backup::state::Reach::Ok {
-                continue;
+    resolve_owed_claims(plane, &state, keyring, &mut fleet, now_ms, runtime)?;
+    let path = handle.with_vault(|vault| Ok(vault.path().to_owned()))?;
+    let bytes = handle.bytes();
+    let blobs = bytes
+        .as_ref()
+        .map(|bytes| bytes as &dyn centraid_vault::bytes::BlobStore);
+    let mut stats = engine::PassStats::default();
+    let mut stops = Vec::new();
+    let mut deadline_hit = false;
+    if let Some(reached) = fleet.reached.first() {
+        let due = handle
+            .with_vault(|vault| snapshot_due(plane, &state, vault, keyring, request, now_ms))?;
+        if due
+            && let Err(error) = flush_records(
+                handle,
+                keyring,
+                &state,
+                &reached.store,
+                now_ms,
+                conditions,
+                cancellation.as_ref(),
+            )
+        {
+            stops.push(flush_stop(error)?);
+        }
+        if stops.is_empty() && state.device().map_err(plane_error)?.newest.is_some() {
+            let env = Env::from_sources(
+                &path,
+                blobs,
+                &keyring.backup,
+                &state,
+                conditions.policy(),
+                now_ms,
+            );
+            let mut pass = GatewayPass::new(&env, &reached.store).map_err(plane_error)?;
+            while !pass.is_over() {
+                check()?;
+                if deadline.is_some_and(|limit| started.elapsed() >= limit) {
+                    deadline_hit = true;
+                    break;
+                }
+                if plane.snapshot_owed() {
+                    let current = handle.with_vault(|vault| {
+                        Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0))
+                    })?;
+                    if let Err(error) = flush_records(
+                        handle,
+                        keyring,
+                        &state,
+                        &reached.store,
+                        current,
+                        conditions,
+                        cancellation.as_ref(),
+                    ) {
+                        stops.push(flush_stop(error)?);
+                        break;
+                    }
+                    pass.recheck_head().map_err(plane_error)?;
+                }
+                let bundles_before = pass.stats.bundles;
+                match pass.step() {
+                    Err(PlaneError::SnapshotRestart) => {
+                        if let Err(error) = flush_records_force(
+                            handle,
+                            keyring,
+                            &state,
+                            &reached.store,
+                            Options {
+                                exclude_videos: conditions.exclude_videos,
+                                force_full: true,
+                                ..Options::at(now_ms)
+                            },
+                            cancellation.as_ref(),
+                        ) {
+                            stops.push(flush_stop(error)?);
+                            break;
+                        }
+                        pass.recheck_head().map_err(plane_error)?;
+                    }
+                    outcome => {
+                        outcome.map_err(plane_error)?;
+                    }
+                }
+                if pass.stats.bundles > bundles_before
+                    && pass.current_tier().is_some()
+                    && native_precedes_store(&state, &conditions)?
+                {
+                    pass.yield_after_bundle().map_err(plane_error)?;
+                    break;
+                }
             }
-            if read_back_allowed
-                && !stopped_gateways.contains(gateway_id)
+            stats = pass.stats;
+            if let Some(stop) = pass.stop_reason() {
+                if let Stop::Moved { epoch } = stop {
+                    return Err(CoreError::VaultMoved {
+                        current_epoch: *epoch,
+                        moved_at_ms: 0,
+                    });
+                }
+                stops.push(stop.clone());
+            }
+            if !stops.is_empty() || stats.bundles > 0 {
+                note_refusal(plane, &reached.gateway.gateway_id, stops.last());
+            }
+            drop(pass);
+            handle.note_blob_source_bytes(env.source_bytes());
+            let readback_ms = state
+                .gateway(&reached.gateway.gateway_id)
+                .map_err(plane_error)?
+                .map_or(0, |gateway| gateway.readback_ms);
+            if !deadline_hit
+                && stops.is_empty()
+                && !handle.native_backup_stream_active()
+                && !plane.originals_marker().exists()
+                && (plane.notes(&reached.gateway.gateway_id).damaged
+                    || readback_ms == 0
+                    || now_ms.saturating_sub(readback_ms) >= COLLECT_EVERY_MS)
+                && (!conditions.metered
+                    || conditions.rule == wire::TransferRule::WifiAndCellularPhotos)
                 && let Ok(report) = engine::read_back(&env, &reached.store)
+                && !report.deferred
             {
-                plane.note(gateway_id, |notes| {
+                state
+                    .set_readback_ms(&reached.gateway.gateway_id, now_ms)
+                    .map_err(plane_error)?;
+                plane.note(&reached.gateway.gateway_id, |notes| {
                     notes.sample_checked = u32::try_from(report.drawn).unwrap_or(u32::MAX);
                     notes.sample_of = u32::try_from(report.population).unwrap_or(u32::MAX);
                     notes.damaged = !report.damaged.is_empty();
                 });
             }
-            // Collecting lists everything the gateway holds: once in a while, never on a metered
-            // link, and not on the first sight of a gateway.
-            let last = plane.notes(gateway_id).collected_ms;
-            if last == 0 {
-                plane.note(gateway_id, |notes| notes.collected_ms = now_ms);
-            }
-            if conditions.metered || last == 0 || now_ms.saturating_sub(last) < COLLECT_EVERY_MS {
-                continue;
-            }
-            plane.note(gateway_id, |notes| notes.collected_ms = now_ms);
-            if let Ok(Collected::Doubt(why)) = retention::collect(&env, &reached.store) {
-                tracing::debug!(gateway = %gateway_id, %why, "collection was left alone");
-                plane.note(gateway_id, |notes| notes.manifest_unreadable = true);
-            } else {
-                plane.note(gateway_id, |notes| notes.manifest_unreadable = false);
-            }
-            let mut total_held = 0_usize;
-            let mut earliest_purge: Option<u64> = None;
-            let mut after = None;
-            let mut held_ok = true;
-            loop {
-                match reached.store.held(after.as_ref(), 200) {
-                    Ok(page) => {
-                        let Some(last) = page.last().map(|entry| entry.name) else {
-                            break;
-                        };
-                        total_held = total_held.saturating_add(page.len());
-                        for entry in &page {
-                            earliest_purge = Some(match earliest_purge {
-                                Some(min) => min.min(entry.purge_after_ms),
-                                None => entry.purge_after_ms,
-                            });
-                        }
-                        if page.len() < 200 {
-                            break;
-                        }
-                        after = Some(last);
+            let last = plane.notes(&reached.gateway.gateway_id).collected_ms;
+            if !deadline_hit
+                && !conditions.metered
+                && last > 0
+                && now_ms.saturating_sub(last) >= COLLECT_EVERY_MS
+            {
+                match retention::collect(&env, &reached.store).map_err(plane_error)? {
+                    retention::Collected::Done { .. } => {
+                        engine::housekeeping(&env, &[]).map_err(plane_error)?;
+                        plane.note(&reached.gateway.gateway_id, |notes| {
+                            notes.collected_ms = now_ms
+                        });
                     }
-                    Err(_) => {
-                        held_ok = false;
-                        break;
+                    retention::Collected::Pending { .. } => {}
+                    retention::Collected::Doubt(_) => {
+                        plane.note(&reached.gateway.gateway_id, |notes| {
+                            notes.collected_ms = now_ms
+                        });
                     }
                 }
-            }
-            if held_ok {
-                plane.note(gateway_id, |notes| {
-                    notes.held_count = u32::try_from(total_held).unwrap_or(u32::MAX);
-                    notes.held_purge_at_ms = earliest_purge
-                        .and_then(|ms| i64::try_from(ms).ok())
-                        .unwrap_or(0);
+            } else if last == 0 {
+                plane.note(&reached.gateway.gateway_id, |notes| {
+                    notes.collected_ms = now_ms
                 });
             }
         }
+    } else {
+        handle.with_vault(|vault| {
+            snapshot::fold_wal_if_needed(vault, &state, now_ms, snapshot::WAL_FOLD_FRAMES)
+                .map_err(plane_error)
+        })?;
     }
-
-    // WHAT THIS PASS CONFIRMED IS RELEASED NOW, not at the next pass: the sealed ranges of the
-    // snapshot it took stood in staging only until a gateway held them, and the room is what a
-    // library item's next window is staged into.
-    if env.newest().map_err(plane_error)?.is_some() {
-        engine::housekeeping(&env, &[]).map_err(plane_error)?;
+    if !deadline_hit {
+        super::sync_dirty_discovery_slots(plane, keyring, &state, runtime);
     }
-
-    // What the shell is asked to stream.
-    let files = handle.with_vault(|vault| content_files(vault).map_err(plane_error))?;
-    let (need, plan) = need_bytes(
-        &state,
-        &keyring.backup,
-        &staging,
-        &conditions,
-        &files,
-        &fleet,
-    )?;
+    if !deadline_hit && plane.originals_marker().exists() {
+        super::fetch::bring_originals(
+            handle,
+            keyring,
+            runtime,
+            cancellation.clone(),
+            &|video| conditions.admits(Class::Originals, video),
+            &|| deadline.is_some_and(|limit| started.elapsed() >= limit),
+            ORIGINALS_PER_PASS,
+        )?;
+    }
+    state
+        .retry_discovery_candidates(now_ms, retry_cloud)
+        .map_err(plane_error)?;
+    let (need, plan) = need_bytes(handle, &state, &conditions)?;
     handle.plan_library(plan);
-
     let status =
         handle.with_vault(|vault| status::backup_status(plane, Some(vault), Some(keyring)))?;
     let stopped = if deadline_hit {
         wire::DrainStop::Deadline
-    } else if room_stop {
-        wire::DrainStop::Refused
-    } else if fleet.reached.is_empty() {
-        if !fleet.untrusted.is_empty() {
-            wire::DrainStop::Untrusted
-        } else if !fleet.too_old.is_empty() && fleet.silent.is_empty() {
-            wire::DrainStop::TooOld
-        } else if !fleet.pair_again.is_empty() && fleet.silent.is_empty() {
-            wire::DrainStop::Refused
-        } else {
-            wire::DrainStop::Unreachable
-        }
     } else if let Some(stop) = stop_of(&stops) {
         stop
+    } else if !fleet.too_old.is_empty() {
+        wire::DrainStop::TooOld
     } else if !fleet.untrusted.is_empty() {
         wire::DrainStop::Untrusted
+    } else if !fleet.pair_again.is_empty() {
+        wire::DrainStop::Refused
+    } else if fleet.reached.is_empty() {
+        wire::DrainStop::Unreachable
     } else {
         wire::DrainStop::Empty
     };
-    let acked_at_ms = fleet
-        .reached
-        .iter()
-        .filter_map(|reached| {
-            state
-                .gateway(&reached.gateway.gateway_id)
-                .ok()
-                .flatten()
-                .and_then(|row| row.conf.map(|(_, at)| at))
-        })
-        .min()
-        .and_then(|ms| i64::try_from(ms).ok());
     Ok(wire::DrainResponse {
         pending_bytes: status.pending_bytes,
         stopped: stopped as i32,
-        acked_at_ms,
+        acked_at_ms: status.acked_at_ms,
         confirmed_parts: u32::try_from(stats.stored + stats.there + stats.held).unwrap_or(u32::MAX),
         waiting_bytes_parts: u32::try_from(need.len()).unwrap_or(u32::MAX),
         need_bytes: need,
@@ -814,180 +910,265 @@ pub(crate) fn run_cancellable(
     })
 }
 
-/// Which library items the shell is asked to stream next, newest first, and what the stage door
-/// seals from each stream.
-///
-/// An item is asked for when some gateway is owed a chunk of it that is not staged: its chunks
-/// are not known yet (it never streamed since its import), or the tree lists them and a gateway
-/// lacks some. **What a gateway lacks is asked of it** (`exists`, the engine's own question): a
-/// gateway's confirmed root says nothing of the chunks of an item that is not whole yet, and a
-/// film larger than staging would otherwise never move past its first window. A staged chunk
-/// every paired gateway holds is released here, so the next window has room.
-///
-/// The plan names exactly the chunks owed, so a large video that does not fit staging streams a
-/// window at a time and never restages a chunk a gateway holds.
-fn prepare_local_content(handle: &Handle, env: &Env<'_>, conditions: &Conditions) -> Result<bool> {
-    let Some(newest) = env.newest().map_err(plane_error)? else {
-        return Ok(false);
-    };
-    if !env
-        .state
-        .gateways()
+fn add_resume(state: &DeviceState, need: &mut wire::NeedBytes, partial_key: &str) -> Result<()> {
+    if let Some(partial) = state
+        .partial_ingest_hint(partial_key)
         .map_err(plane_error)?
-        .iter()
-        .any(|gateway| gateway.conf.is_some_and(|(name, _)| name == newest.name))
+        && partial.version_token == need.version_token
+        && partial.declared_size == need.size
     {
-        return Ok(false);
+        need.resume_offset = partial.confirmed_chunks * centraid_media::sealed::CHUNK_BYTES as u64;
+        need.prefix_hash = partial
+            .first_64k_hash
+            .map(|hash| hash.to_vec())
+            .unwrap_or_default();
+        need.boundary_hash = partial
+            .boundary_64k_hash
+            .map(|hash| hash.to_vec())
+            .unwrap_or_default();
     }
-    let files = handle.with_vault(|vault| content_files(vault).map_err(plane_error))?;
-    let bytes = handle.bytes();
-    for file in files {
-        let class = if file.is_original() {
-            Class::Originals
-        } else {
-            Class::Thumbnails
-        };
-        if !conditions.admits(class, file.video)
-            || file.len == 0
-            || !env
-                .state
-                .blob_chunks(&file.h, class)
-                .map_err(plane_error)?
-                .is_empty()
-        {
-            continue;
-        }
-        if let Some(refs) = centraid_vault::backup::content::refs_of_from(
-            bytes
-                .as_ref()
-                .map(|bytes| bytes as &dyn centraid_vault::bytes::BlobStore),
-            env.keys,
-            &file.h,
-            file.len,
-            class,
-        )
-        .map_err(plane_error)?
-        {
-            env.state
-                .put_blob_chunks(&file.h, class, &refs)
-                .map_err(plane_error)?;
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(())
 }
 
 fn need_bytes(
+    handle: &Handle,
     state: &DeviceState,
-    keys: &centraid_media::sealed::BackupKeys,
-    staging: &centraid_vault::backup::staging::Staging,
     conditions: &Conditions,
-    files: &[ContentFile],
-    fleet: &Fleet,
 ) -> Result<(Vec<wire::NeedBytes>, BTreeMap<String, Planned>)> {
-    let mut need = Vec::new();
-    let mut plan = BTreeMap::new();
-    let paired: Vec<Gateway> = state
-        .gateways()
+    if !native_precedes_store(state, conditions)? {
+        return Ok((Vec::new(), BTreeMap::new()));
+    }
+    let (newest, newest_plans) = candidate_needs(handle, state, conditions, false)?;
+    let (oldest, oldest_plans) = candidate_needs(handle, state, conditions, true)?;
+    let works = |needs: Vec<wire::NeedBytes>,
+                 plans: &BTreeMap<String, Planned>|
+     -> Result<Vec<super::native::Work>> {
+        needs
+            .into_iter()
+            .filter_map(|need| plans.get(&need.os_ref).cloned().map(|plan| (need, plan)))
+            .map(|(need, plan)| {
+                let (priority, age) = if plan.unknown {
+                    (
+                        2,
+                        state
+                            .candidate_by_source_key(&need.source_key)
+                            .map_err(plane_error)?
+                            .map_or(0, |candidate| candidate.taken_at_ms),
+                    )
+                } else {
+                    state
+                        .blob_row(&plan.h)
+                        .map_err(plane_error)?
+                        .map_or((2, 0), |row| (row.tier, row.priority_ts_ms))
+                };
+                Ok(super::native::Work::new(need, plan, priority, age))
+            })
+            .collect()
+    };
+    let mut newest = works(newest, &newest_plans)?;
+    let mut oldest = works(oldest, &oldest_plans)?;
+    newest.sort_by(|a, b| {
+        b.age
+            .cmp(&a.age)
+            .then_with(|| a.need.os_ref.cmp(&b.need.os_ref))
+    });
+    oldest.sort_by(|a, b| {
+        a.age
+            .cmp(&b.age)
+            .then_with(|| a.need.os_ref.cmp(&b.need.os_ref))
+    });
+    let mut drr = handle
+        .native_drr
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    drr.schedule(state.library_schedule().map_err(plane_error)?);
+    let mut aborted = Vec::new();
+    for need in drr.retained() {
+        let valid = if need.source_key.is_empty() {
+            let hash = super::hash_of(&need.content_hash)?;
+            state
+                .blob_row(&hash)
+                .map_err(plane_error)?
+                .is_some_and(|row| !row.gateway_confirmed && row.source_kind == 1)
+        } else {
+            state
+                .candidate_by_source_key(&need.source_key)
+                .map_err(plane_error)?
+                .is_some_and(|candidate| {
+                    candidate.state == 0
+                        && candidate.version_token == need.version_token
+                        && candidate.wait_reason == 0
+                })
+        };
+        if !valid {
+            aborted.extend(drr.discard(&need));
+        }
+    }
+    let selected = drr.select(&newest, &oldest);
+    drop(drr);
+    for session in aborted {
+        handle.abort_library_session(&session);
+    }
+    if let Some(mut work) = selected {
+        work.need.allow_network = conditions.admits(
+            Class::Originals,
+            work.plan.unknown && work.need.media_type.starts_with("video/")
+                || !work.plan.unknown
+                    && state
+                        .blob_row(&work.plan.h)
+                        .map_err(plane_error)?
+                        .is_some_and(|row| row.forbid_metered),
+        );
+        work.plan.asked = conditions.asked;
+        return Ok((
+            vec![work.need.clone()],
+            BTreeMap::from([(work.need.os_ref, work.plan)]),
+        ));
+    }
+    Ok((Vec::new(), BTreeMap::new()))
+}
+
+fn candidate_needs(
+    handle: &Handle,
+    state: &DeviceState,
+    conditions: &Conditions,
+    oldest: bool,
+) -> Result<(Vec<wire::NeedBytes>, BTreeMap<String, Planned>)> {
+    let mut needs = Vec::new();
+    let mut plans = BTreeMap::new();
+    for candidate in state
+        .discovery_candidates_ordered(oldest, NEED_BYTES_MAX as u32)
         .map_err(plane_error)?
-        .into_iter()
-        .filter(|gateway| gateway.moved_epoch.is_none())
-        .collect();
-    if paired.is_empty() {
-        return Ok((need, plan));
-    }
-    let by_hash: BTreeMap<PlaintextHash, &ContentFile> = files
-        .iter()
-        .filter(|file| file.is_original())
-        .map(|file| (file.h, file))
-        .collect();
-    // THE ITEMS EVERY PAIRED GATEWAY ALREADY LISTS WHOLE are done, and cost no question: an idle
-    // pass asks nothing.
-    let whole: Vec<BTreeSet<PlaintextHash>> = paired
-        .iter()
-        .map(|gateway| status::held_hashes(state, keys, gateway, Class::Originals))
-        .collect();
-    // The library items the shell could be asked for, newest first, and the chunks each lists.
-    let mut candidates: Vec<(String, &ContentFile, Vec<Name>)> = Vec::new();
-    let mut locals = state.locals().map_err(plane_error)?;
-    locals.reverse();
-    for local in locals {
-        let (LocalSource::Os, Some(os_ref)) = (local.source, local.os_ref.clone()) else {
-            continue;
-        };
-        let Some(file) = by_hash.get(&local.hash) else {
-            continue;
-        };
-        if whole.iter().all(|listed| listed.contains(&local.hash)) {
-            continue;
-        }
-        let names = state
-            .blob_chunks(&local.hash, Class::Originals)
+    {
+        let roles: serde_json::Value =
+            serde_json::from_str(&candidate.paired_roles).unwrap_or_default();
+        let source_key = format!(
+            "{}:{}",
+            hex::encode(candidate.origin_id),
+            candidate.external_id
+        );
+        handle.finish_camera_candidate(state, &source_key, &candidate.version_token)?;
+        if state
+            .candidate_by_source_key(&source_key)
             .map_err(plane_error)?
-            .iter()
-            .map(|reference| reference.name)
-            .collect();
-        candidates.push((os_ref, file, names));
-    }
-    if fleet.reached.is_empty() {
-        return Ok((need, plan));
-    }
-    let listed: BTreeSet<Name> = candidates
-        .iter()
-        .flat_map(|(_, _, names)| names.iter().copied())
-        .chain(staging.names().map_err(plane_error)?)
-        .collect();
-    let mut held_somewhere = BTreeSet::new();
-    for reached in &fleet.reached {
-        let names: Vec<Name> = listed.iter().copied().collect();
-        for batch in names.chunks(NAMES_PER_CALL) {
-            if let Ok(missing) = reached.store.exists(batch) {
-                let missing: BTreeSet<Name> = missing.into_iter().collect();
-                held_somewhere.extend(batch.iter().copied().filter(|name| !missing.contains(name)));
+            .is_some_and(|candidate| candidate.state != 0)
+        {
+            continue;
+        }
+        let completed = state
+            .discovery_parts(&source_key, &candidate.version_token)
+            .map_err(plane_error)?;
+        for role in roles.as_array().into_iter().flatten() {
+            if needs.len() >= NEED_BYTES_MAX {
+                break;
             }
+            let Some(os_ref) = role.get("os_ref").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            let paired_role = role
+                .get("role")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("original");
+            if let Some((_, hash, _)) = completed.iter().find(|(role, _, _)| role == paired_role) {
+                let needs_preview = paired_role == "original"
+                    && handle
+                        .with_vault(|vault| Ok(vault.derivatives_of(&hash.to_hex())?))?
+                        .is_empty();
+                if !needs_preview {
+                    continue;
+                }
+            }
+            let mut need = wire::NeedBytes {
+                content_hash: Vec::new(),
+                os_ref: os_ref.to_owned(),
+                media_type: role
+                    .get("media_type")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or(&candidate.media_type)
+                    .to_owned(),
+                size: role
+                    .get("size_hint")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or_else(|| {
+                        if paired_role == "original" {
+                            candidate.size_hint.unwrap_or(0)
+                        } else {
+                            0
+                        }
+                    }),
+                source_key: source_key.clone(),
+                version_token: candidate.version_token.clone(),
+                paired_role: paired_role.to_owned(),
+                allow_network: conditions.admits(Class::Originals, candidate.is_video),
+                ..Default::default()
+            };
+            add_resume(state, &mut need, &format!("{source_key}#{paired_role}"))?;
+            plans.insert(
+                need.os_ref.clone(),
+                Planned {
+                    h: centraid_media::sealed::PlaintextHash::from_bytes([0; 32]),
+                    len: need.size,
+                    owed: None,
+                    unknown: true,
+                    asked: conditions.asked,
+                },
+            );
+            needs.push(need);
         }
-    }
-    for name in staging.names().map_err(plane_error)? {
-        if held_somewhere.contains(&name) {
-            staging.release(&name).map_err(plane_error)?;
-            state.unstage(&name).map_err(plane_error)?;
-        }
-    }
-    for (os_ref, file, names) in candidates {
-        if need.len() >= NEED_BYTES_MAX {
+        if needs.len() >= NEED_BYTES_MAX {
             break;
         }
-        if !conditions.admits(Class::Originals, file.video) {
+    }
+    for row in state
+        .ready_os_blobs_ordered(oldest, NEED_BYTES_MAX as u32)
+        .map_err(plane_error)?
+    {
+        let Some(os_ref) = row.os_locator else {
+            continue;
+        };
+        if plans.contains_key(&os_ref) {
             continue;
         }
-        let owed: Option<BTreeSet<Name>> = if names.is_empty() {
-            None
-        } else {
-            let owed: BTreeSet<Name> = names
-                .iter()
-                .copied()
-                .filter(|name| !held_somewhere.contains(name))
-                .filter(|name| !staging.contains(name))
-                .collect();
-            if owed.is_empty() {
-                continue;
-            }
-            Some(owed)
-        };
-        plan.insert(
+        if state
+            .latest_local_for_ref(&os_ref)
+            .map_err(plane_error)?
+            .is_some_and(|local| local.hash != row.hash)
+        {
+            state
+                .forget_local_ref(
+                    &row.hash,
+                    centraid_vault::backup::state::LocalSource::Os,
+                    Some(&os_ref),
+                )
+                .map_err(plane_error)?;
+            continue;
+        }
+        if !conditions.admits(Class::Originals, row.forbid_metered) {
+            continue;
+        }
+        plans.insert(
             os_ref.clone(),
             Planned {
-                h: file.h,
-                len: file.len,
-                owed,
+                h: row.hash,
+                len: row.size,
+                owed: None,
+                unknown: false,
+                asked: conditions.asked,
             },
         );
-        need.push(wire::NeedBytes {
-            content_hash: file.h.as_bytes().to_vec(),
-            os_ref,
-            media_type: file.media_type.clone(),
-            size: file.len,
-        });
+        let mut need = wire::NeedBytes {
+            content_hash: row.hash.as_bytes().to_vec(),
+            os_ref: os_ref.clone(),
+            media_type: state
+                .blob_media_type(&row.hash)
+                .map_err(plane_error)?
+                .unwrap_or_else(|| "application/octet-stream".to_owned()),
+            size: row.size,
+            allow_network: true,
+            ..Default::default()
+        };
+        add_resume(state, &mut need, &format!("os:{os_ref}"))?;
+        needs.push(need);
     }
-    Ok((need, plan))
+    Ok((needs, plans))
 }

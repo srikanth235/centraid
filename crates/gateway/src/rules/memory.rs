@@ -631,6 +631,7 @@ impl MemoryTarget {
                 MemoryState::default(),
                 GatewayId::from_bytes([0x6a; 32]),
                 [0x4e; 32],
+                crate::rules::ids::Incarnation::from_bytes([0x49; 16]),
             ),
             bytes: BTreeMap::new(),
             now_ms: START_MS,

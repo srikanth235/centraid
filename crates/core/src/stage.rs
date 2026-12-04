@@ -1,88 +1,18 @@
-//! A SHELL STREAMS BYTES IN AND THE CORE NAMES THEM (#1025 S4, D-1025-S4-6;
-//! the stage door v2, [#1080](https://github.com/srikanth235/centraid/issues/1080)).
-//!
-//! ## Why the core names the bytes
-//!
-//! The identity of a member's bytes is `core_content_item.content_hash`,
-//! which is **BLAKE3** (D-1025-S4-1) and is UNIQUE, and neither iOS nor
-//! Android offers BLAKE3. A shell that named its own bytes would be computing a
-//! different function's value under the vault's name. So the shell moves bytes
-//! and the core names them.
-//!
-//! ## Four frames, because the C ABI takes one buffer
-//!
-//! | Frame | Carries | Answers |
-//! |---|---|---|
-//! | `begin` | the media type, the declared size, where the bytes live, a derivative's parent and tier | a `staging_id` and the chunk ceiling |
-//! | `chunk` | `staging_id`, `seq`, `payload` | bytes received so far |
-//! | `end` | `staging_id` | `{content_hash, byte_size, already_held}` |
-//! | `abort` | `staging_id` | nothing; the session and its partial bytes are gone |
-//!
-//! ## A session never outlives its sender (#1202)
-//!
-//! Four sessions may be open, so one that is never closed would, after four,
-//! refuse every later stage until the process restarted. Three things close a
-//! session: `end`, a `chunk` the core refuses (any refusal, not only a failed
-//! write), and `abort`, which a shell sends when its own read broke or its
-//! task was cancelled between frames. A shell that could not send even that (a
-//! killed task) is covered by the third: a session idle for
-//! [`IDLE_LIMIT`] is reaped when the next `begin` finds the table full.
-//!
-//! ## Where the bytes go: never into memory (#1080 ruling 6)
-//!
-//! - **Owned bytes** — an edit, a document, a download, and every derivative —
-//!   stream into the app's content store as they arrive, hashed as they are
-//!   written, and are named when they end (`centraid_blobs::Writer`). A film
-//!   is never in memory: the 512 MiB buffer this door used to fill is gone.
-//! - **Bytes the operating system's library holds** are hashed as they stream and **nothing is
-//!   sealed at import** (#1209): objects are rebuilt from their source whenever they are owed,
-//!   and the library is the source. No plaintext copy is kept: the ledger records where
-//!   (`local_bytes`), so a grid asks the shell for them by the library's own identifier.
-//! - **An item a pass asked for** (`NeedBytes`) streams again, and this time its chunks are
-//!   sealed as they go (`centraid_media::sealed`, class originals, one object per 4 MiB chunk)
-//!   into the staging area (`centraid_vault::backup::staging`, spec §6.4), **only the chunks
-//!   some gateway is owed** ([`Planned::owed`]) and only as far as the budget allows. The refs of
-//!   every chunk are recorded whatever fits, so the next snapshot lists the whole original and a
-//!   video larger than staging goes a window at a time. A stream that does not hash to the item
-//!   the pass asked for stages nothing.
-//!
-//! ## The refusals, each a real failure mode
-//!
-//! 1. **A chunk out of order.** `seq` is checked against the next expected one,
-//!    so a shell whose frames raced names the frame rather than minting bytes
-//!    nobody asked for.
-//! 2. **More bytes than were declared**, when a size was declared: a sender
-//!    does not decide how much this process takes.
-//! 3. **A short close**, when a size was declared: a truncated file is the
-//!    failure that survives every structural check and surfaces months later
-//!    as a photograph that will not open.
-//! 4. **A begin that contradicts itself**: a library item with no identifier,
-//!    owned bytes with one, a derivative with no parent or no tier, a
-//!    derivative from the library.
-//!
-//! A replayed close is refused too: the session is removed before anything
-//! else happens, so it cannot hand out a second handle.
-//!
-//! ## `already_held` is a product fact, not a statistic
-//!
-//! Re-scanning a camera roll is the ordinary case. A shell that could not tell
-//! whether the core already had a photograph would re-send the roll on every
-//! scan, so the core says: the app's store had these bytes, or the ledger had
-//! recorded them in the library.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_media::sealed::{self, BackupKeys, CHUNK_BYTES, Class, Name, PlaintextHash, Ref};
-use centraid_vault::backup::staging::Staging as StagingArea;
+use centraid_media::sealed::{self, BackupKeys, CHUNK_BYTES, Name, PlaintextHash};
 
 use crate::error::{CoreError, Result};
+use centraid_vault::backup::content::frontier::Frontier;
+use centraid_vault::backup::content::{ChunkHashes, MemoryBudget};
+use centraid_vault::backup::state::PartialIngest;
 
 /// How many bytes one `chunk` frame may carry.
 ///
@@ -127,143 +57,444 @@ pub struct ExportArchiveInto {
     pub cancelled: std::sync::Arc<AtomicBool>,
 }
 
-/// The staging area a library item is sealed into.
-pub struct SealInto {
-    pub keys: BackupKeys,
-    pub area: std::sync::Arc<StagingArea>,
-    /// What the last pass planned for this item, when it asked for it. An item no pass asked
-    /// for is only hashed.
-    pub planned: Option<Planned>,
+pub type Upload = std::sync::Arc<
+    dyn Fn(
+            sealed::Sealed,
+            std::sync::Arc<centraid_vault::backup::content::MemoryBudget>,
+        ) -> Result<()>
+        + Send
+        + Sync,
+>;
+
+pub type NeedsUpload = std::sync::Arc<dyn Fn(&Name) -> Result<bool> + Send + Sync>;
+pub type Boundary = std::sync::Arc<dyn Fn() -> Result<()> + Send + Sync>;
+pub type SaveHashes = std::sync::Arc<dyn Fn(&[PlaintextHash]) -> Result<()> + Send + Sync>;
+pub type LoadHashes =
+    std::sync::Arc<dyn Fn() -> Result<(Vec<PlaintextHash>, MemoryBudget)> + Send + Sync>;
+pub struct PauseStore {
+    pub save: SaveHashes,
+    pub load: LoadHashes,
+    pub clear: std::sync::Arc<dyn Fn() + Send + Sync>,
+}
+impl Drop for PauseStore {
+    fn drop(&mut self) {
+        (self.clear)();
+    }
 }
 
-/// **A library item a pass asked for** (`NeedBytes`): its hash and length, which the core
-/// recorded when the item first streamed, and the chunks some gateway is owed.
+#[derive(Clone)]
+pub struct GatewayProof {
+    pub gateway_id: String,
+    pub incarnation: [u8; 16],
+}
+
+pub type GatewaySession = std::sync::Arc<Mutex<Option<GatewayProof>>>;
+
+pub struct SealInto {
+    pub keys: BackupKeys,
+    pub gateway: Option<GatewaySession>,
+    pub final_check: Option<Boundary>,
+    pub upload: Option<Upload>,
+    pub missing: Option<NeedsUpload>,
+    pub boundary: Option<Boundary>,
+    pub pause: Option<PauseStore>,
+    pub planned: Option<Planned>,
+    pub resume: Option<ResumeInto>,
+}
+
+pub type SavePartial =
+    std::sync::Arc<dyn Fn(&PartialIngest, &[PlaintextHash]) -> Result<()> + Send + Sync>;
+pub type VerifyPrefix = std::sync::Arc<dyn Fn(&[PlaintextHash]) -> Result<bool> + Send + Sync>;
+
+pub struct ResumeInto {
+    pub source_key: String,
+    pub version_token: String,
+    pub declared_size: u64,
+    pub saved: Option<PartialIngest>,
+    pub saved_memory: Option<MemoryBudget>,
+    pub verify_prefix: Option<VerifyPrefix>,
+    pub save: SavePartial,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Planned {
     pub h: PlaintextHash,
     pub len: u64,
-    /// The names of the chunks to stage, or `None` when the chunks are not known yet (the item
-    /// never streamed since its import): every chunk that fits is staged.
     pub owed: Option<BTreeSet<Name>>,
+    pub unknown: bool,
+    pub asked: bool,
 }
 
-/// One sealed chunk the stream put in the staging area.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StagedChunk {
-    pub name: Name,
-    pub path: PathBuf,
-    pub size: u64,
-    /// This stream made the file; one a gateway was already owed from before is not its to remove.
-    fresh: bool,
-}
-
-/// What sealing a library item's stream produced: the ref of every chunk of the item, and the
-/// chunks that were staged.
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OsChunks {
-    pub refs: Vec<Ref>,
-    pub staged: Vec<StagedChunk>,
+    pub chunk_hashes: Vec<PlaintextHash>,
+    pub confirmed: bool,
+    pub gateway: Option<GatewayProof>,
+    _memory: MemoryBudget,
 }
 
-/// The chunks of a library original, sealed as the item streams past (spec §6.4).
-///
-/// A chunk is sealed once, its ref is kept whatever happens next, and its object is staged only if
-/// a gateway is owed it and the budget has room. **Dropped before [`Self::finish`] accepted it, it
-/// removes the files it made**: a stream that broke or did not hash to its item leaves nothing.
+struct StreamActivity(std::sync::Arc<AtomicUsize>);
+
+impl StreamActivity {
+    fn new(active: std::sync::Arc<AtomicUsize>) -> Self {
+        active.fetch_add(1, Ordering::SeqCst);
+        Self(active)
+    }
+}
+
+impl Drop for StreamActivity {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 pub struct ChunkSealer {
     keys: BackupKeys,
-    area: std::sync::Arc<StagingArea>,
-    plan: Planned,
+    gateway: Option<GatewaySession>,
+    final_check: Option<Boundary>,
+    upload: Option<Upload>,
+    missing: Option<NeedsUpload>,
+    boundary: Option<Boundary>,
+    plan: Option<Planned>,
     buffer: Vec<u8>,
-    refs: Vec<Ref>,
-    staged: Vec<StagedChunk>,
-    full: bool,
-    kept: bool,
+    memory: Option<std::sync::Arc<centraid_vault::backup::content::MemoryBudget>>,
+    chunk_hashes: Option<ChunkHashes>,
+    hash_capacity: usize,
+    pause_store: Option<PauseStore>,
+    confirmed: bool,
+    frontier: Frontier,
+    resume: Option<ResumeInto>,
+    first_64k_hash: Option<[u8; 32]>,
+    _activity: Option<StreamActivity>,
 }
 
 impl ChunkSealer {
-    fn new(into: SealInto, plan: Planned) -> Self {
-        Self {
-            keys: into.keys,
-            area: into.area,
-            plan,
-            buffer: Vec::new(),
-            refs: Vec::new(),
-            staged: Vec::new(),
-            full: false,
-            kept: false,
-        }
-    }
-
-    fn update(&mut self, payload: &[u8]) {
-        self.buffer.extend_from_slice(payload);
-        while self.buffer.len() >= CHUNK_BYTES {
-            let rest = self.buffer.split_off(CHUNK_BYTES);
-            let chunk = std::mem::replace(&mut self.buffer, rest);
-            self.seal(&chunk);
-        }
-    }
-
-    fn seal(&mut self, chunk: &[u8]) {
-        let Ok(sealed) = sealed::seal(&self.keys, Class::Originals, chunk) else {
-            self.full = true;
-            return;
-        };
-        self.refs.push(sealed.reference());
-        let wanted = self
-            .plan
-            .owed
-            .as_ref()
-            .is_none_or(|owed| owed.contains(&sealed.name));
-        if !wanted || self.full {
-            return;
-        }
-        let fresh = !self.area.path_of(&sealed.name).exists();
-        match self.area.put(&sealed.name, &sealed.object) {
-            Ok(path) => self.staged.push(StagedChunk {
-                name: sealed.name,
-                path,
-                size: sealed.object.len() as u64,
-                fresh,
-            }),
-            // THE BUDGET IS THE WINDOW: when staging is full (or I/O cannot stage the chunk),
-            // stop staging further chunks in this stream while still hashing and naming all refs
-            // so the remaining chunks are asked for again on the next pass.
-            Err(centraid_vault::backup::PlaneError::StagingFull) => self.full = true,
-            Err(error) => {
-                tracing::debug!(%error, "library chunk staging failed");
-                self.full = true;
+    fn new(mut into: SealInto, begin: &wire::StageBegin) -> Result<(Self, u64)> {
+        let confirmed = into.upload.is_some();
+        let mut accepted = into
+            .resume
+            .as_mut()
+            .and_then(|resume| resume.saved.take())
+            .filter(|saved| {
+                begin.resume_offset > 0
+                    && saved.confirmed_chunks.checked_mul(CHUNK_BYTES as u64)
+                        == Some(begin.resume_offset)
+                    && begin.resume_offset <= begin.byte_size
+                    && begin.byte_size == saved.declared_size
+                    && begin.version_token == saved.version_token
+                    && saved.chunk_hashes.len() as u64 == saved.confirmed_chunks
+                    && begin.resume_prefix.len() == 64 * 1024
+                    && begin.resume_boundary.len() == 64 * 1024
+                    && saved.first_64k_hash == Some(*blake3::hash(&begin.resume_prefix).as_bytes())
+                    && saved.boundary_64k_hash
+                        == Some(*blake3::hash(&begin.resume_boundary).as_bytes())
+            })
+            .and_then(|saved| {
+                let frontier = Frontier::decode(&saved.blake3_frontier).ok()?;
+                (frontier.len() == begin.resume_offset).then_some((saved, frontier))
+            });
+        if let Some((saved, _)) = &accepted {
+            let verified = match into
+                .resume
+                .as_ref()
+                .and_then(|resume| resume.verify_prefix.as_ref())
+            {
+                Some(verify) => verify(&saved.chunk_hashes)?,
+                None => false,
+            };
+            if !verified {
+                accepted = None;
             }
         }
+        let (frontier, mut chunk_hashes, first_64k_hash, offset) = match accepted {
+            Some((saved, frontier)) => (
+                frontier,
+                saved.chunk_hashes,
+                saved.first_64k_hash,
+                begin.resume_offset,
+            ),
+            None => (Frontier::new(), Vec::new(), None, 0),
+        };
+        let declared = into
+            .planned
+            .as_ref()
+            .filter(|plan| !plan.unknown)
+            .map_or(begin.byte_size, |plan| plan.len);
+        let count = if declared == 0 {
+            sealed::MAX_MANIFEST_CHUNKS
+        } else {
+            usize::try_from(declared.div_ceil(CHUNK_BYTES as u64).max(1))
+                .map_err(|_| invalid("this file exceeds the backup manifest limit"))?
+        };
+        if count > sealed::MAX_MANIFEST_CHUNKS || chunk_hashes.len() > count {
+            return Err(invalid("this file exceeds the backup manifest limit"));
+        }
+        let saved_memory = into
+            .resume
+            .as_mut()
+            .and_then(|resume| resume.saved_memory.take());
+        let saved_memory = if offset == 0 {
+            drop(saved_memory);
+            None
+        } else {
+            saved_memory
+        };
+        let memory = MemoryBudget::acquire(count * std::mem::size_of::<PlaintextHash>())
+            .map_err(crate::phone::plane_error)?;
+        chunk_hashes.reserve_exact(count - chunk_hashes.len());
+        let chunk_hashes =
+            ChunkHashes::new(chunk_hashes, memory).map_err(crate::phone::plane_error)?;
+        drop(saved_memory);
+        Ok((
+            Self {
+                keys: into.keys,
+                gateway: into.gateway,
+                final_check: into.final_check,
+                upload: into.upload,
+                missing: into.missing,
+                boundary: into.boundary,
+                plan: into.planned,
+                buffer: Vec::new(),
+                memory: None,
+                chunk_hashes: Some(chunk_hashes),
+                hash_capacity: count,
+                pause_store: into.pause,
+                confirmed,
+                frontier,
+                resume: into.resume,
+                first_64k_hash,
+                _activity: None,
+            },
+            offset,
+        ))
     }
 
-    /// The chunks, **only if what streamed is the item the pass asked for**: a photograph edited
-    /// since its first read must not lend its bytes to the names of the one asked for.
-    fn finish(mut self, h: &PlaintextHash, len: u64) -> Option<OsChunks> {
-        if !self.buffer.is_empty() {
-            let rest = std::mem::take(&mut self.buffer);
-            self.seal(&rest);
-        }
-        if *h != self.plan.h || len != self.plan.len {
-            return None;
-        }
-        self.kept = true;
-        Some(OsChunks {
-            refs: std::mem::take(&mut self.refs),
-            staged: std::mem::take(&mut self.staged),
-        })
-    }
-}
-
-impl Drop for ChunkSealer {
-    fn drop(&mut self) {
-        if !self.kept {
-            for chunk in &self.staged {
-                if chunk.fresh {
-                    let _ = self.area.release(&chunk.name);
+    fn update(&mut self, mut payload: &[u8]) -> Result<()> {
+        self.resume_hashes()?;
+        while !payload.is_empty() {
+            if self.memory.is_none() {
+                match centraid_vault::backup::content::MemoryBudget::acquire(
+                    sealed::MAX_OBJECT_BYTES,
+                ) {
+                    Ok(memory) => {
+                        self.memory = Some(std::sync::Arc::new(memory));
+                        self.buffer = Vec::with_capacity(sealed::MAX_OBJECT_BYTES);
+                    }
+                    Err(_) => {
+                        self.confirmed = false;
+                        return Err(invalid("the backup stream could not reserve its buffer"));
+                    }
+                }
+            }
+            let take = (CHUNK_BYTES - self.buffer.len()).min(payload.len());
+            self.buffer.extend_from_slice(&payload[..take]);
+            payload = &payload[take..];
+            if self.buffer.len() == CHUNK_BYTES {
+                let chunk = std::mem::take(&mut self.buffer);
+                self.seal(chunk)?;
+                self.memory.take();
+                if let Some(boundary) = &self.boundary
+                    && boundary().is_err()
+                {
+                    self.confirmed = false;
                 }
             }
         }
+        Ok(())
+    }
+
+    fn seal(&mut self, chunk: Vec<u8>) -> Result<()> {
+        self.frontier
+            .update(&chunk)
+            .map_err(crate::phone::plane_error)?;
+        if self.first_64k_hash.is_none() && chunk.len() >= 64 * 1024 {
+            self.first_64k_hash = Some(*blake3::hash(&chunk[..64 * 1024]).as_bytes());
+        }
+        let hash = PlaintextHash::of(&chunk);
+        self.chunk_hashes
+            .as_mut()
+            .expect("an active stream has its hashes")
+            .push(hash)
+            .map_err(|_| invalid("this file exceeds its declared backup chunk count"))?;
+        let boundary = (chunk.len() == CHUNK_BYTES)
+            .then(|| *blake3::hash(&chunk[CHUNK_BYTES - 64 * 1024..]).as_bytes());
+        self.send_chunk(chunk, &hash);
+        self.memory.take();
+        if self.confirmed
+            && boundary.is_some()
+            && let Some(resume) = self.resume.as_ref()
+            && resume.declared_size > 0
+            && let Ok(encoded) = self.frontier.encode()
+        {
+            let partial = PartialIngest {
+                source_key: resume.source_key.clone(),
+                version_token: resume.version_token.clone(),
+                declared_size: resume.declared_size,
+                confirmed_chunks: self.chunk_hashes.as_ref().expect("active hashes").len() as u64,
+                chunk_hashes: Vec::new(),
+                first_64k_hash: self.first_64k_hash,
+                boundary_64k_hash: boundary,
+                blake3_frontier: encoded,
+                updated_at_ms: 0,
+            };
+            if (resume.save)(
+                &partial,
+                self.chunk_hashes.as_ref().expect("active hashes").values(),
+            )
+            .is_err()
+            {
+                self.confirmed = false;
+            }
+        }
+        Ok(())
+    }
+
+    fn send_chunk(&mut self, chunk: Vec<u8>, hash: &PlaintextHash) {
+        let name = sealed::chunk_name(&self.keys, hash);
+        let wanted = self
+            .plan
+            .as_ref()
+            .and_then(|plan| plan.owed.as_ref())
+            .is_none_or(|owed| owed.contains(&name));
+        if !wanted {
+            return;
+        }
+        if let Some(missing) = self.missing.as_ref() {
+            match missing(&name) {
+                Ok(false) => return,
+                Ok(true) => {}
+                Err(_) => {
+                    self.confirmed = false;
+                    return;
+                }
+            }
+        }
+        let Some(upload) = self.upload.as_ref() else {
+            return;
+        };
+        let Some(memory) = self.memory.as_ref().cloned() else {
+            self.confirmed = false;
+            return;
+        };
+        match sealed::seal_blob_chunk_owned(&self.keys, chunk) {
+            Ok(sealed) => self.confirmed &= upload(sealed, memory).is_ok(),
+            Err(_) => self.confirmed = false,
+        }
+    }
+
+    fn finish(mut self, len: u64) -> Result<(PlaintextHash, OsChunks)> {
+        self.resume_hashes()?;
+        if !self.buffer.is_empty() || len == 0 {
+            if self.memory.is_none() {
+                self.memory = Some(std::sync::Arc::new(
+                    centraid_vault::backup::content::MemoryBudget::acquire(
+                        sealed::MAX_OBJECT_BYTES,
+                    )
+                    .map_err(crate::phone::plane_error)?,
+                ));
+                self.buffer = Vec::with_capacity(sealed::MAX_OBJECT_BYTES);
+            }
+            let rest = std::mem::take(&mut self.buffer);
+            self.seal(rest)?;
+        }
+        let hash = PlaintextHash::from_bytes(self.frontier.finalize());
+        if self
+            .plan
+            .as_ref()
+            .is_some_and(|plan| !plan.unknown && (hash != plan.h || len != plan.len))
+        {
+            return Err(invalid("the library file changed while it was being read"));
+        }
+        drop(std::mem::take(&mut self.buffer));
+        self.memory.take();
+        let (chunk_hashes, metadata_memory) = self
+            .chunk_hashes
+            .take()
+            .expect("resumed hashes")
+            .into_parts();
+        let mut chunk_hashes = chunk_hashes;
+        if len > CHUNK_BYTES as u64 {
+            let manifest = sealed::BlobManifest {
+                blob_hash: hash,
+                total_size: len,
+                chunk_hashes,
+            };
+            if let Some(upload) = self.upload.as_ref() {
+                let body_bytes = sealed::MANIFEST_HEADER_BYTES
+                    + manifest.chunk_hashes.len() * std::mem::size_of::<PlaintextHash>();
+                let memory = std::sync::Arc::new(
+                    centraid_vault::backup::content::MemoryBudget::acquire(
+                        centraid_vault::backup::content::sealed_capacity(body_bytes),
+                    )
+                    .map_err(crate::phone::plane_error)?,
+                );
+                match sealed::seal_blob_manifest(&self.keys, &manifest) {
+                    Ok(sealed) => {
+                        self.confirmed &= upload(sealed, memory).is_ok();
+                    }
+                    Err(_) => self.confirmed = false,
+                }
+            }
+            chunk_hashes = manifest.chunk_hashes;
+        }
+        if self.confirmed
+            && let Some(check) = &self.final_check
+        {
+            self.confirmed = check().is_ok();
+        }
+        Ok((
+            hash,
+            OsChunks {
+                chunk_hashes,
+                confirmed: self.confirmed,
+                gateway: self.gateway.as_ref().and_then(|gateway| {
+                    gateway
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone()
+                }),
+                _memory: metadata_memory,
+            },
+        ))
+    }
+
+    fn pause(&mut self) -> Result<()> {
+        if !self.buffer.is_empty() || !self.frontier.len().is_multiple_of(CHUNK_BYTES as u64) {
+            return Err(invalid(
+                "a library stream pauses at a complete backup chunk",
+            ));
+        }
+        let store = self
+            .pause_store
+            .as_ref()
+            .ok_or_else(|| invalid("this stream cannot retain its provider cursor"))?;
+        if let Some(hashes) = self.chunk_hashes.take() {
+            if let Err(error) = (store.save)(hashes.values()) {
+                self.chunk_hashes = Some(hashes);
+                return Err(error);
+            }
+            drop(hashes);
+        }
+        self.memory.take();
+        Ok(())
+    }
+
+    fn resume_hashes(&mut self) -> Result<()> {
+        if self.chunk_hashes.is_some() {
+            return Ok(());
+        }
+        let store = self
+            .pause_store
+            .as_ref()
+            .ok_or_else(|| invalid("the paused stream has no metadata source"))?;
+        let (mut hashes, old_memory) = (store.load)()?;
+        let memory =
+            MemoryBudget::acquire(self.hash_capacity * std::mem::size_of::<PlaintextHash>())
+                .map_err(crate::phone::plane_error)?;
+        hashes.reserve_exact(self.hash_capacity - hashes.len());
+        self.chunk_hashes =
+            Some(ChunkHashes::new(hashes, memory).map_err(crate::phone::plane_error)?);
+        drop(old_memory);
+        Ok(())
     }
 }
 
@@ -277,6 +508,12 @@ enum Holding {
     Library {
         os_ref: String,
         edited: bool,
+        source_key: String,
+        version_token: String,
+        paired_role: String,
+        capture_offset_min: Option<i32>,
+        capture_latitude: Option<f64>,
+        capture_longitude: Option<f64>,
         // BOXED: a hasher and a sealer are kilobytes of state, and a session
         // table of owned writers should not be sized for them.
         hasher: Box<blake3::Hasher>,
@@ -322,6 +559,7 @@ struct Session {
 /// Every open staging session on one core.
 #[derive(Default)]
 pub struct Staging {
+    active_backup: std::sync::Arc<AtomicUsize>,
     sessions: Mutex<BTreeMap<String, Session>>,
     minted: Mutex<u64>,
 }
@@ -344,13 +582,19 @@ pub enum Staged {
         /// `(for_hash hex, tier)` for a derivative.
         derivative: Option<(String, String)>,
     },
-    /// A library item, hashed; its chunks sealed into staging when a pass asked for it.
+    /// A library item, hashed while its admitted chunks stream to the gateway.
     Library {
         h: PlaintextHash,
         len: u64,
         media_type: String,
         os_ref: String,
         edited: bool,
+        source_key: String,
+        version_token: String,
+        paired_role: String,
+        capture_offset_min: Option<i32>,
+        capture_latitude: Option<f64>,
+        capture_longitude: Option<f64>,
         sealed: Option<OsChunks>,
     },
     /// One original supplied to a ZIP job, held only in a temporary stage file until verified.
@@ -478,6 +722,10 @@ fn source_of(begin: &wire::StageBegin) -> Result<ParsedStageSource> {
 }
 
 impl Staging {
+    pub fn backup_stream_open(&self) -> bool {
+        self.active_backup.load(Ordering::SeqCst) > 0
+    }
+
     /// Open a session.
     ///
     /// # Errors
@@ -522,22 +770,48 @@ impl Staging {
             format!("stage-{minted}")
         };
         let declared = (begin.byte_size > 0).then_some(begin.byte_size);
+        if source.library
+            && doors
+                .seal
+                .as_ref()
+                .is_some_and(|into| into.planned.is_some() || !begin.source_key.is_empty())
+            && (sessions.values().filter(|session|matches!(&session.holding,Holding::Library{seal:Some(_),..})).count()>=3
+                || sessions.values().any(|session|matches!(&session.holding,Holding::Library{seal:Some(seal),..} if seal.chunk_hashes.is_some())))
+        {
+            return Err(invalid("another library file is already streaming"));
+        }
+        let mut resume_offset = 0;
         let holding = if source.hash_only {
             Holding::HashOnly(Box::new(blake3::Hasher::new()))
         } else if source.library {
             Holding::Library {
                 os_ref: begin.os_ref.clone(),
                 edited: begin.os_edited,
+                source_key: begin.source_key.clone(),
+                version_token: begin.version_token.clone(),
+                paired_role: begin.paired_role.clone(),
+                capture_offset_min: begin.capture_offset_min,
+                capture_latitude: begin.capture_latitude,
+                capture_longitude: begin.capture_longitude,
                 hasher: Box::new(blake3::Hasher::new()),
-                seal: doors.seal.and_then(|into| {
-                    // ONLY AN ITEM A PASS ASKED FOR IS SEALED. A size that contradicts the
-                    // plan's is another file, and gets no staging.
-                    let planned = into.planned.clone()?;
-                    if declared.is_some_and(|size| size != planned.len) {
-                        return None;
-                    }
-                    Some(Box::new(ChunkSealer::new(into, planned)))
-                }),
+                seal: doors
+                    .seal
+                    .map(|into| -> Result<Option<Box<ChunkSealer>>> {
+                        if into.planned.as_ref().is_some_and(|planned| {
+                            !planned.unknown && declared.is_some_and(|size| size != planned.len)
+                        }) || (into.planned.is_none() && begin.source_key.is_empty())
+                        {
+                            return Ok(None);
+                        }
+                        let (mut sealer, offset) = ChunkSealer::new(into, begin)?;
+                        sealer._activity = Some(StreamActivity::new(std::sync::Arc::clone(
+                            &self.active_backup,
+                        )));
+                        resume_offset = offset;
+                        Ok(Some(Box::new(sealer)))
+                    })
+                    .transpose()?
+                    .flatten(),
             }
         } else if let Some(snapshot) = source.archive {
             let into = doors.export.ok_or_else(|| {
@@ -591,7 +865,7 @@ impl Staging {
                 media_type: begin.media_type.clone(),
                 declared,
                 next_seq: 0,
-                received: 0,
+                received: resume_offset,
                 holding,
                 touched: now,
             },
@@ -609,6 +883,7 @@ impl Staging {
         Ok(wire::StageBegun {
             staging_id,
             chunk_bytes: MAX_CHUNK_BYTES as u64,
+            resume_offset,
         })
     }
 
@@ -634,6 +909,26 @@ impl Staging {
             sessions.remove(staging_id);
         }
         answer
+    }
+
+    pub fn pause(&self, staging_id: &str) -> Result<wire::StageChunked> {
+        let mut sessions = self.lock_sessions()?;
+        let session = sessions
+            .get_mut(staging_id)
+            .ok_or_else(|| unknown_session(staging_id))?;
+        let Holding::Library {
+            seal: Some(seal), ..
+        } = &mut session.holding
+        else {
+            return Err(invalid(
+                "only a library stream can retain a provider cursor",
+            ));
+        };
+        seal.pause()?;
+        session.touched = Instant::now();
+        Ok(wire::StageChunked {
+            received: session.received,
+        })
     }
 
     fn take(session: &mut Session, seq: u64, payload: &[u8]) -> Result<wire::StageChunked> {
@@ -668,7 +963,7 @@ impl Staging {
             Holding::Library { hasher, seal, .. } => {
                 hasher.update(payload);
                 if let Some(sealer) = seal.as_mut() {
-                    sealer.update(payload);
+                    sealer.update(payload)?;
                 }
                 Ok(())
             }
@@ -710,6 +1005,15 @@ impl Staging {
     pub fn abort(&self, staging_id: &str) {
         if let Ok(mut sessions) = self.sessions.lock() {
             sessions.remove(staging_id);
+        }
+    }
+
+    pub(crate) fn cancel_library_source(&self, source_key: Option<&str>) {
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.retain(|_, session| {
+                !matches!(&session.holding, Holding::Library { source_key: current, .. }
+                    if source_key.is_none_or(|source| source == current))
+            });
         }
     }
 
@@ -764,17 +1068,36 @@ impl Staging {
             Holding::Library {
                 os_ref,
                 edited,
+                source_key,
+                version_token,
+                paired_role,
+                capture_offset_min,
+                capture_latitude,
+                capture_longitude,
                 hasher,
                 seal,
             } => {
-                let h = PlaintextHash::from_bytes(*hasher.finalize().as_bytes());
-                let sealed = seal.and_then(|sealer| (*sealer).finish(&h, session.received));
+                let (h, sealed) = if let Some(sealer) = seal {
+                    let (hash, chunks) = (*sealer).finish(session.received)?;
+                    (hash, Some(chunks))
+                } else {
+                    (
+                        PlaintextHash::from_bytes(*hasher.finalize().as_bytes()),
+                        None,
+                    )
+                };
                 Staged::Library {
                     h,
                     len: session.received,
                     media_type: session.media_type,
                     os_ref,
                     edited,
+                    source_key,
+                    version_token,
+                    paired_role,
+                    capture_offset_min,
+                    capture_latitude,
+                    capture_longitude,
                     sealed,
                 }
             }
@@ -857,20 +1180,44 @@ mod tests {
     struct Rig {
         _dir: tempfile::TempDir,
         store: centraid_blobs::ByteStore,
-        area: Arc<StagingArea>,
+        area: Arc<UploadLog>,
+    }
+
+    #[derive(Default)]
+    struct UploadLog {
+        objects: Mutex<BTreeMap<Name, Vec<u8>>>,
+    }
+
+    impl UploadLog {
+        fn names(&self) -> Result<Vec<Name>> {
+            Ok(self
+                .objects
+                .lock()
+                .map_err(|_| poisoned())?
+                .keys()
+                .copied()
+                .collect())
+        }
+
+        fn sink(self: &Arc<Self>) -> Upload {
+            let log = Arc::clone(self);
+            Arc::new(move |sealed, _memory| {
+                log.objects
+                    .lock()
+                    .map_err(|_| poisoned())?
+                    .insert(sealed.name, sealed.object);
+                Ok(())
+            })
+        }
     }
 
     fn rig() -> Rig {
         let dir = tempfile::tempdir().expect("a directory");
         let store = centraid_blobs::ByteStore::open(dir.path().join("v.bytes")).expect("a store");
-        let area = Arc::new(
-            StagingArea::open(dir.path().join("v.staging"), 64 * 1024 * 1024)
-                .expect("a staging area"),
-        );
         Rig {
             _dir: dir,
             store,
-            area,
+            area: Arc::new(UploadLog::default()),
         }
     }
 
@@ -882,8 +1229,14 @@ mod tests {
                 export: None,
                 seal: Some(SealInto {
                     keys: keys(),
-                    area: Arc::clone(&self.area),
+                    gateway: None,
+                    final_check: None,
+                    upload: Some(self.area.sink()),
+                    missing: None,
+                    boundary: None,
+                    pause: None,
                     planned: None,
+                    resume: None,
                 }),
             }
         }
@@ -893,21 +1246,27 @@ mod tests {
             self.planned_in(Arc::clone(&self.area), planned)
         }
 
-        fn planned_in(&self, area: Arc<StagingArea>, planned: Planned) -> Doors {
+        fn planned_in(&self, area: Arc<UploadLog>, planned: Planned) -> Doors {
             Doors {
                 store: Some(self.store.clone()),
                 export: None,
                 seal: Some(SealInto {
                     keys: keys(),
-                    area,
+                    gateway: None,
+                    final_check: None,
+                    upload: Some(area.sink()),
+                    missing: None,
+                    boundary: None,
+                    pause: None,
                     planned: Some(planned),
+                    resume: None,
                 }),
             }
         }
     }
 
     fn keys() -> BackupKeys {
-        BackupKeys::from_root(&[7; 32])
+        BackupKeys::from_root(&[7; 32], &[8; 32])
     }
 
     /// Stream `bytes` as a library item through `doors`, and close it.
@@ -1349,149 +1708,229 @@ mod tests {
             h: PlaintextHash::of(bytes),
             len: bytes.len() as u64,
             owed,
+            unknown: false,
+            asked: false,
         }
     }
 
     fn chunk_name(bytes: &[u8]) -> Name {
-        sealed::name_of(&keys(), Class::Originals, bytes)
+        sealed::chunk_name(&keys(), &PlaintextHash::of(bytes))
     }
 
-    /// **AN ITEM A PASS ASKED FOR IS SEALED AS IT STREAMS**: every chunk's ref is kept, in order,
-    /// and each chunk is staged under its deterministic name, opening to its own bytes.
     #[test]
-    fn a_planned_item_seals_every_chunk_into_staging_under_known_names() {
+    fn planned_library_chunks_stream_directly_and_manifest_opens() {
         let rig = rig();
         let staging = Staging::default();
         let bytes = payload(CHUNK_BYTES + 700_000);
-        for declared in [bytes.len() as u64, 0] {
-            let (h, sealed) = sealed_of(stream(
-                &staging,
-                &library(declared),
-                rig.planned(planned_of(&bytes, None)),
-                &bytes,
-            ));
-            assert_eq!(h, PlaintextHash::of(&bytes));
-            let sealed = sealed.expect("the chunks are kept");
-            let first = &bytes[..CHUNK_BYTES];
-            let second = &bytes[CHUNK_BYTES..];
+        let (hash, sealed) = sealed_of(stream(
+            &staging,
+            &library(0),
+            rig.planned(planned_of(&bytes, None)),
+            &bytes,
+        ));
+        let sealed = sealed.expect("stream result");
+        assert!(sealed.confirmed);
+        assert_eq!(sealed.chunk_hashes.len(), 2);
+        let objects = rig.area.objects.lock().expect("upload log");
+        for (chunk, hash) in bytes.chunks(CHUNK_BYTES).zip(&sealed.chunk_hashes) {
+            let name = sealed::chunk_name(&keys(), hash);
             assert_eq!(
-                sealed
-                    .refs
-                    .iter()
-                    .map(|reference| reference.name)
-                    .collect::<Vec<_>>(),
-                [chunk_name(first), chunk_name(second)],
-                "one ref per chunk, in order, named by the chunk's own bytes"
+                sealed::open_blob_chunk(&keys(), hash, &objects[&name]).expect("authenticated"),
+                chunk
             );
-            assert_eq!(sealed.staged.len(), 2);
-            for (chunk, plain) in sealed.staged.iter().zip([first, second]) {
-                let object = std::fs::read(&chunk.path).expect("the staged chunk");
-                let reference = sealed
-                    .refs
-                    .iter()
-                    .find(|r| r.name == chunk.name)
-                    .expect("a ref");
-                assert_eq!(
-                    sealed::open(&keys(), reference, &object).expect("opens"),
-                    plain
-                );
-            }
-            for chunk in &sealed.staged {
-                rig.area.release(&chunk.name).expect("releases");
-            }
         }
+        let manifest_name = sealed::manifest_name(&keys(), &hash);
+        let manifest = sealed::open_blob_manifest(
+            &keys(),
+            &hash,
+            bytes.len() as u64,
+            &objects[&manifest_name],
+        )
+        .expect("manifest");
+        assert_eq!(manifest.chunk_hashes, sealed.chunk_hashes);
+        assert!(!rig._dir.path().join("v.staging").exists());
     }
 
-    /// **ONLY THE CHUNKS SOME GATEWAY IS OWED ARE STAGED**, and every ref is kept regardless: a
-    /// video larger than staging goes a window at a time and never restages what a gateway holds.
     #[test]
-    fn only_the_owed_chunks_are_staged_but_every_ref_is_kept() {
+    fn a_stream_only_sends_the_chunks_the_gateway_lacks() {
         let rig = rig();
         let staging = Staging::default();
         let bytes = payload(2 * CHUNK_BYTES + 5);
-        let second = &bytes[CHUNK_BYTES..2 * CHUNK_BYTES];
-        let owed: BTreeSet<Name> = [chunk_name(second)].into();
-        let (_, sealed) = sealed_of(stream(
+        let second = chunk_name(&bytes[CHUNK_BYTES..2 * CHUNK_BYTES]);
+        let (_, result) = sealed_of(stream(
             &staging,
             &library(0),
-            rig.planned(planned_of(&bytes, Some(owed))),
+            rig.planned(planned_of(&bytes, Some([second].into()))),
             &bytes,
         ));
-        let sealed = sealed.expect("kept");
-        assert_eq!(sealed.refs.len(), 3, "every chunk has a ref");
-        assert_eq!(
-            sealed
-                .staged
-                .iter()
-                .map(|chunk| chunk.name)
-                .collect::<Vec<_>>(),
-            [chunk_name(second)]
-        );
-        assert_eq!(rig.area.names().expect("lists"), [chunk_name(second)]);
+        let result = result.expect("stream result");
+        assert_eq!(result.chunk_hashes.len(), 3);
+        let names = rig.area.names().expect("uploaded names");
+        assert!(names.contains(&second));
+        assert_eq!(names.len(), 2, "one missing chunk and its manifest");
     }
 
-    /// **STAGING IS A BUDGET, AND THE REFS DO NOT WAIT FOR IT**: when the area is full the rest of
-    /// the stream is still hashed and named, and what could not be staged is asked for again.
     #[test]
-    fn a_full_staging_area_keeps_the_refs_and_stages_what_fits() {
+    fn a_failed_upload_never_confirms_the_blob() {
         let rig = rig();
         let staging = Staging::default();
-        // Incompressible, so a sealed chunk is as large as its plaintext.
-        let mut bytes = vec![0_u8; 3 * CHUNK_BYTES];
-        blake3::Hasher::new()
-            .update(b"incompressible")
-            .finalize_xof()
-            .fill(&mut bytes);
-        let small = Arc::new(
-            StagingArea::open(
-                rig._dir.path().join("small.staging"),
-                CHUNK_BYTES as u64 + 64,
-            )
-            .expect("a small area"),
-        );
-        let (h, sealed) = sealed_of(stream(
-            &staging,
-            &library(bytes.len() as u64),
-            rig.planned_in(Arc::clone(&small), planned_of(&bytes, None)),
-            &bytes,
-        ));
-        assert_eq!(h, PlaintextHash::of(&bytes));
-        let sealed = sealed.expect("kept");
-        assert_eq!(sealed.refs.len(), 3, "all three chunks are named");
-        assert_eq!(sealed.staged.len(), 1, "only the first fits the budget");
+        let bytes = payload(CHUNK_BYTES + 7);
+        let mut doors = rig.planned(planned_of(&bytes, None));
+        doors.seal.as_mut().expect("sealer").upload = Some(Arc::new(|_, _| {
+            Err(CoreError::Unavailable {
+                reason: "offline".to_owned(),
+            })
+        }));
+        let (_, result) = sealed_of(stream(&staging, &library(0), doors, &bytes));
+        let result = result.expect("hash metadata survives offline upload");
+        assert!(!result.confirmed);
+        assert_eq!(result.chunk_hashes.len(), 2);
     }
 
-    /// **AN ITEM EDITED SINCE ITS FIRST READ LENDS NO BYTES**, and a size that contradicts the
-    /// plan's gets no sealing: a stream that is not the item stages nothing and leaves no file.
     #[test]
-    fn a_stream_that_is_not_the_item_stages_nothing() {
+    fn changed_source_never_confirms_the_planned_blob() {
         let rig = rig();
         let staging = Staging::default();
         let bytes = payload(700_000);
         let plan = planned_of(&bytes, None);
-        let mut edited = bytes.clone();
-        edited[350_000] ^= 1;
-        let (h, sealed) = sealed_of(stream(
-            &staging,
-            &library(0),
-            rig.planned(plan.clone()),
-            &edited,
-        ));
-        assert_eq!(h, PlaintextHash::of(&edited));
-        assert!(sealed.is_none(), "another file's bytes are not the item's");
-        assert!(
-            rig.area.names().expect("lists").is_empty(),
-            "nothing is left staged"
-        );
-        // A declared size that contradicts the plan is another file from the first byte.
-        let shorter = &bytes[..bytes.len() - 10];
-        let (_, sealed) = sealed_of(stream(
+        let mut changed = bytes.clone();
+        changed[350_000] ^= 1;
+        let begun = staging
+            .begin(&library(0), rig.planned(plan.clone()))
+            .expect("begin");
+        send(&staging, &begun.staging_id, &changed).expect("frames");
+        assert!(staging.end(&begun.staging_id).is_err());
+        let shorter = &bytes[..bytes.len() - 1];
+        let (_, result) = sealed_of(stream(
             &staging,
             &library(shorter.len() as u64),
             rig.planned(plan),
             shorter,
         ));
-        assert!(sealed.is_none());
-        assert!(rig.area.names().expect("lists").is_empty());
+        assert!(result.is_none());
+    }
+    #[test]
+    fn a_verified_native_restart_seeks_without_hashing_the_prefix_again() {
+        let rig = rig();
+        let staging = Staging::default();
+        let bytes = payload(2 * CHUNK_BYTES + 123);
+        let saved = Arc::new(Mutex::new(None));
+        let make_resume = |saved_value: Option<PartialIngest>| {
+            let captured = Arc::clone(&saved);
+            let area = Arc::clone(&rig.area);
+            ResumeInto {
+                source_key: "source#original".to_owned(),
+                version_token: "v1".to_owned(),
+                declared_size: bytes.len() as u64,
+                saved: saved_value,
+                saved_memory: None,
+                verify_prefix: Some(Arc::new(move |hashes| {
+                    let names = area.names()?;
+                    Ok(hashes
+                        .iter()
+                        .all(|hash| names.contains(&sealed::chunk_name(&keys(), hash))))
+                })),
+                save: Arc::new(move |partial, hashes| {
+                    let mut partial = partial.clone();
+                    partial.chunk_hashes = hashes.to_vec();
+                    *captured.lock().expect("saved checkpoint") = Some(partial);
+                    Ok(())
+                }),
+            }
+        };
+        let mut doors = rig.planned(planned_of(&bytes, None));
+        doors.seal.as_mut().expect("sealer").resume = Some(make_resume(None));
+        let begin = wire::StageBegin {
+            version_token: "v1".to_owned(),
+            ..library(bytes.len() as u64)
+        };
+        let begun = staging.begin(&begin, doors).expect("first read");
+        send(&staging, &begun.staging_id, &bytes[..CHUNK_BYTES]).expect("acknowledged prefix");
+        staging.abort(&begun.staging_id);
+        let partial = saved
+            .lock()
+            .expect("checkpoint")
+            .clone()
+            .expect("durable prefix");
+        assert_eq!(partial.confirmed_chunks, 1);
+        let mut doors = rig.planned(planned_of(&bytes, None));
+        doors.seal.as_mut().expect("sealer").resume = Some(make_resume(Some(partial)));
+        let resume = wire::StageBegin {
+            resume_offset: CHUNK_BYTES as u64,
+            resume_prefix: bytes[..64 * 1024].to_vec(),
+            resume_boundary: bytes[CHUNK_BYTES - 64 * 1024..CHUNK_BYTES].to_vec(),
+            ..begin
+        };
+        let begun = staging.begin(&resume, doors).expect("verified restart");
+        assert_eq!(begun.resume_offset, CHUNK_BYTES as u64);
+        send(&staging, &begun.staging_id, &bytes[CHUNK_BYTES..]).expect("suffix only");
+        let (hash, closed) = sealed_of(staging.end(&begun.staging_id).expect("complete original"));
+        assert_eq!(hash, PlaintextHash::of(&bytes));
+        assert!(closed.expect("confirmed").confirmed);
+        assert_eq!(
+            rig.area.names().expect("objects").len(),
+            4,
+            "three chunks and one manifest"
+        );
+    }
+
+    #[test]
+    fn a_changed_or_missing_restart_prefix_replays_from_zero() {
+        for changed_boundary in [true, false] {
+            let rig = rig();
+            let staging = Staging::default();
+            let bytes = payload(CHUNK_BYTES + 123);
+            let mut frontier = Frontier::new();
+            frontier.update(&bytes[..CHUNK_BYTES]).expect("prefix");
+            let partial = PartialIngest {
+                source_key: "source#original".to_owned(),
+                version_token: "v1".to_owned(),
+                declared_size: bytes.len() as u64,
+                confirmed_chunks: 1,
+                chunk_hashes: vec![PlaintextHash::of(&bytes[..CHUNK_BYTES])],
+                first_64k_hash: Some(*blake3::hash(&bytes[..64 * 1024]).as_bytes()),
+                boundary_64k_hash: Some(
+                    *blake3::hash(&bytes[CHUNK_BYTES - 64 * 1024..CHUNK_BYTES]).as_bytes(),
+                ),
+                blake3_frontier: frontier.encode().expect("frontier"),
+                updated_at_ms: 0,
+            };
+            let mut doors = rig.planned(planned_of(&bytes, None));
+            doors.seal.as_mut().expect("sealer").resume = Some(ResumeInto {
+                source_key: partial.source_key.clone(),
+                version_token: partial.version_token.clone(),
+                declared_size: partial.declared_size,
+                saved: Some(partial),
+                saved_memory: None,
+                verify_prefix: Some(Arc::new({
+                    let area = Arc::clone(&rig.area);
+                    move |hashes| {
+                        let names = area.names()?;
+                        Ok(hashes
+                            .iter()
+                            .all(|hash| names.contains(&sealed::chunk_name(&keys(), hash))))
+                    }
+                })),
+                save: Arc::new(|_, _| Ok(())),
+            });
+            let begin = wire::StageBegin {
+                version_token: "v1".to_owned(),
+                resume_offset: CHUNK_BYTES as u64,
+                resume_prefix: bytes[..64 * 1024].to_vec(),
+                resume_boundary: if changed_boundary {
+                    vec![0; 64 * 1024]
+                } else {
+                    bytes[CHUNK_BYTES - 64 * 1024..CHUNK_BYTES].to_vec()
+                },
+                ..library(bytes.len() as u64)
+            };
+            let begun = staging.begin(&begin, doors).expect("safe replay");
+            assert_eq!(begun.resume_offset, 0);
+            send(&staging, &begun.staging_id, &bytes).expect("full replay");
+            let (hash, closed) =
+                sealed_of(staging.end(&begun.staging_id).expect("complete original"));
+            assert_eq!(hash, PlaintextHash::of(&bytes));
+            assert!(closed.expect("confirmed").confirmed);
+        }
     }
 }

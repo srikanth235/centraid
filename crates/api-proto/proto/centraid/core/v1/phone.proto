@@ -152,6 +152,7 @@ message DrainRequest {
   // 8 was `os_uploads`: OS-owned background uploads removed with iroh transport.
   reserved 8;
   reserved "os_uploads";
+  bool records_only = 9;
 }
 
 // Why the pass stopped. Every arm is a fact about the spool or the gateway, and
@@ -291,6 +292,15 @@ message NeedBytes {
   string media_type = 3;
   // The item's length in bytes, as the vault holds it.
   uint64 size = 4;
+  string source_key = 5;
+  string version_token = 6;
+  string paired_role = 7;
+  uint64 resume_offset = 8;
+  bytes prefix_hash = 9;
+  bytes boundary_hash = 10;
+  bool allow_network = 11;
+  uint64 quantum_bytes = 12;
+  uint32 stream_lane = 13;
 }
 
 // ------------------------------------------------------------------- pair --
@@ -632,6 +642,8 @@ message BackupStatusResponse {
   // WHAT A RESTORE STILL HAS TO BRING BACK (#1209, R3), present only from a restore until every
   // preview and original it owes is on this phone: the vault is open and the screens say so.
   optional RestoreProgress restoring = 20;
+  uint64 pending_writes = 21;
+  uint64 discovery_pending = 22;
 }
 
 // One reason things wait, and how many (`BackupStatusResponse.waiting`).

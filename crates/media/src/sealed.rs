@@ -1,124 +1,48 @@
-//! `centraid-sealed/4`: the one format every object a gateway stores wears
-//! ([#1209](https://github.com/srikanth235/centraid/issues/1209),
-//! [#1212](https://github.com/srikanth235/centraid/issues/1212), spec §2).
-//!
-//! Every stored object (a vault range, a tree node, a thumbnail chunk, an
-//! original chunk) is **one sealed chunk** of at most [`CHUNK_BYTES`] of
-//! plaintext. There are no parts, no salt and no streaming sealer: a file is
-//! cut into chunks by the caller and each chunk is sealed on its own.
-//!
-//! ```text
-//! name         = blake3_keyed(K_name, "obj4" ‖ c ‖ p)                            32 bytes
-//! (body, flags)= if c == 1 && len(zstd_3(p)) < len(p) { (zstd_3(p), 0x01) }
-//!                else                                 { (p,         0x00) }
-//! inner_len    = 6 + len(body)
-//! padded_len   = padme_len(inner_len)                                            64 ..= 6 + CHUNK_BYTES
-//! padded_inner = flags (1) ‖ c (1) ‖ u32be(len(body)) (4) ‖ body ‖ 0x00 * (padded_len - inner_len)
-//! aad          = "CSB4" ‖ u8(4) ‖ c ‖ name                                       38 bytes
-//! nonce        = blake3_keyed(K_nonce, aad ‖ blake3(padded_inner))[0..24]        24 bytes
-//! object       = "CSB4" ‖ u8(4) ‖ nonce ‖ XChaCha20-Poly1305(K_obj, nonce, aad, padded_inner)
-//! digest       = blake3(object)                                                  32 bytes
-//! ```
-//!
-//! `p` is the chunk's plaintext and `c` its [`Class`] byte.
-//!
-//! ## SEALING IS DETERMINISTIC, LENGTH-PADDED AND CLASS-AWARE
-//!
-//! The same plaintext and class under the same vault's keys give the same
-//! name, object and digest, so a chunk is rebuilt from its source rather than
-//! kept, and a resend is byte-identical. Neither `flags` nor `class` appears
-//! in clear on the wire (`"CSB4" ‖ u8(4) ‖ nonce` is the entire 29-byte outer
-//! header), and exact payload lengths are hidden inside Padmé buckets
-//! ([`padme_len`], clamped at [`MAX_INNER_BYTES`] so a full 4 MiB chunk adds
-//! zero padding bytes). Only [`Class::Records`] runs `zstd`; [`Class::Thumbnails`]
-//! and [`Class::Originals`] are already entropy-coded media and never compress.
-//! The nonce is derived from `aad ‖ blake3(padded_inner)` (SIV-style), so no
-//! `(K_obj, nonce)` pair ever meets two inner frames.
-//!
-//! ## EVERY CONSTANT HERE IS A FORMAT DECISION
-//!
-//! The four `derive_key` contexts, the `"obj4"` name preimage, the outer and
-//! inner header layouts, Padmé's floor and cap, the AAD, the nonce derivation,
-//! the 4 MiB chunk, the flag bit and zstd level 3.
-//! `contracts/crypto/sealed4-vectors.json` pins them (`tests/sealed4_vectors.rs`).
-//!
-//! ## WHAT OPENING REFUSES
-//!
-//! [`open`] runs the strict procedure and any failure is [`SealedError::Damaged`]
-//! in one of its named forms: a length other than the reference's or outside
-//! `[MIN_OBJECT_BYTES, MAX_OBJECT_BYTES]`, a digest that is not the object's, a
-//! bad magic or version, a failed AEAD tag over the AAD naming `class` and
-//! `name`, an unknown flag bit, an inner class other than the one asked for, a
-//! compressed media class, a non-canonical Padmé length, any non-zero padding
-//! byte, a nonce other than the one derived from `aad ‖ blake3(padded_inner)`,
-//! a decompression past [`CHUNK_BYTES`], a body flagged compressed that is not
-//! shorter than the plaintext, and a plaintext whose recomputed name is not
-//! the one the object was asked for.
-
 use std::fmt;
 use std::str::FromStr;
 
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::aead::{Aead, AeadInOut, KeyInit, Payload};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
 use zeroize::Zeroize;
 
-/// The format's name, as a vector file spells it.
-pub const FORMAT_NAME: &str = "centraid-sealed/4";
+pub const FORMAT_NAME: &str = "centraid-sealed/5";
 
-/// The four bytes every object starts with.
-pub const MAGIC: [u8; 4] = *b"CSB4";
+pub const MAGIC: [u8; 4] = *b"CSB5";
 
-/// The version byte after the magic.
-pub const VERSION: u8 = 4;
+pub const VERSION: u8 = 5;
 
-/// The clear prefix before the nonce: magic and version (`flags` and `class`
-/// live inside the encrypted inner header).
 pub const HEADER_BYTES: usize = 4 + 1;
 
-/// XChaCha20's nonce.
 pub const NONCE_BYTES: usize = 24;
 
-/// The clear wire header: magic, version and nonce (`29` bytes).
 pub const OUTER_HEADER_BYTES: usize = HEADER_BYTES + NONCE_BYTES;
 
-/// The encrypted inner header: `flags (1) ‖ class (1) ‖ profile (1) ‖ u32be(body.len()) (4)`.
 pub const INNER_HEADER_BYTES: usize = 1 + 1 + 1 + 4;
 
-/// Poly1305's tag.
 pub const TAG_BYTES: usize = 16;
 
-/// **R2: a chunk is at most 4 MiB of plaintext.**
 pub const CHUNK_BYTES: usize = 4 * 1024 * 1024;
 
-/// The largest unsealed inner frame (`7 + CHUNK_BYTES = 4,194,311` bytes).
 pub const MAX_INNER_BYTES: usize = INNER_HEADER_BYTES + CHUNK_BYTES;
 
-/// The smallest Padmé-padded inner frame (`64` bytes).
 pub const MIN_INNER_BYTES: usize = 64;
 
-/// What sealing adds at a full chunk: outer header, inner header and tag (`52` bytes).
 pub const OVERHEAD_BYTES: usize = OUTER_HEADER_BYTES + INNER_HEADER_BYTES + TAG_BYTES;
 
-/// The smallest valid sealed object (`29 + 64 + 16 = 109` bytes).
 pub const MIN_OBJECT_BYTES: usize = OUTER_HEADER_BYTES + MIN_INNER_BYTES + TAG_BYTES;
 
-/// The largest sealed object a 4 MiB chunk makes (`4,194,356` bytes, the gateway's cap).
 pub const MAX_OBJECT_BYTES: usize = CHUNK_BYTES + OVERHEAD_BYTES;
 
-/// Flag bit 0: the body is zstd (`Class::Records` with a zstd encoding profile only).
 pub const FLAG_ZSTD: u8 = 0b0000_0001;
 
-/// zstd level; the crate is pinned exactly so output never drifts for `EncodingProfile::Zstd157L3`.
 pub const ZSTD_LEVEL: i32 = 3;
 
-const ROOT_CONTEXT: &str = "centraid backup v2 root";
-const NAME_CONTEXT: &str = "centraid backup v2 name";
-const OBJECT_CONTEXT: &str = "centraid backup v4 object";
-const NONCE_CONTEXT: &str = "centraid backup v4 nonce";
-const NAME_PREIMAGE: &[u8; 4] = b"obj4";
-const AAD_BYTES: usize = HEADER_BYTES + 1 + 32;
+const ROOT_CONTEXT: &str = "centraid backup v5 root";
+const NAME_CONTEXT: &str = "centraid backup v5 name";
+const OBJECT_CONTEXT: &str = "centraid backup v5 object";
+const NONCE_CONTEXT: &str = "centraid backup v5 nonce";
+const AAD_BYTES: usize = HEADER_BYTES + 32 + 1 + 32;
 
-/// Padmé length padding in `[MIN_INNER_BYTES, MAX_INNER_BYTES]`.
 #[must_use]
 pub fn padme_len(len: usize) -> usize {
     if len <= MIN_INNER_BYTES {
@@ -131,50 +55,48 @@ pub fn padme_len(len: usize) -> usize {
     (len.saturating_add(mask) & !mask).min(MAX_INNER_BYTES)
 }
 
-/// Everything sealing and naming needs, derived from a vault's root key.
 #[derive(Clone)]
 pub struct BackupKeys {
     k_backup: [u8; 32],
     k_name: [u8; 32],
     k_obj: [u8; 32],
     k_nonce: [u8; 32],
+    vault_id: [u8; 32],
 }
 
 impl BackupKeys {
-    /// `K_backup = derive_key("centraid backup v2 root", root_key)`,
-    /// `K_name = derive_key("centraid backup v2 name", K_backup)`,
-    /// `K_obj = derive_key("centraid backup v4 object", K_backup)` and
-    /// `K_nonce = derive_key("centraid backup v4 nonce", K_backup)`.
     #[must_use]
-    pub fn from_root(root_key: &[u8; 32]) -> Self {
+    pub fn from_root(root_key: &[u8; 32], vault_id: &[u8; 32]) -> Self {
         let k_backup = blake3::derive_key(ROOT_CONTEXT, root_key);
         Self {
             k_backup,
             k_name: blake3::derive_key(NAME_CONTEXT, &k_backup),
             k_obj: blake3::derive_key(OBJECT_CONTEXT, &k_backup),
             k_nonce: blake3::derive_key(NONCE_CONTEXT, &k_backup),
+            vault_id: *vault_id,
         }
     }
 
-    /// `K_backup`.
+    #[must_use]
+    pub const fn vault_id(&self) -> &[u8; 32] {
+        &self.vault_id
+    }
+
     #[must_use]
     pub const fn k_backup(&self) -> &[u8; 32] {
         &self.k_backup
     }
 
-    /// `K_name`, the MAC key every name is computed under.
     #[must_use]
     pub const fn k_name(&self) -> &[u8; 32] {
         &self.k_name
     }
 
-    /// `K_obj`, the AEAD key.
     #[must_use]
     pub const fn k_obj(&self) -> &[u8; 32] {
         &self.k_obj
     }
 
-    /// `K_nonce`, the key nonces are derived under.
     #[must_use]
     pub const fn k_nonce(&self) -> &[u8; 32] {
         &self.k_nonce
@@ -196,7 +118,6 @@ impl fmt::Debug for BackupKeys {
     }
 }
 
-/// Parse 64 lowercase hex characters, and nothing else, into 32 bytes.
 fn parse_hex32(text: &str) -> Option<[u8; 32]> {
     if text.len() != 64
         || !text
@@ -213,28 +134,21 @@ fn parse_hex32(text: &str) -> Option<[u8; 32]> {
 macro_rules! hex32 {
     ($type:ident, $what:literal) => {
         impl $type {
-            /// The raw bytes.
             #[must_use]
             pub const fn as_bytes(&self) -> &[u8; 32] {
                 &self.0
             }
 
-            /// Adopt raw bytes.
             #[must_use]
             pub const fn from_bytes(bytes: [u8; 32]) -> Self {
                 Self(bytes)
             }
 
-            /// 64 lowercase hex characters.
             #[must_use]
             pub fn to_hex(&self) -> String {
                 hex::encode(self.0)
             }
 
-            /// Parse 64 lowercase hex characters.
-            ///
-            /// # Errors
-            /// [`SealedError::NotHex`] for anything else.
             pub fn from_hex(text: &str) -> Result<Self, SealedError> {
                 parse_hex32(text)
                     .map(Self)
@@ -277,56 +191,75 @@ macro_rules! hex32 {
     };
 }
 
-/// An object's name: `blake3_keyed(K_name, "obj4" ‖ c ‖ p)`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Name([u8; 32]);
 hex32!(Name, "an object name");
 
-/// `h`: the BLAKE3 of a whole file's plaintext (a content hash). Never leaves
-/// the phone in the clear; it is a field of a sealed tree node.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PlaintextHash([u8; 32]);
 hex32!(PlaintextHash, "a plaintext hash");
 
 impl PlaintextHash {
-    /// The BLAKE3 of `bytes`.
     #[must_use]
     pub fn of(bytes: &[u8]) -> Self {
         Self(*blake3::hash(bytes).as_bytes())
     }
 }
 
-/// The transport digest: BLAKE3 of an object's sealed bytes, which the
-/// gateway verifies on arrival and stores.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Digest([u8; 32]);
 hex32!(Digest, "a digest");
 
 impl Digest {
-    /// The BLAKE3 of `sealed`.
     #[must_use]
     pub fn of(sealed: &[u8]) -> Self {
         Self(*blake3::hash(sealed).as_bytes())
     }
 }
 
-/// What kind of bytes a chunk holds, which is also which phase of a backup
-/// owes it (spec §3, R3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Class {
-    /// Tree nodes, vault ranges, the directory: what opens the vault.
     Records,
-    /// Derivative chunks: what makes the library browsable.
     Thumbnails,
-    /// Original chunks.
     Originals,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum KindTag {
+    RecordsNode = 1,
+    BlobChunk = 2,
+    BlobManifest = 3,
+}
+
+impl KindTag {
+    #[must_use]
+    pub const fn byte(self) -> u8 {
+        self as u8
+    }
+
+    #[must_use]
+    pub const fn from_byte(value: u8) -> Option<Self> {
+        match value {
+            1 => Some(Self::RecordsNode),
+            2 => Some(Self::BlobChunk),
+            3 => Some(Self::BlobManifest),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn for_class(class: Class) -> Self {
+        match class {
+            Class::Records => Self::RecordsNode,
+            Class::Thumbnails | Class::Originals => Self::BlobChunk,
+        }
+    }
+}
+
 impl Class {
-    /// Every class, in restore order.
     pub const ALL: [Self; 3] = [Self::Records, Self::Thumbnails, Self::Originals];
 
-    /// The class byte.
     #[must_use]
     pub const fn byte(self) -> u8 {
         match self {
@@ -336,7 +269,6 @@ impl Class {
         }
     }
 
-    /// The class a byte names.
     #[must_use]
     pub const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
@@ -348,25 +280,18 @@ impl Class {
     }
 }
 
-/// Explicit encoding profile bound into object naming, the inner frame, and [`Ref`]
-/// so future encoder upgrades get a distinct object-name namespace and older checkpoints
-/// remain byte-for-byte repairable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EncodingProfile {
-    /// Uncompressed plaintext (`flags = 0x00`).
     Raw = 0,
-    /// Pinned `zstd 1.5.7` level 3 when strictly shorter (`Class::Records` only).
     Zstd157L3 = 1,
 }
 
 impl EncodingProfile {
-    /// Wire byte representation.
     #[must_use]
     pub const fn byte(self) -> u8 {
         self as u8
     }
 
-    /// Decode a wire byte.
     #[must_use]
     pub const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
@@ -376,7 +301,6 @@ impl EncodingProfile {
         }
     }
 
-    /// Default encoding profile for newly sealed chunks of `class`.
     #[must_use]
     pub const fn default_for(class: Class) -> Self {
         match class {
@@ -386,23 +310,82 @@ impl EncodingProfile {
     }
 }
 
-/// A reference to one stored object (spec §2):
-/// `{name: 32, digest: 32, len: u32 (sealed length), class: u8, profile: u8}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Ref {
     pub name: Name,
     pub digest: Digest,
-    /// The sealed object's length.
     pub len: u32,
     pub class: Class,
     pub profile: EncodingProfile,
 }
 
-/// A ref's encoding: 32 + 32 + 4 + 1 + 1.
 pub const REF_BYTES: usize = 70;
 
+pub const RECORDS_REF_BYTES: usize = 69;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RecordsRef {
+    pub name: Name,
+    pub digest: Digest,
+    pub len: u32,
+    pub profile: EncodingProfile,
+}
+
+impl RecordsRef {
+    #[must_use]
+    pub fn encode(&self) -> [u8; RECORDS_REF_BYTES] {
+        let mut bytes = [0; RECORDS_REF_BYTES];
+        bytes[..32].copy_from_slice(self.name.as_bytes());
+        bytes[32..64].copy_from_slice(self.digest.as_bytes());
+        bytes[64..68].copy_from_slice(&self.len.to_be_bytes());
+        bytes[68] = self.profile.byte();
+        bytes
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, SealedError> {
+        let bytes: &[u8; RECORDS_REF_BYTES] = bytes.try_into().map_err(|_| SealedError::BadRef)?;
+        let len = u32::from_be_bytes(bytes[64..68].try_into().map_err(|_| SealedError::BadRef)?);
+        if !(MIN_OBJECT_BYTES..=MAX_OBJECT_BYTES).contains(&(len as usize)) {
+            return Err(SealedError::BadRef);
+        }
+        Ok(Self {
+            name: Name(bytes[..32].try_into().map_err(|_| SealedError::BadRef)?),
+            digest: Digest(bytes[32..64].try_into().map_err(|_| SealedError::BadRef)?),
+            len,
+            profile: EncodingProfile::from_byte(bytes[68]).ok_or(SealedError::BadRef)?,
+        })
+    }
+}
+
+impl From<RecordsRef> for Ref {
+    fn from(value: RecordsRef) -> Self {
+        Self {
+            name: value.name,
+            digest: value.digest,
+            len: value.len,
+            class: Class::Records,
+            profile: value.profile,
+        }
+    }
+}
+
+impl TryFrom<Ref> for RecordsRef {
+    type Error = SealedError;
+
+    fn try_from(value: Ref) -> Result<Self, Self::Error> {
+        if value.class != Class::Records {
+            return Err(SealedError::BadRef);
+        }
+        Ok(Self {
+            name: value.name,
+            digest: value.digest,
+            len: value.len,
+            profile: value.profile,
+        })
+    }
+}
+
 impl Ref {
-    /// The 70-byte encoding.
     #[must_use]
     pub fn encode(&self) -> [u8; REF_BYTES] {
         let mut out = [0_u8; REF_BYTES];
@@ -414,10 +397,6 @@ impl Ref {
         out
     }
 
-    /// Read a ref back.
-    ///
-    /// # Errors
-    /// [`SealedError::BadRef`] for a wrong length, unknown class, or unknown profile.
     pub fn decode(bytes: &[u8]) -> Result<Self, SealedError> {
         let bytes: &[u8; REF_BYTES] = bytes.try_into().map_err(|_| SealedError::BadRef)?;
         let mut name = [0_u8; 32];
@@ -441,9 +420,9 @@ impl Ref {
     }
 }
 
-/// One sealed chunk.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Sealed {
+    pub kind: KindTag,
     pub name: Name,
     pub digest: Digest,
     pub class: Class,
@@ -466,7 +445,13 @@ impl fmt::Debug for Sealed {
 }
 
 impl Sealed {
-    /// The reference to this object.
+    pub fn records_reference(&self) -> Result<RecordsRef, SealedError> {
+        if self.kind != KindTag::RecordsNode {
+            return Err(SealedError::BadRef);
+        }
+        RecordsRef::try_from(self.reference())
+    }
+
     #[must_use]
     pub fn reference(&self) -> Ref {
         Ref {
@@ -479,23 +464,360 @@ impl Sealed {
     }
 }
 
-/// What sealing and opening refuse.
 #[derive(Debug, thiserror::Error)]
 pub enum SealedError {
     #[error("a chunk is at most {CHUNK_BYTES} bytes; this one is {0}")]
     TooLarge(usize),
     #[error("{what} is not 64 lowercase hex characters")]
     NotHex { what: &'static str },
-    #[error("a reference is 70 bytes of a known class and encoding profile")]
+    #[error("the object reference is malformed")]
     BadRef,
-    /// **The one refusal of opening**, with the check that found it.
     #[error("the object is damaged: {0}")]
     Damaged(&'static str),
     #[error("the cipher refused to seal")]
     Seal,
+    #[error("the owned chunk needs {required} bytes of capacity; it has {capacity}")]
+    InsufficientCapacity { required: usize, capacity: usize },
 }
 
-/// `name = blake3_keyed(K_name, "obj4" ‖ c ‖ profile ‖ p)`.
+#[must_use]
+pub fn chunk_name(keys: &BackupKeys, chunk_hash: &PlaintextHash) -> Name {
+    hashed_name(keys, b"csb5-chunk", chunk_hash)
+}
+
+#[must_use]
+pub fn manifest_name(keys: &BackupKeys, blob_hash: &PlaintextHash) -> Name {
+    hashed_name(keys, b"csb5-manifest", blob_hash)
+}
+
+fn hashed_name(keys: &BackupKeys, domain: &[u8], hash: &PlaintextHash) -> Name {
+    let mut hasher = blake3::Hasher::new_keyed(keys.k_name());
+    hasher.update(domain);
+    hasher.update(hash.as_bytes());
+    Name(*hasher.finalize().as_bytes())
+}
+
+pub const MANIFEST_HEADER_BYTES: usize = 4 + 32 + 8 + 4;
+pub const MAX_MANIFEST_CHUNKS: usize = (CHUNK_BYTES - MANIFEST_HEADER_BYTES) / 32;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlobManifest {
+    pub blob_hash: PlaintextHash,
+    pub total_size: u64,
+    pub chunk_hashes: Vec<PlaintextHash>,
+}
+
+impl BlobManifest {
+    pub fn validate(&self) -> Result<(), SealedError> {
+        let chunk_bytes = CHUNK_BYTES as u64;
+        let count = self.total_size.div_ceil(chunk_bytes);
+        if self.total_size <= chunk_bytes
+            || self.chunk_hashes.len() > MAX_MANIFEST_CHUNKS
+            || u64::try_from(self.chunk_hashes.len()).ok() != Some(count)
+        {
+            return Err(SealedError::Damaged(
+                "the blob manifest size and chunk count disagree",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, SealedError> {
+        self.validate()?;
+        let mut bytes = Vec::with_capacity(MANIFEST_HEADER_BYTES + 32 * self.chunk_hashes.len());
+        self.append_body(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    fn append_body(&self, bytes: &mut Vec<u8>) -> Result<(), SealedError> {
+        bytes.extend_from_slice(b"CBM1");
+        bytes.extend_from_slice(self.blob_hash.as_bytes());
+        bytes.extend_from_slice(&self.total_size.to_be_bytes());
+        bytes.extend_from_slice(
+            &u32::try_from(self.chunk_hashes.len())
+                .map_err(|_| SealedError::TooLarge(self.chunk_hashes.len()))?
+                .to_be_bytes(),
+        );
+        for hash in &self.chunk_hashes {
+            bytes.extend_from_slice(hash.as_bytes());
+        }
+        Ok(())
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, SealedError> {
+        if bytes.len() < MANIFEST_HEADER_BYTES
+            || bytes.len() > CHUNK_BYTES
+            || &bytes[..4] != b"CBM1"
+        {
+            return Err(SealedError::Damaged("the blob manifest header is wrong"));
+        }
+        let count =
+            u32::from_be_bytes(bytes[44..48].try_into().map_err(|_| SealedError::BadRef)?) as usize;
+        if count > MAX_MANIFEST_CHUNKS || bytes.len() != MANIFEST_HEADER_BYTES + count * 32 {
+            return Err(SealedError::Damaged("the blob manifest length is wrong"));
+        }
+        let manifest = Self {
+            blob_hash: PlaintextHash(bytes[4..36].try_into().map_err(|_| SealedError::BadRef)?),
+            total_size: u64::from_be_bytes(
+                bytes[36..44].try_into().map_err(|_| SealedError::BadRef)?,
+            ),
+            chunk_hashes: bytes[48..]
+                .chunks_exact(32)
+                .map(|hash| {
+                    hash.try_into()
+                        .map(PlaintextHash)
+                        .map_err(|_| SealedError::BadRef)
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        };
+        manifest.validate()?;
+        Ok(manifest)
+    }
+}
+
+pub fn seal_records(keys: &BackupKeys, plaintext: &[u8]) -> Result<Sealed, SealedError> {
+    seal(keys, Class::Records, plaintext)
+}
+
+pub fn open_records(
+    keys: &BackupKeys,
+    reference: &RecordsRef,
+    object: &[u8],
+) -> Result<Vec<u8>, SealedError> {
+    open(keys, &(*reference).into(), object)
+}
+
+pub fn open_records_named_owned(
+    keys: &BackupKeys,
+    name: &Name,
+    object: Vec<u8>,
+    max_plaintext: usize,
+) -> Result<Vec<u8>, SealedError> {
+    records_bound(&object, max_plaintext)?;
+    open_kind_owned_bounded(
+        keys,
+        name,
+        KindTag::RecordsNode,
+        None,
+        object,
+        max_plaintext,
+    )
+}
+
+pub fn open_records_owned_bounded(
+    keys: &BackupKeys,
+    reference: &RecordsRef,
+    object: Vec<u8>,
+    max_plaintext: usize,
+) -> Result<Vec<u8>, SealedError> {
+    records_bound(&object, max_plaintext)?;
+    outer_nonce(&object, Some(&reference.digest), Some(reference.len))?;
+    open_kind_owned_bounded(
+        keys,
+        &reference.name,
+        KindTag::RecordsNode,
+        Some(reference.profile),
+        object,
+        max_plaintext,
+    )
+}
+
+fn records_bound(object: &[u8], max_plaintext: usize) -> Result<(), SealedError> {
+    if max_plaintext > CHUNK_BYTES {
+        return Err(SealedError::BadRef);
+    }
+    let max_object = padme_len(INNER_HEADER_BYTES + max_plaintext) + OUTER_HEADER_BYTES + TAG_BYTES;
+    if object.len() > max_object {
+        return Err(SealedError::Damaged(
+            "its records object exceeds the node bound",
+        ));
+    }
+    Ok(())
+}
+
+pub fn seal_blob_chunk(keys: &BackupKeys, plaintext: &[u8]) -> Result<Sealed, SealedError> {
+    seal(keys, Class::Originals, plaintext)
+}
+
+pub fn seal_blob_chunk_owned(
+    keys: &BackupKeys,
+    mut plaintext: Vec<u8>,
+) -> Result<Sealed, SealedError> {
+    if plaintext.len() > CHUNK_BYTES {
+        return Err(SealedError::TooLarge(plaintext.len()));
+    }
+    let len = plaintext.len();
+    let padded_len = padme_len(INNER_HEADER_BYTES + len);
+    let required = padded_len + OUTER_HEADER_BYTES + TAG_BYTES;
+    if plaintext.capacity() < required {
+        return Err(SealedError::InsufficientCapacity {
+            required,
+            capacity: plaintext.capacity(),
+        });
+    }
+    let name = chunk_name(keys, &PlaintextHash::of(&plaintext));
+    plaintext.resize(padded_len, 0);
+    plaintext.copy_within(..len, INNER_HEADER_BYTES);
+    plaintext[0] = 0;
+    plaintext[1] = KindTag::BlobChunk.byte();
+    plaintext[2] = EncodingProfile::Raw.byte();
+    plaintext[3..INNER_HEADER_BYTES].copy_from_slice(&(len as u32).to_be_bytes());
+    let aad = aad_of(keys, KindTag::BlobChunk.byte(), &name);
+    let nonce = nonce_of(keys, &aad, &plaintext);
+    let object = encrypt_padded_inner(keys, &aad, nonce, plaintext)?;
+    Ok(Sealed {
+        name,
+        digest: Digest::of(&object),
+        class: Class::Originals,
+        kind: KindTag::BlobChunk,
+        profile: EncodingProfile::Raw,
+        flags: 0,
+        object,
+    })
+}
+
+pub fn open_blob_chunk(
+    keys: &BackupKeys,
+    expected_hash: &PlaintextHash,
+    object: &[u8],
+) -> Result<Vec<u8>, SealedError> {
+    let plaintext = open_kind_checked(
+        keys,
+        &chunk_name(keys, expected_hash),
+        KindTag::BlobChunk,
+        Some(EncodingProfile::Raw),
+        None,
+        None,
+        object,
+    )?;
+    if PlaintextHash::of(&plaintext) != *expected_hash {
+        return Err(SealedError::Damaged(
+            "the chunk hash is not the one asked for",
+        ));
+    }
+    Ok(plaintext)
+}
+
+pub fn open_blob_chunk_owned(
+    keys: &BackupKeys,
+    expected_hash: &PlaintextHash,
+    object: Vec<u8>,
+) -> Result<Vec<u8>, SealedError> {
+    let plaintext = open_kind_owned(
+        keys,
+        &chunk_name(keys, expected_hash),
+        KindTag::BlobChunk,
+        Some(EncodingProfile::Raw),
+        object,
+    )?;
+    if PlaintextHash::of(&plaintext) != *expected_hash {
+        return Err(SealedError::Damaged(
+            "the chunk hash is not the one asked for",
+        ));
+    }
+    Ok(plaintext)
+}
+
+pub fn seal_blob_manifest(
+    keys: &BackupKeys,
+    manifest: &BlobManifest,
+) -> Result<Sealed, SealedError> {
+    let (name, inner) = manifest_inner(keys, manifest)?;
+    seal_manifest_inner(keys, name, inner)
+}
+
+pub fn seal_blob_manifest_owned(
+    keys: &BackupKeys,
+    manifest: BlobManifest,
+) -> Result<Sealed, SealedError> {
+    let (name, inner) = manifest_inner(keys, &manifest)?;
+    drop(manifest);
+    seal_manifest_inner(keys, name, inner)
+}
+
+fn manifest_inner(
+    keys: &BackupKeys,
+    manifest: &BlobManifest,
+) -> Result<(Name, Vec<u8>), SealedError> {
+    manifest.validate()?;
+    let name = manifest_name(keys, &manifest.blob_hash);
+    let body_len = MANIFEST_HEADER_BYTES + 32 * manifest.chunk_hashes.len();
+    let padded_len = padme_len(INNER_HEADER_BYTES + body_len);
+    let mut inner = Vec::with_capacity(padded_len + OUTER_HEADER_BYTES + TAG_BYTES);
+    inner.resize(INNER_HEADER_BYTES, 0);
+    inner[1] = KindTag::BlobManifest.byte();
+    inner[2] = EncodingProfile::Raw.byte();
+    inner[3..INNER_HEADER_BYTES].copy_from_slice(&(body_len as u32).to_be_bytes());
+    manifest.append_body(&mut inner)?;
+    inner.resize(padded_len, 0);
+    Ok((name, inner))
+}
+
+fn seal_manifest_inner(
+    keys: &BackupKeys,
+    name: Name,
+    inner: Vec<u8>,
+) -> Result<Sealed, SealedError> {
+    let aad = aad_of(keys, KindTag::BlobManifest.byte(), &name);
+    let nonce = nonce_of(keys, &aad, &inner);
+    let object = encrypt_padded_inner(keys, &aad, nonce, inner)?;
+    Ok(Sealed {
+        name,
+        digest: Digest::of(&object),
+        class: Class::Originals,
+        kind: KindTag::BlobManifest,
+        profile: EncodingProfile::Raw,
+        flags: 0,
+        object,
+    })
+}
+
+pub fn open_blob_manifest(
+    keys: &BackupKeys,
+    expected_hash: &PlaintextHash,
+    total_size: u64,
+    object: &[u8],
+) -> Result<BlobManifest, SealedError> {
+    let body = open_kind_checked(
+        keys,
+        &manifest_name(keys, expected_hash),
+        KindTag::BlobManifest,
+        Some(EncodingProfile::Raw),
+        None,
+        None,
+        object,
+    )?;
+    let manifest = BlobManifest::decode(&body)?;
+    if manifest.blob_hash != *expected_hash || manifest.total_size != total_size {
+        return Err(SealedError::Damaged(
+            "the manifest is not the blob asked for",
+        ));
+    }
+    Ok(manifest)
+}
+
+pub fn open_blob_manifest_owned(
+    keys: &BackupKeys,
+    expected_hash: &PlaintextHash,
+    total_size: u64,
+    object: Vec<u8>,
+) -> Result<BlobManifest, SealedError> {
+    let body = open_kind_owned(
+        keys,
+        &manifest_name(keys, expected_hash),
+        KindTag::BlobManifest,
+        Some(EncodingProfile::Raw),
+        object,
+    )?;
+    let manifest = BlobManifest::decode(&body)?;
+    if manifest.blob_hash != *expected_hash || manifest.total_size != total_size {
+        return Err(SealedError::Damaged(
+            "the manifest is not the blob asked for",
+        ));
+    }
+    Ok(manifest)
+}
+
 #[must_use]
 pub fn name_of_with_profile(
     keys: &BackupKeys,
@@ -504,24 +826,27 @@ pub fn name_of_with_profile(
     plaintext: &[u8],
 ) -> Name {
     let mut hasher = blake3::Hasher::new_keyed(keys.k_name());
-    hasher.update(NAME_PREIMAGE);
-    hasher.update(&[class.byte(), profile.byte()]);
-    hasher.update(plaintext);
+    if class != Class::Records {
+        return chunk_name(keys, &PlaintextHash::of(plaintext));
+    }
+    hasher.update(b"csb5-node");
+    hasher.update(&[profile.byte()]);
+    hasher.update(blake3::hash(plaintext).as_bytes());
     Name(*hasher.finalize().as_bytes())
 }
 
-/// `name = blake3_keyed(K_name, "obj4" ‖ c ‖ default_profile(c) ‖ p)`.
 #[must_use]
 pub fn name_of(keys: &BackupKeys, class: Class, plaintext: &[u8]) -> Name {
     name_of_with_profile(keys, class, EncodingProfile::default_for(class), plaintext)
 }
 
-fn aad_of(class: u8, name: &Name) -> [u8; AAD_BYTES] {
+fn aad_of(keys: &BackupKeys, kind: u8, name: &Name) -> [u8; AAD_BYTES] {
     let mut aad = [0_u8; AAD_BYTES];
     aad[..4].copy_from_slice(&MAGIC);
     aad[4] = VERSION;
-    aad[5] = class;
-    aad[6..].copy_from_slice(name.as_bytes());
+    aad[5..37].copy_from_slice(keys.vault_id());
+    aad[37] = kind;
+    aad[38..].copy_from_slice(name.as_bytes());
     aad
 }
 
@@ -550,7 +875,8 @@ fn build_padded_inner(
     if padded_len < inner_len {
         return Err(SealedError::Seal);
     }
-    let mut padded_inner = vec![0_u8; padded_len];
+    let mut padded_inner = Vec::with_capacity(padded_len + OUTER_HEADER_BYTES + TAG_BYTES);
+    padded_inner.resize(padded_len, 0);
     padded_inner[0] = flags;
     padded_inner[1] = inner_class;
     padded_inner[2] = inner_profile;
@@ -559,32 +885,37 @@ fn build_padded_inner(
     Ok(padded_inner)
 }
 
+#[cfg(test)]
 fn encrypt_inner_with_nonce(
     keys: &BackupKeys,
     aad: &[u8; AAD_BYTES],
     nonce: [u8; NONCE_BYTES],
     padded_inner: &[u8],
 ) -> Result<Vec<u8>, SealedError> {
-    let cipher = XChaCha20Poly1305::new(&Key::from(*keys.k_obj()));
-    let sealed = cipher
-        .encrypt(
-            &XNonce::from(nonce),
-            Payload {
-                msg: padded_inner,
-                aad,
-            },
-        )
-        .map_err(|_| SealedError::Seal)?;
-    let mut object = Vec::with_capacity(OUTER_HEADER_BYTES + sealed.len());
-    object.extend_from_slice(&MAGIC);
-    object.push(VERSION);
-    object.extend_from_slice(&nonce);
-    object.extend_from_slice(&sealed);
-    Ok(object)
+    let mut inner = Vec::with_capacity(padded_inner.len() + OUTER_HEADER_BYTES + TAG_BYTES);
+    inner.extend_from_slice(padded_inner);
+    encrypt_padded_inner(keys, aad, nonce, inner)
 }
 
-/// Frame `body` as an object under `name`, `flags`, `class` and `profile`: the part of
-/// sealing after the body is chosen.
+fn encrypt_padded_inner(
+    keys: &BackupKeys,
+    aad: &[u8; AAD_BYTES],
+    nonce: [u8; NONCE_BYTES],
+    mut inner: Vec<u8>,
+) -> Result<Vec<u8>, SealedError> {
+    let cipher = XChaCha20Poly1305::new(&Key::from(*keys.k_obj()));
+    cipher
+        .encrypt_in_place(&XNonce::from(nonce), aad, &mut inner)
+        .map_err(|_| SealedError::Seal)?;
+    let ciphertext_len = inner.len();
+    inner.resize(ciphertext_len + OUTER_HEADER_BYTES, 0);
+    inner.copy_within(..ciphertext_len, OUTER_HEADER_BYTES);
+    inner[..4].copy_from_slice(&MAGIC);
+    inner[4] = VERSION;
+    inner[HEADER_BYTES..OUTER_HEADER_BYTES].copy_from_slice(&nonce);
+    Ok(inner)
+}
+
 fn frame(
     keys: &BackupKeys,
     name: &Name,
@@ -597,17 +928,11 @@ fn frame(
         .checked_add(body.len())
         .ok_or(SealedError::TooLarge(body.len()))?;
     let padded_inner = build_padded_inner(flags, class, profile, body, padme_len(inner_len))?;
-    let aad = aad_of(class, name);
+    let aad = aad_of(keys, class, name);
     let nonce = nonce_of(keys, &aad, &padded_inner);
-    encrypt_inner_with_nonce(keys, &aad, nonce, &padded_inner)
+    encrypt_padded_inner(keys, &aad, nonce, padded_inner)
 }
 
-/// Seal one chunk under an explicit [`EncodingProfile`], enabling byte-exact repair of
-/// historical checkpoints across encoder generations.
-///
-/// # Errors
-/// [`SealedError::TooLarge`] past [`CHUNK_BYTES`], or [`SealedError::Seal`] if a media
-/// class is paired with a compressed profile.
 pub fn seal_with_profile(
     keys: &BackupKeys,
     class: Class,
@@ -634,21 +959,19 @@ pub fn seal_with_profile(
         Some(shorter) => (FLAG_ZSTD, shorter),
         None => (0, plaintext),
     };
-    let object = frame(keys, &name, flags, class.byte(), profile.byte(), body)?;
+    let kind = KindTag::for_class(class);
+    let object = frame(keys, &name, flags, kind.byte(), profile.byte(), body)?;
     Ok(Sealed {
         name,
         digest: Digest::of(&object),
         class,
+        kind,
         profile,
         flags,
         object,
     })
 }
 
-/// Recover a records reference when the checkpoint stores only the keyed name.
-///
-/// # Errors
-/// Returns `Damaged` when no supported encoding names these bytes.
 pub fn records_ref(keys: &BackupKeys, name: &Name, plaintext: &[u8]) -> Result<Ref, SealedError> {
     let profile = [EncodingProfile::Zstd157L3, EncodingProfile::Raw]
         .into_iter()
@@ -659,27 +982,15 @@ pub fn records_ref(keys: &BackupKeys, name: &Name, plaintext: &[u8]) -> Result<R
     Ok(seal_with_profile(keys, Class::Records, profile, plaintext)?.reference())
 }
 
-/// Seal one chunk using [`EncodingProfile::default_for`] its class.
-///
-/// # Errors
-/// [`SealedError::TooLarge`] past [`CHUNK_BYTES`].
 pub fn seal(keys: &BackupKeys, class: Class, plaintext: &[u8]) -> Result<Sealed, SealedError> {
     seal_with_profile(keys, class, EncodingProfile::default_for(class), plaintext)
 }
 
-/// Open an object **strictly**, optionally asserting an expected [`EncodingProfile`].
-///
-/// # Errors
-/// [`SealedError::Damaged`] for any mismatch.
-pub fn open_checked_with_profile(
-    keys: &BackupKeys,
-    name: &Name,
-    class: Class,
-    expected_profile: Option<EncodingProfile>,
+fn outer_nonce(
+    object: &[u8],
     digest: Option<&Digest>,
     len: Option<u32>,
-    object: &[u8],
-) -> Result<Vec<u8>, SealedError> {
+) -> Result<[u8; NONCE_BYTES], SealedError> {
     if let Some(len) = len
         && usize::try_from(len).ok() != Some(object.len())
     {
@@ -697,12 +1008,25 @@ pub fn open_checked_with_profile(
         return Err(SealedError::Damaged("the magic is wrong"));
     }
     if object[4] != VERSION {
-        return Err(SealedError::Damaged("the version is not 4"));
+        return Err(SealedError::Damaged("the version is not 5"));
     }
     let nonce: [u8; NONCE_BYTES] = object[HEADER_BYTES..OUTER_HEADER_BYTES]
         .try_into()
         .map_err(|_| SealedError::Damaged("its nonce is cut short"))?;
-    let aad = aad_of(class.byte(), name);
+    Ok(nonce)
+}
+
+fn open_kind_checked(
+    keys: &BackupKeys,
+    name: &Name,
+    kind: KindTag,
+    expected_profile: Option<EncodingProfile>,
+    digest: Option<&Digest>,
+    len: Option<u32>,
+    object: &[u8],
+) -> Result<Vec<u8>, SealedError> {
+    let nonce = outer_nonce(object, digest, len)?;
+    let aad = aad_of(keys, kind.byte(), name);
     let cipher = XChaCha20Poly1305::new(&Key::from(*keys.k_obj()));
     let padded_inner = cipher
         .decrypt(
@@ -713,6 +1037,63 @@ pub fn open_checked_with_profile(
             },
         )
         .map_err(|_| SealedError::Damaged("it does not open"))?;
+    open_inner(
+        keys,
+        name,
+        kind,
+        expected_profile,
+        nonce,
+        padded_inner,
+        CHUNK_BYTES,
+    )
+}
+
+fn open_kind_owned(
+    keys: &BackupKeys,
+    name: &Name,
+    kind: KindTag,
+    expected_profile: Option<EncodingProfile>,
+    object: Vec<u8>,
+) -> Result<Vec<u8>, SealedError> {
+    open_kind_owned_bounded(keys, name, kind, expected_profile, object, CHUNK_BYTES)
+}
+
+fn open_kind_owned_bounded(
+    keys: &BackupKeys,
+    name: &Name,
+    kind: KindTag,
+    expected_profile: Option<EncodingProfile>,
+    mut object: Vec<u8>,
+    max_plaintext: usize,
+) -> Result<Vec<u8>, SealedError> {
+    let nonce = outer_nonce(&object, None, None)?;
+    let aad = aad_of(keys, kind.byte(), name);
+    let ciphertext_len = object.len() - OUTER_HEADER_BYTES;
+    object.copy_within(OUTER_HEADER_BYTES.., 0);
+    object.truncate(ciphertext_len);
+    XChaCha20Poly1305::new(&Key::from(*keys.k_obj()))
+        .decrypt_in_place(&XNonce::from(nonce), &aad, &mut object)
+        .map_err(|_| SealedError::Damaged("it does not open"))?;
+    open_inner(
+        keys,
+        name,
+        kind,
+        expected_profile,
+        nonce,
+        object,
+        max_plaintext,
+    )
+}
+
+fn open_inner(
+    keys: &BackupKeys,
+    name: &Name,
+    kind: KindTag,
+    expected_profile: Option<EncodingProfile>,
+    nonce: [u8; NONCE_BYTES],
+    mut padded_inner: Vec<u8>,
+    max_plaintext: usize,
+) -> Result<Vec<u8>, SealedError> {
     if padded_inner.len() < MIN_INNER_BYTES || padded_inner.len() > MAX_INNER_BYTES {
         return Err(SealedError::Damaged("its inner length is out of bounds"));
     }
@@ -728,7 +1109,7 @@ pub fn open_checked_with_profile(
     if flags & !FLAG_ZSTD != 0 {
         return Err(SealedError::Damaged("it sets an unknown flag"));
     }
-    if inner_class != class.byte() {
+    if inner_class != kind.byte() {
         return Err(SealedError::Damaged("its class is not the one asked for"));
     }
     if let Some(expected) = expected_profile
@@ -738,7 +1119,8 @@ pub fn open_checked_with_profile(
             "its encoding profile is not the reference's",
         ));
     }
-    if class != Class::Records && (flags & FLAG_ZSTD != 0 || inner_profile != EncodingProfile::Raw)
+    if kind != KindTag::RecordsNode
+        && (flags & FLAG_ZSTD != 0 || inner_profile != EncodingProfile::Raw)
     {
         return Err(SealedError::Damaged("media classes are never compressed"));
     }
@@ -753,24 +1135,49 @@ pub fn open_checked_with_profile(
     if body_len > CHUNK_BYTES || inner_len > padded_inner.len() {
         return Err(SealedError::Damaged("its body length cannot fit"));
     }
+    if flags & FLAG_ZSTD == 0 && body_len > max_plaintext {
+        return Err(SealedError::Damaged("its plaintext exceeds the node bound"));
+    }
     if padded_inner.len() != padme_len(inner_len) {
         return Err(SealedError::Damaged("its padding length is not canonical"));
     }
     if !padded_inner[inner_len..].iter().all(|&byte| byte == 0) {
         return Err(SealedError::Damaged("its padding is not zero"));
     }
+    let aad = aad_of(keys, kind.byte(), name);
     if nonce != nonce_of(keys, &aad, &padded_inner) {
         return Err(SealedError::Damaged("its nonce is not the derived one"));
     }
-    let body = &padded_inner[INNER_HEADER_BYTES..inner_len];
     let plaintext = if flags & FLAG_ZSTD == 0 {
-        body.to_vec()
+        if kind == KindTag::RecordsNode && inner_profile == EncodingProfile::Zstd157L3 {
+            let canonical =
+                zstd::bulk::compress(&padded_inner[INNER_HEADER_BYTES..inner_len], ZSTD_LEVEL)
+                    .map_err(|_| {
+                        SealedError::Damaged("its records encoding could not be checked")
+                    })?;
+            if canonical.len() < body_len {
+                return Err(SealedError::Damaged(
+                    "its records compression is not canonical",
+                ));
+            }
+        }
+        padded_inner.copy_within(INNER_HEADER_BYTES..inner_len, 0);
+        padded_inner.truncate(body_len);
+        padded_inner
     } else {
-        let mut plain = zstd::bulk::decompress(body, CHUNK_BYTES)
+        let body = &padded_inner[INNER_HEADER_BYTES..inner_len];
+        let mut plain = zstd::bulk::decompress(body, max_plaintext)
             .map_err(|_| SealedError::Damaged("its body does not decompress within a chunk"))?;
         if body.len() >= plain.len() {
             return Err(SealedError::Damaged(
                 "it is flagged compressed but is not shorter",
+            ));
+        }
+        let canonical = zstd::bulk::compress(&plain, ZSTD_LEVEL)
+            .map_err(|_| SealedError::Damaged("its records encoding could not be checked"))?;
+        if canonical != body {
+            return Err(SealedError::Damaged(
+                "its records compression is not canonical",
             ));
         }
         plain.shrink_to_fit();
@@ -779,16 +1186,39 @@ pub fn open_checked_with_profile(
     if plaintext.len() > CHUNK_BYTES {
         return Err(SealedError::Damaged("it is larger than a chunk"));
     }
-    if name_of_with_profile(keys, class, inner_profile, &plaintext) != *name {
+    let expected_name = match kind {
+        KindTag::RecordsNode => {
+            name_of_with_profile(keys, Class::Records, inner_profile, &plaintext)
+        }
+        KindTag::BlobChunk => chunk_name(keys, &PlaintextHash::of(&plaintext)),
+        KindTag::BlobManifest => manifest_name(keys, &BlobManifest::decode(&plaintext)?.blob_hash),
+    };
+    if expected_name != *name {
         return Err(SealedError::Damaged("its plaintext is not the one named"));
     }
     Ok(plaintext)
 }
 
-/// Open an object **strictly** by name and class (e.g. a head's root).
-///
-/// # Errors
-/// [`SealedError::Damaged`] for any mismatch.
+pub fn open_checked_with_profile(
+    keys: &BackupKeys,
+    name: &Name,
+    class: Class,
+    expected_profile: Option<EncodingProfile>,
+    digest: Option<&Digest>,
+    len: Option<u32>,
+    object: &[u8],
+) -> Result<Vec<u8>, SealedError> {
+    open_kind_checked(
+        keys,
+        name,
+        KindTag::for_class(class),
+        expected_profile,
+        digest,
+        len,
+        object,
+    )
+}
+
 pub fn open_checked(
     keys: &BackupKeys,
     name: &Name,
@@ -800,10 +1230,6 @@ pub fn open_checked(
     open_checked_with_profile(keys, name, class, None, digest, len, object)
 }
 
-/// [`open_checked_with_profile`] against a reference.
-///
-/// # Errors
-/// [`SealedError::Damaged`].
 pub fn open(keys: &BackupKeys, reference: &Ref, object: &[u8]) -> Result<Vec<u8>, SealedError> {
     open_checked_with_profile(
         keys,
@@ -816,8 +1242,6 @@ pub fn open(keys: &BackupKeys, reference: &Ref, object: &[u8]) -> Result<Vec<u8>
     )
 }
 
-/// Seal with chosen flags, class, and body, for tests that forge an object whose
-/// every layer is valid except the one under test.
 #[cfg(test)]
 #[doc(hidden)]
 pub fn forge(
@@ -827,9 +1251,12 @@ pub fn forge(
     class: u8,
     body: &[u8],
 ) -> Result<Vec<u8>, SealedError> {
-    let profile = Class::from_byte(class)
-        .map_or(EncodingProfile::Raw, EncodingProfile::default_for)
-        .byte();
+    let profile = if class == KindTag::RecordsNode.byte() {
+        EncodingProfile::Zstd157L3
+    } else {
+        EncodingProfile::Raw
+    }
+    .byte();
     frame(keys, name, flags, class, profile, body)
 }
 
@@ -838,7 +1265,7 @@ mod tests {
     use super::*;
 
     fn keys() -> BackupKeys {
-        BackupKeys::from_root(&[7; 32])
+        BackupKeys::from_root(&[7; 32], &[42; 32])
     }
 
     fn compressible(len: usize) -> Vec<u8> {
@@ -865,16 +1292,16 @@ mod tests {
         name: &Name,
         padded_inner: &[u8],
     ) -> Vec<u8> {
-        let aad = aad_of(aad_class, name);
+        let aad = aad_of(keys, aad_class, name);
         let nonce = nonce_of(keys, &aad, padded_inner);
         encrypt_inner_with_nonce(keys, &aad, nonce, padded_inner).expect("encrypts")
     }
 
     #[test]
-    fn constants_match_the_csb4_wire_budget() {
-        assert_eq!(FORMAT_NAME, "centraid-sealed/4");
-        assert_eq!(MAGIC, *b"CSB4");
-        assert_eq!(VERSION, 4);
+    fn constants_match_the_csb5_wire_budget() {
+        assert_eq!(FORMAT_NAME, "centraid-sealed/5");
+        assert_eq!(MAGIC, *b"CSB5");
+        assert_eq!(VERSION, 5);
         assert_eq!(HEADER_BYTES, 5);
         assert_eq!(NONCE_BYTES, 24);
         assert_eq!(OUTER_HEADER_BYTES, 29);
@@ -897,7 +1324,6 @@ mod tests {
         assert_eq!(padme_len(0), MIN_INNER_BYTES);
         assert_eq!(padme_len(MIN_INNER_BYTES), MIN_INNER_BYTES);
         assert_eq!(padme_len(65), 72);
-        // Inner frames of 73B (67B body) and 78B (72B body) share the 80B Padmé bucket.
         assert_eq!(padme_len(73), 80);
         assert_eq!(padme_len(78), 80);
         assert_eq!(padme_len(MAX_INNER_BYTES), MAX_INNER_BYTES);
@@ -917,7 +1343,6 @@ mod tests {
                     (padded - len) * (1_usize << s) < len,
                     "exceeded 1/2^{s} bound at {len}: {padded}"
                 );
-                // From 64 KiB ranges up to CHUNK_BYTES, s == 5 so Padmé adds < 1/32 (~3%).
                 if len >= 65_536 {
                     assert!((padded - len) * 32 < len, "exceeded ~3% bound at {len}");
                 }
@@ -934,7 +1359,7 @@ mod tests {
         assert_eq!(one, two);
         assert!(one.object.len() < plain.len(), "records shrink");
         assert_eq!(one.flags, FLAG_ZSTD);
-        assert_eq!(&one.object[..4], b"CSB4");
+        assert_eq!(&one.object[..4], b"CSB5");
         assert_eq!(one.object[4], VERSION);
 
         let orig = seal(&keys(), Class::Originals, &plain).expect("seals");
@@ -947,7 +1372,12 @@ mod tests {
         assert_eq!(thumb.flags, 0, "thumbnails never run zstd");
         assert!(thumb.object.len() > plain.len());
 
-        let elsewhere = seal(&BackupKeys::from_root(&[8; 32]), Class::Records, &plain).unwrap();
+        let elsewhere = seal(
+            &BackupKeys::from_root(&[8; 32], &[42; 32]),
+            Class::Records,
+            &plain,
+        )
+        .unwrap();
         assert_ne!(one.name, elsewhere.name, "names are per vault");
         assert_ne!(one.object, elsewhere.object);
     }
@@ -1005,12 +1435,10 @@ mod tests {
         let sealed = seal(&keys(), Class::Records, &plain).unwrap();
         let reference = sealed.reference();
 
-        // The digest: any flipped byte fails the reference's digest.
         let mut flipped = sealed.object.clone();
         *flipped.last_mut().unwrap() ^= 1;
         assert!(damaged(open(&keys(), &reference, &flipped)).contains("digest"));
 
-        // A wrong recorded digest or length.
         let mut wrong = reference;
         wrong.digest = Digest::of(b"other");
         assert!(damaged(open(&keys(), &wrong, &sealed.object)).contains("digest"));
@@ -1020,7 +1448,6 @@ mod tests {
         let cut = &sealed.object[..sealed.object.len() - 1];
         assert!(damaged(open(&keys(), &reference, cut)).contains("length"));
 
-        // Outer size bounds on unreferenced opens.
         let too_short = vec![0_u8; MIN_OBJECT_BYTES - 1];
         assert!(
             damaged(open_checked(
@@ -1046,7 +1473,6 @@ mod tests {
             .contains("cannot be an object")
         );
 
-        // Outer header fields, with the reference's digest recomputed so only the layer under test fails.
         let retarget = |mutate: &dyn Fn(&mut Vec<u8>)| {
             let mut object = sealed.object.clone();
             mutate(&mut object);
@@ -1061,7 +1487,6 @@ mod tests {
             "a flipped outer nonce fails AEAD before the post-decrypt nonce check"
         );
 
-        // Wrong Class fails AEAD because class is bound in AAD (not sent in the outer header).
         let mut wrong_class_ref = reference;
         wrong_class_ref.class = Class::Originals;
         assert!(
@@ -1069,7 +1494,6 @@ mod tests {
             "class is bound in AAD"
         );
 
-        // The name: another name asked for fails AEAD.
         let mut other = reference;
         other.name = Name::from_bytes([9; 32]);
         assert!(
@@ -1077,7 +1501,6 @@ mod tests {
             "the name is in the AAD"
         );
 
-        // Unknown inner flag bit (valid AEAD and SIV nonce).
         let bad_flag = forge(&keys(), &sealed.name, 0b10, Class::Records.byte(), b"hi").unwrap();
         assert!(
             damaged(open_checked(
@@ -1091,7 +1514,6 @@ mod tests {
             .contains("unknown flag")
         );
 
-        // Inner class disagrees with AAD class.
         let mismatched_inner = build_padded_inner(
             0,
             Class::Originals.byte(),
@@ -1118,7 +1540,6 @@ mod tests {
             .contains("class is not the one asked for")
         );
 
-        // Declared body_len exceeds the decrypted inner frame.
         let mut bad_len_inner = vec![0_u8; MIN_INNER_BYTES];
         bad_len_inner[1] = Class::Records.byte();
         bad_len_inner[2] = EncodingProfile::Zstd157L3.byte();
@@ -1137,17 +1558,15 @@ mod tests {
             .contains("body length cannot fit")
         );
 
-        // A valid object for other plaintext, handed under this name.
         let forged = forge(&keys(), &sealed.name, 0, Class::Records.byte(), b"not it").unwrap();
         let mut wrong = reference;
         wrong.digest = Digest::of(&forged);
         wrong.len = u32::try_from(forged.len()).unwrap();
         assert!(damaged(open(&keys(), &wrong, &forged)).contains("not the one named"));
 
-        // Another vault's keys.
         assert!(
             damaged(open(
-                &BackupKeys::from_root(&[1; 32]),
+                &BackupKeys::from_root(&[1; 32], &[42; 32]),
                 &reference,
                 &sealed.object
             ))
@@ -1159,7 +1578,6 @@ mod tests {
     fn non_canonical_padding_length_is_refused() {
         let plain = b"ten bytes!";
         let name = name_of(&keys(), Class::Records, plain);
-        // Canonical padme_len(7 + 10) is 64; pad to 72 (the next Padmé bucket) instead.
         let non_canonical = build_padded_inner(
             0,
             Class::Records.byte(),
@@ -1214,7 +1632,14 @@ mod tests {
         assert!(compressed.len() < plain.len());
         for class in [Class::Thumbnails, Class::Originals] {
             let name = name_of(&keys(), class, &plain);
-            let forged = forge(&keys(), &name, FLAG_ZSTD, class.byte(), &compressed).unwrap();
+            let forged = forge(
+                &keys(),
+                &name,
+                FLAG_ZSTD,
+                KindTag::for_class(class).byte(),
+                &compressed,
+            )
+            .unwrap();
             let why = damaged(open_checked(
                 &keys(),
                 &name,
@@ -1231,8 +1656,8 @@ mod tests {
     fn nonce_depends_on_padded_inner_and_aad() {
         let k = keys();
         let name = name_of(&k, Class::Records, b"same name");
-        let aad_records = aad_of(Class::Records.byte(), &name);
-        let aad_originals = aad_of(Class::Originals.byte(), &name);
+        let aad_records = aad_of(&k, KindTag::RecordsNode.byte(), &name);
+        let aad_originals = aad_of(&k, KindTag::BlobChunk.byte(), &name);
         let inner_a = build_padded_inner(
             0,
             Class::Records.byte(),
@@ -1278,7 +1703,7 @@ mod tests {
         let k = keys();
         let plain = b"valid plaintext";
         let name = name_of(&k, Class::Records, plain);
-        let aad = aad_of(Class::Records.byte(), &name);
+        let aad = aad_of(&k, KindTag::RecordsNode.byte(), &name);
         let padded_inner = build_padded_inner(
             0,
             Class::Records.byte(),
@@ -1290,8 +1715,6 @@ mod tests {
         let mut wrong_nonce = nonce_of(&k, &aad, &padded_inner);
         wrong_nonce[0] ^= 1;
 
-        // Encrypted with the wrong nonce so AEAD decrypt succeeds, then the
-        // post-decrypt SIV nonce check must reject it.
         let forged = encrypt_inner_with_nonce(&k, &aad, wrong_nonce, &padded_inner).unwrap();
         let why = damaged(open_checked(
             &k,
@@ -1318,7 +1741,6 @@ mod tests {
         assert_eq!(raw.flags, 0);
         assert_eq!(zstd.flags, FLAG_ZSTD);
 
-        // Both open cleanly and re-sealing using ref.profile reproduces exact bytes & digest.
         let raw_ref = raw.reference();
         let zstd_ref = zstd.reference();
         assert_eq!(open(&k, &raw_ref, &raw.object).unwrap(), plain);
@@ -1352,7 +1774,6 @@ mod tests {
 
     #[test]
     fn a_body_flagged_compressed_that_is_not_shorter_is_refused() {
-        // zstd of incompressible data is longer; forcing the flag makes a non-canonical object.
         let plain = incompressible(64);
         let body = zstd::bulk::compress(&plain, ZSTD_LEVEL).unwrap();
         assert!(body.len() >= plain.len());
@@ -1384,5 +1805,365 @@ mod tests {
             .unwrap(),
             b"root"
         );
+    }
+    #[test]
+    fn blob_names_are_derived_from_hashes_and_shared_across_owners() {
+        let k = keys();
+        let plain = b"one attachment, document, and preview";
+        let hash = PlaintextHash::of(plain);
+        let thumbnail = seal(&k, Class::Thumbnails, plain).expect("seals");
+        let original = seal_blob_chunk(&k, plain).expect("seals");
+        assert_eq!(original.name, chunk_name(&k, &hash));
+        assert_eq!(thumbnail.name, original.name);
+        assert_eq!(thumbnail.object, original.object);
+        assert_eq!(original.kind, KindTag::BlobChunk);
+        assert_eq!(
+            open_blob_chunk(&k, &hash, &original.object).expect("opens"),
+            plain
+        );
+        assert!(open_blob_chunk(&k, &PlaintextHash::of(b"wrong"), &original.object).is_err());
+        assert!(original.records_reference().is_err());
+    }
+
+    #[test]
+    fn vault_identity_is_bound_even_when_root_keys_are_equal() {
+        let first = BackupKeys::from_root(&[7; 32], &[1; 32]);
+        let second = BackupKeys::from_root(&[7; 32], &[2; 32]);
+        let a = seal_blob_chunk(&first, b"same bytes").expect("seals");
+        let b = seal_blob_chunk(&second, b"same bytes").expect("seals");
+        assert_eq!(a.name, b.name);
+        assert_ne!(a.object, b.object);
+        assert_ne!(a.digest, b.digest);
+        assert!(open_blob_chunk(&second, &PlaintextHash::of(b"same bytes"), &a.object).is_err());
+        let aad = aad_of(&first, KindTag::BlobChunk.byte(), &a.name);
+        assert_eq!(aad.len(), 70);
+        assert_eq!(&aad[..5], b"CSB5\x05");
+        assert_eq!(&aad[5..37], first.vault_id());
+        assert_eq!(aad[37], 2);
+        assert_eq!(&aad[38..], a.name.as_bytes());
+    }
+
+    fn manifest() -> BlobManifest {
+        BlobManifest {
+            blob_hash: PlaintextHash::of(b"whole file"),
+            total_size: CHUNK_BYTES as u64 + 17,
+            chunk_hashes: vec![
+                PlaintextHash::of(b"first chunk"),
+                PlaintextHash::of(b"tail"),
+            ],
+        }
+    }
+
+    #[test]
+    fn large_blob_manifest_is_small_strict_and_in_its_own_namespace() {
+        let k = keys();
+        let manifest = manifest();
+        let encoded = manifest.encode().expect("encodes");
+        assert_eq!(encoded.len(), 112);
+        assert_eq!(&encoded[..4], b"CBM1");
+        assert_eq!(BlobManifest::decode(&encoded).expect("decodes"), manifest);
+        let object = seal_blob_manifest(&k, &manifest).expect("seals");
+        assert_eq!(object.kind, KindTag::BlobManifest);
+        assert_eq!(object.name, manifest_name(&k, &manifest.blob_hash));
+        assert_ne!(object.name, chunk_name(&k, &manifest.blob_hash));
+        assert_eq!(object.flags, 0);
+        assert_eq!(object.profile, EncodingProfile::Raw);
+        assert_eq!(
+            open_blob_manifest(&k, &manifest.blob_hash, manifest.total_size, &object.object)
+                .expect("opens"),
+            manifest
+        );
+        assert!(
+            open_blob_manifest(
+                &k,
+                &manifest.blob_hash,
+                manifest.total_size + 1,
+                &object.object
+            )
+            .is_err()
+        );
+        assert!(
+            open_blob_manifest(
+                &k,
+                &PlaintextHash::of(b"different"),
+                manifest.total_size,
+                &object.object
+            )
+            .is_err()
+        );
+        assert!(open_blob_chunk(&k, &manifest.blob_hash, &object.object).is_err());
+        let gib = BlobManifest {
+            blob_hash: manifest.blob_hash,
+            total_size: 1 << 30,
+            chunk_hashes: vec![manifest.blob_hash; 256],
+        };
+        assert_eq!(gib.encode().expect("encodes").len(), 8_240);
+    }
+
+    #[test]
+    fn malformed_manifest_lengths_sizes_counts_and_padding_are_refused() {
+        let valid = manifest();
+        let encoded = valid.encode().expect("encodes");
+        for length in [0, 4, 47, 48, encoded.len() - 1] {
+            assert!(BlobManifest::decode(&encoded[..length]).is_err());
+        }
+        let mut extra = encoded.clone();
+        extra.push(0);
+        assert!(BlobManifest::decode(&extra).is_err());
+        for count in [0, 1, 3, u32::MAX] {
+            let mut bad = encoded.clone();
+            bad[44..48].copy_from_slice(&count.to_be_bytes());
+            assert!(BlobManifest::decode(&bad).is_err());
+        }
+        for size in [0, CHUNK_BYTES as u64, 2 * CHUNK_BYTES as u64 + 1, u64::MAX] {
+            let bad = BlobManifest {
+                total_size: size,
+                ..valid.clone()
+            };
+            assert!(bad.encode().is_err());
+            let mut bad_bytes = encoded.clone();
+            bad_bytes[36..44].copy_from_slice(&size.to_be_bytes());
+            assert!(BlobManifest::decode(&bad_bytes).is_err());
+        }
+        let mut bad_magic = encoded;
+        bad_magic[0] = b'X';
+        assert!(BlobManifest::decode(&bad_magic).is_err());
+        let too_many = BlobManifest {
+            total_size: (MAX_MANIFEST_CHUNKS as u64 + 1) * CHUNK_BYTES as u64,
+            chunk_hashes: vec![valid.blob_hash; MAX_MANIFEST_CHUNKS + 1],
+            ..valid
+        };
+        assert!(too_many.encode().is_err());
+    }
+
+    #[test]
+    fn records_references_do_not_contain_policy_class() {
+        let k = keys();
+        let object = seal_records(&k, b"SQLite range").expect("seals");
+        let reference = object.records_reference().expect("records reference");
+        assert_eq!(reference.encode().len(), 69);
+        assert_eq!(
+            RecordsRef::decode(&reference.encode()).expect("decodes"),
+            reference
+        );
+        assert_eq!(
+            open_records(&k, &reference, &object.object).expect("opens"),
+            b"SQLite range"
+        );
+        let mut bad = reference.encode();
+        bad[68] = 2;
+        assert!(RecordsRef::decode(&bad).is_err());
+        let mut bad = reference.encode();
+        bad[64..68].copy_from_slice(&0_u32.to_be_bytes());
+        assert!(RecordsRef::decode(&bad).is_err());
+    }
+
+    #[test]
+    fn owned_blob_sealing_reuses_its_buffer_and_matches_every_borrowed_byte() {
+        let k = keys();
+        for len in [0, 1, 57, 58, 67, 72, 1_024, 65_536, CHUNK_BYTES] {
+            let mut plain = Vec::with_capacity(MAX_OBJECT_BYTES);
+            plain.extend_from_slice(&incompressible(len));
+            let pointer = plain.as_ptr();
+            let borrowed = seal_blob_chunk(&k, &plain).expect("borrowed seals");
+            let owned = seal_blob_chunk_owned(&k, plain).expect("owned seals");
+            assert_eq!(owned.object.as_ptr(), pointer, "allocation moved at {len}");
+            assert_eq!(owned, borrowed, "framing moved at {len}");
+            assert_eq!(
+                open_blob_chunk(&k, &PlaintextHash::of(&incompressible(len)), &owned.object)
+                    .expect("opens")
+                    .len(),
+                len
+            );
+        }
+        assert!(seal_blob_chunk_owned(&k, vec![0; CHUNK_BYTES + 1]).is_err());
+        assert!(matches!(
+            seal_blob_chunk_owned(&k, vec![1; CHUNK_BYTES]),
+            Err(SealedError::InsufficientCapacity { .. })
+        ));
+    }
+
+    #[test]
+    fn records_encoding_requires_the_pinned_compression_decision() {
+        let plain = compressible(8_192);
+        let name = name_of(&keys(), Class::Records, &plain);
+        let forged =
+            forge(&keys(), &name, 0, KindTag::RecordsNode.byte(), &plain).expect("authentic frame");
+        assert!(
+            damaged(open_checked(
+                &keys(),
+                &name,
+                Class::Records,
+                None,
+                None,
+                &forged
+            ))
+            .contains("not canonical")
+        );
+    }
+    #[test]
+    fn owned_manifest_opening_preserves_strict_checks_and_reuses_ciphertext() {
+        let k = keys();
+        let manifest = manifest();
+        let sealed = seal_blob_manifest(&k, &manifest).expect("seals");
+        let expected =
+            open_blob_manifest(&k, &manifest.blob_hash, manifest.total_size, &sealed.object)
+                .expect("borrowed opens");
+        let object = sealed.object.clone();
+        let pointer = object.as_ptr();
+        let body = open_kind_owned(
+            &k,
+            &sealed.name,
+            KindTag::BlobManifest,
+            Some(EncodingProfile::Raw),
+            object,
+        )
+        .expect("owned body");
+        assert_eq!(body.as_ptr(), pointer);
+        assert_eq!(BlobManifest::decode(&body).expect("manifest"), expected);
+        assert_eq!(
+            open_blob_manifest_owned(
+                &k,
+                &manifest.blob_hash,
+                manifest.total_size,
+                sealed.object.clone()
+            )
+            .expect("owned opens"),
+            manifest
+        );
+        let mut broken = sealed.object.clone();
+        *broken.last_mut().expect("tag") ^= 1;
+        assert!(
+            open_blob_manifest_owned(&k, &manifest.blob_hash, manifest.total_size, broken).is_err()
+        );
+        assert!(
+            open_blob_manifest_owned(
+                &k,
+                &manifest.blob_hash,
+                manifest.total_size + 1,
+                sealed.object.clone()
+            )
+            .is_err()
+        );
+        assert!(
+            open_blob_manifest_owned(
+                &BackupKeys::from_root(&[7; 32], &[99; 32]),
+                &manifest.blob_hash,
+                manifest.total_size,
+                sealed.object
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn owned_chunk_opening_reuses_ciphertext_and_checks_its_expected_identity() {
+        let k = keys();
+        for len in [0, 1, 1_024, 65_536, CHUNK_BYTES] {
+            let plain = incompressible(len);
+            let hash = PlaintextHash::of(&plain);
+            let sealed = seal_blob_chunk(&k, &plain).expect("seals");
+            let object = sealed.object.clone();
+            let pointer = object.as_ptr();
+            let opened = open_blob_chunk_owned(&k, &hash, object).expect("owned opens");
+            assert_eq!(opened.as_ptr(), pointer);
+            assert_eq!(opened, plain);
+            assert_eq!(
+                open_blob_chunk(&k, &hash, &sealed.object).expect("borrowed opens"),
+                opened
+            );
+            assert!(
+                open_blob_chunk_owned(
+                    &k,
+                    &PlaintextHash::of(b"another chunk"),
+                    sealed.object.clone()
+                )
+                .is_err()
+            );
+            assert!(
+                open_blob_chunk_owned(
+                    &BackupKeys::from_root(&[7; 32], &[99; 32]),
+                    &hash,
+                    sealed.object.clone()
+                )
+                .is_err()
+            );
+            let mut broken = sealed.object;
+            *broken.last_mut().expect("tag") ^= 1;
+            assert!(open_blob_chunk_owned(&k, &hash, broken).is_err());
+        }
+    }
+
+    #[test]
+    fn owned_manifest_sealing_matches_borrowed_bytes_through_the_format_limit() {
+        let k = keys();
+        for count in [2, 3, 256, MAX_MANIFEST_CHUNKS] {
+            let manifest = BlobManifest {
+                blob_hash: PlaintextHash::of(b"whole large file"),
+                total_size: count as u64 * CHUNK_BYTES as u64 - 17,
+                chunk_hashes: vec![PlaintextHash::of(b"repeated chunk"); count],
+            };
+            let borrowed = seal_blob_manifest(&k, &manifest).expect("borrowed seals");
+            let hash = manifest.blob_hash;
+            let size = manifest.total_size;
+            let owned = seal_blob_manifest_owned(&k, manifest).expect("owned seals");
+            assert_eq!(owned, borrowed, "{count} chunks");
+            assert_eq!(
+                open_blob_manifest_owned(&k, &hash, size, owned.object)
+                    .expect("strictly opens")
+                    .chunk_hashes
+                    .len(),
+                count
+            );
+        }
+        let mut invalid = manifest();
+        invalid.total_size = 0;
+        assert!(seal_blob_manifest_owned(&k, invalid).is_err());
+    }
+
+    #[test]
+    fn named_records_opening_bounds_raw_and_compressed_plaintext() {
+        let k = keys();
+        let bound = 128 * 1024;
+        for plain in [incompressible(bound), compressible(bound)] {
+            let object = seal_records(&k, &plain).expect("node seals");
+            let reference = object.records_reference().expect("typed reference");
+            assert_eq!(
+                open_records_named_owned(&k, &object.name, object.object.clone(), bound)
+                    .expect("bounded node opens"),
+                plain
+            );
+            assert_eq!(
+                open_records_owned_bounded(&k, &reference, object.object.clone(), bound)
+                    .expect("bounded typed node opens"),
+                plain
+            );
+            let mut wrong = reference;
+            wrong.len -= 1;
+            assert!(open_records_owned_bounded(&k, &wrong, object.object.clone(), bound).is_err());
+            let mut wrong = reference;
+            wrong.digest = Digest::of(b"another object");
+            assert!(open_records_owned_bounded(&k, &wrong, object.object.clone(), bound).is_err());
+            assert!(
+                open_records_named_owned(&k, &object.name, object.object.clone(), bound - 1)
+                    .is_err()
+            );
+            assert!(
+                open_records_named_owned(
+                    &BackupKeys::from_root(&[7; 32], &[99; 32]),
+                    &object.name,
+                    object.object,
+                    bound,
+                )
+                .is_err()
+            );
+        }
+        let plain = compressible(CHUNK_BYTES);
+        let compressed = seal_records(&k, &plain).expect("large range seals");
+        assert!(compressed.object.len() < bound);
+        assert!(open_records_named_owned(&k, &compressed.name, compressed.object, bound).is_err());
+        let raw = seal_with_profile(&k, Class::Records, EncodingProfile::Raw, &plain)
+            .expect("raw range seals");
+        assert!(open_records_named_owned(&k, &raw.name, raw.object, bound).is_err());
     }
 }

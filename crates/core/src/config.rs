@@ -74,15 +74,8 @@ pub struct CoreConfig {
     /// beside the vault it protects, in a place no shell asked for and no
     /// backup excludes.
     pub seed: Option<(centraid_identity::Seed, u32)>,
-    /// THE MOST THE STAGING AREA MAY EVER HOLD (#1209, §6.4). `None` is
-    /// `centraid_vault::backup::staging::BUDGET_CEILING`, 512 MiB; a tenth of
-    /// the free space still bounds it below either way.
-    ///
-    /// Injectable for the reason the clock is: a drill that proves a library
-    /// item larger than staging backs up a window at a time needs a staging
-    /// area of one chunk, not gigabytes of test data. A shell passes nothing,
-    /// and the C ABI cannot set it.
-    pub staging_ceiling: Option<u64>,
+    /// Temporary exports use at most this many bytes and one tenth of free disk space.
+    pub export_ceiling: Option<u64>,
     /// THIS CORE IS THE DOOR TO A DIRECTORY OF VAULTS, not to one (#1135, lane
     /// H2). The core opened here holds no vault; the shelf the screen runtime
     /// builds opens every vault under [`ShelfConfig::dir`] and the shell's calls
@@ -142,7 +135,7 @@ impl CoreConfig {
             ids: None,
             expected_digest: None,
             seed: None,
-            staging_ceiling: None,
+            export_ceiling: None,
             shelf: None,
             without_vault: false,
             pkarr_relays: None,
@@ -218,11 +211,11 @@ impl CoreConfig {
         self
     }
 
-    /// Hold the staging area under `bytes`, whatever the free space. For a drill;
-    /// see [`CoreConfig::staging_ceiling`].
+    /// Limit temporary exports for a test;
+    /// see [`CoreConfig::export_ceiling`].
     #[must_use]
-    pub fn with_staging_ceiling(mut self, bytes: u64) -> Self {
-        self.staging_ceiling = Some(bytes);
+    pub fn with_export_ceiling(mut self, bytes: u64) -> Self {
+        self.export_ceiling = Some(bytes);
         self
     }
 }

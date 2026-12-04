@@ -86,6 +86,7 @@ internal class RoomClient internal constructor(
     private val chatRoomsShown = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
     @Volatile var shellEffectPerformer: (suspend (ShellEffect) -> ShellEffectResult)? = null
     @Volatile var followReadPerformer: (suspend (ShellEffect) -> FollowRequest)? = null
+    @Volatile var followPassAccepted: ((FollowRequest) -> Unit)? = null
     private val roomEffectDispatcher = RoomShellEffectPerformer(::performShellEffect)
 
     val tabs: StateFlow<Map<String, RoomShown>> = byTab.asStateFlow()
@@ -475,6 +476,8 @@ internal class RoomClient internal constructor(
                         )
                     }
                     val outcome = callCore(Envelope(request_id = 0, request = Request(follow = answer)))
+                    val followed = (outcome as? CoreOutcome.Answered)?.value?.response?.follow
+                    if (followed != null && !followed.stale && !followed.declined) followPassAccepted?.invoke(answer)
                     followNotice(outcome)?.let { noticeState.value = listOf(it) }
                 } else {
                     answerRoomEffect(instance, effect, ownerRevisionAtResponse)
@@ -560,6 +563,8 @@ internal class RoomClient internal constructor(
                 )
             }
             val outcome = callCore(Envelope(request_id = 0, request = Request(follow = answer)))
+                    val followed = (outcome as? CoreOutcome.Answered)?.value?.response?.follow
+                    if (followed != null && !followed.stale && !followed.declined) followPassAccepted?.invoke(answer)
             followNotice(outcome)?.let { noticeState.value = listOf(it) }
         }
     }
