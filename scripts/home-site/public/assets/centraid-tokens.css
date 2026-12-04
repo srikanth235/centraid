@@ -520,7 +520,7 @@
 
 :root {
   /* Long-form measure. The reading role's contract is 66ch at the consumer;
-     these are that contract spelled once for both sites. */
+     these are that contract spelled once for the home site. */
   --measure-reading: 66ch;
   --measure-lede: 52ch;
 

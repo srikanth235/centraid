@@ -103,7 +103,7 @@ enum Command {
     },
     /// Generate every design artifact from `design/tokens.toml` (#1173): the
     /// iOS Swift tables and colour sets, the Android Kotlin tables and
-    /// resources, the kit's words, the fonts, the two sites' token sheet and
+    /// resources, the kit's words, the fonts, the home site's token sheet and
     /// every dark mockup (`design/mockups/XDark.dc.html`, from its light screen).
     /// With `--check`, regenerate into memory and fail listing every file that
     /// differs, and every authored site file that names a face, theme or
@@ -263,7 +263,7 @@ fn run_design(
 
 #[derive(Subcommand)]
 enum RulesCommand {
-    /// Copy ratchet gate over Rust string catalogues and copy/*.json.
+    /// Copy lint over Rust string catalogues and copy/*.json.
     Copy {
         /// Emit the measured counts as TOML.
         #[arg(long)]

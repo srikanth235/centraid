@@ -1,10 +1,10 @@
 name: Set up the repo toolchain
 description: >-
-  Node from package.json `engines.node` and Bun from package.json `packageManager` (then `bun install`), and optionally the Rust toolchain `rust-toolchain.toml` pins, with a Cargo cache. Requires actions/checkout to have run first.
+  Node from package.json `engines.node` and Bun from package.json `packageManager`, and optionally the Rust toolchain `rust-toolchain.toml` pins, with a Cargo cache. Requires actions/checkout to have run first.
 
 inputs:
   bun:
-    description: Install Node and Bun and run `bun install --frozen-lockfile`.
+    description: Install the pinned Node and Bun runtimes.
     required: false
     default: "false"
   rust:
@@ -47,19 +47,6 @@ runs:
       uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
       with:
         node-version-file: package.json
-
-    # No Bun cache: a cold `bun install` is faster than restoring one (#538).
-    # Retries ride out transient registry flakes without unpinning the lockfile.
-    - if: inputs.bun == 'true'
-      shell: bash
-      run: |
-        set -euo pipefail
-        for attempt in 1 2 3; do
-          bun install --frozen-lockfile && exit 0
-          echo "::warning::bun install failed (attempt ${attempt}); retrying"
-          sleep 5
-        done
-        exit 1
 
     # `rustup toolchain install` with no argument installs what
     # `rust-toolchain.toml` names, components included, so the channel is

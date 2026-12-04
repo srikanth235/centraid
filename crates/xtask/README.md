@@ -1,6 +1,6 @@
 # `cargo xtask` — the cross-cutting gate
 
-`cargo xtask gate --profile <local|pr|nightly|mobile-jvm>` is the **only** gate entrypoint CI runs ([#1020](https://github.com/srikanth235/centraid/issues/1020)). Rule two of this repository is "never compromise on tooling". Cross-cutting rules for the Rust core and the Kotlin and Swift shells live here; the Astro sites use Bun only for their build and smoke scripts.
+`cargo xtask gate --profile <local|pr|nightly|mobile-jvm>` is the **only** gate entrypoint CI runs ([#1020](https://github.com/srikanth235/centraid/issues/1020)). Rule two of this repository is "never compromise on tooling". Cross-cutting rules for the Rust core and the Kotlin and Swift shells live here; the static site bundle uses Bun only for its build and smoke scripts.
 
 ```bash
 cargo xtask gate --profile local     # the edit-run loop
@@ -30,7 +30,7 @@ Profiles share the common checks without repeating focused test suites in a full
 | Profile | Steps | Where it runs |
 | --- | --- | --- |
 | `local` | `fmt`, `clippy`, narrowed `test`, `rules`, `doc-links`, `restore-drill`, `registry`, `prompt-injection`, `model-record` | edit loop |
-| `pr` | `fmt`, `clippy`, full workspace `test` and doctests, `rules`, `doc-links`, `buf`, `deny`, `ci-policy`, `release-build`, `sites`, `design`, `design-render`, `lockfile`, `fault-door` | every PR and push to main |
+| `pr` | `fmt`, `clippy`, full workspace `test` and doctests, `rules`, `doc-links`, `buf`, `deny`, `ci-policy`, `release-build`, `sites`, `design`, `design-render`, `fault-door` | every PR and push to main |
 | `nightly` | `pr` plus `backup-volume` | nightly workflow |
 | `mobile-jvm` | builds FFI, shared Kotlin JVM tests, design drift | nightly and on demand |
 
@@ -64,9 +64,9 @@ The step says so in three places: a banner before its line naming every crate an
 
 ### The `design` step
 
-`cargo xtask design` generates every design artifact from `design/tokens.toml` ([#1173](https://github.com/srikanth235/centraid/issues/1173)): `mobile/iosApp/Design/{Theme,Catalog,Words,DesignScale}.swift`, the `Assets.xcassets/Colors` colour sets (light and dark built in), the font copies, the Android `Tokens.kt`, `Catalog.kt`, `Words.kt`, `res/values/{colors,dimens}.xml`, `res/values-night/colors.xml`, both sites' `centraid-tokens.css` and `fonts/`, and, for the boards, `design/mockups/tokens.css`, the part regions of every board and every dark mockup `design/mockups/MoneyRecurringDark.dc.html` (the light board with `data-theme="dark"`; edit the light board, never a dark one), and the board checks (`design_boards.rs`: raw colours, parts, links, retired words, the rules board's swatches). The sites' sheet is `design_site.rs`: the colour roles, spacing, radii and touch type scale are the shells' own `[native.*]`, and the rest (desktop overrides, page-scale values, font subsets) is `[site]`. The kit's words are read from the text of `crates/screens/src/strings/{shared,home}.rs` (a row it cannot parse, an unknown escape or a missing key is an error), so this tool does not depend on the screens crate. Output is generated already formatted: nothing runs after it.
+`cargo xtask design` generates every design artifact from `design/tokens.toml` ([#1173](https://github.com/srikanth235/centraid/issues/1173)): `mobile/iosApp/Design/{Theme,Catalog,Words,DesignScale}.swift`, the `Assets.xcassets/Colors` colour sets (light and dark built in), the font copies, the Android `Tokens.kt`, `Catalog.kt`, `Words.kt`, `res/values/{colors,dimens}.xml`, `res/values-night/colors.xml`, the home site's `centraid-tokens.css` and `fonts/`, and, for the boards, `design/mockups/tokens.css`, the part regions of every board and every dark mockup `design/mockups/MoneyRecurringDark.dc.html` (the light board with `data-theme="dark"`; edit the light board, never a dark one), and the board checks (`design_boards.rs`: raw colours, parts, links, retired words, the rules board's swatches). The home site's sheet is `design_site.rs`: the colour roles, spacing, radii and touch type scale are the shells' own `[native.*]`, and the rest (desktop overrides, page-scale values, font subsets) is `[site]`. The kit's words are read from the text of `crates/screens/src/strings/{shared,home}.rs` (a row it cannot parse, an unknown escape or a missing key is an error), so this tool does not depend on the screens crate. Output is generated already formatted: nothing runs after it.
 
-`cargo xtask design --check` regenerates into memory and fails listing every file that differs (changed, missing, or stray in a directory the generator owns), and lints what the two sites author on top of the sheet (`scripts/home-site`, `scripts/docs-site`): a font CDN, a literal `font-family`, a retired `paper`/`night` theme name, or a `var(--x)` that names nothing the sheet or the file declares. It replaced the retired site-token script. The gate's `design` step (`pr` and up; also the last part of `mobile-jvm`) runs the same comparison in process, and also fails on a generated file that is not tracked by git. It replaced the `emitters` step, which ran two bun scripts and `bun run format`. `crates/xtask/src/design_checks.rs` carries the guarantees formerly covered by the removed TypeScript design package's tests that the generator does not give by construction (see its header).
+`cargo xtask design --check` regenerates into memory and fails listing every file that differs (changed, missing, or stray in a directory the generator owns), and lints what the home site authors on top of the sheet (`scripts/home-site`): a font CDN, a literal `font-family`, a retired `paper`/`night` theme name, or a `var(--x)` that names nothing the sheet or the file declares. It replaced the retired site-token script. The gate's `design` step (`pr` and up; also the last part of `mobile-jvm`) runs the same comparison in process, and also fails on a generated file that is not tracked by git. It replaced the `emitters` step, which ran two bun scripts and `bun run format`. `crates/xtask/src/design_checks.rs` carries the guarantees formerly covered by the removed TypeScript design package's tests that the generator does not give by construction (see its header).
 
 ### The `fault-door` step
 
@@ -94,14 +94,13 @@ A failing step writes its whole output under `target/xtask/<profile>/<step>/` �
 
 `cargo nextest` gets the same treatment in the other direction: `test` uses `cargo nextest run --workspace` (with the filter above on `local`; the whole-workspace run adds `--no-fail-fast`, so a red run names every failing test) when the binary is on PATH and `cargo test --workspace` when it is not, and the step's line says which one ran. nextest never runs doctests, so its branch is followed by `cargo test --workspace --doc` over the libraries it just built: the two branches run the same tests, and a doctest written tomorrow is not silently skipped because the runner changed. `.github/actions/gate-tools` (used by `gate.yml` and `nightly.yml`) installs a pinned, checksum-verified nextest release binary, because it runs the ~150 test binaries concurrently rather than back to back — the one part of the `test` step that is not compilation ([#1047](https://github.com/srikanth235/centraid/issues/1047)).
 
-### The `ci-policy` and `lockfile` steps
+### The `ci-policy` step
 
-Standing checks over `.github/**` and the lockfiles, run on every pull request.
+Standing checks over `.github/**`, run on every pull request. Cargo dependency sources are checked by `cargo-deny`.
 
 | Step | What it runs | Verdict today |
 | --- | --- | --- |
 | `ci-policy` | every third-party `uses:` under `.github/` pinned to a 40-hex commit SHA (`ci::action_pins`), then `actionlint` | green, under a second |
-| `lockfile` | `bun.lock`: no `http:` package URL, integrity markers present; Cargo sources are checked by `deny.toml`; Bun checks live in `ci::lockfile` | green |
 
 **Inherited red is named, never hidden** (D-1020-B1): a step whose target is red today stays on the gate and red, rather than leaving it.
 
@@ -117,7 +116,7 @@ What it does not inspect is the append-only record, where a finding could never 
 
 ### The `sites` step
 
-`bun install --frozen-lockfile && bun run docs:build && bun run docs:smoke`. Runs unconditionally in `nightly`, and in `pr` only when `scripts/*-site/**`, `contracts/schema/**`, package metadata or site workflow inputs changed (otherwise loud-skipped unless forced with `--lane sites`).
+`bun run docs:build && bun run docs:smoke`. Runs unconditionally in `nightly`, and in `pr` only when `scripts/*-site/**`, `contracts/schema/**`, package metadata or site workflow inputs changed (otherwise loud-skipped unless forced with `--lane sites`).
 
 ## Required checks
 

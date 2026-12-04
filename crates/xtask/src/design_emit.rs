@@ -11,9 +11,9 @@
 //! ```
 //!
 //! This replaces the TypeScript emitters it grew out of. The
-//! sites' sheet is [`crate::design_site`], the dark mockups are
+//! home site's sheet is [`crate::design_site`], the dark mockups are
 //! [`crate::design_boards`], and [`crate::design_site::lint`] checks what the
-//! sites author on top of the sheet. The output is
+//! home site authors on top of the sheet. The output is
 //! generated already formatted, so no formatter runs after it, and it is
 //! deterministic, so [`check`] can regenerate into memory and name every file
 //! that differs from the committed one. The gate's `design` step is that check.
@@ -42,10 +42,7 @@ const ANDROID_FONTS: &str = "mobile/androidApp/src/main/res/font";
 const ANDROID_RES: &str = "mobile/androidApp/src/main/res";
 const IOS_COLORS: &str = "mobile/iosApp/Resources/Assets.xcassets";
 const FONT_SOURCE: &str = "design/fonts";
-const SITE_ASSETS: [&str; 2] = [
-    "scripts/home-site/public/assets",
-    "scripts/docs-site/public/assets",
-];
+const SITE_ASSETS: &str = "scripts/home-site/public/assets";
 const SITE_SHEET: &str = crate::design_site::SHEET;
 
 /// What a run produces: every file by repository-relative path, and the
@@ -54,7 +51,7 @@ pub struct Emitted {
     pub files: BTreeMap<String, Vec<u8>>,
     /// Directories where a file this run did not produce is drift.
     pub owned: Vec<String>,
-    /// What the sites author that the generated sheet does not support
+    /// What the home site authors that the generated sheet does not support
     /// (`design_site::lint`): drift of a different kind, reported beside it.
     pub lint: Vec<String>,
     /// Boards and parts whose part regions the generator refills (written, not compared: a
@@ -1159,8 +1156,6 @@ fn design_scale_kotlin(tokens: &Tokens) -> String {
     out
 }
 
-// --- the sites ----------------------------------------------------------------
-
 fn site_sheet(body: &str) -> String {
     let mut out = String::new();
     out.push_str("/* Centraid — the product design system, lowered onto the public site.\n");
@@ -1267,7 +1262,6 @@ pub fn emit(root: &Path) -> Result<Emitted> {
         dimens_xml(&tokens),
     );
 
-    // The sites: the sheet and the woff2 faces beside it.
     let sheet = site_sheet(&crate::design_site::body(&tokens)?);
     let mut lint = crate::design_site::lint(root, &sheet)?;
     let mut woff2 = BTreeMap::new();
@@ -1286,18 +1280,16 @@ pub fn emit(root: &Path) -> Result<Emitted> {
         }
     }
     if woff2.is_empty() {
-        bail!("{FONT_SOURCE} holds no .woff2 face for the sites");
+        bail!("{FONT_SOURCE} holds no .woff2 face for the home site");
     }
     for name in crate::design_site::font_file_names(&tokens) {
         if !woff2.contains_key(&name) {
-            bail!("the sites' sheet names {name}, which {FONT_SOURCE} does not hold");
+            bail!("the home site's sheet names {name}, which {FONT_SOURCE} does not hold");
         }
     }
-    for dir in SITE_ASSETS {
-        files.insert(format!("{dir}/{SITE_SHEET}"), sheet.clone().into_bytes());
-        for (name, bytes) in &woff2 {
-            files.insert(format!("{dir}/fonts/{name}"), bytes.clone());
-        }
+    files.insert(format!("{SITE_ASSETS}/{SITE_SHEET}"), sheet.into_bytes());
+    for (name, bytes) in woff2 {
+        files.insert(format!("{SITE_ASSETS}/fonts/{name}"), bytes);
     }
 
     let mut owned = vec![
@@ -1305,15 +1297,14 @@ pub fn emit(root: &Path) -> Result<Emitted> {
         ANDROID_FONTS.to_owned(),
         format!("{IOS_COLORS}/Colors"),
     ];
-    owned.extend(SITE_ASSETS.iter().map(|dir| format!("{dir}/fonts")));
+    owned.push(format!("{SITE_ASSETS}/fonts"));
 
-    // The app icon: master SVGs, the iOS AppIcon set, the Android adaptive icon,
-    // and the bare mark copied into each public site's assets directory.
     let icon_files = crate::design_icon::files(&tokens)?;
     if let Some(mark_bytes) = icon_files.get("design/icon/centraid-mark.svg") {
-        for dir in SITE_ASSETS {
-            files.insert(format!("{dir}/centraid-mark.svg"), mark_bytes.clone());
-        }
+        files.insert(
+            format!("{SITE_ASSETS}/centraid-mark.svg"),
+            mark_bytes.clone(),
+        );
     }
     files.extend(icon_files);
     owned.extend(

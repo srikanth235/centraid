@@ -111,7 +111,6 @@ pub fn steps(profile: Profile) -> Vec<Step> {
         step("sites", run_sites),
         step("design", run_design),
         step("design-render", run_design_render),
-        step("lockfile", run_lockfile),
         step("fault-door", run_fault_door),
     ]);
     if profile == Profile::Nightly {
@@ -1351,16 +1350,7 @@ fn is_site_path(path: &str) -> bool {
     {
         return true;
     }
-    if matches!(
-        path,
-        "package.json"
-            | "bun.lock"
-            | "bun.lockb"
-            | "bunfig.toml"
-            | "astro.config.mjs"
-            | "wrangler.json"
-            | "wrangler.jsonc"
-    ) {
+    if matches!(path, "package.json" | "wrangler.json" | "wrangler.jsonc") {
         return true;
     }
     if let Some(rest) = path.strip_prefix("scripts/") {
@@ -1469,23 +1459,15 @@ fn run_sites(ctx: &Ctx) -> Result<Outcome> {
         && sites_changed(&ctx.root) == Some(false)
     {
         return Ok(Outcome::Skipped(
-            "no site source, schema, package, lockfile or build-action changes; run `cargo xtask gate --profile pr --lane sites` to force".to_owned(),
+            "no site source, schema, package or build-action changes; run `cargo xtask gate --profile pr --lane sites` to force".to_owned(),
         ));
     }
     process(
         ctx,
         "sites",
         "sh",
-        &[
-            "-c",
-            "bun install --frozen-lockfile && bun run docs:build && bun run docs:smoke",
-        ],
+        &["-c", "bun run docs:build && bun run docs:smoke"],
     )
-}
-
-/// Both lockfiles (D-1020-G3). See `crate::ci::lockfile`.
-fn run_lockfile(ctx: &Ctx) -> Result<Outcome> {
-    verdict(ctx, "lockfile", ci::lockfile(&ctx.root)?)
 }
 
 /// A `ci::Verdict` as a step outcome, with the findings written to the step's
@@ -1587,9 +1569,6 @@ mod tests {
             "contracts/schema/vault-ddl.sql",
             "scripts/docs-site/build.mjs",
             "package.json",
-            "bun.lock",
-            "bunfig.toml",
-            "astro.config.mjs",
             "wrangler.jsonc",
             ".github/actions/setup/action.yml",
             ".githooks/pre-commit",
@@ -1601,14 +1580,14 @@ mod tests {
         }
 
         let paths = changed_paths_from_name_status_z(
-            b"R100\0old name.txt\0scripts/docs-site/na\xc3\xafve page.mjs\0M\0bun.lock\0",
+            b"R100\0old name.txt\0scripts/docs-site/na\xc3\xafve page.mjs\0M\0package.json\0",
         );
         assert_eq!(
             paths,
             [
                 "old name.txt",
                 "scripts/docs-site/naïve page.mjs",
-                "bun.lock"
+                "package.json"
             ]
         );
         assert!(paths.iter().any(|path| is_site_path(path)));
@@ -1617,14 +1596,14 @@ mod tests {
     #[test]
     fn porcelain_rename_detection_keeps_both_paths_with_unicode_and_spaces() {
         let paths = changed_paths_from_status_z(
-            b"R  scripts/docs-site/new page.mjs\0old source.mjs\0 M bun.lock\0",
+            b"R  scripts/docs-site/new page.mjs\0old source.mjs\0 M package.json\0",
         );
         assert_eq!(
             paths,
             [
                 "scripts/docs-site/new page.mjs",
                 "old source.mjs",
-                "bun.lock"
+                "package.json"
             ]
         );
         assert!(paths.iter().any(|path| is_site_path(path)));

@@ -288,7 +288,7 @@ reproduce -> measure (optimized build) -> find the line -> fix -> measure again 
 
 This repo has no gate step or test that asserts on a duration (owner ruling 2026-11-04: they flaked on loaded machines and blocked unrelated changes). Measure by hand, and keep what the gate does check deterministic:
 
-- App-domain year-three rigs and the shared core year-three corpus are not implemented yet (target).
+- The domain read rigs use the shared `Year3Shape` corpus in `crates/domain/tests/common/mod.rs` and assert bounded walks in `crates/domain/tests/read_registry.rs`. A shared core year-three corpus is not built yet (target).
 - Nothing whose cost grows with the vault runs on a request path: page by keyset cursor with `LIMIT`.
 
 ## 13. Final checklist

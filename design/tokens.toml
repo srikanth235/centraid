@@ -11,7 +11,7 @@
 #   mobile/androidApp/src/main/res/values/{colors,dimens}.xml
 #   mobile/androidApp/src/main/res/values-night/colors.xml
 #   mobile/androidApp/src/main/res/font/*.ttf
-#   scripts/{docs-site,home-site}/public/assets/centraid-tokens.css and fonts/
+#   scripts/home-site/public/assets/centraid-tokens.css and fonts/
 #   design/mockups/tokens.css and XDark.dc.html (every dark screen, from its light one)
 #
 # `cargo xtask design --check` regenerates into memory and fails on any file
@@ -1112,7 +1112,7 @@ row = 34
 # Page-scale values, in groups. `comment` is the CSS comment above the group
 # (a line break in it is a line break in the sheet).
 [[site.layer]]
-comment = "Long-form measure. The reading role's contract is 66ch at the consumer;\nthese are that contract spelled once for both sites."
+comment = "Long-form measure. The reading role's contract is 66ch at the consumer;\nthese are that contract spelled once for the home site."
 props = [["--measure-reading", "66ch"], ["--measure-lede", "52ch"]]
 
 [[site.layer]]

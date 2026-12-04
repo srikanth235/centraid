@@ -1,10 +1,4 @@
-//! The CI-shape gates: about the supply chain and the workflows, not the
-//! product.
-//!
-//! | here | what it holds |
-//! |---|---|
-//! | [`lockfile`] | no `http:` package URL, integrity markers present, no unknown registry — for `bun.lock` |
-//! | [`action_pins`] | every third-party action in `.github/` is pinned to a full commit SHA |
+//! GitHub Actions pins and workflow policy.
 
 use std::fs;
 use std::path::Path;
@@ -18,72 +12,6 @@ pub struct Verdict {
     /// Every finding, for the artifact file.
     pub findings: Vec<String>,
 }
-
-impl Verdict {
-    fn ok(line: impl Into<String>) -> Self {
-        Self {
-            ok: true,
-            line: line.into(),
-            findings: Vec::new(),
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// lockfile
-// ---------------------------------------------------------------------------
-
-/// Supply-chain lint for the Bun lockfile. Cargo sources are checked by cargo-deny.
-pub fn lockfile(root: &Path) -> Result<Verdict> {
-    let mut findings = Vec::new();
-    let mut checked = Vec::new();
-
-    if let Ok(text) = fs::read_to_string(root.join("bun.lock")) {
-        checked.push("bun.lock");
-        for token in text.split_whitespace() {
-            let Some(start) = token.find("http://") else {
-                continue;
-            };
-            let url = token[start..].trim_matches(['"', ',', '\'']);
-            if url.contains("localhost") || url.contains("127.0.0.1") {
-                continue;
-            }
-            findings.push(format!("bun.lock carries a non-TLS package URL: {url}"));
-        }
-        // `sha512-` / `sha256-` are Subresource Integrity's own spelling, which
-        // npm writes into a lockfile and this step only reads. Not Centraid's
-        // naming, and therefore not what #1025 S4's one-hash rule governs
-        // (D-1025-S4-5).
-        if !(text.contains("integrity") || text.contains("sha512-") || text.contains("sha256-")) {
-            findings.push(
-                "bun.lock has no integrity or hash markers at all, so nothing in it is pinned by content".to_owned(),
-            );
-        }
-    }
-
-    if checked.is_empty() {
-        return Ok(Verdict {
-            ok: false,
-            line: "no bun.lock found".to_owned(),
-            findings: Vec::new(),
-        });
-    }
-    if findings.is_empty() {
-        return Ok(Verdict::ok(format!(
-            "{} clean (TLS-only sources, every registry package pinned by content)",
-            checked.join(" + ")
-        )));
-    }
-    Ok(Verdict {
-        ok: false,
-        line: format!("{} lockfile finding(s)", findings.len()),
-        findings,
-    })
-}
-
-// ---------------------------------------------------------------------------
-// action pins
-// ---------------------------------------------------------------------------
 
 /// Every `uses:` under `.github/` names a local action (`./…`) or pins a
 /// 40-hex commit SHA. A tag is mutable, so a tag pin hands the step to
@@ -166,31 +94,6 @@ mod tests {
         let dir = tempfile::tempdir().expect("a scratch tree");
         fs::create_dir_all(dir.path().join(".github/workflows")).unwrap();
         dir
-    }
-
-    #[test]
-    fn a_plain_http_package_url_is_a_finding() {
-        let dir = scratch();
-        fs::write(
-            dir.path().join("bun.lock"),
-            "{\"x\": \"http://registry.example/x.tgz\", \"integrity\": \"sha512-aa\"}",
-        )
-        .unwrap();
-        let verdict = lockfile(dir.path()).unwrap();
-        assert!(!verdict.ok);
-        let all = verdict.findings.join("\n");
-        assert!(all.contains("non-TLS"), "{all}");
-    }
-
-    #[test]
-    fn a_clean_bun_lockfile_passes() {
-        let dir = scratch();
-        fs::write(
-            dir.path().join("bun.lock"),
-            "{\"integrity\": \"sha512-aa\"}",
-        )
-        .unwrap();
-        assert!(lockfile(dir.path()).unwrap().ok);
     }
 
     #[test]
