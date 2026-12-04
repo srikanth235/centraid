@@ -920,7 +920,7 @@ impl Enter {
             // THE CODE'S FIELD IS DRAWN WHEREVER THE PRIMARY RESTORES (#1080
             // A23): every restore, and the re-key that offers one instead.
             endpoint_label: if self.restores() && entering {
-                words::endpoint_label(locale)
+                words::endpoint_prompt(locale)
             } else {
                 String::new()
             },

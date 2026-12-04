@@ -1,6 +1,6 @@
 //! THE PLAN GATE (app-plane §2): each read passes `EXPLAIN QUERY PLAN` at test time, and a plan
 //! outside its shape fails. The only exceptions are rows of the query-plan allowlist
-//! (`contracts/ledgers/query-plans.json`), a count that only shrinks.
+//! (`contracts/query-plan-allowlist.json`), no exceptions today.
 
 use rusqlite::Connection;
 
@@ -386,28 +386,28 @@ pub fn findings(
     Ok(found)
 }
 
-/// The query-plan allowlist (`contracts/ledgers/query-plans.json`): the reads allowed a scan or a
-/// temp B-tree, each with its home and its reason, and a count that only shrinks.
+/// The query-plan allowlist (`contracts/query-plan-allowlist.json`): the reads allowed a scan or a
+/// temp B-tree, each with its home and its reason, and no exceptions today.
 #[derive(Debug, Clone, Default)]
 pub struct Allowlist {
-    /// The count the ledger states.
+    /// The allowed entry count.
     pub allowed: usize,
     /// The reads it names.
     pub homes: Vec<String>,
 }
 
 impl Allowlist {
-    /// The `pages` rows of the ledger under `root`.
+    /// The `pages` rows under `root`.
     ///
     /// # Errors
-    /// A ledger that cannot be read, or is not the shape this expects.
+    /// An allowlist that cannot be read or has an invalid shape.
     pub fn load(root: &std::path::Path) -> Result<Self, String> {
-        let path = root.join("contracts/ledgers/query-plans.json");
+        let path = root.join("contracts/query-plan-allowlist.json");
         let text = std::fs::read_to_string(&path)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        let ledger: serde_json::Value =
+        let allowlist: serde_json::Value =
             serde_json::from_str(&text).map_err(|error| error.to_string())?;
-        let pages = &ledger["pages"];
+        let pages = &allowlist["pages"];
         let allowed = pages["allowed"]
             .as_u64()
             .and_then(|count| usize::try_from(count).ok())

@@ -57,7 +57,11 @@ fn every_declared_read_passes_its_authorizer_and_its_plan_gate() {
         moved_plan.plan
     );
     assert!(moved_plan.findings.is_empty(), "{:?}", moved_plan.findings);
-    let allowlist = Allowlist::load(&root()).expect("the ledger");
+    let allowlist = Allowlist::load(&root()).expect("the query-plan allowlist");
+    assert!(
+        allowlist.homes.is_empty(),
+        "registered reads need no query-plan exceptions"
+    );
     let mut excused = BTreeSet::new();
     let mut names = BTreeSet::new();
     for read in the_registry() {
@@ -90,7 +94,7 @@ fn every_declared_read_passes_its_authorizer_and_its_plan_gate() {
     assert_eq!(
         allowlist.allowed,
         allowlist.homes.len(),
-        "the ledger counts its rows"
+        "the allowlist counts its rows"
     );
 }
 
@@ -354,7 +358,7 @@ fn a_temp_b_tree_outside_the_allowlist_fails_its_gate() {
             .any(|finding| matches!(finding, Finding::TempBTree(_))),
         "{found:?}"
     );
-    let allowlist = Allowlist::load(&root()).expect("the ledger");
+    let allowlist = Allowlist::load(&root()).expect("the query-plan allowlist");
     assert!(
         !allowlist.excuses("t.sorted"),
         "nothing excuses a read that is not declared"

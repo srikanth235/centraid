@@ -16,7 +16,7 @@ catalog! {
     plain count_too_many = ("Your recovery key is 24 words. There are more than 24 here.", "Your recovery key is 24 words. There are more than 24 here.");
     plain different_words = ("This phone already has a different recovery key, and its vault uses that one.", "This phone already has a different recovery key, and its vault uses that one.");
     plain done = ("Done", "Done");
-    plain endpoint_label = ("Paste the pairing code your backup device prints with “centraid-gateway pair”.", "Paste the pairing code your backup device prints with “centraid-gateway pair”.");
+    plain endpoint_prompt = ("Paste the pairing code your backup device prints with “centraid-gateway pair”.", "Paste the pairing code your backup device prints with “centraid-gateway pair”.");
     plain failed_title = ("Your vault was not made", "Your vault was not made");
     plain keep_failed = ("Couldn’t keep your recovery key on this phone. Try again.", "Couldn’t keep your recovery key on this phone. Try again.");
     plain made_title = ("Your vault is ready", "Your vault is ready");
@@ -26,7 +26,7 @@ catalog! {
     plain name_label = ("Vault name", "Vault name");
     plain not_a_phrase = ("That’s not a valid recovery key. Check the words.", "That’s not a valid recovery key. Check the words.");
     plain own_key_filed_title = ("Recovery key for {name}", "Recovery key for {name}");
-    plain own_label = ("Give this vault its own recovery key", "Give this vault its own recovery key");
+    plain own_option = ("Give this vault its own recovery key", "Give this vault its own recovery key");
     plain pair_photo = ("Choose a photo", "Choose a photo");
     plain pair_photo_unread = ("No readable QR code in that photo. Choose a sharper one, or paste the pairing code.", "No readable QR code in that photo. Choose a sharper one, or paste the pairing code.");
     plain pair_scan = ("Scan QR code", "Scan QR code");
@@ -61,7 +61,7 @@ catalog! {
     plain restore_held_body = ("Your recovery key came back with your Apple or Google account, so there’s nothing to type.", "Your recovery key came back with your Apple or Google account, so there’s nothing to type.");
     plain restore_held_found = ("Recovery key found", "Recovery key found");
     plain restore_held_in = ("In {place}", "In {place}");
-    plain restore_held_own_label = ("This vault has its own recovery key and comes back too:", "This vault has its own recovery key and comes back too:");
+    plain restore_held_own_prompt = ("This vault has its own recovery key and comes back too:", "This vault has its own recovery key and comes back too:");
     plain restore_held_own_unnamed = ("A vault with its own recovery key", "A vault with its own recovery key");
     plain restore_held_title = ("Restore your vault", "Restore your vault");
     plain restore_held_words = ("Type recovery key", "Type recovery key");

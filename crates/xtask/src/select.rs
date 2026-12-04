@@ -7,14 +7,13 @@
 //! crates a change **touches, plus the crates that depend on them**, and `pr`
 //! (which CI runs on every pull request) keeps the whole workspace. This module
 //! decides which crates those are. It decides nothing else: `fmt`, `clippy`,
-//! `restore-drill`, `rules`, `doc-links` and `ledgers` still run over the whole
-//! tree, and `pr`, `nightly`, `release` and `mobile-jvm` never call it.
+//! `restore-drill`, `rules` and `doc-links` still run over the whole
+//! tree, and `pr`, `nightly` and `mobile-jvm` never call it.
 //!
 //! ## What "changed" means
 //!
 //! The files that differ between the working tree and the merge base with the
-//! default branch (`origin/main`, then `main` — the same candidates the
-//! `ledgers` step compares against), so committed, staged, unstaged and
+//! default branch (`origin/main`, then `main`, with master fallbacks), so committed, staged, unstaged and
 //! untracked work all count. `CENTRAID_GATE_BASE` names a different commit, or
 //! a tree, to diff against. With **no base at all** the run falls back to the
 //! whole workspace: narrowing against nothing would be a guess, and the failure
@@ -60,8 +59,6 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
-
-use crate::ledger;
 
 /// Names a commit or tree to diff against instead of the merge base.
 pub const BASE_ENV: &str = "CENTRAID_GATE_BASE";
@@ -560,7 +557,12 @@ fn base_commit(root: &Path, named: Option<&str>) -> Result<(String, String), Str
         }
         return Ok((sha.clone(), format!("{BASE_ENV}={named} ({})", short(&sha))));
     }
-    match ledger::merge_base(root) {
+    match ["origin/main", "main", "origin/master", "master"]
+        .iter()
+        .find_map(|base| git(root, &["merge-base", "HEAD", base]).ok())
+        .map(|sha| sha.trim().to_owned())
+        .filter(|sha| !sha.is_empty())
+    {
         Some(sha) => Ok((sha.clone(), short(&sha))),
         None => Err(
             "no merge base with the default branch was found (tried origin/main, main, \

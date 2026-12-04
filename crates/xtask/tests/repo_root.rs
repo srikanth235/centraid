@@ -1,18 +1,4 @@
-//! The root every path-based rule scans is the CURRENT tree's (#1020 wave 3).
-//!
-//! `repo_root()` used to be `env!("CARGO_MANIFEST_DIR")`, evaluated when the
-//! binary is compiled. Wave 3's lanes share one `CARGO_TARGET_DIR` because
-//! disk is tight, so the cached `xtask` belonged to whichever worktree built it
-//! last and `sql-confinement`, `no-listening-socket`, `abi-five-symbols` and
-//! `ts-static` all scanned THAT worktree — reporting clean over a tree nobody
-//! asked about. Lanes E and F each hit it independently (E finding 8, F
-//! finding 1) and between them saw three different answers from one command in
-//! one tree.
-//!
-//! This test is the shape of that bug: it runs the **already-compiled** binary
-//! from a second checkout and asserts the root it reports is the second
-//! checkout's, not the one it was compiled in. Before the fix it could not
-//! pass, because the answer did not depend on the current directory at all.
+//! Path-based checks resolve the current checkout when the binary runs.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

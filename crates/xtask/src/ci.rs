@@ -3,7 +3,7 @@
 //!
 //! | here | what it holds |
 //! |---|---|
-//! | [`lockfile`] | no `http:` package URL, integrity markers present, no unknown registry — for `bun.lock` and `Cargo.lock` |
+//! | [`lockfile`] | no `http:` package URL, integrity markers present, no unknown registry — for `bun.lock` |
 //! | [`action_pins`] | every third-party action in `.github/` is pinned to a full commit SHA |
 
 use std::fs;
@@ -33,14 +33,7 @@ impl Verdict {
 // lockfile
 // ---------------------------------------------------------------------------
 
-/// Lockfile supply-chain lint over **both** lockfiles.
-///
-/// `bun.lock`'s rules are v0's, unchanged: no `http:` package URL, integrity
-/// markers present, no registry host outside the allowlist. `Cargo.lock` is the
-/// new half and the rules are the equivalents that mean something for cargo: a
-/// `[[package]]` from a registry must carry a `checksum`, and a `source` that is
-/// neither crates.io nor a path is named. An unchecksummed registry dependency
-/// is precisely the `integrity`-less npm package the bun half refuses.
+/// Supply-chain lint for the Bun lockfile. Cargo sources are checked by cargo-deny.
 pub fn lockfile(root: &Path) -> Result<Verdict> {
     let mut findings = Vec::new();
     let mut checked = Vec::new();
@@ -68,74 +61,10 @@ pub fn lockfile(root: &Path) -> Result<Verdict> {
         }
     }
 
-    if let Ok(text) = fs::read_to_string(root.join("Cargo.lock")) {
-        checked.push("Cargo.lock");
-        let mut name = String::new();
-        let mut source = String::new();
-        let mut checksum = String::new();
-        let mut package = false;
-        let close = |name: &str, source: &str, checksum: &str, findings: &mut Vec<String>| {
-            if name.is_empty() || source.is_empty() {
-                // No `source` is a path or workspace member: its bytes are in
-                // the tree, so there is nothing to pin by content.
-                return;
-            }
-            if !source.starts_with("registry+https://") && !source.starts_with("git+https://") {
-                findings.push(format!(
-                    "Cargo.lock: {name} comes from `{source}`, which is neither the crates.io registry over TLS nor an https git source"
-                ));
-            }
-            if checksum.is_empty() && source.starts_with("registry+") {
-                findings.push(format!(
-                    "Cargo.lock: {name} comes from a registry and carries no `checksum`, so it is pinned by version and not by content"
-                ));
-            }
-        };
-        for line in text.lines() {
-            let line = line.trim();
-            if line == "[[package]]" {
-                close(&name, &source, &checksum, &mut findings);
-                name.clear();
-                source.clear();
-                checksum.clear();
-                package = true;
-                continue;
-            }
-            if line.starts_with('[') {
-                close(&name, &source, &checksum, &mut findings);
-                name.clear();
-                source.clear();
-                checksum.clear();
-                package = false;
-                continue;
-            }
-            if !package {
-                continue;
-            }
-            for (field, slot) in [
-                ("name", &mut name),
-                ("source", &mut source),
-                ("checksum", &mut checksum),
-            ] {
-                if let Some(rest) = line.strip_prefix(field)
-                    && rest.trim_start().starts_with('=')
-                {
-                    *slot = rest
-                        .trim_start()
-                        .trim_start_matches('=')
-                        .trim()
-                        .trim_matches('"')
-                        .to_owned();
-                }
-            }
-        }
-        close(&name, &source, &checksum, &mut findings);
-    }
-
     if checked.is_empty() {
         return Ok(Verdict {
             ok: false,
-            line: "no lockfile found at all — neither bun.lock nor Cargo.lock".to_owned(),
+            line: "no bun.lock found".to_owned(),
             findings: Vec::new(),
         });
     }
@@ -240,13 +169,8 @@ mod tests {
     }
 
     #[test]
-    fn an_unchecksummed_registry_crate_and_a_plain_http_url_are_both_findings() {
+    fn a_plain_http_package_url_is_a_finding() {
         let dir = scratch();
-        fs::write(
-            dir.path().join("Cargo.lock"),
-            "[[package]]\nname = \"good\"\nversion = \"1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"abc\"\n\n[[package]]\nname = \"bad\"\nversion = \"1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n\n[[package]]\nname = \"local\"\nversion = \"1\"\n",
-        )
-        .unwrap();
         fs::write(
             dir.path().join("bun.lock"),
             "{\"x\": \"http://registry.example/x.tgz\", \"integrity\": \"sha512-aa\"}",
@@ -255,24 +179,12 @@ mod tests {
         let verdict = lockfile(dir.path()).unwrap();
         assert!(!verdict.ok);
         let all = verdict.findings.join("\n");
-        assert!(
-            all.contains("bad") && all.contains("no `checksum`"),
-            "{all}"
-        );
         assert!(all.contains("non-TLS"), "{all}");
-        // A workspace member with no `source` is not a finding: its bytes are
-        // in the tree.
-        assert!(!all.contains("local"), "{all}");
     }
 
     #[test]
-    fn a_clean_pair_of_lockfiles_passes() {
+    fn a_clean_bun_lockfile_passes() {
         let dir = scratch();
-        fs::write(
-            dir.path().join("Cargo.lock"),
-            "[[package]]\nname = \"good\"\nversion = \"1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"abc\"\n",
-        )
-        .unwrap();
         fs::write(
             dir.path().join("bun.lock"),
             "{\"integrity\": \"sha512-aa\"}",

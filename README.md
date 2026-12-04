@@ -69,7 +69,7 @@ Scan the QR from a phone build, then compare the safety number the phone shows w
 | Path | What it is |
 | --- | --- |
 | `crates/` | The Rust core: the identity model, the vault and its backup plane, the ontology, the gateway protocol and its one deployment, the byte plane, the domain app plane, the five-symbol C ABI, the protobuf schema workspace and the `xtask` gate. |
-| `contracts/` | The layer every language reads: the DDL of a new vault and the list of its commands, the migration ladder, the screen fixtures, the crypto vectors and the down-only ledgers. |
+| `contracts/` | The layer every language reads: the DDL of a new vault and the list of its commands, the migration ladder, the screen fixtures, the crypto vectors and the query-plan allowlist. |
 | `mobile/` | The C ABI binding, the Jetpack Compose shell, the SwiftUI shell, and the Maestro flows. **The only shell.** |
 | `scripts/` | The Astro documentation and home sites, gateway installer, and small maintenance scripts. |
 | `design/` | The design source: `tokens.toml` (every value), `icons.toml`, the fonts and the mockups. `cargo xtask design` generates the shells' tables, the sites' sheet and the dark mockups from it, and the gate fails on drift. |
@@ -91,10 +91,9 @@ The gateway is the `centraid-gateway` binary, on any machine you control; [deplo
 The tree is gated by **one command**, and it is the entrypoint CI runs:
 
 ```sh
-cargo xtask gate --profile local      # the edit-run loop, warm, under 2 minutes
+cargo xtask gate --profile local      # the edit-run loop
 cargo xtask gate --profile pr         # what every pull request satisfies
-cargo xtask gate --profile nightly    # pr + the device lanes, which need attached phones
-cargo xtask gate --profile release    # nightly + the artifact-identity checks
+cargo xtask gate --profile nightly    # pr + backup volume tests
 cargo xtask gate --profile mobile-jvm # the Kotlin JVM suites and the generated-artifact drift check
 cargo xtask rules                     # the structural rules alone
 cargo xtask repo-root                 # which tree the path-based rules will scan

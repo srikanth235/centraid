@@ -37,7 +37,7 @@ A read is a `const` declaration in the app's module of [`crates/domain/src/apps`
 
 **Authorizer.** Every prepared statement runs under SQLite's authorizer (`read::authorizer`, installed for as long as the read-only `Reader` connection lives): read-only, a function allowlist, and denial of `locker_item_field.value_sealed`, `locker_item_field.value_blob` and `locker_item_passkey.private_key` for **every** module, Locker's included; only `core::locker` reads them. A statement touching a table not in `reads ∪ across` fails to prepare.
 
-**Plan gate.** Each read passes `EXPLAIN QUERY PLAN` at test time; a plan outside its shape fails, and the only exceptions are rows in the query-plan allowlist (a count that only shrinks, [`contracts/ledgers/query-plans.json`](../../../contracts/ledgers/query-plans.json), `pages`, a row per read with its reason; it holds none today). The gate is [`crates/domain/tests/read_registry.rs`](../../../crates/domain/tests/read_registry.rs).
+**Plan gate.** Each read passes `EXPLAIN QUERY PLAN` at test time; a plan outside its shape fails, and the only exceptions are rows in the query-plan allowlist (a count that only shrinks, [`contracts/query-plan-allowlist.json`](../../../contracts/query-plan-allowlist.json), `pages`, a row per read with its reason; it holds none today). The gate is [`crates/domain/tests/read_registry.rs`](../../../crates/domain/tests/read_registry.rs).
 
 | Shape | Plan rules |
 | --- | --- |

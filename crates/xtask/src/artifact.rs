@@ -20,7 +20,7 @@
 //!
 //!
 //! 1. every file under `crates/` (path and bytes), excluding `target/`;
-//! 2. every file under `contracts/`, **excluding `contracts/ledgers/`**;
+//! 2. every file under `contracts/`;
 //! 3. `rust-toolchain.toml`'s `channel`;
 //! 4. the target triple, the feature list and the cargo profile;
 //! 5. the **resolved dependency graph** — the `name`, `version` and `checksum`
@@ -36,12 +36,6 @@
 //!   describes is byte-for-byte the same one.
 //! * A `Cargo.lock` edit that bumps a version or a checksum **does** move it,
 //!   because that is a different graph and therefore a different artifact.
-//!
-//! And from (2): a LEDGER is evidence *about* an artifact, not an input to it.
-//! If `contracts/ledgers/library-size.json` were hashed, then writing down the
-//! size of the artifact just built would invalidate that artifact — every
-//! measurement would re-key the thing it measured, and the cache would never hit
-//! twice in a row.
 //!
 //! What is NOT in the key is as load-bearing: nothing from the environment (no
 //! `HOSTNAME`, no timestamp, no `CI` flag), and no path outside the repository.
@@ -70,11 +64,7 @@ pub struct KeyInputs {
 /// `--explain` run can show WHICH of the five inputs moved.
 pub fn key(root: &Path, inputs: &KeyInputs) -> Result<(String, Vec<(String, String)>)> {
     let sources = tree_digest(&root.join("crates"), root, &[])?;
-    let contracts = tree_digest(
-        &root.join("contracts"),
-        root,
-        &[Path::new("contracts/ledgers")],
-    )?;
+    let contracts = tree_digest(&root.join("contracts"), root, &[])?;
     let toolchain = toolchain_channel(root)?;
     let graph = resolved_graph_digest(root)?;
     let build = format!(
@@ -272,16 +262,10 @@ mod tests {
         let root = dir.path();
         fs::create_dir_all(root.join("crates/core/src")).unwrap();
         fs::create_dir_all(root.join("contracts/schema")).unwrap();
-        fs::create_dir_all(root.join("contracts/ledgers")).unwrap();
         fs::write(root.join("crates/core/src/lib.rs"), "pub fn a() {}\n").unwrap();
         fs::write(
             root.join("contracts/schema/vault-ddl.sql"),
             "CREATE TABLE a(b);\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("contracts/ledgers/library-size.json"),
-            "{\"abis\":{}}\n",
         )
         .unwrap();
         fs::write(
@@ -328,20 +312,6 @@ mod tests {
         let before = key_of(dir.path());
         fs::write(dir.path().join("crates/core/src/lib.rs"), "pub fn b() {}\n").unwrap();
         assert_ne!(before, key_of(dir.path()));
-    }
-
-    /// A LEDGER IS NOT AN INPUT. Writing a measurement about the artifact must
-    /// not invalidate the artifact it measured.
-    #[test]
-    fn a_ledger_write_does_not_move_the_key() {
-        let dir = tree();
-        let before = key_of(dir.path());
-        fs::write(
-            dir.path().join("contracts/ledgers/library-size.json"),
-            "{\"abis\":{\"x86_64-unknown-linux-gnu\":{\"strippedBytes\":1234}}}\n",
-        )
-        .unwrap();
-        assert_eq!(before, key_of(dir.path()));
     }
 
     /// THE `Cargo.lock` RULE, both halves.
