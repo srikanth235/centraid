@@ -1069,7 +1069,7 @@ pub fn calendar_grid(grid: wire::RoomCalendarGrid) -> wire::RoomBlock {
 
 #[must_use]
 pub fn photo_grid(grid: wire::RoomPhotoGrid) -> wire::RoomBlock {
-    block(B::PhotoGrid(grid))
+    block(B::PhotoGrid(Box::new(grid)))
 }
 
 #[must_use]
