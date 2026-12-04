@@ -444,6 +444,13 @@ struct RoomActionsBlock: View {
         let layout = pills.stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
         layout {
             ForEach(pills.actions, id: \.selectorID) { action in
+                if action.primary {
+                    KitInkButton(label: action.label, identifier: action.selectorID) {
+                        onTap(action.selectorID)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .disabled(!action.enabled)
+                } else {
                 KitOutlineButton(
                     label: action.label,
                     tone: action.destructive ? "net" : "text",
@@ -453,6 +460,7 @@ struct RoomActionsBlock: View {
                 .frame(maxWidth: .infinity)
                 .disabled(!action.enabled)
                 .accessibilityIdentifier(action.selectorID)
+                }
             }
         }
         .environment(\.inChoiceStack, pills.stacked)
@@ -888,6 +896,11 @@ private struct RoomSwipeModifier: ViewModifier {
 
 // MARK: - Facts
 
+private extension Centraid_Core_V1_RoomFact {
+    /// A fact with no value and something to open is an action under the fact above it.
+    var isLinkAction: Bool { value.isEmpty && !openSelectorID.isEmpty }
+}
+
 struct RoomFactsBlock: View {
     let facts: Centraid_Core_V1_RoomFacts
     let onTap: (String) -> Void
@@ -898,7 +911,7 @@ struct RoomFactsBlock: View {
         VStack(spacing: 0) {
             ForEach(Array(facts.facts.enumerated()), id: \.offset) { index, fact in
                 factRow(fact)
-                if index < facts.facts.count - 1 {
+                if index < facts.facts.count - 1, !(facts.facts[index + 1].isLinkAction && !facts.inline) {
                     KitHairline()
                 }
             }
@@ -953,6 +966,15 @@ struct RoomFactsBlock: View {
     private func factRow(_ fact: Centraid_Core_V1_RoomFact) -> some View {
         if facts.inline {
             inlineFactRow(fact)
+        } else if fact.isLinkAction {
+            HStack {
+                KitLink(label: fact.label, tint: accent.text, identifier: fact.openSelectorID) {
+                    onTap(fact.openSelectorID)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, -6)
         } else {
             stackedFactRow(fact)
         }

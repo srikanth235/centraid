@@ -146,6 +146,20 @@ struct KitRichText: View {
                     run.link = url
                 }
                 out += run
+            case .added:
+                var run = AttributedString(span.text)
+                if span.bold || strong { run.font = semibold }
+                run.inlinePresentationIntent = intent
+                run.backgroundColor = StateColor.green.tint
+                run.foregroundColor = StateColor.green.text
+                out += run
+            case .removed:
+                var run = AttributedString(span.text)
+                if span.bold || strong { run.font = semibold }
+                run.inlinePresentationIntent = intent
+                run.strikethroughStyle = .single
+                run.foregroundColor = Surface.meta
+                out += run
             default:
                 var run = AttributedString(span.text)
                 if span.bold || strong { run.font = semibold }

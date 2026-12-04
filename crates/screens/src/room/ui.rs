@@ -294,6 +294,23 @@ impl Ui {
         false
     }
 
+    /// Make `id` picked or not picked, the way a drag across tiles sets a run. True when the target
+    /// set is full and the pick was refused.
+    pub fn set_picked(&mut self, id: &str, on: bool) -> bool {
+        if !on {
+            self.picked.remove(id);
+            return false;
+        }
+        if self.picked.contains(id) {
+            return false;
+        }
+        if self.picked.len() == MAX_TARGETS {
+            return true;
+        }
+        self.picked.insert(id.to_owned());
+        false
+    }
+
     #[must_use]
     pub fn is_picked(&self, id: &str) -> bool {
         self.picked.contains(id)

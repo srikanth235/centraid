@@ -125,4 +125,12 @@ catalog! {
     counted trash_folder_body = ("“{title}” and its 1 item move to trash. Restore brings them back.", "“{title}” and its {n} items move to trash. Restore brings them back.");
     plain trash_folder_empty_body = ("“{title}” moves to trash.", "“{title}” moves to trash.");
     plain trash_folder_confirm = ("Move to trash", "Move to trash");
+
+    plain history_subtitle = ("One version for each time the file changes", "One version for each time the file changes");
+    plain history_added = ("Added the file · {size}", "Added the file · {size}");
+    plain history_replaced = ("Replaced the file · {from} → {to}", "Replaced the file · {from} → {to}");
+    plain history_renamed = ("Renamed from “{title}”", "Renamed from “{title}”");
+    plain history_edited = ("Edited the file", "Edited the file");
+    plain version_note = ("A file can’t show changes. This is the file as it was.", "A file can’t show changes. This is the file as it was.");
+    plain version_replaced_by = ("{size} · Replaced by a {next} file on {day}", "{size} · Replaced by a {next} file on {day}");
 }

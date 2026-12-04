@@ -167,9 +167,11 @@ fn photos_select_bulk_star_undo_preserves_preexisting_star_and_removes_new_star(
             .as_ref()
             .and_then(|room| room.selection.as_ref())
             .is_some_and(|selection| selection
-                .actions
+                .more
                 .iter()
-                .any(|action| action.selector_id == "selection/organize")),
+                .flat_map(|more| more.sections.iter())
+                .flat_map(|section| section.items.iter())
+                .any(|item| item.selector_id == "selection/organize")),
         "organize is available after selecting supported records"
     );
 

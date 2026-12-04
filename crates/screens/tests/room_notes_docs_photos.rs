@@ -479,7 +479,7 @@ fn notes_list_editor_notebooks_journal_and_tag_merge() {
             kind: Some(wire::room_canvas_event::Kind::NoteTrigger(
                 wire::RoomNoteTriggered {
                     trigger: "@".to_owned(),
-                    query: "Pri".to_owned(),
+                    query: "Tri".to_owned(),
                 },
             )),
         }),
@@ -819,7 +819,7 @@ fn photos_s12_zoom_viewer_slideshow_albums_places_and_unbacked_warning() {
     let viewer_room = viewer.room.expect("photo viewer");
     let viewer_text = snapshot::render(&viewer_room);
     assert!(
-        viewer_text.contains(&format!("previous={PHOTO_VIDEO_ID:?}")),
+        viewer_text.contains(&format!("next={PHOTO_VIDEO_ID:?}")),
         "viewer neighbours are owner photo IDs, not blob hashes:\n{viewer_text}"
     );
     assert!(
@@ -1071,16 +1071,16 @@ fn note_menu_carries_attachments_and_links_as_counted_sheets() {
         "the menu offers Linked to:\n{text}"
     );
     assert!(
-        text.contains(r#"item "Earlier versions" secondary="1""#),
-        "the menu counts earlier versions:\n{text}"
+        text.contains(r#"item "History" secondary="1""#),
+        "the menu counts the versions in History:\n{text}"
     );
     assert!(
         !text.contains("attachments \"Attachments"),
         "attachments and links live behind the menu, not in the editor body:\n{text}"
     );
     assert!(
-        text.contains(r#"earlier_versions "1 earlier version" count=1"#),
-        "the page carries the shared Earlier versions block, as every app's item page does:\n{text}"
+        !text.contains("earlier_versions"),
+        "a note's history is a row of its menu, not a row in the page:\n{text}"
     );
 
     let sheet = open(
@@ -1342,4 +1342,123 @@ fn a_note_about_someone_says_so_and_filters_by_it() {
         "{}",
         header.subtitle
     );
+}
+
+#[test]
+fn an_at_typed_after_an_edit_still_suggests() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_all(&handle);
+    let shown = open(
+        &handle,
+        &format!("notes/note/{NOTE_STARRED_ID}"),
+        "home",
+        false,
+    );
+    let canvas = |kind| {
+        wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+            selector_id: "editor".to_owned(),
+            kind: Some(kind),
+        })
+    };
+    send(
+        &handle,
+        shown.instance,
+        canvas(wire::room_canvas_event::Kind::NoteEdit(
+            wire::RoomNoteEdited {
+                title: "Trip Plan".to_owned(),
+                body: "See [[Trip Plan]]. Ask @Tri".to_owned(),
+                seq: 1,
+                base_revision_id: String::new(),
+            },
+        )),
+    );
+    let after = send(
+        &handle,
+        shown.instance,
+        canvas(wire::room_canvas_event::Kind::NoteTrigger(
+            wire::RoomNoteTriggered {
+                trigger: "@".to_owned(),
+                query: "Tri".to_owned(),
+            },
+        )),
+    );
+    let text = after
+        .iter()
+        .filter_map(|shown| shown.room.as_ref())
+        .map(snapshot::render)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+    assert!(text.contains("Trip Plan"), "{text}");
+    let pick = find_selector(&text, "suggest/");
+    let picked = send(&handle, shown.instance, tap(&pick));
+    let text = picked
+        .iter()
+        .filter_map(|shown| shown.room.as_ref())
+        .map(snapshot::render)
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+    assert!(
+        text.contains("See [[Trip Plan]]. Ask [[Trip Plan]]"),
+        "{text}"
+    );
+}
+
+#[test]
+fn every_at_query_keeps_the_editor_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_all(&handle);
+    for n in 0..25 {
+        cmd(
+            &handle,
+            "person.add",
+            json!({ "id": format!("01900000-0000-7000-8000-0000000097{n:02}"), "title": format!("Lia {n:02}") }),
+            &format!("seed-lia-{n}"),
+        );
+    }
+    let shown = open(
+        &handle,
+        &format!("notes/note/{NOTE_STARRED_ID}"),
+        "home",
+        false,
+    );
+    let canvas = |kind| {
+        wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+            selector_id: "editor".to_owned(),
+            kind: Some(kind),
+        })
+    };
+    for (seq, query) in ["", "L", "Li"].into_iter().enumerate() {
+        send(
+            &handle,
+            shown.instance,
+            canvas(wire::room_canvas_event::Kind::NoteEdit(
+                wire::RoomNoteEdited {
+                    title: "Trip Plan".to_owned(),
+                    body: format!("Ask @{query}"),
+                    seq: seq as u64 + 1,
+                    base_revision_id: String::new(),
+                },
+            )),
+        );
+        let after = send(
+            &handle,
+            shown.instance,
+            canvas(wire::room_canvas_event::Kind::NoteTrigger(
+                wire::RoomNoteTriggered {
+                    trigger: "@".to_owned(),
+                    query: query.to_owned(),
+                },
+            )),
+        );
+        let text = after
+            .iter()
+            .filter_map(|shown| shown.room.as_ref())
+            .map(snapshot::render)
+            .collect::<Vec<_>>()
+            .join("\n---\n");
+        assert!(!text.contains("Couldn't read"), "query {query:?}:\n{text}");
+        assert!(text.contains("suggest"), "query {query:?}:\n{text}");
+    }
 }

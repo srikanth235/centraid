@@ -105,7 +105,7 @@ final class AccessibilityAuditTests: XCTestCase {
         Root(name: "Docs", tile: "tile/docs", more: true, add: ["key/add", "header/add"]),
         Root(name: "Money", tile: "tile/money", more: true, add: ["key/add", "header/add"]),
         Root(name: "Health", tile: "tile/health", more: true, add: []),
-        Root(name: "Photos", tile: "tile/photos", more: true, add: []),
+        Root(name: "Photos", tile: "tile/photos", more: false, add: []),
     ]
 
     @MainActor private func tour(mode: String, appearance: XCUIDevice.Appearance, textSize: String?) throws {

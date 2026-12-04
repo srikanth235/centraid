@@ -42,7 +42,7 @@ plain_page = "#FBFAF8"
 card = "#FFFFFF"
 sheet = "#F4F2EE"
 sheet_card = "#FFFFFF"
-fill = "#F2EFEA"
+fill = "#E9E5DE"
 line = "#EEEBE5"
 border = "#E4E0D8"
 # A tile of ink under a white letter or glyph (the Locker item's hero): it keeps its ink in dark.
@@ -516,9 +516,9 @@ readableWidth = 720
 statusFadeSeconds = 6
 targetMinCoarse = 44
 targetMinFine = 34
-# Home's widget grid (the Home board): four columns, a floor each row never drops below, and the gap and
-# inner padding between them. A small widget takes one column, a medium two, a large all four.
-widgetColumns = 4
+# Home's widget grid (the Home board): six columns, a floor each row never drops below, and the gap and
+# inner padding between them. A small widget takes two columns, a medium three, a large all six.
+widgetColumns = 6
 widgetGap = 14
 widgetInset = 20
 widgetMosaicGap = 2
@@ -758,6 +758,7 @@ fixed-powder = { light = "#9EC3D9", dark = "#9EC3D9" }
 fixed-muted = { light = "#A39E95", dark = "#A39E95" }
 fixed-stroke = { light = "#CFCAC1", dark = "#CFCAC1" }
 fixed-sand = { light = "#D7D3CC", dark = "#D7D3CC" }
+fixed-black = { light = "#000000", dark = "#000000" }
 fixed-aqua = { light = "#DDF0F2", dark = "#DDF0F2" }
 fixed-line = { light = "#ECE9E4", dark = "#ECE9E4" }
 fixed-gold = { light = "#F2D57A", dark = "#F2D57A" }

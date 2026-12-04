@@ -63,10 +63,11 @@ struct RoomWidgetsBlock: View {
     }
 
     private func span(_ widget: Centraid_Core_V1_RoomWidget) -> Int {
+        let columns = Int(CentraidGeometry.widgetColumns)
         switch widget.size {
-        case .small: return 1
-        case .medium: return 2
-        default: return Int(CentraidGeometry.widgetColumns)
+        case .small: return columns / 3
+        case .medium: return columns / 2
+        default: return columns
         }
     }
 
@@ -80,7 +81,7 @@ struct RoomWidgetsBlock: View {
         VStack(spacing: CentraidGeometry.widgetGap) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, drawn in
                 WidgetRowLayout(
-                    spans: drawn.map { largestText ? ($0.size == .small ? 2 : Int(CentraidGeometry.widgetColumns)) : span($0) },
+                    spans: drawn.map { largestText ? ($0.size == .small ? Int(CentraidGeometry.widgetColumns) / 2 : Int(CentraidGeometry.widgetColumns)) : span($0) },
                     floor: floor(drawn)
                 ) {
                     ForEach(drawn, id: \.widgetKey) { widget in
@@ -262,7 +263,7 @@ private struct RoomWidgetBody: View {
             } else if !caption.isEmpty {
                 Text(caption)
                     .centraidType(invites ? "annotLabelOn" : "annotLabel")
-                    .foregroundStyle(invites ? accent : Surface.body)
+                    .foregroundStyle(invites ? ink : Surface.body)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -318,7 +319,7 @@ private struct RoomWidgetBody: View {
     private var invitationText: some View {
         Text(widget.invite)
             .centraidType(widget.holds ? "annotLabel" : "annotLabelOn")
-            .foregroundStyle(widget.holds ? Surface.body : accent)
+            .foregroundStyle(widget.holds ? Surface.body : ink)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -355,7 +356,7 @@ private struct RoomWidgetMosaic: View {
                 cell(index).frame(maxWidth: .infinity)
             }
         }
-        .frame(minHeight: CentraidGeometry.widgetRowFloor)
+        .frame(minHeight: 2 * CentraidGeometry.widgetRowFloor + CentraidGeometry.widgetGap)
         .overlay(alignment: .bottomLeading) {
             Text(mosaic.caption.isEmpty ? widget.name : "\(widget.name) · \(mosaic.caption)")
                 .centraidType("annotLabelOn")

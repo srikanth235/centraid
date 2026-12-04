@@ -310,11 +310,11 @@ pub fn span(locale: Locale, start: &str, end: &str, all_day: bool, cycle: HourCy
     }
 }
 
-/// `Wednesday 11 March`, or the input when it is not a day.
+/// `Wednesday`, or empty for a day that does not parse.
 #[must_use]
-pub fn long_day(locale: crate::strings::Locale, day: &str) -> String {
-    use crate::strings::{fill, shared};
-    let weekday = match iso_weekday_of(day) {
+pub fn weekday_full(locale: crate::strings::Locale, day: &str) -> String {
+    use crate::strings::shared;
+    match iso_weekday_of(day) {
         Some(1) => shared::weekday_full_mon(locale),
         Some(2) => shared::weekday_full_tue(locale),
         Some(3) => shared::weekday_full_wed(locale),
@@ -322,8 +322,18 @@ pub fn long_day(locale: crate::strings::Locale, day: &str) -> String {
         Some(5) => shared::weekday_full_fri(locale),
         Some(6) => shared::weekday_full_sat(locale),
         Some(7) => shared::weekday_full_sun(locale),
-        _ => return day.to_owned(),
-    };
+        _ => String::new(),
+    }
+}
+
+/// `Wednesday 11 March`, or the input when it is not a day.
+#[must_use]
+pub fn long_day(locale: crate::strings::Locale, day: &str) -> String {
+    use crate::strings::{fill, shared};
+    let weekday = weekday_full(locale, day);
+    if weekday.is_empty() {
+        return day.to_owned();
+    }
     let Some(dom) = day_of_month_of(day) else {
         return day.to_owned();
     };

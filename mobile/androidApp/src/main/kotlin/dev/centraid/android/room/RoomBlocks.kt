@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -78,6 +79,9 @@ import centraid.core.v1.RoomMenu
 import centraid.core.v1.RoomMenuItem
 import centraid.core.v1.RoomProgress
 import centraid.core.v1.RoomProse
+import centraid.core.v1.RoomRichLine
+import centraid.core.v1.RoomRichLineKind
+import centraid.core.v1.RoomRichSpanKind
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSection
 import centraid.core.v1.RoomSectionStyle
@@ -655,12 +659,13 @@ internal fun RoomActionsBlock(
         .testTag("block-actions")
     val pillContent: @Composable (RowScope?) -> Unit = { row ->
         pills.actions.forEach { action ->
-            val ink = if (action.destructive) StateColor.Red.text else Surface.ink
+            val filled = action.primary && action.enabled
+            val ink = if (filled) appAccent("").onFill else if (action.destructive) StateColor.Red.text else Surface.ink
             Box(
                 (if (row != null) with(row) { Modifier.weight(1f) } else Modifier.fillMaxWidth())
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .clip(CircleShape)
-                    .border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape)
+                    .then(if (filled) Modifier.background(appAccent("").fill, CircleShape) else Modifier.border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape))
                     .clickable(enabled = action.enabled) { onTap(action.selector_id) }
                     .semantics { role = Role.Button }
                     .testTag(action.selector_id.ifEmpty { "pill" }),
@@ -698,6 +703,18 @@ internal fun RoomFactsBlock(
     ) {
         facts.facts.forEachIndexed { index, fact ->
             val mono = fact.kind == RoomFactKind.ROOM_FACT_KIND_SECRET || fact.kind == RoomFactKind.ROOM_FACT_KIND_MONO
+            if (fact.value_.isEmpty() && fact.open_selector_id.isNotEmpty()) {
+                KitLink(
+                    label = fact.label,
+                    onClick = { onTap(fact.open_selector_id) },
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .offset(y = (-6).dp)
+                        .testTag(fact.open_selector_id),
+                )
+                if (index < facts.facts.lastIndex) RoomHairline(startIndent = 14.dp)
+                return@forEachIndexed
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -746,7 +763,9 @@ internal fun RoomFactsBlock(
                     )
                 }
             }
-            if (index < facts.facts.lastIndex) {
+            val next = facts.facts.getOrNull(index + 1)
+            val nextIsAction = next != null && next.value_.isEmpty() && next.open_selector_id.isNotEmpty()
+            if (index < facts.facts.lastIndex && !nextIsAction) {
                 RoomHairline(startIndent = 14.dp)
             }
         }
@@ -1112,6 +1131,10 @@ internal fun RoomProseBlock(
             }
         }
     }
+    if (prose.mark == null && prose.rich.any { line -> line.spans.any { it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_ADDED || it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED } }) {
+        RoomMarkedLines(prose.rich, modifier)
+        return
+    }
     prose.mark?.let { mark ->
         val rich = remember(prose.rich) {
             buildAnnotatedString {
@@ -1166,6 +1189,54 @@ internal fun RoomProseBlock(
             .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
             .testTag("block-prose"),
     )
+}
+
+@Composable
+private fun RoomMarkedLines(lines: List<RoomRichLine>, modifier: Modifier = Modifier) {
+    val addedInk = StateColor.Green.text
+    val addedWash = StateColor.Green.tint
+    val removedInk = Surface.meta
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
+            .testTag("block-prose"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        lines.forEach { line ->
+            if (line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_BLANK) {
+                Spacer(Modifier.height(6.dp))
+                return@forEach
+            }
+            val lead = when (line.kind) {
+                RoomRichLineKind.ROOM_RICH_LINE_KIND_BULLET -> "• "
+                RoomRichLineKind.ROOM_RICH_LINE_KIND_NUMBERED -> "${line.marker} "
+                RoomRichLineKind.ROOM_RICH_LINE_KIND_CHECK -> if (line.done) "☑ " else "☐ "
+                else -> ""
+            }
+            val heading = line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_HEADING
+            val text = buildAnnotatedString {
+                append(lead)
+                line.spans.forEach { span ->
+                    val style = when (span.kind) {
+                        RoomRichSpanKind.ROOM_RICH_SPAN_KIND_ADDED -> SpanStyle(color = addedInk, background = addedWash)
+                        RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED -> SpanStyle(color = removedInk, textDecoration = TextDecoration.LineThrough)
+                        RoomRichSpanKind.ROOM_RICH_SPAN_KIND_CODE -> SpanStyle(fontFamily = FontFamily.Monospace)
+                        else -> SpanStyle(fontWeight = if (span.bold || heading) FontWeight.SemiBold else null)
+                    }
+                    withStyle(style) { append(span.text) }
+                }
+            }
+            Text(
+                text = text,
+                style = kitTextStyle(KitType.Row),
+                color = Surface.ink,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = (line.depth * 20).dp),
+            )
+        }
+    }
 }
 
 @Composable

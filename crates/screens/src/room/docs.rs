@@ -1306,11 +1306,11 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(TextDocForm::edit_doc(id.to_owned())));
                 }
-                if let Some(page) = super::versions::resolve_restoring(
+                if let Some(page) = super::timeline::resolve(
+                    super::timeline::Kind::Doc,
                     "docs/doc",
                     rest,
                     &words::title(EN),
-                    "document.restore_version",
                 ) {
                     return Some(page);
                 }

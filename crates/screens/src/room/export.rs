@@ -60,6 +60,17 @@ pub fn share_file(name: &str, media_type: &str, path: &str, subject: &str) -> Ou
     )
 }
 
+/// Hand several staged files to the system share sheet at once.
+pub fn share_files(items: Vec<wire::ShellShareItem>, subject: &str) -> Outcome {
+    Outcome::effect(
+        SHARE,
+        wire::shell_effect::Kind::Share(wire::ShellShare {
+            items,
+            subject: subject.to_owned(),
+        }),
+    )
+}
+
 pub fn copy(text: &str, done_words: &str) -> Outcome {
     Outcome::effect(
         &format!("{CLIPBOARD}{done_words}"),

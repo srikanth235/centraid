@@ -317,6 +317,15 @@ final class CanvasTests: XCTestCase {
         )
         XCTAssertNil(NoteTriggerDetector.detect(in: "Email ana@example.com"))
         XCTAssertNil(NoteTriggerDetector.detect(in: "Ask @Ana\nNext line"))
+        XCTAssertEqual(
+            NoteTriggerDetector.detect(in: "Ask @Ana\nNext line", cursor: 8),
+            NoteTriggerDetector.Match(trigger: "@", query: "Ana")
+        )
+        XCTAssertEqual(
+            NoteTriggerDetector.detect(in: "Ask @Pri\n", cursor: 8),
+            NoteTriggerDetector.Match(trigger: "@", query: "Pri")
+        )
+        XCTAssertNil(NoteTriggerDetector.detect(in: "Ask @Pri\n", cursor: 3))
     }
 
     func testNoteMarkdownFormatActions() {

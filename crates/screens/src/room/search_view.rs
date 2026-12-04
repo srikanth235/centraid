@@ -128,7 +128,7 @@ const APP_ORDER: [&str; 10] = [
     "chat",
 ];
 
-fn app_of(kind: &str) -> &'static str {
+pub(crate) fn app_of(kind: &str) -> &'static str {
     match kind {
         "thread" => "chat",
         _ => centraid_domain::KINDS
@@ -155,13 +155,15 @@ fn app_label(app: &str) -> String {
     }
 }
 
-fn kind_icon(kind: &str) -> &'static str {
+pub(crate) fn kind_icon(kind: &str) -> &'static str {
     match kind {
         "note" => "FileText",
         "document" => "FileEdit",
         "event" => "CalendarBlank",
         "task" => "CheckCircle",
-        "person" => "User",
+        "person" | "touch" => "User",
+        "place" => "MapPin",
+        "photo" => "Image",
         "locker_item" => "Key",
         "txn" | "account" => "Coin",
         "workout" => "Gym",

@@ -18,6 +18,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.unit.Dp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,7 +85,7 @@ import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
-import dev.centraid.android.kit.kitBorderedCard
+import dev.centraid.android.theme.centraidDark
 import dev.centraid.android.kit.kitTextStyle
 
 internal class NoteEditorState(
@@ -173,6 +189,15 @@ internal fun NoteEditorCanvas(
     }
 
     val bodyFocus = remember(selectorId) { FocusRequester() }
+    val caretReveal = remember(selectorId) { BringIntoViewRequester() }
+    var bodyLayout by remember(selectorId) { mutableStateOf<TextLayoutResult?>(null) }
+    val mentionListOpen = !editor.read_only && (editor.suggest?.candidates?.isNotEmpty() == true)
+    LaunchedEffect(selectorId, bodyValue.selection, bodyValue.text, mentionListOpen) {
+        val layout = bodyLayout ?: return@LaunchedEffect
+        val end = bodyValue.selection.end.coerceIn(0, layout.layoutInput.text.length)
+        val caret = layout.getCursorRect(end)
+        caretReveal.bringIntoView(caret.inflate(24f))
+    }
     LaunchedEffect(selectorId, editor.focused) {
         if (editor.focused && !editor.read_only) {
             runCatching { bodyFocus.requestFocus() }
@@ -195,9 +220,10 @@ internal fun NoteEditorCanvas(
         }
     }
 
-    fun checkTrigger(value: TextFieldValue) {
+    fun checkTrigger(value: TextFieldValue, afterEdit: Boolean) {
         val detected = detectNoteTrigger(value.text, value.selection.end)
-        if (detected != lastTrigger) {
+        // An edit closes the core's sheet, so an open trigger is sent again after every edit.
+        if (detected != lastTrigger || (afterEdit && detected != null)) {
             lastTrigger = detected
             if (detected != null) {
                 onCanvas(
@@ -280,20 +306,22 @@ internal fun NoteEditorCanvas(
                     )
                 }
 
-                Box(Modifier.fillMaxWidth().heightIn(min = 140.dp)) {
+                Box(Modifier.fillMaxWidth().heightIn(min = 140.dp).bringIntoViewRequester(caretReveal)) {
                     if (bodyValue.text.isEmpty()) {
                         KitText(KitWords.NOTE_EDITOR_BODY_HINT, KitType.Row, Surface.meta)
                     }
                     BasicTextField(
                         value = bodyValue,
                         onValueChange = { incoming ->
+                            val edited = incoming.text != bodyValue.text
                             bodyValue = incoming
                             emitEdit(titleValue.text, incoming.text)
                             if (incoming.composition == null) {
-                                checkTrigger(incoming)
+                                checkTrigger(incoming, afterEdit = edited)
                             }
                         },
                         textStyle = kitTextStyle(KitType.Row).copy(color = Surface.ink),
+                        onTextLayout = { bodyLayout = it },
                         cursorBrush = SolidColor(notesAccent.fill),
                         visualTransformation = markdownTransformation,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -321,18 +349,18 @@ internal fun NoteEditorCanvas(
         }
 
         val suggest = editor.suggest
-        if (!editor.read_only && suggest != null && suggest.candidates.isNotEmpty()) {
-            NoteSuggestStrip(suggest = suggest, onTap = onTap)
-        }
-
-        if (!editor.read_only) {
+        val mentionOpen = !editor.read_only && suggest != null && suggest.candidates.isNotEmpty()
+        if (suggest != null && mentionOpen) {
+            Spacer(Modifier.height(noteMentionListHeight(suggest.candidates.size)))
+            NoteMentionDock(suggest = suggest, onTap = onTap)
+        } else if (!editor.read_only) {
             NoteFormattingBar(
                 selectorId = selectorId,
                 onAction = { action ->
                     val next = applyMarkdownAction(bodyValue, action)
                     bodyValue = next
                     emitEdit(titleValue.text, next.text)
-                    checkTrigger(next)
+                    checkTrigger(next, afterEdit = true)
                 },
             )
         }
@@ -378,49 +406,70 @@ private fun NoteAutosaveStrip(
     }
 }
 
+private val NoteMentionRowHeight = 48.dp
+
+private fun noteMentionListHeight(count: Int): Dp =
+    minOf(NoteMentionRowHeight * count, NoteMentionRowHeight * 3 + 24.dp)
+
 @Composable
-private fun NoteSuggestStrip(
+private fun NoteMentionDock(
     suggest: RoomNoteMentionSuggest,
     onTap: (String) -> Unit,
 ) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
-            .kitBorderedCard()
-            .padding(vertical = 4.dp)
-            .testTag("note-suggest-strip"),
-    ) {
-        val header = buildString {
-            append(suggest.trigger)
-            if (suggest.query.isNotEmpty()) append(suggest.query)
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    val position = remember(imeBottom) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset = IntOffset(0, windowSize.height - imeBottom - popupContentSize.height)
         }
-        if (header.isNotEmpty()) {
-            KitText(
-                text = header,
-                rung = KitType.Badge,
-                color = Surface.meta,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            )
-        }
-        suggest.candidates.forEachIndexed { idx, candidate ->
-            Row(
+    }
+    Popup(popupPositionProvider = position, properties = PopupProperties(focusable = false)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(Surface.card)
+                .testTag("note-suggest-strip"),
+        ) {
+            RoomHairline()
+            Column(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = KitGeometry.ROW_MIN)
-                    .clickable(enabled = candidate.selector_id.isNotEmpty()) { onTap(candidate.selector_id) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag(candidate.selector_id.ifEmpty { "note-suggest-$idx" })
-                    .semantics(mergeDescendants = true) { role = Role.Button },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .height(noteMentionListHeight(suggest.candidates.size))
+                    .verticalScroll(rememberScrollState()),
             ) {
-                KitText(candidate.title, KitType.Row, Surface.ink, Modifier.weight(1f), maxLines = 1)
-                if (candidate.noun.isNotEmpty()) {
-                    KitText(candidate.noun, KitType.Meta, Surface.meta, maxLines = 1)
+                suggest.candidates.forEachIndexed { idx, candidate ->
+                    val accent = appAccent(candidate.app_key)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = NoteMentionRowHeight)
+                            .clickable(enabled = candidate.selector_id.isNotEmpty()) { onTap(candidate.selector_id) }
+                            .padding(horizontal = KitGeometry.GUTTER)
+                            .testTag(candidate.selector_id.ifEmpty { "note-suggest-$idx" })
+                            .semantics(mergeDescendants = true) { role = Role.Button },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(accent.tint ?: accent.wash(centraidDark())),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CentraidIcon(candidate.icon, tint = accent.fill, size = 15.dp)
+                        }
+                        KitText(candidate.title, KitType.Row, Surface.ink, Modifier.weight(1f), maxLines = 1)
+                        if (candidate.noun.isNotEmpty()) {
+                            KitText(candidate.noun, KitType.Meta, Surface.meta, maxLines = 1)
+                        }
+                    }
                 }
             }
-            if (idx < suggest.candidates.lastIndex) RoomHairline(startIndent = 12.dp)
         }
     }
 }

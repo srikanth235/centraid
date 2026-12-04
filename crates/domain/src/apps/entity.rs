@@ -8,7 +8,7 @@ use crate::read::{
     read,
 };
 
-use super::{Held, Item, Titled, id, instant, opt_id, opt_instant};
+use super::{Held, Item, Titled, id, instant, opt_blob_hash, opt_id, opt_instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VaultInfo {
@@ -729,12 +729,17 @@ impl PhoneDifferenceRow {
 pub struct EarlierVersionRow {
     pub seq: i64,
     pub at: String,
+    /// The last save folded into this version's editing session, when there was one.
+    pub touched_at: Option<String>,
     pub actor: String,
     pub origin_id: Option<String>,
     pub cause: String,
     pub state: String,
     pub body: Option<String>,
     pub autosave: bool,
+    /// The bytes a document's version held, and how many.
+    pub blob: Option<String>,
+    pub blob_size: Option<i64>,
 }
 
 impl EarlierVersionRow {
@@ -742,12 +747,15 @@ impl EarlierVersionRow {
         Ok(Self {
             seq: row.get("seq")?,
             at: instant(row, "at")?,
+            touched_at: opt_instant(row, "touched_at")?,
             actor: row.get("actor")?,
             origin_id: opt_id(row, "origin_id")?,
             cause: row.get("cause")?,
             state: row.get("state")?,
             body: row.get("body")?,
             autosave: row.get::<_, i64>("autosave")? != 0,
+            blob: opt_blob_hash(row, "blob")?,
+            blob_size: row.get("blob_size")?,
         })
     }
 }
@@ -877,10 +885,15 @@ pub const EARLIER_VERSIONS: Read<EarlierVersionRow> = read(
     ReadDecl {
         name: "entity.earlier_versions",
         shape: Shape::BoundedChild,
-        sql: "SELECT seq, at, actor, origin_id, cause, state, body, autosave \
-              FROM revision WHERE entity_id = :id ORDER BY seq DESC LIMIT 51",
+        sql: "SELECT r.seq, r.at, r.touched_at, r.actor, r.origin_id, r.cause, r.state, r.body, \
+                     r.autosave, rb.blob AS blob, b.size AS blob_size \
+              FROM revision r \
+              LEFT JOIN revision_blob rb ON rb.entity_id = r.entity_id AND rb.seq = r.seq \
+                                        AND rb.slot = 'blob' \
+              LEFT JOIN blob b ON b.hash = rb.blob \
+              WHERE r.entity_id = :id ORDER BY r.seq DESC LIMIT 51",
         params: &[param("id", ParamTy::Id)],
-        reads: &["revision"],
+        reads: &["revision", "revision_blob", "blob"],
         across: &[],
         bound: 50,
         cursor: &[],

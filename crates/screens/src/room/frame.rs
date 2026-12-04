@@ -179,7 +179,17 @@ impl Frame {
             filtering,
             clear_selector_id,
             chip: chip.filter(|chip| !chip.label.is_empty()),
+            icon: String::new(),
         });
+        self
+    }
+
+    /// Draws the filter key with `icon` instead of the funnel.
+    #[must_use]
+    pub fn filter_icon(mut self, icon: &str) -> Self {
+        if let Some(filter) = self.header().filter.as_mut() {
+            filter.icon = icon.to_owned();
+        }
         self
     }
 
@@ -295,6 +305,7 @@ impl Frame {
                     sel,
                 )
             }),
+            icon_bar: false,
         });
         self
     }

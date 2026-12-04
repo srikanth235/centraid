@@ -426,10 +426,11 @@ struct ToolbarVerb: View {
     let action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.overMedia) private var overMedia
 
     var body: some View {
         Button(label, action: action)
-            .tint(Theme.color("text", scheme))
+            .tint(overMedia ? Color.white : Theme.color("text", scheme))
             .accessibilityIdentifier(identifier)
     }
 }
@@ -467,9 +468,10 @@ struct ToolbarIconFace: View {
     let iconKey: String
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.overMedia) private var overMedia
 
     var body: some View {
-        CentraidIconView(iconKey: iconKey, tint: Theme.color("text", scheme), size: 18)
+        CentraidIconView(iconKey: iconKey, tint: overMedia ? Color.white : Theme.color("text", scheme), size: 18)
     }
 }
 

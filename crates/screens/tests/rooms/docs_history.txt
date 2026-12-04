@@ -1,0 +1,7 @@
+room pushed_page key="docs/doc/01900000-0000-7000-8000-000000000501/versions"
+  header title="History" subtitle="One version for each time the file changes"
+    back "Docs" #back
+  ready
+    section #section/day/0 "Today" style=day
+      row #version/current "Replaced the file · 8 bytes → 17 bytes" meta="Current version" trailing="10:00" chevron
+      row #version/1 "Added the file · 8 bytes" trailing="10:00" chevron

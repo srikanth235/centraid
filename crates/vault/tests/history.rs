@@ -2030,7 +2030,7 @@ fn a_restore_never_folds_even_marked_quiet() {
 }
 
 #[test]
-fn a_body_edit_after_a_title_save_starts_a_version_that_keeps_the_words_the_first_elided() {
+fn a_body_edit_after_a_title_save_stays_one_version_that_keeps_the_words() {
     let w = World::new("fold-body");
     let note = w.note("Draft", "original words", None);
     let save = |command: Command| {
@@ -2041,32 +2041,21 @@ fn a_body_edit_after_a_title_save_starts_a_version_that_keeps_the_words_the_firs
         "probe.note_edit",
         json!({"id": note, "title": "Draft 2"}),
     ));
-    let first = w.revisions(&note);
-    assert_eq!(first.len(), 1);
-    assert_eq!(
-        first[0].body, None,
-        "the words did not change, so none are copied"
-    );
     save(quiet(
         "probe.note_edit",
         json!({"id": note, "body": "new words"}),
     ));
-    assert_eq!(
-        w.revisions(&note).len(),
-        2,
-        "the words the first needs would have been lost"
-    );
     save(quiet(
         "probe.note_edit",
         json!({"id": note, "body": "newer words"}),
     ));
+    let kept = w.revisions(&note);
+    assert_eq!(kept.len(), 1, "one editing session is one version");
     assert_eq!(
-        w.revisions(&note).len(),
-        2,
-        "later saves fold into the second"
+        kept[0].body.as_deref(),
+        Some("original words"),
+        "a quiet version keeps the words it began with, so the visit can change them"
     );
-    // The elided version reads as it was: the words come from the next newer version that has them.
     assert_eq!(w.version_state(&note, 1)["note"]["body"], "original words");
-    assert_eq!(w.version_state(&note, 2)["note"]["body"], "original words");
-    assert_eq!(w.version_state(&note, 2)["entity"]["title"], "Draft 2");
+    assert_eq!(w.version_state(&note, 1)["entity"]["title"], "Draft");
 }

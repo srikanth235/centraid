@@ -141,6 +141,7 @@ pub fn action(
         icon: icon.to_owned(),
         enabled: true,
         destructive: false,
+        primary: false,
     }
 }
 
