@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -121,6 +122,7 @@ import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.kitCard
+import dev.centraid.android.kit.kitSwitchColors
 import dev.centraid.android.kit.kitTextStyle
 import dev.centraid.android.kit.menuTestIds
 import dev.centraid.android.theme.centraidColor
@@ -585,12 +587,23 @@ internal fun RoomRowBlock(
                 trailingTone = row.trailing_tone,
                 chips = row.chips,
                 dimmed = row.dimmed,
+                destructive = row.destructive,
                 pending = row.pending,
                 a11y = row.a11y_label,
                 testTag = row.selector_id.ifEmpty { "block-row" },
                 onTap = if (swipeActions.isEmpty()) tap else null,
                 hairline = hairline,
                 modifier = Modifier.weight(1f),
+                accessory = row.toggle?.let { toggle ->
+                    {
+                        Switch(
+                            checked = toggle.on,
+                            onCheckedChange = { onTap(row.selector_id) },
+                            colors = kitSwitchColors(),
+                            modifier = Modifier.testTag("${row.selector_id}-toggle"),
+                        )
+                    }
+                },
             )
             if ((chevron || row.chevron) && tap != null && !row.selected && row.mark?.check == null) {
                 CentraidIcon(

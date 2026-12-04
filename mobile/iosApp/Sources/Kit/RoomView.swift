@@ -495,6 +495,13 @@ struct RoomView: View {
                 RoomSelectionBar(selection: room.selection, showsLabel: room.selection.label != room.header.title, onTap: callbacks.tap)
             } else if room.hasActionBar {
                 RoomActionBarView(bar: room.actionBar, onTap: callbacks.tap)
+            } else if room.hasFoot {
+                KitInkButton(label: room.foot.label, identifier: room.foot.selectorID) {
+                    callbacks.tap(room.foot.selectorID)
+                }
+                .disabled(!room.foot.enabled)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.vertical, 12)
             } else if room.hasSearch, room.search.open {
                 RoomSearchBar(search: room.search, callbacks: callbacks)
                     .id(room.search.selectorID)

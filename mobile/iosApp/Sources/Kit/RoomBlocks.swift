@@ -730,7 +730,7 @@ struct RoomRowBlock: View {
                 HStack(spacing: 6) {
                     Text(row.title)
                         .kitType(.row)
-                        .foregroundStyle(row.dimmed ? Surface.meta : Surface.ink)
+                        .foregroundStyle(row.destructive ? StateColor.red.text : (row.dimmed ? Surface.meta : Surface.ink))
                         .kitLineLimit(2, wide: 6)
                     if row.starred {
                         CentraidIconView(iconKey: "Star", tint: accent.text, size: 14)

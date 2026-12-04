@@ -53,6 +53,8 @@ message Room {
   string hue_key = 13;
   // A detail page's floating row of verbs at the foot (Docs' share, star, organize, trash).
   RoomActionBar action_bar = 60;
+  // The page's one verb as a full-width ink button pinned under the scrolling blocks (Photos' Free up space).
+  RoomAction foot = 61;
 }
 
 message RoomActionBar {
@@ -662,6 +664,8 @@ message RoomRow {
   // (a calendar's tick, a reminder being typed); `info_label` is what a screen reader says.
   string info_selector_id = 68;
   string info_label = 69;
+  // The title in state red: the row's tap ends something, behind a confirm (Disconnect Photos).
+  bool destructive = 70;
 }
 
 message RoomSection {

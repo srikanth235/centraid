@@ -112,6 +112,13 @@ impl Frame {
         self
     }
 
+    /// The page's one verb, pinned under the scrolling blocks.
+    #[must_use]
+    pub fn foot(mut self, action: wire::RoomAction) -> Self {
+        self.0.foot = Some(action);
+        self
+    }
+
     /// A leading chip in place of the title (Calendar's "‹ November").
     #[must_use]
     pub fn lead(mut self, lead: wire::RoomKey) -> Self {
