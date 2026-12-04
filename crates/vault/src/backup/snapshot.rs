@@ -638,7 +638,11 @@ pub fn take_streaming_with_vault_slot(
                 })?;
                 s.clear_captured_dirty_ranges()?;
                 s.add_dirty_ranges(after.ranges.iter(), options.now_ms)?;
-                s.set_wal_position(after.position())?;
+                s.set_wal_position(if after.invalid_tail {
+                    None
+                } else {
+                    after.position()
+                })?;
                 s.ack_blob_delta(writes)?;
                 Ok(())
             })?;
@@ -653,7 +657,7 @@ pub fn take_streaming_with_vault_slot(
                 }
                 Ok(())
             })?;
-            let saved_mark = if main_changed {
+            let saved_mark = if main_changed || after.invalid_tail {
                 None
             } else {
                 disk_mark(&capture.path)?

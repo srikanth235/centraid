@@ -871,3 +871,188 @@ fn import_without_pairing() {
     }
     panic!("second photo never requested: {requested:?}");
 }
+
+#[test]
+fn review_lost_delta() {
+    let home = gateway();
+    let dir = tempfile::tempdir().expect("phone");
+    let phone = phone(dir.path());
+    let photo = bytes_of("photo with an edited place", 24 * 1024);
+    let staged = stage(&phone, owned("image/jpeg", &photo), &photo);
+    let id = add_asset(&phone, &staged, "photo");
+    pair(&phone, &home);
+    drain(&phone, at_home());
+    let owner = centraid_vault::id::parse_id_bytes(&id).expect("owner id");
+    let hash = PlaintextHash::of(&photo);
+    assert!(
+        state(phone.path())
+            .entity_complete(&owner)
+            .expect("complete photo")
+    );
+    let db = rusqlite::Connection::open(state(phone.path()).path()).unwrap();
+    db.execute_batch("CREATE TRIGGER review_lag BEFORE INSERT ON entity_backup_edit BEGIN SELECT RAISE(ABORT,'simulate lost ledger commit'); END;").unwrap();
+    command(
+        &phone,
+        "photo.edit",
+        &json!({"id":id,"lat":10.0,"lon":20.0}),
+        "change-backed-up-photo-place",
+    );
+    db.execute_batch("DROP TRIGGER review_lag").unwrap();
+    let state = state(phone.path());
+    assert!(
+        phone
+            .with_vault(|v| Ok(state.reconcile_from_vault(v).unwrap()))
+            .unwrap()
+    );
+    assert!(
+        state
+            .blob_confirmed(&hash)
+            .expect("physical bytes stay acknowledged")
+    );
+    assert!(
+        !state
+            .entity_complete(&owner)
+            .expect("the latest metadata is pending")
+    );
+    drop(state);
+    drain(
+        &phone,
+        wire::DrainRequest {
+            wants_snapshot: true,
+            records_only: true,
+            ..at_home()
+        },
+    );
+    assert!(
+        common::state(phone.path())
+            .entity_complete(&owner)
+            .expect("updated photo records acknowledged")
+    );
+}
+
+#[test]
+fn review_manual_owned() {
+    let g = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path());
+    let data = bytes_of("manual", 24000);
+    let staged = stage(&h, owned("image/jpeg", &data), &data);
+    add_asset(&h, &staged, "photo");
+    pair(&h, &g);
+    drain(
+        &h,
+        wire::DrainRequest {
+            rule: wire::TransferRule::Manual as i32,
+            asked: false,
+            ..at_home()
+        },
+    );
+    assert!(
+        !state(h.path())
+            .blob_confirmed(&PlaintextHash::of(&data))
+            .unwrap(),
+        "manual uploaded the owned original"
+    );
+}
+
+#[test]
+fn review_excluded_video_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = phone(dir.path());
+    let home = gateway();
+    pair(&phone, &home);
+    let req = wire::DrainRequest {
+        metered: true,
+        exclude_videos: true,
+        rule: wire::TransferRule::WifiAndCellularPhotos as i32,
+        ..at_home()
+    };
+    discovered_video_or_photo(&phone, "bad-preview", 20, 100, true);
+
+    let file = drain(&phone, req).need_bytes.remove(0);
+    assert_eq!(file.os_ref, "bad-preview");
+    assert!(!file.derivatives_only);
+    let mut reader = NativeReader::open(&phone, &file);
+    reader.advance(&phone, 100);
+    let wire::stage_response::Kind::Handle(original) = stage_frame(
+        &phone,
+        wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: reader.id,
+        }),
+    ) else {
+        panic!("original staged")
+    };
+    let preview = drain(&phone, req).need_bytes.remove(0);
+    assert_eq!(preview.os_ref, "bad-preview");
+    assert!(preview.derivatives_only);
+    assert_eq!(hex::encode(preview.content_hash), original.content_hash);
+    stage_frame(
+        &phone,
+        wire::stage_request::Kind::Failure(wire::StageFailure {
+            source_key: preview.source_key,
+            version_token: preview.version_token,
+            paired_role: preview.paired_role,
+            reason: wire::stage_failure::Reason::Unavailable as i32,
+            ..Default::default()
+        }),
+    );
+
+    let hash = PlaintextHash::from_hex(&original.content_hash).unwrap();
+    assert!(!state(phone.path()).blob_confirmed(&hash).unwrap());
+    let retry = drain(&phone, req);
+    for need in &retry.need_bytes {
+        let mut reader = NativeReader::open(&phone, need);
+        reader.advance(&phone, 100);
+        stage_frame(
+            &phone,
+            wire::stage_request::Kind::End(wire::StageEnd {
+                staging_id: reader.id,
+            }),
+        );
+    }
+    assert!(
+        !state(phone.path()).blob_confirmed(&hash).unwrap(),
+        "excluded video uploaded on metered retry"
+    );
+}
+
+#[test]
+fn reconciliation_recovers_a_library_source_before_retrying_upload() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = gateway();
+    let handle = phone(dir.path());
+    let bytes = bytes_of("reconciled library photo", 24000);
+    followed_library_photo(&handle, "reconciled-os", "image/jpeg", &bytes);
+    let hash = PlaintextHash::of(&bytes);
+    let ledger = state(handle.path());
+    let db = rusqlite::Connection::open(ledger.path()).unwrap();
+    db.execute(
+        "DELETE FROM blob_state WHERE hash=?1",
+        [hash.as_bytes().as_slice()],
+    )
+    .unwrap();
+    handle
+        .with_vault(|v| {
+            Ok(ledger
+                .reconcile_on_force(&rusqlite::Connection::open(v.path()).unwrap(), true)
+                .unwrap())
+        })
+        .unwrap();
+    let row = ledger.blob_row(&hash).unwrap().unwrap();
+    assert_eq!(row.source_kind, 1);
+    assert_eq!(row.os_locator.as_deref(), Some("reconciled-os"));
+    pair(&handle, &home);
+    let requested = drain(&handle, at_home());
+    assert!(
+        requested
+            .need_bytes
+            .iter()
+            .any(|n| n.os_ref == "reconciled-os")
+    );
+    stage(
+        &handle,
+        library("image/jpeg", "reconciled-os", &bytes, false),
+        &bytes,
+    );
+    assert!(ledger.blob_confirmed(&hash).unwrap());
+}

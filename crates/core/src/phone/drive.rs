@@ -77,6 +77,7 @@ impl Conditions {
     pub const fn policy(&self) -> Policy {
         let photos_on_cellular = matches!(self.rule, wire::TransferRule::WifiAndCellularPhotos);
         Policy {
+            manual: matches!(self.rule, wire::TransferRule::Manual),
             link: if self.metered {
                 Link::Metered
             } else {

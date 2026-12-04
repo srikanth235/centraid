@@ -62,6 +62,41 @@ pub fn compare_lineage(a_name: &Name, a: &Root, b_name: &Name, b: &Root) -> Line
     }
 }
 
+pub fn compare_lineage_with(
+    a_name: &Name,
+    a: &Root,
+    b_name: &Name,
+    b: &Root,
+    mut load: impl FnMut(&Name) -> Result<Option<Root>>,
+) -> Result<LineageOrder> {
+    let direct = compare_lineage(a_name, a, b_name, b);
+    if direct != LineageOrder::Divergent {
+        return Ok(direct);
+    }
+    for (target, root, order) in [
+        (b_name, a, LineageOrder::FirstNewer),
+        (a_name, b, LineageOrder::SecondNewer),
+    ] {
+        let mut parent = root.parent_root;
+        let mut seen = BTreeSet::new();
+        for _ in 0..1024 {
+            let Some(name) = parent else { break };
+            if &name == target {
+                return Ok(order);
+            }
+            if !seen.insert(name) {
+                return Err(invariant("checkpoint ancestry contains a cycle"));
+            }
+            let Some(root) = load(&name)? else { break };
+            if root.has_ancestor(target) {
+                return Ok(order);
+            }
+            parent = root.parent_root;
+        }
+    }
+    Ok(LineageOrder::Divergent)
+}
+
 #[must_use]
 pub fn ancestors_from_parent(parent_name: &Name, parent: &Root) -> Vec<Name> {
     let mut seen = BTreeSet::from([*parent_name]);

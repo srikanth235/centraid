@@ -357,6 +357,7 @@ fn a_link_change_retries_policy_waits_without_advancing_the_injected_clock() {
         .expect("video transfer policy");
     let mut metered = rig.env(T0);
     metered.policy = Policy {
+        manual: false,
         link: Link::Metered,
         photos_on_cellular: true,
         asked: false,
@@ -1025,4 +1026,193 @@ fn a_completed_gc_cycle_revisits_young_orphans_when_the_head_has_not_changed() {
             "collection never manufactures a new records checkpoint"
         );
     }
+}
+
+#[test]
+fn review_purged_partial() {
+    use centraid_media::sealed::{PlaintextHash, chunk_name};
+    use centraid_vault::backup::retention::{self, Collected};
+    let _serial = PIPELINE_TEST.lock().expect("test serialization");
+    let rig = Rig::new("purge interrupted file");
+    let store = MemoryStore::new("desk");
+    store.set_clock_ms(T0);
+    rig.pair(&store);
+    rig.snapshot(T0);
+    finish(&mut GatewayPass::new(&rig.env(T0), &store).unwrap());
+    let body = bytes(4, 17);
+    let name = chunk_name(&rig.keys, &PlaintextHash::of(&body[..CHUNK_BYTES]));
+    let hash = rig.add_original(&body);
+    {
+        let env = rig.env(T0 + 1);
+        let mut pass = GatewayPass::new(&env, &store).unwrap();
+        for _ in 0..100 {
+            pass.step().unwrap();
+            if store.exists(&[name]).unwrap().is_empty() {
+                break;
+            }
+        }
+        assert!(store.exists(&[name]).unwrap().is_empty());
+        assert!(!rig.state.blob_confirmed(&hash).unwrap());
+    }
+    rig.vault()
+        .commit(|tx| {
+            tx.connection().execute(
+                "DELETE FROM blob WHERE hash=?1",
+                [hash.as_bytes().as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(rig.state.blob_row(&hash).unwrap().is_none());
+    rig.snapshot(T0 + 2);
+    finish(&mut GatewayPass::new(&rig.env(T0 + 2), &store).unwrap());
+    let later = T0 + 90 * 86400000;
+    store.set_clock_ms(later);
+    for _ in 0..100 {
+        match retention::collect(&rig.env(later), &store).unwrap() {
+            Collected::Pending { .. } => (),
+            Collected::Doubt(reason) => panic!("{reason}"),
+            Collected::Done { .. } => {
+                assert_eq!(
+                    store.exists(&[name]).unwrap(),
+                    vec![name],
+                    "purged chunk is still live after 90 days"
+                );
+                return;
+            }
+        }
+    }
+    panic!("did not finish GC")
+}
+
+#[test]
+fn review_kept_chunks_survive_missing_manifest() {
+    use centraid_media::sealed::{self, BlobManifest, PlaintextHash};
+    use centraid_vault::backup::retention::{self, Collected};
+    let _serial = PIPELINE_TEST.lock().expect("test serialization");
+    let rig = Rig::new("kept chunks");
+    let body = bytes(2, 17);
+    let hash = rig.add_original(&body);
+    let store = MemoryStore::new("desk");
+    store.set_clock_ms(T0);
+    rig.pair(&store);
+    rig.snapshot(T0);
+    finish(&mut GatewayPass::new(&rig.env(T0), &store).unwrap());
+    let real: Vec<_> = body
+        .chunks(CHUNK_BYTES)
+        .map(|part| sealed::chunk_name(&rig.keys, &PlaintextHash::of(part)))
+        .collect();
+    assert!(store.exists(&real).unwrap().is_empty());
+    assert!(store.lose_bytes(&sealed::manifest_name(&rig.keys, &hash)));
+    rig.state
+        .put_blob_manifest(&BlobManifest {
+            blob_hash: hash,
+            total_size: body.len() as u64,
+            chunk_hashes: vec![PlaintextHash::of(b"incorrect cached entry"); real.len()],
+        })
+        .unwrap();
+    let later = T0 + 25 * 60 * 60 * 1000;
+    store.set_clock_ms(later);
+    for _ in 0..1000 {
+        match retention::collect(&rig.env(later), &store).unwrap() {
+            Collected::Pending { .. } => continue,
+            Collected::Done { .. } | Collected::Doubt(_) => {
+                let missing = store.exists(&real).unwrap();
+                assert!(
+                    missing.is_empty(),
+                    "{} of {} retained chunks are no longer live",
+                    missing.len(),
+                    real.len()
+                );
+                return;
+            }
+        }
+    }
+    panic!("collection never completed or stopped")
+}
+
+#[test]
+fn an_invalid_final_wal_harvest_invalidates_the_incremental_baseline() {
+    use centraid_vault::backup::{snapshot, tree, wal};
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let _serial = PIPELINE_TEST.lock().expect("test serialization");
+    let rig = Rig::new("invalid final wal");
+    let store = MemoryStore::new("desk");
+    rig.pair(&store);
+    rig.snapshot(T0);
+    rig.grow(2, "before");
+    let changed = Cell::new(false);
+    let watched = Watching {
+        inner: &store,
+        bundle: Box::new(|parts| {
+            if changed.get() {
+                return;
+            }
+            let is_root = parts.iter().any(|part| {
+                centraid_media::sealed::open_records_named_owned(
+                    &rig.keys,
+                    &part.name,
+                    part.bytes.to_vec(),
+                    tree::MAX_NODE_PLAINTEXT_BYTES,
+                )
+                .ok()
+                .and_then(|plain| tree::Node::decode(&plain).ok())
+                .is_some_and(|node| matches!(node, tree::Node::Root(_)))
+            });
+            if !is_root {
+                return;
+            }
+            changed.set(true);
+            rig.grow(1, "concurrent");
+            let tail = wal::frames_after(rig.vault().path(), None).unwrap();
+            assert!(!tail.invalid_tail);
+            assert!(tail.consumed_frames > 0);
+            let page_size = rig
+                .vault()
+                .read(|c| Ok(c.pragma_query_value(None, "page_size", |r| r.get::<_, u32>(0))?))
+                .unwrap();
+            let mut file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(wal::wal_path(rig.vault().path()))
+                .unwrap();
+            let offset = 32 + (tail.consumed_frames - 1) * (24 + u64::from(page_size)) + 16;
+            file.seek(SeekFrom::Start(offset)).unwrap();
+            let mut byte = [0];
+            file.read_exact(&mut byte).unwrap();
+            byte[0] ^= 1;
+            file.seek(SeekFrom::Start(offset)).unwrap();
+            file.write_all(&byte).unwrap();
+            file.sync_all().unwrap();
+            assert!(
+                wal::frames_after(rig.vault().path(), None)
+                    .unwrap()
+                    .invalid_tail
+            );
+        }),
+        head: Box::new(|_| {}),
+    };
+    snapshot::take_streaming(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &watched,
+        Options::at(T0 + 1),
+    )
+    .unwrap();
+    assert!(changed.get());
+    assert!(rig.state.disk_mark().unwrap().is_none());
+    assert!(rig.state.wal_position().unwrap().is_none());
+    let next = rig.snapshot(T0 + 2);
+    assert!(next.full);
+    let out = tempfile::tempdir().unwrap();
+    let path = out.path().join("restored.db");
+    centraid_vault::backup::restore::Restore::open(&rig.keys, &[&store], &next.root.name)
+        .unwrap()
+        .records(&path)
+        .unwrap();
+    assert_eq!(
+        centraid_vault::backup::drill::dump(&centraid_vault::Vault::open(path).unwrap()).unwrap(),
+        centraid_vault::backup::drill::dump(rig.vault()).unwrap(),
+    );
 }

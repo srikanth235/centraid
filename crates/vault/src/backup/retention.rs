@@ -401,13 +401,7 @@ pub fn collect(env: &Env<'_>, store: &dyn Store) -> Result<Collected> {
                         }
                     }
                     Err(StoreError::Missing(_)) => {
-                        if let Some(manifest) = env
-                            .state
-                            .blob_manifest(&hash)?
-                            .filter(|m| m.total_size == size)
-                        {
-                            manifest
-                        } else if env
+                        if env
                             .state
                             .blob_row(&hash)?
                             .is_some_and(|row| !row.must_backup && row.size == size)

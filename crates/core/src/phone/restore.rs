@@ -745,17 +745,48 @@ impl Scan<'_> {
         store.set_cancellation(self.cancellation.clone());
         let incarnation = centraid_vault::backup::store::Store::incarnation(&store)
             .map_err(super::store_error)?;
-        if !self.confirm_unproven {
+        if !self.confirm_unproven && !self.use_older {
             let name = Name::from_bytes(*head.name.as_bytes());
-            let restore = Restore::open(&keyring.backup, &[&store], &name)
+            match Restore::open(&keyring.backup, &[&store], &name)
                 .map_err(RestoreError::from)
-                .map_err(|error| restore_error(error, index))?;
-            return Ok(Checked::Unproven(wire::UnprovenNewest {
-                index,
-                vault_id: keyring.vault_hex(),
-                taken_at_ms: i64::try_from(restore.root.taken_at_ms).unwrap_or(i64::MAX),
-                label: pair::label_of(self.payload),
-            }));
+                .map_err(|error| restore_error(error, index))
+            {
+                Ok(restore) => {
+                    return Ok(Checked::Unproven(wire::UnprovenNewest {
+                        index,
+                        vault_id: keyring.vault_hex(),
+                        taken_at_ms: i64::try_from(restore.root.taken_at_ms).unwrap_or(i64::MAX),
+                        label: pair::label_of(self.payload),
+                    }));
+                }
+                Err(error @ CoreError::BackupUnreadable { .. }) => {
+                    use centraid_vault::backup::store::Store as _;
+                    let mut entries = store.snapshots().map_err(super::store_error)?;
+                    entries.sort_by_key(|entry| std::cmp::Reverse(entry.taken_at_ms));
+                    for entry in entries {
+                        self.checkpoint()?;
+                        if entry.name == name {
+                            continue;
+                        }
+                        match Restore::open(&keyring.backup, &[&store], &entry.name)
+                            .map_err(RestoreError::from)
+                            .map_err(|error| restore_error(error, index))
+                        {
+                            Ok(_) => {
+                                return Ok(Checked::Offer {
+                                    newest_ms: head.set_at_ms,
+                                    offered_ms: i64::try_from(entry.taken_at_ms)
+                                        .unwrap_or(i64::MAX),
+                                });
+                            }
+                            Err(CoreError::BackupUnreadable { .. }) => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    return Err(error);
+                }
+                Err(error) => return Err(error),
+            }
         }
         let dir = vault_dir(root, &keyring);
         let made = (!dir.exists()).then(|| dir.clone());
@@ -789,6 +820,20 @@ impl Scan<'_> {
         };
         match laid {
             Ok(restored) => {
+                if older.is_none() && !self.confirm_unproven {
+                    let taken_at_ms =
+                        i64::try_from(restored.manifest.taken_at_ms).unwrap_or(i64::MAX);
+                    discard(&file);
+                    if let Some(dir) = &made {
+                        let _ = std::fs::remove_dir_all(dir);
+                    }
+                    return Ok(Checked::Unproven(wire::UnprovenNewest {
+                        index,
+                        vault_id: keyring.vault_hex(),
+                        taken_at_ms,
+                        label: pair::label_of(self.payload),
+                    }));
+                }
                 let held = dir.join(HELD);
                 if self.only.is_none()
                     && held.exists()
@@ -930,12 +975,42 @@ impl Scan<'_> {
                     continue;
                 };
                 if matches!(
-                    tree::compare_lineage(
+                    tree::compare_lineage_with(
                         &staged.restored.manifest_name,
                         &staged.restored.manifest,
                         &name,
                         &root,
-                    ),
+                        |parent| {
+                            let plain = match source.get_node(parent)? {
+                                Some(plain) => plain,
+                                None => {
+                                    let object = match staged.store.get_owned_bounded(
+                                        parent,
+                                        centraid_vault::backup::content::sealed_capacity(
+                                            tree::MAX_NODE_PLAINTEXT_BYTES,
+                                        ),
+                                    ) {
+                                        Ok(object) => object,
+                                        Err(_) => return Ok(None),
+                                    };
+                                    let plain = sealed::open_records_named_owned(
+                                        &staged.keyring.backup,
+                                        parent,
+                                        object,
+                                        tree::MAX_NODE_PLAINTEXT_BYTES,
+                                    )?;
+                                    source.put_node(parent, &plain)?;
+                                    plain
+                                }
+                            };
+                            sealed::records_ref(&staged.keyring.backup, parent, &plain)?;
+                            Ok(match tree::Node::decode(&plain)? {
+                                tree::Node::Root(root) => Some(*root),
+                                _ => None,
+                            })
+                        },
+                    )
+                    .map_err(plane_error)?,
                     LineageOrder::Divergent | LineageOrder::SecondNewer
                 ) {
                     source

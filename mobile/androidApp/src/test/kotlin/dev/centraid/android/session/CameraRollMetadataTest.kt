@@ -80,6 +80,21 @@ class CameraRollMetadataTest {
         assertEquals(4, provider.queries)
     }
 
+    @Test
+    @Config(sdk = [28])
+    fun newlyIndexedFileWithOldModificationDateIsDiscovered() {
+        val context = RuntimeEnvironment.getApplication()
+        val provider = MetadataProvider()
+        provider.attachInfo(context, ProviderInfo().apply { authority = "media" })
+        ShadowContentResolver.registerProviderInternal("media", provider)
+        provider.rows += Row(1, 80)
+        val first = LibraryRoll.metadataPage(context, "", 500, "fixture", 100)
+        assertTrue(first.exhausted)
+        provider.rows += Row(2, 70)
+        val next = LibraryRoll.metadataPage(context, first.nextCursor, 500, "fixture", 110)
+        assertEquals(listOf("image:2"), next.assets.map { it.ref })
+    }
+
     private data class Row(val id: Long, val generation: Long)
 
     private class MetadataProvider : ContentProvider() {
@@ -107,6 +122,7 @@ class CameraRollMetadataTest {
             val marks = requireNotNull(args.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS)).map(String::toLong)
             val source = byVolume[uri.pathSegments.firstOrNull()] ?: rows
             val found = if (marks.size == 1) source.filter { it.id > marks[0] }.sortedBy { it.id }
+            else if (android.os.Build.VERSION.SDK_INT < 30) source.filter { it.id > marks[0] && (it.id > marks[1] || (it.generation >= marks[2] && it.generation <= marks[3])) }.sortedBy { it.id }
             else source.filter { it.generation <= marks[0] && (it.generation > marks[1] || (it.generation == marks[2] && it.id > marks[3])) }
                 .sortedWith(compareBy<Row> { it.generation }.thenBy { it.id })
             return MatrixCursor(requireNotNull(projection)).apply {

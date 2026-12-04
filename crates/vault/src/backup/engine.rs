@@ -107,17 +107,22 @@ pub enum WaitReason {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
+    pub manual: bool,
     pub link: Link,
     pub photos_on_cellular: bool,
     pub asked: bool,
 }
 impl Policy {
     pub const WIFI: Self = Self {
+        manual: false,
         link: Link::Unmetered,
         photos_on_cellular: false,
         asked: false,
     };
     pub const fn allows(&self, class: Class, video: bool) -> bool {
+        if matches!(class, Class::Originals) && self.manual && !self.asked {
+            return false;
+        }
         match (self.link, class) {
             (Link::Unmetered, _) => true,
             (Link::Metered, Class::Records) => self.asked || self.photos_on_cellular,

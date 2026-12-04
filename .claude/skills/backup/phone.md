@@ -101,7 +101,11 @@ After records open, preview hashes come from the restored vault. Previews return
 
 Check my backup restores into `<stem>.scratch/`, verifies records, checks required blob names and manifests, and reads back sampled chunks and rotated whole large files. The latest successful check records the file hashes whose required parts were verified in its scope. Free up space requires that proof for each original and companion under the current acknowledged checkpoint. Starting a new check invalidates the previous proof. Failed or interrupted checks do not authorize release. The result explains when originals are still waiting and when the check excludes videos. Batch `HeldWholeRequest` reads `blob_state.gateway_confirmed` by indexed hash lookup, independent of another deferred video.
 
+Reconciliation of a missed ledger commit records a conservative edit floor. A forced scan with no write gap preserves existing item proof. Rebuilt blob rows recover available local sources.
+
 Records are current only when `gateway.acked_writes >= vault.writes`. An item's completion also needs its latest edit covered and every required owner hash confirmed. Discovery candidates still pending are reported separately. The screen never calls an imported or hashed file backed up.
+
+A missing retained manifest stops collection before sweeping. An unauthenticated cached chunk list cannot authorize deletion. A final invalid WAL harvest discards the incremental baseline so the next capture reads all ranges.
 
 Retention keeps the head, 7 daily, 4 weekly, 6 monthly checkpoints, and pinned divergent checkpoints. The collection walk is head-bound and restarts if the head changes. Pending ingest chunks are protected alongside reachable records, blob chunks, and manifests. The gateway independently refuses orphan holds on healthy objects younger than 24 hours, so pre-uploaded chunks cannot be collected while their referencing record is still being committed. A kept tree that cannot be opened stops deletion. When a manifest is missing, collection can protect chunks using the cached roster. For an excluded file that is still in the local content store, collection can also verify that roster from the local bytes, one chunk per pass. When neither source can prove the roster, the phone holds deletion and reports the unreadable backup.
 

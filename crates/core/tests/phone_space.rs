@@ -21,6 +21,20 @@ fn releasable(phone: &centraid_core::Handle) -> wire::ReleasableResponse {
 
 #[test]
 fn a_shared_still_never_releases_a_live_photo_before_its_motion_is_confirmed() {
+    check_shared_still(["plain#still", "live#still"], false);
+}
+
+#[test]
+fn review_live_first() {
+    check_shared_still(["live#still", "plain#still"], false);
+}
+
+#[test]
+fn review_release_total_includes_items_outside_the_page() {
+    check_shared_still(["plain#still", "live#still"], true);
+}
+
+fn check_shared_still(references: [&str; 2], check_page: bool) {
     const NOW: i64 = 1_800_000_000_000;
     let home = gateway();
     home.spawned.set_clock(NOW);
@@ -49,7 +63,7 @@ fn a_shared_still_never_releases_a_live_photo_before_its_motion_is_confirmed() {
         })
         .expect("paired photo records");
     let ledger = state(phone.path());
-    for reference in ["plain#still", "live#still"] {
+    for reference in references {
         ledger
             .put_local(&LocalBytes {
                 hash: still_hash,
@@ -120,12 +134,23 @@ fn a_shared_still_never_releases_a_live_photo_before_its_motion_is_confirmed() {
         .collect();
     assert_eq!(
         references,
-        BTreeSet::from(["plain#still", "live#still", "live#motion"])
+        BTreeSet::from(["plain#still", "live#still", "live#motion"]),
+        "{released:?}"
     );
     assert_eq!(
         released.total_bytes,
         (still.len() * 2 + motion.len()) as u64
     );
+    if check_page {
+        let wire::response::Kind::Releasable(page) = ask(
+            &phone,
+            wire::request::Kind::Releasable(wire::ReleasableRequest { limit: 1 }),
+        ) else {
+            panic!("release eligibility")
+        };
+        assert!(page.items.len() < released.items.len());
+        assert_eq!(page.total_bytes, released.total_bytes);
+    }
     ledger
         .mark_blob_confirmed(&motion_hash, false)
         .expect("withdraw motion receipt again");

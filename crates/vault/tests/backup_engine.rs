@@ -573,6 +573,7 @@ fn read_back_finds_a_rotten_chunk_withdraws_the_claims_and_the_next_pass_mends_i
 #[test]
 fn the_members_rule_decides_which_class_crosses_which_link() {
     let metered = |photos_on_cellular, asked| Policy {
+        manual: false,
         link: Link::Metered,
         photos_on_cellular,
         asked,
@@ -609,6 +610,7 @@ fn on_a_metered_link_with_the_default_rule_nothing_moves() {
     let (store, _) = front(&rig);
     let before = store.counts();
     let policy = Policy {
+        manual: false,
         link: Link::Metered,
         photos_on_cellular: false,
         asked: false,

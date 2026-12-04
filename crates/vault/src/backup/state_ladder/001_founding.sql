@@ -94,6 +94,7 @@ CREATE TABLE discovery_removal (
 CREATE TABLE sync_meta (
  id INTEGER PRIMARY KEY CHECK (id = 1),
  applied_vault_writes INTEGER NOT NULL DEFAULT 0 CHECK (applied_vault_writes >= 0),
+ reconciled_writes_floor INTEGER NOT NULL DEFAULT 0 CHECK (reconciled_writes_floor >= 0),
  db_accumulator BLOB NOT NULL DEFAULT (zeroblob(32)) CHECK (length(db_accumulator) = 32),
  saved_disk_mark BLOB CHECK (saved_disk_mark IS NULL OR length(saved_disk_mark) = 32),
  wal_salt1 INTEGER,

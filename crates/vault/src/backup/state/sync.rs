@@ -222,6 +222,35 @@ fn refresh_policy(connection: &Connection, hash: &PlaintextHash) -> Result<()> {
     Ok(())
 }
 
+fn refresh_source(connection: &Connection, hash: &PlaintextHash) -> Result<()> {
+    connection.execute("UPDATE blob_state SET source_kind=CASE WHEN EXISTS(SELECT 1 FROM local_bytes WHERE hash=?1 AND source='store') THEN 0 WHEN EXISTS(SELECT 1 FROM local_bytes WHERE hash=?1 AND source='os') THEN 1 ELSE 2 END,os_locator=(SELECT ref FROM local_bytes WHERE hash=?1 AND source='os' ORDER BY seq DESC LIMIT 1) WHERE hash=?1",[hash.as_bytes().as_slice()])?;
+    Ok(())
+}
+
+fn clear_store_ingest(connection: &Connection, hash: &PlaintextHash) -> Result<()> {
+    let source = format!("store:{hash}");
+    for table in ["partial_ingest", "native_pause", "ingest_pending_name"] {
+        connection.execute(
+            &format!("DELETE FROM {table} WHERE source_key=?1"),
+            [&source],
+        )?;
+    }
+    Ok(())
+}
+
+fn store_source_exists(connection: &Connection, source: &str) -> Result<bool> {
+    let Some(hash) = source.strip_prefix("store:") else {
+        return Ok(true);
+    };
+    let hash = PlaintextHash::from_hex(hash)
+        .map_err(|_| invariant("a store source has an invalid hash"))?;
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM blob_state WHERE hash=?1)",
+        [hash.as_bytes().as_slice()],
+        |r| r.get(0),
+    )?)
+}
+
 impl DeviceState {
     pub fn transaction<T>(&self, run: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
         if !self.connection.is_autocommit() {
@@ -265,6 +294,7 @@ impl DeviceState {
             return Err(invariant("the backup ledger needs reconciliation"));
         }
         for hash in &delta.blobs_removed {
+            clear_store_ingest(&tx, hash)?;
             tx.execute(
                 "DELETE FROM blob_owner WHERE hash=?1",
                 [hash.as_bytes().as_slice()],
@@ -300,7 +330,7 @@ impl DeviceState {
             )?;
         }
         for (hash, _) in &delta.blobs_added {
-            tx.execute("UPDATE blob_state SET source_kind=CASE WHEN EXISTS(SELECT 1 FROM local_bytes WHERE hash=?1 AND source='store') THEN 0 WHEN EXISTS(SELECT 1 FROM local_bytes WHERE hash=?1 AND source='os') THEN 1 ELSE 2 END,os_locator=(SELECT ref FROM local_bytes WHERE hash=?1 AND source='os' ORDER BY seq DESC LIMIT 1) WHERE hash=?1",[hash.as_bytes().as_slice()])?;
+            refresh_source(&tx, hash)?;
         }
         for hash in &delta.refreshed_hashes {
             tx.execute(
@@ -349,7 +379,8 @@ impl DeviceState {
             .optional()?
             .map(unsigned)
             .unwrap_or(0);
-        if !force && self.applied_vault_writes()? == writes {
+        let previous_writes = self.applied_vault_writes()?;
+        if !force && previous_writes == writes {
             return Ok(false);
         }
         let tx = self.connection.unchecked_transaction()?;
@@ -387,6 +418,13 @@ impl DeviceState {
         tx.execute("INSERT INTO blob_set_delta(hash,size,writes)
                      SELECT hash,NULL,?1 FROM blob_state WHERE hash NOT IN(SELECT hash FROM temp.reconcile_seen)
                      ON CONFLICT(hash) DO UPDATE SET size=NULL,writes=excluded.writes",[signed(writes)])?;
+        {
+            let mut statement=tx.prepare("SELECT hash FROM blob_state WHERE hash NOT IN(SELECT hash FROM temp.reconcile_seen)")?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                clear_store_ingest(&tx, &hash_column(row, 0)?)?;
+            }
+        }
         tx.execute(
             "DELETE FROM blob_state WHERE hash NOT IN(SELECT hash FROM temp.reconcile_seen)",
             [],
@@ -396,12 +434,14 @@ impl DeviceState {
             let mut statement = tx.prepare("SELECT hash FROM blob_state ORDER BY hash")?;
             let mut rows = statement.query([])?;
             while let Some(row) = rows.next()? {
-                refresh_policy(&tx, &hash_column(row, 0)?)?;
+                let hash = hash_column(row, 0)?;
+                refresh_policy(&tx, &hash)?;
+                refresh_source(&tx, &hash)?;
             }
         }
         tx.execute(
-            "UPDATE sync_meta SET applied_vault_writes=?1 WHERE id=1",
-            [signed(writes)],
+            "UPDATE sync_meta SET applied_vault_writes=?1,reconciled_writes_floor=CASE WHEN ?2 THEN max(reconciled_writes_floor,?1) ELSE reconciled_writes_floor END WHERE id=1",
+            params![signed(writes),previous_writes != writes],
         )?;
         tx.commit()?;
         Ok(true)
@@ -546,7 +586,7 @@ impl DeviceState {
 
     pub fn entity_complete(&self, owner: &[u8; 16]) -> Result<bool> {
         Ok(self.connection.query_row(
-          "SELECT EXISTS(SELECT 1 FROM gateway WHERE acked_writes>=COALESCE((SELECT writes FROM entity_backup_edit WHERE owner_id=?1),0) AND conf IS NOT NULL)
+          "SELECT EXISTS(SELECT 1 FROM gateway WHERE acked_writes>=max(COALESCE((SELECT writes FROM entity_backup_edit WHERE owner_id=?1),0),(SELECT reconciled_writes_floor FROM sync_meta WHERE id=1)) AND conf IS NOT NULL)
              AND NOT EXISTS(SELECT 1 FROM blob_owner o LEFT JOIN blob_state b ON b.hash=o.hash WHERE o.owner_id=?1 AND (b.hash IS NULL OR b.gateway_confirmed=0))",
           [owner.as_slice()],|r|r.get(0))?)
     }
@@ -872,6 +912,9 @@ impl DeviceState {
         partial: &PartialIngest,
         hashes: &[PlaintextHash],
     ) -> Result<()> {
+        if !store_source_exists(&self.connection, &partial.source_key)? {
+            return Ok(());
+        }
         if hashes.len() > centraid_media::sealed::MAX_MANIFEST_CHUNKS {
             return Err(invariant("a saved ingest has too many chunk hashes"));
         }
@@ -1369,7 +1412,11 @@ impl DeviceState {
 
 impl DeviceState {
     pub(super) fn refresh_local_source(&self, hash: &PlaintextHash) -> Result<()> {
-        self.connection.execute("UPDATE blob_state SET source_kind=CASE WHEN EXISTS(SELECT 1 FROM local_bytes WHERE hash=?1 AND source='store') THEN 0 WHEN EXISTS(SELECT 1 FROM local_bytes WHERE hash=?1 AND source='os') THEN 1 ELSE 2 END,os_locator=(SELECT ref FROM local_bytes WHERE hash=?1 AND source='os' ORDER BY seq DESC LIMIT 1),wait_reason=0,retry_after_ms=0 WHERE hash=?1",[hash.as_bytes().as_slice()])?;
+        refresh_source(&self.connection, hash)?;
+        self.connection.execute(
+            "UPDATE blob_state SET wait_reason=0,retry_after_ms=0 WHERE hash=?1",
+            [hash.as_bytes().as_slice()],
+        )?;
         Ok(())
     }
 }
@@ -1512,6 +1559,9 @@ impl DeviceState {
         name: &centraid_media::sealed::Name,
         now_ms: i64,
     ) -> Result<()> {
+        if !store_source_exists(&self.connection, source_key)? {
+            return Ok(());
+        }
         self.connection.execute("INSERT INTO ingest_pending_name(name,source_key,updated_at_ms) VALUES(?1,?2,?3) ON CONFLICT(name,source_key) DO UPDATE SET updated_at_ms=excluded.updated_at_ms,vault_writes=NULL",params![name.as_bytes().as_slice(),source_key,now_ms])?;
         Ok(())
     }
@@ -1756,8 +1806,8 @@ fn bounded_blob(
 
 pub const DISCOVERY_READY_NEWEST_SQL: &str = "SELECT origin_id,external_id,version_token,media_type,is_video,size_hint,taken_at_ms,cloud_only,paired_roles,metadata_json,state,wait_reason,retry_after_ms,attempts FROM discovery_candidate WHERE state=0 AND wait_reason=0 ORDER BY taken_at_ms DESC,origin_id,external_id LIMIT ?1";
 pub const DISCOVERY_READY_OLDEST_SQL: &str = "SELECT origin_id,external_id,version_token,media_type,is_video,size_hint,taken_at_ms,cloud_only,paired_roles,metadata_json,state,wait_reason,retry_after_ms,attempts FROM discovery_candidate WHERE state=0 AND wait_reason=0 ORDER BY taken_at_ms ASC,origin_id DESC,external_id DESC LIMIT ?1";
-pub const READY_OS_NEWEST_SQL: &str = "SELECT hash,size,tier,must_backup,forbid_metered,priority_ts_ms,gateway_confirmed,source_kind,os_locator,wait_reason,retry_after_ms,attempts FROM blob_state WHERE gateway_confirmed=0 AND must_backup=1 AND wait_reason IN(0,4) AND source_kind=1 ORDER BY tier,priority_ts_ms DESC,hash LIMIT ?1";
-pub const READY_OS_OLDEST_SQL: &str = "SELECT hash,size,tier,must_backup,forbid_metered,priority_ts_ms,gateway_confirmed,source_kind,os_locator,wait_reason,retry_after_ms,attempts FROM blob_state WHERE gateway_confirmed=0 AND must_backup=1 AND wait_reason IN(0,4) AND source_kind=1 ORDER BY tier,priority_ts_ms ASC,hash DESC LIMIT ?1";
+pub const READY_OS_NEWEST_SQL: &str = "SELECT hash,size,tier,must_backup,forbid_metered,priority_ts_ms,gateway_confirmed,source_kind,os_locator,wait_reason,retry_after_ms,attempts FROM blob_state WHERE gateway_confirmed=0 AND must_backup=1 AND wait_reason IN(0,4) AND source_kind=1 AND (EXISTS(SELECT 1 FROM blob_owner WHERE blob_owner.hash=blob_state.hash) OR NOT EXISTS(SELECT 1 FROM discovery_part WHERE discovery_part.hash=blob_state.hash)) ORDER BY tier,priority_ts_ms DESC,hash LIMIT ?1";
+pub const READY_OS_OLDEST_SQL: &str = "SELECT hash,size,tier,must_backup,forbid_metered,priority_ts_ms,gateway_confirmed,source_kind,os_locator,wait_reason,retry_after_ms,attempts FROM blob_state WHERE gateway_confirmed=0 AND must_backup=1 AND wait_reason IN(0,4) AND source_kind=1 AND (EXISTS(SELECT 1 FROM blob_owner WHERE blob_owner.hash=blob_state.hash) OR NOT EXISTS(SELECT 1 FROM discovery_part WHERE discovery_part.hash=blob_state.hash)) ORDER BY tier,priority_ts_ms ASC,hash DESC LIMIT ?1";
 
 impl DeviceState {
     pub fn check_inventory(vault: &Vault, exclude_videos: bool) -> Result<Self> {

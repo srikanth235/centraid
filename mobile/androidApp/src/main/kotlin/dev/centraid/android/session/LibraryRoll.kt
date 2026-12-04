@@ -116,6 +116,9 @@ internal object LibraryRoll {
     internal fun metadataPage(context: Context, after: String, limit: Int, version: String, generation: Long, volume: String = "external"): RollPageResult {
         require(limit in 1..CameraRollFollowReader.PAGE_SIZE)
         val position = positionOf(after, version, generation)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return legacyMetadataPage(context, position, limit, version, generation, volume)
+        }
         val ceiling = position.ceiling.takeIf { it > 0 } ?: generation
         val selection: String
         val args: Array<String>
@@ -159,6 +162,43 @@ internal object LibraryRoll {
         }
         if (!more) {
             next = Position(Long.MAX_VALUE, if (position.initial) position.modified else ceiling, initial = false, ceiling = 0)
+        }
+        return RollPageResult(assets, cursorOf(version, next), exhausted = !more)
+    }
+
+    private fun legacyMetadataPage(context: Context, position: Position, limit: Int, version: String, now: Long, volume: String): RollPageResult {
+        val ceiling = position.ceiling.takeIf { it > 0 } ?: now
+        val scanId = if (position.initial) position.id else 0
+        val query = Bundle().apply {
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION,
+                "$TYPED AND ${MediaStore.Files.FileColumns._ID} > ? AND " +
+                    "(${MediaStore.Files.FileColumns._ID} > ? OR ($MODIFIED_COLUMN >= ? AND $MODIFIED_COLUMN <= ?))")
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
+                arrayOf(scanId.toString(), position.added.toString(), position.modified.toString(), ceiling.toString()))
+            putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "${MediaStore.Files.FileColumns._ID} ASC")
+            putInt(ContentResolver.QUERY_ARG_LIMIT, limit + 1)
+        }
+        val assets = mutableListOf<RollAssetRecord>()
+        var more = false
+        var next = position
+        val files = MediaStore.Files.getContentUri(volume)
+        val read = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.contentResolver.query(files, PROJECTION, query, null)
+        } else {
+            context.contentResolver.query(files, PROJECTION,
+                query.getString(ContentResolver.QUERY_ARG_SQL_SELECTION),
+                query.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS),
+                query.getString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER))
+        }
+        read.requireStoreRead().use { cursor ->
+            while (cursor.moveToNext()) {
+                if (assets.size == limit) { more = true; break }
+                next = Position(cursor.getLong(0), position.modified, true, ceiling, position.added)
+                assets += assetOf(version, cursor, cursorOf(version, next), changed = cursor.getLong(0) <= position.added, volume = volume)
+            }
+        }
+        if (!more) {
+            next = Position(0, (ceiling - 1).coerceAtLeast(0), false, 0, maxOf(position.added, next.id))
         }
         return RollPageResult(assets, cursorOf(version, next), exhausted = !more)
     }
@@ -564,20 +604,21 @@ internal object LibraryRoll {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.getVersion(context) else ""
 
     private fun cursorOf(version: String, position: Position): String =
-        "$VERSIONED|$version|${if (position.initial) 0 else 1}|${position.id}|${position.modified}|${position.ceiling}"
+        "$VERSIONED|$version|${if (position.initial) 0 else 1}|${position.id}|${position.modified}|${position.ceiling}|${position.added}"
 
-    private data class Position(val id: Long, val modified: Long, val initial: Boolean, val ceiling: Long)
+    private data class Position(val id: Long, val modified: Long, val initial: Boolean, val ceiling: Long, val added: Long = 0)
 
     private fun positionOf(cursor: String, version: String, current: Long): Position {
         val parts = cursor.split('|')
-        if (parts.size != 6 || parts[0] != VERSIONED || parts[1] != version) {
+        if (parts.size != 7 || parts[0] != VERSIONED || parts[1] != version) {
             return Position(0, current, initial = true, ceiling = current)
         }
         val id = parts[3].toLongOrNull() ?: error("invalid camera roll row cursor")
         val modified = parts[4].toLongOrNull() ?: error("invalid camera roll generation cursor")
         val ceiling = parts[5].toLongOrNull() ?: error("invalid camera roll generation boundary")
-        require(id >= 0 && modified >= 0 && ceiling >= 0)
-        return Position(id, modified, parts[2] == "0", ceiling)
+        val added = parts[6].toLongOrNull() ?: error("invalid camera roll insertion cursor")
+        require(id >= 0 && modified >= 0 && ceiling >= 0 && added >= 0)
+        return Position(id, modified, parts[2] == "0", ceiling, added)
     }
 
     private val MODIFIED_COLUMN: String get() =
@@ -600,7 +641,7 @@ internal object LibraryRoll {
     )
     private val TYPED = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN " +
         "(${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE}, ${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO})"
-    private const val VERSIONED = "g3"
+    private const val VERSIONED = "g4"
     private const val OCTET_STREAM = "application/octet-stream"
     private const val JPEG = "image/jpeg"
     private const val JPEG_QUALITY = 80

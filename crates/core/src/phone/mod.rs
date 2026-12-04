@@ -1312,8 +1312,9 @@ pub fn releasable(
     let kept = centraid_vault::originals::never_freed(vault, &kept_albums)?;
     let mut seen = BTreeSet::new();
     let mut cursor = 0;
-    let mut selected: BTreeMap<(i64, [u8; 16]), Vec<wire::Releasable>> = BTreeMap::new();
+    let mut selected: BTreeMap<(i64, String), Vec<wire::Releasable>> = BTreeMap::new();
     let limit = usize::try_from(request.limit.min(1000)).unwrap_or(1000);
+    let mut total_bytes = 0_u64;
     loop {
         let page = state.local_os_page(cursor, 200).map_err(plane_error)?;
         if page.is_empty() {
@@ -1321,91 +1322,86 @@ pub fn releasable(
         }
         for (seq, local) in page {
             cursor = seq;
-            let Some(owner) = state
-                .photo_owner_for_hash(&local.hash)
-                .map_err(plane_error)?
-            else {
-                continue;
-            };
-            if !seen.insert(owner) || !state.entity_complete(&owner).map_err(plane_error)? {
-                continue;
-            }
             let Some(item) = local.os_ref.as_deref().map(item_of) else {
                 continue;
             };
-            let item_versions = state.local_os_item(item).map_err(plane_error)?;
-            let mut versions_complete = true;
-            for version in item_versions {
+            if !seen.insert(item.to_owned()) {
+                continue;
+            }
+            let versions = state.local_os_item(item).map_err(plane_error)?;
+            let mut owners = BTreeSet::new();
+            let mut safe = true;
+            for version in &versions {
                 if version.edited
                     || !state.blob_confirmed(&version.hash).map_err(plane_error)?
                     || !state.blob_was_checked(&version.hash).map_err(plane_error)?
                 {
-                    versions_complete = false;
+                    safe = false;
                     break;
                 }
-                for version_owner in state
+                for owner in state
                     .photo_owners_for_hash(&version.hash)
                     .map_err(plane_error)?
                 {
-                    if !state.entity_complete(&version_owner).map_err(plane_error)? {
-                        versions_complete = false;
+                    if !state.entity_complete(&owner).map_err(plane_error)? {
+                        safe = false;
                         break;
                     }
-                }
-                if !versions_complete {
-                    break;
+                    owners.insert(owner);
                 }
             }
-            if !versions_complete {
+            if !safe {
                 continue;
             }
             let mut group = Vec::new();
             let mut priority = i64::MAX;
-            let mut safe = true;
-            for (hash, size, media_type, slot) in state.owner_blobs(&owner).map_err(plane_error)? {
-                if slot != "blob" && slot != "motion" {
-                    continue;
-                }
-                let Some(row) = state.blob_row(&hash).map_err(plane_error)? else {
-                    safe = false;
-                    break;
-                };
-                if kept.contains(&hash.to_hex())
-                    || !row.gateway_confirmed
-                    || !state.blob_was_checked(&hash).map_err(plane_error)?
-                    || is_recent_ms(row.priority_ts_ms, now)
-                {
-                    safe = false;
-                    break;
-                }
-                let matching = state
-                    .local_all(&hash)
+            for owner in owners {
+                let required = state
+                    .owner_blobs(&owner)
                     .map_err(plane_error)?
                     .into_iter()
-                    .find(|local| {
-                        local.source == LocalSource::Os
-                            && !local.edited
-                            && local
-                                .os_ref
-                                .as_deref()
-                                .is_some_and(|reference| item_of(reference) == item)
+                    .filter(|(_, _, _, slot)| slot == "blob" || slot == "motion")
+                    .collect::<Vec<_>>();
+                let mut candidate = Vec::new();
+                let mut age = i64::MAX;
+                for (hash, size, media_type, _) in required {
+                    let Some(row) = state.blob_row(&hash).map_err(plane_error)? else {
+                        candidate.clear();
+                        break;
+                    };
+                    if kept.contains(&hash.to_hex())
+                        || !row.gateway_confirmed
+                        || !state.blob_was_checked(&hash).map_err(plane_error)?
+                        || is_recent_ms(row.priority_ts_ms, now)
+                    {
+                        candidate.clear();
+                        break;
+                    }
+                    let Some(version) = versions.iter().find(|v| v.hash == hash && !v.edited)
+                    else {
+                        candidate.clear();
+                        break;
+                    };
+                    age = age.min(row.priority_ts_ms);
+                    candidate.push(wire::Releasable {
+                        content_hash: hash.as_bytes().to_vec(),
+                        os_ref: version.os_ref.clone().unwrap_or_default(),
+                        size,
+                        media_type,
                     });
-                let Some(matching) = matching else {
-                    safe = false;
-                    break;
-                };
-                priority = priority.min(row.priority_ts_ms);
-                group.push(wire::Releasable {
-                    content_hash: hash.as_bytes().to_vec(),
-                    os_ref: matching.os_ref.unwrap_or_default(),
-                    size,
-                    media_type,
-                });
+                }
+                if candidate.len() > group.len() {
+                    group = candidate;
+                    priority = age
+                }
             }
-            if !safe || group.is_empty() {
+            if group.is_empty() {
                 continue;
             }
-            selected.insert((priority, owner), group);
+            total_bytes = group
+                .iter()
+                .fold(total_bytes, |n, item| n.saturating_add(item.size));
+            selected.insert((priority, item.to_owned()), group);
             let count: usize = selected.values().map(Vec::len).sum();
             if count > limit && selected.len() > 1 {
                 selected.pop_last();
@@ -1414,9 +1410,6 @@ pub fn releasable(
     }
     let _ = keys;
     let items: Vec<_> = selected.into_values().flatten().collect();
-    let total_bytes = items
-        .iter()
-        .fold(0_u64, |total, item| total.saturating_add(item.size));
     Ok(wire::ReleasableResponse { items, total_bytes })
 }
 
