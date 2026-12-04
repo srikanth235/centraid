@@ -217,6 +217,7 @@ struct Entry {
     revision: AtomicU64,
     depth: usize,
     hue_key: String,
+    parent: Option<String>,
     screen: Box<dyn RoomScreen>,
     ui: Ui,
     handlers: HandlerMap,
@@ -336,6 +337,19 @@ impl Rooms {
             .map(|entry| entry.hue_key.as_str())
             .unwrap_or_default();
         let hue_key = hue_key_for_room(key, inherited_hue);
+        let parent = (!replace)
+            .then(|| self.stacks.get(tab))
+            .flatten()
+            .and_then(|stack| {
+                stack
+                    .iter()
+                    .rev()
+                    .filter_map(|entry| entry.last.as_ref())
+                    .find(|room| room.kind() != wire::RoomKind::Sheet)
+            })
+            .and_then(|room| room.header.as_ref())
+            .map(|header| header.title.trim().to_owned())
+            .filter(|title| !title.is_empty());
         let id = self.next;
         let mut ui = Ui::default();
         if key == super::chat::CHAT
@@ -359,6 +373,7 @@ impl Rooms {
             revision: AtomicU64::new(0),
             depth: if replace { 1 } else { held + 1 },
             hue_key,
+            parent,
             screen,
             ui,
             handlers: HandlerMap::default(),
@@ -1589,6 +1604,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         entry.status_undo_generation = None;
     }
     let mut build = Build::new(&mut entry.ui, door, entry.depth);
+    build.parent.clone_from(&entry.parent);
     let mut room = entry.screen.build(&mut build);
     if room.hue_key.is_empty() {
         room.hue_key.clone_from(&entry.hue_key);

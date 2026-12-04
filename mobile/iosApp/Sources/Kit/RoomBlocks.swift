@@ -636,6 +636,14 @@ struct RoomRowBlock: View {
     /// A chevron only where the board draws one, which the core says per row.
     private var opens: Bool { row.chevron && !row.selected }
 
+    /// The snippet, with the words a search matched bold in the ink colour.
+    private func snippetText(_ row: Centraid_Core_V1_RoomRow) -> Text {
+        guard !row.snippetSpans.isEmpty else { return Text(row.snippet) }
+        return row.snippetSpans.reduce(Text("")) { line, span in
+            line + (span.bold ? Text(span.text).bold().foregroundColor(Surface.ink) : Text(span.text))
+        }
+    }
+
     var body: some View {
         let content = Group {
             if !row.selectorID.isEmpty {
@@ -738,7 +746,7 @@ struct RoomRowBlock: View {
                     }
                 }
                 if !row.snippet.isEmpty {
-                    Text(row.snippet)
+                    snippetText(row)
                         .kitType(.meta)
                         .foregroundStyle(Surface.body)
                         .kitLineLimit(1, wide: 3)

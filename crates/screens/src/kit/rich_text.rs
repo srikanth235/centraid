@@ -114,6 +114,41 @@ pub fn toggle(body: &str, index: usize) -> Option<String> {
     Some(out)
 }
 
+/// The body after a Return typed in a list: `after` is `before` with one `\n` inserted just
+/// before `caret` (a byte offset in `after`). A Return after an item starts the next one (a
+/// checklist item unticked, a number one higher); a Return on an empty item ends the list, taking
+/// its mark away. `None` when the edit was anything else.
+#[must_use]
+pub fn continue_list(before: &str, after: &str, caret: usize) -> Option<String> {
+    let at = caret.checked_sub(1)?;
+    if after.len() != before.len() + 1
+        || after.as_bytes().get(at) != Some(&b'\n')
+        || after.get(..at)? != before.get(..at)?
+        || after.get(at + 1..)? != before.get(at..)?
+    {
+        return None;
+    }
+    let start = before[..at].rfind('\n').map_or(0, |i| i + 1);
+    let head = &before[start..at];
+    let rest = before[at..].split('\n').next().unwrap_or_default();
+    let (kind, mark_len) = block_mark(head);
+    let indent = &head[..head.len() - head.trim_start_matches(' ').len()];
+    let item = &head[indent.len()..];
+    let next = match kind {
+        LineKind::Bullet => format!("{indent}{}", &item[..2]),
+        LineKind::Check(_) => format!("{indent}{}[ ] ", &item[..2]),
+        LineKind::Numbered(number) => {
+            let n: u64 = number.trim_end_matches('.').parse().ok()?;
+            format!("{indent}{}. ", n.saturating_add(1))
+        }
+        _ => return None,
+    };
+    if head[mark_len..].trim().is_empty() && rest.trim().is_empty() {
+        return Some(format!("{}{}", &before[..start], &before[at..]));
+    }
+    Some(format!("{}{next}{}", &after[..=at], &after[at + 1..]))
+}
+
 fn parse_line(index: usize, raw: &str) -> Line {
     let (content, tail) = match raw.strip_suffix('\r') {
         Some(rest) => (rest, "\r"),
@@ -624,5 +659,49 @@ mod tests {
         assert_eq!(toggle(NOTE, 0), None);
         assert_eq!(toggle(NOTE, 99), None);
         assert_eq!(toggle("- [ ]", 0).as_deref(), Some("- [x]"));
+    }
+
+    #[test]
+    fn return_after_an_item_starts_the_next_and_on_an_empty_one_ends_the_list() {
+        let go = |before: &str, after: &str, caret: usize| continue_list(before, after, caret);
+        assert_eq!(go("- milk", "- milk\n", 7).as_deref(), Some("- milk\n- "));
+        assert_eq!(go("* milk", "* milk\n", 7).as_deref(), Some("* milk\n* "));
+        assert_eq!(
+            go("- [x] milk", "- [x] milk\n", 11).as_deref(),
+            Some("- [x] milk\n- [ ] ")
+        );
+        assert_eq!(go("1. one", "1. one\n", 7).as_deref(), Some("1. one\n2. "));
+        assert_eq!(
+            go("9. nine", "9. nine\n", 8).as_deref(),
+            Some("9. nine\n10. ")
+        );
+        assert_eq!(
+            go("  - nested", "  - nested\n", 11).as_deref(),
+            Some("  - nested\n  - ")
+        );
+        assert_eq!(
+            go("- milkbread", "- milk\nbread", 7).as_deref(),
+            Some("- milk\n- bread")
+        );
+        assert_eq!(
+            go("a\n- milk\nb", "a\n- milk\n\nb", 9).as_deref(),
+            Some("a\n- milk\n- \nb")
+        );
+        assert_eq!(
+            go("- milk\n- ", "- milk\n- \n", 10).as_deref(),
+            Some("- milk\n")
+        );
+        assert_eq!(
+            go("- milk\n2. ", "- milk\n2. \n", 11).as_deref(),
+            Some("- milk\n")
+        );
+        assert_eq!(
+            go("- milk\n- [ ] ", "- milk\n- [ ] \n", 14).as_deref(),
+            Some("- milk\n")
+        );
+        assert_eq!(go("plain", "plain\n", 6), None);
+        assert_eq!(go("- milk\n", "- milk\n\n", 8), None);
+        assert_eq!(go("- milk", "- milks", 7), None);
+        assert_eq!(go("- é", "- é\n", 5).as_deref(), Some("- é\n- "));
     }
 }

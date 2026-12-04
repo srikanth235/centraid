@@ -581,6 +581,24 @@ internal fun RoomRowBlock(
                 metaParts = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta),
                 metaAccented = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta_accent),
                 snippet = row.snippet,
+                snippetRuns = row.snippet_spans.takeIf { it.isNotEmpty() }?.let { spans ->
+                    androidx.compose.ui.text.buildAnnotatedString {
+                        spans.forEach { span ->
+                            if (span.bold) {
+                                pushStyle(
+                                    androidx.compose.ui.text.SpanStyle(
+                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                        color = Surface.ink,
+                                    ),
+                                )
+                                append(span.text)
+                                pop()
+                            } else {
+                                append(span.text)
+                            }
+                        }
+                    }
+                },
                 trailing = row.trailing,
                 trailingTone = row.trailing_tone,
                 chips = row.chips,

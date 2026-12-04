@@ -549,7 +549,24 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
         &[
             ("", sel(&row.selector_id)),
             ("", q(&row.title)),
-            ("snippet", q(&row.snippet)),
+            (
+                "snippet",
+                if row.snippet_spans.is_empty() {
+                    q(&row.snippet)
+                } else {
+                    q(&row
+                        .snippet_spans
+                        .iter()
+                        .map(|span| {
+                            if span.bold {
+                                format!("⟦{}⟧", span.text)
+                            } else {
+                                span.text.clone()
+                            }
+                        })
+                        .collect::<String>())
+                },
+            ),
             ("meta", q(&row.meta)),
             ("trailing", trailing),
             (

@@ -64,6 +64,8 @@ public fun CentraidRow(
     meta: String = "",
     /** One line of the body under the title, above [meta] (Notes). */
     snippet: String = "",
+    /** [snippet] with runs a machine marked (a search's matched words); it replaces [snippet] when set. */
+    snippetRuns: androidx.compose.ui.text.AnnotatedString? = null,
     trailing: String = "",
     trailingNote: String = "",
     trailingTone: RoomTone = RoomTone.ROOM_TONE_UNSPECIFIED,
@@ -75,7 +77,6 @@ public fun CentraidRow(
     a11y: String = "",
     testTag: String = "kit-row",
     onTap: (() -> Unit)? = null,
-    metaRuns: androidx.compose.ui.text.AnnotatedString? = null,
     /** The meta as parts (see [MetaLine]); when set it replaces [meta]. [metaAccented] parts take the app's colour. */
     metaParts: List<String> = emptyList(),
     metaAccented: List<String> = emptyList(),
@@ -146,20 +147,18 @@ public fun CentraidRow(
             }
             Column(Modifier.weight(1f)) {
                 KitText(title, KitType.Row, titleInk, maxLines = 2)
-                if (snippet.isNotEmpty()) {
-                    KitText(snippet, KitType.Meta, Surface.body, maxLines = 1)
-                }
-                // [metaRuns] is the same line with spans a machine marked (a
-                // search snippet's matches); it replaces [meta] when set.
-                if (metaRuns != null && metaRuns.isNotEmpty()) {
+                if (snippetRuns != null && snippetRuns.isNotEmpty()) {
                     Text(
-                        metaRuns,
+                        snippetRuns,
                         style = kitTextStyle(KitType.Meta),
-                        color = softInk,
+                        color = Surface.body,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                } else if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
+                } else if (snippet.isNotEmpty()) {
+                    KitText(snippet, KitType.Meta, Surface.body, maxLines = 1)
+                }
+                if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
                     MetaLine(metaParts, metaAccented)
                 } else if (meta.isNotEmpty()) {
                     KitText(meta, KitType.Meta, softInk, maxLines = if (rememberLargestText()) 4 else 2)

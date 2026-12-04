@@ -214,6 +214,7 @@ internal fun NoteEditorCanvas(
                         body = b,
                         seq = seq,
                         base_revision_id = editor.base_revision_id,
+                        caret = bodyValue.selection.start,
                     ),
                 ),
             )

@@ -662,6 +662,9 @@ message RoomRow {
   // (a calendar's tick, a reminder being typed); `info_label` is what a screen reader says.
   string info_selector_id = 68;
   string info_label = 69;
+  // `snippet` in runs, the words a search matched bold (Notes' search: "…the **zebra** crossed…").
+  // Empty: `snippet` is drawn plain.
+  repeated RoomRichSpan snippet_spans = 70;
 }
 
 message RoomSection {
@@ -1756,6 +1759,9 @@ message RoomNoteEdited {
   string body = 2;
   uint64 seq = 3;
   string base_revision_id = 4;
+  // Where the caret stands in `body` after the edit, in UTF-16 code units: a Return in a list
+  // continues or ends the list where it was typed.
+  uint32 caret = 5;
 }
 
 message RoomNoteTriggered {

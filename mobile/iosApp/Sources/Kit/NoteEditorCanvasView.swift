@@ -579,6 +579,7 @@ struct NoteEditorCanvasView: View {
         edited.body = localBody
         edited.seq = seq
         edited.baseRevisionID = editor.baseRevisionID
+        edited.caret = UInt32(clamping: bodySelection.location)
         var event = Centraid_Core_V1_RoomCanvasEvent()
         event.selectorID = editor.selectorID
         event.kind = .noteEdit(edited)

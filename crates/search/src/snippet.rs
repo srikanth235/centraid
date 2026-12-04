@@ -20,6 +20,7 @@ const AFTER: usize = 8;
 #[must_use]
 pub fn snippet_of(text: &str, tokens: &[String]) -> Option<String> {
     let words: Vec<&str> = text.split_whitespace().collect();
+    let tokens: Vec<String> = tokens.iter().map(|token| fold(token)).collect();
     let hit = |word: &str| {
         let folded = fold(word);
         !folded.is_empty()
@@ -97,6 +98,10 @@ mod tests {
             Some("We went to the ⟦(cabin),⟧ twice.")
         );
         assert_eq!(snippet_of("nothing here", &tokens(&["cabin"])), None);
+        assert_eq!(
+            snippet_of("The zebra crossed", &tokens(&["Zebr"])).as_deref(),
+            Some("The ⟦zebra⟧ crossed")
+        );
     }
 
     #[test]

@@ -145,6 +145,8 @@ impl Outcome {
 pub struct Build<'a> {
     /// How deep this room sits in its tab's stack: 1 is a root, which has no back.
     pub depth: usize,
+    /// The title of the page this one was opened from, when there is one: what its back key names.
+    pub parent: Option<String>,
     pub sel: Sel,
     pub ui: &'a mut Ui,
     pub door: &'a dyn Door,
@@ -158,6 +160,7 @@ impl<'a> Build<'a> {
     pub fn new(ui: &'a mut Ui, door: &'a dyn Door, depth: usize) -> Self {
         Self {
             depth,
+            parent: None,
             sel: Sel::new(),
             ui,
             door,
@@ -166,6 +169,12 @@ impl<'a> Build<'a> {
             watched: std::collections::BTreeSet::new(),
             read_failed: false,
         }
+    }
+
+    /// What the back key names: the page below this one, else `fallback` (a page opened alone).
+    #[must_use]
+    pub fn parent_or(&self, fallback: &str) -> String {
+        self.parent.clone().unwrap_or_else(|| fallback.to_owned())
     }
 
     /// Record that `read` ran for this room: a commit that wrote one of its tables reloads it.

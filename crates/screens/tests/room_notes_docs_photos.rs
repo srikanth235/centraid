@@ -501,6 +501,7 @@ fn notes_list_editor_notebooks_journal_and_tag_merge() {
                     body: "Updated body text.".to_owned(),
                     seq: 1,
                     base_revision_id: String::new(),
+                    caret: 0,
                 },
             )),
         }),
@@ -1168,6 +1169,7 @@ fn autosave_says_saved_without_a_status_line() {
                     body: "New words.".to_owned(),
                     seq: 1,
                     base_revision_id: String::new(),
+                    caret: 0,
                 },
             )),
         }),
@@ -1370,6 +1372,7 @@ fn an_at_typed_after_an_edit_still_suggests() {
                 body: "See [[Trip Plan]]. Ask @Tri".to_owned(),
                 seq: 1,
                 base_revision_id: String::new(),
+                caret: 0,
             },
         )),
     );
@@ -1439,6 +1442,7 @@ fn every_at_query_keeps_the_editor_readable() {
                     body: format!("Ask @{query}"),
                     seq: seq as u64 + 1,
                     base_revision_id: String::new(),
+                    caret: 0,
                 },
             )),
         );

@@ -93,12 +93,11 @@ pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
                         action,
                     )
                     .selected(selected)
+                    .snippet_marked(&target.snippet)
                     .meta(&if target.in_earlier_version {
                         shared::search_in_earlier_version(EN)
-                    } else if target.snippet.is_empty() {
-                        String::new()
                     } else {
-                        excerpt(&target.snippet)
+                        String::new()
                     })
                     .into_block()
                 })
@@ -257,13 +256,6 @@ pub fn ask_row(sel: &mut Sel, term: &str) -> Option<wire::RoomRow> {
     )
 }
 
-/// A search excerpt as a member reads it: the match markers `⟦…⟧` and a note link's `[[…]]`
-/// dropped, the words kept.
-#[must_use]
-pub fn excerpt(snippet: &str) -> String {
-    unlinked(&snippet.replace(['⟦', '⟧'], ""))
-}
-
 /// `[[Lisbon]]` as `Lisbon`; a `[[` with no `]]` after it is a word a member typed and stays.
 #[must_use]
 pub fn unlinked(text: &str) -> String {
@@ -396,15 +388,38 @@ fn unavailable() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{excerpt, unlinked};
+    use super::unlinked;
+    use crate::room::blocks;
+    use crate::room::selector::{Handler, Sel};
 
     #[test]
-    fn an_excerpt_shows_words_not_markers() {
+    fn an_excerpt_shows_words_not_markers_with_the_match_bold() {
+        let row = |marked: &str| {
+            let block = blocks::row(&mut Sel::new(), "r", "t", Handler::Back)
+                .snippet_marked(marked)
+                .into_block();
+            let Some(centraid_api_proto::core_v1::room_block::Kind::Row(row)) = block.kind else {
+                panic!("a row");
+            };
+            let bold: Vec<String> = row
+                .snippet_spans
+                .iter()
+                .filter(|span| span.bold)
+                .map(|span| span.text.clone())
+                .collect();
+            (row.snippet, bold)
+        };
         assert_eq!(
-            excerpt("we drive to the ⟦cabin⟧ by the lake"),
-            "we drive to the cabin by the lake"
+            row("we drive to the ⟦cabin⟧ by the lake"),
+            (
+                "we drive to the cabin by the lake".to_owned(),
+                vec!["cabin".to_owned()]
+            )
         );
-        assert_eq!(excerpt("after ⟦[[Walks]]⟧ today"), "after Walks today");
+        assert_eq!(
+            row("after ⟦[[Walks]]⟧ today"),
+            ("after Walks today".to_owned(), vec!["Walks".to_owned()])
+        );
         assert_eq!(
             unlinked("Type [[ in a note to link to another one."),
             "Type [[ in a note to link to another one."
