@@ -289,7 +289,6 @@ impl AssistChatState {
                 door,
                 wire::assist_request::Kind::Suggest(wire::AssistSuggestRequest {
                     app: String::new(),
-                    tz: tz(door),
                 }),
             ) {
                 Some(wire::assist_response::Kind::Suggestions(s)) => s.prompts,

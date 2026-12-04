@@ -388,8 +388,6 @@ fn refusal_response(
         );
     }
     response(wire::assist_response::Kind::Sent(wire::AssistSent {
-        session_id,
-        turn_id,
         outcome: Some(wire::assist_sent::Outcome::Refused(refusal)),
         thread_id: saved.map_or_else(String::new, |s| s.thread_id.clone()),
         thread_title: saved.map_or_else(String::new, |s| s.title.clone()),
@@ -397,14 +395,12 @@ fn refusal_response(
 }
 
 fn settled_response(
-    session_id: u64,
     pending_id: &str,
     outcome: wire::AssistSettleOutcome,
     line: String,
     undo: Vec<wire::AssistUndo>,
 ) -> wire::AssistResponse {
     response(wire::assist_response::Kind::Settled(wire::AssistSettled {
-        session_id,
         pending_id: pending_id.to_owned(),
         outcome: outcome as i32,
         line,
@@ -574,11 +570,7 @@ fn send_detached(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wir
         }
     });
     Ok(response(wire::assist_response::Kind::Sent(
-        wire::AssistSent {
-            session_id,
-            turn_id,
-            ..wire::AssistSent::default()
-        },
+        wire::AssistSent::default(),
     )))
 }
 
@@ -865,8 +857,6 @@ fn send(
             );
             Ok(response(wire::assist_response::Kind::Sent(
                 wire::AssistSent {
-                    session_id,
-                    turn_id,
                     outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(wire_answer))),
                     thread_id: saved
                         .as_ref()
@@ -1053,8 +1043,6 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
     );
     Ok(response(wire::assist_response::Kind::Sent(
         wire::AssistSent {
-            session_id,
-            turn_id,
             outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(wire_answer))),
             thread_id: locked(&slot.thread).clone().unwrap_or_default(),
             thread_title: String::new(),
@@ -1080,7 +1068,6 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
     };
     let Some(proposal) = proposal else {
         return Ok(settled_response(
-            asked.session_id,
             &asked.pending_id,
             wire::AssistSettleOutcome::NothingWaiting,
             "Nothing waiting.".to_owned(),
@@ -1142,7 +1129,6 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
     }
 
     Ok(settled_response(
-        asked.session_id,
         &asked.pending_id,
         wire_outcome,
         line,
@@ -1195,7 +1181,6 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
         )
     };
     Ok(settled_response(
-        asked.session_id,
         &asked.pending_id,
         outcome,
         line,

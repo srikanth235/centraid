@@ -32,6 +32,96 @@ const ASSIST_RUST_ONLY: &str = "Rust screens and core (`crates/core/src/assist`)
 
 pub const REGISTER: &[Entry] = &[
     (
+        "AssistRequest.chip_tap",
+        rust_only(
+            "room/chat_live.rs sends Kind::ChipTap; core/assist/mod.rs::answer dispatches it to chip_tap",
+        ),
+    ),
+    (
+        "AssistStarted.session_id",
+        rust_only(
+            "core/assist/mod.rs starts the session; room/chat_live.rs::ensure_session keeps its ID",
+        ),
+    ),
+    (
+        "AssistSendRequest.session_id",
+        rust_only(
+            "room/chat_live.rs sends the session ID; core/assist/mod.rs looks up that session for the request",
+        ),
+    ),
+    (
+        "AssistChipTapRequest.session_id",
+        rust_only(
+            "room/chat_live.rs sends the session ID; core/assist/mod.rs looks up that session for the request",
+        ),
+    ),
+    (
+        "AssistCancelRequest.session_id",
+        rust_only(
+            "room/chat_live.rs sends the session ID; core/assist/mod.rs looks up that session for the request",
+        ),
+    ),
+    (
+        "AssistConfirmRequest.session_id",
+        rust_only(
+            "room/chat_live.rs sends the session ID; core/assist/mod.rs looks up that session for the request",
+        ),
+    ),
+    (
+        "AssistDismissRequest.session_id",
+        rust_only(
+            "room/chat_live.rs sends the session ID; core/assist/mod.rs looks up that session for the request",
+        ),
+    ),
+    (
+        "AssistSendRequest.turn_id",
+        rust_only(
+            "room/chat_live.rs assigns next_turn_id; core/assist/mod.rs uses it for correlated AssistEvents",
+        ),
+    ),
+    (
+        "AssistSendRequest.tz",
+        rust_only(
+            "room/chat_live.rs supplies tz(door); core/assist/mod.rs send and chip_tap resolve civil dates with it",
+        ),
+    ),
+    (
+        "AssistChipTapRequest.turn_id",
+        rust_only(
+            "room/chat_live.rs assigns next_turn_id; core/assist/mod.rs uses it for correlated AssistEvents",
+        ),
+    ),
+    (
+        "AssistChipTapRequest.tz",
+        rust_only(
+            "room/chat_live.rs supplies tz(door); core/assist/mod.rs send and chip_tap resolve civil dates with it",
+        ),
+    ),
+    (
+        "AssistChipTapRequest.chip_id",
+        rust_only(
+            "room/chat_live.rs sends the selected chip ID; core/assist/mod.rs::chip_tap finds that chip",
+        ),
+    ),
+    (
+        "AssistAnswer.guide",
+        rust_only(
+            "core/assist/mod.rs returns the guide; room/chat_live.rs builds its RoomChatItem route and title",
+        ),
+    ),
+    (
+        "AssistEvent.session_id",
+        rust_only(
+            "core/assist/mod.rs::emit identifies the event; room/chat_live.rs::on_assist filters its session and locates its turn",
+        ),
+    ),
+    (
+        "AssistEvent.turn_id",
+        rust_only(
+            "core/assist/mod.rs::emit identifies the event; room/chat_live.rs::on_assist filters its session and locates its turn",
+        ),
+    ),
+    (
         "AssistStartRequest.app",
         rust_only_named(ASSIST_RUST_ONLY, Missing::Ios),
     ),

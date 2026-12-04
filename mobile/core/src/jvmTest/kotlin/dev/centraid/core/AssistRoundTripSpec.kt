@@ -98,7 +98,6 @@ class AssistRoundTripSpec : StringSpec({
                     ErrorCode.ERROR_CODE_INVALID_REQUEST.value
             }
 
-            // --- a turn with no model, and the event that says so --------------
             val sawFailure = coroutineScope {
                 val event = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
                     withTimeout(10_000) { core.events.first { it.assist?.failed != null } }
@@ -113,8 +112,6 @@ class AssistRoundTripSpec : StringSpec({
                         ),
                     ),
                 ).answer().sent!!
-                sent.session_id shouldBe started.session_id
-                sent.turn_id shouldBe 41L
                 sent.refused?.reason shouldBe AssistRefusalReason.ASSIST_REFUSAL_REASON_MODEL_ABSENT
                 event.await().assist!!
             }
@@ -122,9 +119,8 @@ class AssistRoundTripSpec : StringSpec({
             sawFailure.turn_id shouldBe 41L
             sawFailure.failed?.reason shouldBe AssistRefusalReason.ASSIST_REFUSAL_REASON_MODEL_ABSENT
 
-            // --- suggestions: at most three, read from whatever this vault holds -
             val suggestions = core.assist(
-                AssistRequest(suggest = AssistSuggestRequest(app = "", tz = "UTC")),
+                AssistRequest(suggest = AssistSuggestRequest(app = "")),
             ).answer().suggestions!!
             suggestions.prompts.shouldNotBeEmpty()
             suggestions.prompts.size shouldBeLessThanOrEqualTo 3

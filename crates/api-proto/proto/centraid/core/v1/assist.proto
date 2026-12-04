@@ -21,12 +21,12 @@
 // read returns, each piece of the sentence, then the answer or the refusal —
 // so a shell that collects `next_event` draws the turn as it happens, and one
 // that only reads the response draws the same final state. The response and
-// the terminal event are the same fact twice; `turn_id` is how a shell takes
-// whichever arrives first and drops the other.
+// the terminal event carry the same outcome. Rust correlates events by session
+// and turn; a synchronous response belongs to its requesting call.
 //
-// The shell mints `turn_id` (monotonic per session) and the core echoes it, so
-// a shell can recognise events of a turn it has already abandoned — after a
-// cancel and a new send — without waiting for the call to return.
+// The Rust chat screen mints `turn_id` (monotonic per session), and the core
+// echoes it in events so the screen can discard an abandoned turn after a
+// cancel and a new send without waiting for the call to return.
 //
 // ## Cancelling
 //
@@ -342,8 +342,9 @@ message AssistAck {}
 // Three questions this vault can answer, with names and titles read from it.
 // Empty `app` is one from each of the first apps that hold something.
 message AssistSuggestRequest {
+  reserved 2;
+  reserved "tz";
   string app = 1;
-  string tz = 2;
 }
 
 message AssistSuggestions {
@@ -355,8 +356,8 @@ message AssistSuggestions {
 // ---------------------------------------------------------------------------
 
 message AssistSent {
-  uint64 session_id = 1;
-  uint64 turn_id = 2;
+  reserved 1, 2;
+  reserved "session_id", "turn_id";
   oneof outcome {
     AssistAnswer answered = 3;
     AssistRefusal refused = 4;
@@ -593,7 +594,8 @@ enum AssistSettleOutcome {
 }
 
 message AssistSettled {
-  uint64 session_id = 1;
+  reserved 1;
+  reserved "session_id";
   string pending_id = 2;
   AssistSettleOutcome outcome = 3;
   // The one line to say, composed by the runtime from the chat's copy
