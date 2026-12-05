@@ -70,6 +70,8 @@ impl Units {
             (Self::Imperial, "kg") => (value * 2.204_622_621_8, None, "lb"),
             (Self::Imperial, "degC") => (value * 9.0 / 5.0 + 32.0, None, "°F"),
             (Self::Metric, "degC") => (value, None, "°C"),
+            (Self::Imperial, "mmol/L") => (value * 18.0182, None, "mg/dL"),
+            (Self::Imperial, "m") => (value * 3.280_839_895, None, "ft"),
             (_, other) => (value, value2, other),
         };
         let figure = value2.map_or_else(
@@ -774,6 +776,10 @@ mod tests {
         assert_eq!(Units::Imperial.show("kg", 72.4, None), "159.6 lb");
         assert_eq!(Units::Metric.show("degC", 36.6, None), "36.6 °C");
         assert_eq!(Units::Imperial.show("degC", 36.6, None), "97.9 °F");
+        assert_eq!(Units::Metric.show("mmol/L", 5.5, None), "5.5 mmol/L");
+        assert_eq!(Units::Imperial.show("mmol/L", 5.5, None), "99.1 mg/dL");
+        assert_eq!(Units::Metric.show("m", 100.0, None), "100 m");
+        assert_eq!(Units::Imperial.show("m", 100.0, None), "328.1 ft");
         assert_eq!(
             Units::Imperial.show("mmHg", 120.0, Some(80.0)),
             "120/80 mmHg"

@@ -32,7 +32,7 @@ internal object CameraRollFollowReader {
             val fields = JSONObject()
                 .put("title", asset.title)
                 .put("media_type", mediaType)
-                .put("form", if (asset.video) "video" else "image")
+                .put("form", if (asset.video) "video" else "photo")
                 .put("size_hint", asset.byteSize)
                 .put("cloud_only", false)
                 .put("paired_roles", JSONArray().put(JSONObject()

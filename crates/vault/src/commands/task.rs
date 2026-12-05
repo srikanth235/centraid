@@ -977,10 +977,25 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
     let (Some(rule), Some(due)) = (task.rule.as_deref(), task.due()) else {
         return Ok(done);
     };
+    let parsed_rule = rrule::inspect(rule).ok();
+    if parsed_rule
+        .as_ref()
+        .and_then(|parsed| parsed.count)
+        .is_some_and(|count| count <= 1)
+    {
+        return Ok(done);
+    }
     let anchor = RecurrenceAnchor::from_stored(Some(&task.anchor));
     let Some(next_due) = next_due(connection, rule, &due, anchor, &ctx.now) else {
         // A series that has run out stops here.
         return Ok(done);
+    };
+    let next_rule = match parsed_rule {
+        Some(mut parsed) if parsed.count.is_some_and(|count| count > 1) => {
+            parsed.count = parsed.count.map(|count| count - 1);
+            parsed.to_canonical()
+        }
+        _ => rule.to_owned(),
     };
     let (title, home): (String, Option<String>) = connection.query_row(
         "SELECT title, parent_id FROM entity WHERE id = ?1",
@@ -992,10 +1007,10 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
     connection.execute(
         "INSERT INTO task (id, status, priority, due, due_timing, zone, rule, anchor, series_id,
                            description, position, url, section_id)
-         SELECT ?2, 'open', priority, ?3, due_timing, zone, rule, anchor, ?4,
+         SELECT ?2, 'open', priority, ?3, due_timing, zone, ?4, anchor, ?5,
                 description, position, url, section_id
            FROM task WHERE id = ?1",
-        rusqlite::params![id_bytes, next_bytes, next_due, series_bytes],
+        rusqlite::params![id_bytes, next_bytes, next_due, next_rule, series_bytes],
     )?;
     connection.execute(
         "UPDATE entity SET starred_at = (SELECT starred_at FROM entity WHERE id = ?1) WHERE id = ?2",
@@ -1004,9 +1019,63 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
     connection.execute(
         "INSERT INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
          SELECT ?2, rel, to_id, label_id, position, anchor, ?3 FROM edge
-          WHERE from_id = ?1 AND rel IN ('about', 'tagged')",
+          WHERE from_id = ?1 AND rel IN ('about', 'tagged', 'attached', 'linked')",
         rusqlite::params![id_bytes, next_bytes, ctx.now_ms],
     )?;
+    connection.execute(
+        "INSERT INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
+         SELECT to_id, 'linked', ?2, label_id, position, anchor, ?3 FROM edge
+          WHERE from_id = ?1 AND rel = 'linked'",
+        rusqlite::params![id_bytes, next_bytes, ctx.now_ms],
+    )?;
+    struct ClonedSubtask {
+        title: String,
+        starred_at: Option<i64>,
+        priority: i64,
+        description: Option<String>,
+        position: f64,
+        url: Option<String>,
+    }
+    let subtasks: Vec<ClonedSubtask> = {
+        let mut stmt = connection.prepare(
+            "SELECT e.title, e.starred_at, t.priority, t.description, t.position, t.url
+               FROM entity e JOIN task t ON t.id = e.id
+              WHERE e.parent_id = ?1 AND e.kind = 'task' AND e.deleted_at IS NULL
+              ORDER BY t.position ASC, e.created_at ASC, e.id ASC",
+        )?;
+        stmt.query_map([id_bytes], |row| {
+            Ok(ClonedSubtask {
+                title: row.get(0)?,
+                starred_at: row.get(1)?,
+                priority: row.get(2)?,
+                description: row.get(3)?,
+                position: row.get(4)?,
+                url: row.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for sub in subtasks {
+        let sub_next = ctx.insert_entity_under(Kind::Task, &sub.title, Some(&next))?;
+        let sub_next_bytes = crate::id::parse_id_bytes(&sub_next)?;
+        connection.execute(
+            "INSERT INTO task (id, status, priority, description, position, url)
+             VALUES (?1, 'open', ?2, ?3, ?4, ?5)",
+            rusqlite::params![
+                sub_next_bytes,
+                sub.priority,
+                sub.description,
+                sub.position,
+                sub.url
+            ],
+        )?;
+        if let Some(starred_at) = sub.starred_at {
+            connection.execute(
+                "UPDATE entity SET starred_at = ?2 WHERE id = ?1",
+                rusqlite::params![sub_next_bytes, starred_at],
+            )?;
+        }
+    }
     let leads: Vec<i64> = reminder::list(connection, id)?
         .into_iter()
         .filter(|row| row.date_id.is_none() && row.field_id.is_none())

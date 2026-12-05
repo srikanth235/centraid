@@ -1249,3 +1249,59 @@ fn document_changes_preserve_untouched_ocr_parts_and_their_vocabulary() {
     assert_eq!(w.one::<i64>("SELECT sources FROM search_word WHERE entity_n=(SELECT n FROM entity WHERE id=?1) AND term='shared'",&[&id]),1);
     common::index::assert_equals_a_rebuild(w.scratch.dir(), "changed and truncated document");
 }
+
+#[test]
+fn derive_image_tiers_respects_existing_blob_derivatives_without_re_deriving() {
+    let w = world("dp_derive_skip");
+    // Minimal valid 1x1 transparent PNG.
+    let png: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let store = w.vault().blobs().expect("a store");
+    let blob = store.put(png).expect("stored");
+    let custom_thumb = store.put(b"custom-thumb").expect("thumb");
+    w.ok(
+        "blob.stage",
+        json!({ "hash": blob, "size": png.len() }),
+    );
+    w.ok(
+        "blob.stage",
+        json!({ "hash": custom_thumb, "size": b"custom-thumb".len() }),
+    );
+    w.ok(
+        "derivative.write",
+        json!({
+            "blob": blob,
+            "variant": "thumb",
+            "out": custom_thumb,
+            "out_size": b"custom-thumb".len(),
+            "media_type": "image/jpeg"
+        }),
+    );
+    w.ok(
+        "photo.add",
+        json!({ "blob": blob, "media_type": "image/png" }),
+    );
+    let blob_bytes = centraid_vault::blob::require_hash("blob", &blob).unwrap();
+    let variants: Vec<(String, String)> = w
+        .vault()
+        .read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT variant, out FROM derivative WHERE blob = ?1 ORDER BY variant",
+            )?;
+            Ok(stmt
+                .query_map([blob_bytes.as_slice()], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        centraid_vault::blob::encode_hash(&row.get::<_, Vec<u8>>(1)?),
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .expect("variants");
+    assert_eq!(variants, vec![("thumb".to_owned(), custom_thumb)]);
+}

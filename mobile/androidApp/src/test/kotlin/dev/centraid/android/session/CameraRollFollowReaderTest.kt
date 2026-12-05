@@ -84,4 +84,18 @@ class CameraRollFollowReaderTest {
         assertFalse(full.has("gone"))
         assertEquals("image:9", removed.getJSONArray("gone").getString(0))
     }
+
+    @Test
+    fun stillPhotosReportFormAsPhoto() {
+        val still = RollAssetRecord(
+            after = "after-1", video = false, byteSize = 2048, title = "sunset.jpg",
+            capturedAt = "2025-07-01T10:00:00Z", offsetMinutes = 0, captureGroup = "",
+            changedInPlace = false, ref = "image:1", width = 4032, height = 3024,
+            durationSeconds = 0.0, latitude = null, longitude = null,
+            mediaType = "image/jpeg", versionToken = "volume:31:2048",
+        )
+        val json = JSONObject(CameraRollFollowReader.snapshotJson(RollPageResult(listOf(still), "next", exhausted = true)))
+        val fields = json.getJSONArray("records").getJSONObject(0).getJSONObject("fields")
+        assertEquals("photo", fields.getString("form"))
+    }
 }

@@ -129,7 +129,8 @@ type Result<T> = std::result::Result<T, LockerKeyError>;
 
 /// The live key id, or `None` on a vault whose key plane was never founded.
 pub fn live_locker_key_id(connection: &rusqlite::Connection) -> Result<Option<String>> {
-    let mut statement = connection.prepare("SELECT key_id FROM locker_key LIMIT 1")?;
+    let mut statement =
+        connection.prepare("SELECT key_id FROM locker_key ORDER BY created_at DESC, key_id DESC LIMIT 1")?;
     let mut rows = statement.query([])?;
     Ok(match rows.next()? {
         Some(row) => Some(row.get(0)?),

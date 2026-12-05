@@ -409,9 +409,10 @@ fn derive_image_tiers(ctx: &CommandCtx<'_, '_>, blob: &str, media_type: &str) ->
     if !centraid_media::renditions::is_derivable(media_type) {
         return Ok(());
     }
+    let blob_bytes = crate::blob::require_hash("blob", blob)?;
     let already: i64 = ctx.connection().query_row(
         "SELECT COUNT(*) FROM derivative WHERE blob = ?1 AND variant IN ('thumb', 'preview')",
-        [blob],
+        [blob_bytes.as_slice()],
         |row| row.get(0),
     )?;
     let Some(store) = ctx.blobs().filter(|_| already == 0) else {

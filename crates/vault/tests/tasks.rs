@@ -752,6 +752,117 @@ fn a_successor_is_one_step_on_in_the_form_its_due_has_and_a_series_that_ran_out_
 }
 
 #[test]
+fn repeating_task_completion_decrements_count_and_clones_subtasks_and_links() {
+    let w = World {
+        scratch: common::Scratch::founded_with_blobs("task_repeat_subtasks").expect("a vault"),
+        registry: centraid_vault::commands::Registry::with_system_commands().expect("a registry"),
+    };
+    // COUNT=2 spawns once (with COUNT=1) and stops after the second completion.
+    let twice = task(
+        &w,
+        json!({ "title": "t2", "due": "2026-03-02", "rule": "FREQ=DAILY;COUNT=2" }),
+    );
+    let second = w.ok("task.complete", json!({ "id": twice }));
+    let second_id = second["next_id"].as_str().expect("second occurrence");
+    assert_eq!(second["next_due"], "2026-03-03");
+    assert!(
+        w.ok("task.complete", json!({ "id": second_id }))["next_id"].is_null(),
+        "COUNT=2 must stop after two completions"
+    );
+    // Completing a repeating task clones its live subtasks (reset to open) and attached/linked edges,
+    // and reopening atomically trashes the cloned subtasks with the successor.
+    let parent = task(
+        &w,
+        json!({ "title": "Weekly review", "due": "2026-03-02", "rule": "FREQ=WEEKLY" }),
+    );
+    let sub_done = task(&w, json!({ "title": "Inbox zero", "parent_id": parent }));
+    let sub_open = task(&w, json!({ "title": "Plan week", "parent_id": parent }));
+    w.ok("task.complete", json!({ "id": sub_done }));
+    let doc_blob = w
+        .vault()
+        .blobs()
+        .expect("a store")
+        .put(b"checklist ref")
+        .expect("stored");
+    w.ok(
+        "blob.stage",
+        json!({ "hash": doc_blob, "size": b"checklist ref".len() }),
+    );
+    let doc = w.ok(
+        "document.add",
+        json!({ "title": "Guide.pdf", "blob": doc_blob, "media_type": "application/pdf" }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let note = w.note("Review notes");
+    w.ok(
+        "edge.add",
+        json!({ "from": parent, "rel": "attached", "to": doc }),
+    );
+    w.ok("link.add", json!({ "a": parent, "b": note }));
+    let review_done = w.ok("task.complete", json!({ "id": parent }));
+    let next_parent = review_done["next_id"].as_str().expect("next parent");
+    let next_parent_due = review_done["next_due"].as_str().expect("next due");
+    let cloned_subs: Vec<(String, String)> = w
+        .vault()
+        .read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT e.title, t.status FROM entity e JOIN task t ON t.id = e.id
+                  WHERE e.parent_id = ?1 AND e.kind = 'task' AND e.deleted_at IS NULL
+                  ORDER BY e.title",
+            )?;
+            Ok(stmt
+                .query_map([common::bind_param(next_parent)], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .expect("cloned subtasks");
+    assert_eq!(
+        cloned_subs,
+        vec![
+            ("Inbox zero".to_owned(), "open".to_owned()),
+            ("Plan week".to_owned(), "open".to_owned()),
+        ]
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'attached' AND to_id = ?2",
+            &[next_parent, &doc]
+        ),
+        1
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'linked' AND to_id = ?2",
+            &[next_parent, &note]
+        ),
+        1
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'linked' AND to_id = ?2",
+            &[&note, next_parent]
+        ),
+        1
+    );
+    assert_ne!(sub_open, "");
+    w.ok(
+        "task.reopen",
+        json!({ "id": parent, "next_id": next_parent, "next_due": next_parent_due }),
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM entity WHERE parent_id = ?1 AND deleted_at IS NULL",
+            &[next_parent]
+        ),
+        0,
+        "reopen trashes cloned subtasks alongside the untouched successor"
+    );
+}
+
+#[test]
 fn a_snooze_moves_the_alert_and_not_the_due_and_an_edit_of_the_due_ends_it() {
     let w = World::new("task_snooze");
     let id = task(

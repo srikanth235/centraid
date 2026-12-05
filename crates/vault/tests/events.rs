@@ -728,6 +728,11 @@ fn this_and_following_splits_the_series_and_a_change_of_timing_to_the_future_is_
         "edge.add",
         json!({ "from": &id, "rel": "tagged", "to": &tag }),
     );
+    let linked_note = w.note("Agenda");
+    w.ok(
+        "link.add",
+        json!({ "a": &id, "b": &linked_note }),
+    );
     // From the 16th the standup is at ten: a change of timing, to the future.
     let out = w.ok(
         "event.split",
@@ -792,6 +797,20 @@ fn this_and_following_splits_the_series_and_a_change_of_timing_to_the_future_is_
         w.one::<i64>(
             "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'tagged'",
             &[&new_id]
+        ),
+        1
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'linked' AND to_id = ?2",
+            &[&new_id, &linked_note]
+        ),
+        1
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'linked' AND to_id = ?2",
+            &[&linked_note, &new_id]
         ),
         1
     );
