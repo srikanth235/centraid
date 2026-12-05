@@ -523,7 +523,14 @@ fn pre_save_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         if let Some(sentence) = contact_point::invalid_value(&point.kind, &normalized) {
             return Ok(Some(sentence.to_owned()));
         }
-        if !point_keys.insert((point.kind.clone(), normalized)) {
+        let label = point
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .unwrap_or("")
+            .to_owned();
+        if !point_keys.insert((point.kind.clone(), normalized, label)) {
             return Ok(Some("this contact point is already saved".to_owned()));
         }
         if let Some(point_id) = point.point_id.as_deref() {
@@ -1190,7 +1197,8 @@ fn merge_points(connection: &Connection, loser: &str, winner: &str) -> Result<(u
     let same = connection.execute(
         "DELETE FROM contact_point WHERE person_id = ?1 AND EXISTS (
            SELECT 1 FROM contact_point w WHERE w.person_id = ?2
-              AND w.kind = contact_point.kind AND w.normalized = contact_point.normalized)",
+              AND w.kind = contact_point.kind AND w.normalized = contact_point.normalized
+              AND coalesce(w.label, '') = coalesce(contact_point.label, ''))",
         rusqlite::params![loser_bytes, winner_bytes],
     )?;
     connection.execute(

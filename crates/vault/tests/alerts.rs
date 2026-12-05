@@ -284,7 +284,9 @@ fn a_reminder_goes_on_an_event_a_task_a_persons_date_or_a_locker_date_and_nowher
         "not a person's date",
     );
     refused(w.add(&event, None, None, 10), "already has a reminder");
-    refused(w.add(&event, None, None, -1), "offset_min");
+    // Signed offsets (post-start/post-due) within +-1 year are accepted; out-of-range is refused.
+    assert!(w.add(&event, None, None, -15).is_ok());
+    refused(w.add(&event, None, None, -525_601), "offset_min");
     refused(w.add(&id(999), None, None, 5), "nothing with the id");
 
     w.ok("reminder.remove", json!({ "id": on_event }));

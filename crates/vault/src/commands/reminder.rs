@@ -47,9 +47,9 @@ pub fn refusal(
     field_id: Option<&str>,
     offset_min: i64,
 ) -> Result<Option<String>> {
-    if !(0..=MAX_OFFSET_MIN).contains(&offset_min) {
+    if !(-MAX_OFFSET_MIN..=MAX_OFFSET_MIN).contains(&offset_min) {
         return Ok(Some(
-            "a reminder comes 0 minutes to a year before, not after".to_owned(),
+            "a reminder must be within a year of the event or task".to_owned(),
         ));
     }
     let found = match lookup_live(connection, entity_id)? {
@@ -164,9 +164,14 @@ pub fn refusal(
         |row| row.get(0),
     )?;
     if held {
-        return Ok(Some(format!(
-            "“{title}” already has a reminder {offset_min} minutes before"
-        )));
+        return Ok(Some(if offset_min < 0 {
+            format!(
+                "“{title}” already has a reminder {} minutes after",
+                -offset_min
+            )
+        } else {
+            format!("“{title}” already has a reminder {offset_min} minutes before")
+        }));
     }
     Ok(None)
 }
@@ -250,7 +255,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.input
             .get("offset_min")
             .and_then(serde_json::Value::as_i64)
-            .unwrap_or(-1),
+            .unwrap_or(MAX_OFFSET_MIN + 1),
     )
 }
 
@@ -316,7 +321,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "entity_id": { "type": "string", "minLength": 1 },
                 "date_id": { "type": "string", "minLength": 1 },
                 "field_id": { "type": "string", "minLength": 1 },
-                "offset_min": { "type": "integer", "minimum": 0, "maximum": 525600 }
+                "offset_min": { "type": "integer", "minimum": -525600, "maximum": 525600 }
               }
             }"#,
             Idempotency::Once,

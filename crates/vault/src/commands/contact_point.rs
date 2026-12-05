@@ -299,10 +299,15 @@ fn pre_save(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         }
     }
     let person_bytes = crate::id::parse_id_bytes(person)?;
+    let label = ctx
+        .optional_str("label")
+        .map(str::trim)
+        .filter(|l| !l.is_empty());
     let held: i64 = ctx.connection().query_row(
         "SELECT COUNT(*) FROM contact_point
-          WHERE person_id = ?1 AND kind = ?2 AND normalized = ?3 AND id IS NOT ?4",
-        rusqlite::params![person_bytes, kind, key, point_bytes],
+          WHERE person_id = ?1 AND kind = ?2 AND normalized = ?3
+            AND coalesce(label, '') = coalesce(?4, '') AND id IS NOT ?5",
+        rusqlite::params![person_bytes, kind, key, label, point_bytes],
         |row| row.get(0),
     )?;
     Ok((held > 0).then(|| "this contact point is already saved".to_owned()))

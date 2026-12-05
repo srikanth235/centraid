@@ -299,11 +299,12 @@ fn contact_points_are_one_per_spelling_and_one_preferred_per_kind_and_found_by_t
         "person.save_contact_point",
         json!({ "id": ada, "kind": "email", "value": "Ada@Example.com" }),
     );
-    // The same number spelled another way is the same point; so is an address in another case.
+    // The same number spelled another way under the same label is the same point;
+    // the same number under a distinct label is allowed.
     assert!(
         w.refused(
             "person.save_contact_point",
-            json!({ "id": ada, "kind": "phone", "value": "+1 555 010 0100" })
+            json!({ "id": ada, "kind": "phone", "value": "+1 555 010 0100", "label": "cell" })
         )
         .contains("already saved")
     );
@@ -313,6 +314,17 @@ fn contact_points_are_one_per_spelling_and_one_preferred_per_kind_and_found_by_t
             json!({ "id": ada, "kind": "email", "value": "ada@example.COM" })
         )
         .contains("already saved")
+    );
+    let duplicate_distinct_label = id_of(
+        &w.ok(
+            "person.save_contact_point",
+            json!({ "id": ada, "kind": "phone", "value": "+1 555 010 0100", "label": "office" }),
+        ),
+        "point_id",
+    );
+    w.ok(
+        "person.remove_contact_point",
+        json!({ "point_id": duplicate_distinct_label }),
     );
     assert_eq!(points(&w, &ada).len(), 3);
 

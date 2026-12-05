@@ -1616,9 +1616,9 @@ fn a_reminder_goes_only_where_there_is_a_time_to_fire_at() {
             id(rid)
         )
     };
-    // An event takes one directly; a lead is never negative.
+    // An event takes one directly; signed offsets (e.g. post-start) are allowed.
     w.takes(&rem(1220, &ev, "event", "NULL", "10"));
-    w.refuses(&rem(1221, &ev, "event", "NULL", "-1"));
+    w.takes(&rem(1221, &ev, "event", "NULL", "-15"));
     // The same lead twice on one target is one reminder.
     w.refuses(&rem(1222, &ev, "event", "NULL", "10"));
     // A kind with no time to fire at has none.
@@ -1766,6 +1766,17 @@ fn a_contact_point_is_one_per_spelling_and_one_is_preferred_per_kind() {
     };
     w.takes(&row(1280, "phone", "+15550100", 1));
     w.refuses(&row(1281, "phone", "+15550100", 0));
+    // The same normalized number under distinct labels is allowed; the same label collides.
+    w.takes(&format!(
+        "INSERT INTO contact_point (id, person_id, kind, value, normalized, label, preferred, position)
+         VALUES ({}, {ada}, 'phone', '+15550100', '+15550100', 'Work', 0, 2)",
+        id(1287)
+    ));
+    w.refuses(&format!(
+        "INSERT INTO contact_point (id, person_id, kind, value, normalized, label, preferred, position)
+         VALUES ({}, {ada}, 'phone', '+15550100', '+15550100', 'Work', 0, 3)",
+        id(1288)
+    ));
     w.refuses(&row(1282, "phone", "+15550101", 1));
     w.takes(&row(1283, "phone", "+15550101", 0));
     w.takes(&row(1284, "email", "a@b.c", 1));
@@ -1926,8 +1937,9 @@ fn a_guest_is_one_address_of_an_event_with_one_organizer_and_outlives_its_person
     w.refuses(&with("a@example.com", "name", "' '"));
     w.refuses(&with("a@example.com", "organizer", "2"));
     w.takes(&with("a@example.com", "organizer", "1"));
-    // An address is one guest, and an event has one organizer.
+    // An address is one guest (case-insensitively), and an event has one organizer.
     w.refuses(&with("a@example.com", "status", "'accepted'"));
+    w.refuses(&with("A@Example.com", "status", "'accepted'"));
     w.refuses(&with("b@example.com", "organizer", "1"));
     w.takes(&with("b@example.com", "status", "'declined'"));
     // The person an address resolves to is a person; purging them leaves the guest.
@@ -2045,7 +2057,8 @@ fn a_one_day_override_is_keyed_in_its_series_form_and_belongs_to_its_timing() {
         "starts, timing, zone",
         "'2026-03-23T10:00:00.000Z', 'zoned', 'UTC'",
     ));
-    w.refuses(&day2(&floating, "2026-03-16T09:00", "location", "' '"));
+    // Occurrence location allows empty string to clear a series location explicitly.
+    w.takes(&day2(&floating, "2026-03-16T09:00", "location", "''"));
     // A series cannot change timing under its days; deleting it takes them.
     w.refuses(&format!(
         "UPDATE event SET timing = 'floating', zone = NULL, starts = '2026-03-02T09:00' WHERE id = {zoned}"

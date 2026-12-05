@@ -93,7 +93,10 @@ CREATE TABLE health_metric (
   cadence    TEXT NOT NULL CHECK (cadence IN ('total','reading')),
   has_value2 INTEGER NOT NULL CHECK (has_value2 IN (0,1)),
   unit       TEXT NOT NULL CHECK (length(trim(unit)) > 0),
+  min_value  REAL,
+  max_value  REAL,
   CHECK (cadence = 'reading' OR has_value2 = 0),
+  CHECK (min_value IS NULL OR max_value IS NULL OR min_value <= max_value),
   UNIQUE (code, cadence),
   UNIQUE (code, cadence, has_value2)
 ) STRICT, WITHOUT ROWID;
@@ -629,9 +632,10 @@ CREATE TABLE contact_point (
   label      TEXT,
   preferred  INTEGER NOT NULL DEFAULT 0 CHECK (preferred IN (0,1)),
   position   REAL NOT NULL,
-  UNIQUE (person_id, kind, normalized),
   FOREIGN KEY (kind, kind_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
+CREATE UNIQUE INDEX contact_point_unique ON contact_point(person_id, kind, normalized, coalesce(label, ''));
+CREATE INDEX contact_point_by_person ON contact_point(person_id, kind, normalized, id);
 CREATE INDEX contact_point_by_value ON contact_point(kind, normalized, person_id);
 CREATE UNIQUE INDEX contact_point_preferred ON contact_point(person_id, kind) WHERE preferred = 1;
 
@@ -705,7 +709,7 @@ CREATE TABLE event_guest (
   CHECK (address IS NOT NULL OR person_id IS NOT NULL)
 ) STRICT;
 CREATE INDEX event_guest_by_event ON event_guest(event_id, id);
-CREATE UNIQUE INDEX event_guest_one_per_address ON event_guest(event_id, address) WHERE address IS NOT NULL;
+CREATE UNIQUE INDEX event_guest_one_per_address ON event_guest(event_id, address COLLATE NOCASE) WHERE address IS NOT NULL;
 CREATE UNIQUE INDEX event_guest_one_per_person  ON event_guest(event_id, person_id) WHERE person_id IS NOT NULL;
 CREATE INDEX event_guest_by_person ON event_guest(person_id, event_id) WHERE person_id IS NOT NULL;
 CREATE UNIQUE INDEX event_guest_one_organizer ON event_guest(event_id) WHERE organizer = 1;
@@ -726,7 +730,7 @@ CREATE TABLE reminder (
   entity_kind   TEXT NOT NULL,
   date_id       BLOB CHECK (date_id IS NULL OR length(date_id) = 16),
   field_id      BLOB CHECK (field_id IS NULL OR length(field_id) = 16),
-  offset_min    INTEGER NOT NULL CHECK (offset_min >= 0),
+  offset_min    INTEGER NOT NULL,
   snoozed_until INTEGER CHECK (snoozed_until IS NULL OR snoozed_until >= 0),
   via_child     INTEGER GENERATED ALWAYS AS (date_id IS NOT NULL OR field_id IS NOT NULL) VIRTUAL,
   dated_field   INTEGER GENERATED ALWAYS AS (CASE WHEN field_id IS NOT NULL THEN 1 END) VIRTUAL,
@@ -771,7 +775,7 @@ CREATE TABLE occurrence (
   title          TEXT,
   description    TEXT,
   url            TEXT,
-  location       TEXT CHECK (location IS NULL OR length(trim(location)) > 0),
+  location       TEXT,
   place_id       BLOB REFERENCES place(id) ON DELETE NO ACTION CHECK (place_id IS NULL OR length(place_id) = 16),
   PRIMARY KEY (series_id, original_start),
   CHECK ((timing IS 'zoned') = (zone IS NOT NULL)),
@@ -981,8 +985,8 @@ CREATE TABLE measurement (
   day          TEXT NOT NULL CHECK (date(day) IS day),
   metric       TEXT NOT NULL,
   cadence      TEXT GENERATED ALWAYS AS ('total') VIRTUAL,
-  manual_value REAL CHECK (manual_value IS NULL OR manual_value >= 0),
-  stated_value REAL CHECK (stated_value IS NULL OR stated_value >= 0),
+  manual_value REAL,
+  stated_value REAL,
   value        REAL GENERATED ALWAYS AS (COALESCE(manual_value, stated_value)) VIRTUAL,
   origin_id    BLOB REFERENCES origin(id) ON DELETE NO ACTION CHECK (origin_id IS NULL OR length(origin_id) = 16),
   PRIMARY KEY (person_id, day, metric),
@@ -992,6 +996,22 @@ CREATE TABLE measurement (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX measurement_by_metric ON measurement(metric, person_id, day);
 CREATE INDEX measurement_by_origin ON measurement(origin_id) WHERE origin_id IS NOT NULL;
+CREATE TRIGGER measurement_bounds_on_insert BEFORE INSERT ON measurement
+  WHEN EXISTS (
+    SELECT 1 FROM health_metric m
+     WHERE m.code = new.metric
+       AND ((m.min_value IS NOT NULL AND (new.manual_value < m.min_value OR new.stated_value < m.min_value))
+         OR (m.max_value IS NOT NULL AND (new.manual_value > m.max_value OR new.stated_value > m.max_value)))
+  )
+  BEGIN SELECT RAISE(ABORT, 'a daily total is outside its metric bounds'); END;
+CREATE TRIGGER measurement_bounds_on_update BEFORE UPDATE OF metric, manual_value, stated_value ON measurement
+  WHEN EXISTS (
+    SELECT 1 FROM health_metric m
+     WHERE m.code = new.metric
+       AND ((m.min_value IS NOT NULL AND (new.manual_value < m.min_value OR new.stated_value < m.min_value))
+         OR (m.max_value IS NOT NULL AND (new.manual_value > m.max_value OR new.stated_value > m.max_value)))
+  )
+  BEGIN SELECT RAISE(ABORT, 'a daily total is outside its metric bounds'); END;
 
 -- F1, A12, L6: a reading is one measurement taken at a moment (weight, blood pressure, glucose,
 -- temperature): an ENTITY kind, so it has trash, restore, Delete forever and earlier versions, and a
@@ -1582,18 +1602,18 @@ INSERT INTO derivative_variant (code, has_out) VALUES
 INSERT INTO person_date_kind (code, single) VALUES ('birthday', 1), ('anniversary', 0), ('other', 0);
 INSERT INTO reminder_target (kind, via_child) VALUES ('event', 0), ('task', 0), ('person', 1), ('locker_item', 1);
 
-INSERT INTO health_metric (code, cadence, has_value2, unit) VALUES
-  ('steps',              'total',   0, 'count'),
-  ('active_energy_kcal', 'total',   0, 'kcal'),
-  ('exercise_min',       'total',   0, 'min'),
-  ('sleep_min',          'total',   0, 'min'),
-  ('resting_hr_bpm',     'total',   0, 'bpm'),
-  ('lowest_hr_bpm',      'total',   0, 'bpm'),
-  ('highest_hr_bpm',     'total',   0, 'bpm'),
-  ('weight_kg',          'reading', 0, 'kg'),
-  ('blood_pressure',     'reading', 1, 'mmHg'),
-  ('glucose_mmol',       'reading', 0, 'mmol/L'),
-  ('body_temp_c',        'reading', 0, 'degC');
+INSERT INTO health_metric (code, cadence, has_value2, unit, min_value, max_value) VALUES
+  ('steps',              'total',   0, 'count',  0,    NULL),
+  ('active_energy_kcal', 'total',   0, 'kcal',   0,    NULL),
+  ('exercise_min',       'total',   0, 'min',    0,    NULL),
+  ('sleep_min',          'total',   0, 'min',    0,    NULL),
+  ('resting_hr_bpm',     'total',   0, 'bpm',    0,    NULL),
+  ('lowest_hr_bpm',      'total',   0, 'bpm',    0,    NULL),
+  ('highest_hr_bpm',     'total',   0, 'bpm',    0,    NULL),
+  ('weight_kg',          'reading', 0, 'kg',     NULL, NULL),
+  ('blood_pressure',     'reading', 1, 'mmHg',   NULL, NULL),
+  ('glucose_mmol',       'reading', 0, 'mmol/L', NULL, NULL),
+  ('body_temp_c',        'reading', 0, 'degC',   NULL, NULL);
 
 -- `*` is any linkable kind.
 INSERT INTO edge_shape (rel, from_kind, to_kind, label_kind, ordered, anchored) VALUES

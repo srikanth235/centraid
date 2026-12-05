@@ -519,14 +519,14 @@ pub const CONTACT_POINTS: Read<ContactPoint> = read(
         name: "people.contact_points",
         shape: Shape::PagedList,
         sql: "SELECT id, kind, value, label, preferred, position, normalized \
-              FROM contact_point \
-              WHERE person_id = :person AND (kind, normalized) > (:a, :b) \
-              ORDER BY kind ASC, normalized ASC LIMIT :n",
+              FROM contact_point INDEXED BY contact_point_by_person \
+              WHERE person_id = :person AND (kind, normalized, id) > (:a, :b, :c) \
+              ORDER BY kind ASC, normalized ASC, id ASC LIMIT :n",
         params: PERSON,
         reads: &["contact_point"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("kind", "a"), asc("normalized", "b")],
+        cursor: &[asc("kind", "a"), asc("normalized", "b"), asc_id("id", "c")],
     },
     ContactPoint::of,
 );

@@ -31,11 +31,17 @@ CREATE INDEX budget_by_month ON budget(month, category_id);
 -- index concept_by_color on concept
 CREATE INDEX concept_by_color ON concept(color) WHERE color IS NOT NULL;
 
+-- index contact_point_by_person on contact_point
+CREATE INDEX contact_point_by_person ON contact_point(person_id, kind, normalized, id);
+
 -- index contact_point_by_value on contact_point
 CREATE INDEX contact_point_by_value ON contact_point(kind, normalized, person_id);
 
 -- index contact_point_preferred on contact_point
 CREATE UNIQUE INDEX contact_point_preferred ON contact_point(person_id, kind) WHERE preferred = 1;
+
+-- index contact_point_unique on contact_point
+CREATE UNIQUE INDEX contact_point_unique ON contact_point(person_id, kind, normalized, coalesce(label, ''));
 
 -- index container_by_color on container
 CREATE INDEX container_by_color       ON container(color) WHERE color IS NOT NULL;
@@ -128,7 +134,7 @@ CREATE INDEX event_guest_by_status ON event_guest(status, id);
 CREATE UNIQUE INDEX event_guest_one_organizer ON event_guest(event_id) WHERE organizer = 1;
 
 -- index event_guest_one_per_address on event_guest
-CREATE UNIQUE INDEX event_guest_one_per_address ON event_guest(event_id, address) WHERE address IS NOT NULL;
+CREATE UNIQUE INDEX event_guest_one_per_address ON event_guest(event_id, address COLLATE NOCASE) WHERE address IS NOT NULL;
 
 -- index event_guest_one_per_person on event_guest
 CREATE UNIQUE INDEX event_guest_one_per_person  ON event_guest(event_id, person_id) WHERE person_id IS NOT NULL;
@@ -485,7 +491,6 @@ CREATE TABLE contact_point (
   label      TEXT,
   preferred  INTEGER NOT NULL DEFAULT 0 CHECK (preferred IN (0,1)),
   position   REAL NOT NULL,
-  UNIQUE (person_id, kind, normalized),
   FOREIGN KEY (kind, kind_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
 
@@ -660,7 +665,10 @@ CREATE TABLE health_metric (
   cadence    TEXT NOT NULL CHECK (cadence IN ('total','reading')),
   has_value2 INTEGER NOT NULL CHECK (has_value2 IN (0,1)),
   unit       TEXT NOT NULL CHECK (length(trim(unit)) > 0),
+  min_value  REAL,
+  max_value  REAL,
   CHECK (cadence = 'reading' OR has_value2 = 0),
+  CHECK (min_value IS NULL OR max_value IS NULL OR min_value <= max_value),
   UNIQUE (code, cadence),
   UNIQUE (code, cadence, has_value2)
 ) STRICT, WITHOUT ROWID;
@@ -769,8 +777,8 @@ CREATE TABLE measurement (
   day          TEXT NOT NULL CHECK (date(day) IS day),
   metric       TEXT NOT NULL,
   cadence      TEXT GENERATED ALWAYS AS ('total') VIRTUAL,
-  manual_value REAL CHECK (manual_value IS NULL OR manual_value >= 0),
-  stated_value REAL CHECK (stated_value IS NULL OR stated_value >= 0),
+  manual_value REAL,
+  stated_value REAL,
   value        REAL GENERATED ALWAYS AS (COALESCE(manual_value, stated_value)) VIRTUAL,
   origin_id    BLOB REFERENCES origin(id) ON DELETE NO ACTION CHECK (origin_id IS NULL OR length(origin_id) = 16),
   PRIMARY KEY (person_id, day, metric),
@@ -890,7 +898,7 @@ CREATE TABLE occurrence (
   title          TEXT,
   description    TEXT,
   url            TEXT,
-  location       TEXT CHECK (location IS NULL OR length(trim(location)) > 0),
+  location       TEXT,
   place_id       BLOB REFERENCES place(id) ON DELETE NO ACTION CHECK (place_id IS NULL OR length(place_id) = 16),
   PRIMARY KEY (series_id, original_start),
   CHECK ((timing IS 'zoned') = (zone IS NOT NULL)),
@@ -1054,7 +1062,7 @@ CREATE TABLE reminder (
   entity_kind   TEXT NOT NULL,
   date_id       BLOB CHECK (date_id IS NULL OR length(date_id) = 16),
   field_id      BLOB CHECK (field_id IS NULL OR length(field_id) = 16),
-  offset_min    INTEGER NOT NULL CHECK (offset_min >= 0),
+  offset_min    INTEGER NOT NULL,
   snoozed_until INTEGER CHECK (snoozed_until IS NULL OR snoozed_until >= 0),
   via_child     INTEGER GENERATED ALWAYS AS (date_id IS NOT NULL OR field_id IS NOT NULL) VIRTUAL,
   dated_field   INTEGER GENERATED ALWAYS AS (CASE WHEN field_id IS NOT NULL THEN 1 END) VIRTUAL,
@@ -1490,6 +1498,26 @@ CREATE TRIGGER locker_item_field_matches_builtin_on_update BEFORE UPDATE OF item
         AND b.kind = new.kind AND b.single = new.single
    )
   BEGIN SELECT RAISE(ABORT, 'a built-in Locker field must match its type''s storage kind and cardinality'); END;
+
+-- trigger measurement_bounds_on_insert on measurement
+CREATE TRIGGER measurement_bounds_on_insert BEFORE INSERT ON measurement
+  WHEN EXISTS (
+    SELECT 1 FROM health_metric m
+     WHERE m.code = new.metric
+       AND ((m.min_value IS NOT NULL AND (new.manual_value < m.min_value OR new.stated_value < m.min_value))
+         OR (m.max_value IS NOT NULL AND (new.manual_value > m.max_value OR new.stated_value > m.max_value)))
+  )
+  BEGIN SELECT RAISE(ABORT, 'a daily total is outside its metric bounds'); END;
+
+-- trigger measurement_bounds_on_update on measurement
+CREATE TRIGGER measurement_bounds_on_update BEFORE UPDATE OF metric, manual_value, stated_value ON measurement
+  WHEN EXISTS (
+    SELECT 1 FROM health_metric m
+     WHERE m.code = new.metric
+       AND ((m.min_value IS NOT NULL AND (new.manual_value < m.min_value OR new.stated_value < m.min_value))
+         OR (m.max_value IS NOT NULL AND (new.manual_value > m.max_value OR new.stated_value > m.max_value)))
+  )
+  BEGIN SELECT RAISE(ABORT, 'a daily total is outside its metric bounds'); END;
 
 -- trigger mention_target_is_linkable on mention
 CREATE TRIGGER mention_target_is_linkable BEFORE INSERT ON mention

@@ -1486,8 +1486,12 @@ fn the_words_the_code_reads_are_the_checks_the_file_holds() {
             .collect::<BTreeSet<_>>()
     };
     assert_eq!(words("status"), set(&task::STATUSES));
+    let anchors: BTreeSet<String> = w
+        .strings("SELECT code FROM vocab WHERE domain = 'task_anchor'", &[])
+        .into_iter()
+        .collect();
     assert_eq!(
-        words("anchor"),
+        anchors,
         task::ANCHORS
             .iter()
             .map(|anchor| anchor.as_str().to_owned())
