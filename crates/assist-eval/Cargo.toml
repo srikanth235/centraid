@@ -30,7 +30,7 @@ centraid-assist = { path = "../assist" }
 centraid-assist-llama = { path = "../assist-llama", optional = true }
 clap.workspace = true
 hex.workspace = true
-llama-cpp-2 = { version = "=0.1.158", default-features = false, features = [
+llama-cpp-2 = { version = "=0.1.161", default-features = false, features = [
   "cuda",
 ], optional = true }
 serde.workspace = true
