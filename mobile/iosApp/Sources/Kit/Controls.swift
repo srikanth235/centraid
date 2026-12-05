@@ -247,7 +247,7 @@ struct KitSegmented<Key: Hashable>: View {
             Text(label)
                 .kitType(.row)
                 .fontWeight(active ? .semibold : .regular)
-                .foregroundStyle(active ? Surface.ink : Surface.meta)
+                .foregroundStyle(active ? Surface.ink : Surface.body)
                 .lineLimit(fills ? 2 : 1)
                 .modifier(HoldWhenSharing(holds: !fills))
                 .multilineTextAlignment(.center)
@@ -278,31 +278,6 @@ private struct HoldWhenSharing: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if holds { content.kitHeld() } else { content }
-    }
-}
-
-// MARK: - Stepper
-
-/// PREVIOUS / NEXT: two framed icon keys, ‹ ›, 8 apart. A bound that is
-/// reached disables its key (the glyph goes `textDisabled`) rather than
-/// hiding it, so the pair never moves.
-struct KitStepper: View {
-    let previousLabel: String
-    let nextLabel: String
-    var canPrevious: Bool = true
-    var canNext: Bool = true
-    var previousIdentifier: String = ""
-    var nextIdentifier: String = ""
-    let onPrevious: () -> Void
-    let onNext: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            KitIconKey(iconKey: "ChevronLeft", label: previousLabel, framed: true, identifier: previousIdentifier, action: onPrevious)
-                .disabled(!canPrevious)
-            KitIconKey(iconKey: "ChevronRight", label: nextLabel, framed: true, identifier: nextIdentifier, action: onNext)
-                .disabled(!canNext)
-        }
     }
 }
 
@@ -558,31 +533,5 @@ struct KitProgressBar: View {
         .clipShape(shape)
         .accessibilityElement(children: .ignore)
         .accessibilityValue("\(Int((clamped * 100).rounded())) percent")
-    }
-}
-
-/// THE SPINNER ON THE PHOTO STAGE: `KitSpinner`'s ring and label in the
-/// stage's own inks — `onStage` for the ring, `onStageSoft` for the label — so
-/// a download under a photograph is legible on its dark ground in either
-/// appearance. The light viewer opts into the page's inks.
-struct StageSpinner: View {
-    var label: String = ""
-    var light: Bool = false
-
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ProgressView()
-                .controlSize(.small)
-                .tint(light ? Surface.ink : Theme.color("onStage", scheme))
-            if !label.isEmpty {
-                Text(label)
-                    .centraidType("small")
-                    .foregroundStyle(light ? Surface.meta : Theme.color("onStageSoft", scheme))
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
     }
 }

@@ -498,42 +498,59 @@ fn a_word_an_edit_removed_is_not_current_but_remains_searchable_in_earlier_versi
 }
 
 #[test]
-fn reopening_before_onboarding_upgrades_the_physical_index_schema() {
-    let dir = tempfile::tempdir().expect("directory");
-    let path = dir.path().join("vault.db");
-    drop(Vault::create(&path).expect("unfounded vault"));
-    let index = centraid_vault::index::index_file_for(&path);
-    std::fs::remove_file(&index).expect("replace the sidecar with rung one");
-    let old = rusqlite::Connection::open(&index).expect("old index");
-    old.execute_batch(centraid_vault::migrations::INDEX_BASELINE_SQL)
-        .expect("old schema");
-    old.pragma_update(
-        None,
-        "application_id",
-        centraid_vault::format::INDEX_APPLICATION_ID,
-    )
-    .expect("sidecar type");
-    old.pragma_update(None, "user_version", 1)
-        .expect("rung one");
-    drop(old);
-    let vault = Vault::open(&path).expect("reopen");
-    vault.found("Home", "Owner").expect("complete onboarding");
-    common::insert_note_with(&vault, "Camellia", "garden").expect("note");
-    vault
-        .read(|c| {
-            assert_eq!(
-                c.query_row("PRAGMA ix.user_version", [], |r| r.get::<_, i64>(0))?,
-                centraid_vault::migrations::index_head_version()
-            );
-            assert_eq!(
-                c.query_row(
-                    "SELECT count(*) FROM search_entry WHERE folded_title='camellia'",
-                    [],
-                    |r| r.get::<_, i64>(0)
-                )?,
-                1
-            );
-            Ok(())
-        })
-        .expect("current sidecar");
+fn reopening_rebuilds_mismatched_index_versions_before_and_after_onboarding() {
+    let head = centraid_vault::migrations::index_head_version();
+    for founded in [false, true] {
+        for version in [0, head + 1] {
+            let dir = tempfile::tempdir().expect("directory");
+            let path = dir.path().join("vault.db");
+            let vault = Vault::create(&path).expect("unfounded vault");
+            if founded {
+                vault.found("Home", "Owner").expect("onboarding");
+                common::insert_note_with(&vault, "Camellia", "garden").expect("note");
+            }
+            let entities: i64 = vault
+                .read(|c| Ok(c.query_row("SELECT count(*) FROM entity", [], |r| r.get(0))?))
+                .expect("member rows");
+            vault.finish().expect("close");
+            let index = centraid_vault::index::index_file_for(&path);
+            let stale = rusqlite::Connection::open(&index).expect("stale index");
+            stale
+                .execute_batch("CREATE TABLE stale_sidecar_marker (id INTEGER)")
+                .expect("sidecar marker");
+            stale
+                .pragma_update(None, "user_version", version)
+                .expect("mismatched physical version");
+            drop(stale);
+            let vault = Vault::open(&path).expect("reopen");
+            vault
+                .read(|c| {
+                    assert_eq!(
+                        c.query_row("PRAGMA ix.user_version", [], |r| r.get::<_, i64>(0))?,
+                        head
+                    );
+                    assert_eq!(
+                        c.query_row(
+                            "SELECT count(*) FROM ix.sqlite_schema WHERE name='stale_sidecar_marker'",
+                            [],
+                            |r| r.get::<_, i64>(0)
+                        )?,
+                        0
+                    );
+                    assert_eq!(
+                        c.query_row("SELECT count(*) FROM entity", [], |r| r.get::<_, i64>(0))?,
+                        entities
+                    );
+                    Ok(())
+                })
+                .expect("rebuilt sidecar and retained member rows");
+            if !founded {
+                vault.found("Home", "Owner").expect("complete onboarding");
+                common::insert_note_with(&vault, "Camellia", "garden").expect("note");
+            }
+            vault.rebuild_index().expect("rebuild from retained rows");
+            assert_eq!(hits(&vault, "search", "camellia"), 1);
+            assert_eq!(hits(&vault, "search", "garden"), 1);
+        }
+    }
 }

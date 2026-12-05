@@ -39,10 +39,6 @@ import kotlin.time.Duration.Companion.seconds
 class AbiContractSpec : StringSpec({
 
     "the status codes are the committed header's" {
-        // A copy that is checked rather than trusted. `CoreStatus` is written
-        // out in `commonMain` because JNA reads no header at all and cinterop
-        // reads one only on Apple hosts — two spellings of five numbers would
-        // be two answers on two platforms.
         val header = File(
             System.getProperty("centraid.core.headerPath")
                 ?: error("centraid.core.headerPath is unset; see mobile/core/build.gradle.kts"),

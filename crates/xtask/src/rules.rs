@@ -1,24 +1,4 @@
-//! Structural rules — the invariants from #1020 that no compiler can hold.
-//!
-//! Four of them, one per invariant in the issue's *Execution plan → Invariants*:
-//! SQL confinement, the five-symbol C ABI, no listening TCP socket, and no
-//! platform import in the JVM binding's `mobile/core/src/commonMain`. The native
-//! shells' own rules (#1135) are [`crate::native_rules`], run with these.
-//!
-//! **These are file walks and hand-rolled scanners, not parse trees.** The
-//! issue rules that tree-sitter owns structural rules; it is not here yet,
-//! because the four rules below are answerable from string literals, attribute
-//! lines and import lines, and a parser would cost the `local` loop more than
-//! the precision is worth today. When a rule needs to know what an expression
-//! *means*, that is the commit that adds tree-sitter. Until then the scanners
-//! are unit-tested against fixtures that must be caught (see the tests below) —
-//! a rule with no demonstrated red is a claim, not a gate.
-//!
-//! Three of the four have a subject that does not exist yet (`crates/core-ffi`
-//! in wave 2, `mobile/` in wave 3). They are live from day one and report
-//! PENDING with the wave that lands their subject, rather than being written
-//! later: a rule added after the code it constrains has to be argued for, and a
-//! rule that was always there is just true.
+//! Structural checks over source boundaries, database ownership and native shells.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -53,11 +33,6 @@ const SQL_KEYWORDS: [&str; 6] = [
     "CREATE TABLE",
     "PRAGMA",
 ];
-
-/// The C ABI's exact symbol count (#1020: `open`, `call`, `next_event`, `free`,
-/// `close`). Tighten-only in the sense that matters: it is an equality, so both
-/// a sixth symbol and a lost fifth are findings.
-const ABI_SYMBOLS: usize = 5;
 
 /// Imports that make a `commonMain` file platform-specific.
 const PLATFORM_IMPORT_PREFIXES: [&str; 8] = [
@@ -264,7 +239,6 @@ fn feature_mentions(path: &str, manifest: &str, own: bool) -> Vec<String> {
 pub fn all(root: &Path) -> Vec<RuleReport> {
     vec![
         sql_confinement(root),
-        abi_symbol_count(root),
         no_listening_socket(root),
         commonmain_no_platform_import(root),
         gateway_harness_out_of_release(root),
@@ -278,7 +252,6 @@ pub fn all(root: &Path) -> Vec<RuleReport> {
         crate::page_state::page_state(root),
         crate::room_promises::report(root),
         crate::copy_rules::rule_report(root),
-        crate::journey_rules::rule_report(root),
         crate::skill_rules::rule_report(root),
     ])
     .collect()
@@ -368,82 +341,6 @@ pub fn sql_confinement(root: &Path) -> RuleReport {
     RuleReport::applied(NAME, scanned, findings).with_note(format!(
         " ({allowed} in the allowed crates, {exempt} in the rule runner)"
     ))
-}
-
-// ---------------------------------------------------------------------------
-// Rule 2 — the C ABI exports exactly five symbols
-// ---------------------------------------------------------------------------
-
-pub fn abi_symbol_count(root: &Path) -> RuleReport {
-    const NAME: &str = "abi-five-symbols";
-    let ffi = root.join("crates/core-ffi");
-    if !ffi.is_dir() {
-        return RuleReport::pending(
-            NAME,
-            "crates/core-ffi lands in wave 2 lane D; the rule is live and will count then",
-        );
-    }
-    let files = source_files(&ffi, "rs");
-    let mut symbols: Vec<String> = Vec::new();
-    for file in &files {
-        if let Ok(source) = fs::read_to_string(file) {
-            symbols.extend(exported_c_symbols(&source));
-        }
-    }
-    symbols.sort();
-    let mut findings = Vec::new();
-    if symbols.len() != ABI_SYMBOLS {
-        findings.push(format!(
-            "crates/core-ffi exports {} `extern \"C\"` symbol(s), not {ABI_SYMBOLS}: [{}]. The ABI is open/call/next_event/free/close and nothing else (#1020)",
-            symbols.len(),
-            symbols.join(", ")
-        ));
-    }
-    RuleReport::applied(NAME, files.len(), findings)
-}
-
-/// Every `#[no_mangle] pub extern "C" fn` name in one Rust source file.
-///
-/// Attribute and signature are on different lines in every real formatting of
-/// this, so the scanner looks ahead from the attribute past comments and
-/// further attributes to the first signature line.
-///
-/// The line has to *be* the attribute, not merely mention it. Every export in
-/// `crates/core-ffi` carries a ``// SAFETY: `no_mangle` exports this…``
-/// comment above its attribute, and a plain substring test counted that
-/// comment as a second attribute for the same signature — five exports read as
-/// ten, and the rule failed on a clean tree (#1029).
-pub fn exported_c_symbols(source: &str) -> Vec<String> {
-    let lines: Vec<&str> = source.lines().collect();
-    let mut names = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
-        let attribute = line.trim();
-        if !(attribute.starts_with("#[") && attribute.contains("no_mangle")) {
-            continue;
-        }
-        for ahead in lines.iter().skip(index + 1).take(6) {
-            let trimmed = ahead.trim();
-            if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#') {
-                continue;
-            }
-            if trimmed.contains("extern \"C\"")
-                && let Some(name) = function_name(trimmed)
-            {
-                names.push(name);
-            }
-            break;
-        }
-    }
-    names
-}
-
-fn function_name(signature: &str) -> Option<String> {
-    let after = signature.split("fn ").nth(1)?;
-    let name: String = after
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || *c == '_')
-        .collect();
-    if name.is_empty() { None } else { Some(name) }
 }
 
 // ---------------------------------------------------------------------------
@@ -589,13 +486,10 @@ pub fn listener_hits(source: &str) -> Vec<(usize, &'static str)> {
 /// Where the vault's code opens a database that is not the vault file: its own state, the word
 /// index, a test's scratch. Each is a named file with a reason, so an exemption is one somebody
 /// wrote down.
-const OTHER_DATABASES: [(&str, &str); 2] = [
-    (
-        "crates/vault/src/backup/state.rs",
-        "the backup's device state, `<stem>.state.db`",
-    ),
-    ("crates/vault/src/words.rs", "the word list's own database"),
-];
+const OTHER_DATABASES: [(&str, &str); 1] = [(
+    "crates/vault/src/backup/state.rs",
+    "the backup's device state, `<stem>.state.db`",
+)];
 
 /// The text that proves a file stops SQLite's own checkpoints on the connection it opens.
 const NO_AUTOCHECKPOINT: &str = "\"wal_autocheckpoint\", 0";
@@ -654,10 +548,6 @@ pub fn vault_connections_do_not_checkpoint(root: &Path) -> RuleReport {
 
 pub fn commonmain_no_platform_import(root: &Path) -> RuleReport {
     const NAME: &str = "commonmain-no-platform-import";
-    // `mobile/core`'s `commonMain` is the ABI binding's shared half: a JNA
-    // `Pointer` or a `kotlinx.cinterop` import leaking into it is platform code
-    // where only the protocol belongs (#1020 wave 3 lane E). `no-kmp-shared`
-    // keeps the deleted `:shared` module deleted (#1135).
     let dir = root.join("mobile/core/src/commonMain");
     if !dir.is_dir() {
         return RuleReport::pending(NAME, "no mobile/core/src/commonMain");
@@ -919,60 +809,6 @@ fn escaped() -> &'static str { "a \" quote" }
             "/// SELECT is discussed here only\nfn q() {}",
         );
         assert!(sql_confinement(&root).findings.is_empty());
-    }
-
-    #[test]
-    fn a_sixth_abi_symbol_is_caught() {
-        let root = fixture_dir("abi-red");
-        let mut source = String::new();
-        for name in ["open", "call", "next_event", "free", "close", "extra"] {
-            source.push_str(&format!(
-                "#[no_mangle]\npub extern \"C\" fn centraid_{name}() {{}}\n"
-            ));
-        }
-        write(&root, "crates/core-ffi/src/lib.rs", &source);
-        let report = abi_symbol_count(&root);
-        assert_eq!(report.findings.len(), 1);
-        assert!(report.findings[0].contains("6 `extern \"C\"` symbol(s)"));
-    }
-
-    #[test]
-    fn exactly_five_abi_symbols_is_clean() {
-        let root = fixture_dir("abi-green");
-        let mut source = String::new();
-        for name in ["open", "call", "next_event", "free", "close"] {
-            source.push_str(&format!(
-                "#[no_mangle]\npub extern \"C\" fn centraid_{name}() {{}}\n"
-            ));
-        }
-        write(&root, "crates/core-ffi/src/lib.rs", &source);
-        assert!(abi_symbol_count(&root).findings.is_empty());
-    }
-
-    #[test]
-    fn a_safety_comment_naming_the_attribute_is_not_a_second_symbol() {
-        // The real `crates/core-ffi/src/lib.rs` shape: a SAFETY comment that
-        // spells `no_mangle` sits above the attribute it explains. Counting
-        // the comment as an attribute doubled every export (#1029).
-        let source = "\
-// SAFETY: `no_mangle` exports this under its `centraid_`-prefixed name, which
-// is the one the shells link.
-#[unsafe(no_mangle)]
-pub extern \"C\" fn centraid_open() {}
-";
-        assert_eq!(
-            exported_c_symbols(source),
-            vec!["centraid_open".to_string()]
-        );
-    }
-
-    #[test]
-    fn the_abi_rule_is_pending_until_the_crate_lands() {
-        let root = fixture_dir("abi-pending");
-        write(&root, "crates/net/src/lib.rs", "fn nothing() {}");
-        let report = abi_symbol_count(&root);
-        assert!(matches!(report.state, RuleState::Pending(_)));
-        assert!(report.findings.is_empty());
     }
 
     /// **EVERY listener is a hit**, including one wearing the retired

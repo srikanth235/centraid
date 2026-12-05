@@ -17,10 +17,7 @@ final class LibraryStreamTests: XCTestCase {
     func testOneLargePhotoKitCallbackIsConsumedInBoundedSlicesExactlyOnce() async throws {
         let stream = LibraryStream()
         let bytes = Data(repeating: 91, count: 9 * 1024 * 1024 + 17)
-        let producer = Task.detached {
-            stream.deliver(bytes)
-            stream.finish(nil)
-        }
+        let producer = libraryProducer(stream, bytes: bytes)
         var read = 0
         var slices = 0
         while true {
@@ -51,10 +48,7 @@ final class LibraryStreamTests: XCTestCase {
     func testThreeReaderQueuesAndActiveFrameCopiesStayBelowThreeMiB() async throws {
         let streams = (0..<3).map { _ in LibraryStream() }
         let producers = streams.map { stream in
-            Task.detached {
-                stream.deliver(Data(repeating: 37, count: 8 * 1024 * 1024))
-                stream.finish(nil)
-            }
+            libraryProducer(stream, bytes: Data(repeating: 37, count: 8 * 1024 * 1024))
         }
         for stream in streams { _ = await stream.first() }
         var maxFrame = 0
@@ -83,6 +77,19 @@ final class LibraryStreamTests: XCTestCase {
             XCTAssertTrue(cancelled.isSet)
         } else {
             XCTFail("closing a pending request must be distinguished from an empty resource")
+        }
+    }
+}
+
+// Photos delivers on its own queue; a blocking fixture producer must not occupy a Swift cooperative worker.
+func libraryProducer(_ stream: LibraryStream, bytes: Data) -> Task<Void, Never> {
+    Task {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                stream.deliver(bytes)
+                stream.finish(nil)
+                continuation.resume()
+            }
         }
     }
 }

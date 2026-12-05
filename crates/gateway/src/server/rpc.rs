@@ -1,4 +1,3 @@
-//! iroh QUIC RPC over the rules: the handlers of protocol 2 (`CGW5`, #1080, #1212).
 //!
 //! **Every answer comes out of [`crate::rules`].** Each RPC runs on one
 //! bidirectional QUIC stream:

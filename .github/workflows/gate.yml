@@ -1,6 +1,6 @@
 name: gate
 
-# The pull-request gate, and the only workflow that listens on `pull_request`.
+# The required pull-request gate.
 # Nothing here is path-filtered: a filtered-out job reports no status, and a
 # required check that never reports blocks the PR forever (#557).
 #
@@ -178,10 +178,6 @@ jobs:
       - name: Compile the Android shell's Kotlin
         working-directory: mobile
         run: bash ../.github/scripts/gradle-retry.sh -Pcentraid.android=true :androidApp:compileDebugKotlin --no-daemon --stacktrace
-      # The shared fixtures both shells read, run where the Kotlin compiles: no emulator and no Android JNI library.
-      - name: Run the shared-fixture tests
-        working-directory: mobile
-        run: bash ../.github/scripts/gradle-retry.sh -Pcentraid.android=true :androidApp:testDebugUnitTest --tests 'dev.centraid.android.kit.BackupCheckControlsTest' --no-daemon --stacktrace
       - name: Run the Android unit tests
         working-directory: mobile
         run: bash ../.github/scripts/gradle-retry.sh -Pcentraid.android=true :androidApp:testDebugUnitTest --no-daemon --stacktrace

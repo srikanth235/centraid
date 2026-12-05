@@ -289,7 +289,6 @@ impl AssistChatState {
                 door,
                 wire::assist_request::Kind::Suggest(wire::AssistSuggestRequest {
                     app: String::new(),
-                    tz: tz(door),
                 }),
             ) {
                 Some(wire::assist_response::Kind::Suggestions(s)) => s.prompts,
@@ -848,13 +847,6 @@ impl AssistChatState {
                     app
                 };
                 turn.activity = fill(&words::activity(EN), &[("app", &app)]);
-            }
-            K::Reading(reading) => {
-                turn.activity = if reading.kind() == wire::AssistReadingKind::Document {
-                    words::reading_document(EN)
-                } else {
-                    words::reading_photo(EN)
-                };
             }
             K::Cards(cards) => turn.cards.clone_from(&cards.cards),
             K::Token(token) => {

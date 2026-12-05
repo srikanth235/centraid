@@ -1,4 +1,4 @@
-//! Shell app queries run in the core (`chat_threads`, `chat_thread`, `chat_card`) and time zone
+//! Shell app queries run in the core (`chat_threads`, `chat_thread`) and time zone
 //! resolution ([`zone_of`]).
 
 use std::cell::RefCell;
@@ -34,7 +34,6 @@ pub(crate) fn answer_recording(
     let answer = match query {
         Q::ChatThreads(asked) => chat::threads(vault, &failure, asked)?,
         Q::ChatThread(asked) => chat::thread(vault, asked)?,
-        Q::ChatCard(asked) => chat::card(vault, asked)?,
     };
     tables.clear();
     Ok(wire::AppQueryResponse {

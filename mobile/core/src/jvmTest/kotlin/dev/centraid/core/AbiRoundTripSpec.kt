@@ -83,21 +83,6 @@ class AbiRoundTripSpec : StringSpec({
                     ),
                 ),
             )
-            // WHATEVER THE ANSWER IS, IT IS TYPED — and there are exactly two
-            // answers this may be, both asserted.
-            //
-            // FINDING, REPRODUCED HERE (`contracts/handoff/E/findings.md`):
-            // `Vault::open` defaults to `SeededIds::new("v1")`
-            // (`crates/vault/src/file.rs:97`), whose counter starts at zero on
-            // every open, so the FIRST WRITE AFTER A REOPEN mints an id the
-            // previous session already used. The fixture vault was founded and
-            // seeded by `spike-fixture` in one session; this is a second, and
-            // the write is refused with `ERROR_CODE_INTERNAL` and a raw
-            // predicate as its owner-facing sentence.
-            //
-            // The assertion admits both outcomes on purpose: it must not go
-            // green on any OTHER failure, and it must not have to be edited
-            // when the id default is fixed.
             when (outcome) {
                 is CoreOutcome.Answered -> {
                     val acted = outcome.value.response?.act

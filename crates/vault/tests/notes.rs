@@ -579,7 +579,7 @@ fn a_reading_a_chat_a_container_or_a_label_is_never_a_target() {
 }
 
 #[test]
-fn a_rename_of_the_target_does_not_rewrite_the_note_and_a_purge_makes_its_mentions_wait_again() {
+fn a_rename_preserves_the_mention_and_a_purge_leaves_plain_words_no_namesake_claims() {
     let w = world("mentions_target");
     let target = note(&w, "Alex", "");
     let id = note(&w, "Says", "see [[Alex]]");
@@ -604,12 +604,15 @@ fn a_rename_of_the_target_does_not_rewrite_the_note_and_a_purge_makes_its_mentio
         stamp,
         "a rename elsewhere is not an edit of the note"
     );
-    // A purge turns the row back to waiting, and a later item of the title picks it up.
     w.ok("entity.trash", json!({ "id": target }));
     w.ok("entity.purge", json!({ "id": target }));
-    assert_eq!(mentions(&w, &id), [("Alex".to_owned(), None)]);
+    assert_eq!(
+        w.one::<String>("SELECT body FROM note WHERE id = ?1", &[&id]),
+        "see Alex"
+    );
+    assert!(mentions(&w, &id).is_empty());
     let again = note(&w, "Alex", "");
-    assert_eq!(mentions(&w, &id)[0].1.as_deref(), Some(again.as_str()));
+    assert!(mentions(&w, &id).is_empty(), "a namesake inherits no link");
     // A trashed item is not named by a save.
     w.ok("entity.trash", json!({ "id": again }));
     w.ok("note.edit", json!({ "id": id, "body": "see [[Alex]] now" }));

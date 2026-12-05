@@ -1,14 +1,3 @@
-// `:core` — the C ABI binding (#1020, D-1020-E1, D-1020-E2).
-//
-// Five functions, two actuals: JNA on the JVM and on Android, cinterop on iOS.
-// Nothing above this module ever sees a pointer.
-//
-// WHY JNA AND NOT THE FOREIGN FUNCTION & MEMORY API: FFM is final in JDK 22 and
-// Android's minimum is nowhere near it, so an Android shell uses JNA (or JNI)
-// for years. Wave 2's spike measured the binding the product ships
-// (D-1020-D2-7) and this module is that spike grown up; the spike's own
-// Gradle project was deleted in #1047.
-
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.wire)
@@ -17,7 +6,6 @@ plugins {
 val androidEnabled = providers.gradleProperty("centraid.android").orNull == "true"
 
 val repositoryRoot = rootProject.extra["repositoryRoot"] as java.io.File
-val iosDeploymentTarget = rootProject.extra["iosDeploymentTarget"] as String
 
 // WHERE `libcentraid_core_ffi.{so,dylib}` IS.
 //
@@ -61,26 +49,8 @@ if (androidEnabled) {
 kotlin {
     jvm()
 
-    // DECLARED, and disabled by the Kotlin plugin on a non-macOS host. The
-    // three triples the XCFramework carries (`lane-prebuilt-core.yml`, G).
-    listOf(iosArm64(), iosSimulatorArm64(), iosX64()).forEach { target ->
-        target.compilations.getByName("main").cinterops.create("centraid") {
-            // The header cbindgen generated and `crates/core-ffi` COMMITS.
-            // Generating it here would need cbindgen and a Rust toolchain on
-            // every machine that opens Xcode.
-            definitionFile.set(file("src/nativeInterop/cinterop/centraid.def"))
-            includeDirs(repositoryRoot.resolve("crates/core-ffi/include"))
-        }
-    }
-
     jvmToolchain(21)
 
-    // ONE JNA IMPLEMENTATION, TWO ACTUALS.
-    //
-    // `jnaMain` sits between `commonMain` and both JVM-flavoured targets: the
-    // binding is the same binding on a JVM host and on Android, and only the
-    // UI-thread question differs (a thread name against a `Looper`). Two copies
-    // of `harvest` would be two answers to "did every buffer get freed".
     applyDefaultHierarchyTemplate()
 
     sourceSets {
@@ -223,14 +193,4 @@ tasks.withType<Test>().configureEach {
     // JNA resolves `libcentraid_core_ffi` against this.
     systemProperty("jna.library.path", coreLibraryDir.path)
     testLogging { showStandardStreams = true }
-}
-
-// The iOS deployment floor is read by the Xcode project, not by this module's
-// Kotlin compile — but a module that declared iOS targets and never mentioned
-// the floor is a module whose reader has to go looking for it.
-tasks.register("iosDeploymentTarget") {
-    group = "help"
-    description = "Print the one iOS deployment floor (mobile/ios-deployment-target)."
-    val floor = iosDeploymentTarget
-    doLast { logger.lifecycle(floor) }
 }

@@ -40,9 +40,8 @@ message HeldVault {
   string name = 2;
   // In front. Exactly one held vault is, when any is held.
   bool foreground = 3;
-  // Its core is closed to give the operating system its memory back; it wakes
-  // on the next touch. A resting vault is whole and not frozen.
-  bool resting = 4;
+  reserved 4;
+  reserved "resting";
   // Its core was opened with the seed and this vault's index, so Locker can
   // unlock and a pass can seal. False draws Locker's no-words wall.
   bool keyed = 5;

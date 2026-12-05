@@ -14,8 +14,6 @@ path = "src/lib.rs"
 
 [dependencies]
 centraid-domain = { path = "../domain" }
-centraid-search = { path = "../search" }
-centraid-vault = { path = "../vault" }
 blake3.workspace = true
 jiff.workspace = true
 serde.workspace = true

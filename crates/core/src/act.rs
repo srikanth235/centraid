@@ -28,7 +28,7 @@
 //!
 //! Only an executed act is remembered. A refused one may be asked again, because
 //! what refused it may have changed (a Locker that was shut, a vault restored).
-//! The replayed answer says `replayed` and carries no output and no inverse: the
+//! The replayed answer says `replayed` and carries no output: the
 //! vault keeps a digest, not answers, so a caller that needs more than "it
 //! landed" reads it again.
 

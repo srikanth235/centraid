@@ -560,7 +560,6 @@ impl Screen for Export {
                 headline: shared::export_headline(locale),
                 lede: words::settings_export_lede(locale),
                 rows,
-                actions: Vec::new(),
                 busy: self.stage != Stage::Choosing,
                 status: self.status.clone(),
                 page: Some(wire::PageState::default()),

@@ -92,7 +92,7 @@ State is reported on **one status line** and never a toast. It is a single persi
 
 **Every undoable action says what happened, with Undo.** After a write the core can take back, the line is one fragment of what happened ("Note starred", "Tag added", "{title} moved to trash") with the verb "Undo"; tapping it runs the core's inverse and the line says "Undone" with nothing more to tap. A write the core cannot take back (it asked first, or it writes nothing) says its fragment with no verb. An Undo whose record changed again is refused in the core's plain sentence ("This can no longer be undone: it has changed since."), and the later change stays. Room actions use the [action catalogue and inverses](../change/app-plane.md#4-the-action-catalogue-m4).
 
-A screen's load is a skeleton (`ReadStateView` in Compose, `PageReadStateView` in SwiftUI). A spinner (`KitSpinner`, `StageSpinner`) exists only for work with no shape to draw (a save in flight, a transfer starting). Work whose count is known gets a determinate bar and exact counts: a local-first product always knows how long.
+A screen's load is a skeleton (`ReadStateView` in Compose, `PageReadStateView` in SwiftUI). A spinner (`KitSpinner`) exists only for work with no shape to draw (a save in flight, a transfer starting). Work whose count is known gets a determinate bar and exact counts: a local-first product always knows how long.
 
 ## Trash
 
@@ -143,7 +143,6 @@ Search says what it searched for, and offers the assistant when it found nothing
 | Icon key | `KitIconKey` · `IconKey` | 44 target |
 | Chip | `KitChip` · `KitChip` | a filter or a choice among several; selected is never the accent |
 | Segmented | `KitSegmented` · `KitSegmented` | one of two to four views |
-| Stepper | `KitStepper` · `KitStepper` | previous / next, each key with its own id |
 | Check · Switch | `KitCheckBox`, `.kitToggle()` · `KitCheckBox`, `kitSwitchColors()` | a check has four states: off, on, mixed (a dash: won't do) and partial (half filled: started) |
 
 Width belongs to the control, not to the call: there is no per-call width switch. Rulings that hold for every control:

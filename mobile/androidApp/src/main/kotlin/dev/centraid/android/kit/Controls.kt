@@ -35,7 +35,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
@@ -124,12 +123,6 @@ public fun KitChip(
     }
 }
 
-/**
- * A SEGMENTED CONTROL, as the boards draw it (the iOS `KitSegmented`'s twin): a pale track
- * (`Surface.fill`), the lit segment a card on it in the `row` rung's semibold and the ink, the
- * others the meta ink in the regular weight. The two weights share a size, so a tap never
- * reflows the track. [options] are (key, label) pairs; the segments share the whole line.
- */
 @Composable
 public fun KitSegmented(
     options: List<Pair<String, String>>,
@@ -168,45 +161,13 @@ public fun KitSegmented(
                 Text(
                     label,
                     style = kitTextStyle(KitType.Row).copy(fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Normal),
-                    color = if (lit) Surface.ink else Surface.meta,
+                    color = if (lit) Surface.ink else Surface.body,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                 )
             }
         }
-    }
-}
-
-/**
- * A STEPPER: previous / next as two framed icon keys, 8dp apart. A key that
- * cannot move is left in place and does nothing, so the pair never reflows.
- */
-@Composable
-public fun KitStepper(
-    previousLabel: String,
-    nextLabel: String,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    modifier: Modifier = Modifier,
-    canPrevious: Boolean = true,
-    canNext: Boolean = true,
-    previousTag: String = "kit-stepper-previous",
-    nextTag: String = "kit-stepper-next",
-) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconKey(
-            iconKey = "ChevronLeft",
-            label = previousLabel,
-            testTag = previousTag,
-            onPress = { if (canPrevious) onPrevious() },
-        )
-        IconKey(
-            iconKey = "ChevronRight",
-            label = nextLabel,
-            testTag = nextTag,
-            onPress = { if (canNext) onNext() },
-        )
     }
 }
 
@@ -324,18 +285,8 @@ public fun KitSpinner(label: String = "", modifier: Modifier = Modifier) {
     SpinnerRow(label, modifier, ring = "textSoft", words = "textSoft")
 }
 
-/**
- * THE SPINNER ON THE PHOTO STAGE: [KitSpinner]'s ring and label in the stage's
- * own inks, `onStage` for the ring and `onStageSoft` for the label, so a
- * download under a photograph reads on its dark ground. The light viewer uses page inks.
- */
 @Composable
-public fun StageSpinner(label: String = "", modifier: Modifier = Modifier, light: Boolean = false) {
-    SpinnerRow(label, modifier, ring = "onStage", words = "onStageSoft", light = light)
-}
-
-@Composable
-private fun SpinnerRow(label: String, modifier: Modifier, ring: String, words: String, light: Boolean = false) {
+private fun SpinnerRow(label: String, modifier: Modifier, ring: String, words: String) {
     Row(
         modifier.clearAndSetSemantics { if (label.isNotEmpty()) contentDescription = label },
         verticalAlignment = Alignment.CenterVertically,
@@ -344,11 +295,11 @@ private fun SpinnerRow(label: String, modifier: Modifier, ring: String, words: S
         CircularProgressIndicator(
             modifier = Modifier.size(20.dp),
             strokeWidth = 2.dp,
-            color = if (light) Surface.ink else centraidColor(ring),
+            color = centraidColor(ring),
             trackColor = androidx.compose.ui.graphics.Color.Transparent,
         )
         if (label.isNotEmpty()) {
-            Text(label, style = centraidType("small"), color = if (light) Surface.meta else centraidColor(words))
+            Text(label, style = centraidType("small"), color = centraidColor(words))
         }
     }
 }

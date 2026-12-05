@@ -286,21 +286,7 @@ pub struct SecretsReport {
 }
 
 pub fn probe_secrets() -> SecretsReport {
-    let defs: &[(&str, &[&str])] = &[
-        ("gateway-image", &["GITHUB_TOKEN"]),
-        (
-            "mobile",
-            &[
-                "ANDROID_KEYSTORE_BASE64",
-                "ANDROID_KEYSTORE_PASSWORD",
-                "ANDROID_KEY_ALIAS",
-                "PLAY_SERVICE_ACCOUNT_JSON",
-                "APPLE_API_KEY_ID",
-                "APPLE_API_ISSUER_ID",
-                "APPLE_API_PRIVATE_KEY",
-            ],
-        ),
-    ];
+    let defs: &[(&str, &[&str])] = &[("gateway-image", &["GITHUB_TOKEN"])];
     let mut groups = BTreeMap::new();
     for &(group, names) in defs {
         let mut secrets = BTreeMap::new();
@@ -569,9 +555,7 @@ pub fn run_publish(root: &Path, args: &PublishArgs) -> Result<Option<Value>> {
         {
             obj.insert(
                 "mobileHint".to_owned(),
-                Value::String(
-                    "gh workflow run release.yml -f surfaces=mobile -f mobile_profile=preview -f mobile_platform=all -f mobile_submit=false".to_owned(),
-                ),
+                Value::String("gh workflow run release.yml -f surfaces=mobile".to_owned()),
             );
         }
         println!("{}", serde_json::to_string_pretty(&out)?);
@@ -617,7 +601,7 @@ pub fn run_publish(root: &Path, args: &PublishArgs) -> Result<Option<Value>> {
 
     if resolved_ship.iter().any(|s| s == "mobile") {
         eprintln!(
-            "mobile is in the ship set — after tag push, dispatch:\n  gh workflow run release.yml -f surfaces=mobile -f mobile_profile=preview -f mobile_platform=all -f mobile_submit=false"
+            "mobile is in the ship set — after tag push, dispatch:\n  gh workflow run release.yml -f surfaces=mobile"
         );
     }
 
@@ -784,7 +768,7 @@ mod tests {
     #[test]
     fn release_secret_groups_cover_only_live_surfaces() {
         let groups = probe_secrets().groups;
-        assert!(groups.contains_key("mobile"));
+        assert!(!groups.contains_key("mobile"));
         assert!(groups.contains_key("gateway-image"));
         assert!(!groups.contains_key("desktop-apple"));
         assert!(!groups.contains_key("desktop-azure"));

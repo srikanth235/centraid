@@ -476,10 +476,12 @@ struct CalendarGridCanvasView: View {
     }
 
     private func allDayLane(day: String, items: [Centraid_Core_V1_RoomCalendarItem]) -> some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             Text(grid.allDayLabel)
-                .centraidType(KitType.badge.role)
+                .kitType(.badge)
+                .kitHeld()
                 .foregroundStyle(Surface.meta)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(width: CalendarGridMath.hourGutterWidth - 6, alignment: .leading)
             allDayStrip(day: day, items: items)
         }
@@ -520,15 +522,28 @@ struct CalendarGridCanvasView: View {
     }
 
     private func allDayStrip(day: String, items: [Centraid_Core_V1_RoomCalendarItem]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    allDayChip(item: item)
+        let chips = VStack(spacing: 6) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                allDayChip(item: item)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, CentraidGeometry.pageMargin)
+        .padding(.vertical, 6)
+        return ViewThatFits(in: .vertical) {
+            chips.fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                chips.padding(.bottom, 16)
+            }
+            .mask {
+                VStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 16)
                 }
             }
-            .padding(.trailing, CentraidGeometry.pageMargin)
-            .padding(.vertical, 6)
         }
+        .frame(maxHeight: CentraidGeometry.targetMinCoarse * 3)
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.45) {
             emitCreate(day: day, minute: 0, allDay: true)
@@ -541,17 +556,19 @@ struct CalendarGridCanvasView: View {
     private func allDayChip(item: Centraid_Core_V1_RoomCalendarItem) -> some View {
         let color = CanvasHue.color(for: item.hueKey, scheme: scheme, accent: accent)
         return Button { onTap(item.selectorID) } label: {
-            HStack(spacing: 5) {
+            HStack(alignment: .top, spacing: 5) {
                 itemLeadingMark(item: item, color: color, size: 14)
                 Text(item.title)
                     .kitType(.meta)
                     .fontWeight(.semibold)
                     .strikethrough(item.done)
                     .foregroundStyle(item.done ? Surface.meta : Surface.ink)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
             .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -653,8 +670,6 @@ struct CalendarGridCanvasView: View {
         return first.map { max(Int($0) / 60 - 1, 0) } ?? 8
     }
 
-    /// The board's compact Overdue block: a sentence-case heading with its count, then one line per
-    /// reminder in Reminders' teal ring. Past three rows it scrolls in place, so the day stays in view.
     private var overdueLane: some View {
         let rows = ForEach(Array(grid.overdue.enumerated()), id: \.offset) { _, item in
             overdueRow(item: item)
@@ -691,21 +706,24 @@ struct CalendarGridCanvasView: View {
     private func overdueRow(item: Centraid_Core_V1_RoomCalendarItem) -> some View {
         let ring = CanvasHue.color(for: "reminders", scheme: scheme, accent: accent)
         return Button { onTap(item.selectorID) } label: {
-            HStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
                 Circle()
                     .strokeBorder(ring, lineWidth: 1.6)
                     .frame(width: 18, height: 18)
-                Text(item.title)
-                    .kitType(.row)
-                    .foregroundStyle(Surface.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Text(item.timeLabel)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-                    .lineLimit(1)
-                    .fixedSize()
+                if dynamicTypeSize >= Theme.reflowSize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        overdueTitle(item.title)
+                        overdueTime(item.timeLabel)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    overdueTitle(item.title)
+                    Spacer(minLength: 8)
+                    overdueTime(item.timeLabel)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
+            .padding(.vertical, 6)
             .padding(.horizontal, CentraidGeometry.pageMargin)
             .frame(maxWidth: .infinity, minHeight: overdueRowHeight, alignment: .leading)
             .contentShape(Rectangle())
@@ -714,6 +732,20 @@ struct CalendarGridCanvasView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(item.a11YLabel.isEmpty ? item.title : item.a11YLabel)
         .accessibilityIdentifier(item.selectorID)
+    }
+
+    private func overdueTitle(_ title: String) -> some View {
+        Text(title)
+            .kitType(.row)
+            .foregroundStyle(Surface.ink)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func overdueTime(_ time: String) -> some View {
+        Text(time)
+            .kitType(.meta)
+            .foregroundStyle(Surface.meta)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var hourGutter: some View {

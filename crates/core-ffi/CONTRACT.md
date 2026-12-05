@@ -137,7 +137,7 @@ Test: `the_originals_on_this_phone_round_trip_through_call` (and, below the ABI,
 
 ## 4e. An app's own query is a request kind
 
-`app_query` (20) runs a registered query in the core and answers `AppQueryResponse`, and is **bounded**. Its arms are typed per query. The shell-specific arms are `chat_threads`, `chat_thread` and `chat_card` at 70–72; the old per-app ranges are retired and their numbers are never reused. App-plane SQL reads are declared in `crates/domain` and run through its Rust read registry; they are not separate FFI query arms.
+`app_query` (20) runs a registered query in the core and answers `AppQueryResponse`, and is **bounded**. Its arms are typed per query. The shell-specific arms are `chat_threads` and `chat_thread` at 70–71; the old per-app ranges are retired and their numbers are never reused. App-plane SQL reads are declared in `crates/domain` and run through its Rust read registry; they are not separate FFI query arms.
 
 **Civil time is answered in the zone the shell states.** `tz` is the device's IANA zone; empty is the vault's own (`vault.zone`).
 

@@ -940,7 +940,8 @@ fn search_snippets_hide_link_markup() {
     let shown = search_start(&handle, "orchard");
     let rendered = snapshot::render(shown.room.as_ref().unwrap());
     eprintln!("Search result:\n{rendered}");
-    assert!(rendered.contains("Visit the orchard with Priya tomorrow."));
+    assert!(rendered.contains("Visit the ⟦orchard⟧ with Priya tomorrow."));
+    assert!(!rendered.contains("[[Priya]]"));
 }
 
 #[test]

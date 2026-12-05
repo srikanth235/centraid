@@ -159,10 +159,7 @@ final class StageCursorTests: XCTestCase {
         let stream = LibraryStream()
         let size: UInt64 = 9 * mib + 17
         let core = CursorTestCore(id: "photokit", size: size)
-        let producer = Task.detached {
-            stream.deliver(Data(repeating: 37, count: Int(size)))
-            stream.finish(nil)
-        }
+        let producer = libraryProducer(stream, bytes: Data(repeating: 37, count: Int(size)))
         var opens = 0
         func advance() async -> StageCursor.Step {
             await cursors.advance(lane: 1,

@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -62,17 +61,14 @@ import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.text.font.FontWeight
 import dev.centraid.design.CentraidScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -631,58 +627,6 @@ public fun SheetRoom(
 }
 
 /**
- * A ROUTED SCREEN THAT IS A SHEET (`Route.sheet`: Money's target, Photos' picker), as the boards
- * draw it: the X (Cancel) at the leading edge, the title centred, the page under it and, when the
- * screen has one, a [foot] pinned to the bottom edge for its verbs. The X, the scrim, a drag down
- * and back all call [onDismiss]; the shell then pops the screen's entry, which closes the sheet.
- * It opens at full height: it is a page in a sheet, not a half-sheet.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-public fun SheetPage(
-    title: String,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-    cancelLabel: String = KitWords.CANCEL,
-    foot: (@Composable ColumnScope.() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Surface.sheet,
-    ) {
-        // A SHEET IS ITS OWN WINDOW (see [SheetRoom]): Maestro's `id:` selectors need the flag again.
-        Column(
-            modifier.fillMaxSize().navigationBarsPadding().imePadding()
-                .semantics { testTagsAsResourceId = true }
-                .testTag("sheet-page"),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconKey("X", cancelLabel, "sheet-cancel", onPress = onDismiss)
-                Text(
-                    title,
-                    style = centraidType("sheetKey"),
-                    color = Surface.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp).semantics { heading() },
-                )
-                Spacer(Modifier.size(KitGeometry.ROW_MIN))
-            }
-            Column(Modifier.weight(1f).fillMaxWidth(), content = content)
-            if (foot != null) {
-                Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), content = foot)
-            }
-        }
-    }
-}
-
-/**
  * A full-width button. Ink (`accent` fill) for the one act a sheet offers;
  * a destructive act is outlined in `net` with `net` words and no fill
  * (the hand-off's "destructive outline"). [enabled] false is still drawn, never
@@ -791,13 +735,6 @@ public fun Modifier.kitStatusPill(): Modifier {
 }
 
 /**
- * THE KIT'S ONE `StatusActed` SEND (`ScreenEvent.status_acted`), stated once per page by
- * `RustRoot.Page` and read by every status line that has no event of its own. Outside a Rust page
- * it does nothing.
- */
-public val LocalStatusActed: ProvidableCompositionLocal<() -> Unit> = compositionLocalOf { {} }
-
-/**
  * WHEN A DONE-LINE GOES (ruling R4): Rust says which lines are done-lines ([StatusKind]); only
  * those fade, after `CentraidGeometry.STATUS_FADE_SECONDS`, and not while a screen reader is on,
  * since TalkBack's focus on the line cannot be read from Compose. A refusal, a failure and
@@ -823,12 +760,6 @@ internal fun rememberStatusLineShown(sentence: String, action: String, kind: Sta
     return shown
 }
 
-/**
- * THE KIT `StatusLine` MESSAGE: one clause and at most one verb ("Undo"). A
- * refusal is `net` ink and the core's sentence; [onAct] is the screen's own
- * `StatusActed` event when it passes one, else the kit's ([LocalStatusActed]), and
- * [actTag] the id its verb carries, supplied by the room snapshot. Drawn only when there is a sentence.
- */
 @Composable
 public fun StatusLine(
     line: StatusLineMessage?,
@@ -837,7 +768,6 @@ public fun StatusLine(
     onAct: (() -> Unit)? = null,
 ) {
     if (line == null || line.sentence.isEmpty()) return
-    val kitActed = LocalStatusActed.current
     val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
     AnimatedVisibility(visible = shown, exit = fadeOut()) {
     Row(
@@ -854,14 +784,14 @@ public fun StatusLine(
             if (line.refused) StateColor.Red.text else Surface.ink,
             modifier = Modifier.weight(1f),
         )
-        if (line.action_label.isNotEmpty()) {
+        if (line.action_label.isNotEmpty() && onAct != null) {
             Text(
                 line.action_label,
                 style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
                 color = Surface.ink,
                 modifier = Modifier
                     .heightIn(min = KitGeometry.ROW_MIN)
-                    .clickable(onClick = onAct ?: kitActed)
+                    .clickable(onClick = onAct)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .testTag(actTag)
                     .semantics { role = Role.Button },
@@ -1027,4 +957,3 @@ internal fun HeaderVerb(action: RoomAction) {
         IconKey(action.iconKey, action.label, action.testTag, onPress = action.onPress)
     }
 }
-

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -9,7 +9,6 @@ use crate::rules::RuleReport;
 const CATALOG_DIR: &str = "crates/screens/src/strings";
 const CORE_CATALOG: &str = "crates/core/src/words.rs";
 const COPY_DIR: &str = "copy";
-pub const BUDGET_PATH: &str = "crates/xtask/copy-budget.toml";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyFinding {
@@ -19,29 +18,12 @@ pub struct CopyFinding {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BudgetDelta {
-    pub rule: String,
-    pub file: String,
-    pub count: usize,
-    pub budget: usize,
-}
-
-pub type BudgetMap = BTreeMap<String, BTreeMap<String, usize>>;
+pub type CopyCounts = BTreeMap<String, BTreeMap<String, usize>>;
 
 pub struct CopyMeasure {
-    pub measured: BudgetMap,
+    pub measured: CopyCounts,
     pub findings: Vec<CopyFinding>,
     pub missing: Vec<String>,
-    pub scanned: usize,
-}
-
-pub struct CopyCheck {
-    pub missing: Vec<String>,
-    pub measured: BudgetMap,
-    pub findings: Vec<CopyFinding>,
-    pub over: Vec<BudgetDelta>,
-    pub under: Vec<BudgetDelta>,
     pub scanned: usize,
 }
 
@@ -51,17 +33,7 @@ pub struct WordCap {
     pub max: usize,
 }
 
-pub fn load_budget(root: &Path) -> Result<BudgetMap> {
-    let path = root.join(BUDGET_PATH);
-    let text = fs::read_to_string(&path).with_context(|| format!("read {BUDGET_PATH}"))?;
-    parse_budget_toml(&text)
-}
-
-pub fn parse_budget_toml(text: &str) -> Result<BudgetMap> {
-    toml::from_str(text).context("parse copy-budget.toml")
-}
-
-pub fn format_budget_toml(measured: &BudgetMap) -> String {
+pub fn format_counts_toml(measured: &CopyCounts) -> String {
     let mut out = String::new();
     for (rule, files) in measured {
         if files.is_empty() {
@@ -587,7 +559,7 @@ pub fn scan_strings_json(
 }
 
 pub fn measure(root: &Path) -> Result<CopyMeasure> {
-    let mut measured: BudgetMap = BTreeMap::new();
+    let mut measured: CopyCounts = BTreeMap::new();
     let mut findings = Vec::new();
     let mut missing = Vec::new();
     let mut scanned = 0usize;
@@ -661,164 +633,50 @@ pub fn measure(root: &Path) -> Result<CopyMeasure> {
     })
 }
 
-pub fn compare_budget(
-    measured: &BudgetMap,
-    budget: &BudgetMap,
-) -> (Vec<BudgetDelta>, Vec<BudgetDelta>) {
-    let mut over = Vec::new();
-    let mut under = Vec::new();
-    let rules: BTreeSet<&str> = measured
-        .keys()
-        .chain(budget.keys())
-        .map(String::as_str)
-        .collect();
-    for rule in rules {
-        let have = measured.get(rule);
-        let allowed = budget.get(rule);
-        let files: BTreeSet<&str> = have
-            .into_iter()
-            .flat_map(|m| m.keys())
-            .chain(allowed.into_iter().flat_map(|m| m.keys()))
-            .map(String::as_str)
-            .collect();
-        for file in files {
-            let n = have.and_then(|m| m.get(file)).copied().unwrap_or(0);
-            let b = allowed.and_then(|m| m.get(file)).copied().unwrap_or(0);
-            if n > b {
-                over.push(BudgetDelta {
-                    rule: rule.to_owned(),
-                    file: file.to_owned(),
-                    count: n,
-                    budget: b,
-                });
-            } else if n < b {
-                under.push(BudgetDelta {
-                    rule: rule.to_owned(),
-                    file: file.to_owned(),
-                    count: n,
-                    budget: b,
-                });
-            }
-        }
-    }
-    (over, under)
-}
-
-pub fn totals(map: &BudgetMap) -> BTreeMap<String, usize> {
-    map.iter()
-        .map(|(rule, files)| (rule.clone(), files.values().sum()))
-        .collect()
-}
-
-pub fn lint_copy(root: &Path, budget: &BudgetMap) -> Result<CopyCheck> {
-    let m = measure(root)?;
-    let (over, under) = compare_budget(&m.measured, budget);
-    Ok(CopyCheck {
-        missing: m.missing,
-        measured: m.measured,
-        findings: m.findings,
-        over,
-        under,
-        scanned: m.scanned,
-    })
-}
-
 pub fn rule_report(root: &Path) -> RuleReport {
-    const NAME: &str = "copy-budget";
-    let budget = match load_budget(root) {
-        Ok(b) => b,
-        Err(err) => {
-            return RuleReport::applied(NAME, 0, vec![format!("{BUDGET_PATH}: {err:#}")]);
-        }
+    let check = match measure(root) {
+        Ok(check) => check,
+        Err(error) => return RuleReport::applied("copy", 0, vec![format!("copy: {error:#}")]),
     };
-    let check = match lint_copy(root, &budget) {
-        Ok(c) => c,
-        Err(err) => {
-            return RuleReport::applied(NAME, 0, vec![format!("copy-budget: {err:#}")]);
-        }
-    };
-    let mut findings = Vec::new();
-    for m in &check.missing {
-        findings.push(format!("target does not exist: {m}"));
-    }
-    for o in &check.over {
-        findings.push(format!(
-            "{} {}: {} (budget {}) — cut the words; run `cargo xtask rules copy --list`",
-            o.rule, o.file, o.count, o.budget
-        ));
-    }
-    for u in &check.under {
-        findings.push(format!(
-            "{} {}: {} (budget {}) — ratchet down in {BUDGET_PATH} to {}",
-            u.rule, u.file, u.count, u.budget, u.count
-        ));
-    }
-    RuleReport::applied(NAME, check.scanned, findings)
+    let mut findings: Vec<String> = check
+        .missing
+        .iter()
+        .map(|path| format!("target does not exist: {path}"))
+        .collect();
+    findings.extend(check.findings.iter().map(|finding| {
+        format!(
+            "{} {} {}: {}",
+            finding.rule, finding.file, finding.key, finding.detail
+        )
+    }));
+    RuleReport::applied("copy", check.scanned, findings)
 }
 
 pub fn run_cli(root: &Path, print: bool, list: bool) -> Result<bool> {
-    if print {
-        let m = measure(root)?;
-        if !m.missing.is_empty() {
-            eprintln!("FAIL — target does not exist: {}", m.missing.join(", "));
-            return Ok(false);
-        }
-        print!("{}", format_budget_toml(&m.measured));
-        return Ok(true);
-    }
-    let budget = load_budget(root)?;
-    let check = lint_copy(root, &budget)?;
+    let check = measure(root)?;
     if !check.missing.is_empty() {
         eprintln!("FAIL — target does not exist: {}", check.missing.join(", "));
         return Ok(false);
     }
-    if list {
-        for f in &check.findings {
-            println!("{}  {}  {}: {}", f.rule, f.file, f.key, f.detail);
-        }
+    if print {
+        print!("{}", format_counts_toml(&check.measured));
         return Ok(true);
     }
-    if !check.over.is_empty() {
-        eprintln!("\nFAIL — copy exceeds its budget:\n");
-        for o in &check.over {
-            eprintln!(
-                "  {}  {}: {} (budget {})",
-                o.rule, o.file, o.count, o.budget
-            );
-        }
-        eprintln!(
-            "\ndesign/wording.md § Wording: cut the words, use the vocabulary table, keep reassurance\n\
-             to consent, destructive confirms and security disclosures. Do not raise the\n\
-             budget. Run `cargo xtask rules copy --list` to name the offending keys.\n"
+    for finding in &check.findings {
+        println!(
+            "{}  {}  {}: {}",
+            finding.rule, finding.file, finding.key, finding.detail
         );
     }
-    if !check.under.is_empty() {
-        eprintln!("\nFAIL — ratchet down: the measured count is below budget:\n");
-        for u in &check.under {
-            let extra = if u.count == 0 { " (delete it)" } else { "" };
-            eprintln!(
-                "  {}  {}: {} (budget {}) — lower the entry to {}{extra} in {BUDGET_PATH}",
-                u.rule, u.file, u.count, u.budget, u.count
-            );
-        }
-        eprintln!(
-            "\nThe budget only shrinks, and it shrinks in the same change that fixes the debt.\n"
-        );
+    if list {
+        return Ok(true);
     }
-    if !check.over.is_empty() || !check.under.is_empty() {
-        return Ok(false);
-    }
-    let t = totals(&check.measured);
-    let summary = if t.is_empty() {
-        "no debt".to_owned()
+    if check.findings.is_empty() {
+        println!("ok   copy: no findings");
+        Ok(true)
     } else {
-        t.iter()
-            .map(|(r, n)| format!("{r}={n}"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    println!("ok   copy at budget: {summary}");
-    Ok(true)
+        Ok(false)
+    }
 }
 
 #[cfg(test)]
@@ -971,50 +829,7 @@ mod tests {
     }
 
     #[test]
-    fn compare_budget_flags_growth_new_files_and_unlowered_budgets() {
-        let mut measured = BudgetMap::new();
-        measured.insert(
-            "r".into(),
-            [
-                ("a.json".into(), 3),
-                ("b.json".into(), 1),
-                ("new.json".into(), 1),
-            ]
-            .into(),
-        );
-        let mut budget = BudgetMap::new();
-        budget.insert(
-            "r".into(),
-            [
-                ("a.json".into(), 2),
-                ("b.json".into(), 2),
-                ("gone.json".into(), 1),
-            ]
-            .into(),
-        );
-        let (over, under) = compare_budget(&measured, &budget);
-        assert_eq!(
-            over.iter().map(|o| o.file.as_str()).collect::<Vec<_>>(),
-            vec!["a.json", "new.json"]
-        );
-        assert_eq!(
-            under.iter().map(|u| u.file.as_str()).collect::<Vec<_>>(),
-            vec!["b.json", "gone.json"]
-        );
-    }
-
-    #[test]
-    fn totals_sums_each_rule() {
-        let mut map = BudgetMap::new();
-        map.insert("r".into(), [("a".into(), 2), ("b".into(), 3)].into());
-        map.insert("s".into(), [("a".into(), 1)].into());
-        let t = totals(&map);
-        assert_eq!(t.get("r"), Some(&5));
-        assert_eq!(t.get("s"), Some(&1));
-    }
-
-    #[test]
-    fn lint_copy_reads_strings_only_and_honours_budget() {
+    fn copy_reads_only_member_strings_and_rejects_every_finding() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let root = tmp.path();
         fs::create_dir_all(root.join("copy")).expect("mkdir copy");
@@ -1032,28 +847,11 @@ mod tests {
         .expect("write");
         fs::write(root.join("copy/notes.txt"), "not json").expect("write");
 
-        let mut ok_budget = BudgetMap::new();
-        ok_budget.insert(
-            "copy-banned-word".into(),
-            [("copy/a.json".into(), 1)].into(),
-        );
-        let ok = lint_copy(root, &ok_budget).expect("lint");
-        assert!(ok.over.is_empty());
-        assert!(ok.under.is_empty());
-        assert!(ok.missing.is_empty());
-
-        let grew = lint_copy(root, &BudgetMap::new()).expect("lint");
-        assert_eq!(grew.over.len(), 1);
-
-        let mut stale_budget = BudgetMap::new();
-        stale_budget.insert(
-            "copy-banned-word".into(),
-            [("copy/a.json".into(), 2)].into(),
-        );
-        let stale = lint_copy(root, &stale_budget).expect("lint");
-        assert_eq!(stale.under.len(), 1);
-
-        let missing = lint_copy(&root.join("nowhere"), &BudgetMap::new()).expect("lint");
+        let found = measure(root).expect("lint");
+        assert_eq!(found.findings.len(), 1);
+        assert_eq!(found.findings[0].key, "X_NOTE");
+        assert!(found.missing.is_empty());
+        let missing = measure(&root.join("nowhere")).expect("lint");
         assert_eq!(missing.missing, vec![CATALOG_DIR, COPY_DIR]);
     }
 
@@ -1100,10 +898,10 @@ mod tests {
             "catalog! {\n    plain x_note = (\"Please wait\", \"Please wait\");\n}\n",
         )
         .expect("write");
-        let found = lint_copy(root, &BudgetMap::new()).expect("lint");
+        let found = measure(root).expect("lint");
         assert_eq!(
             found
-                .over
+                .findings
                 .iter()
                 .map(|o| o.file.as_str())
                 .collect::<Vec<_>>(),
@@ -1124,15 +922,15 @@ mod tests {
         )
         .expect("write Core catalogue");
 
-        let found = lint_copy(root, &BudgetMap::new()).expect("lint");
+        let found = measure(root).expect("lint");
         assert_eq!(
             found
-                .over
+                .findings
                 .iter()
                 .map(|finding| finding.file.as_str())
                 .collect::<Vec<_>>(),
             vec![CORE_CATALOG]
         );
-        assert_eq!(found.over[0].rule, "copy-banned-word");
+        assert_eq!(found.findings[0].rule, "copy-banned-word");
     }
 }

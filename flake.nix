@@ -5,7 +5,7 @@
 # WHAT THIS PINS: rustc/cargo/rustfmt/clippy (read out of ./rust-toolchain.toml,
 # so the channel is stated once and this file holds no second copy of it),
 # cargo-nextest, cargo-deny, cargo-audit, cbindgen, buf, protobuf, sqlite, mold,
-# sccache, the JDK/Kotlin/Gradle triple for the KMP shared module, Bun, Node and
+# sccache, the JDK/Kotlin/Gradle toolchain for the Android and JVM binding, Bun, Node and
 # git.
 #
 # WHAT THIS DOES NOT PIN, and is not a gap to be quietly filled:
@@ -90,12 +90,12 @@
               pkgs.mold
               pkgs.sccache
 
-              # The KMP shared module (wave 3 lane E).
+              # The Android shell and JVM ABI tests.
               pkgs.jdk21
               pkgs.kotlin
               pkgs.gradle
 
-              # Bun and Node run the Astro documentation-site build and smoke scripts.
+              # Bun and Node run the static-site bundle and smoke scripts.
               pkgs.bun
               pkgs.nodejs_24
 

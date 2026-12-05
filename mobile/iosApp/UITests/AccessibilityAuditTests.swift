@@ -136,6 +136,11 @@ final class AccessibilityAuditTests: XCTestCase {
             }
             audit(app, mode: mode, screen: root.name)
             if root.more, app.el("band/more").exists {
+                let rootHeader = app.el("kit-header-title")
+                let rootTitle = root.name == "Calendar" ? "" : rootHeader.label
+                if root.name != "Calendar" {
+                    XCTAssertFalse(rootTitle.isEmpty, "\(root.name) root has a title before opening More")
+                }
                 app.el("band/more").tap()
                 let moreTitle = app.el("kit-sheet-title")
                 guard moreTitle.waitForExistence(timeout: 10) else {
@@ -150,15 +155,15 @@ final class AccessibilityAuditTests: XCTestCase {
                     continue
                 }
                 audit(app, mode: mode, screen: "\(root.name) More")
+                if mode == "accessibility-xxxl", ["Calendar", "Docs", "Health", "Money"].contains(root.name) {
+                    captureMoreScrollProof(app, mode: mode, screen: root.name)
+                }
                 dismissSheet(app)
-                // The Calendar's Day, Week and List drop the app title for the month chip (`header/month`;
-                // behaviour.md, Calendar header), so its root is known by that chip; every other root
-                // keeps its title.
                 XCTAssertTrue(
                     waitUntil(timeout: 10) {
-                        root.name == "Calendar"
+                        !moreTitle.exists && (root.name == "Calendar"
                             ? app.el("header/month").exists
-                            : app.el("kit-header-title").exists && app.el("kit-header-title").label == root.name
+                            : rootHeader.exists && rootHeader.label == rootTitle)
                     },
                     "dismissing \(root.name) More returns to the \(root.name) root"
                 )
@@ -240,10 +245,16 @@ final class AccessibilityAuditTests: XCTestCase {
             XCTAssertEqual(body().value as? String, originalBody, "Notes Add: keyboard dismissal preserves the body")
             return
         }
-        let primaryField = app.el(screen == "People Add" ? "field/name" : "field/title")
+        let fieldIdentifier: String
+        switch screen {
+        case "People Add": fieldIdentifier = "field/name"
+        case "Reminders Add": fieldIdentifier = "field/quick"
+        case "Money Add": fieldIdentifier = "field/amount"
+        default: fieldIdentifier = "field/title"
+        }
+        let primaryField = app.el(fieldIdentifier)
         XCTAssertTrue(primaryField.exists, "\(screen): the intended Add form is open")
         let originalValue = primaryField.value as? String
-        let fieldIdentifier = screen == "People Add" ? "field/name" : "field/title"
         let scroll = formScrollView(
             app,
             containing: fieldIdentifier,
@@ -259,8 +270,13 @@ final class AccessibilityAuditTests: XCTestCase {
         )
         XCTAssertTrue(primaryField.exists, "\(screen): the intended Add form remains open")
         XCTAssertEqual(primaryField.value as? String, originalValue, "\(screen): keyboard dismissal leaves the draft unchanged")
-        XCTAssertTrue(app.el("form/save").exists, "\(screen): form remains open after keyboard dismissal")
-        XCTAssertTrue(app.el("form/cancel").exists, "\(screen): Cancel remains available; the audit did not commit")
+        if screen == "Reminders Add" {
+            XCTAssertTrue(app.el("key/done").exists, "Reminders Add: Done remains available")
+            XCTAssertTrue(app.el("capture/info").exists, "Reminders Add: the inline row can open its details")
+        } else {
+            XCTAssertTrue(app.el("form/save").exists, "\(screen): form remains open after keyboard dismissal")
+            XCTAssertTrue(app.el("form/cancel").exists, "\(screen): Cancel remains available; the audit did not commit")
+        }
     }
 
     private struct KeyboardDismissPlan {
@@ -315,7 +331,7 @@ final class AccessibilityAuditTests: XCTestCase {
         // the boundary lower. This prevents a full-window ScrollView from starting at y=12.
         let statusBottom = max(statusFrames.map(\.maxY).max() ?? (appFrame.minY + 44), appFrame.minY + 44)
         let chromeBottom = max(statusBottom, max(navigationFrames.map(\.maxY).max() ?? 0, headerFrames.map(\.maxY).max() ?? 0))
-        let safeTop = max(scrollFrame.minY + 12, max(chromeBottom + 12, fieldFrame.minY + 12))
+        let safeTop = max(scrollFrame.minY + 12, chromeBottom + 12)
         let safeBottom = min(scrollFrame.maxY - 12, min(appFrame.maxY - 12, keyboardFrame.minY - 12))
 
         let visibleViewport = scrollFrame.intersection(appFrame)
@@ -345,9 +361,6 @@ final class AccessibilityAuditTests: XCTestCase {
             return (nil, diagnostics)
         }
 
-        // Start level with the focused field in its horizontal gutter and finish above the
-        // keyboard. Both endpoints remain inside the app/scroll intersection and outside the
-        // field's horizontal hit area.
         let plan = KeyboardDismissPlan(
             start: CGPoint(x: gutter, y: safeTop),
             end: CGPoint(x: gutter, y: safeBottom),
@@ -452,6 +465,88 @@ final class AccessibilityAuditTests: XCTestCase {
         }
     }
 
+    @MainActor private func captureMoreScrollProof(_ app: XCUIApplication, mode: String, screen: String) {
+        let title = app.el("kit-sheet-title")
+        let candidates = app.scrollViews.allElementsBoundByIndex.filter {
+            $0.descendants(matching: .any).matching(identifier: "kit-sheet-title").firstMatch.exists
+                && app.hittable($0) && !$0.frame.intersection(app.frame).isEmpty
+        }
+        guard let scroll = candidates.min(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else {
+            XCTFail("\(screen) More scroll proof needs the visible sheet's title-containing scroll view")
+            return
+        }
+        let viewport = scroll.frame.intersection(app.frame).insetBy(dx: 8, dy: 8)
+        guard viewport.width > 0, viewport.height > 0, title.exists,
+              title.label == screen, viewport.contains(title.frame), app.hittable(title) else {
+            XCTFail("\(screen) More scroll proof starts with its whole title visible inside the sheet")
+            return
+        }
+        let buttons = scroll.buttons.allElementsBoundByIndex
+        guard !buttons.isEmpty else {
+            XCTFail("\(screen) More scroll proof has menu rows")
+            return
+        }
+        let maximumSwipes = buttons.count * 3 + 1
+        func controlState() -> [String] {
+            scroll.buttons.allElementsBoundByIndex.map {
+                "\($0.label)|enabled=\($0.isEnabled)|selected=\($0.isSelected)"
+            }.sorted()
+        }
+        let originalControls = controlState()
+        let originalTitle = title.label
+        let originalTitleFrame = title.frame
+        let tailTitle = scroll.staticTexts.matching(NSPredicate(format: "label == %@", "Trash")).firstMatch
+        let tailDetail = scroll.staticTexts.matching(NSPredicate(format: "label == %@", "30 days, then erased")).firstMatch
+        func whole(_ element: XCUIElement) -> Bool {
+            element.exists && !element.frame.isEmpty && viewport.contains(element.frame) && app.hittable(element)
+        }
+        func capture(_ position: Int) {
+            let name = "\(mode)-\(screen)-More-scroll-\(String(format: "%02d", position))"
+            let screenshot = app.screenshot()
+            let attachment = XCTAttachment(screenshot: screenshot)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            if let dir = ProcessInfo.processInfo.environment["CENTRAID_UI_PROOF_DIR"] {
+                do {
+                    try screenshot.pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+                } catch {
+                    XCTFail("\(screen) More scroll proof could not export \(name): \(error)")
+                }
+            }
+            let tailFrame = tailDetail.exists ? tailDetail.frame : .zero
+            print("MORE-SCROLL-PROOF|\(name)|viewport=\(viewport)|tail=\(tailFrame)")
+        }
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: viewport.midX, dy: viewport.minY + viewport.height * 0.7))
+        let end = origin.withOffset(CGVector(dx: viewport.midX, dy: viewport.minY + viewport.height * 0.4))
+        var swipes = 0
+        defer {
+            for _ in 0..<swipes where !whole(title) {
+                guard title.exists else { break }
+                let remaining = originalTitleFrame.minY - title.frame.minY
+                guard remaining > 0 else { break }
+                let destination = end.withOffset(CGVector(dx: 0, dy: min(viewport.height * 0.3, remaining)))
+                end.press(forDuration: 0.05, thenDragTo: destination)
+                _ = waitForStableHierarchy(app)
+            }
+            XCTAssertTrue(whole(title), "\(screen) More scroll proof restores its title before dismissal")
+            XCTAssertEqual(title.label, originalTitle, "scrolling preserves the More sheet")
+            XCTAssertEqual(controlState(), originalControls, "scrolling leaves every More action unchanged")
+        }
+        capture(0)
+        while !(whole(tailTitle) && whole(tailDetail)), swipes < maximumSwipes {
+            start.press(forDuration: 0.05, thenDragTo: end)
+            swipes += 1
+            _ = waitForStableHierarchy(app)
+            capture(swipes)
+        }
+        XCTAssertTrue(
+            whole(tailTitle) && whole(tailDetail),
+            "\(screen) More scroll proof reaches the whole final Trash row within \(maximumSwipes) row-bounded swipes"
+        )
+    }
+
     /// Brings the wall out of "Unlocking" to its settled state: send the app to the Home Screen and
     /// back, which the system answers by cancelling the owner check, and wait for the Unlock key.
     @MainActor private func settleLockerWall(_ app: XCUIApplication) {
@@ -530,7 +625,7 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 10), "the Notes page is open")
         XCTAssertEqual(title.label, "Notes", "the Notes page, rather than another Notes tab, is open")
         let row = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "(identifier BEGINSWITH 'pinned/' OR identifier BEGINSWITH 'note/') AND NOT identifier CONTAINS '/menu' AND NOT identifier CONTAINS '/swipe'"))
+            .matching(NSPredicate(format: "(identifier BEGINSWITH 'starred/' OR identifier BEGINSWITH 'note/') AND NOT identifier CONTAINS '/menu' AND NOT identifier CONTAINS '/swipe'"))
             .firstMatch
         guard row.waitForExistence(timeout: 10) else {
             print("NOTES-DIAG|\(outline(app))")
@@ -572,19 +667,19 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("wall/unlock").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Locker$", "Locker is locked", "^Unlock with ", "^Home$", "^Items, current place$", "^Starred$", "^More$"],
+            ["^Locker$", "Locker is locked", "^Unlock with ", "^Home$", "^Items, current place$", "^More$"],
             flow: "Locker unlock wall"
         )
+        XCTAssertFalse(app.buttons["Starred"].exists, "the locked Locker hides its content navigation")
     }
 
-    /// The Backup page with no device: its title, the status card's headline, the add key (#1209 rebuilt the page; its ids are `backup-*`).
     @MainActor func testFocusOrderBackupPair() throws {
         let app = launch(textSize: nil)
         try open(app, tile: nil, id: "tab/backup")
-        XCTAssertTrue(app.el("backup-card-add-destination").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.el("backup-add-destination").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Backup$", "^Not backed up\\. Pair a backup device\\.$", "^Add backup device$"],
+            ["^Backup$", "^Not backed up yet$", "^This phone holds the only copy of your vault\\.$", "^Pair a backup device$", "^To pair$"],
             flow: "Backup room"
         )
     }
@@ -771,7 +866,6 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("tile/people").waitForExistence(timeout: 60), "back on Home after a relaunch")
     }
 
-    /// Ends the sheet that is up: its own close key, else a drag down from its top.
     @MainActor @discardableResult private func dismissSheet(_ app: XCUIApplication) -> Bool {
         let pushed = app.el("back")
         if app.hittable(pushed) { pushed.tap(); return true }
@@ -779,9 +873,15 @@ final class AccessibilityAuditTests: XCTestCase {
             let key = app.buttons[label].firstMatch
             if app.hittable(key) { key.tap(); return true }
         }
-        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
-        top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
-        return true
+        let title = app.el("kit-sheet-title")
+        guard title.exists else { return false }
+        let frame = title.frame
+        let window = app.frame
+        guard !frame.isEmpty, window.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return false }
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: frame.midX, dy: window.maxY - 8)))
+        return waitUntil(timeout: 5) { !title.exists }
     }
 
     /// What the system has on screen over the app, for a log line when an audit finds no app.
@@ -872,7 +972,7 @@ final class AccessibilityAuditTests: XCTestCase {
     /// and hours, and neither matches a title (`kit-header-title`) or a figure.
     private static let bandLabels =
         "^(Home|Chat|Backup|Calendar|Invites|More|Reminders|Notes|Journal|Notebooks|People|Touch"
-        + "|Calendars|Recents|Browse|Starred|Activity|Spending|Cash flow|Summary|Trends|Workouts|Items|Review|Generate)$"
+        + "|Calendars|Library|Collections|Recents|Browse|Starred|Activity|Spending|Cash flow|Summary|Trends|Workouts|Items|Review|Generate)$"
 
     private static let exemptions: [Exemption] = [
         Exemption(screen: nil, type: .dynamicType, id: "", label: bandLabels),
@@ -889,9 +989,9 @@ final class AccessibilityAuditTests: XCTestCase {
         // Rooms: "the page scrolls under its glass"), and the audit samples the blurred pixels of whatever
         // passes under it, so text there reads as low contrast (seen on a Home tile and a Day block whose
         // words are 7:1 and more when scrolled clear of the band).
-        Exemption(screen: "Home", type: .contrast, id: nil, label: nil, underBand: true),
-        Exemption(screen: "Calendar", type: .contrast, id: nil, label: nil, underBand: true),
-        Exemption(screen: "Backup", type: .contrast, id: nil, label: nil, underBand: true),
+        Exemption(screen: "Home", type: .contrast, id: nil, label: nil, exactScreen: true, underBand: true),
+        Exemption(screen: "Calendar", type: .contrast, id: nil, label: nil, exactScreen: true, underBand: true),
+        Exemption(screen: "Backup", type: .contrast, id: nil, label: nil, exactScreen: true, underBand: true),
         // CALENDAR, THE WEEK STRIP'S INITIALS: `text` ink (14:1) on the page; the audit passes M and W and
         // fails the thinnest glyphs (T, F, S) of the same face, colour and size, whose 8-pixel stems it
         // reads at a blended grey. They are one-letter labels of a button that says the whole day.
@@ -907,7 +1007,7 @@ final class AccessibilityAuditTests: XCTestCase {
         // CALENDAR MORE: the sheet is the system's glass, and the page's words (the hour labels, the band's
         // labels) show blurred through it; the audit reads each smear as text with no element. Nothing is
         // there to label: the screenshot shows only blur.
-        Exemption(screen: "Calendar More", type: .elementDetection, id: nil, label: nil),
+        Exemption(screen: "Calendar More", type: .elementDetection, id: "", label: "^$", frame: { f, _ in f == .zero }, exactScreen: true),
         // CALENDAR, THE MONTH CHIP: a bar item too (the Day and Week bar's leading key, "November"; its frame grew
         // 96 -> 111 pt across the whole range).
         Exemption(screen: "Calendar", type: .dynamicType, id: "", label: "^(January|February|March|April|May|June|July|August|September|October|November|December)$"),
@@ -938,14 +1038,14 @@ final class AccessibilityAuditTests: XCTestCase {
         Exemption(screen: "Notes Add", type: .dynamicType, id: "kit-editor-close", label: nil),
         // A kind badge's words hold at `xxxLarge` (design/behaviour.md, Accessibility: "the words
         // inside a badge ... hold"), so the audit reads them as only partly scaling.
-        Exemption(screen: "Docs", type: .dynamicType, id: "docs-tile-badge", label: nil),
+        Exemption(screen: "Docs", type: .dynamicType, id: nil, label: nil, idRegex: "^docs-tile-badge(?:/.+)?$"),
         // A Docs tile's title, meta and count: the grid reflows from three across to two to one as the
         // text grows ("Cards reflow at large text sizes"), and the audit reads a text that moves to a
         // wider column as not scaling. Held at three across the audit finds nothing.
-        Exemption(screen: "Docs", type: .dynamicType, id: "docs-tile-text", label: nil),
+        Exemption(screen: "Docs", type: .dynamicType, id: nil, label: nil, idRegex: "^docs-tile-text(?:/(?:title|meta)/.+)?$"),
         // A note's preview is the first lines of its body, line-clamped by design ("Text in a
         // fixed-height container is line-clamped"); the full text is the note.
-        Exemption(screen: "Notes", type: .textClipped, id: "notes-row-preview", label: nil),
+        Exemption(screen: "Notes", type: .textClipped, id: nil, label: nil, idRegex: "^notes-row-preview(?:/(?:note|starred)/.+)?$"),
         // The band's own labels on its glass: the audit measures ink against what shows through the
         // glass, and with the band drawn solid it finds none (the same labels the dynamic-type
         // exemption above names).
@@ -979,6 +1079,8 @@ final class AccessibilityAuditTests: XCTestCase {
         Exemption(screen: "Money", type: .dynamicType, id: "kit-header-title", label: nil, exactScreen: true),
         Exemption(screen: "People", type: .dynamicType, id: "kit-header-title", label: nil, exactScreen: true),
         Exemption(screen: "Photos", type: .dynamicType, id: "kit-header-title", label: nil, exactScreen: true),
+        // The native Select toolbar verb grows from 62 to 71.67 pt across the audit's text-size range.
+        Exemption(screen: "Photos", type: .dynamicType, id: "header/select", label: "^Select$", exactScreen: true),
         Exemption(screen: "Reminders", type: .dynamicType, id: "kit-header-title", label: nil),
         Exemption(screen: "People Add", type: .dynamicType, id: "kit-editor-close", label: nil),
         Exemption(screen: "People Add", type: .dynamicType, id: "kit-autosave-status", label: nil),
@@ -1021,32 +1123,31 @@ final class AccessibilityAuditTests: XCTestCase {
     /// with no element (elementDetection, frame zero). No whole screen is excused.
     private static let sheetExemptions: [Exemption] = [
         // CALENDAR MORE. Proof: light-Calendar-More.png, dark-Calendar-More.png, accessibility-xxxl-Calendar-More.png.
-        Exemption(screen: "Calendar More", type: .contrast, id: nil, label: "^(Calendar|Calendars|Family|New Calendar|What Calendar may read|Work)$", exactScreen: true),
-        Exemption(screen: "Calendar More", type: .textClipped, id: nil, label: "^(Calendar|Family|New Calendar|What Calendar may read|Work)$", exactScreen: true),
+        Exemption(screen: "Calendar More", type: .contrast, id: nil, label: "^(Calendar|Connect Calendar)$", exactScreen: true),
+        Exemption(screen: "Calendar More", type: .textClipped, id: nil, label: "^(Calendar|Connect Calendar|Changes on your phone come in\\. Nothing here is written back\\.|Events from a calendar file)$", exactScreen: true),
         // REMINDERS MORE. Proof: light-Reminders-More.png, dark-Reminders-More.png, accessibility-xxxl-Reminders-More.png.
-        Exemption(screen: "Reminders More", type: .contrast, id: nil, label: "^(30 days, then erased|Anytime|Export|Turn on Phone reminders|What Reminders may read|done and won't do|no date, still yours|open work with a reminder)$", exactScreen: true),
-        Exemption(screen: "Reminders More", type: .textClipped, id: nil, label: "^(30 days, then erased|Anytime|Export|Turn on Phone reminders|What Reminders may read|done and won't do|no date, still yours|open work with a reminder)$", exactScreen: true),
+        Exemption(screen: "Reminders More", type: .contrast, id: nil, label: "^(Export)$", exactScreen: true),
+        Exemption(screen: "Reminders More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Connect Reminders|Changes on your phone come in\\. Nothing here is written back\\.)$", exactScreen: true),
         // NOTES MORE. Proof: light-Notes-More.png, dark-Notes-More.png, accessibility-xxxl-Notes-More.png.
-        Exemption(screen: "Notes More", type: .contrast, id: nil, label: "^(30 days, then erased|Export|Import|What Notes may read)$", exactScreen: true),
-        Exemption(screen: "Notes More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Import|What Notes may read)$", exactScreen: true),
+        Exemption(screen: "Notes More", type: .contrast, id: nil, label: "^(Export|Import|Trash)$", exactScreen: true),
+        Exemption(screen: "Notes More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Import|Every tag and its notes)$", exactScreen: true),
         // PEOPLE MORE. Proof: light-People-More.png, dark-People-More.png, accessibility-xxxl-People-More.png.
-        Exemption(screen: "People More", type: .contrast, id: nil, label: "^(30 days, then erased|Export|Import|Lists|Phone contacts|What People may read)$", exactScreen: true),
-        Exemption(screen: "People More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Import|Lists|Phone contacts|Turn on|What People may read)$", exactScreen: true),
+        Exemption(screen: "People More", type: .contrast, id: nil, label: "^(Export|Import|Lists)$", exactScreen: true),
+        Exemption(screen: "People More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Import|Lists|Connect Contacts|Changes on your phone come in\\. Nothing here is written back\\.)$", exactScreen: true),
         // DOCS MORE. Proof: light-Docs-More.png, dark-Docs-More.png, accessibility-xxxl-Docs-More.png.
-        Exemption(screen: "Docs More", type: .contrast, id: nil, label: "^(30 days, then erased|Recently added|What Docs may read|Your originals as one archive)$", exactScreen: true),
+        Exemption(screen: "Docs More", type: .contrast, id: nil, label: "^(Connected folders)$", exactScreen: true),
         Exemption(screen: "Docs More", type: .elementDetection, id: "", label: "^$", frame: { f, _ in f == .zero }, exactScreen: true),
-        Exemption(screen: "Docs More", type: .textClipped, id: nil, label: "^(30 days, then erased|Recently added|What Docs may read|Your originals as one archive)$", exactScreen: true),
+        Exemption(screen: "Docs More", type: .textClipped, id: nil, label: "^(30 days, then erased|Connect a folder|Connected folders|Changes on your phone come in\\. Nothing here is written back\\.|Folders read from Files)$", exactScreen: true),
         // DOCS ADD. Proof: light-Docs-Add.png, dark-Docs-Add.png, accessibility-xxxl-Docs-Add.png.
         Exemption(screen: "Docs Add", type: .contrast, id: nil, label: "^(Add to Docs|Follow a folder|New folder|New text document|Scan a document|Upload a file)$", exactScreen: true),
         Exemption(screen: "Docs Add", type: .elementDetection, id: "", label: "^$", frame: { f, _ in f == .zero }, exactScreen: true),
         Exemption(screen: "Docs Add", type: .textClipped, id: nil, label: "^(Add to Docs|Follow a folder|New folder|New text document|Scan a document|Upload a file)$", exactScreen: true),
         // HEALTH MORE. Proof: light-Health-More.png, dark-Health-More.png, accessibility-xxxl-Health-More.png.
-        Exemption(screen: "Health More", type: .contrast, id: nil, label: "^(30 days, then erased|Choose what to read|Daily totals and workouts as a spreadsheet|Stop reading Apple Health|What Health may read)$", exactScreen: true),
-        Exemption(screen: "Health More", type: .textClipped, id: nil, label: "^(30 days, then erased|Choose what to read|Daily totals and workouts as a spreadsheet|Stop reading Apple Health|What Health may read)$", exactScreen: true),
+        Exemption(screen: "Health More", type: .textClipped, id: nil, label: "^(30 days, then erased|Daily totals and workouts as a spreadsheet|Connect Health|Changes on your phone come in\\. Nothing here is written back\\.|Weight, blood pressure, glucose)$", exactScreen: true),
         Exemption(screen: "Health More", type: .elementDetection, id: "", label: "^$", frame: { f, _ in f == .zero }, exactScreen: true),
         // MONEY MORE. Proof: light-Money-More.png, dark-Money-More.png, accessibility-xxxl-Money-More.png.
-        Exemption(screen: "Money More", type: .contrast, id: nil, label: "^(30 days, then erased|Balances and statement checks|CSV, OFX or QFX|Groups and categories|Import statement|Name and file rows|Transactions as a spreadsheet|What Money may read)$", exactScreen: true),
-        Exemption(screen: "Money More", type: .textClipped, id: nil, label: "^(30 days, then erased|Balances and statement checks|CSV, OFX or QFX|Groups and categories|Import statement|Name and file rows|Transactions as a spreadsheet|What Money may read)$", exactScreen: true),
+        Exemption(screen: "Money More", type: .contrast, id: nil, label: "^(Import statement|Accounts)$", exactScreen: true),
+        Exemption(screen: "Money More", type: .textClipped, id: nil, label: "^(30 days, then erased|Balances and statement checks|CSV, OFX or QFX|Groups and categories|Import statement|Name and file rows|Transactions as a spreadsheet)$", exactScreen: true),
     ]
 
     /// WHAT SCROLLS UNDER THE BAND, BY ELEMENT (#1202). The band floats over the page as glass and the page
@@ -1059,7 +1160,7 @@ final class AccessibilityAuditTests: XCTestCase {
     private static let underBandExemptions: [Exemption] = [
         // HOME's none. NOTES: a note row's meta line and its two-line preview, at the page's foot.
         Exemption(screen: "Notes", type: .contrast, id: "", label: "^(Edited .* · .*|Jake's lease ends in March.*)$", exactScreen: true, underBand: true),
-        Exemption(screen: "Notes", type: .contrast, id: "notes-row-preview", label: nil, exactScreen: true, underBand: true),
+        Exemption(screen: "Notes", type: .contrast, id: nil, label: nil, exactScreen: true, underBand: true, idRegex: "^notes-row-preview(?:/(?:note|starred)/.+)?$"),
         // REMINDERS: the "Completed" smart list's title, at the foot at the largest size.
         Exemption(screen: "Reminders", type: .contrast, id: "", label: "^Completed$", exactScreen: true, underBand: true),
         // PHOTOS AT THE LARGEST SIZE: once, the same "Completed" tile (same frame, at the foot) was read on the Photos
@@ -1067,9 +1168,9 @@ final class AccessibilityAuditTests: XCTestCase {
         // hierarchy under the band. Proof: accessibility-xxxl-Photos.png shows the Photos page with no such word.
         Exemption(screen: "Photos", type: .contrast, id: "", label: "^Completed$", exactScreen: true, underBand: true),
         // PEOPLE: a roster row's name, role line, initials, at the foot.
-        Exemption(screen: "People", type: .contrast, id: nil, label: nil, exactScreen: true, underBand: true, idRegex: "^people-(row-name|row-meta|avatar-initials|section-letter)$"),
+        Exemption(screen: "People", type: .contrast, id: nil, label: nil, exactScreen: true, underBand: true, idRegex: "^people-(row-name|row-meta|avatar-initials|section-letter)(?:/.+)?$"),
         // DOCS: a tile's badge and title, at the foot at the largest size.
-        Exemption(screen: "Docs", type: .contrast, id: nil, label: nil, exactScreen: true, underBand: true, idRegex: "^docs-tile-(badge|text)$"),
+        Exemption(screen: "Docs", type: .contrast, id: nil, label: nil, exactScreen: true, underBand: true, idRegex: "^docs-tile-(?:badge(?:/.+)?|text(?:/(?:title|meta)/.+)?)$"),
         // MONEY: the Net card's label and value, a transaction's date head, initial, payee, category and amount.
         Exemption(screen: "Money", type: .contrast, id: "", label: "^(Net|[+-]?\\$[0-9,.]+|(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]* [0-9]{1,2} [A-Z][a-z]+|[A-Z]|[A-Z0-9 ]{6,}|[A-Z][a-z]+( out)? · [A-Za-z ]+)$", exactScreen: true, underBand: true),
         // HEALTH: the Sleep card's title at the foot.
@@ -1081,8 +1182,8 @@ final class AccessibilityAuditTests: XCTestCase {
         // PEOPLE, THE ROSTER'S RECYCLED ROWS: the roster is a `LazyVStack` and the audit's text-size sweep loses a row
         // it has scrolled away from. The rows do scale: accessibility-xxxl-People.png shows a roster row at the
         // largest size, name and role whole, and the same rows in light-People.png.
-        Exemption(screen: "People", type: .dynamicType, id: nil, label: nil, exactScreen: true, idRegex: "^people-(row-name|row-meta|avatar-initials|section-letter)$"),
-        Exemption(screen: "People", type: .textClipped, id: nil, label: nil, exactScreen: true, idRegex: "^people-(row-name|row-meta)$"),
+        Exemption(screen: "People", type: .dynamicType, id: nil, label: nil, exactScreen: true, idRegex: "^people-(row-name|row-meta|avatar-initials|section-letter)(?:/.+)?$"),
+        Exemption(screen: "People", type: .textClipped, id: nil, label: nil, exactScreen: true, idRegex: "^people-(row-name|row-meta)(?:/.+)?$"),
         // DOCS: the words inside a document's own thumbnail (a picture of the document), found with no element.
         // Proof: light-Docs.png, the tiles' pictures.
         Exemption(screen: "Docs", type: .elementDetection, id: "", label: "^$", frame: { f, _ in f == .zero }, exactScreen: true),

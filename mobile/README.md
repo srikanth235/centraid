@@ -1,10 +1,10 @@
 # `mobile/` — the ABI binding and the two native shells
 
-The Rust core runs on the phone and decides everything a person sees ([`crates/screens`](../crates/screens)). A Compose shell and a SwiftUI shell draw the `ViewState` it pushes, send the `ScreenEvent`s a person causes and perform the generic `Effect`s it asks for ([#1020](https://github.com/srikanth235/centraid/issues/1020), [#1135](https://github.com/srikanth235/centraid/issues/1135)). There is no shared Kotlin layer above the ABI.
+The Rust core runs on the phone and decides everything a person sees ([`crates/screens`](../crates/screens)). A Compose shell and a SwiftUI shell draw the `ViewState` it pushes, send the `ScreenEvent`s a person causes and perform the generic `Effect`s it asks for ([#1020](https://github.com/srikanth235/centraid/issues/1020), [#1135](https://github.com/srikanth235/centraid/issues/1135)). There is no shared Kotlin layer above the ABI. `:core` targets Android and a host JVM for tests; iOS calls the Rust C ABI directly from Swift. `commonMain` holds the platform-free binding and screen transport, while `jnaMain` shares the JNA implementation between Android and the host JVM.
 
 ```
 mobile/
-├── core/        the C ABI binding — JNA on JVM and Android, cinterop on iOS
+├── core/        the C ABI binding — JNA on JVM and Android
 ├── androidApp/  Compose. Gated on -Pcentraid.android=true + ANDROID_HOME. Depends only on :core
 ├── iosApp/      SwiftUI + XcodeGen. Needs a macOS host. Links libcentraid_core_ffi.a directly
 ├── maestro/     the Home device flow, and the iOS transfer experiment's protocol
@@ -17,12 +17,12 @@ The Linux `cargo xtask gate` proves Rust and JVM behavior. The separate `ios` jo
 
 | Provable on this machine (JVM and Rust) | An owner hand-off |
 | --- | --- |
-| the **real ABI round trip**: `open → call → next_event → free → close` from Kotlin over JNA against `libcentraid_core_ffi.so`, on a vault the Rust fixture binary founded (`:core:jvmTest`) | the same round trip through cinterop on iOS, and through JNA on a device |
-| the UI-thread assertion, the buffer accounting, the poison handling, the bounded-queue behaviour | a panic injected by the real library (it has no fault-injection point — see `contracts/handoff/E/proposed-patches.md`) |
+| the **real ABI round trip**: `open → call → next_event → free → close` from Kotlin over JNA against `libcentraid_core_ffi.so`, on a vault the Rust fixture binary founded (`:core:jvmTest`) | the same round trip through the direct Swift C binding on iOS, and through JNA on a device |
+| the UI-thread assertion, the buffer accounting, the poison handling, the bounded-queue behaviour | a panic injected by the real library (it has no fault-injection point) |
 | every screen's behaviour: `centraid_screens::testing::Driver` over the real core (`cargo test -p centraid-screens`) | the Compose screens and the SwiftUI views rendering |
 | the emitted token table, catalogue and kit words match `design/tokens.toml` (`cargo xtask design --check`: the gate's `design` step, also run by the `mobile-jvm` step) | screenshot snapshots (none are committed; the boards in `design/mockups/` are the visual reference) |
 | the pass service, the phone imports and the vault shelf's decisions (Rust tests in `crates/screens`) | the windows firing, the in-process iOS background passes (`beginBackgroundTask`, `BGContinuedProcessingTask`, `BGProcessingTask`), the PhotoKit and MediaStore walkers, the derivatives, the deletions — `maestro/backup-measurement.md` |
-| `cargo xtask rules` over the shells' sources (no copy in a view, controls from the kit) | the device numbers that promote `../tests/journeys.json`'s parked ceilings |
+| `cargo xtask rules` over the shells' sources (no copy in a view, controls from the kit) | physical-device evidence for the flows the shells render |
 
 Both shells have been seen running over the real core: the iOS shell compiles, links and runs its test bundle on a simulator ([#1080](https://github.com/srikanth235/centraid/issues/1080)'s device hand-off results), and the Android shell runs on an emulator against a seeded vault.
 
@@ -34,14 +34,14 @@ cd mobile && ./gradlew mobileJvm
 
 `:core:jvmTest` and nothing else. It is the `mobile-jvm` step of `cargo xtask gate --profile mobile-jvm`, which `nightly.yml` runs; the step also runs the design drift check (`cargo xtask design --check`) and fails on drift.
 
-**`:core:jvmTest` builds two Rust things first** and fails loudly if `cargo` is not there, because a binding test that skipped would read green on a machine where the ABI does not work at all:
+**The gate builds the Rust cdylib, then `:core:jvmTest` creates a fresh Rust fixture.** Before running Gradle directly, build the cdylib yourself. Missing Cargo or a missing library fails the run:
 
 ```sh
 cargo build -p centraid-core-ffi                                   # the cdylib
 cargo run -p centraid-core-ffi --bin spike-fixture -- <build dir>  # a founded vault
 ```
 
-**Both are built without `--features llama`**, so the cdylib the JVM tests load carries no engine: no Kotlin spec loads a model, `AssistRoundTripSpec` accepts the `NO_ENGINE` a present file reads as there, and the cold llama.cpp build stays out of `mobile-jvm`'s 420 s budget. The two commands must stay in step: a different feature set on the second is a rebuild of the first.
+**Both are built without `--features llama`**, so the cdylib the JVM tests load carries no engine: no Kotlin spec loads a model, `AssistRoundTripSpec` accepts the `NO_ENGINE` a present file reads as there. The JVM gate does not build llama.cpp. The two commands must stay in step: a different feature set on the second is a rebuild of the first.
 
 The Gradle build resolves the library from `-Pcentraid.coreLibDir`, then `$CARGO_TARGET_DIR/debug`, then `<repo>/target/debug` — and **never** from the ambient loader path, because a test that silently loaded some other build of the core would be a test of whatever was installed on the machine.
 
@@ -72,13 +72,12 @@ ANDROID_HOME=/path/to/Android/sdk ./gradlew -Pcentraid.android=true \
     dependencies :core:dependencies :androidApp:dependencies --write-locks
 ```
 
-Each run rewrites the configurations it resolved and keeps the rest, so the second run adds the Android configurations beside the JVM and iOS ones rather than replacing them. The lock names modules and versions only, never a host classifier, so a Linux runner and a Mac resolve the same file (`kotlin-native-prebuilt` is one entry on both).
+Each run rewrites the configurations it resolved and keeps the rest, so the second run adds the Android configurations beside the JVM ones rather than replacing them. After removing a target or source set, discard the obsolete configuration entries while regenerating the lockfiles.
 
-Three things are not locked, on purpose:
+Two things are not locked, on purpose:
 
 - **The buildscript classpath**, where AGP arrives only under `-Pcentraid.android=true`; a lock of it would fail whichever mode did not write it. AGP's version is `libs.versions.toml`'s `agp`.
 - **`allSourceSetsCompileDependenciesMetadata` and `allTestSourceSetsCompileDependenciesMetadata`**, the Kotlin plugin's IDE-import aggregates: with the flag they carry `:core`'s Android source set's AndroidX graph and without it they cannot, so no single lock fits both modes. No build task resolves them, and every per-source-set configuration they aggregate is locked.
-- **The commonized cinterop configurations** (`appleMainCInterop` and its siblings). They have no lock state because the `dependencies` report cannot resolve them: a published library has no commonized-cinterop variant. The build reads them leniently.
 
 ## Building the Android app
 
@@ -92,7 +91,7 @@ Without the flag, `:androidApp` **is not in the build at all** and `mobile/setti
 
 **A JDK 21 Gradle can find.** `:core` compiles with `jvmToolchain(21)`, and `:androidApp`'s unit tests run on JDK 21 for the same reason. Gradle looks for one where it is installed system-wide; a Homebrew `openjdk@21` is not there, and the build stops with "Cannot find a Java installation … matching languageVersion=21". Point `JAVA_HOME` at it (`export JAVA_HOME=$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home`), which the `mobile-jvm` gate needs as well, or pass `-Dorg.gradle.java.installations.paths=<that path>` to `./gradlew`.
 
-A **release** build (`assembleRelease`, and the release lane's `bundleRelease`) is shrunk and obfuscated by R8; a debug build is not. The keep rules are `androidApp/proguard-rules.pro`, and they exist for JNA: its native dispatcher reaches back into `com.sun.jna` by name, and `CentraidLibrary`'s method names are the C symbols. A class reached by name that a debug run exercises and a release run crashes on is a missing rule there.
+A **release** build (`assembleRelease` or `bundleRelease`) is shrunk and obfuscated by R8; a debug build is not. The keep rules are `androidApp/proguard-rules.pro`, and they exist for JNA: its native dispatcher reaches back into `com.sun.jna` by name, and `CentraidLibrary`'s method names are the C symbols. A class reached by name that a debug run exercises and a release run crashes on is a missing rule there.
 
 The AGP plugin is added to the build classpath **only** when the flag is set (`mobile/build.gradle.kts`'s `buildscript` block), so a machine with no SDK does not pay a download to reach a failure. The consequence is that `kotlin { androidLibrary { … } }` is configured **by name** rather than through typed accessors, and that block is therefore not type-checked here — the trade is stated in `mobile/core/build.gradle.kts` in full.
 
@@ -165,7 +164,7 @@ cd mobile/iosApp && xcodebuild -project Centraid.xcodeproj -scheme Centraid \
 
 Building beside other work on one Mac: give each `xcodebuild` its own `-derivedDataPath`.
 
-There is no Agenda glance widget, shortcut or deep-link surface in this app plane. The previous Agenda glance implementation and its app-extension target were removed; they are not available on iOS or Android.
+The iOS app embeds a WidgetKit extension for Today and Health. The extension reads the app's finished snapshot from its App Group container; it never opens the vault. Today's intents and `centraid://agenda?open=<key>` links enter the app through the Rust core.
 
 **THERE IS NO `swift test`, AND NO SWIFTPM PACKAGE.** `Sources/` imports **UIKit**, which is not a macOS framework, so a host build cannot compile it, and the app target links the core's C archive (`iosApp/CoreBridge` maps `crates/core-ffi/include/centraid.h` to the Swift module `CentraidCoreC`). SwiftProtobuf is a package dependency of the XcodeGen project (`project.yml`), resolved by Xcode.
 
@@ -185,9 +184,13 @@ To reproduce the CI verification after installing the tools and rebuilding the s
 | --- | --- |
 | secure stores: the Keychain over `kSecClassGenericPassword` with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (a background task reads while locked, and a credential cannot ride an iCloud or encrypted-backup restore onto another device), and the synchronised seed, and each gateway writer grant (`gateway-pending.<vault>.<gateway>` during preparation and `gateway-token.<vault>.<gateway>` after confirmation, both device-only) | `SecretStores.swift` |
 | the link (`NWPathMonitor`) and the charger (`UIDevice` battery monitoring) as the `LinkRead` and `PassFacts` facts | `PassFacts.swift` |
-| the photo library: grant, pages, one resource streamed out of Photos (`requestDataForAssetResource`) into the stage door, tiers rendered from the current edit, the change watch | `PhoneLibrary.swift`, `PhotoEffects.swift`, `StageDoor.swift` |
+| the photo library: grant, pages, one resource streamed out of Photos (`requestDataForAssetResource`) into the stage door, tiers rendered from the current edit, the change watch | `PhoneLibrary.swift`, `PhotoEditRenderer.swift`, `StageDoor.swift` |
 | the in-process background passes (`beginBackgroundTask`, `BGContinuedProcessingTask`, `BGProcessingTask` / `BGAppRefreshTask`) | `BackgroundPasses.swift` |
 | the gateway browse (`NWBrowser`, `_centraid-gateway._tcp`) | `GatewayBrowser.swift` |
+
+## Sensitive screens
+
+Rust marks every Locker room `secure`; Android consumes that flag through `SecureWindow` (`FLAG_SECURE`) and sets the secure policy on each Room sheet's own dialog window and iOS wraps the room in `WordsShield` and marks it privacy-sensitive. The recovery flows also pass their own `secure` state to those shields: making or showing words protects the phase that displays them, and entering words protects the input grid. iOS covers secure content when captured or inactive and hosts it in the secure-text canvas to exclude screenshots. These protections are driven by view state independently of the legacy `ScreenshotShield` effect. Physical-device capture behavior still needs the checks below.
 
 ## The other hand-offs
 

@@ -568,14 +568,7 @@ impl CoreDoor {
                         touched.insert(id.to_owned());
                         Ok(())
                     })?;
-                    let fallback = answer.inverse.map_or_else(
-                        || paired_undo(app, &command, &entity_id),
-                        |inverse| wire::AssistUndo {
-                            app: app.into(),
-                            action: inverse.action,
-                            input: inverse.input,
-                        },
-                    );
+                    let fallback = paired_undo(app, &command, &entity_id);
                     receipts.push(super::changes::Receipt {
                         touched,
                         fallback,

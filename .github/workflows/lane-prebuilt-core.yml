@@ -1,20 +1,5 @@
 name: lane-prebuilt-core
 
-# The prebuilt core (D-1020-G2): the `centraid` binary (and `centraid-gateway`
-# beside it on Linux and macOS, #1080) for six triples, the four Android ABIs
-# of `centraid-core-ffi`, and its iOS XCFramework. Called by `nightly.yml`
-# (binaries only, to catch cross-compilation breaks) and by `release.yml`.
-#
-# Two mechanisms keep "which build is this" answerable:
-#   * the KEY (`cargo xtask artifact-key`, crates/xtask/src/artifact.rs) is
-#     computed from sources before the build;
-#   * the IDENTITY STAMP is baked into the artifact by `crates/core/build.rs`
-#     and read back out of the built binary below, so a build that dropped it
-#     cannot publish.
-#
-# Symbols: `split-debuginfo = "packed"` makes cargo write one symbol file
-# beside each binary (`.dwp`, `.dSYM`, `.pdb`); it is collected FIRST, then the
-# binary is stripped. `--profile dist` is `release` plus thin LTO.
 
 on:
   workflow_call:
@@ -24,11 +9,6 @@ on:
         required: false
         default: ""
         type: string
-      binary-only:
-        description: Build only the `centraid` binary triples, not the mobile FFI artifacts.
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -160,103 +140,6 @@ jobs:
             centraid-${{ matrix.triple }}.tar.gz
             SHA256SUMS.${{ matrix.triple }}
             artifact/${{ matrix.triple }}/centraid-${{ matrix.triple }}.identity.json
-          retention-days: 90
-          if-no-files-found: error
-
-  # The four Android ABIs in the AAR's `jni/<abi>/` layout, with an NDK
-  # symbols.zip. `x86_64` is what lets the KVM emulator load the library.
-  # `--features llama` in the key and the build: the on-device chat's engine is
-  # off in the workspace build (R-CHAT-10), and the key names what was built.
-  android:
-    if: ${{ !inputs.binary-only }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref || github.ref }}
-      - uses: ./.github/actions/setup
-        with:
-          rust: "true"
-          rust-targets: aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
-          cargo-cache: prebuilt-android
-      - run: command -v cargo-ndk >/dev/null || cargo install cargo-ndk --locked
-      - id: key
-        run: echo "key=$(cargo xtask artifact-key --triple android-all-abis --features llama --profile dist)" >> "$GITHUB_OUTPUT"
-      - name: Build the four ABIs
-        env:
-          CENTRAID_BUILD_GIT_SHA: ${{ github.sha }}
-          CENTRAID_BUILD_DIGEST: ${{ steps.key.outputs.key }}
-        run: |
-          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 -o dist/android/jni \
-            build --profile dist -p centraid-core-ffi --features llama
-          find dist/android -name '*.so' -print
-      - name: Collect symbols, then strip
-        run: |
-          set -euo pipefail
-          mkdir -p dist/android/symbols
-          while IFS= read -r -d '' lib; do
-            abi="$(basename "$(dirname "$lib")")"
-            mkdir -p "dist/android/symbols/${abi}"
-            cp "$lib" "dist/android/symbols/${abi}/"
-            "${ANDROID_NDK_HOME:-/usr/local/lib/android/sdk/ndk-bundle}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" "$lib" || true
-          done < <(find dist/android/jni -name '*.so' -print0)
-          (cd dist/android && zip -qr ../../centraid-android-symbols.zip symbols)
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: prebuilt-core-android
-          path: |
-            dist/android/jni/**
-            centraid-android-symbols.zip
-          retention-days: 90
-          if-no-files-found: error
-
-  # `libcentraid_core_ffi.a` per slice plus the cbindgen header. The simulator
-  # slice is ONE lipo'd library: Xcode rejects an xcframework with two.
-  ios:
-    if: ${{ !inputs.binary-only }}
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref || github.ref }}
-      - name: Select pinned Xcode (fail if unavailable)
-        run: bash mobile/scripts/select-xcode.sh
-      - uses: ./.github/actions/setup
-        with:
-          rust: "true"
-          rust-targets: aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
-          cargo-cache: prebuilt-ios
-      - run: command -v cbindgen >/dev/null || cargo install cbindgen --locked
-      - id: key
-        run: echo "key=$(cargo xtask artifact-key --triple apple-ios-xcframework --features llama --profile dist)" >> "$GITHUB_OUTPUT"
-      - name: Build the three slices and the header
-        env:
-          CENTRAID_BUILD_GIT_SHA: ${{ github.sha }}
-          CENTRAID_BUILD_DIGEST: ${{ steps.key.outputs.key }}
-        run: |
-          set -euo pipefail
-          IPHONEOS_DEPLOYMENT_TARGET="$(cat mobile/ios-deployment-target)"
-          export IPHONEOS_DEPLOYMENT_TARGET
-          for target in aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios; do
-            cargo build --profile dist -p centraid-core-ffi --features llama --target "$target"
-          done
-          mkdir -p dist/ios/Headers dist/ios/sim
-          cbindgen --crate centraid-core-ffi --output dist/ios/Headers/centraid_core.h
-          lipo -create \
-            target/aarch64-apple-ios-sim/dist/libcentraid_core_ffi.a \
-            target/x86_64-apple-ios/dist/libcentraid_core_ffi.a \
-            -output dist/ios/sim/libcentraid_core_ffi.a
-          xcodebuild -create-xcframework \
-            -library target/aarch64-apple-ios/dist/libcentraid_core_ffi.a -headers dist/ios/Headers \
-            -library dist/ios/sim/libcentraid_core_ffi.a -headers dist/ios/Headers \
-            -output dist/ios/CentraidCore.xcframework
-          echo "${IPHONEOS_DEPLOYMENT_TARGET}" > dist/ios/DEPLOYMENT_TARGET
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: prebuilt-core-ios
-          path: dist/ios/**
           retention-days: 90
           if-no-files-found: error
 

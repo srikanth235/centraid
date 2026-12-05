@@ -12,7 +12,7 @@ pub const DENIED: &str = "denied";
 pub const UNAVAILABLE: &str = "unavailable";
 /// The store or file was there but could not be read.
 pub const UNREADABLE: &str = "unreadable";
-/// The file is over the size the importer reads (`PickBytes.max_bytes`).
+/// The file is over the size the importer reads.
 pub const TOO_LARGE: &str = "too_large";
 /// The store or file was there but could not be written.
 pub const UNWRITABLE: &str = "unwritable";

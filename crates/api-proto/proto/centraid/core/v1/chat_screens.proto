@@ -22,18 +22,6 @@ enum ChatStepAction {
   CHAT_STEP_ACTION_NOT_NOW = 5;
 }
 
-message ChatCard {
-  string app = 1;
-  string entity = 2;
-  string id = 3;
-  string qualifier = 4;
-  string title = 5;
-  string subtitle = 6;
-  string meta = 7;
-  // Optional app-specific qualifier. `note` carries a short member-facing status when present.
-  string note = 9;
-}
-
 // ---------------------------------------------------------------------------
 // The chat's platform work (effects)
 // ---------------------------------------------------------------------------

@@ -24,15 +24,11 @@ fn fixture() -> Connection {
         CREATE TABLE search_owed(n INTEGER PRIMARY KEY);",
         )
         .expect("source schema");
-    let ddl = concat!(
-        include_str!("../../../contracts/migrations/index/001_index.sql"),
-        "\n",
-        include_str!("../../../contracts/migrations/index/002_vault_search.sql")
-    )
-    .replace("CREATE TABLE ", "CREATE TABLE ix.")
-    .replace("CREATE VIRTUAL TABLE ", "CREATE VIRTUAL TABLE ix.")
-    .replace("CREATE INDEX ", "CREATE INDEX ix.")
-    .replace("CREATE VIEW ", "CREATE VIEW ix.");
+    let ddl = include_str!("../../../contracts/migrations/index/001_index.sql")
+        .replace("CREATE TABLE ", "CREATE TABLE ix.")
+        .replace("CREATE VIRTUAL TABLE ", "CREATE VIRTUAL TABLE ix.")
+        .replace("CREATE INDEX ", "CREATE INDEX ix.")
+        .replace("CREATE VIEW ", "CREATE VIEW ix.");
     connection.execute_batch(&ddl).expect("index schema");
     let tx = connection.transaction().expect("transaction");
     {

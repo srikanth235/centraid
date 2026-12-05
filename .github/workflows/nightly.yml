@@ -76,8 +76,6 @@ jobs:
 
   prebuilt-core:
     uses: ./.github/workflows/lane-prebuilt-core.yml
-    with:
-      binary-only: true
 
   # The candidate pointer `release.yml` and `cargo xtask release prepare` check.
   promote-candidate:

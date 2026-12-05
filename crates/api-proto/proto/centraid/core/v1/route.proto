@@ -18,6 +18,14 @@ syntax = "proto3";
 package centraid.core.v1;
 
 message Route {
+  reserved 1001;
+  reserved "home_search";
+  reserved 1700;
+  reserved "imports";
+  reserved 1601;
+  reserved "chat_thread";
+  reserved 1600;
+  reserved "chat";
   // The screen's registered name, e.g. `home.settings`, `pair.laptop`.
   string screen = 1;
   // The screen opens as a sheet over the page that asked for it, not as a page pushed on the
@@ -60,14 +68,8 @@ message Route {
     // ---- backup (1450-1499, lane H2) ----
     BackupHomeRoute backup_home = 1450;
     BackupCheckRoute backup_check = 1451;
-    // ---- the shell: chat (1600-1699) ----
-    ChatRoute chat = 1600;
-    ChatThreadRoute chat_thread = 1601;
-    // ---- the shell: phone imports (1700-1899) ----
-    ImportsRoute imports = 1700;
     // ---- the shell (1000-1999): Home 1000-1299 ----
     HomeRoute home = 1000;
-    HomeSearchRoute home_search = 1001;
     ShellAskRoute ask = 1002;
     SettingsRoute settings = 1010;
   }
@@ -165,34 +167,10 @@ message BackupCheckRoute {}
 // Money
 // ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// The shell (1600-1999): chat
-// ---------------------------------------------------------------------------
-
-// `chat.home`: no arguments. The Chat tab's root.
-message ChatRoute {}
-
-// `chat.thread`: a stored chat opened as a page (a search hit on a conversation). The
-// header reads `title` until the thread is read.
-message ChatThreadRoute {
-  string thread_id = 1;
-  string title = 2;
-}
-
-// `imports.camera_roll`, `imports.files`, `imports.made`: the phone imports'
-// headless services, each serving one vault. The camera roll's cursor is kept per
-// vault (a photograph offered to two vaults is two imports).
-message ImportsRoute {
-  string vault_id = 1;
-}
-
 // ---- the shell (1000-1999): Home 1000-1299 ----
 
 // Home takes no arguments: it is the root of the `home` tab.
 message HomeRoute {}
-
-// Home's search takes no arguments.
-message HomeSearchRoute {}
 
 // Settings takes no arguments.
 message SettingsRoute {}

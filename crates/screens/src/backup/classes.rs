@@ -80,7 +80,7 @@ fn row(
         }
     } else if aggregate.total == 0 {
         String::new()
-    } else if aggregate.held == aggregate.total {
+    } else if all || aggregate.held == aggregate.total {
         let what = counted(locale, class, aggregate.total);
         match class {
             Class::Originals if reading.total_bytes > 0 => fill(

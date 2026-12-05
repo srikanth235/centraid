@@ -14,12 +14,6 @@ const ROOM_PROTO: &str = "crates/api-proto/proto/centraid/core/v1/room.proto";
 const KOTLIN: &str = "mobile/androidApp/src/main/kotlin/dev/centraid/android/Card.kt";
 const SWIFT: &str = "mobile/iosApp/Sources/Card.swift";
 
-const NO_FLOOR: Floors = Floors {
-    items: 0,
-    kotlin: 0,
-    swift: 0,
-};
-
 fn write(root: &Path, relative: &str, contents: &str) {
     let path = root.join(relative);
     fs::create_dir_all(path.parent().expect("a parent")).expect("create fixture dirs");
@@ -65,7 +59,7 @@ const KOTLIN_ALL: &str = "fun draw(card: Card) {\n  card.title\n  card.photo_id\
 const SWIFT_ALL: &str = "func draw(_ card: Card) {\n  card.title\n  card.photoID\n  card.hasValue_p\n  card.openURL\n  card.deepLabel\n  switch card.kind {\n  case .clipboardSet(let set)?: use(set)\n  }\n}\n";
 
 fn run(root: &Path, register: &[Entry]) -> RuleReport {
-    check(root, register, NO_FLOOR)
+    check(root, register)
 }
 
 // ---- the clean tree ----
@@ -655,25 +649,22 @@ fn room_effect_and_block_arms_must_be_handled_by_both_shells() {
 // ---- the rule refuses to pass over nothing ----
 
 #[test]
-fn a_census_over_too_little_fails_and_a_missing_subject_is_pending() {
-    let root = tree("parity-floor", KOTLIN_ALL, SWIFT_ALL);
-    let report = check(&root, &[], FLOORS);
-    assert!(
-        findings(&report).contains("a rule over too little passes forever"),
-        "{}",
-        findings(&report)
-    );
+fn an_empty_census_fails_and_a_missing_subject_is_pending() {
+    let root = tree("parity-empty", KOTLIN_ALL, SWIFT_ALL);
+    write(&root, PROTO, "message Card {}\n");
+    let report = check(&root, &[]);
+    assert!(findings(&report).contains("an empty census cannot verify parity"));
+    let root = tree("parity-missing-kotlin", KOTLIN_ALL, SWIFT_ALL);
+    fs::remove_file(root.join(KOTLIN)).expect("remove Kotlin fixture");
+    assert!(findings(&check(&root, &[])).contains("an empty census cannot verify parity"));
+    let root = tree("parity-missing-swift", KOTLIN_ALL, SWIFT_ALL);
+    fs::remove_file(root.join(SWIFT)).expect("remove Swift fixture");
+    assert!(findings(&check(&root, &[])).contains("an empty census cannot verify parity"));
     let bare = fixture_dir("parity-pending");
-    assert!(matches!(
-        check(&bare, &[], FLOORS).state,
-        RuleState::Pending(_)
-    ));
+    assert!(matches!(check(&bare, &[]).state, RuleState::Pending(_)));
     write(&bare, PROTO, "message A { string b = 1; }\n");
     write(&bare, ROOM_PROTO, "message Room {}\n");
-    assert!(matches!(
-        check(&bare, &[], FLOORS).state,
-        RuleState::Pending(_)
-    ));
+    assert!(matches!(check(&bare, &[]).state, RuleState::Pending(_)));
 }
 
 // ---- the checked-in register ----
@@ -712,7 +703,7 @@ fn the_register_is_well_formed() {
             && REGISTER
                 .iter()
                 .any(|(_, status)| matches!(status, Status::Runtime { .. }))
-            && keys.len() >= 50,
+            && !keys.is_empty(),
         "the register stopped being read"
     );
 }

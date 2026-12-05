@@ -13,7 +13,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
@@ -30,9 +29,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -40,9 +37,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -113,11 +108,8 @@ import centraid.core.v1.WordsOfferRow
 import centraid.core.v1.WordsSecondary
 import centraid.core.v1.WordsUseWords
 import dev.centraid.android.kit.CentraidIcon
-import dev.centraid.android.kit.ChoiceStack
 import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitGeometry
-import dev.centraid.android.kit.OutlineButton
-import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidType
 import dev.centraid.design.CentraidGeometry
 import dev.centraid.android.kit.KitSpinner
@@ -204,34 +196,6 @@ internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -
                 KitSpinner()
             }
         }
-    }
-}
-
-/**
- * A CHECKBOX on the words screens: the make flow's "Give this vault its own
- * recovery key" (`WordsMakeState.own_label`).
- */
-@Composable
-private fun WordsCheckbox(label: String, on: Boolean, testTag: String, onToggle: (Boolean) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
-            .toggleable(value = on, role = Role.Checkbox, onValueChange = onToggle)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            Modifier
-                .size(22.dp)
-                .background(if (on) centraidColor("text") else Color.Transparent, RoundedCornerShape((LocalCentraidTokens.current.radii["sm"] ?: 0).dp))
-                .border(1.5.dp, centraidColor(if (on) "text" else "lineStrong"), RoundedCornerShape((LocalCentraidTokens.current.radii["sm"] ?: 0).dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (on) CentraidIcon(iconKey = "Check", tint = centraidColor("textInv"), size = 13.dp)
-        }
-        KitText(label, KitType.Row, Surface.ink)
     }
 }
 
@@ -549,33 +513,6 @@ private fun WordsOfferRows(rows: List<WordsOfferRow>) {
                 }
             }
             if (at < rows.size - 1) Box(Modifier.fillMaxWidth().height(KitGeometry.HAIRLINE).background(Surface.line))
-        }
-    }
-}
-
-/** The vaults on their own recovery key, one white card of rows: an initial, then the name. */
-@Composable
-private fun WordsHeldKeys(names: List<String>) {
-    Column(Modifier.fillMaxWidth().kitCard()) {
-        for ((at, name) in names.withIndex()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier.size(32.dp).wordsBox(fill = Surface.fill, border = null).clearAndSetSemantics { },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        name.take(1).uppercase(),
-                        style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                        color = Surface.ink,
-                    )
-                }
-                KitText(name, KitType.Row, Surface.ink)
-            }
-            if (at < names.size - 1) Box(Modifier.fillMaxWidth().height(KitGeometry.HAIRLINE).background(Surface.line))
         }
     }
 }

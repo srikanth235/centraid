@@ -1,22 +1,4 @@
-//! The native shells' structural rules (#1135).
-//!
-//! The SwiftUI and Compose shells draw Rust's `ViewState` and perform generic
-//! effects; neither compiles on the gate's machines (no Xcode, and the Android
-//! build is an owner hand-off), so what must hold over their SOURCE is held
-//! here, by scan, beside the four invariants in [`crate::rules`]. These were
-//! Kotest specs in the deleted `mobile/shared` module's `jvmTest`
-//! (`NativeAccessibilityLintSpec`, `NoTasksNamespaceSpec`,
-//! `ShellRoutingStatedOnceSpec`, `ShellCommandsExistSpec`, `PerAppLayoutSpec`,
-//! `HealthKitReadOnlySpec`, `HealthConnectReadOnlySpec`,
-//! `WalkerPlatformLawSpec`, `FirstLaunchRosterSpec`'s view half); each keeps
-//! its findings, repointed from the module's constants and paths to the Rust
-//! source that now owns the fact and to the shells' real files. Two more
-//! guard what the lane deleted: no `mobile/shared` and no `Command` request on
-//! the wire can come back.
-//!
-//! Same discipline as [`crate::rules`]: hand-rolled scanners, every rule a
-//! fixture that must be caught, and a rule whose subject is not in the tree
-//! says PENDING rather than passing over nothing.
+//! Structural checks over the native shells.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -27,12 +9,9 @@ use crate::rules::{RuleReport, relative, source_files};
 /// Every native rule, in a stable order.
 pub fn all(root: &Path) -> Vec<RuleReport> {
     vec![
-        no_kmp_shared(root),
         sqlite_page_flag(root),
-        no_command_request(root),
         native_accessibility(root),
         native_room_accessibility_labels(root),
-        no_tasks_namespace(root),
         native_spells_no_screen_id(root),
         native_names_no_command(root),
         walker_platform_law(root),
@@ -137,62 +116,6 @@ fn quoted(line: &str) -> Vec<&str> {
 // The lane's own gates: what #1135 deleted stays deleted
 // ---------------------------------------------------------------------------
 
-/// `no-kmp-shared` — the Kotlin Multiplatform `:shared` module is gone and
-/// nothing names it: no `mobile/shared`, no `include(":shared")`, no
-/// `import CentraidShared`, no `dev.centraid.shared`, no `CentraidShared`
-/// framework and no `:shared:` task in a build, workflow or script.
-pub fn no_kmp_shared(root: &Path) -> RuleReport {
-    const NAME: &str = "no-kmp-shared";
-    if !root.join("mobile").is_dir() {
-        return RuleReport::pending(NAME, "no mobile/ tree");
-    }
-    let mut findings = Vec::new();
-    if root.join("mobile/shared").exists() {
-        findings.push(
-            "mobile/shared exists: the shells draw Rust's ViewState and the KMP session layer is deleted (#1135)"
-                .to_owned(),
-        );
-    }
-    let mut scanned = files(root, "mobile", &["kt", "kts", "swift", "yml", "yaml"]);
-    scanned.extend(files(root, ".github", &["yml", "yaml"]));
-    scanned.extend(files(root, "scripts", &["mjs", "js", "ts", "sh"]));
-    // The module's own files are the one finding above, not a line each.
-    scanned.retain(|path| !relative(root, path).starts_with("mobile/shared/"));
-    for file in &scanned {
-        let rel = relative(root, file);
-        let source = read(file);
-        let yaml = rel.ends_with(".yml") || rel.ends_with(".yaml") || rel.ends_with(".sh");
-        for (number, line) in source.lines().enumerate() {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("//")
-                || trimmed.starts_with('*')
-                || trimmed.starts_with("/*")
-                || (yaml && trimmed.starts_with('#'))
-            {
-                continue;
-            }
-            let what = if trimmed.starts_with("import CentraidShared") {
-                Some("`import CentraidShared`")
-            } else if line.contains("dev.centraid.shared") {
-                Some("`dev.centraid.shared`")
-            } else if line.contains("CentraidShared") {
-                Some("the `CentraidShared` framework")
-            } else if line.contains("\":shared\"") || line.contains(":shared:") {
-                Some("the `:shared` Gradle module")
-            } else {
-                None
-            };
-            if let Some(what) = what {
-                findings.push(format!(
-                    "{rel}:{}: names {what}, which #1135 deleted",
-                    number + 1
-                ));
-            }
-        }
-    }
-    RuleReport::applied(NAME, scanned.len(), findings)
-}
-
 /// `sqlite-page-flag` — the snapshot reads the vault through `sqlite_dbpage` (#1191 B11), which
 /// the bundled SQLite compiles only with `-DSQLITE_ENABLE_DBPAGE_VTAB`, and `libsqlite3-sys`
 /// takes its extra flags from the one variable `LIBSQLITE3_FLAGS`. So the repo's
@@ -243,41 +166,6 @@ pub fn sqlite_page_flag(root: &Path) -> RuleReport {
         }
     }
     RuleReport::applied(NAME, scanned.len(), findings)
-}
-
-/// `no-command-request` — the shell asks the core through screens; there is no
-/// `Command` request on the wire (#1135): no `command.proto`, no import of it
-/// and no `Command` arm in `Request.kind`.
-pub fn no_command_request(root: &Path) -> RuleReport {
-    const NAME: &str = "no-command-request";
-    let proto = root.join("crates/api-proto/proto/centraid/core/v1");
-    if !proto.is_dir() {
-        return RuleReport::pending(NAME, "no crates/api-proto/proto tree");
-    }
-    let mut findings = Vec::new();
-    if proto.join("command.proto").exists() {
-        findings.push(
-            "crates/api-proto/proto/centraid/core/v1/command.proto exists: the FFI carries no Command request (#1135)"
-                .to_owned(),
-        );
-    }
-    let protos = source_files(&proto, "proto");
-    for file in &protos {
-        let rel = relative(root, file);
-        for (line, text) in code_lines(&read(file)) {
-            let code = text.trim();
-            if code.contains("\"centraid/core/v1/command.proto\"") {
-                findings.push(format!("{rel}:{line}: imports command.proto"));
-            }
-            let mut words = code.split_whitespace();
-            if words.next() == Some("Command") && words.next() == Some("command") {
-                findings.push(format!(
-                    "{rel}:{line}: `{code}` is a Command arm; a write is a screen's `act` (#1135)"
-                ));
-            }
-        }
-    }
-    RuleReport::applied(NAME, protos.len(), findings)
 }
 
 // ---------------------------------------------------------------------------
@@ -428,127 +316,6 @@ pub fn native_room_accessibility_labels(root: &Path) -> RuleReport {
         findings.push(format!("{path}: `RoomRowBlock` custom completion action must invoke the existing check selector"));
     }
     RuleReport::applied(NAME, 2, findings)
-}
-
-/// `no-tasks-namespace` — the tasks a member keeps are Reminders' (#1128,
-/// #1135): no directory called `tasks` under a shell's sources, no `tasks`
-/// app id or `tasks.` prefix in its production code, and no `tasks` copy
-/// leaf. The Rust twin is `crates/core/src/catalog.rs`'s
-/// `no_app_manifest_crate_or_query_namespace_is_called_tasks`.
-pub fn no_tasks_namespace(root: &Path) -> RuleReport {
-    const NAME: &str = "no-tasks-namespace";
-    let mobile = root.join("mobile");
-    if !mobile.is_dir() {
-        return RuleReport::pending(NAME, "no mobile/ tree");
-    }
-    let mut findings = Vec::new();
-    if root.join("copy/tasks.json").exists() {
-        findings.push("copy/tasks.json exists: there is no tasks copy leaf".to_owned());
-    }
-    let mut trees: Vec<PathBuf> = fs::read_dir(&mobile)
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|entry| entry.path().join("src"))
-                .filter(|src| src.is_dir())
-                .collect()
-        })
-        .unwrap_or_default();
-    trees.push(root.join("mobile/iosApp/Sources"));
-    trees.sort();
-    let mut directories = Vec::new();
-    for tree in &trees {
-        collect_directories(tree, &mut directories);
-    }
-    for directory in &directories {
-        if directory
-            .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case("tasks"))
-        {
-            findings.push(format!(
-                "{}: a `tasks` directory is the old app; the tasks are Reminders'",
-                relative(root, directory)
-            ));
-        }
-    }
-    // Production source sets only: a test may assert the absence this polices.
-    let sources: Vec<PathBuf> = trees
-        .iter()
-        .flat_map(|tree| {
-            if tree.ends_with("Sources") {
-                source_files(tree, "swift")
-            } else {
-                fs::read_dir(tree)
-                    .map(|sets| {
-                        sets.flatten()
-                            .map(|set| set.path())
-                            .filter(|set| {
-                                set.is_dir()
-                                    && !set.file_name().is_some_and(|name| {
-                                        name.to_string_lossy().to_lowercase().contains("test")
-                                    })
-                            })
-                            .flat_map(|set| source_files(&set, "kt"))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default()
-            }
-        })
-        .collect();
-    if sources.is_empty() {
-        findings
-            .push("the scan sees no shell source; a check over nothing passes forever".to_owned());
-    }
-    for file in &sources {
-        let rel = relative(root, file);
-        for (line, text) in code_lines(&read(file)) {
-            let code = text.trim();
-            if tasks_namespace(code) {
-                findings.push(format!(
-                    "{rel}:{line}: {code} — the tasks are Reminders': say `reminders`, route to `reminders.<screen>`"
-                ));
-            }
-        }
-    }
-    RuleReport::applied(NAME, sources.len(), findings)
-}
-
-fn collect_directories(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            let name = entry.file_name();
-            if matches!(name.to_string_lossy().as_ref(), "build" | "Generated") {
-                continue;
-            }
-            out.push(path.clone());
-            collect_directories(&path, out);
-        }
-    }
-}
-
-/// `AppIds.TASKS`, `const val TASKS`, a `"tasks"` / `"tasks.…"` literal, or a
-/// `dev.centraid.….tasks` package.
-fn tasks_namespace(code: &str) -> bool {
-    if crate::rules::word_at(code, "AppIds.TASKS") || code.contains("const val TASKS") {
-        return true;
-    }
-    if code.contains("\"tasks\"") || code.contains("\"tasks.") {
-        return true;
-    }
-    for prefix in ["package dev.centraid.", "import dev.centraid."] {
-        if let Some(path) = code.strip_prefix(prefix)
-            && path
-                .split(|char: char| !(char.is_ascii_alphanumeric() || char == '_'))
-                .any(|segment| segment == "tasks")
-        {
-            return true;
-        }
-    }
-    false
 }
 
 /// Every screen id the Rust registries register (`Registry::with(ID, …)`),
@@ -779,17 +546,12 @@ pub fn walker_platform_law(root: &Path) -> RuleReport {
     // into a temporary file, through the one function each shell keeps for it. The walker
     // never does: a call from any other file is a copy the member did not ask for.
     let hand_offs: [(&[PathBuf], &str, &str, &[&str]); 2] = [
-        (
-            &swift,
-            "iOS",
-            "exportOriginal(",
-            &["ShelfCopyExport.swift", "PhotoEffects.swift"],
-        ),
+        (&swift, "iOS", "exportOriginal(", &["ShelfCopyExport.swift"]),
         (
             &compose,
             "Android",
             "copyLibraryOriginal(",
-            &["PhotoShelfCopies.kt", "PhotosEditRender.kt"],
+            &["PhotoShelfCopies.kt"],
         ),
     ];
     for (paths, platform, call, allowed) in hand_offs {

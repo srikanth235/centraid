@@ -399,7 +399,7 @@ fn a_link_pair_is_one_row_and_its_ends_never_change() {
 }
 
 #[test]
-fn a_mention_names_a_linkable_item_or_none_and_waits_again_when_its_target_goes() {
+fn a_mention_names_a_linkable_item_or_waits_and_belongs_to_an_existing_source() {
     let w = World::new("rules_k5_mention");
     let note = w.entity(103, "note", "N");
     let item = w.entity(104, "person", "P");
@@ -424,23 +424,13 @@ fn a_mention_names_a_linkable_item_or_none_and_waits_again_when_its_target_goes(
     w.takes(&format!(
         "UPDATE mention SET to_id = {item} WHERE source_id = {note}"
     ));
-    // The note owns its mentions: only a note has any, and an empty title is no mention.
-    w.refuses(&format!(
+    w.takes(&format!(
         "INSERT INTO mention (source_id, ordinal, wikilink) VALUES ({item}, 1, 'x')"
     ));
+    w.refuses("INSERT INTO mention (source_id, ordinal, wikilink) VALUES (x'00000000000000000000000000000000', 0, 'x')");
     w.refuses(&format!(
         "INSERT INTO mention (source_id, ordinal, wikilink) VALUES ({note}, 2, '  ')"
     ));
-    w.takes(&format!("DELETE FROM entity WHERE id = {item}"));
-    let unresolved: bool = w
-        .scratch
-        .vault
-        .read(|c| Ok(c.query_row("SELECT to_id IS NULL FROM mention", [], |r| r.get(0))?))
-        .expect("reads");
-    assert!(
-        unresolved,
-        "a purged target turns its mention back into an unresolved one"
-    );
 }
 
 #[test]

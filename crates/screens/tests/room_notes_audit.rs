@@ -3,6 +3,9 @@
 //! open notebook leaves its page, the selection verbs carry glyphs, a notebook can be renamed and
 //! the Notebooks list counts each one's notes.
 
+#[path = "support/search.rs"]
+mod search_support;
+
 use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
@@ -47,7 +50,11 @@ fn call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomShown>
         .expect("the room call answers")
         .kind
     {
-        Some(wire::response::Kind::Room(response)) => response.shown,
+        Some(wire::response::Kind::Room(response)) => response
+            .shown
+            .into_iter()
+            .map(|shown| search_support::settle(handle, shown))
+            .collect(),
         other => panic!("unexpected response {other:?}"),
     }
 }

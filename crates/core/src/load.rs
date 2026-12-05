@@ -200,14 +200,6 @@ fn read(
                 thread_id: p.text("thread_id")?,
             },
         )?,
-        ("shell", "chat-card") => app_query::chat::card(
-            vault,
-            &wire::ChatCardRequest {
-                app: p.text("app")?,
-                entity: p.text("entity")?,
-                id: p.text("id")?,
-            },
-        )?,
 
         _ => return Ok(None),
     };

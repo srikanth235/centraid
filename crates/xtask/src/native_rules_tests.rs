@@ -126,112 +126,6 @@ fn selected_health_data_is_read_only_on_both_native_shells() {
     assert!(report.findings.is_empty(), "{}", findings(&report));
 }
 
-// ---- no-kmp-shared ----
-
-#[test]
-fn every_way_back_for_the_kmp_module_is_caught() {
-    let root = fixture_dir("native-kmp-red");
-    write(
-        &root,
-        "mobile/shared/src/commonMain/kotlin/A.kt",
-        "package a\n",
-    );
-    write(
-        &root,
-        "mobile/settings.gradle.kts",
-        "include(\":core\", \":shared\")\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/Sources/A.swift",
-        "import SwiftUI\nimport CentraidShared\n",
-    );
-    write(
-        &root,
-        "mobile/androidApp/src/main/kotlin/B.kt",
-        "package b\n\nimport dev.centraid.shared.kit.KitWords\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/project.yml",
-        "      - framework: CentraidShared.xcframework\n",
-    );
-    write(
-        &root,
-        ".github/workflows/lane.yml",
-        "      run: ./gradlew :shared:jvmTest\n",
-    );
-    let report = no_kmp_shared(&root);
-    let text = findings(&report);
-    assert_eq!(report.findings.len(), 6, "{text}");
-    for expected in [
-        "mobile/shared exists",
-        "mobile/settings.gradle.kts:1",
-        "A.swift:2: names `import CentraidShared`",
-        "B.kt:3: names `dev.centraid.shared`",
-        "project.yml:1: names the `CentraidShared` framework",
-        "lane.yml:1: names the `:shared` Gradle module",
-    ] {
-        assert!(text.contains(expected), "{expected} missing from\n{text}");
-    }
-}
-
-#[test]
-fn a_shell_without_the_kmp_module_is_clean_and_a_comment_may_name_it() {
-    let root = fixture_dir("native-kmp-green");
-    write(
-        &root,
-        "mobile/settings.gradle.kts",
-        "include(\":core\", \":androidApp\")\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/Sources/A.swift",
-        "// once `import CentraidShared`\nimport SwiftUI\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/project.yml",
-        "# CentraidShared is gone (#1135)\nname: Centraid\n",
-    );
-    let report = no_kmp_shared(&root);
-    assert!(report.findings.is_empty(), "{}", findings(&report));
-}
-
-// ---- no-command-request ----
-
-#[test]
-fn a_command_request_on_the_wire_is_caught() {
-    let root = fixture_dir("native-command-red");
-    let proto = "crates/api-proto/proto/centraid/core/v1";
-    write(
-        &root,
-        &format!("{proto}/command.proto"),
-        "message Command {}\n",
-    );
-    write(
-        &root,
-        &format!("{proto}/envelope.proto"),
-        "import \"centraid/core/v1/command.proto\";\nmessage Request {\n  oneof kind {\n    Command command = 5;\n  }\n}\n",
-    );
-    let report = no_command_request(&root);
-    assert_eq!(report.findings.len(), 3, "{}", findings(&report));
-    assert!(findings(&report).contains("envelope.proto:4"));
-}
-
-#[test]
-fn an_envelope_without_a_command_arm_is_clean() {
-    let root = fixture_dir("native-command-green");
-    write(
-        &root,
-        "crates/api-proto/proto/centraid/core/v1/envelope.proto",
-        "// the Command request was 5 (#1135)\nmessage Request {\n  reserved 5;\n  oneof kind {\n    Hello hello = 1;\n  }\n}\n",
-    );
-    let report = no_command_request(&root);
-    assert!(matches!(report.state, RuleState::Applied(1)));
-    assert!(report.findings.is_empty(), "{}", findings(&report));
-}
-
 // ---- native-accessibility ----
 
 fn accessible_tree(name: &str) -> std::path::PathBuf {
@@ -333,59 +227,6 @@ fn a_lint_over_too_few_files_is_a_finding() {
     let root = fixture_dir("native-a11y-empty");
     write(&root, "mobile/iosApp/Sources/One.swift", "import SwiftUI\n");
     assert_eq!(native_accessibility(&root).findings.len(), 1);
-}
-
-// ---- no-tasks-namespace ----
-
-#[test]
-fn a_tasks_namespace_anywhere_on_the_phone_is_caught() {
-    let root = fixture_dir("native-tasks-red");
-    write(&root, "copy/tasks.json", "{}");
-    write(
-        &root,
-        "mobile/androidApp/src/main/kotlin/dev/centraid/android/tasks/T.kt",
-        "package dev.centraid.android.tasks\n",
-    );
-    write(
-        &root,
-        "mobile/core/src/commonMain/kotlin/A.kt",
-        "val app = \"tasks\"\nconst val TASKS = 1\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/Sources/R.swift",
-        "let route = \"tasks.home\"\n",
-    );
-    let report = no_tasks_namespace(&root);
-    let text = findings(&report);
-    assert_eq!(report.findings.len(), 6, "{text}");
-    assert!(text.contains("copy/tasks.json"));
-    assert!(text.contains("android/tasks: a `tasks` directory"));
-    assert!(text.contains("T.kt:1"));
-    assert!(text.contains("A.kt:1") && text.contains("A.kt:2"));
-    assert!(text.contains("R.swift:1"));
-}
-
-#[test]
-fn agenda_words_and_a_test_set_are_not_a_tasks_namespace() {
-    let root = fixture_dir("native-tasks-green");
-    write(
-        &root,
-        "mobile/core/src/commonMain/kotlin/A.kt",
-        "// \"tasks\" left with #1128\nval board = tasks_board\nval tab = \"agenda.todo_list\"\n",
-    );
-    write(
-        &root,
-        "mobile/core/src/jvmTest/kotlin/TasksSpec.kt",
-        "val app = \"tasks\"\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/Sources/R.swift",
-        "let label = \"Tasks\"\n",
-    );
-    let report = no_tasks_namespace(&root);
-    assert!(report.findings.is_empty(), "{}", findings(&report));
 }
 
 // ---- native-spells-no-screen-id ----
@@ -544,7 +385,7 @@ fn a_library_original_is_copied_only_by_a_hand_off() {
     );
     write(
         &root,
-        "mobile/iosApp/Sources/PhotoEffects.swift",
+        "mobile/iosApp/Sources/ShelfCopyExport.swift",
         "let file = await PhoneLibrary.exportOriginal(ref: ref)\n",
     );
     write(

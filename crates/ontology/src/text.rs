@@ -1,6 +1,6 @@
 //! The text the search index stores: one fold and one tokenizer, the index's own.
 //!
-//! The vault's search table is `fts5(... tokenize = "unicode61 remove_diacritics 2")`.
+//! The vault's search table is `fts5(... tokenize = "unicode61 remove_diacritics 2 tokenchars '_'")`.
 //! SQLite splits a text into words and folds each (lowercase, an accent removed)
 //! inside the engine, and nothing it does is visible to Rust. Two things need the
 //! same answer outside it: a correction ([`fold_like_index`]) compares a typed
@@ -190,7 +190,7 @@ fn fold_into(letter: char, folded: &mut String) {
 
 /// Whether the tokenizer takes this character as part of a word.
 ///
-/// ASCII letters and digits, and for everything else the engine's own table
+/// ASCII letters, digits and the configured underscore, and for everything else the engine's own table
 /// ([`TOKEN_CHARS`]) rather than `char::is_alphanumeric`: the engine decides by
 /// the general category of a Unicode version older than Rust's, and treats a
 /// code point it has no category for as a letter, so a script written in
@@ -199,7 +199,7 @@ fn fold_into(letter: char, folded: &mut String) {
 fn is_token_char(letter: char) -> bool {
     let code = u32::from(letter);
     if code < 0x80 {
-        return letter.is_ascii_alphanumeric();
+        return letter.is_ascii_alphanumeric() || letter == '_';
     }
     let at = TOKEN_CHARS.partition_point(|&(_, last)| last < code);
     TOKEN_CHARS.get(at).is_some_and(|&(first, _)| first <= code)

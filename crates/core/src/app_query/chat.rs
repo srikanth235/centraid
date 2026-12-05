@@ -260,13 +260,6 @@ pub(crate) fn thread(vault: &Vault, asked: &wire::ChatThreadRequest) -> Result<A
     }))
 }
 
-/// `chat.card`.
-pub(crate) fn card(vault: &Vault, asked: &wire::ChatCardRequest) -> Result<Answer> {
-    Ok(Answer::ChatCard(wire::ChatCardLive {
-        exists: vault.chat_card_row_exists(&asked.app, &asked.entity, &asked.id)?,
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

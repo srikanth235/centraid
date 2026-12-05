@@ -4,7 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Test
 
 /**
- * `PickBytes.accept` AS THE SYSTEM PICKER'S TYPES (#1152): media types pass through, extensions go
+ * `ShellPickFile.types` AS THE SYSTEM PICKER'S TYPES (#1152): media types pass through, extensions go
  * through the platform's map, and anything that cannot be mapped (or nothing asked) leaves the
  * picker open to every file, so the member is never locked out of what Rust asked for.
  */

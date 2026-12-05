@@ -1,4 +1,4 @@
-//! Protocol 1 has no runtime incarnation; the client must classify it as too old before parsing protocol 2 fields.
+//! Older wire revisions must be refused before parsing current gateway fields.
 
 use std::sync::{Arc, Mutex};
 

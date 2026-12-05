@@ -59,4 +59,4 @@ The owner's standing rules for this work:
 python3 experiments/adapter-train/run_tests.py
 ```
 
-No GPU, no network, no paid call, no model weights. `test_trainer.py` needs torch, transformers, peft, safetensors and zstandard (the hashed CPU pins of `requirements-ci.txt`); the other modules need only the standard library. Not covered by any test: the Docker build, CUDA, a real model, a real S3 or GCS or Hugging Face call, any launcher's SDK call, the Modal file's `modal` calls (the package is not installed here), the converter on a trained adapter, the parity run, the Dockerfile build.
+No GPU, no network, no paid call, no model weights. `test_trainer.py` needs torch, transformers, Pillow, peft, safetensors and zstandard (the hashed CPU pins of `requirements-ci.txt`); the other modules need only the standard library. Not covered by any test: the Docker build, CUDA, a real model, a real S3 or GCS or Hugging Face call, any launcher's SDK call, the Modal file's `modal` calls (the package is not installed here), the converter on a trained adapter, the parity run, the Dockerfile build.

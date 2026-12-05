@@ -2,7 +2,7 @@
 
 Detailed language, testing, and performance guidance. Centraid-specific commands and generated-file rules in [`../SKILL.md`](../centraid.md) take precedence.
 
-TypeScript application tests and the Vitest tooling below are (target). The repository currently uses TypeScript only for static-site scripts and has no Vitest project.
+Centraid has no TypeScript source or TypeScript test project. Its site bundling scripts use JavaScript with Node built-ins; this page is language reference only. Do not add a TypeScript toolchain or test runner.
 
 ## 1. Mindset
 
@@ -64,15 +64,6 @@ TypeScript application tests and the Vitest tooling below are (target). The repo
 - Exit non-zero with a one-line reason on failure; print machine-readable output when another tool reads it.
 - Parse JSON into `unknown` and validate it before use.
 
-## 8. Testing with vitest (target)
-
-- Test behaviour through the public API: inputs and observable outputs, not private helpers. A refactor that keeps behaviour should not need assertion changes.
-- One scenario per test, named for the behaviour. Table-driven tests for many cases, with an assertion message naming the case.
-- Exact matchers (`toBe`, `toEqual`, `toStrictEqual`) over vague ones (`toBeTruthy`).
-- Deterministic by construction: inject or fake the clock, seed randomness, use temporary directories that are removed even when the test fails. Never compare against `Date.now()` captured in the expected value.
-- Each rule is asserted in one owning test file; a second copy drifts.
-- Type-level contracts get type tests (`expectTypeOf`), not runtime ones.
-
 ## 9. Performance: a measuring loop
 
 Fast is a number, not a feeling. For performance changes, start and end with a measurement.
@@ -81,17 +72,16 @@ Fast is a number, not a feeling. For performance changes, start and end with a m
 reproduce -> measure (the real runtime, not watch mode) -> find the line -> fix -> measure again -> commit with the numbers
 ```
 
-1. **Reproduce** with one command that runs the slow thing (a script, one vitest file) and prints its wall time.
-2. **Measure** with `performance.now()` around the suspect step, several runs, and the median. Run it under the runtime the repo ships (`bun` for scripts, `node` for the vitest runner), not under a debugger.
+1. **Reproduce** with one command that runs the slow thing (a site script) and prints its wall time.
+2. **Measure** with `performance.now()` around the suspect step, several runs, and the median. Run it under the runtime the repo ships (`bun` or `node` for site scripts), not under a debugger.
 3. **Find the line** with the tool for the symptom (table below). Read the profile as text.
 4. **Fix** the line the profile names: hoist repeated work out of the loop, index with a `Map`, stream instead of reading whole files, start independent work together with `Promise.all`, and keep cost that grows with the data off interactive paths.
 5. **Measure again** with the same command. Put before and after in the commit message: "theme export 4 s, was 11 s".
 
 | Symptom | Tool |
 | --- | --- |
-| A script is slow | `bun --cpu-prof --cpu-prof-md script.ts` (writes a markdown profile you can grep), or `node --cpu-prof --cpu-prof-dir=<dir> script.mjs` (a `.cpuprofile` for DevTools or speedscope) |
-| Memory grows | `bun --heap-prof-md script.ts`, or `node --heap-prof` |
-| One Vitest test is slow (target) | Use the project's test command with the test file and verbose reporter; time setup with `performance.now()` |
+| A script is slow | `bun --cpu-prof --cpu-prof-md script.mjs` (writes a markdown profile you can grep), or `node --cpu-prof --cpu-prof-dir=<dir> script.mjs` (a `.cpuprofile` for DevTools or speedscope) |
+| Memory grows | `bun --heap-prof-md script.mjs`, or `node --heap-prof` |
 | A step wastes time waiting | Log `performance.now()` deltas between awaits; a sequential `await` chain of independent calls shows as a staircase |
 
 A profile file records the process environment, and a shell started by an agent carries its tokens. Write profiles to the scratchpad or a temp directory, delete them after reading, never commit them.

@@ -1,15 +1,14 @@
 # `cargo xtask` — the cross-cutting gate
 
-`cargo xtask gate --profile <local|pr|nightly|release|mobile-jvm>` is the **only** gate entrypoint CI runs ([#1020](https://github.com/srikanth235/centraid/issues/1020)). Rule two of this repository is "never compromise on tooling". Cross-cutting rules for the Rust core and the Kotlin and Swift shells live here; the Astro sites use Bun only for their build and smoke scripts.
+`cargo xtask gate --profile <local|pr|nightly|mobile-jvm>` is the **only** gate entrypoint CI runs ([#1020](https://github.com/srikanth235/centraid/issues/1020)). Rule two of this repository is "never compromise on tooling". Cross-cutting rules for the Rust core and the Kotlin and Swift shells live here; the static site bundle uses Bun only for its build and smoke scripts.
 
 ```bash
 cargo xtask gate --profile local     # the edit-run loop
 cargo xtask gate --profile pr        # what every pull request satisfies
-cargo xtask gate --profile nightly   # pr + the deep sim, the e2e runs and the device lanes
-cargo xtask gate --profile nightly --lane <name>   # one step, or one device lane
-cargo xtask gate --profile release   # nightly + the restore drill + the VPS smoke
+cargo xtask gate --profile nightly   # pr + backup volume tests
+cargo xtask gate --profile nightly --lane <name>   # one step
 cargo xtask gate --profile mobile-jvm  # the Kotlin half, on its own
-cargo xtask rules [copy|journeys|skills] # the structural rules (all, or one named rule)
+cargo xtask rules [copy|skills] # the structural rules (all, or one named rule)
 cargo xtask release <subcommand>     # classify, matrix, prepare, publish, restamp, sync-versions, verify-secrets, notes
 cargo xtask design [--check]         # every design artifact from design/tokens.toml (shells, sites, tokens.css, parts, dark mockups); --check fails on any stale file, board finding or site-lint finding
 cargo xtask doc-links                # every relative markdown link and in-repo anchor resolves
@@ -20,21 +19,22 @@ cargo xtask artifact-key --triple <t>  # the prebuilt core's cache key
 
 ## The tree a run scans is **the current directory's**
 
-Every path-based rule — `sql-confinement`, `no-listening-socket`, `abi-five-symbols`, `commonmain-no-platform-import` — reads files under one root, and that root is resolved when the binary RUNS: `git rev-parse --show-toplevel` from the current directory, then a walk up for the `rust-toolchain.toml` + `Cargo.toml` pair only the root carries, then the compile-time manifest path with a warning on stderr. The `sites` step selects changes by its declared build inputs; it is not one of these root-scanning rules.
+Every path-based rule — `sql-confinement`, `no-listening-socket`, `commonmain-no-platform-import` — reads files under one root, and that root is resolved when the binary RUNS: `git rev-parse --show-toplevel` from the current directory, then a walk up for the `rust-toolchain.toml` + `Cargo.toml` pair only the root carries, then the compile-time manifest path with a warning on stderr. The `sites` step selects changes by its declared build inputs; it is not one of these root-scanning rules.
 
 A root baked in at compile time (`env!("CARGO_MANIFEST_DIR")`) would be wrong under a shared `CARGO_TARGET_DIR`: the cached binary belongs to whichever worktree built it last, the gate scans **that** worktree, and the failure direction is _reports clean_ ([#1020](https://github.com/srikanth235/centraid/issues/1020)). `cargo xtask repo-root` prints the answer in one line, and `crates/xtask/tests/repo_root.rs` runs the compiled binary from a second checkout and asserts it reports that checkout.
 
 ## The profiles
 
-Each of `local`, `pr`, `nightly` and `release` is a **superset** of the one before, stated in code as concatenation rather than as a copied list, so a step can never be in `pr` and missing from `release` (there is a test for exactly that).
+Profiles share the common checks without repeating focused test suites in a full workspace run. The source is `src/gate.rs`.
 
-| Profile | Steps it adds | Where it runs |
+| Profile | Steps | Where it runs |
 | --- | --- | --- |
-| `local` | `fmt`, `clippy`, `test` (**only the crates the change touches, and their dependents** — see below), `restore-drill`, `rules`, `registry`, `doc-links`, `ledgers` | by hand, before a push |
-| `pr` | `buf`, `deny`, `ci-policy`, `release-build`, `sites`, `design`, `lockfile`, `prompt-injection`, `model-record`, `fault-door` — and its `test` step runs the **whole** workspace | `.github/workflows/gate.yml`, every PR and every push to `main` |
-| `nightly` | `device-lanes` | `.github/workflows/nightly.yml`, 05:30 UTC |
-| `release` | `artifact-identity`, `prebuilt-core-required` (and `restore-drill`, inherited from `local`) | the release workflows |
-| `mobile-jvm` | `mobile-jvm` — one step, not a superset of anything | `.github/workflows/nightly.yml`; on demand from `mobile/` |
+| `local` | `fmt`, `clippy`, narrowed `test`, `rules`, `doc-links`, `restore-drill`, `registry`, `prompt-injection`, `model-record` | edit loop |
+| `pr` | `fmt`, `clippy`, full workspace `test` and doctests, `rules`, `doc-links`, `buf`, `deny`, `ci-policy`, `release-build`, `sites`, `design`, `design-render`, `fault-door` | every PR and push to main |
+| `nightly` | `pr` plus `backup-volume` | nightly workflow |
+| `mobile-jvm` | builds FFI, shared Kotlin JVM tests, design drift | nightly and on demand |
+
+The full workspace test covers the focused local suites once. Adapter bytes are verified before the test step. `release-build` builds `centraid-core-ffi` and checks linked outputs for debug-only loaders.
 
 **`local`'s `test` step runs the crates the change touches, and the crates that depend on them; every other profile runs the whole workspace** (hand-off 6.5, the owner's ruling of 2026-10-15). The loop took 290 to 500 s and `cargo nextest run --workspace` was nearly all of it, so the step now asks [`src/select.rs`](src/select.rs) which crates a change can affect:
 
@@ -56,21 +56,21 @@ The step says so in three places: a banner before its line naming every crate an
 
 `mobile-jvm` is the Kotlin half, and it is **not** a superset of anything. Its one step builds `centraid-core-ffi` (without the `llama` feature: no Kotlin spec loads a model, and llama.cpp's cold build is too slow for this profile), runs `./gradlew -p mobile mobileJvm` (`:core:jvmTest` — a real ABI round trip against the real cdylib), then runs the design drift check (`cargo xtask design --check`, in process) and fails on drift. It is kept out of `pr` because Kotlin/Gradle is a different toolchain with a different cold cost (D-1020-B2-3).
 
-**A missing mobile tree FAILS, it does not skip.** What the step does not do, it says rather than passing over: it does not compile Compose, does not link Kotlin/Native, does not run a simulator and does not touch a device. Those are `nightly`'s `device-lanes` — four lanes (`backup-measurement`, `android-macrobenchmark`, `ios-xctest-metrics`, `battery-per-background-pass`) that run only on a machine with one iPhone and one Android attached and `CENTRAID_DEVICE_RUNNER=1` set (`cargo xtask gate --profile nightly --lane <name>`), and are a loud `Skipped` otherwise — and the hand-off table in [`mobile/README.md`](../../mobile/README.md).
+**A missing mobile tree fails.** This profile does not compile Compose or run simulators or devices. The PR workflow builds and tests both native apps; physical-device verification is described in [mobile/README.md](../../mobile/README.md).
 
-`registry` runs `cargo test --workspace --test kind_action_registry --test read_registry`: `crates/domain`'s kind registry, action catalogue and read registry held to the vault's own tables ([app-plane](../../.claude/skills/change/app-plane.md#8-the-kind-registry-and-the-promise-charter)); it took the place of the `promises` register. It is a `local` step, so every profile carries it.
+`registry` runs `cargo test --workspace --test kind_action_registry --test read_registry`: `crates/domain`'s kind registry, action catalogue and read registry held to the vault's own tables ([app-plane](../../.claude/skills/change/app-plane.md#8-the-kind-registry-and-the-promise-charter)); it took the place of the `promises` register. It is a `local` step; full workspace runs cover those tests in `test`.
 
-`restore-drill` runs `cargo test --workspace --test restore_drill` — `centraid-vault`'s drill of the snapshot plane against the in-memory store, and `centraid`'s drill of the phone's core against the real gateway harness: back up a real library, lose the phone, restore from the 24 words at writer epoch 2, compare every row, and see the old phone refused `VAULT_MOVED` ([#1080](https://github.com/srikanth235/centraid/issues/1080)). It is a `local` step, so every profile carries it.
+`restore-drill` runs `cargo test --workspace --test restore_drill` — `centraid-vault`'s drill of the snapshot plane against the in-memory store, and `centraid`'s drill of the phone's core against the real gateway harness: back up a real library, lose the phone, restore from the 24 words at writer epoch 2, compare every row, and see the old phone refused `VAULT_MOVED` ([#1080](https://github.com/srikanth235/centraid/issues/1080)). It is a `local` step; full workspace runs cover those tests in `test`.
 
 ### The `design` step
 
-`cargo xtask design` generates every design artifact from `design/tokens.toml` ([#1173](https://github.com/srikanth235/centraid/issues/1173)): `mobile/iosApp/Design/{Theme,Catalog,Words,DesignScale}.swift`, the `Assets.xcassets/Colors` colour sets (light and dark built in), the font copies, the Android `Tokens.kt`, `Catalog.kt`, `Words.kt`, `res/values/{colors,dimens}.xml`, `res/values-night/colors.xml`, both sites' `centraid-tokens.css` and `fonts/`, and, for the boards, `design/mockups/tokens.css`, the part regions of every board and every dark mockup `design/mockups/MoneyRecurringDark.dc.html` (the light board with `data-theme="dark"`; edit the light board, never a dark one), and the board checks (`design_boards.rs`: raw colours, parts, links, retired words, the rules board's swatches). The sites' sheet is `design_site.rs`: the colour roles, spacing, radii and touch type scale are the shells' own `[native.*]`, and the rest (desktop overrides, page-scale values, font subsets) is `[site]`. The kit's words are read from the text of `crates/screens/src/strings/{shared,home}.rs` (a row it cannot parse, an unknown escape or a missing key is an error), so this tool does not depend on the screens crate. Output is generated already formatted: nothing runs after it.
+`cargo xtask design` generates every design artifact from `design/tokens.toml` ([#1173](https://github.com/srikanth235/centraid/issues/1173)): `mobile/iosApp/Design/{Theme,Catalog,Words,DesignScale}.swift`, the `Assets.xcassets/Colors` colour sets (light and dark built in), the font copies, the Android `Tokens.kt`, `Catalog.kt`, `Words.kt`, `res/values/{colors,dimens}.xml`, `res/values-night/colors.xml`, the home site's `centraid-tokens.css` and `fonts/`, and, for the boards, `design/mockups/tokens.css`, the part regions of every board and every dark mockup `design/mockups/MoneyRecurringDark.dc.html` (the light board with `data-theme="dark"`; edit the light board, never a dark one), and the board checks (`design_boards.rs`: raw colours, parts, links, retired words, the rules board's swatches). The home site's sheet is `design_site.rs`: the colour roles, spacing, radii and touch type scale are the shells' own `[native.*]`, and the rest (desktop overrides, page-scale values, font subsets) is `[site]`. The kit's words are read from the text of `crates/screens/src/strings/{shared,home}.rs` (a row it cannot parse, an unknown escape or a missing key is an error), so this tool does not depend on the screens crate. Output is generated already formatted: nothing runs after it.
 
-`cargo xtask design --check` regenerates into memory and fails listing every file that differs (changed, missing, or stray in a directory the generator owns), and lints what the two sites author on top of the sheet (`scripts/home-site`, `scripts/docs-site`): a font CDN, a literal `font-family`, a retired `paper`/`night` theme name, or a `var(--x)` that names nothing the sheet or the file declares. It replaced the retired site-token script. The gate's `design` step (`pr` and up; also the last part of `mobile-jvm`) runs the same comparison in process, and also fails on a generated file that is not tracked by git. It replaced the `emitters` step, which ran two bun scripts and `bun run format`. `crates/xtask/src/design_checks.rs` carries the guarantees formerly covered by the removed TypeScript design package's tests that the generator does not give by construction (see its header).
+`cargo xtask design --check` regenerates into memory and fails listing every file that differs (changed, missing, or stray in a directory the generator owns), and lints what the home site authors on top of the sheet (`scripts/home-site`): a font CDN, a literal `font-family`, a retired `paper`/`night` theme name, or a `var(--x)` that names nothing the sheet or the file declares. It replaced the retired site-token script. The gate's `design` step (`pr` and up; also the last part of `mobile-jvm`) runs the same comparison in process, and also fails on a generated file that is not tracked by git. It replaced the `emitters` step, which ran two bun scripts and `bun run format`. `crates/xtask/src/design_checks.rs` carries the guarantees formerly covered by the removed TypeScript design package's tests that the generator does not give by construction (see its header).
 
 ### The `fault-door` step
 
-The one step that compiles the tree with a feature on: `cargo test --workspace --features centraid-core-ffi/debug-fault --test contract a_real_panic_inside_call_poisons_the_handle_through_the_abi`. It is `--workspace` rather than `-p centraid-core-ffi` for the reason in the last paragraph of this file: under the workspace's feature resolution the feature rebuilds four units (`centraid-core`, `centraid-core-ffi`, their build scripts, the `contract` binary), where `-p` re-resolved the graph and rebuilt 164. `restore-drill` names its target across `--workspace` for the same reason. `debug-fault` makes an `act` on `debug`/`panic` panic inside `Handle::call`, which is how clause 9 of the C ABI gets proved against the real library rather than against a shell's fake. It exports no symbol (`abi-five-symbols` still counts five) and is off in every other step and every release profile; a default build answers that act as one on an unknown app, and `the_fault_door_is_absent_from_a_default_build` asserts that. Its first run found `centraid_next_event` answering `TIMEOUT` on a poisoned handle instead of `PANICKED`.
+The one step that compiles the tree with a feature on: `cargo test --workspace --features centraid-core-ffi/debug-fault --test contract a_real_panic_inside_call_poisons_the_handle_through_the_abi`. It is `--workspace` rather than `-p centraid-core-ffi` for the reason in the last paragraph of this file: under the workspace's feature resolution the feature rebuilds four units (`centraid-core`, `centraid-core-ffi`, their build scripts, the `contract` binary), where `-p` re-resolved the graph and rebuilt 164. `restore-drill` names its target across `--workspace` for the same reason. `debug-fault` makes an `act` on `debug`/`panic` panic inside `Handle::call`, which is how clause 9 of the C ABI gets proved against the real library rather than against a shell's fake. It exports no symbol (the FFI contract tests still count five) and is off in every other step and every release profile; a default build answers that act as one on an unknown app, and `the_fault_door_is_absent_from_a_default_build` asserts that. Its first run found `centraid_next_event` answering `TIMEOUT` on a poisoned handle instead of `PANICKED`.
 
 ## What every step prints
 
@@ -94,14 +94,13 @@ A failing step writes its whole output under `target/xtask/<profile>/<step>/` �
 
 `cargo nextest` gets the same treatment in the other direction: `test` uses `cargo nextest run --workspace` (with the filter above on `local`; the whole-workspace run adds `--no-fail-fast`, so a red run names every failing test) when the binary is on PATH and `cargo test --workspace` when it is not, and the step's line says which one ran. nextest never runs doctests, so its branch is followed by `cargo test --workspace --doc` over the libraries it just built: the two branches run the same tests, and a doctest written tomorrow is not silently skipped because the runner changed. `.github/actions/gate-tools` (used by `gate.yml` and `nightly.yml`) installs a pinned, checksum-verified nextest release binary, because it runs the ~150 test binaries concurrently rather than back to back — the one part of the `test` step that is not compilation ([#1047](https://github.com/srikanth235/centraid/issues/1047)).
 
-### The `ci-policy` and `lockfile` steps
+### The `ci-policy` step
 
-Standing checks over `.github/**` and the lockfiles, run on every pull request.
+Standing checks over `.github/**`, run on every pull request. Cargo dependency sources are checked by `cargo-deny`.
 
 | Step | What it runs | Verdict today |
 | --- | --- | --- |
 | `ci-policy` | every third-party `uses:` under `.github/` pinned to a 40-hex commit SHA (`ci::action_pins`), then `actionlint` | green, under a second |
-| `lockfile` | `bun.lock`: no `http:` package URL, integrity markers present; `Cargo.lock`: every registry `[[package]]` pinned by `checksum` and sourced over TLS (`ci::lockfile`) | green |
 
 **Inherited red is named, never hidden** (D-1020-B1): a step whose target is red today stays on the gate and red, rather than leaving it.
 
@@ -117,7 +116,7 @@ What it does not inspect is the append-only record, where a finding could never 
 
 ### The `sites` step
 
-`bun install --frozen-lockfile && bun run docs:build && bun run docs:smoke`. Runs unconditionally in `nightly` and `release`, and in `pr` only when `scripts/*-site/**`, `contracts/schema/**`, package metadata or site workflow inputs changed (otherwise loud-skipped unless forced with `--lane sites`).
+`bun run docs:build && bun run docs:smoke`. Runs unconditionally in `nightly`, and in `pr` only when `scripts/*-site/**`, `contracts/schema/**`, package metadata or site workflow inputs changed (otherwise loud-skipped unless forced with `--lane sites`).
 
 ## Required checks
 
@@ -141,47 +140,36 @@ One command, one crate, nothing committed. Do not put it in a script — a profi
 
 ## The structural rules
 
-Four of them, one per invariant in the issue's _Execution plan → Invariants_, and the native shells' rules beside them ([`src/native_rules.rs`](src/native_rules.rs), [#1135](https://github.com/srikanth235/centraid/issues/1135)), which hold over the SwiftUI and Compose sources what no machine here compiles. They are **file walks and hand-rolled scanners, not parse trees**: the issue rules that tree-sitter owns structural rules, and it is not here yet because every rule is answerable from string literals, attribute lines and import lines, and a parser would cost the `local` budget more than the precision is worth today. The commit that adds tree-sitter is the one where a rule needs to know what an expression _means_.
+`cargo xtask rules` runs each rule below. Missing subjects report `PENDING`; every finding is printed. The source scanners exempt `crates/xtask` because it contains their patterns.
 
-| Rule | What it asserts |
+| Rule | Checks |
 | --- | --- |
-| `sql-confinement` | a SQL keyword in a string literal appears only under `crates/{ontology,vault,search}` and `crates/domain` |
-| `abi-five-symbols` | `crates/core-ffi` exports exactly five `extern "C"` symbols |
-| `no-listening-socket` | no listener (`TcpListener::bind`, an offered ALPN, an `accept`) outside the one allowlisted gateway file |
-| `commonmain-no-platform-import` | no `android.`/`java.`/`platform.`/`kotlinx.cinterop` import under `mobile/core/src/commonMain` |
-| `no-kmp-shared` | no KMP shared module, `:shared` Gradle module or task, `import CentraidShared`, `dev.centraid.shared`, or `CentraidShared` framework in a build, workflow or script |
-| `no-command-request` | no `command.proto`, no import of it and no `Command` arm in `Request.kind`: a write is a screen's `act` |
-| `native-accessibility` | every Compose `Icon`/`Image` carries a `contentDescription`, a `null` one says `// decorative`, and every SwiftUI `Image(systemName:)` has an `accessibilityLabel` or `accessibilityHidden(true)` |
-| `no-tasks-namespace` | no `tasks` directory, app id or `tasks.` prefix in a shell's production sources, and no retired tasks copy |
-| `native-spells-no-screen-id` | no shell source spells a screen id a Rust `Registry::with` registers |
-| `native-names-no-command` | no shell or JVM-binding production source names a command of `contracts/schema/vault-commands.txt` |
-| `walker-platform-law` | the camera-roll performer never copies a library original (only a hand-off the member asked for — Share, Download, Edit — does, through `exportOriginal` / `copyLibraryOriginal`), forces iCloud on, reads a deletion as news, reads `OffsetTime` or sizes from `available()`; once a shell performs `RollPage`, it makes the platform calls the walk needs |
-| `copy-budget` | the Rust and copy catalogues stay within each app's measured word budget and do not revive retired product copy |
-| `journey-ledger` | declared performance journeys, volumes, hardware, spans and consumers are structurally complete and point to existing tests |
-| `skills` | each skill has valid frontmatter, links and a router table |
-| `native-shell-parity` ([`src/native_parity.rs`](src/native_parity.rs), [#1152](https://github.com/srikanth235/centraid/issues/1152)) | every field of the `*_screens.proto` and `screens.proto` messages (oneof arms in, enum values out) is read by both the Compose and the SwiftUI shell, or is a row of the register ([`src/native_parity_register.rs`](src/native_parity_register.rs)) as `Platform` (the other platform has no such thing, with why), `Gap` (a lane owes the read; lane `F` is read by neither and waits for the owner to expose or delete it), `RustOnly` (Rust writes it and reads it back, or hands it from one screen or service to another) or `Runtime` (the runtime originates or consumes it); an unregistered one-sided or unread field, a row whose gap has closed, a `RustOnly` or `Runtime` row whose field a shell now spells, a row whose observed side disagrees and a row naming no field all fail. The match is by field name, not by message, comments cut |
+| `sql-confinement` | SQL stays in the ontology, vault, domain and search crates. |
+| `no-listening-socket` | Only the gateway opens a listener. |
+| `commonmain-no-platform-import` | Common Kotlin sources import no platform APIs. |
+| `gateway-harness-out-of-release` | The gateway test harness stays out of release dependencies. |
+| `vault-connections-do-not-checkpoint` | Only the vault owner controls WAL checkpoints. |
+| `sqlite-page-flag` | Every SQLite build enables the page virtual table. |
+| `native-accessibility` | Native controls carry accessibility labels. |
+| `native-room-accessibility-labels` | Room actions use catalogued labels without duplicates. |
+| `native-spells-no-screen-id` | Native shells draw routes rather than hard-code screen IDs. |
+| `native-names-no-command` | Native shells do not name vault commands. |
+| `walker-platform-law` | Platform walkers preserve source and permission boundaries. |
+| `native-effect-reasons` | Effect reasons stay consistent across shells. |
+| `native-room-confirmation` | Destructive Room actions use shared confirmation sheets. |
+| `health-read-only` | Health integrations request read access only. |
+| `native-shell-parity` | Every screens/assist field is read by both shells or classified with its actual consumer; stale entries and missing Room dispatch arms fail. Empty inputs fail; there is no numeric census floor. |
+| `no-host-clock-in-ddl` | DDL uses the vault clock. |
+| `every-database-has-an-id-and-a-ladder` | Each database has its own identity and migration ladder. |
+| `no-key-value-state-table` | State belongs in typed schema columns. |
+| `phone-authority-needs-verify` | Phone authority changes require verification. |
+| `generated-lists-are-fresh` | Committed schema-derived lists match their inputs. |
+| `page-state` | Room page state follows the shared model. |
+| `room-promises` | Room routes keep their member-facing promises. |
+| `copy` | Banned words, dot joins and word caps have no accepted debt. |
+| `skills` | Skill frontmatter, links and routers remain valid. |
 
-Rules whose source tree is an expected future-wave subject can print `PENDING` with the absent path; required ledgers such as [`tests/journeys.json`](../../tests/journeys.json) and `.claude/skills/` fail when missing.
-
-
-**`crates/xtask` is exempt from the two source-scanning rules** because it holds their patterns: the SQL keyword table and the listener patterns are string literals in this crate, so scanning the runner with its own rules would report the rules themselves. It is one named directory, it ships in no artifact, and it opens no socket. Every rule has a unit test with a fixture that **must** be caught — a rule with no demonstrated red is a claim, not a gate.
-
-## The ledgers
-
-Two files under [`contracts/ledgers/`](../../contracts/ledgers), both down-only, both checked by the `ledgers` step in every profile:
-
-| Ledger | Holds |
-| --- | --- |
-| `library-size.json` | the prebuilt core's stripped size per ABI. A `null` gates nothing and says so; `x86_64-unknown-linux-gnu` carries the first measured artifact |
-| `query-plans.json` | the query-plan allowlist `crates/domain/tests/read_registry.rs` reads: the statements allowed to scan a big table or sort a paged read, each with its home and reason, and the scan floor |
-
-No ledger holds a wall-clock number. `gate-budgets.json`, `compile-time.json`, `call-budget.json` and `search-budget.json` were removed by the owner's ruling of 2026-11-04 (see [The profiles](#the-profiles)).
-
-The base copy is read with `git show <merge-base>:<path>`, and "the base has no such file" means the entry is new and passes — without that fallback the very commit that introduces a ledger could not pass its own gate. A number that rose is a finding, and so is a number that was **removed**, because deleting a ceiling is the widest possible widen.
-
-**There is no waiver, deviation or override path here, and adding one is not how a number moves**: a waiver added before the first widen is asked for is an invitation. `ledger.rs`'s `a_risen_number_is_a_finding` fails a raise against an existing base copy.
-
-**A gate run never writes a ledger.** A ratchet that records whatever the last run cost is a log.
+The query-plan allowlist is [contracts/query-plan-allowlist.json](../../contracts/query-plan-allowlist.json), read by domain tests. It has no exceptions today. There are no generic measurement ledgers.
 
 ## Why `--workspace --test` and not `-p`
 

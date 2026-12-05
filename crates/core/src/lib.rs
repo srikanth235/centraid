@@ -73,6 +73,7 @@ pub mod originals;
 /// the status the shell draws, and the doors beside the pass. See
 /// `phone.proto`.
 pub mod phone;
+pub mod protocol;
 pub mod rooms;
 pub mod screens;
 /// THE SHELL'S OWN CATALOGUE (#1135): the reads that are no one app's, named in

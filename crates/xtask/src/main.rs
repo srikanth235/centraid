@@ -21,7 +21,6 @@ mod assist_drift;
 mod ci;
 mod copy_rules;
 mod ddl_rules;
-mod design_approve;
 mod design_boards;
 #[cfg(test)]
 mod design_checks;
@@ -33,8 +32,6 @@ mod design_words;
 mod dev_paths;
 mod doc_links;
 mod gate;
-mod journey_rules;
-mod ledger;
 mod lists;
 mod model_pin;
 mod native_parity;
@@ -68,10 +65,7 @@ enum Command {
         /// Which profile to run.
         #[arg(long, value_enum)]
         profile: Profile,
-        /// Run only one step of the profile, by name — or one of the four
-        /// device lanes, which narrows the run to `device-lanes`. A name that
-        /// matches nothing is an error, never an empty run that reports PASS
-        /// over zero steps (#1020, D-1020-G4).
+        /// Run only one named step. An unknown name fails.
         #[arg(long)]
         lane: Option<String>,
     },
@@ -109,15 +103,14 @@ enum Command {
     },
     /// Generate every design artifact from `design/tokens.toml` (#1173): the
     /// iOS Swift tables and colour sets, the Android Kotlin tables and
-    /// resources, the kit's words, the fonts, the two sites' token sheet and
+    /// resources, the kit's words, the fonts, the home site's token sheet and
     /// every dark mockup (`design/mockups/XDark.dc.html`, from its light screen).
     /// With `--check`, regenerate into memory and fail listing every file that
     /// differs, and every authored site file that names a face, theme or
-    /// custom property the sheet does not have, and every light board whose
-    /// hash differs from `design/mockups/APPROVED.toml` (once that file exists).
+    /// custom property the sheet does not have.
     /// The gate's `design` step is that check. `--check --render` also loads
     /// every light board in headless Chrome (the gate's `design-render` step);
-    /// `--approve` records boards' hashes; `render` draws boards to PNGs.
+    /// `render` draws boards to PNGs.
     #[command(args_conflicts_with_subcommands = true)]
     Design {
         #[command(subcommand)]
@@ -129,9 +122,6 @@ enum Command {
         /// header or band controls, a sheet off the frame, clipped text or a band off the foot.
         #[arg(long, requires = "check")]
         render: bool,
-        /// Record the SHA-256 of these light boards in `design/mockups/APPROVED.toml`.
-        #[arg(long, num_args = 1.., value_name = "NAME", conflicts_with_all = ["check", "render"])]
-        approve: Vec<String>,
     },
     /// Write the lists the gateway and the phone must agree on (#1191, L1): the `edge_shape` seed
     /// the vault's trigger test holds against, generated from the schema. `--check` compares.
@@ -252,7 +242,6 @@ fn run_design(
     action: Option<DesignAction>,
     check: bool,
     render: bool,
-    approve: &[String],
 ) -> anyhow::Result<()> {
     if let Some(DesignAction::Render { only }) = action {
         let written = design_render::render(root, &only)?;
@@ -260,14 +249,6 @@ fn run_design(
             println!("{}", path.display());
         }
         eprintln!("design render: {} board(s)", written.len());
-        return Ok(());
-    }
-    if !approve.is_empty() {
-        design_approve::approve(root, approve)?;
-        eprintln!(
-            "design: {} board(s) approved in design/mockups/APPROVED.toml",
-            approve.len()
-        );
         return Ok(());
     }
     let generated = design_emit::run(root, check);
@@ -282,7 +263,7 @@ fn run_design(
 
 #[derive(Subcommand)]
 enum RulesCommand {
-    /// Copy ratchet gate over Rust string catalogues and copy/*.json.
+    /// Copy lint over Rust string catalogues and copy/*.json.
     Copy {
         /// Emit the measured counts as TOML.
         #[arg(long)]
@@ -291,25 +272,19 @@ enum RulesCommand {
         #[arg(long)]
         list: bool,
     },
-    /// Check the journey ledger (`tests/journeys.json`).
-    Journeys,
     /// Check `.claude/skills/*/SKILL.md` frontmatter, links and router tables.
     Skills,
 }
 
-/// The four profiles, in ascending cost. Each is a superset of the one before.
+/// The gate profiles.
 #[derive(Copy, Clone, Eq, PartialEq, ValueEnum)]
 pub enum Profile {
-    /// The edit-run loop: format, lint, test, structural rules, ledgers.
+    /// The edit-run loop: format, lint, test and structural rules.
     Local,
-    /// What every pull request must satisfy. `local` plus supply chain, a
-    /// release build, and the documentation-site build.
+    /// Full workspace checks, supply chain, release FFI and site builds.
     Pr,
-    /// `pr` plus the deeper simulation sweep, the display-bound e2e runs and
-    /// the device lanes.
+    /// `pr` plus the backup volume sweep.
     Nightly,
-    /// `nightly` plus the restore drill and the VPS smoke.
-    Release,
     /// The Kotlin/Gradle JVM suite: `:core:jvmTest` — a real ABI round trip
     /// against the real cdylib — and the generated-artifact
     /// drift check. NOT a superset of any other profile and not charged to
@@ -323,7 +298,6 @@ impl Profile {
             Profile::Local => "local",
             Profile::Pr => "pr",
             Profile::Nightly => "nightly",
-            Profile::Release => "release",
             Profile::MobileJvm => "mobile-jvm",
         }
     }
@@ -336,7 +310,7 @@ impl Profile {
 /// COMPILED — and wave 3's lanes share one `CARGO_TARGET_DIR` because disk is
 /// tight, so the cached binary belonged to whichever worktree compiled it last
 /// and every path-based rule scanned THAT worktree. `sql-confinement`,
-/// `no-listening-socket`, `abi-five-symbols` and `commonmain-no-platform-import` are all
+/// `no-listening-socket` and `commonmain-no-platform-import` are all
 /// path-based, and the failure direction is **reports clean**, which is the
 /// worst one: two lanes saw three different answers from the same command in
 /// the same tree (#1020 wave 3, lane E finding 8 and lane F finding 1).
@@ -435,13 +409,6 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            Some(RulesCommand::Journeys) => match journey_rules::run_cli(&root) {
-                Ok(ok) => ok,
-                Err(error) => {
-                    eprintln!("xtask: {error:#}");
-                    false
-                }
-            },
             Some(RulesCommand::Skills) => match skill_rules::run_cli(&root) {
                 Ok(ok) => ok,
                 Err(error) => {
@@ -475,8 +442,7 @@ fn main() -> ExitCode {
             action,
             check,
             render,
-            approve,
-        } => match run_design(&root, action, check, render, &approve) {
+        } => match run_design(&root, action, check, render) {
             Ok(()) => true,
             Err(error) => {
                 eprintln!("xtask: {error:#}");

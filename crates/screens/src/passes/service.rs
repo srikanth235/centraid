@@ -276,20 +276,6 @@ impl Service {
                 .window_granted(&granted.window, granted.deadline_ms),
             Some(Fact::Expired(_)) => Vec::new(),
             Some(Fact::NotificationAnswered(_)) | None => Vec::new(),
-            Some(Fact::Held(held)) => {
-                self.conductor.set_held(
-                    held.vaults
-                        .into_iter()
-                        .map(|vault| super::conductor::Held {
-                            vault_id: vault.vault_id,
-                            drainable: vault.drainable,
-                        })
-                        .collect(),
-                );
-                Vec::new()
-            }
-            Some(Fact::Asked(asked)) => wire::pass_asked::Ask::try_from(asked.ask)
-                .map_or_else(|_| Vec::new(), |ask| self.ask(ask)),
         }
     }
 

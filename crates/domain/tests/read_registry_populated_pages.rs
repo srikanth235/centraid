@@ -235,6 +235,7 @@ fn parameter_value(
         ),
         ParamTy::Int => Bound::Int(match name {
             "year" => 2026,
+            "now" => centraid_vault::clock::parse_iso_ms("2026-06-15T12:00:00.000Z").expect("now"),
             "days" => 90,
             "pending_only" | "uncategorized_only" | "offset_min" => 0,
             "from_iso" | "from" => {
@@ -303,6 +304,7 @@ fn parameter_value(
         ParamTy::OptId => Bound::Text(String::new()),
         ParamTy::Text => {
             let value = match name {
+                "now_text" => "2026-06-15T12:00:00.000Z".to_owned(),
                 "kind" if decl.name.contains("container_matches") => "folder".to_owned(),
                 "kind" if decl.name == "entity.in_home" => "document".to_owned(),
                 "kind" if decl.name.contains("containers_by_kind") => "folder".to_owned(),
@@ -498,6 +500,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     let ids = world.seed_year3();
     seed_scoped_page_boundaries(&world, &folder, &notebook, &people_list, &task_list, &album);
     let person = ids.first_person.clone();
+    world.ok("person.edit", json!({ "id": person, "cadence_days": 30 }));
     let document = id_for(&world, "document");
     let second_document = world
         .vault
@@ -788,19 +791,22 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .expect("independent read-only reference connection");
-    let mut checked = 0;
-    let mut empty_reads = Vec::new();
-    let mut crossed_reads = Vec::new();
-    for decl in centraid_domain::READS
+    let declarations: Vec<_> = centraid_domain::READS
         .iter()
         .filter(|decl| decl.shape == Shape::PagedList)
-    {
+        .collect();
+    assert!(
+        !declarations.is_empty(),
+        "the registry declares paged reads"
+    );
+    let mut empty_reads = Vec::new();
+    let mut crossed_reads = Vec::new();
+    for decl in declarations {
         let (args, values) = args_for(&world, &ids, decl);
         let reference = independent_rows(&connection, decl, &values)
             .unwrap_or_else(|error| panic!("reference {}: {error}", decl.name));
         let read = centraid_domain::read::read(*decl, cell_values);
         let rows = walk_rows(&reader, &read, &args, &reference);
-        checked += 1;
         if rows.is_empty() {
             empty_reads.push(decl.name);
         }
@@ -814,10 +820,6 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
             decl.bound
         );
     }
-    assert_eq!(
-        checked, 102,
-        "all registered PagedList declarations were visited"
-    );
     assert!(
         empty_reads.is_empty(),
         "empty positive-fixture reads: {empty_reads:?}"

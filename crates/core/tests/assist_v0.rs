@@ -75,7 +75,6 @@ fn v0_locker_scope_is_rejected_on_start_and_suggest() {
         sample
             .assist(Ask::Suggest(wire::AssistSuggestRequest {
                 app: "locker".to_owned(),
-                tz: "UTC".to_owned(),
             }))
             .is_err()
     );

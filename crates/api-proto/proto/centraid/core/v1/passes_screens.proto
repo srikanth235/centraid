@@ -15,14 +15,16 @@ import "centraid/core/v1/notify_screens.proto";
 // ---------------------------------------------------------------------------
 
 message ShellFact {
+  reserved 5;
+  reserved "asked";
+  reserved 4;
+  reserved "held";
   reserved 6, 7;
   reserved "settled", "drained";
   oneof fact {
     LinkChanged link = 1;
     WindowGranted window = 2;
     WindowExpired expired = 3;
-    VaultsHeld held = 4;
-    PassAsked asked = 5;
     // The member pressed a notification's button or tapped it (#1173,
     // `notify_screens.proto`).
     NotificationAnswered notification_answered = 8;

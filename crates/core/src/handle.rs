@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use crate::protocol::session::{RequestKind, Session};
 use centraid_api_proto::core_v1 as wire;
-use centraid_protocol::session::{RequestKind, Session};
 use centraid_vault::Vault;
 use centraid_vault::commands::Registry;
 
@@ -1346,7 +1346,7 @@ impl HandleState {
                 self.lock_cancelled().push(request_id);
                 Ok(())
             }
-            Err(centraid_protocol::ProtocolError::NotCancellable(_)) => {
+            Err(crate::protocol::ProtocolError::NotCancellable(_)) => {
                 Err(CoreError::NotCancellable { request_id })
             }
             Err(other) => Err(other.into()),
@@ -4028,15 +4028,8 @@ impl HandleState {
             .collect()
     }
 
-    fn hello(&self, peer: &wire::Hello) -> wire::Hello {
-        // The handshake's JUDGEMENT is lane C's; the core's answer is what this
-        // build is. Judging here too would be two places that can disagree.
-        let _ = peer;
-        let mut hello = centraid_protocol::local_hello(env!("CARGO_PKG_VERSION"), CAPABILITIES);
-        // WHAT THIS BUILD IS, on the first message (#1020 wave 3, lane E
-        // finding 3). Filled here rather than in `local_hello` because the
-        // identity is the CORE's, and `crates/protocol` is linked into more
-        // than one artifact.
+    fn hello(&self, _peer: &wire::Hello) -> wire::Hello {
+        let mut hello = crate::protocol::local_hello(env!("CARGO_PKG_VERSION"), CAPABILITIES);
         hello.identity = Some(crate::identity::ArtifactIdentity::current().to_wire());
         hello
     }
@@ -5239,8 +5232,8 @@ mod tests {
         else {
             panic!("a hello comes back");
         };
-        assert_eq!(answer.schema_version, centraid_protocol::SCHEMA_VERSION);
-        assert_eq!(answer.min_supported, centraid_protocol::MIN_SUPPORTED);
+        assert_eq!(answer.schema_version, crate::protocol::SCHEMA_VERSION);
+        assert_eq!(answer.min_supported, crate::protocol::MIN_SUPPORTED);
         assert!(!answer.product_version.is_empty());
 
         // AND WHAT ARTIFACT IT IS (#1020 Artifacts, D-1020-G2; wave 3 lane E

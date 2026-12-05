@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.view.HapticFeedbackConstants
@@ -14,14 +13,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.health.connect.client.PermissionController
-import androidx.core.content.FileProvider
 import androidx.activity.result.IntentSenderRequest
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import centraid.core.v1.BytesPicked
 import centraid.core.v1.CodeScanned
 import centraid.core.v1.EffectDone
 import centraid.core.v1.EffectFailed
@@ -39,7 +36,6 @@ import centraid.core.v1.ShellPhotoDelete
 import centraid.core.v1.ShellPhotoDeleted
 import centraid.core.v1.ShellOpenScreen
 import android.provider.MediaStore
-import dev.centraid.android.backup.LibraryRefs
 import dev.centraid.android.backup.LibraryDeletion
 import centraid.core.v1.OwnerCheck
 import centraid.core.v1.OwnerChecked
@@ -58,7 +54,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import okio.ByteString.Companion.toByteString
 
 internal fun performOpenScreenEffect(
     requested: ShellOpenScreen,
@@ -245,12 +240,6 @@ internal fun HostScreenEffects(
                     effect.export_originals != null ->
                         effectAttempt { performExportOriginals(context, session.core, effect.export_originals!!) }
                             .getOrElse { failed(EffectReason.FAILED) }
-                    effect.pick_bytes != null && effect.pick_bytes!!.folder ->
-                        pickFolder(context, pickingFolder.ask { folderPicker.launch(null) }, effect.pick_bytes!!.accept, limitsOf(effect.pick_bytes!!))
-                    effect.pick_bytes != null && effect.pick_bytes!!.multiple ->
-                        pickMany(context, pickingMany.ask { manyPicker.launch(pickerTypes(effect.pick_bytes!!.accept)) }, limitsOf(effect.pick_bytes!!))
-                    effect.pick_bytes != null ->
-                        pickBytes(context, picking.ask { picker.launch(pickerTypes(effect.pick_bytes!!.accept)) }, limitsOf(effect.pick_bytes!!))
                     effect.save_file != null -> {
                         val file = effect.save_file!!
                         saveFile(context, file, saving.ask { saver.launch(file.name) })
@@ -332,8 +321,6 @@ private object SaveSheet {
     val ask = PendingUiAsk<android.net.Uri?>()
 }
 
-
-private fun limitsOf(pick: centraid.core.v1.PickBytes) = PickLimits(perFile = pick.max_bytes, total = pick.max_total_bytes)
 
 private suspend fun saveRoomFile(context: Context, file: centraid.core.v1.ShellSaveFile, uri: android.net.Uri?): ShellEffectResult {
     uri ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
@@ -456,28 +443,6 @@ private suspend fun deletePhotos(
         LibraryDeletion.VerifiedDelete.Changed -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
         LibraryDeletion.VerifiedDelete.Cancelled -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
         LibraryDeletion.VerifiedDelete.Failed -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
-    }
-}
-
-/**
- * `PickBytes`: the chosen document's bytes, handed to Rust and kept nowhere here; a dismissal is a cancel.
- * A file over the importer's ceiling is not read: it answers `too_large`.
- */
-private suspend fun pickBytes(context: Context, uri: android.net.Uri?, limits: PickLimits): EffectResult {
-    uri ?: return EffectResult(bytes_picked = BytesPicked(cancelled = true))
-    return withContext(Dispatchers.IO) {
-        runCatching {
-            val resolver = context.contentResolver
-            val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            }.orEmpty()
-            when (val read = limits.read(context, uri)) {
-                is PickLimits.Read.Bytes ->
-                    EffectResult(bytes_picked = BytesPicked(name = name, media_type = resolver.getType(uri).orEmpty(), content = read.bytes.toByteString()))
-                PickLimits.Read.TooLarge -> failed(EffectReason.TOO_LARGE)
-                PickLimits.Read.Unreadable -> failed(EffectReason.UNREADABLE)
-            }
-        }.getOrElse { failed(EffectReason.UNREADABLE) }
     }
 }
 

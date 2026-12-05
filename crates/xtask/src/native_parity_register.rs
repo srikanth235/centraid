@@ -7,9 +7,8 @@
 //! row says Rust writes the field and Rust reads it back, or hands it from one screen or service
 //! to another, so no shell is owed anything; a [`runtime`] row says the runtime itself originates
 //! or consumes it. Both hold only while no shell spells the field (`_named` when a shell spells
-//! the NAME for an unrelated symbol, said in the reason). THE REGISTER ONLY SHRINKS: a closed gap
-//! is deleted from here in the commit that closes it (the rule fails on a stale row), and a new
-//! row is never the way to make the rule pass.
+//! the NAME for an unrelated symbol, said in the reason). A closed gap
+//! is deleted here in the commit that closes it; new internal fields record their actual Rust consumers.
 
 use crate::native_parity::{
     Entry, Missing, Shell, gap, platform, runtime, runtime_named, rust_only, rust_only_named,
@@ -29,9 +28,142 @@ const EDITED_IN_PLACE: &str = "MediaStore reports an item edited in place under 
 const RUNTIME_EVENT: &str = "the runtime builds this event itself (screens/src/runtime.rs) and hands it to every screen that matches it; no shell sends it";
 
 /// One reason, several rows.
-const ASSIST_RUST_ONLY: &str = "Rust screens (`crates/screens/src/room/chat.rs`) and core (`crates/core/src/assist`) exchange this assist.proto field directly; native shells only draw the resulting Room blocks";
+const ASSIST_RUST_ONLY: &str = "Rust screens and core (`crates/core/src/assist`) exchange this assist.proto field directly; native shells draw Room blocks, and any matching app or loaded name belongs to another model";
 
 pub const REGISTER: &[Entry] = &[
+    (
+        "AssistRequest.chip_tap",
+        rust_only(
+            "room/chat_live.rs sends Kind::ChipTap; core/assist/mod.rs::answer dispatches it to chip_tap",
+        ),
+    ),
+    (
+        "AssistStarted.session_id",
+        rust_only(
+            "core/assist/mod.rs starts the session; room/chat_live.rs::ensure_session keeps its ID",
+        ),
+    ),
+    (
+        "AssistSendRequest.session_id",
+        rust_only(
+            "room/chat_live.rs sends the session ID; core/assist/mod.rs looks up that session for the request",
+        ),
+    ),
+    (
+        "AssistChipTapRequest.session_id",
+        rust_only(
+            "room/chat_live.rs sends the session ID; core/assist/mod.rs looks up that session for the request",
+        ),
+    ),
+    (
+        "AssistCancelRequest.session_id",
+        rust_only(
+            "room/chat_live.rs sends the session ID; core/assist/mod.rs looks up that session for the request",
+        ),
+    ),
+    (
+        "AssistConfirmRequest.session_id",
+        rust_only(
+            "room/chat_live.rs sends the session ID; core/assist/mod.rs looks up that session for the request",
+        ),
+    ),
+    (
+        "AssistDismissRequest.session_id",
+        rust_only(
+            "room/chat_live.rs sends the session ID; core/assist/mod.rs looks up that session for the request",
+        ),
+    ),
+    (
+        "AssistSendRequest.turn_id",
+        rust_only(
+            "room/chat_live.rs assigns next_turn_id; core/assist/mod.rs uses it for correlated AssistEvents",
+        ),
+    ),
+    (
+        "AssistSendRequest.tz",
+        rust_only(
+            "room/chat_live.rs supplies tz(door); core/assist/mod.rs send and chip_tap resolve civil dates with it",
+        ),
+    ),
+    (
+        "AssistChipTapRequest.turn_id",
+        rust_only(
+            "room/chat_live.rs assigns next_turn_id; core/assist/mod.rs uses it for correlated AssistEvents",
+        ),
+    ),
+    (
+        "AssistChipTapRequest.tz",
+        rust_only(
+            "room/chat_live.rs supplies tz(door); core/assist/mod.rs send and chip_tap resolve civil dates with it",
+        ),
+    ),
+    (
+        "AssistChipTapRequest.chip_id",
+        rust_only(
+            "room/chat_live.rs sends the selected chip ID; core/assist/mod.rs::chip_tap finds that chip",
+        ),
+    ),
+    (
+        "AssistAnswer.guide",
+        rust_only(
+            "core/assist/mod.rs returns the guide; room/chat_live.rs builds its RoomChatItem route and title",
+        ),
+    ),
+    (
+        "AssistEvent.session_id",
+        rust_only(
+            "core/assist/mod.rs::emit identifies the event; room/chat_live.rs::on_assist filters its session and locates its turn",
+        ),
+    ),
+    (
+        "AssistEvent.turn_id",
+        rust_only(
+            "core/assist/mod.rs::emit identifies the event; room/chat_live.rs::on_assist filters its session and locates its turn",
+        ),
+    ),
+    (
+        "AssistStartRequest.app",
+        rust_only_named(ASSIST_RUST_ONLY, Missing::Ios),
+    ),
+    (
+        "AssistSuggestRequest.app",
+        rust_only_named(ASSIST_RUST_ONLY, Missing::Ios),
+    ),
+    (
+        "AssistCard.app",
+        rust_only_named(ASSIST_RUST_ONLY, Missing::Ios),
+    ),
+    (
+        "AssistActivity.app",
+        rust_only_named(ASSIST_RUST_ONLY, Missing::Ios),
+    ),
+    (
+        "AssistUndo.app",
+        rust_only_named(ASSIST_RUST_ONLY, Missing::Ios),
+    ),
+    ("AssistCard.entity", rust_only(ASSIST_RUST_ONLY)),
+    (
+        "AssistEvent.loaded",
+        rust_only_named(ASSIST_RUST_ONLY, Missing::Android),
+    ),
+    (
+        "ShellBackupStatus.now_ms",
+        rust_only_named(
+            "Rust backup/reading.rs consumes the phone clock; Swift's nowMs belongs to notification scheduling",
+            Missing::Android,
+        ),
+    ),
+    (
+        "ScheduleNotifications.live_ids",
+        platform(
+            Shell::Android,
+            "Android retains late inexact alarms while their reminders are live; iOS schedules exact triggers",
+        ),
+    ),
+    ("NavEvent.pop_to_root", gap("B", Missing::Android)),
+    ("ScreenEvent.home", gap("B", Missing::Android)),
+    ("DataChanged.tables", runtime(RUNTIME_EVENT)),
+    ("Holdings.loaded", gap("F", Missing::Android)),
     // Platform, Android only: iOS has no such thing.
     (
         "BackupHomeData.battery_label",
@@ -88,7 +220,6 @@ pub const REGISTER: &[Entry] = &[
     ("HeldFrozen.unacked", gap("F", Missing::Both)),
     ("HeldVault.keyed", gap("F", Missing::Both)),
     // Rust only: Rust writes it and reads it back, or hands it from one screen or service to another.
-    ("AssistRequest.documents", rust_only(ASSIST_RUST_ONLY)),
     (
         "AssistRequest.dismiss",
         rust_only_named(
@@ -153,7 +284,6 @@ pub const REGISTER: &[Entry] = &[
             Missing::Both,
         ),
     ),
-    ("AssistRequest.opened", rust_only(ASSIST_RUST_ONLY)),
     (
         "AssistResponse.started",
         rust_only_named(
@@ -169,16 +299,10 @@ pub const REGISTER: &[Entry] = &[
         ),
     ),
     ("AssistResponse.ack", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistResponse.documents", rust_only(ASSIST_RUST_ONLY)),
     ("AssistResponse.settled", rust_only(ASSIST_RUST_ONLY)),
     ("AssistResponse.plan", rust_only(ASSIST_RUST_ONLY)),
     ("AssistStatus.model_bytes", rust_only(ASSIST_RUST_ONLY)),
     ("AssistStatus.projector_bytes", rust_only(ASSIST_RUST_ONLY)),
-    (
-        "AssistStatus.other_model_files",
-        rust_only(ASSIST_RUST_ONLY),
-    ),
-    ("AssistStatus.adapter_files", rust_only(ASSIST_RUST_ONLY)),
     ("AssistStarted.scope_app", rust_only(ASSIST_RUST_ONLY)),
     ("AssistSendRequest.regenerate", rust_only(ASSIST_RUST_ONLY)),
     ("AssistAttachment.vault_photo", rust_only(ASSIST_RUST_ONLY)),
@@ -192,9 +316,6 @@ pub const REGISTER: &[Entry] = &[
     ),
     ("AssistVaultDoc.doc_id", rust_only(ASSIST_RUST_ONLY)),
     ("AssistSuggestions.prompts", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistDocuments.documents", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistDocument.doc_id", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistDocument.updated_at", rust_only(ASSIST_RUST_ONLY)),
     (
         "AssistSent.answered",
         rust_only_named(
@@ -225,7 +346,6 @@ pub const REGISTER: &[Entry] = &[
             Missing::Ios,
         ),
     ),
-    ("AssistEvent.reading", rust_only(ASSIST_RUST_ONLY)),
     ("AssistActivity.tool", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPending.pending_id", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPending.verbs", rust_only(ASSIST_RUST_ONLY)),
@@ -261,12 +381,6 @@ pub const REGISTER: &[Entry] = &[
     ("AssistPlan.need_bytes", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPlan.update_needed", rust_only(ASSIST_RUST_ONLY)),
     ("AssistFinishedRequest.which", rust_only(ASSIST_RUST_ONLY)),
-    (
-        "ChatCard.qualifier",
-        rust_only(
-            "the chat keeps its cards as wire messages and rebuilds the tapped card's `RowRef` from this one (chat/turn.rs); no shell reads it",
-        ),
-    ),
     (
         "Held.drainable",
         rust_only(

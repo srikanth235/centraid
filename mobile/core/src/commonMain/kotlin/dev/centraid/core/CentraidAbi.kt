@@ -1,21 +1,5 @@
 package dev.centraid.core
 
-/**
- * The five functions, as Kotlin sees them (#1020, D-1020-E2).
- *
- * **Bytes in, bytes out, nothing retained.** An implementation hands back a
- * Kotlin [ByteArray] that it has already copied out of the library's buffer and
- * already released with `centraid_free`. That is the whole reason this
- * interface exists rather than `CentraidCore` calling JNA and cinterop
- * directly: `free`-for-every-buffer is one rule with two spellings, and a rule
- * with two spellings is a rule that is obeyed in one place.
- *
- * `CONTRACT.md` clause 1 and clause 2 in Kotlin terms:
- *   * inputs are borrowed for the call, so a [ByteArray] argument may be
- *     reused, garbage-collected or re-pinned the moment the call returns;
- *   * outputs are **copies**, so nothing here holds a pointer past a call and
- *     there is no `Cleaner`, no finalizer and no `Data(bytesNoCopy:)`.
- */
 internal interface CentraidAbi {
     /** `centraid_call`. Synchronous, reentrant, and never on the UI thread. */
     fun call(request: ByteArray): AbiAnswer
@@ -26,14 +10,6 @@ internal interface CentraidAbi {
     /** `centraid_close`. Idempotent on this side: the pointer is nulled here. */
     fun close(): CoreStatus
 
-    /**
-     * Buffers this binding was handed, and buffers it released. Equal, always.
-     *
-     * `crates/core-ffi` exposes no allocation counter, so this counts the
-     * binding's own obligation rather than the library's heap — which is the
-     * half a shell can actually get wrong. The gap is a finding
-     * (`contracts/handoff/E/findings.md`) with the patch that would close it.
-     */
     val accounting: AbiAccounting
 }
 

@@ -653,25 +653,6 @@ public class CentraidCore private constructor(
 
         public const val PRODUCT_VERSION: String = "1.0.0-alpha.0"
 
-        /**
-         * THE IDENTITY IS NOT ON THE WIRE YET.
-         *
-         * `crates/centraid/src/identity.rs` says, in its own header, that when
-         * `crates/core-ffi` is on the umbrella the module moves to
-         * `crates/core` and "`open`'s handshake response carries an
-         * `ArtifactIdentity` with these three field names, which is the
-         * contract lane E's KMP side asserts against". `crates/core-ffi` IS on
-         * the umbrella and the move has not happened: `Hello` carries
-         * `schema_version`, `min_supported`, `product_version` and
-         * `capabilities`, and no digest.
-         *
-         * So this reads what is there and reports `dev` for the digest, which
-         * routes every released shell into [IdentityVerdict.Stale] with a
-         * message naming the gap — never into a silent pass.
-         * `contracts/handoff/E/findings.md` carries the proposed patch
-         * (`ArtifactIdentity identity = 5;` on `Hello`, a fresh field number,
-         * which `buf breaking` admits).
-         */
         internal fun identityOf(hello: Hello): ArtifactIdentity = ArtifactIdentity(
             gitSha = ArtifactIdentity.DEV,
             digest = ArtifactIdentity.DEV,

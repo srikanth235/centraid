@@ -363,8 +363,6 @@ fn status_response(
         model_bytes,
         vision: vision as i32,
         projector_bytes,
-        other_model_files: Vec::new(),
-        adapter_files: Vec::new(),
     }))
 }
 
@@ -390,8 +388,6 @@ fn refusal_response(
         );
     }
     response(wire::assist_response::Kind::Sent(wire::AssistSent {
-        session_id,
-        turn_id,
         outcome: Some(wire::assist_sent::Outcome::Refused(refusal)),
         thread_id: saved.map_or_else(String::new, |s| s.thread_id.clone()),
         thread_title: saved.map_or_else(String::new, |s| s.title.clone()),
@@ -399,14 +395,12 @@ fn refusal_response(
 }
 
 fn settled_response(
-    session_id: u64,
     pending_id: &str,
     outcome: wire::AssistSettleOutcome,
     line: String,
     undo: Vec<wire::AssistUndo>,
 ) -> wire::AssistResponse {
     response(wire::assist_response::Kind::Settled(wire::AssistSettled {
-        session_id,
         pending_id: pending_id.to_owned(),
         outcome: outcome as i32,
         line,
@@ -529,57 +523,10 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 .map_err(invalid)?;
             Ok(response(wire::assist_response::Kind::Plan(plan)))
         }
-        K::Opened(asked) => {
-            let plan = hub.files.opened(&asked.models_dir, hub.turn_running());
-            Ok(response(wire::assist_response::Kind::Plan(plan)))
-        }
-        K::Documents(asked) => {
-            let limit = if asked.limit == 0 {
-                50
-            } else {
-                asked.limit.min(200)
-            };
-            let listed =
-                handle.with_vault(|vault| Ok(vault.attachable_documents(limit as usize)?))?;
-            Ok(response(wire::assist_response::Kind::Documents(
-                wire::AssistDocuments {
-                    documents: listed
-                        .into_iter()
-                        .map(|document| wire::AssistDocument {
-                            doc_id: document.document_id,
-                            title: document.title,
-                            media_type: document.media_type,
-                            updated_at: document.updated_at,
-                        })
-                        .collect(),
-                },
-            )))
-        }
         K::Cancel(asked) => {
             if let Some(slot) = hub.slot(asked.session_id) {
                 locked(&slot.cancel).cancel();
             }
-            Ok(response(wire::assist_response::Kind::Ack(
-                wire::AssistAck {},
-            )))
-        }
-        K::Clear(asked) => {
-            let slot = hub
-                .slot(asked.session_id)
-                .ok_or_else(|| invalid("no such chat"))?;
-            locked(&slot.cancel).cancel();
-            let mut state = locked(&slot.state);
-            let scope = state.scope_app.clone();
-            *state = SessionState {
-                scope_app: scope,
-                ..SessionState::default()
-            };
-            locked(&slot.last_chips).clear();
-            *locked(&slot.last_pending_wire) = None;
-            *locked(&slot.thread) = None;
-            slot.last_saved.store(false, Ordering::SeqCst);
-            locked(&slot.last_attachments).clear();
-            *locked(&slot.cancel) = CancelFlag::new();
             Ok(response(wire::assist_response::Kind::Ack(
                 wire::AssistAck {},
             )))
@@ -623,11 +570,7 @@ fn send_detached(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wir
         }
     });
     Ok(response(wire::assist_response::Kind::Sent(
-        wire::AssistSent {
-            session_id,
-            turn_id,
-            ..wire::AssistSent::default()
-        },
+        wire::AssistSent::default(),
     )))
 }
 
@@ -914,8 +857,6 @@ fn send(
             );
             Ok(response(wire::assist_response::Kind::Sent(
                 wire::AssistSent {
-                    session_id,
-                    turn_id,
                     outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(wire_answer))),
                     thread_id: saved
                         .as_ref()
@@ -1102,8 +1043,6 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
     );
     Ok(response(wire::assist_response::Kind::Sent(
         wire::AssistSent {
-            session_id,
-            turn_id,
             outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(wire_answer))),
             thread_id: locked(&slot.thread).clone().unwrap_or_default(),
             thread_title: String::new(),
@@ -1129,7 +1068,6 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
     };
     let Some(proposal) = proposal else {
         return Ok(settled_response(
-            asked.session_id,
             &asked.pending_id,
             wire::AssistSettleOutcome::NothingWaiting,
             "Nothing waiting.".to_owned(),
@@ -1191,7 +1129,6 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
     }
 
     Ok(settled_response(
-        asked.session_id,
         &asked.pending_id,
         wire_outcome,
         line,
@@ -1244,7 +1181,6 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
         )
     };
     Ok(settled_response(
-        asked.session_id,
         &asked.pending_id,
         outcome,
         line,
