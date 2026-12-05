@@ -176,7 +176,7 @@ mod tests {
         assert!(assert_sealed_cell("password", Some("lk1:hunter2")).is_err());
 
         use base64::Engine as _;
-        let body = base64::engine::general_purpose::STANDARD.encode([0_u8; 36]);
+        let body = base64::engine::general_purpose::STANDARD.encode([0_u8; 48]);
         assert!(assert_sealed_cell("password", Some(&format!("lk1:{body}"))).is_ok());
     }
 }

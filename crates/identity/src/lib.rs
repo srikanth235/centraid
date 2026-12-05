@@ -29,10 +29,12 @@
 //! that is not pinned by a published specification is `blake3`.
 
 pub mod derive;
+pub mod keybag;
 pub mod phrase;
 pub mod safety_number;
 
 pub use derive::{DeriveError, LockerKey, VaultIdentityKey, VaultKeys, VaultMint, VaultRootKey};
+pub use keybag::{EpochKeyEntry, KeyBag, KeyBagError, KeySlot, KeySlotKind, VaultMaster};
 pub use phrase::{PhraseError, RecoveryPhrase, Seed};
 pub use safety_number::{
     SAFETY_NUMBER_DIGITS, SAFETY_NUMBER_GROUP, SafetyNumber, safety_number, safety_number_of_bytes,

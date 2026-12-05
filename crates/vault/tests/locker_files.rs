@@ -43,7 +43,7 @@ fn vector_seal() -> Vec<u8> {
         16,
         move || {
             at += 1;
-            [at; 12]
+            [at; 24]
         },
     )
     .expect("seals");

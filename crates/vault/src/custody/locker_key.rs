@@ -21,8 +21,8 @@
 //! plaintext, so a locked Locker can list and search — which is the whole
 //! reason Locker is usable on a phone in airplane mode.
 //!
-//! Wire form `lk1:<base64(nonce ‖ ct ‖ tag)>`, AES-256-GCM, a fresh random
-//! 96-bit nonce per value, **AAD = `lk1\x1f<rowId>‖<keyId>`**. The `keyId` half is as
+//! Wire form `lk1:<base64(nonce ‖ ct ‖ tag)>`, XChaCha20-Poly1305, a fresh random
+//! 192-bit nonce per value, **AAD = `lk1\x1f<rowId>‖<keyId>`**. The `keyId` half is as
 //! load-bearing as the row half: a ciphertext is unopenable under a generation
 //! it was not sealed with, so a mismatch is a *distinguishable* refusal rather
 //! than a corrupt secret.
@@ -42,10 +42,10 @@
 //! that let one live row stand beside retired ones went with rotation
 //! (R-1047-D1, R-1047-D2). The live generation is the row.
 
-use aes_gcm::aead::{Aead, Payload};
-use aes_gcm::{Aes256Gcm, KeyInit};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use chacha20poly1305::aead::{Aead, Payload};
+use chacha20poly1305::{KeyInit, XChaCha20Poly1305};
 use rusqlite::OptionalExtension;
 
 /// `K` is 32 bytes. Anything else is not a Locker key.
@@ -54,7 +54,7 @@ pub const LOCKER_KEY_BYTES: usize = 32;
 /// Wire prefix of a value encrypted under `K`.
 pub const LOCKER_CIPHERTEXT_PREFIX: &str = "lk1:";
 
-const NONCE_BYTES: usize = 12;
+const NONCE_BYTES: usize = 24;
 const TAG_BYTES: usize = 16;
 
 /// Which columns of which physical table hold ciphertext under `K`.
@@ -173,11 +173,11 @@ pub fn is_locker_ciphertext(value: &str) -> bool {
         .is_ok_and(|bytes| bytes.len() >= NONCE_BYTES + TAG_BYTES)
 }
 
-fn cipher_for(key: &[u8]) -> Result<Aes256Gcm> {
+fn cipher_for(key: &[u8]) -> Result<XChaCha20Poly1305> {
     if key.len() != LOCKER_KEY_BYTES {
         return Err(LockerKeyError::KeyLength(key.len()));
     }
-    Aes256Gcm::new_from_slice(key).map_err(|_| LockerKeyError::KeyLength(key.len()))
+    XChaCha20Poly1305::new_from_slice(key).map_err(|_| LockerKeyError::KeyLength(key.len()))
 }
 
 /// Encrypt one secret under `K`. Fresh nonce every call, never derived.

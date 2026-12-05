@@ -211,6 +211,11 @@ redacted_debug!(VaultRootKey, "VaultRootKey");
 redacted_debug!(LockerKey, "LockerKey");
 
 impl VaultIdentityKey {
+    /// Construct from a 32-byte Ed25519 seed (used by [`crate::keybag`]).
+    pub(crate) fn from_seed_bytes(bytes: &[u8; KEY_BYTES]) -> Self {
+        Self(SigningKey::from_bytes(bytes))
+    }
+
     /// The public half: the vault id, and what a gateway knows the vault by.
     pub fn public(&self) -> VerifyingKey {
         self.0.verifying_key()
@@ -223,6 +228,12 @@ impl VaultIdentityKey {
 }
 
 impl VaultRootKey {
+    /// Construct from 32 raw bytes.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; KEY_BYTES]) -> Self {
+        Self(bytes)
+    }
+
     /// The 32 bytes, for the backup keyring that wraps object keys under them.
     pub const fn as_bytes(&self) -> &[u8; KEY_BYTES] {
         &self.0
@@ -230,6 +241,12 @@ impl VaultRootKey {
 }
 
 impl LockerKey {
+    /// Construct from 32 raw bytes.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; KEY_BYTES]) -> Self {
+        Self(bytes)
+    }
+
     /// The 32 bytes, for the Locker session that seals and opens cells.
     pub const fn as_bytes(&self) -> &[u8; KEY_BYTES] {
         &self.0
