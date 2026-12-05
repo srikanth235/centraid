@@ -505,25 +505,15 @@ fn every_prose_field_of_an_item_takes_a_pin_in_its_own_slot() {
         "Ask Lia and Lia"
     );
 
+    // Locker `notes` are sealed under K, so a plaintext notes field cannot be written or scanned.
     let item = w.mint();
-    w.ok(
-        "locker.add_item",
-        json!({ "item_id": &item, "type": "note", "title": "Spare key",
-                "fields": [{ "field_key": "notes", "kind": "text", "value": "Left with [[Lia]]" }],
-                "mentions": pin }),
-    );
-    assert_eq!(rows(&w, &item)[0].0, "notes");
-    assert_eq!(rows(&w, &item)[0].3.as_deref(), Some(lia.as_str()));
-    w.ok(
-        "link.remove_mention",
-        json!({ "source": &item, "target": &lia }),
-    );
-    assert_eq!(
-        w.one::<String>(
-            "SELECT value_text FROM locker_item_field WHERE item_id = ?1 AND field_key = 'notes'",
-            &[&item]
-        ),
-        "Left with Lia"
+    assert!(
+        !w.refused(
+            "locker.add_item",
+            json!({ "item_id": &item, "type": "note", "title": "Spare key",
+                    "fields": [{ "field_key": "notes", "value": "Left with [[Lia]]" }] }),
+        )
+        .is_empty()
     );
     let _ = first;
 }

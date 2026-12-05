@@ -83,9 +83,6 @@ pub(super) fn add_item() -> CommandDefinition {
             field_schema!(),
             r#" },
             "#,
-            crate::commands::mention::pins_property!(),
-            r#",
-            "#,
             arrival::arrived_property!(),
             r#"
           }
@@ -108,7 +105,6 @@ pub(super) fn add_item() -> CommandDefinition {
                 ],
             )?;
             let written = write_all(ctx, &input.item_id, &input.item_type, &fields)?;
-            crate::commands::mention::stage_item_pins(ctx, &input.item_id, Kind::LockerItem)?;
             arrival::record(ctx, &input.item_id, Kind::LockerItem)?;
             Ok(serde_json::json!({
                 "item_id": input.item_id.clone(),
@@ -227,10 +223,7 @@ pub(super) fn edit_item() -> CommandDefinition {
             "fields": { "type": "array", "maxItems": 200, "items": "#,
             field_schema!(),
             r#" },
-            "remove": { "type": "array", "maxItems": 200, "items": { "type": "string", "minLength": 1 } },
-            "#,
-            crate::commands::mention::pins_property!(),
-            r#"
+            "remove": { "type": "array", "maxItems": 200, "items": { "type": "string", "minLength": 1 } }
           }
         }"#
         ),
@@ -263,7 +256,6 @@ pub(super) fn edit_item() -> CommandDefinition {
                 )?;
             }
             let written = write_all(ctx, &input.item_id, &item_type, &fields)?;
-            crate::commands::mention::stage_item_pins(ctx, &input.item_id, Kind::LockerItem)?;
             ctx.touch(&input.item_id)?;
             with_rev(
                 ctx,
@@ -495,8 +487,9 @@ pub(super) fn export() -> CommandDefinition {
                    FROM locker_item_field WHERE item_id = ?1 ORDER BY position, id",
             )?;
             let mut passkeys = ctx.connection().prepare(
-                "SELECT id, rp_id, user_handle, display_name, credential_id, algorithm,
-                        private_key, key_id FROM locker_item_passkey WHERE item_id = ?1 ORDER BY id",
+                "SELECT id, rp_id, rp_name, user_handle, user_name, display_name, credential_id,
+                        algorithm, sign_count, private_key, key_id
+                   FROM locker_item_passkey WHERE item_id = ?1 ORDER BY id",
             )?;
             let rows: Vec<[Option<String>; 9]> = items_statement
                 .query_map([], |row| {
@@ -549,12 +542,15 @@ pub(super) fn export() -> CommandDefinition {
                         Ok(serde_json::json!({
                             "passkey_id": crate::id::get_id(row, 0)?,
                             "rp_id": row.get::<_, String>(1)?,
-                            "user_handle": row.get::<_, Option<String>>(2)?,
-                            "display_name": row.get::<_, Option<String>>(3)?,
-                            "credential_id": row.get::<_, Option<String>>(4)?,
-                            "algorithm": row.get::<_, Option<String>>(5)?,
-                            "private_key": row.get::<_, Option<String>>(6)?,
-                            "key_id": row.get::<_, Option<String>>(7)?,
+                            "rp_name": row.get::<_, Option<String>>(2)?,
+                            "user_handle": row.get::<_, Option<String>>(3)?,
+                            "user_name": row.get::<_, Option<String>>(4)?,
+                            "display_name": row.get::<_, Option<String>>(5)?,
+                            "credential_id": row.get::<_, Option<String>>(6)?,
+                            "algorithm": row.get::<_, Option<String>>(7)?,
+                            "sign_count": row.get::<_, i64>(8)?,
+                            "private_key": row.get::<_, Option<String>>(9)?,
+                            "key_id": row.get::<_, Option<String>>(10)?,
                         }))
                     })?
                     .collect::<rusqlite::Result<_>>()?;

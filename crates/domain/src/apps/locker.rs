@@ -101,8 +101,11 @@ pub struct LockerPasskeyMeta {
     pub id: String,
     pub item_id: String,
     pub rp_id: String,
+    pub rp_name: Option<String>,
     pub user_handle: Option<String>,
+    pub user_name: Option<String>,
     pub display_name: Option<String>,
+    pub sign_count: i64,
     pub created_at: String,
 }
 
@@ -112,8 +115,11 @@ impl LockerPasskeyMeta {
             id: id(row, "id")?,
             item_id: id(row, "item_id")?,
             rp_id: row.get("rp_id")?,
+            rp_name: row.get("rp_name")?,
             user_handle: row.get("user_handle")?,
+            user_name: row.get("user_name")?,
             display_name: row.get("display_name")?,
+            sign_count: row.get("sign_count")?,
             created_at: instant(row, "created_at")?,
         })
     }
@@ -252,7 +258,8 @@ pub const PASSKEYS_OF_ITEM: Read<LockerPasskeyMeta> = read(
     ReadDecl {
         name: "locker.passkeys_of_item",
         shape: Shape::BoundedChild,
-        sql: "SELECT p.id, p.item_id, p.rp_id, p.user_handle, p.display_name, p.created_at \
+        sql: "SELECT p.id, p.item_id, p.rp_id, p.rp_name, p.user_handle, p.user_name, \
+                     p.display_name, p.sign_count, p.created_at \
               FROM locker_item_passkey p JOIN entity e ON e.id = p.item_id \
               WHERE p.item_id = :item_id AND e.deleted_at IS NULL \
               ORDER BY p.id ASC LIMIT 51",

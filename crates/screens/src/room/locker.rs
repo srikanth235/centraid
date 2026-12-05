@@ -957,13 +957,8 @@ impl RoomScreen for LockerDetailRoom {
         let mut own_facts = Vec::new();
         let mut other_facts = Vec::new();
         let mut file_facts = Vec::new();
-        let mut memo = None;
         let mut holds_secret = false;
         for f in &fields {
-            if f.field_key.as_deref() == Some("notes") {
-                memo = f.value_text.clone().filter(|text| !text.trim().is_empty());
-                continue;
-            }
             let own = f.field_key.as_deref().is_some_and(|key| key != "alias");
             let label = if f.field_key.as_deref() == Some("url") {
                 words::item_address(EN)
@@ -1105,14 +1100,6 @@ impl RoomScreen for LockerDetailRoom {
         }
         if !carried.is_empty() {
             blocks_out.push(blocks::inline_facts(carried));
-        }
-
-        if let Some(memo) = memo {
-            blocks_out.push(
-                blocks::section(&mut b.sel, "section/memo", &words::item_memo(EN))
-                    .block(blocks::prose(&memo))
-                    .into_block(),
-            );
         }
 
         if !file_facts.is_empty() {
@@ -1868,29 +1855,12 @@ impl RoomScreen for LockerItemForm {
         if let Some(notes) =
             centraid_vault::commands::locker::schema::built_in(&self.item_type, "notes")
         {
-            if centraid_vault::commands::locker::is_sealed_kind(notes.kind) {
-                entries.push(entry(
-                    b,
-                    &notes,
-                    &words::editor_notes(EN),
-                    wire::RoomTextKind::Paragraph,
-                ));
-            } else {
-                let sheet = super::mention::take(b, notes.key);
-                entries.push(
-                    form::text(
-                        &mut b.sel,
-                        &mut b.ui.fields,
-                        notes.key,
-                        &words::editor_notes(EN),
-                        wire::RoomTextKind::Paragraph,
-                        "",
-                        centraid_vault::commands::locker::PLAIN_VALUE_BUDGET_BYTES,
-                    )
-                    .mentions(sheet)
-                    .build(),
-                );
-            }
+            entries.push(entry(
+                b,
+                &notes,
+                &words::editor_notes(EN),
+                wire::RoomTextKind::Paragraph,
+            ));
         }
         entries.push(
             form::text(
@@ -1947,10 +1917,6 @@ impl RoomScreen for LockerItemForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if super::mention::pick(&mut e.ui.fields, "notes", tag).is_some() {
-            self.dirty = true;
-            return Outcome::default();
-        }
         if tag == "item:type" {
             if let Input::Option(code) = input {
                 self.item_type = code.clone();
@@ -2026,7 +1992,6 @@ impl RoomScreen for LockerItemForm {
             if let Some(rev) = self.expected_rev {
                 obj.insert("expected_rev".to_owned(), json!(rev));
             }
-            obj.insert("mentions".to_owned(), e.ui.fields.pins("notes"));
             Act::new("locker.edit_item", Value::Object(obj))
         } else {
             Act::new(
@@ -2037,7 +2002,6 @@ impl RoomScreen for LockerItemForm {
                     "title": title,
                     "compromised": self.compromised,
                     "fields": writes,
-                    "mentions": e.ui.fields.pins("notes"),
                 }),
             )
         };

@@ -104,7 +104,6 @@ catalog! {
     plain item_passkey_stored_on = ("Stored · {name}", "Stored · {name}");
     plain item_tags = ("Tags", "Tags");
     plain item_tags_joined = ("{first} · {second}", "{first} · {second}");
-    plain item_memo = ("Memo · searchable, not for secrets", "Memo · searchable, not for secrets");
     plain item_created = ("Created {date}", "Created {date}");
     plain item_password_changed = ("Password changed {date}", "Password changed {date}");
     plain item_day_year = ("{day} {year}", "{day} {year}");

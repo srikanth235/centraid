@@ -102,12 +102,19 @@ fn every_type_is_created_edited_trashed_and_restored_with_its_built_in_keys() {
         // Edit: the title, a plain value and a secret that changed, in one save and one version.
         let secrets = locker::secret_keys_of(item_type);
         let before = rev_count(&w, &item);
-        let mut edit = vec![json!({ "field_key": "notes", "value": "a changed memo" })];
+        let url_id = w.one::<String>(
+            "SELECT id FROM locker_item_field WHERE item_id = ?1 AND field_key = 'url' LIMIT 1",
+            &[&item],
+        );
+        let mut edit = vec![json!({ "field_id": url_id, "field_key": "url", "value": "https://changed.example/login" })];
         if let Some(key) = secrets.first() {
             let mut field = secret(&w, &item, key, "A NEW SECRET");
             field["changed"] = json!(true);
             edit.push(field);
         }
+        let mut sealed_notes = secret(&w, &item, "notes", "a changed sealed note");
+        sealed_notes["changed"] = json!(true);
+        edit.push(sealed_notes);
         w.ok(
             "locker.edit_item",
             json!({ "item_id": item, "title": "Renamed", "fields": edit }),
@@ -117,11 +124,18 @@ fn every_type_is_created_edited_trashed_and_restored_with_its_built_in_keys() {
             "Renamed"
         );
         assert_eq!(
-            w.one::<String>(
+            w.one::<Option<String>>(
                 "SELECT value_text FROM locker_item_field WHERE id = ?1",
                 &[&id_of(&item, "notes")]
             ),
-            "a changed memo"
+            None
+        );
+        assert!(
+            w.one::<String>(
+                "SELECT value_sealed FROM locker_item_field WHERE id = ?1",
+                &[&id_of(&item, "notes")]
+            )
+            .starts_with("lk1:")
         );
         assert_eq!(rev_count(&w, &item), before + 1, "one save is one version");
 
@@ -583,6 +597,73 @@ fn an_item_holds_several_passkeys_found_by_their_site_and_a_rename_keeps_the_key
         )
         .contains("not one of")
     );
+}
+
+#[test]
+fn passkey_metadata_round_trips_and_duplicate_rp_credential_id_is_refused() {
+    let w = world("locker_passkey_meta");
+    let (one, two) = (item_id(&w), item_id(&w));
+    add(&w, &one, "login", "One", vec![]);
+    add(&w, &two, "login", "Two", vec![]);
+    let live = key_id(&w);
+    let pk1 = w.mint();
+    w.ok(
+        "locker.set_passkey",
+        json!({
+            "item_id": one,
+            "passkey_id": pk1,
+            "rp_id": "bank.example",
+            "rp_name": "Example Bank",
+            "user_handle": "uid-1",
+            "user_name": "ada@bank.example",
+            "display_name": "Ada Lovelace",
+            "credential_id": "cred-123",
+            "algorithm": "ES256",
+            "sign_count": 7,
+            "private_key": seal(&w, &pk1, "KEY-1"),
+            "key_id": live
+        }),
+    );
+    let found = w
+        .vault()
+        .read(|conn| reads::passkeys_for_rp(conn, "bank.example"))
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].rp_name.as_deref(), Some("Example Bank"));
+    assert_eq!(found[0].user_name.as_deref(), Some("ada@bank.example"));
+    assert_eq!(found[0].sign_count, 7);
+
+    // Updating display_name preserves omitted metadata including sign_count.
+    w.ok(
+        "locker.set_passkey",
+        json!({
+            "item_id": one,
+            "passkey_id": pk1,
+            "rp_id": "bank.example",
+            "display_name": "Ada L."
+        }),
+    );
+    let updated = w
+        .vault()
+        .read(|conn| reads::passkeys_for_rp(conn, "bank.example"))
+        .unwrap();
+    assert_eq!(updated[0].rp_name.as_deref(), Some("Example Bank"));
+    assert_eq!(updated[0].user_name.as_deref(), Some("ada@bank.example"));
+    assert_eq!(updated[0].display_name.as_deref(), Some("Ada L."));
+    assert_eq!(updated[0].sign_count, 7);
+
+    // A second passkey with the same (rp_id, credential_id) is refused cleanly.
+    let pk2 = w.mint();
+    let sentence = w.refused(
+        "locker.set_passkey",
+        json!({
+            "item_id": two,
+            "passkey_id": pk2,
+            "rp_id": "bank.example",
+            "credential_id": "cred-123"
+        }),
+    );
+    assert!(sentence.contains("already exists for this site"), "{sentence}");
 }
 
 fn explain(w: &common::world::World, sql: &str, bind: &str) -> String {

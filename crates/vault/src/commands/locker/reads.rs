@@ -66,9 +66,12 @@ pub fn items_for_identifier(connection: &Connection, identifier: &str) -> Result
 pub struct PasskeyRef {
     pub passkey_id: String,
     pub item_id: String,
+    pub rp_name: Option<String>,
     pub credential_id: Option<String>,
     pub user_handle: Option<String>,
+    pub user_name: Option<String>,
     pub display_name: Option<String>,
+    pub sign_count: i64,
 }
 
 /// The passkeys held for a site (`rp_id`), across every live item, by `locker_item_passkey_by_rp`.
@@ -77,7 +80,8 @@ pub struct PasskeyRef {
 /// SQLite's refusal.
 pub fn passkeys_for_rp(connection: &Connection, rp_id: &str) -> Result<Vec<PasskeyRef>> {
     let mut statement = connection.prepare_cached(
-        "SELECT p.id, p.item_id, p.credential_id, p.user_handle, p.display_name
+        "SELECT p.id, p.item_id, p.rp_name, p.credential_id, p.user_handle, p.user_name,
+                p.display_name, p.sign_count
            FROM locker_item_passkey p JOIN entity e ON e.id = p.item_id
           WHERE p.rp_id = ?1 AND e.deleted_at IS NULL",
     )?;
@@ -86,9 +90,12 @@ pub fn passkeys_for_rp(connection: &Connection, rp_id: &str) -> Result<Vec<Passk
             Ok(PasskeyRef {
                 passkey_id: crate::id::get_id(row, 0)?,
                 item_id: crate::id::get_id(row, 1)?,
-                credential_id: row.get(2)?,
-                user_handle: row.get(3)?,
-                display_name: row.get(4)?,
+                rp_name: row.get(2)?,
+                credential_id: row.get(3)?,
+                user_handle: row.get(4)?,
+                user_name: row.get(5)?,
+                display_name: row.get(6)?,
+                sign_count: row.get(7)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

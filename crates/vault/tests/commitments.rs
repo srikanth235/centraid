@@ -1082,8 +1082,18 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("locker_item_passkey", "rp_id", Text::Found),
     (
         "locker_item_passkey",
+        "rp_name",
+        Text::Not("the relying party's display name; rp_id is what is searched"),
+    ),
+    (
+        "locker_item_passkey",
         "user_handle",
         Text::Not("a relying party's opaque handle"),
+    ),
+    (
+        "locker_item_passkey",
+        "user_name",
+        Text::Not("the relying party's account name; item username is what is searched"),
     ),
     (
         "locker_item_passkey",

@@ -27,20 +27,12 @@
 //! it was not sealed with, so a mismatch is a *distinguishable* refusal rather
 //! than a corrupt secret.
 //!
-//! ## `locker_key` carries one id, never material
+//! ## `locker_key` tracks key generations
 //!
-//! `locker_key(id, key_id, created_at, ..)` holds **at most one row**, the vault's
-//! generation, and a singleton key makes a second one unrepresentable, as the `vault` row is
-//! (in the baseline, `contracts/migrations/001_baseline.sql`):
-//!
-//! ```sql
-//! id INTEGER PRIMARY KEY CHECK (id = 1)
-//! ```
-//!
-//! `K` is the seed's single leaf, so there is no `K′` to rotate to and nothing
-//! ever retires a generation; the `retired_at` column and the predicate index
-//! that let one live row stand beside retired ones went with rotation
-//! (R-1047-D1, R-1047-D2). The live generation is the row.
+//! `locker_key(key_id, created_at, generation, retired_at)` tracks Locker key
+//! generations by id only (never key material). Active generations have
+//! `retired_at IS NULL`, with the highest `generation` (then latest
+//! `created_at`) treated as the live generation.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -127,10 +119,14 @@ impl LockerKeyError {
 
 type Result<T> = std::result::Result<T, LockerKeyError>;
 
-/// The live key id, or `None` on a vault whose key plane was never founded.
+/// The live key id, or `None` on a vault whose key plane has no active generation.
 pub fn live_locker_key_id(connection: &rusqlite::Connection) -> Result<Option<String>> {
-    let mut statement =
-        connection.prepare("SELECT key_id FROM locker_key ORDER BY created_at DESC, key_id DESC LIMIT 1")?;
+    let mut statement = connection.prepare(
+        "SELECT key_id FROM locker_key
+          WHERE retired_at IS NULL
+          ORDER BY generation DESC, created_at DESC, key_id DESC
+          LIMIT 1",
+    )?;
     let mut rows = statement.query([])?;
     Ok(match rows.next()? {
         Some(row) => Some(row.get(0)?),
@@ -776,19 +772,31 @@ mod tests {
         let inserted = fixture
             .connection
             .execute(
-                "INSERT INTO locker_key (key_id, created_at) \
-                 VALUES ('k-2', 1767312000000)",
+                "INSERT INTO locker_key (key_id, created_at, generation) \
+                 VALUES ('k-2', 1767312000000, 1)",
                 [],
             )
             .expect("second key generation inserts without rebuilding locker_key");
         assert_eq!(inserted, 1);
+        assert_eq!(
+            live_locker_key_id(&fixture.connection).unwrap().as_deref(),
+            Some("k-2")
+        );
+        fixture
+            .connection
+            .execute(
+                "UPDATE locker_key SET retired_at = 1767398400000 WHERE key_id = 'k-2'",
+                [],
+            )
+            .expect("generation can be retired");
+        assert_eq!(
+            live_locker_key_id(&fixture.connection).unwrap().as_deref(),
+            Some("k-1")
+        );
     }
 
-    /// THE FOUNDED `locker_key` IS ONE ROW (R-1047-D2): the table carries the generation's id
-    /// and nothing that retires one, and its key is the singleton `id = 1` that makes a second row
-    /// unrepresentable. The guard reads the survivor.
     #[test]
-    fn the_founded_locker_key_names_one_generation_and_nothing_retires_it() {
+    fn the_founded_locker_key_carries_generation_and_retirement_columns() {
         let fixture = founded();
         let (objects, columns, live) = (
             fixture
@@ -815,8 +823,7 @@ mod tests {
         assert_eq!(objects, ["locker_key"]);
         assert_eq!(
             columns,
-            ["key_id", "created_at"],
-            "no `id`, `retired_at`, or `failed_unlocks`"
+            ["key_id", "created_at", "generation", "retired_at"],
         );
         assert_eq!(live.as_deref(), Some("k-1"));
     }

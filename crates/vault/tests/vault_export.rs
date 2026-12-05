@@ -209,7 +209,7 @@ fn seeded() -> (World, Vec<u8>, Vec<u8>) {
         "ZQXVAULTBANKZQX",
         vec![
             locker::plain("username", "ZQXUSERNAMEZQX"),
-            locker::plain("notes", "ZQXNOTESZQX"),
+            locker::secret(w.world(), &item, "notes", "ZQXNOTESZQX"),
         ],
     );
     (w, pdf, jpg)

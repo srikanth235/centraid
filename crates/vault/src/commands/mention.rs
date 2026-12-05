@@ -69,12 +69,11 @@ pub(crate) use pins_property;
 enum Store {
     Column(&'static str, &'static str),
     DocumentText,
-    LockerNotes,
 }
 
 /// Every prose field that takes mentions, by kind and slot. Titles, names and structured values
 /// are never here (owner, 2026-12-04).
-const FIELDS: [(Kind, &str, Store); 15] = [
+const FIELDS: [(Kind, &str, Store); 14] = [
     (Kind::Note, "", Store::Column("note", "body")),
     (Kind::Note, "mood", Store::Column("note", "mood")),
     (Kind::Event, "", Store::Column("event", "description")),
@@ -97,7 +96,6 @@ const FIELDS: [(Kind, &str, Store); 15] = [
         Store::Column("reading", "context"),
     ),
     (Kind::Document, "", Store::DocumentText),
-    (Kind::LockerItem, "notes", Store::LockerNotes),
 ];
 
 /// Every text of an item, read in one statement: its kind, then one column per [`FIELDS`] row in
@@ -108,8 +106,6 @@ const TEXTS: &str = "SELECT e.kind,
         (SELECT d.text FROM document doc
            JOIN derivative d ON d.blob = doc.blob AND d.variant = 'text'
           WHERE doc.id = e.id AND doc.media_type LIKE 'text/%'),
-        (SELECT f.value_text FROM locker_item_field f
-          WHERE f.item_id = e.id AND f.field_key = 'notes' AND f.single = 1 AND f.kind = 'text'),
         EXISTS (SELECT 1 FROM mention m WHERE m.source_id = e.id)
    FROM entity e
    LEFT JOIN note n ON n.id = e.id
@@ -701,14 +697,6 @@ fn set_words(
             )? > 0
         }
         Store::DocumentText => crate::commands::document::set_text(ctx, id, text)?,
-        Store::LockerNotes => {
-            connection.execute(
-                "UPDATE locker_item_field SET value_text = ?2, updated_at = ?3
-                  WHERE item_id = ?1 AND field_key = 'notes' AND single = 1 AND kind = 'text'
-                    AND value_text <> ?2",
-                rusqlite::params![id_bytes, text, ctx.now_ms],
-            )? > 0
-        }
     };
     if changed && kind == Kind::Note.as_str() {
         crate::commands::note::sync_sort_title(connection, id)?;

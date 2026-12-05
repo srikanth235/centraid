@@ -2216,7 +2216,10 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("passkey_id", Ty::Text),
             opt("private_key", Ty::Text),
             req("rp_id", Ty::Text),
+            opt("rp_name", Ty::Text),
+            opt("sign_count", Ty::Int),
             opt("user_handle", Ty::Text),
+            opt("user_name", Ty::Text),
         ],
     )
     .owner()

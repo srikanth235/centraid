@@ -93,7 +93,7 @@ const EVERY_TYPE: [BuiltIn; 3] = [
         single: false,
         claimed: false,
     },
-    one("notes", "", "Notes", "text"),
+    one("notes", "", "Notes", "sealed"),
     BuiltIn {
         key: "alias",
         section: "",
@@ -104,10 +104,11 @@ const EVERY_TYPE: [BuiltIn; 3] = [
     },
 ];
 
-const LOGIN: [BuiltIn; 3] = [
+const LOGIN: [BuiltIn; 4] = [
     one("username", "", "Username", "text"),
     one("password", "", "Password", "sealed"),
     one("otp_seed", "", "One-time code", "otp"),
+    one("recovery_codes", "", "Recovery codes", "sealed"),
 ];
 const CARD: [BuiltIn; 5] = [
     one("cardholder", "", "Cardholder", "text"),
@@ -316,7 +317,7 @@ pub fn is_derived_field_id_of_any_item(
 pub fn secret_keys() -> Vec<&'static str> {
     let mut keys: Vec<&'static str> = ITEM_TYPES
         .iter()
-        .flat_map(|item_type| own(item_type).iter())
+        .flat_map(|item_type| built_ins(item_type).into_iter())
         .filter(|field| is_sealed_kind(field.kind))
         .map(|field| field.key)
         .collect();
@@ -328,8 +329,8 @@ pub fn secret_keys() -> Vec<&'static str> {
 /// The type's secret built-in keys, in template order.
 #[must_use]
 pub fn secret_keys_of(item_type: &str) -> Vec<&'static str> {
-    own(item_type)
-        .iter()
+    built_ins(item_type)
+        .into_iter()
         .filter(|field| is_sealed_kind(field.kind))
         .map(|field| field.key)
         .collect()
@@ -468,13 +469,11 @@ mod tests {
 
     #[test]
     fn the_template_types_seal_only_the_value_that_is_the_credential() {
-        // A passport's number is sealed; the holder's name is not, because sealing metadata costs
-        // the browsable half for nothing.
-        assert_eq!(secret_keys_of("passport"), ["passport_number"]);
-        // A crypto wallet is the other end: three of six are the credential.
-        assert_eq!(secret_keys_of("crypto_wallet").len(), 3);
-        // A one-time-code seed is a secret key too.
+        assert_eq!(secret_keys_of("passport"), ["passport_number", "notes"]);
+        assert_eq!(secret_keys_of("crypto_wallet").len(), 4);
         assert!(secret_keys_of("login").contains(&"otp_seed"));
+        assert!(secret_keys_of("login").contains(&"recovery_codes"));
+        assert!(secret_keys().contains(&"notes"));
         assert!(secret_keys().contains(&"card_number"));
         // A dated field is plain.
         assert_eq!(

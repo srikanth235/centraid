@@ -166,6 +166,9 @@ CREATE INDEX locker_item_passkey_by_key  ON locker_item_passkey(key_id) WHERE ke
 -- index locker_item_passkey_by_rp on locker_item_passkey
 CREATE INDEX locker_item_passkey_by_rp   ON locker_item_passkey(rp_id, item_id);
 
+-- index locker_item_passkey_by_rp_cred on locker_item_passkey
+CREATE UNIQUE INDEX locker_item_passkey_by_rp_cred ON locker_item_passkey(rp_id, credential_id) WHERE credential_id IS NOT NULL;
+
 -- index measurement_by_metric on measurement
 CREATE INDEX measurement_by_metric ON measurement(metric, person_id, day);
 
@@ -711,10 +714,13 @@ CREATE TABLE locker_item_passkey (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),
   item_id       BLOB NOT NULL REFERENCES locker_item(id) ON DELETE CASCADE CHECK (length(item_id) = 16),
   rp_id         TEXT NOT NULL CHECK (length(trim(rp_id)) > 0),
+  rp_name       TEXT,
   user_handle   TEXT,
+  user_name     TEXT,
   display_name  TEXT,
   credential_id TEXT,
   algorithm     TEXT,
+  sign_count    INTEGER NOT NULL DEFAULT 0 CHECK (sign_count >= 0),
   private_key   TEXT,
   created_at    INTEGER NOT NULL CHECK (created_at >= 0),
   updated_at    INTEGER NOT NULL CHECK (updated_at >= 0),
@@ -725,7 +731,9 @@ CREATE TABLE locker_item_passkey (
 -- table locker_key on locker_key
 CREATE TABLE locker_key (
   key_id     TEXT PRIMARY KEY,
-  created_at INTEGER NOT NULL CHECK (created_at >= 0)
+  created_at INTEGER NOT NULL CHECK (created_at >= 0),
+  generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0),
+  retired_at INTEGER CHECK (retired_at IS NULL OR retired_at >= 0)
 ) STRICT;
 
 -- table measurement on measurement

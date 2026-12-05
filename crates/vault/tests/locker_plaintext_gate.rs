@@ -83,7 +83,7 @@ fn plant(w: &common::world::World) -> Planted {
     let mut keys_seen = BTreeSet::new();
     for item_type in locker::ITEM_TYPES {
         let item = item_id(w);
-        let mut fields = vec![plain("notes", &format!("plainmemo-{item_type}"))];
+        let mut fields = vec![plain("url", &format!("https://plainmemo-{item_type}.example"))];
         for key in locker::secret_keys_of(item_type) {
             let plaintext = format!(
                 "PLANTED-{}-{}-zq7xk4w{}",
