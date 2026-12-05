@@ -1506,7 +1506,7 @@ fn a_note_has_a_real_day_a_known_format_and_assets_that_name_held_bytes_and_go_w
     }
     w.refuses_with(
         &format!("INSERT INTO note (id, format) VALUES ({note}, 'rtf')"),
-        "CHECK",
+        "FOREIGN KEY",
     );
     // Notes may be body-only, so blank titles fit the kind rule.
     for (offset, blank) in ["", "  "].into_iter().enumerate() {

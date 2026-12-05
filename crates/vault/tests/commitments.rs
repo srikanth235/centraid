@@ -458,6 +458,50 @@ fn mentions(sql: &str, column: &str) -> bool {
 /// in a CHECK would be a rebuild of its table to widen. For every column that references a lookup
 /// table, no CHECK or trigger of its table that reads the column names one of that lookup's keys.
 #[test]
+fn no_growable_string_in_check_remains() {
+    let w = World::new("commit_no_growable_check");
+    read(&w, |connection| {
+        let tables: Vec<(String, String)> = connection
+            .prepare(
+                "SELECT name, sql FROM sqlite_schema
+                  WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+                    AND sql IS NOT NULL
+                  ORDER BY name",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let allowed_tables: BTreeSet<&str> = [
+            "health_metric",
+            "locker_builtin_field",
+            "locker_item_field",
+            "message",
+            "message_attachment",
+            "occurrence",
+            "revision",
+            "task",
+            "txn",
+            "event",
+        ]
+        .into_iter()
+        .collect();
+        let mut unexpected = Vec::new();
+        for (table, sql) in tables {
+            for clause in checks(&sql) {
+                let upper = clause.to_ascii_uppercase();
+                if upper.contains("IN (") && !literals(&clause).is_empty() && !allowed_tables.contains(table.as_str()) {
+                    unexpected.push(format!("{table}: {clause}"));
+                }
+            }
+        }
+        assert!(
+            unexpected.is_empty(),
+            "unexpected string-literal IN (...) CHECK constraints found: {unexpected:?}"
+        );
+        Ok(())
+    });
+}
+
+#[test]
 fn no_check_or_trigger_names_a_value_a_lookup_table_holds() {
     // The control: the reader finds a list planted in a CHECK, so an empty answer means none.
     let planted = checks("CREATE TABLE t (a TEXT CHECK (a IN ('x','y')), b INT, CHECK (b > 0))");
