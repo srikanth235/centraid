@@ -31,14 +31,37 @@ pub fn reach_key(kind: &str, raw: &str) -> String {
     match kind {
         "email" => value.to_lowercase(),
         "phone" => {
-            let digits: String = value
+            let stripped = value
+                .strip_prefix("tel:")
+                .or_else(|| value.strip_prefix("TEL:"))
+                .or_else(|| {
+                    value
+                        .get(..4)
+                        .filter(|p| p.eq_ignore_ascii_case("tel:"))
+                        .map(|_| &value[4..])
+                })
+                .unwrap_or(value)
+                .trim();
+            let plus = stripped.starts_with('+');
+            let digits: String = stripped
                 .chars()
-                .filter(|c| !matches!(c, ' ' | '(' | ')' | '.' | '-'))
+                .filter(|c| {
+                    !matches!(
+                        c,
+                        ' ' | '\t' | '\u{00a0}' | '(' | ')' | '.' | '-' | '/'
+                    )
+                })
+                .filter(char::is_ascii_digit)
                 .collect();
-            let plus = if value.starts_with('+') { "+" } else { "" };
-            format!("{plus}{}", digits.trim_start_matches('+'))
+            if digits.is_empty() {
+                String::new()
+            } else if plus {
+                format!("+{digits}")
+            } else {
+                digits
+            }
         }
-        "handle" => value.trim_start_matches('@').to_lowercase(),
+        "handle" | "social" | "im" => value.trim_start_matches('@').to_lowercase(),
         // An address and a link: runs of whitespace fold to one space.
         _ => value
             .split_whitespace()
@@ -68,7 +91,7 @@ fn invalid(kind: &str, key: &str) -> Option<&'static str> {
             (!(7..=15).contains(&digits.len()) || !digits.chars().all(|c| c.is_ascii_digit()))
                 .then_some("enter a phone number with 7 to 15 digits")
         }
-        "handle" => {
+        "handle" | "social" | "im" => {
             let valid = (2..=100).contains(&key.chars().count())
                 && key
                     .chars()
@@ -299,10 +322,15 @@ fn pre_save(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         }
     }
     let person_bytes = crate::id::parse_id_bytes(person)?;
+    let label = ctx
+        .optional_str("label")
+        .map(str::trim)
+        .filter(|l| !l.is_empty());
     let held: i64 = ctx.connection().query_row(
         "SELECT COUNT(*) FROM contact_point
-          WHERE person_id = ?1 AND kind = ?2 AND normalized = ?3 AND id IS NOT ?4",
-        rusqlite::params![person_bytes, kind, key, point_bytes],
+          WHERE person_id = ?1 AND kind = ?2 AND normalized = ?3
+            AND coalesce(label, '') = coalesce(?4, '') AND id IS NOT ?5",
+        rusqlite::params![person_bytes, kind, key, label, point_bytes],
         |row| row.get(0),
     )?;
     Ok((held > 0).then(|| "this contact point is already saved".to_owned()))

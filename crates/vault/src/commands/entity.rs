@@ -273,6 +273,24 @@ fn held(connection: &Connection, holder: &Found) -> Result<Vec<String>> {
             }
         }
     }
+    // Hidden captures attached via `captured_in` belong to this holder until filed in a folder.
+    for id in ids(
+        connection,
+        "SELECT e.id
+           FROM edge x INDEXED BY edge_reverse
+           JOIN entity e ON e.id = x.from_id
+           LEFT JOIN photo p ON p.id = e.id
+           LEFT JOIN document d ON d.id = e.id
+          WHERE x.to_id = ?1 AND x.rel = 'captured_in'
+            AND e.deleted_at IS NULL AND e.parent_id IS NULL
+            AND COALESCE(p.library_hidden, d.library_hidden, 0) = 1
+          ORDER BY e.n",
+        &holder.id,
+    )? {
+        if included.insert(id.clone()) {
+            held.push(id);
+        }
+    }
     Ok(held)
 }
 
@@ -1138,6 +1156,7 @@ pub(crate) fn rename(ctx: &CommandCtx<'_, '_>, id: &str, title: &str) -> Result<
         if kind.as_deref() == Some(Kind::Note.as_str()) {
             crate::commands::note::sync_sort_title(ctx.connection(), id)?;
         }
+        crate::commands::mention::pin_on_rename(ctx, id)?;
         crate::commands::mention::resolve_waiting(ctx, id)?;
         let note: bool = ctx.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND teaching_starter = 1)",
@@ -1214,8 +1233,14 @@ fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     // A photograph or document captured inside an item comes back only with the item: alone it
     // would land in the library, where it never was.
     if let Some(title) = trashed_home(ctx.connection(), &found.id)?
-        && (!may_be_top(ctx.connection(), found.kind)? || is_capture(ctx.connection(), &found)?)
+        && !may_be_top(ctx.connection(), found.kind)?
     {
+        return Ok(Some(format!(
+            "“{}” is in “{title}”, which is in the trash; restore “{title}” first",
+            found.title
+        )));
+    }
+    if let Some(title) = trashed_capture_host(ctx.connection(), &found)? {
         return Ok(Some(format!(
             "“{}” is in “{title}”, which is in the trash; restore “{title}” first",
             found.title
@@ -1227,18 +1252,28 @@ fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// Whether this is a photograph or document filed inside an item (not in a folder).
-fn is_capture(connection: &Connection, found: &Found) -> Result<bool> {
+/// The title of a hidden capture's host when the host is in the trash.
+fn trashed_capture_host(connection: &Connection, found: &Found) -> Result<Option<String>> {
     if !matches!(found.kind, Kind::Photo | Kind::Document) {
-        return Ok(false);
+        return Ok(None);
     }
     let id_bytes = crate::id::parse_id_bytes(&found.id)?;
-    Ok(connection.query_row(
-        "SELECT EXISTS (SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.parent_kind
-                         WHERE e.id = ?1 AND e.parent_kind NOT IN (SELECT code FROM vocab WHERE domain = 'container_kind'))",
-        [id_bytes],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .query_row(
+            "SELECT h.title
+               FROM entity e
+               LEFT JOIN photo p ON p.id = e.id
+               LEFT JOIN document d ON d.id = e.id
+               JOIN edge x ON x.from_id = e.id AND x.rel = 'captured_in'
+               JOIN entity h ON h.id = x.to_id
+              WHERE e.id = ?1 AND e.parent_id IS NULL
+                AND COALESCE(p.library_hidden, d.library_hidden, 0) = 1
+                AND h.deleted_at IS NOT NULL
+              ORDER BY h.n LIMIT 1",
+            [id_bytes],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 /// The title of this row's home when the home is in the trash.

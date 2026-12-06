@@ -9,7 +9,7 @@ use common::world::World;
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
-const KEY: &str = "2026-03-09T08:00:00.000Z";
+const KEY: &str = "2026-03-09T09:00:00";
 
 fn absent() -> Value {
     json!({
@@ -23,7 +23,10 @@ fn absent() -> Value {
         "title": null,
         "description": null,
         "url": null,
+        "conference_url": null,
         "location": null,
+        "lat": null,
+        "lon": null,
         "place_id": null
     })
 }
@@ -34,7 +37,7 @@ fn current(w: &World, id: &str) -> Value {
             Ok(connection
                 .query_row(
                     "SELECT (SELECT timing FROM event WHERE id = series_id) AS series_timing, cancelled, starts, ends, timing, zone, title,
-                            description, url, location, place_id
+                            description, url, conference_url, location, lat, lon, place_id
                        FROM occurrence WHERE series_id = ?1 AND original_start = ?2",
                     rusqlite::params![common::bind_param(id), common::bind_param(KEY)],
                     |row| {
@@ -49,8 +52,11 @@ fn current(w: &World, id: &str) -> Value {
                             "title": row.get::<_, Option<String>>(6)?,
                             "description": row.get::<_, Option<String>>(7)?,
                             "url": row.get::<_, Option<String>>(8)?,
-                            "location": row.get::<_, Option<String>>(9)?,
-                            "place_id": common::column::<Option<String>>(row, 10)?
+                            "conference_url": row.get::<_, Option<String>>(9)?,
+                            "location": row.get::<_, Option<String>>(10)?,
+                            "lat": row.get::<_, Option<f64>>(11)?,
+                            "lon": row.get::<_, Option<f64>>(12)?,
+                            "place_id": common::column::<Option<String>>(row, 13)?
                         }))
                     },
                 )
@@ -85,7 +91,10 @@ fn carry_metadata(snapshot: &Value, changes: &mut Value) {
         "title",
         "description",
         "url",
+        "conference_url",
         "location",
+        "lat",
+        "lon",
         "place_id",
         "timing",
         "zone",
@@ -307,13 +316,22 @@ fn occurrence_edits_guard_forward_save_and_round_trip_exact_undo_and_redo() {
         redone.reason
     );
     assert_eq!(current(&w, &id), cleared_state);
-    let stale_redo = w.run("event.edit_occurrence", redo_clear);
+    let stale_redo = w.run("event.edit_occurrence", redo_clear.clone());
     assert_eq!(stale_redo.status, CommandStatus::Failed);
     assert_eq!(
         stale_redo.predicate.as_deref(),
-        Some("occurrence_matches_expected_current")
+        Some("stale_revision")
     );
     assert!(stale_redo.tables.is_empty());
+    let mut current_rev_redo = redo_clear;
+    current_rev_redo["expected_rev"] = redone.output["rev"].clone();
+    let mismatch_redo = w.run("event.edit_occurrence", current_rev_redo);
+    assert_eq!(mismatch_redo.status, CommandStatus::Failed);
+    assert_eq!(
+        mismatch_redo.predicate.as_deref(),
+        Some("occurrence_matches_expected_current")
+    );
+    assert!(mismatch_redo.tables.is_empty());
     assert_eq!(current(&w, &id), cleared_state);
 }
 
@@ -331,10 +349,6 @@ fn undo_of_a_cancelled_occurrence_restores_its_own_metadata() {
         }),
     );
     let id = event["id"].as_str().expect("the series has an ID");
-    let revision = w.one::<i64>(
-        "SELECT coalesce(max(seq), 0) FROM revision WHERE entity_id = ?1",
-        &[id],
-    );
     let place = w.made(Kind::Place, "Meeting room");
     w.commit(|tx| {
         tx.connection().execute(
@@ -352,6 +366,10 @@ fn undo_of_a_cancelled_occurrence_restores_its_own_metadata() {
         )?;
         Ok(())
     });
+    let revision = w.one::<i64>(
+        "SELECT coalesce(max(seq), 0) FROM revision WHERE entity_id = ?1",
+        &[id],
+    );
     let before = current(&w, id);
     assert_eq!(before["cancelled"], true);
     assert_eq!(before["title"], "Day title");
@@ -433,6 +451,10 @@ fn undo_of_a_cancelled_occurrence_restores_its_own_metadata() {
         )?;
         Ok(())
     });
+    let raw_location_rev = w.one::<i64>(
+        "SELECT coalesce(max(seq), 0) FROM revision WHERE entity_id = ?1",
+        &[id],
+    );
     let before_location_edit = current(&w, id);
     assert_eq!(before_location_edit["location"], "  Side room  ");
     let location_edit = w.run(
@@ -441,7 +463,7 @@ fn undo_of_a_cancelled_occurrence_restores_its_own_metadata() {
             "id": id,
             "original_start": KEY,
             "action": "override",
-            "expected_rev": redone.output["rev"],
+            "expected_rev": raw_location_rev,
             "expected_current": before_location_edit,
             "starts": after["starts"],
             "ends": after["ends"],

@@ -49,11 +49,13 @@ pub const TRASH: &str = "people/trash";
 
 const EN: Locale = Locale::En;
 const MAX_PERSON_CHILDREN: usize = 500;
+const MAX_ROSTER_PEOPLE: usize = 10_000;
 
-fn read_person_pages<R: 'static>(
+fn read_person_pages_up_to<R: 'static>(
     b: &mut Build<'_>,
     read: &Read<R>,
     base: Args,
+    limit: usize,
 ) -> Result<Vec<R>, super::door::Refused> {
     let mut args = base.clone();
     let mut rows = Vec::new();
@@ -61,7 +63,7 @@ fn read_person_pages<R: 'static>(
     loop {
         let answer = b.run(read, &args)?;
         rows.extend(answer.rows);
-        if rows.len() > MAX_PERSON_CHILDREN {
+        if rows.len() > limit {
             return Err(super::door::Refused(shared::read_failed(EN)));
         }
         let Some(cursor) = answer.next else {
@@ -72,6 +74,14 @@ fn read_person_pages<R: 'static>(
         }
         args = base.clone().after(cursor);
     }
+}
+
+fn read_person_pages<R: 'static>(
+    b: &mut Build<'_>,
+    read: &Read<R>,
+    base: Args,
+) -> Result<Vec<R>, super::door::Refused> {
+    read_person_pages_up_to(b, read, base, MAX_PERSON_CHILDREN)
 }
 const PREVIEW_LIMIT: usize = 3;
 /// How many of each source the person page's timeline draws from, and how many rows it shows.
@@ -450,11 +460,11 @@ fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) 
             now_text.get(..16).unwrap_or(&now_text).replace(' ', "T"),
         )
         .day("today", &today);
-    let Ok(answer) = b.run(&reads::DERIVED_CONTACTS, &args) else {
+    let Ok(rows) = read_person_pages_up_to(b, &reads::DERIVED_CONTACTS, args, MAX_ROSTER_PEOPLE)
+    else {
         return;
     };
-    let derived: BTreeMap<String, reads::DerivedContact> = answer
-        .rows
+    let derived: BTreeMap<String, reads::DerivedContact> = rows
         .into_iter()
         .map(|row| (row.id.clone(), row))
         .collect();
@@ -861,10 +871,11 @@ impl RoomScreen for TouchPage {
                 Handler::Open(NEW_PERSON.to_owned()),
             );
         frame = frame.band(people_band(b, TOUCH));
-        let read = b.run(&reads::ROSTER, &Args::new()).and_then(|roster| {
-            let recent = b.run(&reads::RECENT_TOUCHES, &Args::new())?;
-            Ok((roster.rows, recent.rows))
-        });
+        let read = read_person_pages_up_to(b, &reads::ROSTER, Args::new(), MAX_ROSTER_PEOPLE)
+            .and_then(|roster| {
+                let recent = b.run(&reads::RECENT_TOUCHES, &Args::new())?;
+                Ok((roster, recent.rows))
+            });
         let (mut window, recent) = match read {
             Ok(read) => read,
             Err(refused) => {
@@ -1226,7 +1237,7 @@ impl RoomScreen for PeopleList {
         let sort_recent = b.ui.lens() == Some(SORT_RECENT);
 
         let overdue_only = b.ui.is_filtered(FILTER_OVERDUE);
-        let answer = b.run(&reads::ROSTER, &Args::new());
+        let answer = read_person_pages_up_to(b, &reads::ROSTER, Args::new(), MAX_ROSTER_PEOPLE);
         let self_id = b
             .run(&reads::SELF_ID, &Args::new())
             .ok()
@@ -1296,8 +1307,8 @@ impl RoomScreen for PeopleList {
             frame = frame.band(people_band(b, PEOPLE));
         }
 
-        let answer = match answer {
-            Ok(answer) => answer,
+        let mut window = match answer {
+            Ok(rows) => rows,
             Err(refused) => {
                 return frame
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
@@ -1314,7 +1325,6 @@ impl RoomScreen for PeopleList {
                 .build();
         }
         let today = b.door.today();
-        let mut window = answer.rows;
         with_derived_contacts(b, &mut window);
         let circle = Circle::fold(b, window, &today);
         let mut visible: Vec<&Folded> = if term.is_empty() {
@@ -1715,8 +1725,16 @@ impl RoomScreen for PersonDetail {
         } else {
             String::new()
         };
+        let mark = person
+            .avatar
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map_or_else(
+                || avatar(&person.title, &person.id),
+                |blob| blocks::thumb_mark(blob, &person.title, "people"),
+            );
         let mut hero = blocks::hero(&person.title)
-            .mark(avatar(&person.title, &person.id))
+            .mark(mark)
             .noun(&noun)
             .primary(blocks::action(
                 &mut b.sel,
@@ -1725,11 +1743,15 @@ impl RoomScreen for PersonDetail {
                 "Activity",
                 Handler::Tag("catch_up".to_owned()),
             ));
-        let role_org: Vec<&str> = [person.role.as_deref(), person.org.as_deref()]
-            .into_iter()
-            .flatten()
-            .filter(|s| !s.is_empty())
-            .collect();
+        let role_org: Vec<&str> = [
+            person.role.as_deref(),
+            person.department.as_deref(),
+            person.org.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect();
         if !role_org.is_empty() {
             hero = hero.line(&role_org.join(" · "));
         }
@@ -1880,6 +1902,58 @@ impl RoomScreen for PersonDetail {
                 );
             }
         }
+        if [
+            person.prefix.as_deref(),
+            person.middle.as_deref(),
+            person.suffix.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|s| !s.trim().is_empty())
+        {
+            let parts: Vec<&str> = if person.given.as_deref().is_some_and(|s| !s.trim().is_empty())
+                || person.family.as_deref().is_some_and(|s| !s.trim().is_empty())
+            {
+                [
+                    person.prefix.as_deref(),
+                    person.given.as_deref(),
+                    person.middle.as_deref(),
+                    person.family.as_deref(),
+                    person.suffix.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect()
+            } else {
+                [
+                    person.prefix.as_deref(),
+                    Some(person.title.as_str()),
+                    person.middle.as_deref(),
+                    person.suffix.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect()
+            };
+            if !parts.is_empty() {
+                about_rows.push(
+                    blocks::still_row(&mut b.sel, "about/full_name", &words::field_full_name(EN))
+                        .meta(&parts.join(" "))
+                        .into_block(),
+                );
+            }
+        }
+        if let Some(dept) = person.department.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            about_rows.push(
+                blocks::still_row(&mut b.sel, "about/department", &words::field_department(EN))
+                    .meta(dept)
+                    .into_block(),
+            );
+        }
         if let Some(met) = person.met.as_deref().filter(|s| !s.is_empty()) {
             about_rows.push(
                 blocks::still_row(&mut b.sel, "about/met", &words::field_met(EN))
@@ -1910,6 +1984,33 @@ impl RoomScreen for PersonDetail {
             blocks_out.push(
                 blocks::section(&mut b.sel, "section/about", "")
                     .blocks(about_rows)
+                    .into_block(),
+            );
+        }
+        if let Ok(orgs) = b.run(&reads::ORGS, &person_arg)
+            && !orgs.rows.is_empty()
+        {
+            let org_rows: Vec<wire::RoomBlock> = orgs
+                .rows
+                .iter()
+                .map(|org| {
+                    let meta: Vec<&str> = [org.role.as_deref(), org.department.as_deref()]
+                        .into_iter()
+                        .flatten()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    let mut row =
+                        blocks::still_row(&mut b.sel, &format!("org/{}", org.id), &org.org);
+                    if !meta.is_empty() {
+                        row = row.meta(&meta.join(" · "));
+                    }
+                    row.into_block()
+                })
+                .collect();
+            blocks_out.push(
+                blocks::section(&mut b.sel, "section/orgs", &words::section_orgs(EN))
+                    .blocks(org_rows)
                     .into_block(),
             );
         }
@@ -1988,6 +2089,9 @@ impl RoomScreen for PersonDetail {
         let mut notes_section =
             blocks::section(&mut b.sel, "with/notes", &words::section_notes(EN));
         let mut note_rows = Vec::new();
+        if let Some(notes_text) = person.notes.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            note_rows.push(blocks::prose(notes_text));
+        }
         if let Ok(notes) = b.run(&reads::NOTES, &person_arg) {
             if notes.rows.len() > PREVIEW_LIMIT || notes.next.is_some() {
                 notes_section = notes_section.trailing(blocks::action(
@@ -2457,13 +2561,15 @@ fn valid_person_date(value: &str) -> bool {
 }
 
 /// The person's fields that take `@` mentions: prose, never the name.
-const PROSE: [&str; 4] = ["role", "org", "nickname", "met"];
+const PROSE: [&str; 6] = ["role", "org", "department", "nickname", "met", "notes"];
+const MAX_PERSON_NOTES_CHARS: usize = 2000;
 
 struct PersonForm {
     editing: Option<String>,
     expected_rev: Option<i64>,
     initialized: bool,
     has_org: bool,
+    more: bool,
     loaded_values: Vec<String>,
     drafted: bool,
     confirm_discard: bool,
@@ -2482,6 +2588,7 @@ impl PersonForm {
             expected_rev: None,
             initialized: false,
             has_org: false,
+            more: false,
             loaded_values: Vec::new(),
             drafted: false,
             confirm_discard: false,
@@ -2500,6 +2607,7 @@ impl PersonForm {
             expected_rev: None,
             initialized: false,
             has_org: false,
+            more: false,
             loaded_values: Vec::new(),
             drafted: false,
             confirm_discard: false,
@@ -2541,14 +2649,30 @@ impl PersonForm {
             self.expected_rev = Some(head.seq);
             {
                 b.ui.fields.get_or("name", &p.title);
+                b.ui.fields.get_or("prefix", p.prefix.as_deref().unwrap_or(""));
+                b.ui.fields.get_or("middle", p.middle.as_deref().unwrap_or(""));
+                b.ui.fields.get_or("suffix", p.suffix.as_deref().unwrap_or(""));
                 b.ui.fields.get_or("role", p.role.as_deref().unwrap_or(""));
+                b.ui.fields
+                    .get_or("department", p.department.as_deref().unwrap_or(""));
                 b.ui.fields.get_or("org", p.org.as_deref().unwrap_or(""));
                 self.has_org = p.org.as_deref().is_some_and(|org| !org.is_empty());
                 b.ui.fields
                     .get_or("nickname", p.nickname.as_deref().unwrap_or(""));
                 b.ui.fields.get_or("met", p.met.as_deref().unwrap_or(""));
+                b.ui.fields.get_or("notes", p.notes.as_deref().unwrap_or(""));
                 let cadence = p.cadence_days.map_or_else(String::new, |d| d.to_string());
                 b.ui.fields.get_or("cadence", &cadence);
+                self.more = [
+                    p.prefix.as_deref(),
+                    p.middle.as_deref(),
+                    p.suffix.as_deref(),
+                    p.department.as_deref(),
+                    p.notes.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|s| !s.is_empty());
             }
             let mut point_args = Args::new().text("person", &id);
             loop {
@@ -2616,12 +2740,28 @@ impl PersonForm {
             && let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(&raw)
             && let Some(Value::Object(fields)) = obj.remove("fields")
         {
-            for name in ["name", "role", "org", "nickname", "met", "cadence"] {
+            for name in [
+                "name",
+                "prefix",
+                "middle",
+                "suffix",
+                "role",
+                "department",
+                "org",
+                "nickname",
+                "met",
+                "notes",
+                "cadence",
+            ] {
                 if let Some(val) = fields.get(name).and_then(Value::as_str) {
                     b.ui.fields.get_or(name, val);
                     if !val.is_empty() {
                         self.drafted = true;
                         self.has_org |= name == "org";
+                        self.more |= matches!(
+                            name,
+                            "prefix" | "middle" | "suffix" | "department" | "notes"
+                        );
                     }
                 }
             }
@@ -2635,7 +2775,19 @@ impl PersonForm {
                 .value(&name)
                 .map_or_else(|| held.to_owned(), str::to_owned)
         };
-        let mut values = fields.values(&["name", "role", "org", "nickname", "met", "cadence"]);
+        let mut values = fields.values(&[
+            "name",
+            "prefix",
+            "middle",
+            "suffix",
+            "role",
+            "department",
+            "org",
+            "nickname",
+            "met",
+            "notes",
+            "cadence",
+        ]);
         for cp in &self.contacts {
             values.extend([
                 cp.kind.clone(),
@@ -2666,7 +2818,19 @@ impl PersonForm {
             return;
         };
         let mut fields = Map::new();
-        for name in ["name", "role", "org", "nickname", "met", "cadence"] {
+        for name in [
+            "name",
+            "prefix",
+            "middle",
+            "suffix",
+            "role",
+            "department",
+            "org",
+            "nickname",
+            "met",
+            "notes",
+            "cadence",
+        ] {
             let val = e.ui.fields.get(name).map_or("", |f| f.value());
             if !val.is_empty() {
                 fields.insert(name.to_owned(), Value::String(val.to_owned()));
@@ -2833,7 +2997,86 @@ impl RoomScreen for PersonForm {
                 )
                 .build()
             },
+            form::toggle(&mut b.sel, "more", &words::field_more(EN), self.more)
+                .hint(&words::field_more_hint(EN))
+                .build(),
         ]);
+        if self.more {
+            let dept_sheet = super::mention::take(b, "department");
+            let notes_sheet = super::mention::take(b, "notes");
+            fields.extend([
+                form::text(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    "prefix",
+                    &words::field_prefix(EN),
+                    wire::RoomTextKind::Line,
+                    "",
+                    MAX_META_CHARS,
+                )
+                .build(),
+                form::text(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    "middle",
+                    &words::field_middle(EN),
+                    wire::RoomTextKind::Line,
+                    "",
+                    MAX_META_CHARS,
+                )
+                .build(),
+                form::text(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    "suffix",
+                    &words::field_suffix(EN),
+                    wire::RoomTextKind::Line,
+                    "",
+                    MAX_META_CHARS,
+                )
+                .build(),
+                form::text(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    "department",
+                    &words::field_department(EN),
+                    wire::RoomTextKind::Line,
+                    "",
+                    MAX_META_CHARS,
+                )
+                .mentions(dept_sheet)
+                .build(),
+            ]);
+            if !self.has_org {
+                let org_sheet = super::mention::take(b, "org");
+                fields.push(
+                    form::text(
+                        &mut b.sel,
+                        &mut b.ui.fields,
+                        "org",
+                        &words::field_org(EN),
+                        wire::RoomTextKind::Line,
+                        "",
+                        MAX_META_CHARS,
+                    )
+                    .mentions(org_sheet)
+                    .build(),
+                );
+            }
+            fields.push(
+                form::text(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    "notes",
+                    &words::field_notes(EN),
+                    wire::RoomTextKind::Paragraph,
+                    "",
+                    MAX_PERSON_NOTES_CHARS,
+                )
+                .mentions(notes_sheet)
+                .build(),
+            );
+        }
 
         let mut contact_groups = Vec::new();
         for cp in &self.contacts {
@@ -3163,10 +3406,15 @@ impl RoomScreen for PersonForm {
                     payload.insert("expected_rev".to_owned(), Value::from(expected_rev));
                 }
                 for (field, key) in [
+                    ("prefix", "prefix"),
+                    ("middle", "middle"),
+                    ("suffix", "suffix"),
                     ("role", "role"),
+                    ("department", "department"),
                     ("org", "org"),
                     ("nickname", "nickname"),
                     ("met", "met"),
+                    ("notes", "notes"),
                 ] {
                     let value = e.ui.fields.get(field).map_or("", |f| f.value()).trim();
                     payload.insert(
@@ -3251,7 +3499,12 @@ impl RoomScreen for PersonForm {
             return Outcome::default();
         }
 
-        if let Input::Flag(yearless) = input {
+        if let Input::Flag(flag) = input {
+            if tag == "more" {
+                self.more = *flag;
+                return Outcome::default();
+            }
+            let yearless = flag;
             if let Some(rest) = tag.strip_prefix("dt_")
                 && let Some(slot_str) = rest.strip_suffix("_yearless")
                 && let Ok(slot) = slot_str.parse::<usize>()

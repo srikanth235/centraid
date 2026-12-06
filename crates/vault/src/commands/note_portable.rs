@@ -39,14 +39,16 @@ pub struct SourceFile {
 }
 
 /// A file read as a note.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Parsed {
     pub title: String,
     pub body: String,
     pub tags: Vec<String>,
     pub notebook: Option<String>,
+    pub notebook_path: Vec<String>,
     pub journal_on: Option<String>,
     pub mood: Option<String>,
+    pub properties: Option<serde_json::Value>,
 }
 
 const EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
@@ -71,19 +73,29 @@ pub fn parse(file: &SourceFile) -> Option<Parsed> {
         return None;
     }
     let (front, rest) = split_front_matter(&file.text);
-    let mut parts: Vec<&str> = file
-        .path
+    let normalized = file.path.replace('\\', "/");
+    let mut parts: Vec<&str> = normalized
         .split('/')
-        .filter(|part| !part.is_empty())
+        .filter(|part| !part.is_empty() && *part != ".")
         .collect();
     let name = parts.pop()?;
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem).trim();
-    let notebook = parts.first().map(|folder| (*folder).trim().to_owned());
-    let notebook = notebook.filter(|folder| !folder.is_empty() && !folder.starts_with('.'));
+    let notebook_path: Vec<String> = if parts.iter().any(|folder| folder.trim().starts_with('.')) {
+        Vec::new()
+    } else {
+        parts
+            .iter()
+            .map(|folder| (*folder).trim())
+            .filter(|folder| !folder.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let notebook = notebook_path.last().cloned();
     let mut title = stem.to_owned();
     let mut tags: Vec<String> = Vec::new();
     let mut journal_on = None;
     let mut mood = None;
+    let mut properties = None;
     if let Some(front) = front {
         journal_on = front_value(front, "journal").filter(|day| !day.is_empty());
         mood = front_value(front, "mood").filter(|mood| !mood.trim().is_empty());
@@ -91,8 +103,9 @@ pub fn parse(file: &SourceFile) -> Option<Parsed> {
             title = named;
         }
         tags.extend(front_tags(front));
+        properties = front_properties(front);
     }
-    let body = normalise_links(rest.trim_matches(['\r', '\n']));
+    let body = rest.trim_matches(['\r', '\n']).to_owned();
     tags.extend(inline_tags(&body));
     let mut seen = BTreeSet::new();
     tags.retain(|tag| seen.insert(tag.to_lowercase()));
@@ -107,30 +120,53 @@ pub fn parse(file: &SourceFile) -> Option<Parsed> {
         body,
         tags,
         notebook,
+        notebook_path,
         journal_on,
         mood,
+        properties,
     })
 }
 
-/// Where an asset file belongs: `(the note's folder, the note's stem)` for a path like
-/// `Trip/Paris.assets/pic.png`, with the asset's own name. `None` for any other path.
+/// Where an asset file belongs: `(the note's folder path, the note's stem)` for a path like
+/// `Trip/Paris.assets/pic.png` or `Work/2026/Paris.assets/pic.png`, with the asset's own name.
+/// `None` for any other path.
 #[must_use]
 pub fn asset_owner(path: &str) -> Option<((Option<String>, String), String)> {
-    let mut parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    let normalized = path.replace('\\', "/");
+    let mut parts: Vec<&str> = normalized
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
     let name = parts.pop()?;
     let holder = parts.pop()?;
     let stem = holder.strip_suffix(ASSETS_SUFFIX)?;
-    let folder = parts.first().map(|folder| (*folder).trim().to_owned());
+    let folder = (!parts.is_empty()).then(|| {
+        parts
+            .iter()
+            .map(|folder| (*folder).trim())
+            .collect::<Vec<_>>()
+            .join("/")
+    });
     Some(((folder, stem.trim().to_lowercase()), name.to_owned()))
 }
 
-/// The note a parsed file would be, as an asset's owner key: the same `(folder, stem)` pair.
+/// The note a parsed file would be, as an asset's owner key: the same `(folder path, stem)` pair.
 #[must_use]
 pub fn owner_key(path: &str) -> Option<(Option<String>, String)> {
-    let mut parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    let normalized = path.replace('\\', "/");
+    let mut parts: Vec<&str> = normalized
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
     let name = parts.pop()?;
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    let folder = parts.first().map(|folder| (*folder).trim().to_owned());
+    let folder = (!parts.is_empty()).then(|| {
+        parts
+            .iter()
+            .map(|folder| (*folder).trim())
+            .collect::<Vec<_>>()
+            .join("/")
+    });
     Some((folder, stem.trim().to_lowercase()))
 }
 
@@ -215,6 +251,107 @@ fn front_tags(front: &str) -> Vec<String> {
     out.into_iter().filter(|tag| !tag.is_empty()).collect()
 }
 
+fn is_reserved_front_key(key: &str) -> bool {
+    matches!(
+        key.to_ascii_lowercase().as_str(),
+        "title" | "tags" | "tag" | "journal" | "mood"
+    )
+}
+
+fn parse_yaml_scalar(raw: &str) -> serde_json::Value {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('"')
+        && let Ok(text) = serde_json::from_str::<String>(trimmed)
+    {
+        return serde_json::Value::String(text);
+    }
+    if trimmed.starts_with('\'') && trimmed.ends_with('\'') && trimmed.len() >= 2 {
+        return serde_json::Value::String(unquote(trimmed).to_owned());
+    }
+    if trimmed.eq_ignore_ascii_case("true") {
+        return serde_json::Value::Bool(true);
+    }
+    if trimmed.eq_ignore_ascii_case("false") {
+        return serde_json::Value::Bool(false);
+    }
+    if trimmed.eq_ignore_ascii_case("null") || trimmed == "~" {
+        return serde_json::Value::Null;
+    }
+    if let Ok(n) = trimmed.parse::<i64>() {
+        return serde_json::Value::Number(n.into());
+    }
+    if trimmed.contains('.')
+        && let Ok(f) = trimmed.parse::<f64>()
+        && f.is_finite()
+        && let Some(num) = serde_json::Number::from_f64(f)
+    {
+        return serde_json::Value::Number(num);
+    }
+    serde_json::Value::String(trimmed.to_owned())
+}
+
+fn parse_yaml_value(raw: &str) -> serde_json::Value {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        if let Ok(val @ serde_json::Value::Array(_)) = serde_json::from_str(trimmed) {
+            return val;
+        }
+        let inner = &trimmed[1..trimmed.len() - 1];
+        let items = inner
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(parse_yaml_scalar)
+            .collect();
+        return serde_json::Value::Array(items);
+    }
+    parse_yaml_scalar(trimmed)
+}
+
+fn front_properties(front: &str) -> Option<serde_json::Value> {
+    let mut map = serde_json::Map::new();
+    let mut current_list_key: Option<String> = None;
+    let mut current_list: Vec<serde_json::Value> = Vec::new();
+    let flush = |key_slot: &mut Option<String>,
+                 items: &mut Vec<serde_json::Value>,
+                 out: &mut serde_json::Map<String, serde_json::Value>| {
+        if let Some(key) = key_slot.take()
+            && !items.is_empty()
+        {
+            out.insert(key, serde_json::Value::Array(std::mem::take(items)));
+        } else {
+            items.clear();
+        }
+    };
+    for line in front.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if !line.starts_with([' ', '\t', '-'])
+            && let Some((name, value)) = line.split_once(':')
+        {
+            flush(&mut current_list_key, &mut current_list, &mut map);
+            let key = name.trim();
+            if key.is_empty() || is_reserved_front_key(key) {
+                continue;
+            }
+            let raw = value.trim();
+            if raw.is_empty() {
+                current_list_key = Some(key.to_owned());
+            } else {
+                map.insert(key.to_owned(), parse_yaml_value(raw));
+            }
+        } else if current_list_key.is_some()
+            && let Some(item) = trimmed.strip_prefix('-')
+        {
+            current_list.push(parse_yaml_scalar(item));
+        }
+    }
+    flush(&mut current_list_key, &mut current_list, &mut map);
+    (!map.is_empty()).then_some(serde_json::Value::Object(map))
+}
+
 fn clean_tag(raw: &str) -> String {
     raw.trim()
         .trim_start_matches('#')
@@ -273,36 +410,60 @@ fn inline_tags(body: &str) -> Vec<String> {
     out
 }
 
-/// `[[Title|alias]]` and `[[Title#Heading]]` to `[[Title]]`; `![[embed]]` to `[[embed]]`.
-fn normalise_links(body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some(open) = rest.find("[[") {
-        let embed = rest[..open].ends_with('!');
-        out.push_str(&rest[..open - usize::from(embed)]);
-        let after = &rest[open + 2..];
-        let Some(close) = after.find("]]") else {
-            out.push_str(&rest[open - usize::from(embed)..]);
-            return out;
-        };
-        let inner = &after[..close];
-        if inner.contains('\n') || inner.contains("[[") {
-            out.push_str("[[");
-            rest = after;
-            continue;
+/// Paths/names referenced by `![[embed]]` and Markdown `[...](path)` / `![...](path)` links,
+/// excluding external URLs and fragment-only anchors.
+#[must_use]
+pub fn referenced_assets(body: &str) -> Vec<String> {
+    let mut refs = Vec::new();
+    for line in body.lines() {
+        let mut rest = line;
+        while let Some(open) = rest.find("![[") {
+            let after = &rest[open + 3..];
+            let Some(close) = after.find("]]") else {
+                break;
+            };
+            let inner = &after[..close];
+            let target = inner
+                .split(['|', '#'])
+                .next()
+                .unwrap_or(inner)
+                .trim()
+                .trim_start_matches("./")
+                .trim_start_matches('/');
+            if !target.is_empty() && !target.contains('\n') {
+                refs.push(target.to_owned());
+            }
+            rest = &after[close + 2..];
         }
-        let target = inner.split(['|', '#']).next().unwrap_or(inner).trim();
-        if target.is_empty() {
-            out.push_str(&rest[open..open + 2 + close + 2]);
-        } else {
-            out.push_str("[[");
-            out.push_str(target);
-            out.push_str("]]");
+        let mut md = line;
+        while let Some(open) = md.find("](") {
+            let after = &md[open + 2..];
+            let Some(close) = after.find(')') else {
+                break;
+            };
+            let inner = after[..close].trim();
+            let raw_path = if let Some(stripped) = inner.strip_prefix('<') {
+                stripped.split('>').next().unwrap_or(stripped).trim()
+            } else {
+                inner.split_whitespace().next().unwrap_or("")
+            };
+            let lower = raw_path.to_ascii_lowercase();
+            let external = lower.starts_with("http://")
+                || lower.starts_with("https://")
+                || lower.starts_with("mailto:")
+                || raw_path.starts_with('#');
+            let clean = raw_path
+                .replace("%20", " ")
+                .trim_start_matches("./")
+                .trim_start_matches('/')
+                .to_owned();
+            if !external && !clean.is_empty() {
+                refs.push(clean);
+            }
+            md = &after[close + 1..];
         }
-        rest = &after[close + 2..];
     }
-    out.push_str(rest);
-    out
+    refs
 }
 
 // ---------------------------------------------------------------------------
@@ -454,6 +615,19 @@ pub fn markdown_of(
     journal_on: Option<&str>,
     mood: Option<&str>,
 ) -> String {
+    markdown_of_with_properties(title, body, tags, journal_on, mood, None)
+}
+
+/// Same as [`markdown_of`], preserving custom YAML frontmatter properties when present.
+#[must_use]
+pub fn markdown_of_with_properties(
+    title: &str,
+    body: &str,
+    tags: &[String],
+    journal_on: Option<&str>,
+    mood: Option<&str>,
+    properties: Option<&serde_json::Value>,
+) -> String {
     let mut out = String::new();
     // The title is the file's name, and a name loses what a file system refuses and is cut short:
     // when it would not read back as the title, the file says the title itself.
@@ -462,7 +636,21 @@ pub fn markdown_of(
     // for front matter. An empty header keeps the body from being reinterpreted.
     let body_needs_front_matter =
         body.starts_with('\u{feff}') || body.starts_with("---\n") || body.starts_with("---\r\n");
-    if named || !tags.is_empty() || journal_on.is_some() || body_needs_front_matter {
+    let extra_props: std::collections::BTreeMap<&str, &serde_json::Value> = properties
+        .and_then(serde_json::Value::as_object)
+        .map(|obj| {
+            obj.iter()
+                .filter(|(k, _)| !is_reserved_front_key(k))
+                .map(|(k, v)| (k.as_str(), v))
+                .collect()
+        })
+        .unwrap_or_default();
+    if named
+        || !tags.is_empty()
+        || journal_on.is_some()
+        || !extra_props.is_empty()
+        || body_needs_front_matter
+    {
         out.push_str("---\n");
         if named {
             out.push_str("title: ");
@@ -482,6 +670,12 @@ pub fn markdown_of(
         if !tags.is_empty() {
             out.push_str("tags: ");
             out.push_str(&serde_json::to_string(tags).unwrap_or_else(|_| "[]".to_owned()));
+            out.push('\n');
+        }
+        for (key, value) in extra_props {
+            out.push_str(key);
+            out.push_str(": ");
+            out.push_str(&serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned()));
             out.push('\n');
         }
         out.push_str("---\n\n");
@@ -515,7 +709,7 @@ mod tests {
         assert_eq!(parsed.notebook.as_deref(), Some("Travel"));
         assert_eq!(parsed.tags, ["trip", "france", "food"]);
         assert!(parsed.body.starts_with("# Paris"));
-        assert!(parsed.body.contains("[[Hotel]]") && parsed.body.contains("[[Plan]]"));
+        assert!(parsed.body.contains("[[Hotel|the hotel]]") && parsed.body.contains("[[Plan#Day 1]]"));
         assert!(!parsed.body.contains("---"));
     }
 
@@ -673,5 +867,39 @@ mod tests {
             assert_eq!(parsed.body, body);
             assert_eq!(parsed.tags, tags);
         }
+    }
+
+    #[test]
+    fn frontmatter_properties_nested_paths_and_embedded_assets_round_trip() {
+        let props = serde_json::json!({
+            "status": "active",
+            "rating": 5,
+            "published": true,
+            "aliases": ["Alpha", "Beta"],
+            "owners": ["Ada", "Lin"]
+        });
+        let text = markdown_of_with_properties(
+            "Project Plan",
+            "See [[Spec#Milestones|milestones]] and ![[diagram.png]].\n![alt](<Attachments/shot 1.png>)",
+            &[],
+            None,
+            None,
+            Some(&props),
+        );
+        let parsed = parse(&file("Work/2026/Project Plan.md", &text)).expect("a note");
+        assert_eq!(parsed.notebook_path, ["Work", "2026"]);
+        assert_eq!(parsed.notebook.as_deref(), Some("2026"));
+        assert!(parsed.body.contains("[[Spec#Milestones|milestones]]"));
+        assert!(parsed.body.contains("![[diagram.png]]"));
+        let parsed_props = parsed.properties.expect("properties parsed");
+        assert_eq!(parsed_props["status"], "active");
+        assert_eq!(parsed_props["rating"], 5);
+        assert_eq!(parsed_props["published"], true);
+        assert_eq!(parsed_props["aliases"], serde_json::json!(["Alpha", "Beta"]));
+        assert_eq!(parsed_props["owners"], serde_json::json!(["Ada", "Lin"]));
+        assert_eq!(
+            referenced_assets(&parsed.body),
+            vec!["diagram.png".to_owned(), "Attachments/shot 1.png".to_owned()]
+        );
     }
 }

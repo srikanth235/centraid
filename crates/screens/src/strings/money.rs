@@ -143,6 +143,8 @@ catalog! {
     plain field_title = ("Payee", "Payee");
     plain field_category = ("Category", "Category");
     plain field_memo = ("Memo", "Memo");
+    plain field_check_number = ("Check number", "Check number");
+    plain field_value_date = ("Value date", "Value date");
     plain field_status = ("Status", "Status");
     plain status_posted = ("Posted", "Posted");
     plain status_pending = ("Pending", "Pending");

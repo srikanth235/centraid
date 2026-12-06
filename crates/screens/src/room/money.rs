@@ -477,7 +477,14 @@ fn month_overview(
             &reads::BUDGETS_FOR_MONTH,
             &Args::new().text("month", ym_string(year, month)),
         )
-        .map(|answer| answer.rows.iter().map(|row| row.amount_minor).sum())
+        .map(|answer| {
+            answer
+                .rows
+                .iter()
+                .filter(|row| row.currency == currency)
+                .map(|row| row.amount_minor)
+                .sum()
+        })
         .unwrap_or(0);
     let (cy, cm) = current_ym(now_ms);
     let this_month = (year, month) == (cy, cm);
@@ -1378,6 +1385,7 @@ impl RoomScreen for SpendingRoom {
         let mut groups: BTreeMap<String, CurrencySpend> = BTreeMap::new();
         let Some(budget_total) = budgets
             .iter()
+            .filter(|budget| budget.currency == currency)
             .try_fold(0_i64, |sum, budget| sum.checked_add(budget.amount_minor))
         else {
             return failed(b, &shared::read_failed(EN));
@@ -2305,6 +2313,20 @@ impl RoomScreen for TxnDetailRoom {
                 wire::RoomFactKind::Text,
             ));
         }
+        if let Some(check) = txn.check_number.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            facts.push(blocks::fact(
+                &words::field_check_number(EN),
+                check,
+                wire::RoomFactKind::Mono,
+            ));
+        }
+        if let Some(value_date) = txn.value_date.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            facts.push(blocks::fact(
+                &words::field_value_date(EN),
+                &crate::kit::civil::short_date(EN, value_date),
+                wire::RoomFactKind::Date,
+            ));
+        }
         blocks_out.push(blocks::facts(facts));
 
         if splits.len() > 1 {
@@ -2839,6 +2861,7 @@ struct TxnForm {
     confirm_discard: bool,
     error: Option<String>,
     date_error: Option<String>,
+    value_date_error: Option<String>,
 }
 
 impl TxnForm {
@@ -2861,6 +2884,7 @@ impl TxnForm {
             confirm_discard: false,
             error: None,
             date_error: None,
+            value_date_error: None,
         }
     }
 
@@ -2905,6 +2929,14 @@ impl TxnForm {
         map.insert(
             "memo".to_owned(),
             json!(self.fields.get_or("memo", "").value()),
+        );
+        map.insert(
+            "check_number".to_owned(),
+            json!(self.fields.get_or("check_number", "").value()),
+        );
+        map.insert(
+            "value_date".to_owned(),
+            json!(self.fields.get_or("value_date", "").value()),
         );
         map.insert("splits".to_owned(), Value::Array(splits_json));
         map.insert("route".to_owned(), json!(NEW_TXN));
@@ -2954,7 +2986,7 @@ impl TxnForm {
         if let Some(st) = fields.get("status").and_then(Value::as_str) {
             self.status = st.to_owned();
         }
-        for name in ["title", "date", "memo"] {
+        for name in ["title", "date", "memo", "check_number", "value_date"] {
             if let Some(val) = fields.get(name).and_then(Value::as_str) {
                 self.fields.set_str(name, val);
             }
@@ -3066,6 +3098,12 @@ impl RoomScreen for TxnForm {
                 self.fields.set_str("date", &txn.posted_on);
                 self.fields
                     .set_str("memo", txn.memo.as_deref().unwrap_or_default());
+                self.fields.set_str(
+                    "check_number",
+                    txn.check_number.as_deref().unwrap_or_default(),
+                );
+                self.fields
+                    .set_str("value_date", txn.value_date.as_deref().unwrap_or_default());
                 self.splits = splits
                     .into_iter()
                     .map(|s| {
@@ -3230,6 +3268,34 @@ impl RoomScreen for TxnForm {
             MAX_TEXT,
         )
         .mentions(memo_sheet);
+        let check_field = form::text(
+            &mut b.sel,
+            &mut self.fields,
+            "check_number",
+            &words::field_check_number(EN),
+            wire::RoomTextKind::Line,
+            "",
+            100,
+        );
+        let value_date_value = self.fields.get_or("value_date", "").value().to_owned();
+        let mut value_date_field = form::moment(
+            &mut b.sel,
+            "value_date",
+            &words::field_value_date(EN),
+            wire::RoomMoment {
+                kind: wire::RoomMomentKind::Day as i32,
+                value: value_date_value.clone(),
+                display: if value_date_value.is_empty() {
+                    String::new()
+                } else {
+                    crate::kit::civil::short_day(EN, &value_date_value)
+                },
+                ..wire::RoomMoment::default()
+            },
+        );
+        if let Some(err) = &self.value_date_error {
+            value_date_field = value_date_field.error(err);
+        }
         let status_field = form::choice(
             &mut b.sel,
             "status",
@@ -3319,6 +3385,8 @@ impl RoomScreen for TxnForm {
                 title_field.build(),
                 date_field.build(),
                 memo_field.build(),
+                check_field.build(),
+                value_date_field.build(),
                 status_field.build(),
             ],
             vec![splits_repeat],
@@ -3412,7 +3480,20 @@ impl RoomScreen for TxnForm {
                 self.persist_draft(e.door);
                 Outcome::default()
             }
-            "title" | "memo" => {
+            "value_date" => {
+                let value = match input {
+                    Input::Moment(value) | Input::Text(value) => value.trim(),
+                    _ => return Outcome::default(),
+                };
+                self.fields.set_str("value_date", value);
+                self.value_date_error =
+                    (!value.is_empty() && !valid_civil_day(value)).then(|| shared::date_invalid(EN));
+                self.dirty = true;
+                self.error = None;
+                self.persist_draft(e.door);
+                Outcome::default()
+            }
+            "title" | "memo" | "check_number" => {
                 if let Input::Text(text) = input {
                     self.fields.set_str(tag, text);
                     self.fields.read_trigger(tag);
@@ -3496,6 +3577,12 @@ impl TxnForm {
             return Outcome::default();
         }
         self.date_error = None;
+        let value_date = self.fields.get_or("value_date", "").value().trim().to_owned();
+        if !value_date.is_empty() && !valid_civil_day(&value_date) {
+            self.value_date_error = Some(shared::date_invalid(EN));
+            return Outcome::default();
+        }
+        self.value_date_error = None;
         if self.invalid_amount_input {
             return Outcome::default();
         }
@@ -3566,6 +3653,12 @@ impl TxnForm {
         let title = self.fields.get_or("title", "").value().trim().to_owned();
         let date = self.fields.get_or("date", "").value().trim().to_owned();
         let memo = self.fields.get_or("memo", "").value().trim().to_owned();
+        let check_number = self
+            .fields
+            .get_or("check_number", "")
+            .value()
+            .trim()
+            .to_owned();
 
         if let Some(id) = &self.editing_id {
             let Some(expected_rev) = self.expected_rev else {
@@ -3588,6 +3681,22 @@ impl TxnForm {
                 if !memo.is_empty() {
                     obj.insert("memo".to_owned(), json!(memo));
                 }
+                obj.insert(
+                    "check_number".to_owned(),
+                    if check_number.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(check_number)
+                    },
+                );
+                obj.insert(
+                    "value_date".to_owned(),
+                    if value_date.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(value_date)
+                    },
+                );
                 if self.splits_edited {
                     obj.insert("splits".to_owned(), Value::Array(splits_json));
                 }
@@ -3623,6 +3732,12 @@ impl TxnForm {
                 obj.insert("mentions".to_owned(), self.fields.pins("memo"));
                 if !memo.is_empty() {
                     obj.insert("memo".to_owned(), json!(memo));
+                }
+                if !check_number.is_empty() {
+                    obj.insert("check_number".to_owned(), json!(check_number));
+                }
+                if !value_date.is_empty() {
+                    obj.insert("value_date".to_owned(), json!(value_date));
                 }
                 if !splits_json.is_empty() {
                     obj.insert("splits".to_owned(), Value::Array(splits_json));
@@ -5995,17 +6110,17 @@ impl RulesRoom {
 /// "contains · files under Groceries · shown as Market Fresh · amount limits": the rule in words,
 /// after its bank text.
 fn rule_meta(rule: &reads::RuleRow) -> String {
-    let mut parts = vec![
-        match rule.match_mode.as_str() {
-            "is" => words::rule_mode_is(EN),
-            "matches" => words::rule_mode_matches(EN),
-            _ => words::rule_mode_contains(EN),
-        },
-        fill(
+    let mut parts = vec![match rule.match_mode.as_str() {
+        "is" => words::rule_mode_is(EN),
+        "matches" => words::rule_mode_matches(EN),
+        _ => words::rule_mode_contains(EN),
+    }];
+    if let Some(category_title) = rule.category_title.as_deref() {
+        parts.push(fill(
             &words::rule_files_under(EN),
-            &[("category", &rule.category_title)],
-        ),
-    ];
+            &[("category", category_title)],
+        ));
+    }
     if let Some(name) = rule.display_name.as_deref().filter(|name| !name.is_empty()) {
         parts.push(fill(&words::rule_shown_as(EN), &[("name", name)]));
     }
@@ -6680,7 +6795,7 @@ impl RoomScreen for RuleEditForm {
                 rule.display_name.as_deref().unwrap_or_default(),
             );
             self.match_kind.clone_from(&rule.match_mode);
-            self.category_id.clone_from(&rule.category_id);
+            self.category_id = rule.category_id.clone().unwrap_or_default();
             self.position = rule.position;
             self.expected = Some(RuleEditSnapshot {
                 account_id: rule.account_id,
@@ -6688,7 +6803,7 @@ impl RoomScreen for RuleEditForm {
                 match_text: rule.match_text,
                 min_minor: rule.min_minor,
                 max_minor: rule.max_minor,
-                category_id: rule.category_id,
+                category_id: rule.category_id.unwrap_or_default(),
                 display_name: rule.display_name,
                 position: rule.position,
             });
@@ -7036,6 +7151,12 @@ impl RoomScreen for CategoryMergeConfirm {
             let mut all_resolved = true;
             for conflict in &conflicts {
                 let month = conflict.month.clone();
+                let row_currency = &conflict.currency;
+                let state_key = if row_currency == &currency {
+                    month.clone()
+                } else {
+                    format!("{month}/{row_currency}")
+                };
                 let heading = month
                     .split_once('-')
                     .and_then(|(year, month_num)| {
@@ -7046,18 +7167,27 @@ impl RoomScreen for CategoryMergeConfirm {
                             .map(|n| short_month_label(year.parse().unwrap_or_default(), n))
                     })
                     .unwrap_or_else(|| month.clone());
-                let source_amount = fmt_minor(conflict.source_amount_minor, &currency);
-                let destination_amount = fmt_minor(conflict.destination_amount_minor, &currency);
+                let heading = if row_currency == &currency {
+                    heading
+                } else {
+                    format!("{heading} ({row_currency})")
+                };
+                let source_amount = fmt_minor(conflict.source_amount_minor, row_currency);
+                let destination_amount = fmt_minor(conflict.destination_amount_minor, row_currency);
                 let combined = conflict
                     .source_amount_minor
                     .checked_add(conflict.destination_amount_minor)
-                    .map(|minor| fmt_minor(minor, &currency));
-                let selected = self.choices.get(&month).map(String::as_str).unwrap_or("");
+                    .map(|minor| fmt_minor(minor, row_currency));
+                let selected = self
+                    .choices
+                    .get(&state_key)
+                    .map(String::as_str)
+                    .unwrap_or("");
                 if selected.is_empty()
                     || (selected == "combine" && combined.is_none())
                     || (selected == "combine"
                         && conflict.source_carry != conflict.destination_carry
-                        && !self.carries.contains_key(&month))
+                        && !self.carries.contains_key(&state_key))
                 {
                     all_resolved = false;
                 }
@@ -7086,25 +7216,30 @@ impl RoomScreen for CategoryMergeConfirm {
                         selected == "combine",
                     ));
                 }
-                let mut group = blocks::section(&mut b.sel, &format!("budget/{month}"), &heading)
-                    .block(blocks::facts(vec![
-                        blocks::fact(&from_name, &source_amount, wire::RoomFactKind::Money),
-                        blocks::fact(&into_name, &destination_amount, wire::RoomFactKind::Money),
-                    ]))
-                    .block(blocks::choice_block(blocks::choice(
-                        &mut b.sel,
-                        &format!("budget/{month}/choice"),
-                        &fill(
-                            &words::category_merge_budget_choice(EN),
-                            &[("month", &heading)],
-                        ),
-                        wire::RoomChoiceStyle::Menu,
-                        false,
-                        options,
-                        &format!("budget-choice:{month}"),
-                    )));
+                let mut group =
+                    blocks::section(&mut b.sel, &format!("budget/{state_key}"), &heading)
+                        .block(blocks::facts(vec![
+                            blocks::fact(&from_name, &source_amount, wire::RoomFactKind::Money),
+                            blocks::fact(
+                                &into_name,
+                                &destination_amount,
+                                wire::RoomFactKind::Money,
+                            ),
+                        ]))
+                        .block(blocks::choice_block(blocks::choice(
+                            &mut b.sel,
+                            &format!("budget/{state_key}/choice"),
+                            &fill(
+                                &words::category_merge_budget_choice(EN),
+                                &[("month", &heading)],
+                            ),
+                            wire::RoomChoiceStyle::Menu,
+                            false,
+                            options,
+                            &format!("budget-choice:{state_key}"),
+                        )));
                 if selected == "combine" && conflict.source_carry != conflict.destination_carry {
-                    let carry = self.carries.get(&month).copied();
+                    let carry = self.carries.get(&state_key).copied();
                     let carry_options = vec![
                         blocks::option(
                             "off",
@@ -7119,12 +7254,12 @@ impl RoomScreen for CategoryMergeConfirm {
                     ];
                     group = group.block(blocks::choice_block(blocks::choice(
                         &mut b.sel,
-                        &format!("budget/{month}/carry"),
+                        &format!("budget/{state_key}/carry"),
                         &words::category_merge_carry_choice(EN),
                         wire::RoomChoiceStyle::Segmented,
                         false,
                         carry_options,
-                        &format!("budget-carry:{month}"),
+                        &format!("budget-carry:{state_key}"),
                     )));
                 }
                 blocks_out.push(group.into_block());
@@ -7194,15 +7329,33 @@ impl RoomScreen for CategoryMergeConfirm {
         }
         if tag == "merge:yes" {
             let mut budget_choices = Vec::with_capacity(self.conflicts.len());
+            let mut seen_months = BTreeSet::new();
+            let mut dup_months = BTreeSet::new();
             for conflict in &self.conflicts {
-                let Some(choice) = self.choices.get(&conflict.month) else {
+                if !seen_months.insert(&conflict.month) {
+                    dup_months.insert(&conflict.month);
+                }
+            }
+            for conflict in &self.conflicts {
+                let state_key = if self.choices.contains_key(&conflict.month) {
+                    conflict.month.clone()
+                } else {
+                    format!("{}/{}", conflict.month, conflict.currency)
+                };
+                let Some(choice) = self.choices.get(&state_key) else {
                     return Outcome::refuse(&words::category_merge_unresolved(EN));
                 };
                 let mut item = serde_json::Map::new();
                 item.insert("month".to_owned(), Value::String(conflict.month.clone()));
+                if !dup_months.is_empty() || conflict.currency != "USD" {
+                    item.insert(
+                        "currency".to_owned(),
+                        Value::String(conflict.currency.clone()),
+                    );
+                }
                 item.insert("choice".to_owned(), Value::String(choice.clone()));
                 if choice == "combine" && conflict.source_carry != conflict.destination_carry {
-                    let Some(carry) = self.carries.get(&conflict.month) else {
+                    let Some(carry) = self.carries.get(&state_key) else {
                         return Outcome::refuse(&words::category_merge_unresolved(EN));
                     };
                     item.insert("carry".to_owned(), Value::Bool(*carry));

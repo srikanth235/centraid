@@ -621,6 +621,7 @@ fn a_hosts_snapshot_holds_its_title_home_kind_row_and_owned_children_only() {
             "contact_point",
             "entity",
             "person_date",
+            "person_org",
             "person",
             "reminder"
         ]

@@ -476,13 +476,13 @@ fn a_followed_series_skips_what_the_phone_does_not_show_and_moves_what_it_moved(
         w.one::<i64>("SELECT rule_supported FROM event WHERE id = ?1", &[&id]),
         1
     );
-    // The days are keyed as the series' timing keys them: the instant of a zoned series' day.
+    // The days are keyed by series-local wall clock (D3).
     assert_eq!(
         days(&w, &id),
         [
-            ("2026-03-09T08:00:00.000Z".to_owned(), 1, None),
+            ("2026-03-09T09:00:00".to_owned(), 1, None),
             (
-                "2026-03-16T08:00:00.000Z".to_owned(),
+                "2026-03-16T09:00:00".to_owned(),
                 0,
                 Some("2026-03-16T13:00:00.000Z".to_owned())
             ),
@@ -519,16 +519,16 @@ fn the_phone_does_not_undo_a_day_the_member_changed_and_a_slid_window_forgets_no
     // The member brings the skipped week back, and skips another.
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": &id, "original_start": "2026-03-09T08:00:00.000Z", "action": "restore" }),
+        json!({ "id": &id, "original_start": "2026-03-09T09:00:00", "action": "restore" }),
     );
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": &id, "original_start": "2026-03-23T08:00:00.000Z", "action": "skip" }),
+        json!({ "id": &id, "original_start": "2026-03-23T09:00:00", "action": "skip" }),
     );
     standup(&w, series_fields(window(&shown, json!([]))));
     assert_eq!(
         days(&w, &id),
-        [("2026-03-23T08:00:00.000Z".to_owned(), 1, None)]
+        [("2026-03-23T09:00:00".to_owned(), 1, None)]
     );
     // The phone now drops the 30th over a window that slid past the 2nd.
     let shown_now = [
@@ -541,8 +541,8 @@ fn the_phone_does_not_undo_a_day_the_member_changed_and_a_slid_window_forgets_no
     assert_eq!(
         days(&w, &id),
         [
-            ("2026-03-23T08:00:00.000Z".to_owned(), 1, None),
-            ("2026-03-30T07:00:00.000Z".to_owned(), 1, None),
+            ("2026-03-23T09:00:00".to_owned(), 1, None),
+            ("2026-03-30T09:00:00".to_owned(), 1, None),
         ]
     );
 }
@@ -950,12 +950,12 @@ fn a_series_that_moves_in_the_day_takes_its_overrides_with_it_and_one_that_stops
     let id: String = w.one("SELECT entity_id FROM source", &[]);
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": &id, "original_start": "2026-03-09T08:00:00.000Z", "action": "skip" }),
+        json!({ "id": &id, "original_start": "2026-03-09T09:00:00", "action": "skip" }),
     );
     read(&w, vec![series("2026-03-02T10:00:00", "FREQ=WEEKLY")]);
     assert_eq!(
         days(&w, &id),
-        [("2026-03-09T09:00:00.000Z".to_owned(), 1, None)],
+        [("2026-03-09T10:00:00".to_owned(), 1, None)],
         "the skipped week is still skipped, at the hour the series keeps now"
     );
     read(&w, vec![series("2026-03-02T10:00:00", "FREQ=MONTHLY")]);
@@ -1013,5 +1013,80 @@ fn a_row_the_phone_unlinked_reports_nothing() {
     assert_eq!(held, ["description"]);
     // The phone deletes it; the member's edit keeps the row, marked unlinked.
     read(&w, vec![]);
+    assert!(differences(&w, &event).is_empty());
+}
+
+#[test]
+fn follow_calendar_tier2_structured_location_status_travel_conference_and_attachments() {
+    let w = World::new("cal_follow_tier2");
+    let rec = json!({
+        "external_id": "uid:tier2",
+        "device_id": "phone-1",
+        "fields": {
+            "title": "Design Review",
+            "starts": "2026-03-02T09:00",
+            "ends": "2026-03-02T10:00",
+            "timing": "floating",
+            "structured_location": { "title": "HQ", "lat": 37.7749, "lon": -122.4194 },
+            "status": "tentative",
+            "travel_min": 15,
+            "conference_url": " https://meet.example/design ",
+            "attachments": [
+                { "url": "https://docs.example/spec", "title": "Spec", "media_type": "text/html" },
+                { "url": "https://docs.example/slides", "title": "Slides" }
+            ]
+        }
+    });
+    let bad_travel = with(meeting("uid:bad1", "Bad travel"), "travel_min", json!(-5));
+    let bad_status = with(meeting("uid:bad2", "Bad status"), "status", json!("unknown"));
+    let out = read(&w, vec![rec, bad_travel, bad_status]);
+    assert_eq!(out["added"], 1);
+    assert_eq!(out["refused"], 2);
+
+    let event = event_of(&w, "uid:tier2");
+    assert_eq!(
+        w.one::<String>(
+            "SELECT location || '|' || status || '|' || travel_min || '|' || conference_url
+               FROM event WHERE id = ?1",
+            &[&event]
+        ),
+        "HQ|tentative|15|https://meet.example/design"
+    );
+    assert_eq!(
+        w.one::<f64>("SELECT lat FROM event WHERE id = ?1", &[&event]),
+        37.7749
+    );
+    assert_eq!(
+        w.strings(
+            "SELECT url || '=' || COALESCE(title, '') FROM event_attachment WHERE event_id = ?1 ORDER BY url",
+            &[&event]
+        ),
+        vec![
+            "https://docs.example/slides=Slides",
+            "https://docs.example/spec=Spec"
+        ]
+    );
+    assert!(differences(&w, &event).is_empty());
+
+    // Member edits attachments; phone's next pass preserves member's edit on that item.
+    w.ok(
+        "event.edit",
+        json!({
+            "id": &event,
+            "attachments": [
+                { "url": "https://docs.example/spec", "title": "My Spec", "media_type": "text/html" },
+                { "url": "https://docs.example/notes", "title": "Notes" }
+            ]
+        }),
+    );
+    let diff_fields: Vec<String> = differences(&w, &event)
+        .into_iter()
+        .map(|d| d.field)
+        .collect();
+    assert_eq!(diff_fields, vec!["attachments"]);
+    w.ok(
+        "follow.take_stated",
+        json!({ "entity": &event, "field": "attachments" }),
+    );
     assert!(differences(&w, &event).is_empty());
 }

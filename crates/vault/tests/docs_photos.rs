@@ -1249,3 +1249,567 @@ fn document_changes_preserve_untouched_ocr_parts_and_their_vocabulary() {
     assert_eq!(w.one::<i64>("SELECT sources FROM search_word WHERE entity_n=(SELECT n FROM entity WHERE id=?1) AND term='shared'",&[&id]),1);
     common::index::assert_equals_a_rebuild(w.scratch.dir(), "changed and truncated document");
 }
+
+#[test]
+fn derive_image_tiers_respects_existing_blob_derivatives_without_re_deriving() {
+    let w = world("dp_derive_skip");
+    // Minimal valid 1x1 transparent PNG.
+    let png: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let store = w.vault().blobs().expect("a store");
+    let blob = store.put(png).expect("stored");
+    let custom_thumb = store.put(b"custom-thumb").expect("thumb");
+    w.ok(
+        "blob.stage",
+        json!({ "hash": blob, "size": png.len() }),
+    );
+    w.ok(
+        "blob.stage",
+        json!({ "hash": custom_thumb, "size": b"custom-thumb".len() }),
+    );
+    w.ok(
+        "derivative.write",
+        json!({
+            "blob": blob,
+            "variant": "thumb",
+            "out": custom_thumb,
+            "out_size": b"custom-thumb".len(),
+            "media_type": "image/jpeg"
+        }),
+    );
+    w.ok(
+        "photo.add",
+        json!({ "blob": blob, "media_type": "image/png" }),
+    );
+    let blob_bytes = centraid_vault::blob::require_hash("blob", &blob).unwrap();
+    let variants: Vec<(String, String)> = w
+        .vault()
+        .read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT variant, out FROM derivative WHERE blob = ?1 ORDER BY variant",
+            )?;
+            Ok(stmt
+                .query_map([blob_bytes.as_slice()], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        centraid_vault::blob::encode_hash(&row.get::<_, Vec<u8>>(1)?),
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .expect("variants");
+    assert_eq!(variants, vec![("thumb".to_owned(), custom_thumb)]);
+}
+
+#[test]
+fn captures_use_captured_in_edges_and_preserve_provenance_when_filed_or_albumed() {
+    let w = world("dp_unified_containment");
+    let txn = w.bare(centraid_vault::model::Kind::Txn, "Coffee", None);
+    let docs_folder = folder(&w, "Receipts", None);
+    let album = w.container("album", "Spending");
+
+    let captured_doc = id_of(&w.ok(
+        "document.add",
+        json!({
+            "title": "Coffee Invoice",
+            "blob": bytes(&w, "invoice-pdf"),
+            "media_type": "application/pdf",
+            "home": &txn,
+        }),
+    ));
+    let captured_photo = id_of(&w.ok(
+        "photo.add",
+        json!({
+            "blob": bytes(&w, "receipt-jpg"),
+            "media_type": "image/jpeg",
+            "home": &txn,
+        }),
+    ));
+
+    assert_eq!(
+        w.one::<Option<String>>("SELECT parent_id FROM entity WHERE id = ?1", &[&captured_doc]),
+        None
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT library_hidden FROM document WHERE id = ?1", &[&captured_doc]),
+        1
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'captured_in'",
+            &[&captured_doc],
+        ),
+        txn
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT parent_id FROM entity WHERE id = ?1", &[&captured_photo]),
+        None
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT library_hidden FROM photo WHERE id = ?1", &[&captured_photo]),
+        1
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'captured_in'",
+            &[&captured_photo],
+        ),
+        txn
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM document WHERE id = ?1 AND library_hidden = 0",
+            &[&captured_doc],
+        ),
+        0,
+        "hidden capture excluded from Docs library filter"
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM photo WHERE id = ?1 AND library_hidden = 0",
+            &[&captured_photo],
+        ),
+        0,
+        "hidden capture excluded from Photos library filter"
+    );
+
+    w.ok(
+        "entity.move",
+        json!({ "id": &captured_doc, "parent": &docs_folder }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT parent_id FROM entity WHERE id = ?1", &[&captured_doc])
+            .as_deref(),
+        Some(docs_folder.as_str())
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'captured_in'",
+            &[&captured_doc],
+        ),
+        txn,
+        "filing a captured document into a folder preserves its captured_in edge"
+    );
+
+    w.ok(
+        "edge.add",
+        json!({ "from": &album, "rel": "contains", "to": &captured_photo }),
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'contains' AND to_id = ?2",
+            &[&album, &captured_photo],
+        ),
+        captured_photo
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'captured_in'",
+            &[&captured_photo],
+        ),
+        txn,
+        "adding a captured photo to an album preserves its captured_in edge"
+    );
+}
+
+#[test]
+fn photo_edit_params_round_trip_and_keep_version_history() {
+    let w = world("dp_edit_params");
+    let bytes = b"\x89PNG\r\n\x1a\nfake-png";
+    let blob = w
+        .vault()
+        .blobs()
+        .expect("store")
+        .put(bytes)
+        .expect("put png");
+    let v0 = json!({ "crop": [0.1, 0.1, 0.8, 0.8], "exposure": 0.25 });
+    let added = w.ok(
+        "photo.add",
+        json!({
+            "blob": blob,
+            "media_type": "image/png",
+            "size": bytes.len(),
+            "edit_params": v0
+        }),
+    );
+    let id = added["id"].as_str().expect("id").to_owned();
+    assert_eq!(
+        w.one::<Option<String>>("SELECT edit_params FROM photo WHERE id = ?1", &[&id])
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok()),
+        Some(v0.clone())
+    );
+
+    let v1 = json!({ "crop": [0.0, 0.0, 1.0, 1.0], "contrast": 1.2 });
+    let edited = w.ok(
+        "photo.edit",
+        json!({ "id": &id, "expected_rev": 0, "edit_params": v1 }),
+    );
+    assert_eq!(edited["rev"], json!(1));
+
+    let cleared = w.ok(
+        "photo.edit",
+        json!({ "id": &id, "expected_rev": 1, "edit_params": Value::Null }),
+    );
+    assert_eq!(cleared["rev"], json!(2));
+    assert_eq!(
+        w.one::<Option<String>>("SELECT edit_params FROM photo WHERE id = ?1", &[&id]),
+        None
+    );
+
+    w.ok(
+        "history.restore_version",
+        json!({ "id": &id, "seq": 2 }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT edit_params FROM photo WHERE id = ?1", &[&id])
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok()),
+        Some(v1)
+    );
+    w.ok(
+        "history.restore_version",
+        json!({ "id": &id, "seq": 1 }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT edit_params FROM photo WHERE id = ?1", &[&id])
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok()),
+        Some(v0)
+    );
+}
+
+#[test]
+fn document_sniffs_media_type_tracks_original_name_and_updates_v2_text() {
+    let w = world("dp_doc_sniff_v2");
+    let store = w.vault().blobs().expect("store");
+    let pdf_bytes = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n";
+    let pdf_blob = store.put(pdf_bytes).expect("put pdf");
+    let html_bytes = b"<!DOCTYPE html><html><script>alert(1)</script></html>";
+    let html_blob = store.put(html_bytes).expect("put html");
+    let svg_bytes = b"<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>";
+    let svg_blob = store.put(svg_bytes).expect("put svg");
+    let txt_v2_bytes = b"Updated policy terms on annual renewal";
+    let txt_v2_blob = store.put(txt_v2_bytes).expect("put txt");
+
+    let doc_id = w.ok(
+        "document.add",
+        json!({
+            "title": "Tax Return 2025",
+            "original_name": "scan_0042.bin",
+            "blob": pdf_blob,
+            "media_type": "application/octet-stream",
+            "size": pdf_bytes.len(),
+            "text": "First version OCR words"
+        }),
+    )["id"]
+        .as_str()
+        .expect("doc id")
+        .to_owned();
+    assert_eq!(
+        w.one::<String>("SELECT media_type FROM document WHERE id = ?1", &[&doc_id]),
+        "application/pdf"
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT original_name FROM document WHERE id = ?1", &[&doc_id])
+            .as_deref(),
+        Some("scan_0042.bin")
+    );
+
+    // Replace with UTF-8 text without explicit `text`: extracts v2 text directly instead of keeping v1 OCR.
+    w.ok(
+        "document.replace",
+        json!({
+            "id": &doc_id,
+            "blob": txt_v2_blob,
+            "media_type": "text/plain",
+            "size": txt_v2_bytes.len()
+        }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>(
+            "SELECT d2.text FROM document d
+             LEFT JOIN derivative d2 ON d2.blob = d.blob AND d2.variant = 'text'
+             WHERE d.id = ?1",
+            &[&doc_id],
+        )
+        .as_deref(),
+        Some("Updated policy terms on annual renewal")
+    );
+
+    // Explicitly passing empty string clears the extracted derivative on the active blob.
+    w.ok(
+        "document.replace",
+        json!({
+            "id": &doc_id,
+            "blob": txt_v2_blob,
+            "media_type": "text/plain",
+            "size": txt_v2_bytes.len(),
+            "text": ""
+        }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>(
+            "SELECT d2.text FROM document d
+             LEFT JOIN derivative d2 ON d2.blob = d.blob AND d2.variant = 'text'
+             WHERE d.id = ?1",
+            &[&doc_id],
+        ),
+        None
+    );
+
+    // Spoofed HTML/SVG payloads are never stored as image/png or application/pdf.
+    let spoofed_html = w.ok(
+        "document.add",
+        json!({
+            "title": "Fake PNG",
+            "blob": html_blob,
+            "media_type": "image/png",
+            "size": html_bytes.len()
+        }),
+    )["id"]
+        .as_str()
+        .expect("html doc")
+        .to_owned();
+    assert_eq!(
+        w.one::<String>(
+            "SELECT media_type FROM document WHERE id = ?1",
+            &[&spoofed_html]
+        ),
+        "text/html"
+    );
+
+    let spoofed_svg = w.ok(
+        "document.add",
+        json!({
+            "title": "Fake PDF",
+            "blob": svg_blob,
+            "media_type": "application/pdf",
+            "size": svg_bytes.len()
+        }),
+    )["id"]
+        .as_str()
+        .expect("svg doc")
+        .to_owned();
+    assert_eq!(
+        w.one::<String>(
+            "SELECT media_type FROM document WHERE id = ?1",
+            &[&spoofed_svg]
+        ),
+        "image/svg+xml"
+    );
+}
+
+#[test]
+fn document_expiry_date_fires_reminder_and_clears_when_removed() {
+    let w = world("dp_doc_expiry");
+    let bytes = b"%PDF-1.4\npassport";
+    let blob = w.vault().blobs().expect("store").put(bytes).expect("put");
+
+    let doc_id = w.ok(
+        "document.add",
+        json!({
+            "title": "Passport",
+            "blob": blob,
+            "media_type": "application/pdf",
+            "size": bytes.len(),
+            "expires_on": "2030-06-15"
+        }),
+    )["id"]
+        .as_str()
+        .expect("doc id")
+        .to_owned();
+
+    let added = w.ok(
+        "reminder.add",
+        json!({ "entity_id": &doc_id, "offset_min": 60 }),
+    );
+    let reminder_id = added["id"].as_str().expect("reminder id").to_owned();
+
+    let fire_key: String = w
+        .vault()
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT fire_key FROM ix.alert WHERE reminder_id = ?1",
+                [centraid_vault::id::parse_id_bytes(&reminder_id)?],
+                |r| r.get(0),
+            )?)
+        })
+        .expect("index read");
+    assert_eq!(fire_key, "2030-06-15T08:00");
+
+    w.ok(
+        "document.edit",
+        json!({ "id": &doc_id, "expected_rev": 1, "expires_on": Value::Null }),
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM reminder WHERE entity_id = ?1",
+            &[&doc_id]
+        ),
+        0,
+        "clearing expires_on deletes document reminders via trigger"
+    );
+    let refused = w.run(
+        "reminder.add",
+        json!({ "entity_id": &doc_id, "offset_min": 0 }),
+    );
+    assert!(refused.reason.unwrap_or_default().contains("expiry"));
+}
+
+#[test]
+fn photo_add_supports_raw_jpeg_companion_blob_and_paired_validation() {
+    let w = world("dp_companion_blob");
+    let raw = bytes(&w, "raw-dng-bytes");
+    let store = w.vault().blobs().expect("store");
+    let companion = store.put(b"jpeg-companion-bytes").expect("stored companion");
+
+    let id = id_of(&w.ok(
+        "photo.add",
+        json!({
+            "blob": raw,
+            "media_type": "image/x-adobe-dng",
+            "companion_blob": companion,
+            "companion_size": b"jpeg-companion-bytes".len(),
+            "companion_media_type": "image/jpeg"
+        }),
+    ));
+    assert_eq!(
+        w.one::<Option<String>>("SELECT companion_blob FROM photo WHERE id = ?1", &[&id])
+            .as_deref(),
+        Some(companion.as_str())
+    );
+    assert_eq!(
+        w.one::<Option<String>>(
+            "SELECT companion_media_type FROM photo WHERE id = ?1",
+            &[&id]
+        )
+        .as_deref(),
+        Some("image/jpeg")
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT size FROM blob WHERE hash = ?1", &[&companion]),
+        i64::try_from(b"jpeg-companion-bytes".len()).expect("len")
+    );
+
+    let released = w.ok("blob.collect", json!({}))["released"].clone();
+    assert!(
+        !released
+            .as_array()
+            .expect("list")
+            .iter()
+            .any(|h| h.as_str() == Some(companion.as_str())),
+        "live companion_blob must not be collected"
+    );
+
+    assert!(
+        w.refused(
+            "photo.add",
+            json!({
+                "blob": bytes(&w, "raw-only"),
+                "media_type": "image/x-adobe-dng",
+                "companion_blob": companion
+            }),
+        )
+        .contains("go together")
+    );
+    assert!(
+        w.refused(
+            "photo.add",
+            json!({
+                "blob": bytes(&w, "mt-only"),
+                "media_type": "image/x-adobe-dng",
+                "companion_media_type": "image/jpeg"
+            }),
+        )
+        .contains("go together")
+    );
+    assert!(
+        w.refused(
+            "photo.add",
+            json!({
+                "blob": bytes(&w, "missing-companion"),
+                "media_type": "image/x-adobe-dng",
+                "companion_blob": "ef".repeat(32),
+                "companion_media_type": "image/jpeg"
+            }),
+        )
+        .contains("not in this device's content store")
+    );
+
+    w.ok("entity.trash", json!({ "id": id }));
+    let purged = w.ok("entity.purge", json!({ "id": id }));
+    assert!(
+        purged["released"]
+            .as_array()
+            .expect("list")
+            .iter()
+            .any(|h| h.as_str() == Some(companion.as_str())),
+        "purging photo releases companion_blob: {purged}"
+    );
+}
+
+#[test]
+fn document_add_records_optional_file_created_at_and_validates_instant() {
+    let w = world("dp_doc_file_created_at");
+    let doc_id = id_of(&w.ok(
+        "document.add",
+        json!({
+            "title": "Contract",
+            "blob": bytes(&w, "contract-pdf"),
+            "media_type": "application/pdf",
+            "file_created_at": "2024-05-01T08:30:00Z"
+        }),
+    ));
+    assert_eq!(
+        w.one::<Option<String>>("SELECT file_created_at FROM document WHERE id = ?1", &[&doc_id])
+            .as_deref(),
+        Some("2024-05-01T08:30:00.000Z")
+    );
+
+    let without_id = id_of(&w.ok(
+        "document.add",
+        json!({
+            "title": "Plain",
+            "blob": bytes(&w, "plain-pdf"),
+            "media_type": "application/pdf"
+        }),
+    ));
+    assert_eq!(
+        w.one::<Option<String>>(
+            "SELECT file_created_at FROM document WHERE id = ?1",
+            &[&without_id]
+        ),
+        None
+    );
+
+    assert!(
+        w.refused(
+            "document.add",
+            json!({
+                "title": "Bad Date",
+                "blob": bytes(&w, "bad-date"),
+                "media_type": "application/pdf",
+                "file_created_at": "not-an-instant"
+            }),
+        )
+        .contains("ISO-8601")
+    );
+    assert!(
+        w.refused(
+            "document.add",
+            json!({
+                "title": "Pre-epoch",
+                "blob": bytes(&w, "pre-epoch"),
+                "media_type": "application/pdf",
+                "file_created_at": "1969-12-31T23:59:59.000Z"
+            }),
+        )
+        .contains("non-negative")
+    );
+}

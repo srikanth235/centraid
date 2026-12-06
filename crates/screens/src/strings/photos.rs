@@ -127,6 +127,7 @@ catalog! {
     plain fact_size = ("Size", "Size");
     plain fact_place = ("Place", "Place");
     plain fact_edited_from = ("Edited from", "Edited from");
+    plain fact_paired_copy = ("Paired copy", "Paired copy");
     plain fact_type = ("Type", "Type");
     plain fact_address = ("Address", "Address");
     plain fact_locality = ("Area", "Area");

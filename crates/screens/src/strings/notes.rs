@@ -35,6 +35,7 @@ catalog! {
     plain section_notebooks = ("Notebooks", "Notebooks");
     plain section_entries = ("Journal", "Journal");
     plain section_tags = ("Tags", "Tags");
+    plain section_properties = ("Properties", "Properties");
     plain section_mentions = ("Mentions", "Mentions");
     plain section_starters = ("To get you started", "To get you started");
 
@@ -96,7 +97,15 @@ catalog! {
     plain menu_attachments = ("Attachments", "Attachments");
     plain menu_linked = ("Linked to", "Linked to");
     plain menu_tags = ("Tags", "Tags");
+    plain menu_properties = ("Properties", "Properties");
     plain menu_delete_tag = ("Delete tag", "Delete tag");
+    plain properties_empty_title = ("No properties", "No properties");
+    plain properties_empty_body = ("Add properties to keep metadata with this note.", "Add properties to keep metadata with this note.");
+    plain field_property_key = ("Name", "Name");
+    plain field_property_value = ("Value", "Value");
+    plain property_key_required = ("Enter a property name.", "Enter a property name.");
+    plain property_remove = ("Remove property", "Remove property");
+    plain property_saved = ("Properties saved", "Properties saved");
     plain missing_title = ("No note called {title}", "No note called {title}");
     plain missing_create = ("Create note", "Create note");
 

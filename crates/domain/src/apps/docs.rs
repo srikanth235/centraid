@@ -17,6 +17,7 @@ pub struct DocRow {
     pub starred: bool,
     pub blob: String,
     pub media_type: String,
+    pub file_created_at: Option<String>,
     pub size: i64,
 }
 
@@ -30,6 +31,7 @@ impl DocRow {
             starred: row.get("starred")?,
             blob: blob_hash(row, "blob")?,
             media_type: row.get("media_type")?,
+            file_created_at: opt_instant(row, "file_created_at")?,
             size: row.get("size")?,
         })
     }
@@ -68,6 +70,9 @@ pub struct DocDetail {
     pub arrived_label: Option<String>,
     pub blob: String,
     pub media_type: String,
+    pub original_name: Option<String>,
+    pub file_created_at: Option<String>,
+    pub expires_on: Option<String>,
     pub size: i64,
     pub body_text: Option<String>,
 }
@@ -85,8 +90,36 @@ impl DocDetail {
             arrived_label: row.get("arrived_label")?,
             blob: blob_hash(row, "blob")?,
             media_type: row.get("media_type")?,
+            original_name: row.get("original_name")?,
+            file_created_at: opt_instant(row, "file_created_at")?,
+            expires_on: row.get("expires_on")?,
             size: row.get("size")?,
             body_text: row.get("body_text")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpiringDocRow {
+    pub id: String,
+    pub title: String,
+    pub parent_id: Option<String>,
+    pub expires_on: String,
+    pub blob: String,
+    pub media_type: String,
+    pub size: i64,
+}
+
+impl ExpiringDocRow {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            parent_id: opt_id(row, "parent_id")?,
+            expires_on: row.get("expires_on")?,
+            blob: blob_hash(row, "blob")?,
+            media_type: row.get("media_type")?,
+            size: row.get("size")?,
         })
     }
 }
@@ -112,15 +145,15 @@ impl FollowedFolder {
     }
 }
 
-// The top-level library excludes documents homed inside another item.
+// The top-level library excludes documents hidden from the library (`library_hidden = 1`).
 pub const TOP_LEVEL: Read<DocRow> = read(
     ReadDecl {
         name: "docs.top_level",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
-              WHERE e.kind = 'document' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
+              WHERE e.kind = 'document' AND e.parent_id IS NULL AND d.library_hidden = 0 AND e.deleted_at IS NULL \
                 AND (e.updated_at, e.id) < (:a, :b) \
               ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
         params: &[],
@@ -137,7 +170,7 @@ pub const IN_FOLDER: Read<DocRow> = read(
         name: "docs.in_folder",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.parent_id = :folder AND e.kind = 'document' AND e.deleted_at IS NULL \
                 AND (e.updated_at, e.id) < (:a, :b) \
@@ -156,10 +189,10 @@ pub const STARRED: Read<DocRow> = read(
         name: "docs.starred",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.starred_at AS at, \
-                     1 AS starred, d.blob, d.media_type, b.size \
+                     1 AS starred, d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
-                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
+                AND d.library_hidden = 0 \
                 AND (e.starred_at, e.id) < (:a, :b) \
               ORDER BY e.starred_at DESC, e.id DESC LIMIT :n",
         params: &[],
@@ -178,11 +211,11 @@ pub const LIBRARY: Read<DocRow> = read(
         name: "docs.library",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e INDEXED BY entity_by_updated \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
-                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
+                AND d.library_hidden = 0 \
                 AND e.updated_at >= :since \
                 AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
                 AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
@@ -208,11 +241,11 @@ pub const LIBRARY_OLDEST: Read<DocRow> = read(
         name: "docs.library_oldest",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e INDEXED BY entity_by_updated \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
-                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
+                AND d.library_hidden = 0 \
                 AND e.updated_at >= :since \
                 AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
                 AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
@@ -239,11 +272,11 @@ pub const LIBRARY_BY_TITLE: Read<DocRow> = read(
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.title AS title_key, e.created_at AS sort_key, \
                      e.parent_id, e.updated_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     d.blob, d.media_type, b.size \
+                     d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e INDEXED BY entity_by_title_nocase \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
-                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
+                AND d.library_hidden = 0 \
                 AND e.updated_at >= :since \
                 AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
                 AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
@@ -274,11 +307,11 @@ pub const LIBRARY_BY_TITLE_DESC: Read<DocRow> = read(
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.title AS title_key, e.created_at AS sort_key, \
                      e.parent_id, e.updated_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     d.blob, d.media_type, b.size \
+                     d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e INDEXED BY entity_by_title_nocase \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
-                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
+                AND d.library_hidden = 0 \
                 AND e.updated_at >= :since \
                 AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
                 AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
@@ -308,10 +341,11 @@ pub const LIBRARY_COUNT: Read<i64> = read(
         name: "docs.library_count",
         shape: Shape::Aggregate,
         sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_live_kind \
+              JOIN document d ON d.id = e.id \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
-                AND (e.parent_id IS NULL OR e.parent_kind = 'folder')",
+                AND d.library_hidden = 0",
         params: &[],
-        reads: &["entity"],
+        reads: &["entity", "document"],
         across: &[],
         bound: 1,
         cursor: &[],
@@ -325,10 +359,11 @@ pub const STARRED_COUNT: Read<i64> = read(
         name: "docs.starred_count",
         shape: Shape::Aggregate,
         sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_starred \
+              JOIN document d ON d.id = e.id \
               WHERE e.kind = 'document' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
-                AND (e.parent_id IS NULL OR e.parent_kind = 'folder')",
+                AND d.library_hidden = 0",
         params: &[],
-        reads: &["entity"],
+        reads: &["entity", "document"],
         across: &[],
         bound: 1,
         cursor: &[],
@@ -377,7 +412,8 @@ pub const BY_ID: Read<DocDetail> = read(
         shape: Shape::ByKey,
         sql: "SELECT entity.id, entity.title, entity.parent_id, entity.created_at, entity.updated_at, \
                      entity.starred_at IS NOT NULL AS starred, entity.arrived_via, entity.arrived_label, \
-                     document.blob, document.media_type, blob.size, \
+                     document.blob, document.media_type, document.original_name, document.file_created_at, \
+                     document.expires_on, blob.size, \
                      (SELECT text FROM derivative WHERE blob = document.blob AND variant = 'text') AS body_text \
               FROM entity JOIN document ON document.id = entity.id JOIN blob ON blob.hash = document.blob \
               WHERE entity.id = :id AND entity.deleted_at IS NULL",
@@ -388,6 +424,26 @@ pub const BY_ID: Read<DocDetail> = read(
         cursor: &[],
     },
     DocDetail::of,
+);
+
+pub const EXPIRING: Read<ExpiringDocRow> = read(
+    ReadDecl {
+        name: "docs.expiring",
+        shape: Shape::PagedList,
+        sql: "SELECT d.id, e.title, e.parent_id, d.expires_on, d.blob, d.media_type, b.size \
+              FROM document d INDEXED BY document_by_expires_on \
+              JOIN entity e ON e.id = d.id JOIN blob b ON b.hash = d.blob \
+              WHERE d.expires_on IS NOT NULL AND e.deleted_at IS NULL \
+                AND d.expires_on >= :from_day \
+                AND (d.expires_on, d.id) > (:a, :b) \
+              ORDER BY d.expires_on ASC, d.id ASC LIMIT :n",
+        params: &[param("from_day", ParamTy::Text)],
+        reads: &["document", "entity", "blob"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("expires_on", "a"), asc_id("id", "b")],
+    },
+    ExpiringDocRow::of,
 );
 
 pub const FOLLOWED_FOLDERS: Read<FollowedFolder> = read(
@@ -421,6 +477,7 @@ pub const READS: &[ReadDecl] = &[
     FOLDERS.decl,
     SUBFOLDERS.decl,
     BY_ID.decl,
+    EXPIRING.decl,
     FOLLOWED_FOLDERS.decl,
     TRASH.decl,
 ];
@@ -433,9 +490,7 @@ pub const KINDS: &[KindDecl] = &[
         "documents",
         Trash::Listed("docs.trash"),
     )
-    .sits_in(&[
-        "folder", "txn", "event", "workout", "note", "task", "person",
-    ])
+    .sits_in(&["folder"])
     .footers(&[
         Footer::Linked,
         Footer::MentionedIn,

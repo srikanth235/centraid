@@ -17,10 +17,24 @@ import UniformTypeIdentifiers
 /// - `LibraryDerivatives` renders the tiers the core lacks from the CURRENT edit and stages them
 ///   against the original ([derivatives]).
 struct RollResourceRecord {
-    enum Role { case cameraOriginal, original, pairedVideo }
+    enum Role { case cameraOriginal, original, pairedVideo, companion }
     let ref: String
     let role: Role
     var mediaType = ""
+}
+
+enum RollExifValue: Equatable, Sendable {
+    case string(String)
+    case int(Int)
+    case double(Double)
+
+    var jsonValue: Any {
+        switch self {
+        case .string(let value): return value
+        case .int(let value): return value
+        case .double(let value): return value
+        }
+    }
 }
 
 struct RollAssetRecord {
@@ -29,14 +43,62 @@ struct RollAssetRecord {
     var video = false
     var versionToken = ""
     var capturedAt = ""
-    var offsetMinutes = 0
+    var offsetMinutes: Int?
     var captureGroup = ""
+    var burstIdentifier = ""
     var width = 0
     var height = 0
     var durationSeconds = 0.0
     var latitude: Double?
     var longitude: Double?
+    var starred = false
+    var hidden = false
+    var albums: [String] = []
+    var caption = ""
+    var exif: [String: RollExifValue] = [:]
     var resources: [RollResourceRecord] = []
+
+    init(
+        localIdentifier: String = "",
+        after: String = "",
+        video: Bool = false,
+        versionToken: String = "",
+        capturedAt: String = "",
+        offsetMinutes: Int? = nil,
+        captureGroup: String = "",
+        burstIdentifier: String = "",
+        width: Int = 0,
+        height: Int = 0,
+        durationSeconds: Double = 0.0,
+        latitude: Double? = nil,
+        longitude: Double? = nil,
+        starred: Bool = false,
+        hidden: Bool = false,
+        albums: [String] = [],
+        caption: String = "",
+        exif: [String: RollExifValue] = [:],
+        resources: [RollResourceRecord] = []
+    ) {
+        self.localIdentifier = localIdentifier
+        self.after = after
+        self.video = video
+        self.versionToken = versionToken
+        self.capturedAt = capturedAt
+        self.offsetMinutes = offsetMinutes
+        self.captureGroup = captureGroup
+        self.burstIdentifier = burstIdentifier
+        self.width = width
+        self.height = height
+        self.durationSeconds = durationSeconds
+        self.latitude = latitude
+        self.longitude = longitude
+        self.starred = starred
+        self.hidden = hidden
+        self.albums = albums
+        self.caption = caption
+        self.exif = exif
+        self.resources = resources
+    }
 }
 
 struct RollPageResult {
@@ -100,6 +162,7 @@ enum PhoneLibrary {
     /// with NO `creationDate` reads as the floor, where Photos' ascending sort puts it too.
     private static func keysetPage(from: KeysetCursor?, token: String?, limit: Int) async -> RollPageResult {
         let options = PHFetchOptions()
+        options.includeHiddenAssets = true
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         if let from {
             options.predicate = NSPredicate(
@@ -185,7 +248,17 @@ enum PhoneLibrary {
         rolled.video = asset.mediaType == .video
         rolled.capturedAt = iso(epochMillis: cursor.epochMillis)
         rolled.versionToken = metadataVersion(of: asset)
-        rolled.captureGroup = live || edited ? identifier : ""
+        rolled.burstIdentifier = asset.burstIdentifier ?? ""
+        rolled.captureGroup = rolled.burstIdentifier
+        rolled.starred = asset.isFavorite
+        rolled.hidden = asset.isHidden
+        rolled.albums = Self.albums(containing: asset)
+        if asset.mediaType == .image {
+            let meta = await imageMetadata(of: asset)
+            rolled.offsetMinutes = meta.offsetMinutes
+            rolled.caption = meta.caption
+            rolled.exif = meta.exif
+        }
         // WHAT THE LIBRARY KNOWS (#1146 D5): the pixel box, a movie's length and where it was taken,
         // each only when Photos has it (a coordinate pair or nothing).
         rolled.width = max(asset.pixelWidth, 0)
@@ -211,6 +284,9 @@ enum PhoneLibrary {
                 ref: LibraryRefs.pairedVideo(identifier), role: .pairedVideo,
                 mediaType: pairedVideoOf(resources).map { mime(of: $0.uniformTypeIdentifier) } ?? "video/quicktime"
             ))
+        }
+        if let companion = companionOf(resources) {
+            rolled.resources.append(resource(LibraryRefs.companion(identifier), .companion, companion))
         }
         return rolled
     }
@@ -639,6 +715,7 @@ enum PhoneLibrary {
         let resources = PHAssetResource.assetResources(for: asset)
         if LibraryRefs.isPairedVideo(ref) { return pairedVideoOf(resources) }
         if LibraryRefs.isCamera(ref) { return cameraOf(resources) }
+        if LibraryRefs.isCompanion(ref) { return companionOf(resources) }
         return originalOf(resources)
     }
 
@@ -658,6 +735,10 @@ enum PhoneLibrary {
 
     private static func pairedVideoOf(_ resources: [PHAssetResource]) -> PHAssetResource? {
         resources.first { $0.type == .fullSizePairedVideo } ?? resources.first { $0.type == .pairedVideo }
+    }
+
+    private static func companionOf(_ resources: [PHAssetResource]) -> PHAssetResource? {
+        resources.first { $0.type == .alternatePhoto }
     }
 
     /// A resource's uniform type as a MIME type.
@@ -702,23 +783,75 @@ enum PhoneLibrary {
         return formatter.string(from: Date(timeIntervalSince1970: Double(epochMillis) / 1000))
     }
 
+    private static func albums(containing asset: PHAsset) -> [String] {
+        let fetched = PHAssetCollection.fetchAssetCollectionsContaining(asset, with: .album, options: nil)
+        var seen = Set<String>()
+        var titles: [String] = []
+        fetched.enumerateObjects { collection, _, _ in
+            guard let title = collection.localizedTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !title.isEmpty,
+                  seen.insert(title.lowercased()).inserted else { return }
+            titles.append(title)
+        }
+        return titles.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
     private static func captureOffset(of asset: PHAsset) async -> Int? {
         guard asset.mediaType == .image else { return nil }
+        return await imageMetadata(of: asset).offsetMinutes
+    }
+
+    private static func imageMetadata(of asset: PHAsset) async -> (offsetMinutes: Int?, caption: String, exif: [String: RollExifValue]) {
         let options = PHContentEditingInputRequestOptions()
         options.isNetworkAccessAllowed = false
         return await withCheckedContinuation { continuation in
             asset.requestContentEditingInput(with: options) { input, _ in
                 guard let url = input?.fullSizeImageURL,
                       let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                      let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
-                      let tag = exif[kCGImagePropertyExifOffsetTimeOriginal] as? String else {
-                    continuation.resume(returning: nil)
+                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
+                    continuation.resume(returning: (nil, "", [:]))
                     return
                 }
-                continuation.resume(returning: offsetMinutes(tag))
+                continuation.resume(returning: extractExifMetadata(from: properties))
             }
         }
+    }
+
+    static func extractExifMetadata(from properties: [CFString: Any]) -> (offsetMinutes: Int?, caption: String, exif: [String: RollExifValue]) {
+        let exifDict = properties[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        let tiffDict = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+        let iptcDict = properties[kCGImagePropertyIPTCDictionary] as? [CFString: Any]
+        let offset = (exifDict?[kCGImagePropertyExifOffsetTimeOriginal] as? String).flatMap(offsetMinutes)
+        let rawCaption = (iptcDict?[kCGImagePropertyIPTCCaptionAbstract] as? String)
+            ?? (tiffDict?[kCGImagePropertyTIFFImageDescription] as? String)
+            ?? ""
+        let caption = rawCaption.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var parsed: [String: RollExifValue] = [:]
+        func putString(_ key: String, _ value: Any?) {
+            guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
+            parsed[key] = .string(text)
+        }
+        func putDouble(_ key: String, _ value: Any?) {
+            if let number = value as? NSNumber {
+                let d = number.doubleValue
+                if d.isFinite { parsed[key] = .double(d) }
+            }
+        }
+        putString("make", tiffDict?[kCGImagePropertyTIFFMake])
+        putString("model", tiffDict?[kCGImagePropertyTIFFModel])
+        putString("lens", exifDict?[kCGImagePropertyExifLensModel])
+        putDouble("f_number", exifDict?[kCGImagePropertyExifFNumber])
+        putDouble("exposure_s", exifDict?[kCGImagePropertyExifExposureTime])
+        putDouble("focal_length_mm", exifDict?[kCGImagePropertyExifFocalLength])
+        if let isos = exifDict?[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber], let iso = isos.first {
+            parsed["iso"] = .int(iso.intValue)
+        } else if let iso = exifDict?[kCGImagePropertyExifISOSpeedRatings] as? NSNumber {
+            parsed["iso"] = .int(iso.intValue)
+        }
+        putString("taken", exifDict?[kCGImagePropertyExifDateTimeOriginal])
+        putString("offset", exifDict?[kCGImagePropertyExifOffsetTimeOriginal])
+        return (offset, caption, parsed)
     }
 
     /// `+05:30`, `-0800`, `+09` or `Z` as minutes; nil for anything else, or past the vault's
@@ -785,6 +918,7 @@ enum PhoneLibrary {
 enum LibraryRefs {
     static let pairedVideoSuffix = "#pairedVideo"
     static let cameraSuffix = "#camera"
+    static let companionSuffix = "#companion"
     static let renditionMark = "#r"
 
     static func rendition(_ identifier: String, modifiedMillis: Int64) -> String {
@@ -794,6 +928,8 @@ enum LibraryRefs {
     static func camera(_ identifier: String) -> String { identifier + cameraSuffix }
 
     static func pairedVideo(_ identifier: String) -> String { identifier + pairedVideoSuffix }
+
+    static func companion(_ identifier: String) -> String { identifier + companionSuffix }
 
     /// The asset a ref names: everything before the first `#`.
     static func identifier(of ref: String) -> String {
@@ -812,11 +948,14 @@ enum LibraryRefs {
 
     static func isPairedVideo(_ ref: String) -> Bool { ref.hasSuffix(pairedVideoSuffix) }
 
+    static func isCompanion(_ ref: String) -> Bool { ref.hasSuffix(companionSuffix) }
+
     static func isKnown(_ ref: String) -> Bool {
         let identifier = identifier(of: ref)
         guard !identifier.isEmpty else { return false }
         if isCamera(ref) { return ref == identifier + cameraSuffix }
         if isPairedVideo(ref) { return ref == identifier + pairedVideoSuffix }
+        if isCompanion(ref) { return ref == identifier + companionSuffix }
         if let version = witness(of: ref) {
             return ref == rendition(identifier, modifiedMillis: version)
         }

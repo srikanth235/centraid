@@ -63,6 +63,8 @@ class FileFollowPagingTest {
             val walk = cache.getOrLoad("vault-ref/walk") { provider.walk() }
             assertEquals(140, walk.files.size)
             assertTrue(walk.complete)
+            assertEquals("", walk.files.first { it.id == "root-0" }.folderPath)
+            assertEquals("Nested", walk.files.first { it.id == "nested-70" }.folderPath)
         }
         assertEquals("each directory is queried once for proof plus content pages", 2, provider.queryCount)
 

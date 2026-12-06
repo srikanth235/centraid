@@ -53,6 +53,8 @@ struct Line {
     in_transfer: bool,
     original_amount_minor: Option<i64>,
     original_currency: Option<String>,
+    check_number: Option<String>,
+    value_date: Option<String>,
 }
 
 fn line(connection: &Connection, id: &str) -> Result<Option<Line>> {
@@ -65,7 +67,8 @@ fn line(connection: &Connection, id: &str) -> Result<Option<Line>> {
                     (SELECT COUNT(*) FROM txn_split s WHERE s.txn_id = t.id),
                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id)
                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id)),
-                    t.original_amount_minor, t.original_currency
+                    t.original_amount_minor, t.original_currency,
+                    t.check_number, t.value_date
                FROM txn t JOIN entity e ON e.id = t.id
               WHERE t.id = ?1 AND e.deleted_at IS NULL",
             [id_bytes],
@@ -78,6 +81,8 @@ fn line(connection: &Connection, id: &str) -> Result<Option<Line>> {
                     in_transfer: row.get(4)?,
                     original_amount_minor: row.get(5)?,
                     original_currency: row.get(6)?,
+                    check_number: row.get(7)?,
+                    value_date: row.get(8)?,
                 })
             },
         )
@@ -286,6 +291,12 @@ fn original_sentence(amount: Option<i64>, currency: Option<&str>) -> Option<Stri
     }
 }
 
+fn trim_nonempty(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 #[derive(serde::Deserialize)]
 struct AddInput {
     id: Option<String>,
@@ -294,6 +305,8 @@ struct AddInput {
     amount_minor: i64,
     title: Option<String>,
     memo: Option<String>,
+    check_number: Option<String>,
+    value_date: Option<String>,
     status: Option<String>,
     category_id: Option<String>,
     splits: Option<Vec<Part>>,
@@ -332,6 +345,11 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if !is_day(connection, &input.posted_on)? {
         return Ok(Some("That is not a real date.".to_owned()));
     }
+    if let Some(value_date) = input.value_date.as_deref()
+        && !is_day(connection, value_date)?
+    {
+        return Ok(Some("That is not a real date.".to_owned()));
+    }
     if let Some(sentence) = original_sentence(
         input.original_amount_minor,
         input.original_currency.as_deref(),
@@ -353,6 +371,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: AddInput = ctx.parse_input()?;
     let connection = ctx.connection();
     let title = crate::commands::money::squash(input.title.as_deref().unwrap_or_default());
+    let check_number = trim_nonempty(input.check_number.as_deref());
     let id = match input.id.as_deref() {
         Some(id) => {
             ctx.insert_entity_in(id, Kind::Txn, &title, None)?;
@@ -363,8 +382,8 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     crate::commands::mention::stage_pins(ctx, &id, "")?;
     connection.execute(
         "INSERT INTO txn (id, account_id, posted_on, amount_minor, status, entered, memo,
-                          original_amount_minor, original_currency)
-         VALUES (?1, ?2, ?3, ?4, COALESCE(?5, 'posted'), 'hand', ?6, ?7, ?8)",
+                          check_number, value_date, original_amount_minor, original_currency)
+         VALUES (?1, ?2, ?3, ?4, COALESCE(?5, 'posted'), 'hand', ?6, ?7, ?8, ?9, ?10)",
         rusqlite::params![
             crate::id::parse_id_bytes(&id)?,
             crate::id::parse_id_bytes(&input.account_id)?,
@@ -372,6 +391,8 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             input.amount_minor,
             input.status,
             input.memo,
+            check_number,
+            input.value_date,
             input.original_amount_minor,
             input.original_currency,
         ],
@@ -392,6 +413,10 @@ struct EditInput {
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     memo: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    check_number: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    value_date: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     original_amount_minor: Option<Option<i64>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     original_currency: Option<Option<String>>,
@@ -406,6 +431,11 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     };
     if let Some(day) = input.posted_on.as_deref()
         && !is_day(connection, day)?
+    {
+        return Ok(Some("That is not a real date.".to_owned()));
+    }
+    if let Some(Some(value_date)) = &input.value_date
+        && !is_day(connection, value_date)?
     {
         return Ok(Some("That is not a real date.".to_owned()));
     }
@@ -490,6 +520,23 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         set(
             "memo",
             memo.map_or(rusqlite::types::Value::Null, Into::into),
+        )?;
+    }
+    if let Some(check_number) = input.check_number {
+        let next = trim_nonempty(check_number.as_deref());
+        if held.check_number != next {
+            set(
+                "check_number",
+                next.map_or(rusqlite::types::Value::Null, Into::into),
+            )?;
+        }
+    }
+    if let Some(value_date) = input.value_date
+        && held.value_date != value_date
+    {
+        set(
+            "value_date",
+            value_date.map_or(rusqlite::types::Value::Null, Into::into),
         )?;
     }
     if input.original_amount_minor.is_some() || input.original_currency.is_some() {
@@ -967,31 +1014,47 @@ fn confirm(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         crate::id::parse_id_bytes(hand)?,
         crate::id::parse_id_bytes(statement)?,
     );
-    let (day, amount, status, original_amount, original_currency, memo, title): (
-        String,
-        i64,
-        String,
-        Option<i64>,
-        Option<String>,
-        Option<String>,
-        String,
-    ) = connection.query_row(
+    struct StatementTxnRow {
+        day: String,
+        amount: i64,
+        status: String,
+        original_amount: Option<i64>,
+        original_currency: Option<String>,
+        memo: Option<String>,
+        check_number: Option<String>,
+        value_date: Option<String>,
+        title: String,
+    }
+    let st = connection.query_row(
         "SELECT t.posted_on, t.amount_minor, t.status, t.original_amount_minor, t.original_currency,
-                t.memo, e.title
+                t.memo, t.check_number, t.value_date, e.title
            FROM txn t JOIN entity e ON e.id = t.id WHERE t.id = ?1",
         [statement_bytes],
         |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
-            ))
+            Ok(StatementTxnRow {
+                day: row.get(0)?,
+                amount: row.get(1)?,
+                status: row.get(2)?,
+                original_amount: row.get(3)?,
+                original_currency: row.get(4)?,
+                memo: row.get(5)?,
+                check_number: row.get(6)?,
+                value_date: row.get(7)?,
+                title: row.get(8)?,
+            })
         },
     )?;
+    let (day, amount, status, original_amount, original_currency, memo, check_number, value_date, title) = (
+        st.day,
+        st.amount,
+        st.status,
+        st.original_amount,
+        st.original_currency,
+        st.memo,
+        st.check_number,
+        st.value_date,
+        st.title,
+    );
     // The statement's parts, kept only when the hand line has none of its own.
     let theirs = parts_of(connection, statement)?;
     let mine = parts_of(connection, hand)?;
@@ -999,7 +1062,9 @@ fn confirm(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     connection.execute(
         "UPDATE txn SET posted_on = ?2, amount_minor = ?3, status = ?4,
                         original_amount_minor = ?5, original_currency = ?6,
-                        memo = COALESCE(memo, ?7)
+                        memo = COALESCE(memo, ?7),
+                        check_number = COALESCE(check_number, ?8),
+                        value_date = COALESCE(value_date, ?9)
           WHERE id = ?1",
         rusqlite::params![
             hand_bytes,
@@ -1008,7 +1073,9 @@ fn confirm(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             status,
             original_amount,
             original_currency,
-            memo
+            memo,
+            check_number,
+            value_date,
         ],
     )?;
     connection.execute(
@@ -1111,6 +1178,8 @@ const ADD_SCHEMA: &str = concat!(
         "amount_minor": { "type": "integer" },
         "title": { "type": "string", "maxLength": 200 },
         "memo": { "type": "string", "maxLength": 2000 },
+        "check_number": { "type": ["string", "null"], "maxLength": 100 },
+        "value_date": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
                 "#,
     crate::commands::mention::pins_property!(),
     r#",
@@ -1140,6 +1209,8 @@ const EDIT_SCHEMA: &str = concat!(
         "account_id": { "type": "string", "minLength": 1 },
         "status": { "enum": ["pending", "posted"] },
         "memo": { "type": ["string", "null"], "maxLength": 2000 },
+        "check_number": { "type": ["string", "null"], "maxLength": 100 },
+        "value_date": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
                 "#,
     crate::commands::mention::pins_property!(),
     r#",

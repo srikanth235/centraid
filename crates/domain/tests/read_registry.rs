@@ -137,7 +137,7 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
         (
             "people.contact_points",
             &people::CONTACT_POINTS.decl,
-            &["sqlite_autoindex_contact_point_2"],
+            &["contact_point_by_person"],
             &["SCAN contact_point", "USE TEMP B-TREE"],
         ),
         (

@@ -11,6 +11,13 @@ pub const MAGIC: [u8; 4] = *b"CSB5";
 
 pub const VERSION: u8 = 5;
 
+pub const MIN_READABLE_VERSION: u8 = VERSION;
+
+#[must_use]
+pub const fn is_supported_version(version: u8) -> bool {
+    version >= MIN_READABLE_VERSION && version <= VERSION
+}
+
 pub const HEADER_BYTES: usize = 4 + 1;
 
 pub const NONCE_BYTES: usize = 24;
@@ -1007,13 +1014,15 @@ fn outer_nonce(
     if object[..4] != MAGIC {
         return Err(SealedError::Damaged("the magic is wrong"));
     }
-    if object[4] != VERSION {
-        return Err(SealedError::Damaged("the version is not 5"));
+    match object[4] {
+        VERSION => {
+            let nonce: [u8; NONCE_BYTES] = object[HEADER_BYTES..OUTER_HEADER_BYTES]
+                .try_into()
+                .map_err(|_| SealedError::Damaged("its nonce is cut short"))?;
+            Ok(nonce)
+        }
+        _ => Err(SealedError::Damaged("unsupported sealed version")),
     }
-    let nonce: [u8; NONCE_BYTES] = object[HEADER_BYTES..OUTER_HEADER_BYTES]
-        .try_into()
-        .map_err(|_| SealedError::Damaged("its nonce is cut short"))?;
-    Ok(nonce)
 }
 
 fn open_kind_checked(
@@ -2165,5 +2174,26 @@ mod tests {
         let raw = seal_with_profile(&k, Class::Records, EncodingProfile::Raw, &plain)
             .expect("raw range seals");
         assert!(open_records_named_owned(&k, &raw.name, raw.object, bound).is_err());
+    }
+
+    #[test]
+    fn reader_dispatches_supported_sealed_version_and_refuses_others() {
+        assert!(is_supported_version(VERSION));
+        assert!(!is_supported_version(VERSION - 1));
+        assert!(!is_supported_version(VERSION + 1));
+
+        let k = keys();
+        let sealed = seal_records(&k, b"versioned payload").expect("seals");
+        let reference = sealed.records_reference().expect("reference");
+        assert_eq!(
+            open_records(&k, &reference, &sealed.object).expect("reads current version"),
+            b"versioned payload"
+        );
+
+        for bad_version in [VERSION - 1, VERSION + 1] {
+            let mut bad = sealed.object.clone();
+            bad[4] = bad_version;
+            assert!(open_records(&k, &reference, &bad).is_err());
+        }
     }
 }

@@ -15,7 +15,7 @@ use super::split;
 use super::times::{
     DayTimes, Times, day_times, occurrence_at, rekey_stranded, row_of, rule_refusal, times,
 };
-use super::{NewEvent, found};
+use super::{AttachmentIn, NewEvent, found, set_attachments};
 
 // ---------------------------------------------------------------------------
 // Preconditions
@@ -48,6 +48,46 @@ fn place_refusal(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<String>> {
     })
 }
 
+fn coords_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
+    let has_lat = ctx.input.get("lat").is_some();
+    let has_lon = ctx.input.get("lon").is_some();
+    if has_lat != has_lon {
+        return Some("latitude and longitude must be given together".to_owned());
+    }
+    let lat = ctx.input.get("lat").filter(|v| !v.is_null());
+    let lon = ctx.input.get("lon").filter(|v| !v.is_null());
+    if lat.is_some() != lon.is_some() {
+        return Some("latitude and longitude must be given together".to_owned());
+    }
+    if let (Some(lat_v), Some(lon_v)) = (lat, lon) {
+        if !lat_v
+            .as_f64()
+            .is_some_and(|v| v.is_finite() && (-90.0..=90.0).contains(&v))
+        {
+            return Some("latitude must be between -90 and 90".to_owned());
+        }
+        if !lon_v
+            .as_f64()
+            .is_some_and(|v| v.is_finite() && (-180.0..=180.0).contains(&v))
+        {
+            return Some("longitude must be between -180 and 180".to_owned());
+        }
+    }
+    None
+}
+
+fn attachments_stated(ctx: &CommandCtx<'_, '_>) -> Result<Option<Vec<AttachmentIn>>> {
+    match ctx.input.get("attachments") {
+        None | Some(Json::Null) => Ok(None),
+        Some(list) => serde_json::from_value(list.clone())
+            .map(Some)
+            .map_err(|error| VaultError::InvalidInput {
+                name: "attachments".to_owned(),
+                detail: error.to_string(),
+            }),
+    }
+}
+
 /// What a command's words about where and about whom point at: the place it names, the words it
 /// gives for where, the guests it lists and the alerts it sets.
 fn references_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -62,6 +102,21 @@ fn references_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(
             "where it is says something; clear it instead of leaving it blank".to_owned(),
         ));
+    }
+    if let Some(sentence) = coords_refusal(ctx) {
+        return Ok(Some(sentence));
+    }
+    if let Some(conf) = ctx.optional_str("conference_url")
+        && conf.trim().is_empty()
+    {
+        return Ok(Some(
+            "a conference link says something; clear it instead of leaving it blank".to_owned(),
+        ));
+    }
+    if let Some(attachments) = attachments_stated(ctx)?
+        && attachments.iter().any(|a| a.url.trim().is_empty())
+    {
+        return Ok(Some("an attachment needs a URL".to_owned()));
     }
     if let Some(guests) = guests_stated(ctx)?
         && let Some(sentence) = guests::refusal(ctx.connection(), &guests)?
@@ -286,6 +341,16 @@ fn pre_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             "where it is says something; clear it instead of leaving it blank".to_owned(),
         ));
     }
+    if let Some(sentence) = coords_refusal(ctx) {
+        return Ok(Some(sentence));
+    }
+    if let Some(conf) = ctx.optional_str("conference_url")
+        && conf.trim().is_empty()
+    {
+        return Ok(Some(
+            "a conference link says something; clear it instead of leaving it blank".to_owned(),
+        ));
+    }
     if let Some(place) = ctx.optional_str("place_id") {
         return place_refusal(ctx, place);
     }
@@ -311,19 +376,25 @@ struct ProposeInput {
     calendar_id: Option<String>,
     description: Option<String>,
     location: Option<String>,
+    lat: Option<f64>,
+    lon: Option<f64>,
     place_id: Option<String>,
     url: Option<String>,
+    conference_url: Option<String>,
     travel_min: Option<i64>,
     status: Option<String>,
     busy: Option<bool>,
+    availability: Option<String>,
     reminders: Option<Vec<i64>>,
     guests: Option<Vec<GuestIn>>,
+    attachments: Option<Vec<AttachmentIn>>,
 }
 
 fn propose(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: ProposeInput = ctx.parse_input()?;
     let times = times(ctx, None).map_err(|sentence| invalid("starts", sentence))?;
     let reminders = input.reminders.unwrap_or_default();
+    let attachments = input.attachments.unwrap_or_default();
     let rule = input.rule.as_deref().map(rrule::canonicalize);
     let id = found(
         ctx,
@@ -339,11 +410,16 @@ fn propose(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             reminders: &reminders,
             description: input.description.as_deref(),
             location: input.location.as_deref().map(str::trim),
+            lat: input.lat,
+            lon: input.lon,
             place_id: input.place_id.as_deref(),
             url: input.url.as_deref(),
+            conference_url: input.conference_url.as_deref(),
             travel_min: input.travel_min,
             status: input.status.as_deref(),
             busy: input.busy,
+            availability: input.availability.as_deref(),
+            attachments: &attachments,
         },
     )?;
     crate::commands::arrival::record(ctx, &id, Kind::Event)?;
@@ -365,11 +441,18 @@ pub(super) struct EditInput {
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     pub(super) location: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    pub(super) lat: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    pub(super) lon: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     pub(super) place_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     pub(super) url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    pub(super) conference_url: Option<Option<String>>,
     pub(super) status: Option<String>,
     pub(super) busy: Option<bool>,
+    pub(super) availability: Option<String>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     pub(super) travel_min: Option<Option<i64>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
@@ -378,6 +461,8 @@ pub(super) struct EditInput {
     pub(super) rule: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     pub(super) guests: Option<Option<Vec<GuestIn>>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    pub(super) attachments: Option<Option<Vec<AttachmentIn>>>,
 }
 
 impl EditInput {
@@ -438,6 +523,12 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
             rusqlite::params![id_bytes, location.as_deref().map(str::trim)],
         )?;
     }
+    if let (Some(lat), Some(lon)) = (input.lat, input.lon) {
+        connection.execute(
+            "UPDATE event SET lat = ?2, lon = ?3 WHERE id = ?1",
+            rusqlite::params![id_bytes, lat, lon],
+        )?;
+    }
     if let Some(place_id) = &input.place_id {
         connection.execute(
             "UPDATE event SET place_id = ?2 WHERE id = ?1",
@@ -453,16 +544,25 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
             rusqlite::params![id_bytes, url],
         )?;
     }
+    if let Some(conference_url) = &input.conference_url {
+        connection.execute(
+            "UPDATE event SET conference_url = ?2 WHERE id = ?1",
+            rusqlite::params![id_bytes, conference_url.as_deref().map(str::trim)],
+        )?;
+    }
     if let Some(status) = &input.status {
         connection.execute(
             "UPDATE event SET status = ?2 WHERE id = ?1",
             rusqlite::params![id_bytes, status],
         )?;
     }
-    if let Some(busy) = input.busy {
+    if let Some(availability) = input.availability.as_deref().or(input
+        .busy
+        .map(|busy| if busy { "busy" } else { "free" }))
+    {
         connection.execute(
-            "UPDATE event SET busy = ?2 WHERE id = ?1",
-            rusqlite::params![id_bytes, busy],
+            "UPDATE event SET availability = ?2 WHERE id = ?1",
+            rusqlite::params![id_bytes, availability],
         )?;
     }
     if let Some(travel_min) = input.travel_min {
@@ -479,6 +579,9 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
     }
     if let Some(guests) = &input.guests {
         guests::set_guests(ctx, id, guests.as_deref().unwrap_or_default())?;
+    }
+    if let Some(attachments) = &input.attachments {
+        set_attachments(ctx, id, attachments.as_deref().unwrap_or_default())?;
     }
     ctx.touch(id)
 }
@@ -562,7 +665,10 @@ struct EditOccurrenceInput {
     title: Option<String>,
     description: Option<String>,
     url: Option<String>,
+    conference_url: Option<String>,
     location: Option<String>,
+    lat: Option<f64>,
+    lon: Option<f64>,
     place_id: Option<String>,
 }
 
@@ -573,7 +679,7 @@ fn occurrence_state(connection: &rusqlite::Connection, id: &str, key: &str) -> R
     let state: Option<Json> = connection
         .query_row(
             "SELECT e.timing, o.cancelled, o.starts, o.ends, o.timing, o.zone, o.title,
-                    o.description, o.url, o.location, o.place_id
+                    o.description, o.url, o.conference_url, o.location, o.lat, o.lon, o.place_id
                FROM occurrence o JOIN event e ON e.id = o.series_id
               WHERE o.series_id = ?1 AND o.original_start = ?2",
             rusqlite::params![crate::id::parse_id_bytes(id)?, key],
@@ -589,8 +695,11 @@ fn occurrence_state(connection: &rusqlite::Connection, id: &str, key: &str) -> R
                     "title": row.get::<_, Option<String>>(6)?,
                     "description": row.get::<_, Option<String>>(7)?,
                     "url": row.get::<_, Option<String>>(8)?,
-                    "location": row.get::<_, Option<String>>(9)?,
-                    "place_id": crate::id::get_opt_id(row, 10)?
+                    "conference_url": row.get::<_, Option<String>>(9)?,
+                    "location": row.get::<_, Option<String>>(10)?,
+                    "lat": row.get::<_, Option<f64>>(11)?,
+                    "lon": row.get::<_, Option<f64>>(12)?,
+                    "place_id": crate::id::get_opt_id(row, 13)?
                 }))
             },
         )
@@ -607,7 +716,10 @@ fn occurrence_state(connection: &rusqlite::Connection, id: &str, key: &str) -> R
             "title": null,
             "description": null,
             "url": null,
+            "conference_url": null,
             "location": null,
+            "lat": null,
+            "lon": null,
             "place_id": null
         })
     }))
@@ -637,7 +749,10 @@ fn inverse_occurrence(before: &Json, after: Json, id: &str, key: &str, expected_
             "title",
             "description",
             "url",
+            "conference_url",
             "location",
+            "lat",
+            "lon",
             "place_id",
         ] {
             inverse[field] = before[field].clone();
@@ -684,14 +799,22 @@ fn edit_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 location.trim()
             }
         });
+        let conference_url = input.conference_url.as_deref().map(|url| {
+            if input.preserve_exact == Some(true) {
+                url
+            } else {
+                url.trim()
+            }
+        });
         connection.execute(
             "INSERT INTO occurrence (series_id, original_start, cancelled, starts,
-                                     ends, timing, zone, title, description, url, location,
-                                     place_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                                     ends, timing, zone, title, description, url,
+                                     conference_url, location, lat, lon, place_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT (series_id, original_start)
              DO UPDATE SET cancelled = ?3, starts = ?4, ends = ?5, timing = ?6, zone = ?7,
-                           title = ?8, description = ?9, url = ?10, location = ?11, place_id = ?12",
+                           title = ?8, description = ?9, url = ?10, conference_url = ?11,
+                           location = ?12, lat = ?13, lon = ?14, place_id = ?15",
             rusqlite::params![
                 id_bytes,
                 key,
@@ -703,7 +826,10 @@ fn edit_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 input.title,
                 input.description,
                 input.url,
+                conference_url,
                 location,
+                input.lat,
+                input.lon,
                 crate::id::parse_opt_id_bytes(input.place_id.as_deref())?,
             ],
         )?;
@@ -753,6 +879,18 @@ macro_rules! guests_schema {
     };
 }
 
+macro_rules! attachments_schema {
+    () => {
+        r#"{ "type": ["array", "null"], "maxItems": 100,
+      "items": { "type": "object", "required": ["url"], "additionalProperties": false,
+        "properties": {
+          "url": { "type": "string", "minLength": 1, "maxLength": 2048 },
+          "title": { "type": ["string", "null"], "maxLength": 500 },
+          "media_type": { "type": ["string", "null"], "maxLength": 200 }
+        } } }"#
+    };
+}
+
 const PROPOSE_SCHEMA: &str = concat!(
     r#"{
   "type": "object", "required": ["title", "starts"], "additionalProperties": false,
@@ -772,8 +910,11 @@ const PROPOSE_SCHEMA: &str = concat!(
     "rule": { "type": ["string", "null"], "description": "An RFC 5545 recurrence rule." },
     "calendar_id": { "type": "string", "minLength": 1, "description": "The calendar it is on (its home); the vault's own when none." },
     "location": { "type": ["string", "null"], "description": "Free text for where; it never becomes a place." },
+    "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
+    "lon": { "type": ["number", "null"], "minimum": -180, "maximum": 180 },
     "place_id": { "type": ["string", "null"], "description": "A place the member has." },
     "url": { "type": ["string", "null"] },
+    "conference_url": { "type": ["string", "null"], "maxLength": 2048 },
     "travel_min": { "type": ["integer", "null"], "minimum": 0,
       "description": "Minutes of travel to allow before it starts." },
     "reminders": { "type": ["array", "null"], "items": { "type": "integer", "minimum": 0, "maximum": 525600 },
@@ -781,8 +922,12 @@ const PROPOSE_SCHEMA: &str = concat!(
     "guests": "#,
     guests_schema!(),
     r#",
+    "attachments": "#,
+    attachments_schema!(),
+    r#",
     "status": { "type": "string", "enum": ["confirmed", "tentative", "cancelled"] },
     "busy": { "type": "boolean" },
+    "availability": { "type": "string", "enum": ["busy", "free", "tentative"] },
     "#,
     crate::commands::arrival::arrived_property!(),
     r#"
@@ -813,15 +958,22 @@ macro_rules! edit_schema {
     "zone": { "type": ["string", "null"] },
     "rule": { "type": ["string", "null"] },
     "location": { "type": ["string", "null"] },
+    "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
+    "lon": { "type": ["number", "null"], "minimum": -180, "maximum": 180 },
     "place_id": { "type": ["string", "null"] },
     "url": { "type": ["string", "null"] },
+    "conference_url": { "type": ["string", "null"], "maxLength": 2048 },
     "travel_min": { "type": ["integer", "null"], "minimum": 0 },
     "reminders": { "type": ["array", "null"], "items": { "type": "integer", "minimum": 0, "maximum": 525600 } },
     "guests": "#,
             guests_schema!(),
             r#",
+    "attachments": "#,
+            attachments_schema!(),
+            r#",
     "status": { "type": "string", "enum": ["confirmed", "tentative", "cancelled"] },
     "busy": { "type": "boolean" },
+    "availability": { "type": "string", "enum": ["busy", "free", "tentative"] },
     "expected_rev": { "type": "integer", "minimum": 0 }
   }
 }"#
@@ -858,12 +1010,15 @@ const OCCURRENCE_SCHEMA: &str = concat!(
       "description": "How this one day reads, when not as its series does." },
     "zone": { "type": ["string", "null"] },
     "url": { "type": ["string", "null"], "description": "This day's own link; the series' when none." },
+    "conference_url": { "type": ["string", "null"], "maxLength": 2048 },
     "location": { "type": ["string", "null"], "description": "This day's own words for where; the series' when none." },
+    "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
+    "lon": { "type": ["number", "null"], "minimum": -180, "maximum": 180 },
     "place_id": { "type": ["string", "null"], "description": "This day's own place; the series' when none." },
     "expected_rev": { "type": "integer", "minimum": 0 },
     "expected_current": {
       "type": "object",
-      "required": ["exists", "series_timing", "cancelled", "starts", "ends", "timing", "zone", "title", "description", "url", "location", "place_id"],
+      "required": ["exists", "series_timing", "cancelled", "starts", "ends", "timing", "zone", "title", "description", "url", "conference_url", "location", "lat", "lon", "place_id"],
       "additionalProperties": false,
       "properties": {
         "exists": { "type": "boolean" },
@@ -876,7 +1031,10 @@ const OCCURRENCE_SCHEMA: &str = concat!(
         "title": { "type": ["string", "null"] },
         "description": { "type": ["string", "null"] },
         "url": { "type": ["string", "null"] },
+        "conference_url": { "type": ["string", "null"] },
         "location": { "type": ["string", "null"] },
+        "lat": { "type": ["number", "null"] },
+        "lon": { "type": ["number", "null"] },
         "place_id": { "type": ["string", "null"] }
       }
     }

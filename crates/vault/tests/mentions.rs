@@ -57,7 +57,7 @@ fn every_text_field_compiles_its_wikilinks() {
     assert_eq!(rows(&w, &event)[0].1, "Ana");
     assert_eq!(rows(&w, &event)[0].2.as_deref(), Some(ana.as_str()));
 
-    let key = "2026-03-09T18:00:00.000Z";
+    let key = "2026-03-09T19:00:00";
     w.ok(
         "event.edit_occurrence",
         json!({ "id": &event, "original_start": key, "action": "override",
@@ -241,7 +241,7 @@ fn removing_a_mention_writes_the_title_back_in_whichever_field_holds_it() {
         ),
         "id",
     );
-    let key = "2026-03-09T18:00:00.000Z";
+    let key = "2026-03-09T19:00:00";
     w.ok(
         "event.edit_occurrence",
         json!({ "id": &event, "original_start": key, "action": "override",
@@ -505,25 +505,86 @@ fn every_prose_field_of_an_item_takes_a_pin_in_its_own_slot() {
         "Ask Lia and Lia"
     );
 
+    // Locker `notes` are sealed under K, so a plaintext notes field cannot be written or scanned.
     let item = w.mint();
-    w.ok(
-        "locker.add_item",
-        json!({ "item_id": &item, "type": "note", "title": "Spare key",
-                "fields": [{ "field_key": "notes", "kind": "text", "value": "Left with [[Lia]]" }],
-                "mentions": pin }),
-    );
-    assert_eq!(rows(&w, &item)[0].0, "notes");
-    assert_eq!(rows(&w, &item)[0].3.as_deref(), Some(lia.as_str()));
-    w.ok(
-        "link.remove_mention",
-        json!({ "source": &item, "target": &lia }),
-    );
-    assert_eq!(
-        w.one::<String>(
-            "SELECT value_text FROM locker_item_field WHERE item_id = ?1 AND field_key = 'notes'",
-            &[&item]
-        ),
-        "Left with Lia"
+    assert!(
+        !w.refused(
+            "locker.add_item",
+            json!({ "item_id": &item, "type": "note", "title": "Spare key",
+                    "fields": [{ "field_key": "notes", "value": "Left with [[Lia]]" }] }),
+        )
+        .is_empty()
     );
     let _ = first;
+}
+
+#[test]
+fn hand_typed_wikilink_is_pinned_when_target_is_renamed_without_touching_note() {
+    let w = World::new("mention_pin_on_rename");
+    let alex = person(&w, "Alex");
+    let note = id_of(
+        &w.ok(
+            "note.create",
+            json!({ "title": "Meetup", "body": "Met with [[Alex]] today" }),
+        ),
+        "id",
+    );
+    let updated_before: i64 = w.one("SELECT updated_at FROM entity WHERE id = ?1", &[&note]);
+    assert_eq!(rows(&w, &note)[0].2.as_deref(), Some(alex.as_str()));
+    assert_eq!(rows(&w, &note)[0].3, None);
+
+    w.ok("entity.retitle", json!({ "id": &alex, "title": "Alex Rivera" }));
+    let updated_after: i64 = w.one("SELECT updated_at FROM entity WHERE id = ?1", &[&note]);
+    assert_eq!(updated_before, updated_after, "rename must not rewrite note");
+    assert_eq!(rows(&w, &note)[0].2.as_deref(), Some(alex.as_str()));
+    assert_eq!(rows(&w, &note)[0].3.as_deref(), Some(alex.as_str()));
+
+    // Editing the note later still preserves the pin to `alex` for `[[Alex]]`.
+    w.ok(
+        "note.edit",
+        json!({ "id": &note, "body": "Met with [[Alex]] today for coffee" }),
+    );
+    assert_eq!(rows(&w, &note)[0].2.as_deref(), Some(alex.as_str()));
+    assert_eq!(rows(&w, &note)[0].3.as_deref(), Some(alex.as_str()));
+}
+
+#[test]
+fn wikilink_aliases_anchors_and_embeds_resolve_and_unlink_cleanly() {
+    let w = World::new("mention_alias_anchor_embed");
+    let hotel = id_of(
+        &w.ok("note.create", json!({ "title": "Hotel", "body": "" })),
+        "id",
+    );
+    let plan = id_of(
+        &w.ok("note.create", json!({ "title": "Plan", "body": "" })),
+        "id",
+    );
+    let note = id_of(
+        &w.ok(
+            "note.create",
+            json!({
+                "title": "Trip",
+                "body": "Stay at [[Hotel|the hotel]], check [[Plan#Day 1]], and ![[Hotel#Map|hotel map]]."
+            }),
+        ),
+        "id",
+    );
+    let links = rows(&w, &note);
+    assert_eq!(links.len(), 3);
+    assert_eq!(links[0].1, "Hotel");
+    assert_eq!(links[0].2.as_deref(), Some(hotel.as_str()));
+    assert_eq!(links[1].1, "Plan");
+    assert_eq!(links[1].2.as_deref(), Some(plan.as_str()));
+    assert_eq!(links[2].1, "Hotel");
+    assert_eq!(links[2].2.as_deref(), Some(hotel.as_str()));
+
+    w.ok(
+        "link.remove_mention",
+        json!({ "source": &note, "target": &hotel }),
+    );
+    let body: String = w.one("SELECT body FROM note WHERE id = ?1", &[&note]);
+    assert_eq!(
+        body,
+        "Stay at the hotel, check [[Plan#Day 1]], and hotel map."
+    );
 }

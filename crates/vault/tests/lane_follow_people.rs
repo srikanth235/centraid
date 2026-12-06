@@ -721,3 +721,125 @@ fn a_label_does_not_make_a_second_date_for_a_single_kind() {
         "Home"
     );
 }
+
+#[test]
+fn follow_contacts_tier2_fields_avatar_orgs_lists_relationships_and_starred() {
+    let w = World {
+        scratch: common::Scratch::founded_with_blobs("lfp_tier2").expect("a vault"),
+        registry: centraid_vault::commands::Registry::with_system_commands().expect("a registry"),
+    };
+    let avatar_bytes = b"fake-avatar-png-bytes";
+    let avatar_hash = w
+        .scratch
+        .vault
+        .blobs()
+        .expect("blobs")
+        .put(avatar_bytes)
+        .expect("put blob");
+
+    w.ok(
+        "follow.contacts",
+        json!({
+            "origin": { "ref": "phone", "label": "Phone", "device_id": "phone-1" },
+            "complete": true,
+            "records": [{
+                "external_id": "g1",
+                "device_id": "phone-1",
+                "size": avatar_bytes.len(),
+                "fields": {
+                    "title": "Grace Hopper",
+                    "prefix": "Adm.",
+                    "middle": "Brewster",
+                    "suffix": "PhD",
+                    "department": "Computation",
+                    "notes": "COBOL pioneer",
+                    "avatar": avatar_hash,
+                    "starred": true,
+                    "orgs": [
+                        { "org": "US Navy", "role": "Rear Admiral", "department": "ORD" },
+                        { "org": "Harvard", "role": "Fellow" }
+                    ],
+                    "lists": ["Pioneers", "Navy"],
+                    "relationships": [
+                        { "name": "Howard Aiken", "kind": "mentor" }
+                    ]
+                }
+            }]
+        }),
+    );
+
+    let grace = id_of(&w, "Grace Hopper");
+    assert_eq!(
+        w.one::<String>(
+            "SELECT prefix || '|' || middle || '|' || suffix || '|' || department || '|' || notes
+               FROM person WHERE id = ?1",
+            &[&grace]
+        ),
+        "Adm.|Brewster|PhD|Computation|COBOL pioneer"
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT starred_at IS NOT NULL FROM entity WHERE id = ?1",
+            &[&grace]
+        ),
+        1
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT avatar IS NOT NULL FROM person WHERE id = ?1",
+            &[&grace]
+        ),
+        1
+    );
+    assert_eq!(
+        w.strings(
+            "SELECT org || ':' || COALESCE(department, '') FROM person_org WHERE person_id = ?1 ORDER BY org",
+            &[&grace]
+        ),
+        vec!["Harvard:", "US Navy:ORD"]
+    );
+    assert_eq!(
+        w.strings(
+            "SELECT e.title FROM edge x JOIN container c ON c.id = x.from_id JOIN entity e ON e.id = c.id
+              WHERE x.to_id = ?1 AND x.rel = 'contains' AND c.kind = 'list' ORDER BY e.title",
+            &[&grace]
+        ),
+        vec!["Navy", "Pioneers"]
+    );
+    let howard = id_of(&w, "Howard Aiken");
+    assert_eq!(
+        w.one::<String>(
+            "SELECT c.key FROM edge x JOIN concept c ON c.id = x.label_id
+              WHERE x.from_id = ?1 AND x.to_id = ?2 AND x.rel = 'related'",
+            &[&grace, &howard]
+        ),
+        "mentor"
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT c.key FROM edge x JOIN concept c ON c.id = x.label_id
+              WHERE x.from_id = ?1 AND x.to_id = ?2 AND x.rel = 'related'",
+            &[&howard, &grace]
+        ),
+        "mentee"
+    );
+    assert!(diff(&w, &grace).is_empty(), "untouched contact has no diffs");
+
+    // Member edits orgs, unstars, removes a list, edits relationship; member edits stand.
+    w.ok("flag.clear", json!({ "id": &grace, "flag": "starred" }));
+    let navy_list = w.one::<String>(
+        "SELECT id FROM entity WHERE kind = 'list' AND title = 'Navy'",
+        &[],
+    );
+    w.ok(
+        "edge.remove",
+        json!({ "from": &navy_list, "rel": "contains", "to": &grace }),
+    );
+    let differing = fields(&w, &grace);
+    assert!(differing.contains(&"starred".to_owned()), "{differing:?}");
+    assert!(differing.contains(&"lists".to_owned()), "{differing:?}");
+
+    take(&w, &grace, "starred", None);
+    take(&w, &grace, "lists", Some("navy"));
+    assert!(diff(&w, &grace).is_empty(), "after take_stated, diffs clear");
+}

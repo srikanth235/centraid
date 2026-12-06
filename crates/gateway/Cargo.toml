@@ -103,6 +103,7 @@ client = [
   "dep:mdns-sd",
   "dep:pkarr",
   "dep:rand",
+  "dep:rustls",
   "dep:socket2",
   "dep:tokio",
   "dep:tracing",
@@ -151,6 +152,7 @@ iroh = { workspace = true, optional = true }
 mdns-sd = { workspace = true, optional = true }
 pkarr = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 socket2 = { version = "0.6", optional = true, features = ["all"] }
 tokio = { workspace = true, optional = true, features = [
   "fs",

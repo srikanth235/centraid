@@ -516,6 +516,7 @@ fn read_txn(
     Ok(ImportRow {
         external_id,
         posted_on,
+        value_date: None,
         amount_minor: minor.abs(),
         direction,
         description,

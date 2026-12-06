@@ -89,7 +89,10 @@ fn occurrence_snapshot(row: &calendar_reads::OccurrenceOverride) -> serde_json::
         "title": row.title,
         "description": row.description,
         "url": row.url,
+        "conference_url": row.conference_url,
         "location": row.location,
+        "lat": row.lat,
+        "lon": row.lon,
         "place_id": row.place_id,
     })
 }
@@ -1895,7 +1898,7 @@ fn edit_this_day_loads_the_occurrence_start_and_end() {
 
     let detail = open_room(
         &handle,
-        &format!("calendar/event/{zoned}/occurrence/2026-12-02T04:00:00.000Z"),
+        &format!("calendar/event/{zoned}/occurrence/2026-12-02T09:30:00"),
         "Asia/Kolkata",
     );
     let editor = send(&handle, detail.instance, tap("menu/edit"));

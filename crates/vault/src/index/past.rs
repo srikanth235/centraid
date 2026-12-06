@@ -10,22 +10,35 @@ pub const EARLIER_COLUMNS: &[(&str, &[&str])] = &[
     (
         "person",
         &[
-            "given", "family", "phonetic", "nickname", "role", "org", "met",
+            "given",
+            "family",
+            "phonetic",
+            "nickname",
+            "role",
+            "org",
+            "met",
+            "prefix",
+            "middle",
+            "suffix",
+            "department",
+            "notes",
         ],
     ),
+    ("person_org", &["org", "role", "department"]),
     ("person_date", &["label"]),
     ("contact_point", &["value", "label"]),
     ("place", &["address", "locality"]),
     ("note", &["mood"]),
     ("workout", &["notes"]),
     ("touch", &["notes"]),
-    ("txn", &["memo"]),
+    ("txn", &["memo", "check_number"]),
     ("txn_split", &["memo"]),
-    ("event", &["description", "url", "location"]),
+    ("event", &["description", "url", "conference_url", "location"]),
+    ("event_attachment", &["url", "title"]),
     // Guest names and addresses belong to their event. They are ordinary text, but still pass the
     // common ciphertext-prefix gate in `plain` before tokenisation.
     ("event_guest", &["name", "address"]),
-    ("task", &["description", "url"]),
+    ("task", &["description", "url", "location_name"]),
     // A Locker item's PLAIN fields and a passkey's site (K3): never `value_sealed`, `private_key`
     // or any `lk1:` value ([`plain`]).
     ("locker_item_field", &["value_text"]),
@@ -97,7 +110,9 @@ fn parse(text: &str) -> Result<Json> {
 
 const BODY_COLUMNS: &[(&str, &str)] = &[
     ("person", "met"),
+    ("person", "notes"),
     ("event", "description"),
+    ("event", "conference_url"),
     ("task", "description"),
     ("workout", "notes"),
     ("touch", "notes"),

@@ -26,6 +26,7 @@ struct Input {
 struct InputRow {
     external_id: String,
     posted_on: String,
+    value_date: Option<String>,
     amount_minor: i64,
     description: String,
     display_name: Option<String>,
@@ -107,6 +108,13 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         if !crate::commands::money::is_day(connection, &day)? {
             return Ok(Some(format!("Statement row {number} has an invalid date.")));
         }
+        if let Some(value_date) = row.value_date.as_deref()
+            && !crate::commands::money::is_day(connection, value_date)?
+        {
+            return Ok(Some(format!(
+                "Statement row {number} has an invalid value date."
+            )));
+        }
         if row.amount_minor == 0 || row.amount_minor.unsigned_abs() > MAX_AMOUNT as u64 {
             return Ok(Some(format!(
                 "Statement row {number} has an invalid amount."
@@ -177,15 +185,22 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         .iter()
         .map(|row| {
             let title = row.display_name.as_deref().unwrap_or(&row.description);
+            let check_number = row
+                .check_number
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             json!({
                 "external_id": row.external_id,
                 "fields": {
                     "title": title,
                     "posted_on": row.posted_on,
+                    "value_date": row.value_date,
                     "amount_minor": row.amount_minor,
                     "status": row.status.as_deref().unwrap_or("posted"),
                     "original_amount_minor": row.original_amount_minor,
                     "original_currency": row.original_currency,
+                    "check_number": check_number,
                     "line": {
                         "source": row.source,
                         "description": row.description,
@@ -343,6 +358,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "properties": {
                   "external_id":{"type":"string", "minLength":1, "maxLength":200},
                   "posted_on":{"type":"string", "minLength":1, "maxLength":10},
+                  "value_date":{"type":["string","null"], "pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
                   "amount_minor":{"type":"integer"},
                   "description":{"type":"string", "maxLength":8000},
                   "display_name":{"type":["string","null"], "maxLength":1000},

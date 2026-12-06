@@ -39,11 +39,15 @@ use rusqlite::Connection;
 use crate::error::{Result, VaultError};
 
 /// One rung of the ladder.
+#[derive(Clone, Copy)]
 pub struct Migration {
     /// The `user_version` a file carries once this rung has run.
     pub version: i64,
     pub name: &'static str,
     pub sql: &'static str,
+    /// Optional Rust transform executed in the same transaction right after `sql`, before
+    /// `PRAGMA user_version` is stamped and `PRAGMA foreign_key_check` runs.
+    pub step: Option<fn(&Connection) -> Result<()>>,
 }
 
 /// The baseline: the vault's schema as one statement per block, in dependency
@@ -83,6 +87,7 @@ pub const LADDER: &[Migration] = &[Migration {
     version: 1,
     name: "baseline",
     sql: BASELINE_SQL,
+    step: None,
 }];
 
 /// The index file's baseline (#1214, A15): the derived tables (`search`, `search_past`, the word
@@ -98,6 +103,7 @@ pub const INDEX_LADDER: &[Migration] = &[Migration {
     version: 1,
     name: "index baseline",
     sql: INDEX_BASELINE_SQL,
+    step: None,
 }];
 
 /// The `user_version` an index file this build wrote carries.
@@ -124,10 +130,27 @@ pub fn run_from(connection: &Connection, from: i64) -> Result<i64> {
     run_rungs(connection, LADDER, from)
 }
 
-/// [`run_from`] over any ladder, so the climb itself — its order, its
-/// contiguity guard and its per-rung transaction — stays under test while the
-/// real ladder holds only the rungs it has.
-fn run_rungs(connection: &Connection, ladder: &[Migration], from: i64) -> Result<i64> {
+/// Run every rung of `ladder` above `from`, each in its own atomic transaction.
+///
+/// Drives every SQLite file in the workspace (`vault.db`, `<stem>.index.db`, `<stem>.state.db`,
+/// and migration rehearsal ladders), checking contiguity, optional Rust `step` transforms, and
+/// `PRAGMA foreign_key_check` before commit when upgrading an existing database (`at > 0`).
+pub fn run_rungs(connection: &Connection, ladder: &[Migration], from: i64) -> Result<i64> {
+    // Modern `ALTER TABLE RENAME` validates triggers/views across the whole schema mid-rename,
+    // which fails during a 12-step table rebuild (`DROP TABLE t; ALTER TABLE t_new RENAME TO t;`)
+    // when triggers on other tables reference `t`. Enabling `legacy_alter_table` for upgrades lets
+    // rebuild rungs rename safely while `PRAGMA foreign_key_check` still validates before commit.
+    if from > 0 {
+        connection.pragma_update(None, "legacy_alter_table", "ON")?;
+    }
+    let result = run_rungs_inner(connection, ladder, from);
+    if from > 0 {
+        let _ = connection.pragma_update(None, "legacy_alter_table", "OFF");
+    }
+    result
+}
+
+fn run_rungs_inner(connection: &Connection, ladder: &[Migration], from: i64) -> Result<i64> {
     let mut at = from;
     for rung in ladder.iter().filter(|rung| rung.version > from) {
         if rung.version != at + 1 {
@@ -141,17 +164,33 @@ fn run_rungs(connection: &Connection, ladder: &[Migration], from: i64) -> Result
         connection
             .execute_batch("BEGIN IMMEDIATE")
             .map_err(|error| VaultError::from_sqlite("opening a migration", error))?;
-        let outcome = connection
-            .execute_batch(rung.sql)
-            .and_then(|()| connection.pragma_update(None, "user_version", rung.version));
-        let outcome = outcome.map_err(|error| {
-            VaultError::from_sqlite(
-                &format!("migration {} `{}`", rung.version, rung.name),
-                error,
-            )
-        });
-        let outcome =
-            outcome.and_then(|()| crate::stage::reached(crate::stage::Stage::RungWritten));
+        let outcome = (|| -> Result<()> {
+            connection.execute_batch(rung.sql).map_err(|error| {
+                VaultError::from_sqlite(&format!("migration {} `{}`", rung.version, rung.name), error)
+            })?;
+            if let Some(step) = rung.step {
+                step(connection)?;
+            }
+            connection
+                .pragma_update(None, "user_version", rung.version)
+                .map_err(|error| {
+                    VaultError::from_sqlite(
+                        &format!("migration {} `{}`", rung.version, rung.name),
+                        error,
+                    )
+                })?;
+            if at > 0
+                && let Some(violation) = first_foreign_key_violation(connection)?
+            {
+                return Err(VaultError::Invariant {
+                    context: format!(
+                        "migration {} `{}` left rows that break a foreign key ({violation})",
+                        rung.version, rung.name
+                    ),
+                });
+            }
+            crate::stage::reached(crate::stage::Stage::RungWritten)
+        })();
         if let Err(error) = outcome {
             let _ = connection.execute_batch("ROLLBACK");
             return Err(error);
@@ -162,6 +201,59 @@ fn run_rungs(connection: &Connection, ladder: &[Migration], from: i64) -> Result
         at = rung.version;
     }
     Ok(at)
+}
+
+pub(crate) fn first_foreign_key_violation(connection: &Connection) -> Result<Option<String>> {
+    let mut statement = connection.prepare("PRAGMA foreign_key_check")?;
+    let mut rows = statement.query([])?;
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+    let table: String = row.get(0)?;
+    let rowid: Option<i64> = row.get(1)?;
+    let parent: String = row.get(2)?;
+    let fkid: i64 = row.get(3)?;
+    drop(rows);
+    drop(statement);
+
+    let mut columns = Vec::new();
+    let fk_sql = format!("PRAGMA foreign_key_list({})", crate::log::quoted(&table));
+    if let Ok(mut fk_stmt) = connection.prepare(&fk_sql)
+        && let Ok(fk_rows) = fk_stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
+        })
+    {
+        let mut matched: Vec<(i64, String, Option<String>)> = fk_rows
+            .filter_map(std::result::Result::ok)
+            .filter(|(id, _, _, _)| *id == fkid)
+            .map(|(_, seq, from, to)| (seq, from, to))
+            .collect();
+        matched.sort_by_key(|(seq, _, _)| *seq);
+        for (_, from, to) in matched {
+            match to {
+                Some(to) => columns.push(format!("{from} -> {parent}.{to}")),
+                None => columns.push(from),
+            }
+        }
+    }
+
+    let row_desc = match rowid {
+        Some(id) => format!("rowid {id}"),
+        None => "without rowid".to_owned(),
+    };
+    let col_desc = if columns.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", columns.join(", "))
+    };
+    Ok(Some(format!(
+        "table `{table}` {row_desc} -> `{parent}` fk #{fkid}{col_desc}"
+    )))
 }
 
 /// The header the ladder-head DDL fixture carries, naming its own generator.
@@ -292,11 +384,13 @@ mod tests {
                 version: 1,
                 name: "baseline",
                 sql: BASELINE_SQL,
+                step: None,
             },
             Migration {
                 version: 2,
                 name: "scratch",
                 sql: "CREATE TABLE rung_two_scratch (id TEXT PRIMARY KEY) STRICT;",
+                step: None,
             },
         ];
         assert_eq!(
@@ -323,11 +417,13 @@ mod tests {
                 version: 1,
                 name: "first",
                 sql: "CREATE TABLE one (id TEXT PRIMARY KEY) STRICT;",
+                step: None,
             },
             Migration {
                 version: 3,
                 name: "third",
                 sql: "CREATE TABLE three (id TEXT PRIMARY KEY) STRICT;",
+                step: None,
             },
         ];
         let error = run_rungs(&connection, &ladder, 0).expect_err("a gap is refused");
@@ -356,11 +452,13 @@ mod tests {
                 version: 1,
                 name: "baseline",
                 sql: BASELINE_SQL,
+                step: None,
             },
             Migration {
                 version: 2,
                 name: "fails",
                 sql: FAILS_SQL,
+                step: None,
             },
         ];
         let error = run_rungs(&connection, &ladder, 1).expect_err("the rung fails");

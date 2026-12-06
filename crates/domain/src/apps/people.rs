@@ -11,7 +11,7 @@ use crate::read::{
     read,
 };
 
-use super::{Held, Titled, Trashed, id, instant, opt_instant, trash};
+use super::{Held, Titled, Trashed, id, instant, opt_blob_hash, opt_instant, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersonSummary {
@@ -43,12 +43,18 @@ pub struct PersonDetail {
     pub id: String,
     pub title: String,
     pub form: String,
+    pub prefix: Option<String>,
     pub given: Option<String>,
+    pub middle: Option<String>,
     pub family: Option<String>,
+    pub suffix: Option<String>,
     pub nickname: Option<String>,
     pub role: Option<String>,
+    pub department: Option<String>,
     pub org: Option<String>,
     pub met: Option<String>,
+    pub notes: Option<String>,
+    pub avatar: Option<String>,
     pub cadence_days: Option<i64>,
     pub starred_at: Option<String>,
     pub arrived_via: Option<String>,
@@ -63,12 +69,18 @@ impl PersonDetail {
             id: id(row, "id")?,
             title: row.get("title")?,
             form: row.get("form")?,
+            prefix: row.get("prefix")?,
             given: row.get("given")?,
+            middle: row.get("middle")?,
             family: row.get("family")?,
+            suffix: row.get("suffix")?,
             nickname: row.get("nickname")?,
             role: row.get("role")?,
+            department: row.get("department")?,
             org: row.get("org")?,
             met: row.get("met")?,
+            notes: row.get("notes")?,
+            avatar: opt_blob_hash(row, "avatar")?,
             cadence_days: row.get("cadence_days")?,
             starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
@@ -155,6 +167,27 @@ impl Relation {
             id: id(row, "id")?,
             name: row.get("name")?,
             relation: row.get("relation")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PersonOrg {
+    pub id: String,
+    pub org: String,
+    pub role: Option<String>,
+    pub department: Option<String>,
+    pub position: f64,
+}
+
+impl PersonOrg {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            org: row.get("org")?,
+            role: row.get("role")?,
+            department: row.get("department")?,
+            position: row.get("position")?,
         })
     }
 }
@@ -295,18 +328,23 @@ impl RecentTouch {
 pub const ROSTER: Read<RosterPerson> = read(
     ReadDecl {
         name: "people.roster",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT e.id AS id, e.title AS title, p.role AS role, e.starred_at AS starred_at, \
                      p.cadence_days AS cadence_days, e.created_at AS created_at, \
                      p.last_touch_at AS last_touch \
               FROM entity e INDEXED BY entity_by_title_nocase JOIN person p ON p.id = e.id \
               WHERE e.kind = 'person' AND e.deleted_at IS NULL \
-              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT 201",
+                AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
         params: &[],
         reads: &["person"],
         across: &["entity"],
         bound: 200,
-        cursor: &[],
+        cursor: &[
+            asc("title", "a"),
+            asc_int("created_at", "b"),
+            asc_id("id", "c"),
+        ],
     },
     RosterPerson::of,
 );
@@ -340,8 +378,8 @@ impl DerivedContact {
 pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
     ReadDecl {
         name: "people.derived_contacts",
-        shape: Shape::BoundedChild,
-        sql: "SELECT e.id AS id, \
+        shape: Shape::PagedList,
+        sql: "SELECT e.id AS id, e.title AS title, e.created_at AS created_at, \
                      (SELECT MAX(v.starts) \
                         FROM event_guest g INDEXED BY event_guest_by_person \
                         JOIN event v ON v.id = g.event_id \
@@ -363,7 +401,8 @@ pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
                          AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at \
               FROM entity e INDEXED BY entity_by_title_nocase \
               WHERE e.kind = 'person' AND e.deleted_at IS NULL \
-              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT 201",
+                AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
         params: &[
             param("now", ParamTy::Int),
             param("now_text", ParamTy::Text),
@@ -372,7 +411,11 @@ pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
         reads: &["event_guest", "edge"],
         across: &["entity", "event", "txn", "photo"],
         bound: 200,
-        cursor: &[],
+        cursor: &[
+            asc("title", "a"),
+            asc_int("created_at", "b"),
+            asc_id("id", "c"),
+        ],
     },
     DerivedContact::of,
 );
@@ -498,8 +541,10 @@ pub const BY_ID: Read<PersonDetail> = read(
         name: "people.by_id",
         shape: Shape::ByKey,
         sql: "SELECT entity.id AS id, entity.title AS title, person.form AS form, \
-                     person.given AS given, person.family AS family, person.nickname AS nickname, \
-                     person.role AS role, person.org AS org, person.met AS met, \
+                     person.prefix AS prefix, person.given AS given, person.middle AS middle, \
+                     person.family AS family, person.suffix AS suffix, person.nickname AS nickname, \
+                     person.role AS role, person.department AS department, person.org AS org, \
+                     person.met AS met, person.notes AS notes, person.avatar AS avatar, \
                      person.cadence_days AS cadence_days, entity.starred_at AS starred_at, \
                      entity.arrived_via AS arrived_via, entity.arrived_label AS arrived_label, \
                      entity.updated_at AS updated_at, person.last_touch_at AS last_touch \
@@ -519,14 +564,14 @@ pub const CONTACT_POINTS: Read<ContactPoint> = read(
         name: "people.contact_points",
         shape: Shape::PagedList,
         sql: "SELECT id, kind, value, label, preferred, position, normalized \
-              FROM contact_point \
-              WHERE person_id = :person AND (kind, normalized) > (:a, :b) \
-              ORDER BY kind ASC, normalized ASC LIMIT :n",
+              FROM contact_point INDEXED BY contact_point_by_person \
+              WHERE person_id = :person AND (kind, normalized, id) > (:a, :b, :c) \
+              ORDER BY kind ASC, normalized ASC, id ASC LIMIT :n",
         params: PERSON,
         reads: &["contact_point"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("kind", "a"), asc("normalized", "b")],
+        cursor: &[asc("kind", "a"), asc("normalized", "b"), asc_id("id", "c")],
     },
     ContactPoint::of,
 );
@@ -591,6 +636,23 @@ pub const RELATIONS: Read<Relation> = read(
         cursor: &[],
     },
     Relation::of,
+);
+
+pub const ORGS: Read<PersonOrg> = read(
+    ReadDecl {
+        name: "people.orgs",
+        shape: Shape::BoundedChild,
+        sql: "SELECT id, org, role, department, position \
+              FROM person_org INDEXED BY person_org_by_person \
+              WHERE person_id = :person \
+              ORDER BY position ASC, id ASC LIMIT 51",
+        params: PERSON,
+        reads: &["person_org"],
+        across: &[],
+        bound: 50,
+        cursor: &[],
+    },
+    PersonOrg::of,
 );
 
 pub const LISTS: Read<PeopleList> = read(
@@ -842,6 +904,7 @@ pub const READS: &[ReadDecl] = &[
     DATES.decl,
     DATE_REMINDERS.decl,
     RELATIONS.decl,
+    ORGS.decl,
     LISTS.decl,
     LIST_BY_ID.decl,
     LIST_MEMBERS.decl,

@@ -38,7 +38,7 @@ fn category_and_rule_form_reads_are_live_primary_key_lookups() {
         .next()
         .expect("rule exists");
     assert_eq!(rule.id, rule_id);
-    assert_eq!(rule.category_id, category.id);
+    assert_eq!(rule.category_id.as_deref(), Some(category.id.as_str()));
 
     for declaration in [money::CATEGORY_BY_ID.decl, money::RULE_BY_ID.decl] {
         let plan = reader.inspect(&declaration).expect("query plan prepares");

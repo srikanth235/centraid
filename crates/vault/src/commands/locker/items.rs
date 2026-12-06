@@ -13,9 +13,14 @@ use crate::commands::{
 use crate::error::Result;
 use crate::model::Kind;
 
-use super::custody::{ITEM_LIVE_CHECK, NONE, assert_fresh_id, invalid, sentence_of};
-use super::fields::{FieldIn, field_schema, refusal_of, write_all};
-use super::schema::{ITEM_TYPES, built_in, is_sealed_kind};
+use super::custody::{
+    ITEM_LIVE_CHECK, NONE, assert_fresh_id, assert_key_generation, assert_sealed_cell, invalid,
+    sentence_of,
+};
+use super::fields::{FieldIn, SEALED_VALUE_BUDGET_BYTES, field_schema, refusal_of, write_all};
+use super::schema::{
+    ITEM_TYPES, SEALED_PLACEHOLDER, built_in, field_id_of, is_sealed_kind, position_of,
+};
 use super::{definition, item_type_of};
 
 fn fields_of(ctx: &CommandCtx<'_, '_>, key: &str) -> Result<Vec<FieldIn>> {
@@ -35,12 +40,205 @@ fn item_id_refusal(ctx: &CommandCtx<'_, '_>, key: &str) -> Result<Option<String>
 }
 
 #[derive(serde::Deserialize)]
+struct PasswordHistoryIn {
+    value: String,
+    key_id: String,
+    last_used_at: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
 struct AddItemInput {
     item_id: String,
     #[serde(rename = "type")]
     item_type: String,
     title: String,
     compromised: Option<bool>,
+    reprompt: Option<bool>,
+    #[serde(default)]
+    password_history: Option<Vec<PasswordHistoryIn>>,
+}
+
+fn password_history_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let input: AddItemInput = ctx.parse_input()?;
+    let Some(history) = input.password_history.as_deref() else {
+        return Ok(None);
+    };
+    if history.is_empty() {
+        return Ok(None);
+    }
+    if built_in(&input.item_type, "password").is_none() {
+        return Ok(Some(
+            "only an item with a password field can carry password history".to_owned(),
+        ));
+    }
+    for entry in history {
+        if let Err(error) = assert_sealed_cell("password_history[].value", Some(&entry.value)) {
+            return Ok(Some(sentence_of(error)));
+        }
+        if entry.value.is_empty() || entry.value == SEALED_PLACEHOLDER {
+            return Ok(Some(
+                "a password history entry needs a sealed password".to_owned(),
+            ));
+        }
+        if entry.value.len() > SEALED_VALUE_BUDGET_BYTES {
+            return Ok(Some(format!(
+                "that value is over the {SEALED_VALUE_BUDGET_BYTES}-byte budget for a sealed field"
+            )));
+        }
+        if let Err(error) = assert_key_generation(Some(&entry.key_id), true, ctx) {
+            return Ok(Some(sentence_of(error)));
+        }
+        if let Some(ts) = entry.last_used_at.as_deref()
+            && crate::clock::parse_iso_ms(ts).is_none_or(|ms| ms < 0)
+        {
+            return Ok(Some(
+                "a password history entry's last_used_at must be an ISO-8601 UTC instant"
+                    .to_owned(),
+            ));
+        }
+    }
+    Ok(None)
+}
+
+fn record_password_history(
+    ctx: &CommandCtx<'_, '_>,
+    item_id: &str,
+    item_type: &str,
+    history: &[PasswordHistoryIn],
+) -> Result<()> {
+    let Some(base_state) = crate::history::current_state(ctx.connection(), item_id)? else {
+        return Err(invalid("item_id", "there is no locker item with that id"));
+    };
+    let pwd_id = field_id_of(item_id, "password");
+    let pwd_spec = built_in(item_type, "password").ok_or_else(|| {
+        invalid(
+            "password_history",
+            "only an item with a password field can carry password history",
+        )
+    })?;
+    let pwd_pos = position_of(item_type, "password");
+    let item_id_bytes = crate::id::parse_id_bytes(item_id)?;
+    let settling = ctx.settling_as();
+    let origin_bytes = crate::id::parse_opt_id_bytes(settling.actor.origin_id())?;
+
+    let mut insert_rev = ctx.connection().prepare_cached(
+        "INSERT INTO revision (entity_id, seq, at, actor, origin_id, cause, shape, state, body, autosave)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, 0)",
+    )?;
+    let mut insert_blob = ctx.connection().prepare_cached(
+        "INSERT INTO revision_blob (entity_id, seq, slot, blob, media_type)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+
+    for (idx, entry) in history.iter().enumerate() {
+        let seq = i64::try_from(idx + 1).unwrap_or(i64::MAX);
+        let at_ms = entry
+            .last_used_at
+            .as_deref()
+            .and_then(crate::clock::parse_iso_ms)
+            .unwrap_or(ctx.now_ms);
+        let mut state = base_state.clone();
+        if let Some(serde_json::Value::Array(rows)) = state.get_mut("locker_item_field") {
+            if let Some(existing) = rows.iter_mut().find_map(|row| {
+                let obj = row.as_object_mut()?;
+                (obj.get("id").and_then(serde_json::Value::as_str) == Some(pwd_id.as_str()))
+                    .then_some(obj)
+            }) {
+                existing.insert(
+                    "value_sealed".to_owned(),
+                    serde_json::Value::String(entry.value.clone()),
+                );
+                existing.insert(
+                    "key_id".to_owned(),
+                    serde_json::Value::String(entry.key_id.clone()),
+                );
+                existing.insert(
+                    "value_set_at".to_owned(),
+                    serde_json::Value::Number(at_ms.into()),
+                );
+            } else {
+                rows.push(serde_json::json!({
+                    "id": pwd_id,
+                    "field_key": "password",
+                    "single": 1,
+                    "claimed": 0,
+                    "section": pwd_spec.section,
+                    "label": pwd_spec.label,
+                    "kind": pwd_spec.kind,
+                    "value_text": null,
+                    "match_mode": null,
+                    "value_sealed": entry.value,
+                    "value_blob": null,
+                    "key_id": entry.key_id,
+                    "value_set_at": at_ms,
+                    "position": pwd_pos,
+                    "created_at": at_ms,
+                }));
+                rows.sort_by(|a, b| {
+                    let a_id = a
+                        .get("id")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    let b_id = b
+                        .get("id")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    a_id.cmp(b_id)
+                });
+            }
+        }
+        let mut lifted_blobs: Vec<(String, String)> = Vec::new();
+        for slot in crate::history::BLOB_SLOTS {
+            if slot.table == "locker_item_field"
+                && let crate::history::SlotName::PerRow(prefix) = slot.slot
+                && let Some(serde_json::Value::Array(rows)) = state.get_mut("locker_item_field")
+            {
+                for obj in rows
+                    .iter_mut()
+                    .filter_map(serde_json::Value::as_object_mut)
+                {
+                    let Some(row_id) = obj
+                        .get("id")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                    else {
+                        continue;
+                    };
+                    if let Some(serde_json::Value::String(hash)) = obj.get(slot.column) {
+                        let hash = hash.clone();
+                        obj.remove(slot.column);
+                        lifted_blobs.push((format!("{prefix}:{row_id}"), hash));
+                    }
+                }
+            }
+        }
+        insert_rev.execute(rusqlite::params![
+            item_id_bytes.as_slice(),
+            seq,
+            at_ms,
+            settling.actor.code(),
+            origin_bytes.as_ref().map(<[u8; 16]>::as_slice),
+            "locker.import_history",
+            crate::history::SHAPE_VERSION,
+            crate::canonical::canonical_json(&state)?,
+        ])?;
+        for (slot_name, hash) in &lifted_blobs {
+            let hash_bytes = crate::blob::require_hash("blob", hash)?;
+            insert_blob.execute(rusqlite::params![
+                item_id_bytes.as_slice(),
+                seq,
+                slot_name,
+                hash_bytes.as_slice(),
+                None::<&str>,
+            ])?;
+        }
+    }
+    let version = i64::try_from(history.len()).unwrap_or(i64::MAX);
+    ctx.connection().execute(
+        "UPDATE entity SET edit_version = ?2 WHERE id = ?1",
+        rusqlite::params![item_id_bytes.as_slice(), version],
+    )?;
+    Ok(())
 }
 
 pub(super) fn add_item() -> CommandDefinition {
@@ -61,6 +259,10 @@ pub(super) fn add_item() -> CommandDefinition {
                 )
             },
         },
+        CommandCondition {
+            predicate: "password_history_is_well_formed_and_sealed",
+            check: password_history_refusal,
+        },
     ];
     let mut definition = definition(
         "locker.add_item",
@@ -79,12 +281,24 @@ pub(super) fn add_item() -> CommandDefinition {
             ] },
             "title": { "type": "string", "maxLength": 1000 },
             "compromised": { "type": "boolean" },
+            "reprompt": { "type": "boolean" },
             "fields": { "type": "array", "maxItems": 200, "items": "#,
             field_schema!(),
             r#" },
-            "#,
-            crate::commands::mention::pins_property!(),
-            r#",
+            "password_history": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "required": ["value", "key_id"],
+                "additionalProperties": false,
+                "properties": {
+                  "value": { "type": "string", "minLength": 1 },
+                  "key_id": { "type": "string", "minLength": 1 },
+                  "last_used_at": { "type": ["string", "null"], "minLength": 1 }
+                }
+              }
+            },
             "#,
             arrival::arrived_property!(),
             r#"
@@ -100,16 +314,21 @@ pub(super) fn add_item() -> CommandDefinition {
             ctx.insert_entity_as(&input.item_id, Kind::LockerItem, input.title.trim())?;
             let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
             ctx.connection().execute(
-                "INSERT INTO locker_item (id, type, compromised) VALUES (?1, ?2, ?3)",
+                "INSERT INTO locker_item (id, type, compromised, reprompt) VALUES (?1, ?2, ?3, ?4)",
                 rusqlite::params![
                     item_id_bytes.as_slice(),
                     input.item_type,
-                    i64::from(input.compromised.unwrap_or(false))
+                    i64::from(input.compromised.unwrap_or(false)),
+                    i64::from(input.reprompt.unwrap_or(false))
                 ],
             )?;
             let written = write_all(ctx, &input.item_id, &input.item_type, &fields)?;
-            crate::commands::mention::stage_item_pins(ctx, &input.item_id, Kind::LockerItem)?;
             arrival::record(ctx, &input.item_id, Kind::LockerItem)?;
+            if let Some(history) = input.password_history.as_deref()
+                && !history.is_empty()
+            {
+                record_password_history(ctx, &input.item_id, &input.item_type, history)?;
+            }
             Ok(serde_json::json!({
                 "item_id": input.item_id.clone(),
                 "created_ids": [input.item_id.clone()],
@@ -117,7 +336,7 @@ pub(super) fn add_item() -> CommandDefinition {
             }))
         },
     );
-    definition.sealed_input = &["fields[].value"];
+    definition.sealed_input = &["fields[].value", "password_history[].value"];
     definition
 }
 
@@ -128,6 +347,7 @@ struct EditItemInput {
     item_type: Option<String>,
     title: Option<String>,
     compromised: Option<bool>,
+    reprompt: Option<bool>,
     #[serde(default)]
     remove: Vec<String>,
 }
@@ -224,13 +444,11 @@ pub(super) fn edit_item() -> CommandDefinition {
               "description": "A new type for the item. A field the new type does not define stays on the item as an extra field." },
             "title": { "type": "string", "maxLength": 1000 },
             "compromised": { "type": "boolean" },
+            "reprompt": { "type": "boolean" },
             "fields": { "type": "array", "maxItems": 200, "items": "#,
             field_schema!(),
             r#" },
-            "remove": { "type": "array", "maxItems": 200, "items": { "type": "string", "minLength": 1 } },
-            "#,
-            crate::commands::mention::pins_property!(),
-            r#"
+            "remove": { "type": "array", "maxItems": 200, "items": { "type": "string", "minLength": 1 } }
           }
         }"#
         ),
@@ -255,6 +473,12 @@ pub(super) fn edit_item() -> CommandDefinition {
                     rusqlite::params![item_id_bytes.as_slice(), i64::from(compromised)],
                 )?;
             }
+            if let Some(reprompt) = input.reprompt {
+                ctx.connection().execute(
+                    "UPDATE locker_item SET reprompt = ?2 WHERE id = ?1",
+                    rusqlite::params![item_id_bytes.as_slice(), i64::from(reprompt)],
+                )?;
+            }
             for id in &input.remove {
                 let id_bytes = crate::id::parse_id_bytes(id)?;
                 ctx.connection().execute(
@@ -263,7 +487,6 @@ pub(super) fn edit_item() -> CommandDefinition {
                 )?;
             }
             let written = write_all(ctx, &input.item_id, &item_type, &fields)?;
-            crate::commands::mention::stage_item_pins(ctx, &input.item_id, Kind::LockerItem)?;
             ctx.touch(&input.item_id)?;
             with_rev(
                 ctx,
@@ -322,48 +545,64 @@ pub(super) fn duplicate_item() -> CommandDefinition {
             let input: DuplicateInput = ctx.parse_input()?;
             let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
             let new_item_id_bytes = crate::id::parse_id_bytes(&input.new_item_id)?;
-            let (source_title, source_type, compromised): (String, String, i64) =
+            let (source_title, source_type, compromised, reprompt): (String, String, i64, i64) =
                 ctx.connection().query_row(
-                    "SELECT e.title, i.type, i.compromised FROM locker_item i
+                    "SELECT e.title, i.type, i.compromised, i.reprompt FROM locker_item i
                        JOIN entity e ON e.id = i.id WHERE i.id = ?1",
                     [item_id_bytes.as_slice()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )?;
             let title = format!("{source_title} copy");
             ctx.insert_entity_as(&input.new_item_id, Kind::LockerItem, &title)?;
             ctx.connection().execute(
-                "INSERT INTO locker_item (id, type, compromised) VALUES (?1, ?2, ?3)",
-                rusqlite::params![new_item_id_bytes.as_slice(), source_type, compromised],
+                "INSERT INTO locker_item (id, type, compromised, reprompt) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![
+                    new_item_id_bytes.as_slice(),
+                    source_type,
+                    compromised,
+                    reprompt
+                ],
             )?;
+            struct PlainFieldRow {
+                key: Option<String>,
+                section: String,
+                label: String,
+                kind: String,
+                match_mode: Option<String>,
+                position: f64,
+                value: String,
+            }
             // The plain fields come verbatim; the core's re-sealed secrets follow.
-            let plain: Vec<(Option<String>, String, String, String, f64, String)> = {
+            let plain: Vec<PlainFieldRow> = {
                 let mut statement = ctx.connection().prepare(
-                    "SELECT field_key, section, label, kind, position, value_text
+                    "SELECT field_key, section, label, kind, match_mode, position, value_text
                        FROM locker_item_field
                       WHERE item_id = ?1 AND claimed = 0 AND value_text IS NOT NULL
                       ORDER BY position, id",
                 )?;
                 let rows = statement.query_map([item_id_bytes.as_slice()], |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                    ))
+                    Ok(PlainFieldRow {
+                        key: row.get(0)?,
+                        section: row.get(1)?,
+                        label: row.get(2)?,
+                        kind: row.get(3)?,
+                        match_mode: row.get(4)?,
+                        position: row.get(5)?,
+                        value: row.get(6)?,
+                    })
                 })?;
                 rows.collect::<rusqlite::Result<_>>()?
             };
             let mut copied = Vec::new();
-            for (key, section, label, kind, position, value) in plain {
+            for row in plain {
                 let field = FieldIn {
-                    field_key: key,
-                    section: Some(section),
-                    label: Some(label),
-                    kind: Some(kind),
-                    value: Some(value),
-                    position: Some(position),
+                    field_key: row.key,
+                    section: Some(row.section),
+                    label: Some(row.label),
+                    kind: Some(row.kind),
+                    value: Some(row.value),
+                    match_mode: row.match_mode.map(Some),
+                    position: Some(row.position),
                     ..FieldIn::default()
                 };
                 copied.extend(write_all(ctx, &input.new_item_id, &source_type, &[field])?);
@@ -466,7 +705,8 @@ pub(super) fn export() -> CommandDefinition {
           "properties": {
             "confirm": { "type": "boolean", "const": true },
             "device_passcode": { "type": "boolean" },
-            "include_trashed": { "type": "boolean" }
+            "include_trashed": { "type": "boolean" },
+            "passphrase": { "type": "string", "minLength": 1 }
           }
         }"#,
         Idempotency::RetrySafe,
@@ -484,44 +724,63 @@ pub(super) fn export() -> CommandDefinition {
                 "WHERE e.deleted_at IS NULL"
             };
             let mut items_statement = ctx.connection().prepare(&format!(
-                "SELECT i.id, i.type, e.title, i.compromised, e.created_at, e.updated_at,
+                "SELECT i.id, i.type, e.title, i.compromised, i.reprompt, e.created_at, e.updated_at,
                         e.archived_at, e.deleted_at, i.last_used_at
                    FROM locker_item i JOIN entity e ON e.id = i.id
                  {predicate} ORDER BY e.created_at, i.id"
             ))?;
             let mut fields = ctx.connection().prepare(
-                "SELECT id, field_key, section, label, kind, value_text, value_sealed,
+                "SELECT id, field_key, section, label, kind, value_text, match_mode, value_sealed,
                         value_blob, key_id, value_set_at
                    FROM locker_item_field WHERE item_id = ?1 ORDER BY position, id",
             )?;
             let mut passkeys = ctx.connection().prepare(
-                "SELECT id, rp_id, user_handle, display_name, credential_id, algorithm,
-                        private_key, key_id FROM locker_item_passkey WHERE item_id = ?1 ORDER BY id",
+                "SELECT id, rp_id, rp_name, user_handle, user_name, display_name, credential_id,
+                        algorithm, sign_count, private_key, key_id
+                   FROM locker_item_passkey WHERE item_id = ?1 ORDER BY id",
             )?;
-            let rows: Vec<[Option<String>; 9]> = items_statement
+            struct ExportItemRow {
+                item_id: String,
+                item_type: String,
+                title: String,
+                compromised: String,
+                reprompt: bool,
+                created_at: Option<String>,
+                updated_at: Option<String>,
+                archived_at: Option<String>,
+                deleted_at: Option<String>,
+                last_used_at: Option<String>,
+            }
+            let rows: Vec<ExportItemRow> = items_statement
                 .query_map([], |row| {
-                    let mut cells: [Option<String>; 9] = Default::default();
-                    cells[0] = Some(crate::id::get_id(row, 0)?);
-                    cells[1] = Some(row.get(1)?);
-                    cells[2] = Some(row.get(2)?);
-                    cells[3] = Some(row.get::<_, i64>(3)?.to_string());
-                    for (at, cell) in cells.iter_mut().enumerate().skip(4) {
-                        *cell = row
-                            .get::<_, Option<i64>>(at)?
-                            .map(crate::clock::format_iso_ms);
-                    }
-                    Ok(cells)
+                    let instant = |col: usize| -> rusqlite::Result<Option<String>> {
+                        Ok(row
+                            .get::<_, Option<i64>>(col)?
+                            .map(crate::clock::format_iso_ms))
+                    };
+                    Ok(ExportItemRow {
+                        item_id: crate::id::get_id(row, 0)?,
+                        item_type: row.get(1)?,
+                        title: row.get(2)?,
+                        compromised: row.get::<_, i64>(3)?.to_string(),
+                        reprompt: row.get::<_, i64>(4)? != 0,
+                        created_at: instant(5)?,
+                        updated_at: instant(6)?,
+                        archived_at: instant(7)?,
+                        deleted_at: instant(8)?,
+                        last_used_at: instant(9)?,
+                    })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             let mut items = Vec::with_capacity(rows.len());
-            for cells in rows {
-                let item_id = cells[0].clone().unwrap_or_default();
+            for row_item in rows {
+                let item_id = row_item.item_id;
                 let item_id_bytes = crate::id::parse_id_bytes(&item_id)?;
                 let field_rows: Vec<serde_json::Value> = fields
                     .query_map([item_id_bytes.as_slice()], |row| {
                         let kind: String = row.get(4)?;
                         let value_set_at = row
-                            .get::<_, Option<i64>>(9)?
+                            .get::<_, Option<i64>>(10)?
                             .map(crate::clock::format_iso_ms);
                         let mut field = serde_json::json!({
                             "field_id": crate::id::get_id(row, 0)?,
@@ -529,13 +788,14 @@ pub(super) fn export() -> CommandDefinition {
                             "section": row.get::<_, String>(2)?,
                             "label": row.get::<_, String>(3)?,
                             "kind": kind,
+                            "match_mode": row.get::<_, Option<String>>(6)?,
                             "value_set_at": value_set_at,
                         });
                         if is_sealed_kind(&kind) {
-                            field["sealed"] = row.get::<_, Option<String>>(6)?.into();
-                            field["key_id"] = row.get::<_, Option<String>>(8)?.into();
+                            field["sealed"] = row.get::<_, Option<String>>(7)?.into();
+                            field["key_id"] = row.get::<_, Option<String>>(9)?.into();
                             let blob = row
-                                .get::<_, Option<Vec<u8>>>(7)?
+                                .get::<_, Option<Vec<u8>>>(8)?
                                 .map(|b| crate::blob::encode_hash(&b));
                             field["blob"] = blob.into();
                         } else {
@@ -549,25 +809,29 @@ pub(super) fn export() -> CommandDefinition {
                         Ok(serde_json::json!({
                             "passkey_id": crate::id::get_id(row, 0)?,
                             "rp_id": row.get::<_, String>(1)?,
-                            "user_handle": row.get::<_, Option<String>>(2)?,
-                            "display_name": row.get::<_, Option<String>>(3)?,
-                            "credential_id": row.get::<_, Option<String>>(4)?,
-                            "algorithm": row.get::<_, Option<String>>(5)?,
-                            "private_key": row.get::<_, Option<String>>(6)?,
-                            "key_id": row.get::<_, Option<String>>(7)?,
+                            "rp_name": row.get::<_, Option<String>>(2)?,
+                            "user_handle": row.get::<_, Option<String>>(3)?,
+                            "user_name": row.get::<_, Option<String>>(4)?,
+                            "display_name": row.get::<_, Option<String>>(5)?,
+                            "credential_id": row.get::<_, Option<String>>(6)?,
+                            "algorithm": row.get::<_, Option<String>>(7)?,
+                            "sign_count": row.get::<_, i64>(8)?,
+                            "private_key": row.get::<_, Option<String>>(9)?,
+                            "key_id": row.get::<_, Option<String>>(10)?,
                         }))
                     })?
                     .collect::<rusqlite::Result<_>>()?;
                 items.push(serde_json::json!({
                     "item_id": item_id,
-                    "type": cells[1],
-                    "title": cells[2],
-                    "compromised": cells[3],
-                    "created_at": cells[4],
-                    "updated_at": cells[5],
-                    "archived_at": cells[6],
-                    "deleted_at": cells[7],
-                    "last_used_at": cells[8],
+                    "type": row_item.item_type,
+                    "title": row_item.title,
+                    "compromised": row_item.compromised,
+                    "reprompt": row_item.reprompt,
+                    "created_at": row_item.created_at,
+                    "updated_at": row_item.updated_at,
+                    "archived_at": row_item.archived_at,
+                    "deleted_at": row_item.deleted_at,
+                    "last_used_at": row_item.last_used_at,
                     "fields": field_rows,
                     "passkeys": passkey_rows,
                 }));

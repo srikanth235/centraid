@@ -1,8 +1,13 @@
 import SwiftUI
 import Contacts
+import CoreLocation
 import EventKit
+import HealthKit
+import ImageIO
 import LocalAuthentication
+import PDFKit
 import Photos
+import UIKit
 import XCTest
 @testable import CentraidApp
 
@@ -1467,6 +1472,225 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertNil(ShellModel.ownerVaultID(from: try XCTUnwrap(URL(string: "centraid://open/event/same-id"))))
         XCTAssertNil(ShellModel.ownerVaultID(from: try XCTUnwrap(URL(string: "centraid://open/event/same-id?owner_vault_id="))))
         XCTAssertNil(ShellModel.ownerVaultID(from: try XCTUnwrap(URL(string: "centraid://open/event/same-id?owner_vault_id=vault-a&owner_vault_id=vault-b"))))
+    }
+
+    func testContactStage2FieldsUrlDatesOrgsRelationsListsAndNotes() throws {
+        let contact = CNMutableContact()
+        contact.namePrefix = "Dr."
+        contact.givenName = "Grace"
+        contact.middleName = "Brewster"
+        contact.familyName = "Hopper"
+        contact.nameSuffix = "PhD"
+        contact.organizationName = "US Navy"
+        contact.jobTitle = "Rear Admiral"
+        contact.departmentName = "Computation"
+        contact.note = "Compiler pioneer"
+        contact.urlAddresses = [
+            CNLabeledValue(label: CNLabelHome, value: "https://example.test/grace" as NSString),
+        ]
+        contact.socialProfiles = [
+            CNLabeledValue(label: "GitHub", value: CNSocialProfile(urlString: nil, username: "ghopper", userIdentifier: nil, service: CNSocialProfileServiceGitHub)),
+        ]
+        contact.instantMessageAddresses = [
+            CNLabeledValue(label: "Signal", value: CNInstantMessageAddress(username: "@grace", service: "Signal")),
+        ]
+        contact.contactRelations = [
+            CNLabeledValue(label: CNLabelContactRelationColleague, value: CNContactRelation(name: "Ada Lovelace")),
+        ]
+        contact.birthday = DateComponents(year: 1906, month: 12, day: 9)
+        contact.nonGregorianBirthday = DateComponents(calendar: Calendar(identifier: .chinese), year: 42, month: 10, day: 24)
+        contact.dates = [
+            CNLabeledValue(label: CNLabelDateAnniversary, value: DateComponents(year: 1930, month: 6, day: 15) as NSDateComponents),
+            CNLabeledValue(label: "Award", value: DateComponents(month: 11, day: 22) as NSDateComponents),
+        ]
+
+        let record = try XCTUnwrap(RoomStore.contactRecord(contact, lists: ["Pioneers", "Engineering", "Pioneers"]))
+        let fields = try XCTUnwrap(record["fields"] as? [String: Any])
+        XCTAssertEqual(fields["prefix"] as? String, "Dr.")
+        XCTAssertEqual(fields["middle"] as? String, "Brewster")
+        XCTAssertEqual(fields["suffix"] as? String, "PhD")
+        XCTAssertEqual(fields["department"] as? String, "Computation")
+        XCTAssertEqual(fields["notes"] as? String, "Compiler pioneer")
+        XCTAssertEqual(fields["lists"] as? [String], ["Engineering", "Pioneers"])
+
+        let orgs = try XCTUnwrap(fields["orgs"] as? [[String: Any]])
+        XCTAssertEqual(orgs.count, 1)
+        XCTAssertEqual(orgs[0]["org"] as? String, "US Navy")
+        XCTAssertEqual(orgs[0]["role"] as? String, "Rear Admiral")
+        XCTAssertEqual(orgs[0]["department"] as? String, "Computation")
+
+        let points = try XCTUnwrap(fields["points"] as? [[String: Any]])
+        XCTAssertTrue(points.contains { ($0["kind"] as? String) == "url" && ($0["value"] as? String) == "https://example.test/grace" })
+        XCTAssertTrue(points.contains { ($0["kind"] as? String) == "social" && ($0["value"] as? String) == "ghopper" })
+        XCTAssertTrue(points.contains { ($0["kind"] as? String) == "im" && ($0["value"] as? String) == "@grace" })
+
+        let relationships = try XCTUnwrap(fields["relationships"] as? [[String: Any]])
+        XCTAssertEqual(relationships.count, 1)
+        XCTAssertEqual(relationships[0]["name"] as? String, "Ada Lovelace")
+
+        let dates = try XCTUnwrap(fields["dates"] as? [[String: Any]])
+        XCTAssertTrue(dates.contains { ($0["kind"] as? String) == "birthday" && ($0["date"] as? String) == "1906-12-09" })
+        XCTAssertTrue(dates.contains { ($0["kind"] as? String) == "anniversary" && ($0["date"] as? String) == "1930-06-15" })
+        XCTAssertTrue(dates.contains { ($0["kind"] as? String) == "other" && ($0["date"] as? String) == "--11-22" })
+        XCTAssertEqual(dates.count, 4)
+    }
+
+    func testCalendarPaletteMappingAndEventMetadata() throws {
+        let validPalette: Set<String> = [
+            "blue", "mustard", "violet", "petrol", "indigo", "graphite",
+            "raspberry", "orchid", "rose", "amber", "ochre", "forest", "teal", "slate",
+        ]
+        XCTAssertEqual(RoomStore.paletteColorKey(red: 0.5, green: 0.5, blue: 0.5), "graphite")
+        XCTAssertEqual(RoomStore.paletteColorKey(red: 0.17, green: 0.48, blue: 0.32), "forest")
+        XCTAssertEqual(RoomStore.paletteColorKey(red: 0.12, green: 0.45, blue: 0.86), "blue")
+        XCTAssertTrue(validPalette.contains(RoomStore.calendarPaletteColor(nil)))
+
+        XCTAssertEqual(RoomStore.eventAvailability(.tentative), "tentative")
+        XCTAssertEqual(RoomStore.eventAvailability(.free), "free")
+        XCTAssertEqual(RoomStore.eventAvailability(.busy), "busy")
+
+        XCTAssertEqual(RoomStore.eventStatus(.confirmed), "confirmed")
+        XCTAssertEqual(RoomStore.eventStatus(.tentative), "tentative")
+        XCTAssertEqual(RoomStore.eventStatus(.canceled), "cancelled")
+
+        XCTAssertEqual(RoomStore.participantRole(.required), "required")
+        XCTAssertEqual(RoomStore.participantRole(.optional), "optional")
+        XCTAssertEqual(RoomStore.participantRole(.nonParticipant), "non-participant")
+
+        let store = EKEventStore()
+        let event = EKEvent(eventStore: store)
+        event.title = "Design sync"
+        event.startDate = Date(timeIntervalSince1970: 1_795_651_200)
+        event.endDate = Date(timeIntervalSince1970: 1_795_654_800)
+        event.availability = .tentative
+        event.notes = "Join at https://meet.google.com/abc-defg-hij"
+        let loc = EKStructuredLocation(title: "Studio")
+        loc.geoLocation = CLLocation(latitude: 37.7749, longitude: -122.4194)
+        event.structuredLocation = loc
+
+        let iso = ISO8601DateFormatter()
+        let day = DateFormatter()
+        day.dateFormat = "yyyy-MM-dd"
+        let floating = DateFormatter()
+        floating.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        let fields = RoomStore.calendarEventFields(event, rule: NSNull(), overrides: NSNull(), iso: iso, day: day, floating: floating)
+        XCTAssertEqual(fields["availability"] as? String, "tentative")
+        XCTAssertEqual(fields["conference_url"] as? String, "https://meet.google.com/abc-defg-hij")
+        let structured = try XCTUnwrap(fields["structured_location"] as? [String: Any])
+        XCTAssertEqual(structured["title"] as? String, "Studio")
+        XCTAssertEqual(structured["lat"] as? Double, 37.7749)
+        XCTAssertEqual(structured["lon"] as? Double, -122.4194)
+    }
+
+    func testReminderStage2ExternalIdScheduledOnMultiRuleAndGeofence() throws {
+        let store = EKEventStore()
+        let reminder = EKReminder(eventStore: store)
+        reminder.title = "Pick up parcels"
+        reminder.startDateComponents = DateComponents(year: 2026, month: 12, day: 15)
+        reminder.dueDateComponents = DateComponents(year: 2026, month: 12, day: 16)
+        let ruleMon = EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, daysOfTheWeek: [EKRecurrenceDayOfWeek(.monday)], daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: nil)
+        let ruleWed = EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, daysOfTheWeek: [EKRecurrenceDayOfWeek(.wednesday)], daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: nil)
+        reminder.recurrenceRules = [ruleMon, ruleWed]
+
+        let loc = EKStructuredLocation(title: "Post Office")
+        loc.geoLocation = CLLocation(latitude: 40.7128, longitude: -74.0060)
+        loc.radius = 120
+        let alarm = EKAlarm()
+        alarm.structuredLocation = loc
+        alarm.proximity = .leave
+        reminder.alarms = [alarm]
+
+        let record = try XCTUnwrap(RoomStore.reminderRecord(reminder))
+        XCTAssertFalse((record["external_id"] as? String ?? "").isEmpty)
+        let fields = try XCTUnwrap(record["fields"] as? [String: Any])
+        XCTAssertEqual(fields["scheduled_on"] as? String, "2026-12-15")
+        XCTAssertEqual(fields["rule"] as? String, "FREQ=WEEKLY;BYDAY=MO,WE")
+        let structured = try XCTUnwrap(fields["structured_location"] as? [String: Any])
+        XCTAssertEqual(structured["title"] as? String, "Post Office")
+        XCTAssertEqual(structured["lat"] as? Double, 40.7128)
+        XCTAssertEqual(structured["lon"] as? Double, -74.0060)
+        XCTAssertEqual(structured["radius_m"] as? Double, 120)
+        XCTAssertEqual(structured["proximity"] as? String, "leave")
+    }
+
+    func testHealthWorkoutKindAndOffsetMapping() {
+        XCTAssertEqual(RoomStore.workoutKind(.running), "run")
+        XCTAssertEqual(RoomStore.workoutKind(.walking), "walk")
+        XCTAssertEqual(RoomStore.workoutKind(.cycling), "cycle")
+        XCTAssertEqual(RoomStore.workoutKind(.traditionalStrengthTraining), "strength")
+        XCTAssertEqual(RoomStore.workoutKind(.swimming), "swim")
+        XCTAssertEqual(RoomStore.workoutKind(.hiking), "hike")
+        XCTAssertEqual(RoomStore.workoutKind(.yoga), "yoga")
+        XCTAssertEqual(RoomStore.workoutKind(.other), "other")
+        XCTAssertEqual(RoomStore.workoutKind(.rowing), "Rowing")
+        XCTAssertEqual(RoomStore.workoutKind(.highIntensityIntervalTraining), "HIIT")
+
+        let offset = RoomStore.healthOffsetMinutes(
+            metadata: [HKMetadataKeyTimeZone: "Asia/Kolkata"],
+            date: Date(timeIntervalSince1970: 1_795_651_200)
+        )
+        XCTAssertEqual(offset, 330)
+    }
+
+    func testCameraRollStage2MetadataAndCompanionRole() throws {
+        let asset = RollAssetRecord(
+            localIdentifier: "raw-pair",
+            versionToken: "v1",
+            capturedAt: "2026-12-01T10:00:00Z",
+            offsetMinutes: 330,
+            burstIdentifier: "burst-9",
+            width: 4032,
+            height: 3024,
+            starred: true,
+            hidden: true,
+            albums: ["Trips"],
+            caption: "Mountain sunrise",
+            exif: ["make": .string("Apple"), "iso": .int(100), "f_number": .double(1.8)],
+            resources: [
+                RollResourceRecord(ref: "raw-pair", role: .original, mediaType: "image/jpeg"),
+                RollResourceRecord(ref: "raw-pair#companion", role: .companion, mediaType: "image/x-adobe-dng"),
+            ]
+        )
+        let row = RoomStore.cameraRollMetadata(asset)
+        let fields = try XCTUnwrap(row["fields"] as? [String: Any])
+        XCTAssertEqual(fields["offset_min"] as? Int, 330)
+        XCTAssertEqual(fields["starred"] as? Bool, true)
+        XCTAssertEqual(fields["hidden"] as? Bool, true)
+        XCTAssertEqual(fields["albums"] as? [String], ["Trips"])
+        XCTAssertEqual(fields["caption"] as? String, "Mountain sunrise")
+        XCTAssertEqual(fields["burst"] as? String, "burst-9")
+        let exif = try XCTUnwrap(fields["exif"] as? [String: Any])
+        XCTAssertEqual(exif["make"] as? String, "Apple")
+        XCTAssertEqual(exif["iso"] as? Int, 100)
+        let roles = try XCTUnwrap(fields["paired_roles"] as? [[String: Any]])
+        XCTAssertEqual(roles.count, 2)
+        XCTAssertEqual(roles[1]["role"] as? String, "companion")
+        XCTAssertEqual(roles[1]["os_ref"] as? String, "raw-pair#companion")
+        XCTAssertEqual(roles[1]["media_type"] as? String, "image/x-adobe-dng")
+        XCTAssertTrue(LibraryRefs.isKnown("raw-pair#companion"))
+
+        let extracted = PhoneLibrary.extractExifMetadata(from: [
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Apple"],
+            kCGImagePropertyIPTCDictionary: [kCGImagePropertyIPTCCaptionAbstract: "Sunset"],
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifOffsetTimeOriginal: "+05:30", kCGImagePropertyExifISOSpeedRatings: [64]],
+        ])
+        XCTAssertEqual(extracted.offsetMinutes, 330)
+        XCTAssertEqual(extracted.caption, "Sunset")
+        XCTAssertEqual(extracted.exif["make"], .string("Apple"))
+        XCTAssertEqual(extracted.exif["iso"], .int(64))
+    }
+
+    func testDocumentScanCombinesMultiplePagesIntoSinglePDF() throws {
+        func blankPage(color: UIColor) -> UIImage {
+            UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { ctx in
+                color.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+            }
+        }
+        let data = try XCTUnwrap(FilePerformer.combinedScanPDF(images: [blankPage(color: .white), blankPage(color: .lightGray)]))
+        XCTAssertTrue(data.starts(with: Data("%PDF-".utf8)))
+        let doc = try XCTUnwrap(PDFDocument(data: data))
+        XCTAssertEqual(doc.pageCount, 2)
     }
 }
 

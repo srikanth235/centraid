@@ -9,9 +9,10 @@
 //! | `Calendar/calendar.ics` | every event | [`event_portable::calendar_text`] |
 //! | `Reminders/reminders.ics` | every reminder | [`task_portable::reminders_text`] |
 //! | `Money/transactions.csv` | every transaction | [`txn_portable::transactions_csv`] |
+//! | `Money/ledger.json` | full Money ledger (`centraid.money.v1`: accounts, categories, budgets, checkpoints, rules, splits, transfers) | [`txn_portable::write_ledger_json_to_writer`] |
 //! | `Health/` | `Daily totals.csv`, `Workouts.csv`, `Readings.csv` | [`health_portable`] |
 //! | `Docs/` | the originals, in the member's folders | [`document_portable::add_documents`] |
-//! | `Photos/` | the originals, named by when they were taken | [`photo_portable::add_photos`] |
+//! | `Photos/` | the originals (including Live Photo motion clips and RAW+JPEG companions), named by when they were taken | [`photo_portable::add_photos`] |
 //!
 //! The aggregate includes the member's own card as well as each app's portable data.
 //! Originals and note assets are streamed from the content store's files in fixed-size chunks,
@@ -101,6 +102,25 @@ impl VaultExportSnapshot {
         connection: &rusqlite::Connection,
         blobs: &(dyn BlobStore + Send + Sync),
     ) -> Result<Self> {
+        use rusqlite::OptionalExtension as _;
+        let stamp_ms: i64 = connection
+            .query_row(
+                "SELECT COALESCE(written_at, created_at) FROM vault WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        Self::capture_at(connection, blobs, &crate::clock::format_iso_ms(stamp_ms))
+    }
+
+    /// Capture text, document paths, and immutable photo source descriptors with an explicit
+    /// export timestamp for `Money/ledger.json`.
+    pub fn capture_at(
+        connection: &rusqlite::Connection,
+        blobs: &(dyn BlobStore + Send + Sync),
+        exported_at: &str,
+    ) -> Result<Self> {
         use crate::bytes::Located;
 
         let mut entries = vec![("README.txt".to_owned(), README.as_bytes().to_vec())];
@@ -126,7 +146,7 @@ impl VaultExportSnapshot {
                 .into_iter()
                 .map(|entry| (format!("Notes/{}", entry.path), entry.bytes)),
         );
-        let (people, _) = person::vcard_file_for_vault(connection)?;
+        let (people, _) = person::vcard_file_for_vault(connection, blobs)?;
         entries.push(("People/people.vcf".to_owned(), people.into_bytes()));
         let (calendar, _) = event_portable::calendar_text(connection, None, None)?;
         entries.push(("Calendar/calendar.ics".to_owned(), calendar.into_bytes()));
@@ -134,6 +154,15 @@ impl VaultExportSnapshot {
         entries.push(("Reminders/reminders.ics".to_owned(), reminders.into_bytes()));
         let (money, _) = txn_portable::transactions_csv(connection)?;
         entries.push(("Money/transactions.csv".to_owned(), money.into_bytes()));
+        let mut ledger_json = Vec::new();
+        txn_portable::write_ledger_json_to_writer(
+            connection,
+            exported_at,
+            None,
+            false,
+            &mut ledger_json,
+        )?;
+        entries.push(("Money/ledger.json".to_owned(), ledger_json));
         let (daily, _) = measurements(connection, None)?;
         entries.push(("Health/Daily totals.csv".to_owned(), daily.into_bytes()));
         let (moves, _, _) = workouts(connection, None)?;
@@ -711,10 +740,10 @@ Notes: your notes and journal entries as Markdown files, a folder for each noteb
 People: everyone's card, including yours, in people.vcf.
 Calendar: your events as one calendar file (calendar.ics).
 Reminders: your reminders as one calendar file (reminders.ics).
-Money: your transactions as one spreadsheet (transactions.csv).
+Money: your transactions as a spreadsheet (transactions.csv) and your full ledger (accounts, categories, budgets, rules, checkpoints, splits and transfers) as ledger.json.
 Health: your daily totals, your workouts and your readings as three spreadsheets.
 Docs: your documents, as the original files, in the folders you made.
-Photos: your photos and videos, as the original files, by the year and time they were taken.
+Photos: your photos, videos, Live Photo motion clips and RAW companions, as the original files, by the year and time they were taken.
 
 If a document, a photo or a note's image could not be included, Left out.txt names it and says why.
 
@@ -792,7 +821,7 @@ fn write_archive(
             context: "vault.export_all ran without a content store".to_owned(),
         });
     };
-    let snapshot = VaultExportSnapshot::capture(connection, blobs)?;
+    let snapshot = VaultExportSnapshot::capture_at(connection, blobs, &ctx.now)?;
     let mut archive =
         VaultExportArchive::begin(snapshot, blobs, target, Arc::new(AtomicBool::new(false)))?;
     while let Some(original) = archive.next_os_original()? {

@@ -1151,17 +1151,23 @@ fn an_account_a_line_a_transfer_a_budget_and_a_rule_hold_the_rules_money_states(
     w.takes(&format!(
         "UPDATE txn SET amount_minor = 400 WHERE id = {h2}"
     ));
-    // A budget has a real month and an amount that is not negative; no currency column.
+    // A budget has a real month, an ISO currency, and a non-negative amount; one row per (category_id, month, currency).
     w.refuses(&format!(
         "INSERT INTO budget (category_id, month, amount_minor) VALUES ({cat_food}, '2026-13', 5)"
     ));
     w.refuses(&format!(
         "INSERT INTO budget (category_id, month, amount_minor) VALUES ({cat_food}, '2026-03', -5)"
     ));
+    w.refuses(&format!(
+        "INSERT INTO budget (category_id, month, currency, amount_minor) VALUES ({cat_food}, '2026-03', 'usd', 5)"
+    ));
     w.takes(&format!(
         "INSERT INTO budget (category_id, month, amount_minor) VALUES ({cat_food}, '2026-03', 5)"
     ));
-    // A rule has a valid match_mode, non-blank match_text, sane min/max minor bounds, and optional non-blank display_name.
+    w.takes(&format!(
+        "INSERT INTO budget (category_id, month, currency, amount_minor) VALUES ({cat_food}, '2026-03', 'EUR', 12)"
+    ));
+    // A rule has a valid scope, match_mode, non-blank match_text, sane bounds, and either category_id or action_json.
     let rule = |n: u64, mode: &str, text: &str, min: &str, max: &str, name: &str| {
         format!(
             "INSERT INTO rule (id, match_mode, match_text, min_minor, max_minor, display_name, category_id, position, created_at)
@@ -1175,6 +1181,21 @@ fn an_account_a_line_a_transfer_a_budget_and_a_rule_hold_the_rules_money_states(
     w.refuses(&rule(64, "is", "x", "9", "3", "NULL"));
     w.refuses(&rule(65, "is", "x", "NULL", "NULL", "' '"));
     w.takes(&rule(66, "contains", "x", "3", "9", "'Payee'"));
+    w.refuses(&format!(
+        "INSERT INTO rule (id, scope, match_mode, match_text, category_id, action_json, position, created_at)
+         VALUES ({}, 'note', 'contains', 'receipt', NULL, NULL, 2, {AT})",
+        id(67)
+    ));
+    w.refuses(&format!(
+        "INSERT INTO rule (id, scope, match_mode, match_text, category_id, action_json, position, created_at)
+         VALUES ({}, 'email', 'contains', 'receipt', NULL, '{{\"tag\":\"work\"}}', 2, {AT})",
+        id(68)
+    ));
+    w.takes(&format!(
+        "INSERT INTO rule (id, scope, match_mode, match_text, category_id, action_json, position, created_at)
+         VALUES ({}, 'note', 'contains', 'receipt', NULL, '{{\"tag\":\"work\"}}', 2, {AT})",
+        id(69)
+    ));
     // A checkpoint is a real day.
     w.refuses(&format!(
         "INSERT INTO checkpoint (account_id, day, balance_minor) VALUES ({a1}, '2026-02-30', 1)"
@@ -1506,7 +1527,7 @@ fn a_note_has_a_real_day_a_known_format_and_assets_that_name_held_bytes_and_go_w
     }
     w.refuses_with(
         &format!("INSERT INTO note (id, format) VALUES ({note}, 'rtf')"),
-        "CHECK",
+        "FOREIGN KEY",
     );
     // Notes may be body-only, so blank titles fit the kind rule.
     for (offset, blank) in ["", "  "].into_iter().enumerate() {
@@ -1616,9 +1637,9 @@ fn a_reminder_goes_only_where_there_is_a_time_to_fire_at() {
             id(rid)
         )
     };
-    // An event takes one directly; a lead is never negative.
+    // An event takes one directly; signed offsets (e.g. post-start) are allowed.
     w.takes(&rem(1220, &ev, "event", "NULL", "10"));
-    w.refuses(&rem(1221, &ev, "event", "NULL", "-1"));
+    w.takes(&rem(1221, &ev, "event", "NULL", "-15"));
     // The same lead twice on one target is one reminder.
     w.refuses(&rem(1222, &ev, "event", "NULL", "10"));
     // A kind with no time to fire at has none.
@@ -1766,6 +1787,17 @@ fn a_contact_point_is_one_per_spelling_and_one_is_preferred_per_kind() {
     };
     w.takes(&row(1280, "phone", "+15550100", 1));
     w.refuses(&row(1281, "phone", "+15550100", 0));
+    // The same normalized number under distinct labels is allowed; the same label collides.
+    w.takes(&format!(
+        "INSERT INTO contact_point (id, person_id, kind, value, normalized, label, preferred, position)
+         VALUES ({}, {ada}, 'phone', '+15550100', '+15550100', 'Work', 0, 2)",
+        id(1287)
+    ));
+    w.refuses(&format!(
+        "INSERT INTO contact_point (id, person_id, kind, value, normalized, label, preferred, position)
+         VALUES ({}, {ada}, 'phone', '+15550100', '+15550100', 'Work', 0, 3)",
+        id(1288)
+    ));
     w.refuses(&row(1282, "phone", "+15550101", 1));
     w.takes(&row(1283, "phone", "+15550101", 0));
     w.takes(&row(1284, "email", "a@b.c", 1));
@@ -1796,9 +1828,16 @@ fn a_touch_has_a_touch_kind_and_does_not_end_before_it_starts() {
     w.takes(&touch(87, &kind, AT, &LATER.to_string()));
     w.takes(&touch(88, &kind, AT, "NULL"));
     w.refuses(&touch(89, &kind, AT, &EARLIER.to_string()));
-    // A tag is not a touch kind; a negative timestamp is refused.
+    // A tag is not a touch kind; pre-1970 touch starts are allowed and offset_min stays bounded.
     w.refuses(&touch(90, &tag, AT, "NULL"));
-    w.refuses(&touch(91, &kind, -1, "NULL"));
+    w.takes(&touch(91, &kind, -86_400_000, "NULL"));
+    let t92 = w.entity(92, "touch", "Call");
+    w.refuses(&format!(
+        "INSERT INTO touch (id, type_id, starts, offset_min) VALUES ({t92}, {kind}, {AT}, -1500)"
+    ));
+    w.takes(&format!(
+        "INSERT INTO touch (id, type_id, starts, offset_min) VALUES ({t92}, {kind}, {AT}, -300)"
+    ));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1846,11 +1885,11 @@ fn an_event_reads_its_times_in_the_form_its_timing_says_and_needs_a_calendar() {
     ));
     w.refuses(&kind("2026-03-02", "'2026-03-01'", "all-day", "NULL"));
     w.takes(&kind("2026-03-02", "'2026-03-02'", "all-day", "NULL"));
-    // The other columns say what they hold: a closed status, busy as 0 or 1, a travel allowance of
-    // minutes, a location with something in it.
+    // The other columns say what they hold: closed status & availability vocab, a travel allowance
+    // of minutes, a location with something in it. `busy` is virtual from `availability`.
     for (column, value) in [
         ("status", "'maybe'"),
-        ("busy", "2"),
+        ("availability", "'unavailable'"),
         ("travel_min", "-5"),
         ("location", "'  '"),
         ("rule_supported", "3"),
@@ -1860,7 +1899,10 @@ fn an_event_reads_its_times_in_the_form_its_timing_says_and_needs_a_calendar() {
         ));
     }
     w.takes(&format!(
-        "UPDATE event SET status = 'tentative', busy = 0, travel_min = 20, location = 'Room 4' WHERE id = {ev}"
+        "UPDATE event SET status = 'tentative', availability = 'free', travel_min = 20, location = 'Room 4' WHERE id = {ev}"
+    ));
+    w.takes(&format!(
+        "UPDATE event SET availability = 'tentative' WHERE id = {ev}"
     ));
     // `long` is 1 exactly when the event runs past a week, whichever form its times are in.
     let long = |n: u64| -> Option<i64> {
@@ -1926,8 +1968,9 @@ fn a_guest_is_one_address_of_an_event_with_one_organizer_and_outlives_its_person
     w.refuses(&with("a@example.com", "name", "' '"));
     w.refuses(&with("a@example.com", "organizer", "2"));
     w.takes(&with("a@example.com", "organizer", "1"));
-    // An address is one guest, and an event has one organizer.
+    // An address is one guest (case-insensitively), and an event has one organizer.
     w.refuses(&with("a@example.com", "status", "'accepted'"));
+    w.refuses(&with("A@Example.com", "status", "'accepted'"));
     w.refuses(&with("b@example.com", "organizer", "1"));
     w.takes(&with("b@example.com", "status", "'declined'"));
     // The person an address resolves to is a person; purging them leaves the guest.
@@ -2005,11 +2048,12 @@ fn a_one_day_override_is_keyed_in_its_series_form_and_belongs_to_its_timing() {
             "INSERT INTO occurrence (series_id, original_start, {columns}) VALUES ({series}, '{key}', {values})"
         )
     };
-    // The key is in the form the series reads in.
-    w.refuses(&day(&zoned, "2026-03-09T09:00"));
+    // The key is in the wall-clock form the series reads in (zoned & floating use wall-clock date-time, all-day uses date).
+    w.refuses(&day(&zoned, "2026-03-09T08:00:00.000Z"));
+    w.refuses(&day(&zoned, "2026-03-09"));
     w.refuses(&day(&floating, "2026-03-09T09:00:00.000Z"));
     w.refuses(&day(&all_day, "2026-03-09T09:00"));
-    w.takes(&day(&zoned, "2026-03-09T08:00:00.000Z"));
+    w.takes(&day(&zoned, "2026-03-09T09:00:00"));
     w.takes(&day(&floating, "2026-03-09T09:00"));
     w.takes(&day(&all_day, "2026-03-09"));
     // One row a day.
@@ -2045,7 +2089,8 @@ fn a_one_day_override_is_keyed_in_its_series_form_and_belongs_to_its_timing() {
         "starts, timing, zone",
         "'2026-03-23T10:00:00.000Z', 'zoned', 'UTC'",
     ));
-    w.refuses(&day2(&floating, "2026-03-16T09:00", "location", "' '"));
+    // Occurrence location allows empty string to clear a series location explicitly.
+    w.takes(&day2(&floating, "2026-03-16T09:00", "location", "''"));
     // A series cannot change timing under its days; deleting it takes them.
     w.refuses(&format!(
         "UPDATE event SET timing = 'floating', zone = NULL, starts = '2026-03-02T09:00' WHERE id = {zoned}"
@@ -2122,14 +2167,25 @@ fn a_task_has_a_title_a_due_in_the_form_its_timing_says_and_a_day_of_its_own() {
         "due, due_timing, zone, scheduled_on, priority, url",
         "'2026-03-02T08:00:00.000Z', 'zoned', 'Europe/Paris', '2026-03-01', 9, 'https://example.com'",
     ));
-    // Done is exactly when it says when, as an epoch-ms integer; a task is done once.
+    // Done requires done_at; cancelled requires cancelled_at; done_at can survive reopening or cancelling.
     w.refuses(&format!("UPDATE task SET status = 'done' WHERE id = {t}"));
-    w.refuses(&format!("UPDATE task SET done_at = {AT} WHERE id = {t}"));
+    w.refuses(&format!(
+        "UPDATE task SET status = 'cancelled' WHERE id = {t}"
+    ));
+    w.refuses(&format!(
+        "UPDATE task SET cancelled_at = {AT} WHERE id = {t}"
+    ));
     w.refuses(&format!(
         "UPDATE task SET status = 'done', done_at = -1 WHERE id = {t}"
     ));
     w.takes(&format!(
         "UPDATE task SET status = 'done', done_at = {AT} WHERE id = {t}"
+    ));
+    w.takes(&format!(
+        "UPDATE task SET status = 'cancelled', cancelled_at = {AT} WHERE id = {t}"
+    ));
+    w.takes(&format!(
+        "UPDATE task SET status = 'open', cancelled_at = NULL WHERE id = {t}"
     ));
 }
 
@@ -2258,6 +2314,14 @@ fn a_workout_is_of_a_workout_kind_in_a_span_and_a_place_that_is_one() {
         ", place_id, notes",
         &format!(", {place}, 'felt good'"),
     ));
+    // Pre-1970 workout starts are allowed (`offset_min` stays bounded to real timezones).
+    w.takes(&format!(
+        "INSERT INTO entity (id, kind, title, created_at, updated_at) VALUES ({}, 'workout', 'Old Run', {AT}, {AT});
+         INSERT INTO workout (id, type_id, starts, offset_min) VALUES ({}, {run_kind}, -86400000, -300);",
+        id(145),
+        id(145),
+    ));
+    w.refuses(&with(146, ", offset_min", ", 1500"));
     // a workout is `with` people and nothing else
     let wid = id(138);
     w.refuses(&format!(
@@ -2315,9 +2379,12 @@ fn a_reading_may_be_negative_has_a_context_when_it_says_so_and_is_a_person_s() {
              INSERT INTO reading (id, person_id, metric, at, value{extra_columns}) VALUES ({rid}, {holder}, 'glucose_mmol', {at}, -1.5{extra_values});"
         )
     };
-    // a difference can be negative; its moment is a non-negative integer epoch-ms
+    // a reading may be negative and pre-1970; sleep_on is a real day and offset_min is bounded
     w.takes(&reading(162, "", "", &person, AT));
-    w.refuses(&reading(163, "", "", &person, -1));
+    w.takes(&reading(163, "", "", &person, -86_400_000));
+    w.refuses(&reading(164, ", offset_min", ", -1200", &person, AT));
+    w.refuses(&reading(169, ", sleep_on", ", '2026-02-30'", &person, AT));
+    w.takes(&reading(170, ", offset_min, sleep_on", ", -300, '2026-03-01'", &person, AT));
     // a context is words or absent, never blank
     w.takes(&reading(165, ", context", ", 'fasting'", &person, AT));
     w.refuses(&reading(166, ", context", ", '  '", &person, AT));
@@ -2842,10 +2909,12 @@ fn every_instant_column_carries_the_clocks_form_and_the_database_refuses_the_res
                         missing.push(format!("{table}.{column} (type={col_type})"));
                         continue;
                     }
-                    // `photo.taken_at` and `photo.effective_at` allow pre-1970 negative epoch-ms;
-                    // `workout.ends` and `touch.ends` check `ends >= starts` (where `starts >= 0`).
-                    let allows_pre_epoch = table == "photo"
-                        && matches!(column.as_str(), "taken_at" | "effective_at");
+                    // Historical media (`photo`), `workout`, `touch`, and `reading` allow pre-1970 epoch-ms;
+                    // `workout.ends` and `touch.ends` are bounded by `ends >= starts`.
+                    let allows_pre_epoch = (table == "photo"
+                        && matches!(column.as_str(), "taken_at" | "effective_at"))
+                        || (matches!(table.as_str(), "workout" | "touch") && column == "starts")
+                        || (table == "reading" && column == "at");
                     let bounded_by_starts = matches!(table.as_str(), "workout" | "touch")
                         && column == "ends";
                     if !allows_pre_epoch

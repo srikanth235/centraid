@@ -156,9 +156,32 @@ class CameraRollMetadataTest {
             else if (android.os.Build.VERSION.SDK_INT < 30) source.filter { it.id > marks[0] && (it.id > marks[1] || (it.generation >= marks[2] && it.generation <= marks[3])) }.sortedBy { it.id }
             else source.filter { it.generation <= marks[0] && (it.generation > marks[1] || (it.generation == marks[2] && it.id > marks[3])) }
                 .sortedWith(compareBy<Row> { it.generation }.thenBy { it.id })
-            return MatrixCursor(requireNotNull(projection)).apply {
+            val cols = requireNotNull(projection)
+            return MatrixCursor(cols).apply {
                 found.take(limit).forEach { row ->
-                    addRow(arrayOf<Any>(row.id, 1, 1_073_741_824L, 1_700_000_000_000L, 1_700_000_000L, row.generation, 1600, 1200, 0, "photo.heic", "image/heic"))
+                    val values = Array<Any?>(cols.size) { i ->
+                        when (cols[i]) {
+                            android.provider.MediaStore.Files.FileColumns._ID -> row.id
+                            android.provider.MediaStore.Files.FileColumns.MEDIA_TYPE -> 1
+                            android.provider.MediaStore.Files.FileColumns.SIZE -> 1_073_741_824L
+                            android.provider.MediaStore.MediaColumns.DATE_TAKEN -> 1_700_000_000_000L
+                            android.provider.MediaStore.MediaColumns.DATE_MODIFIED -> 1_700_000_000L
+                            android.provider.MediaStore.MediaColumns.GENERATION_MODIFIED -> row.generation
+                            android.provider.MediaStore.MediaColumns.WIDTH -> 1600
+                            android.provider.MediaStore.MediaColumns.HEIGHT -> 1200
+                            android.provider.MediaStore.Video.VideoColumns.DURATION -> 0L
+                            android.provider.MediaStore.MediaColumns.DISPLAY_NAME -> "photo.heic"
+                            android.provider.MediaStore.MediaColumns.MIME_TYPE -> "image/heic"
+                            "bucket_display_name" -> "Camera"
+                            "orientation" -> 0
+                            "description" -> null
+                            "is_favorite" -> 0
+                            "xmp" -> null
+                            "relative_path" -> "DCIM/Camera/"
+                            else -> null
+                        }
+                    }
+                    addRow(values)
                 }
             }
         }

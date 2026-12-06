@@ -57,7 +57,7 @@ fn facts(world: &World) -> Facts {
     for (kind, home) in words("SELECT kind, home_kind FROM home_shape") {
         homes.entry(kind).or_default().insert(home);
     }
-    let captured = words("SELECT kind, home_kind FROM home_shape WHERE kind = 'photo'")
+    let captured = words("SELECT from_kind, to_kind FROM edge_shape WHERE rel = 'captured_in' AND from_kind = 'photo'")
         .into_iter()
         .map(|(_, home)| home)
         .collect();
@@ -292,6 +292,7 @@ fn every_kind_keeps_every_promise_its_row_declares() {
         .map(String::as_str)
         .filter(|home| !matches!(*home, "tag" | "category" | "workout_kind" | "touch_kind"))
         .collect();
+    expected.extend(facts.captured.iter().map(String::as_str));
     expected.extend(["account", "person"]);
     assert_eq!(holders, expected, "a delete names what it takes with it");
     for kind in KINDS {
@@ -421,7 +422,7 @@ fn the_action_verbs_and_the_system_verbs_are_the_vaults_verbs() {
     let vault: BTreeSet<&str> = world.registry.names().into_iter().map(verb_of).collect();
     let actions: BTreeSet<&str> = ACTION_VERBS.into_iter().collect();
     let system: BTreeSet<&str> = SYSTEM_VERBS.into_iter().collect();
-    assert_eq!(actions.len(), 85);
+    assert_eq!(actions.len(), 90);
     assert_eq!(system.len(), 23);
     assert!(
         actions.is_disjoint(&system),
@@ -445,7 +446,7 @@ fn every_command_with_an_action_verb_is_an_action_and_no_system_command_is() {
         .filter(|command| verbs.contains(verb_of(command)) && !SYSTEM_COMMANDS.contains(command))
         .collect();
     let wrapped: BTreeSet<&str> = ACTIONS.iter().map(|action| action.command).collect();
-    assert_eq!(wanted.len(), 134);
+    assert_eq!(wanted.len(), 139);
     assert_eq!(wrapped, wanted);
     for action in ACTIONS {
         assert_eq!(
@@ -790,6 +791,7 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
             "txn.import",
             "event.propose/ics",
             "event.import_ics",
+            "health.import_apple_xml",
         ])
     );
     assert_eq!(handoff(Handoff::Reveal), named(&["locker.totp_code"]));
@@ -797,6 +799,7 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
         handoff(Handoff::OwnerCheck),
         named(&[
             "txn.export_csv",
+            "txn.export_json",
             "vault.export_all",
             "event.export_ics",
             "task.export_ics",
@@ -1060,7 +1063,7 @@ fn the_flag_tag_edge_and_task_pairs_run_both_ways() {
     let done = || -> bool {
         connection()
             .query_row(
-                "SELECT done_at IS NOT NULL FROM task WHERE id = ?1",
+                "SELECT status = 'done' FROM task WHERE id = ?1",
                 [centraid_vault::id::parse_id_bytes(&task)
                     .expect("id")
                     .as_slice()],

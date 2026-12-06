@@ -37,8 +37,19 @@ fn receipt(w: &World, seed: &str, home: &str) -> String {
         .to_owned()
 }
 
-fn home_of(w: &World, id: &str) -> Option<String> {
+fn capture_host_of(w: &World, id: &str) -> Option<String> {
+    w.one(
+        "SELECT (SELECT x.to_id FROM edge x WHERE x.from_id = ?1 AND x.rel = 'captured_in' LIMIT 1)",
+        &[id],
+    )
+}
+
+fn parent_of(w: &World, id: &str) -> Option<String> {
     w.one("SELECT parent_id FROM entity WHERE id = ?1", &[id])
+}
+
+fn is_library_hidden(w: &World, table: &str, id: &str) -> i64 {
+    w.one(&format!("SELECT library_hidden FROM {table} WHERE id = ?1"), &[id])
 }
 
 fn trashed_kinds(w: &World, kind: &str, table: &str) -> i64 {
@@ -65,8 +76,12 @@ fn a_capture_is_homed_in_its_item_and_goes_to_the_trash_and_comes_back_with_it()
         .as_str()
         .expect("an id")
         .to_owned();
-    assert_eq!(home_of(&w, &photo).as_deref(), Some(payment.as_str()));
-    assert_eq!(home_of(&w, &scan).as_deref(), Some(payment.as_str()));
+    assert_eq!(parent_of(&w, &photo), None);
+    assert_eq!(parent_of(&w, &scan), None);
+    assert_eq!(is_library_hidden(&w, "photo", &photo), 1);
+    assert_eq!(is_library_hidden(&w, "document", &scan), 1);
+    assert_eq!(capture_host_of(&w, &photo).as_deref(), Some(payment.as_str()));
+    assert_eq!(capture_host_of(&w, &scan).as_deref(), Some(payment.as_str()));
     assert_eq!(
         w.vault()
             .read(|c| centraid_vault::commands::entity::held_count(c, &payment))
@@ -100,7 +115,8 @@ fn a_capture_is_homed_in_its_item_and_goes_to_the_trash_and_comes_back_with_it()
             w.one::<Option<String>>("SELECT deleted_at FROM entity WHERE id = ?1", &[id]),
             None
         );
-        assert_eq!(home_of(&w, id).as_deref(), Some(payment.as_str()));
+        assert_eq!(parent_of(&w, id), None);
+        assert_eq!(capture_host_of(&w, id).as_deref(), Some(payment.as_str()));
     }
 }
 
@@ -164,14 +180,17 @@ fn a_capture_on_a_person_survives_merging_them_and_an_attached_library_photo_is_
         json!({ "from": &duplicate, "rel": "attached", "to": &library }),
     );
     w.ok("person.merge", json!({ "from": &duplicate, "into": &maya }));
-    assert_eq!(home_of(&w, &capture).as_deref(), Some(maya.as_str()));
+    assert_eq!(parent_of(&w, &capture), None);
+    assert_eq!(capture_host_of(&w, &capture).as_deref(), Some(maya.as_str()));
     assert_eq!(
         w.one::<Option<String>>("SELECT deleted_at FROM entity WHERE id = ?1", &[&capture]),
         None
     );
+    assert_eq!(parent_of(&w, &library), None);
+    assert_eq!(capture_host_of(&w, &library), None);
     assert_eq!(
-        home_of(&w, &library),
-        None,
+        is_library_hidden(&w, "photo", &library),
+        0,
         "an attached library photo stays in the library"
     );
     w.ok("entity.trash", json!({ "id": &maya }));

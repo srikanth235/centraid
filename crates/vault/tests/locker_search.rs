@@ -154,3 +154,39 @@ fn what_an_item_said_before_is_found_as_plain_text_and_a_changed_secret_leaves_n
     );
     assert_equals_a_rebuild(w.scratch.dir(), "with a trashed item");
 }
+
+#[test]
+fn password_history_never_leaks_into_search_or_word_lists() {
+    let w = world("locker_search_pw_history");
+    let item = item_id(&w);
+    let pwd_id = id_of(&item, "password");
+    let live = key_id(&w);
+    w.ok(
+        "locker.add_item",
+        json!({
+            "item_id": item,
+            "type": "login",
+            "title": "HistorySearch",
+            "fields": [
+                plain("username", "searchvisibleuser"),
+                secret(&w, &item, "password", "currsecret99")
+            ],
+            "password_history": [
+                {
+                    "value": seal(&w, &pwd_id, "histsecret11"),
+                    "key_id": live,
+                    "last_used_at": "2024-05-01T00:00:00Z"
+                }
+            ]
+        }),
+    );
+    drain(w.vault());
+    assert_eq!(hits(&w, "search", "searchvisibleuser"), 1);
+    for secret in ["currsecret99", "histsecret11", "lk1"] {
+        assert_eq!(hits(&w, "search", secret), 0);
+        assert_eq!(hits(&w, "search_past", secret), 0);
+    }
+    let words = words_file(&common::index::index_path(w.scratch.dir()));
+    assert!(words.iter().all(|word| !word.contains("lk1")));
+    assert_equals_a_rebuild(w.scratch.dir(), "with password history");
+}

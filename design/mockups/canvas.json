@@ -2756,7 +2756,7 @@
     "LockerExport.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "5 · Locker export (target)",
+      "title": "5 · Locker export",
       "w": 390,
       "x": 1880,
       "y": 16240
@@ -2764,7 +2764,7 @@
     "LockerExportDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "5 · Locker export (target) · dark",
+      "title": "5 · Locker export · dark",
       "w": 390,
       "x": 1880,
       "y": 16240

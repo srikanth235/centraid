@@ -13,7 +13,7 @@ pub type Shape = (
     bool,
 );
 
-pub const SHAPES: [Shape; 16] = [
+pub const SHAPES: [Shape; 28] = [
     ("contains", "album", "photo", None, true, false),
     ("contains", "list", "person", None, true, false),
     ("tagged", "*", "tag", None, false, false),
@@ -23,6 +23,18 @@ pub const SHAPES: [Shape; 16] = [
     ("about", "locker_item", "*", None, false, false),
     ("attached", "*", "document", None, false, false),
     ("attached", "*", "photo", None, false, false),
+    ("captured_in", "photo", "txn", None, false, false),
+    ("captured_in", "photo", "event", None, false, false),
+    ("captured_in", "photo", "workout", None, false, false),
+    ("captured_in", "photo", "note", None, false, false),
+    ("captured_in", "photo", "task", None, false, false),
+    ("captured_in", "photo", "person", None, false, false),
+    ("captured_in", "document", "txn", None, false, false),
+    ("captured_in", "document", "event", None, false, false),
+    ("captured_in", "document", "workout", None, false, false),
+    ("captured_in", "document", "note", None, false, false),
+    ("captured_in", "document", "task", None, false, false),
+    ("captured_in", "document", "person", None, false, false),
     ("with", "workout", "person", None, false, false),
     ("with", "touch", "person", None, false, false),
     ("with", "txn", "person", None, false, false),

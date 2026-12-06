@@ -859,6 +859,29 @@ impl crate::rooms::RoomCtx for HandleState {
                     }
                 }
             }
+            if let Some(passphrase) = input
+                .get("passphrase")
+                .and_then(serde_json::Value::as_str)
+            {
+                let inner = serde_json::json!({
+                    "schema": centraid_vault::custody::locker_key::LOCKER_EXPORT_SCHEMA,
+                    "version": centraid_vault::custody::locker_key::LOCKER_EXPORT_VERSION,
+                    "exported_at": outcome.output.get("exported_at").cloned().unwrap_or(serde_json::Value::Null),
+                    "item_count": outcome.output.get("item_count").cloned().unwrap_or(serde_json::Value::Null),
+                    "items": outcome.output.get("items").cloned().unwrap_or_else(|| serde_json::Value::Array(Vec::new())),
+                });
+                let mut bytes =
+                    serde_json::to_vec(&inner).map_err(|error| crate::error::CoreError::InvalidRequest {
+                        detail: error.to_string(),
+                    })?;
+                let sealed =
+                    centraid_vault::custody::locker_key::seal_locker_export(passphrase, &bytes)
+                        .map_err(|error| crate::error::CoreError::InvalidRequest {
+                            detail: error.to_string(),
+                        });
+                zeroize::Zeroize::zeroize(&mut bytes);
+                outcome.output = sealed?;
+            }
             return Ok(outcome);
         }
         HandleState::command(self, name, input, invoke_key)

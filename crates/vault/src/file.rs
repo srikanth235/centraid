@@ -23,9 +23,12 @@
 //! that shows no other public function returns a `Connection`.
 
 use std::cell::{Cell, Ref, RefCell};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use rusqlite::{Connection, OptionalExtension};
+use zeroize::Zeroize as _;
 
 use crate::clock::{Clock, ClockIds, Ids, SystemClock};
 use crate::error::{Result, VaultError};
@@ -90,6 +93,35 @@ enum IndexFile {
     Foreign(i64),
 }
 
+/// Run every pending migration rung above `found`, check foreign keys, restore `foreign_keys = ON`,
+/// and bump `vault.writes` when upgrading an existing database (`found > 0 && reached > found`).
+fn climb_and_record_write(
+    connection: &Connection,
+    ladder: &[crate::migrations::Migration],
+    found: i64,
+) -> Result<i64> {
+    connection.pragma_update(None, "foreign_keys", "OFF")?;
+    let climbed = crate::migrations::run_rungs(connection, ladder, found);
+    let broken = match &climbed {
+        Ok(_) => crate::migrations::first_foreign_key_violation(connection)?,
+        Err(_) => None,
+    };
+    let fk_on = connection.pragma_update(None, "foreign_keys", "ON");
+    let reached = climbed?;
+    fk_on?;
+    if let Some(violation) = broken {
+        return Err(VaultError::Invariant {
+            context: format!("a migration left rows that break a foreign key ({violation})"),
+        });
+    }
+    if found > 0 && reached > found {
+        // Record the schema climb so the backup engine knows `vault.db` changed and owes a
+        // new snapshot; an un-founded file with zero `vault` rows is untouched.
+        connection.execute("UPDATE vault SET writes = writes + 1", [])?;
+    }
+    Ok(reached)
+}
+
 /// Refuse a current-rung file whose schema differs from this build's.
 fn check_schema_connection(connection: &Connection, path: &Path) -> Result<()> {
     let found = crate::format::schema_digest(connection)?;
@@ -103,12 +135,112 @@ fn check_schema_connection(connection: &Connection, path: &Path) -> Result<()> {
     })
 }
 
+#[derive(Clone)]
+pub(crate) struct DbKey(pub(crate) [u8; 32]);
+
+impl Drop for DbKey {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+static SNAPSHOT_KEYS: Mutex<BTreeMap<String, DbKey>> = Mutex::new(BTreeMap::new());
+
+struct RegisteredSnapshotKey(Option<String>);
+
+impl Drop for RegisteredSnapshotKey {
+    fn drop(&mut self) {
+        if let Some(key) = self.0.take() {
+            SNAPSHOT_KEYS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&key);
+        }
+    }
+}
+
+fn format_raw_hex_key(key: &[u8; 32]) -> String {
+    let mut out = String::with_capacity(2 + 64 + 1);
+    out.push_str("x'");
+    out.push_str(&hex::encode(key));
+    out.push('\'');
+    out
+}
+
+pub(crate) fn apply_db_key_sqlite(
+    connection: &Connection,
+    key: Option<&[u8; 32]>,
+) -> std::result::Result<(), rusqlite::Error> {
+    let Some(key) = key else {
+        return Ok(());
+    };
+    let mut hex_key = format_raw_hex_key(key);
+    let result = connection.pragma_update(None, "key", &hex_key);
+    hex_key.zeroize();
+    result
+}
+
+pub(crate) fn apply_db_key(connection: &Connection, key: Option<&[u8; 32]>) -> Result<()> {
+    apply_db_key_sqlite(connection, key)?;
+    Ok(())
+}
+
+pub(crate) fn query_page_size(
+    connection: &Connection,
+) -> std::result::Result<i64, rusqlite::Error> {
+    connection.query_row("PRAGMA page_size", [], |row| match row.get_ref(0)? {
+        rusqlite::types::ValueRef::Integer(n) => Ok(n),
+        rusqlite::types::ValueRef::Text(bytes) => {
+            let text = std::str::from_utf8(bytes).map_err(|err| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(err),
+                )
+            })?;
+            text.trim().parse::<i64>().map_err(|err| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(err),
+                )
+            })
+        }
+        other => Err(rusqlite::Error::InvalidColumnType(
+            0,
+            "page_size".to_owned(),
+            other.data_type(),
+        )),
+    })
+}
+
+pub(crate) fn apply_snapshot_key_for_path(
+    snapshot: &Connection,
+    db_path: &str,
+) -> std::result::Result<(), rusqlite::Error> {
+    let key = SNAPSHOT_KEYS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(db_path)
+        .map(|k| k.0);
+    if let Some(mut key) = key {
+        let res = apply_db_key_sqlite(snapshot, Some(&key));
+        key.zeroize();
+        res?;
+    }
+    Ok(())
+}
+
 /// Look at the file at the index path WITHOUT changing it (it is opened read-only): a database that
 /// is not this build's index file is left exactly as it was found.
 /// `self_id` is the vault's own person (`None` before the vault is founded). A file whose
 /// `index_state` names another vault, or another tokenizer version, is derived data of the wrong
 /// kind and is founded again.
-fn inspect_index(index: &Path, self_id: Option<&str>) -> Result<IndexFile> {
+fn inspect_index(
+    index: &Path,
+    self_id: Option<&str>,
+    db_key: Option<&[u8; 32]>,
+) -> Result<IndexFile> {
     if !index.exists() {
         return Ok(IndexFile::Missing);
     }
@@ -118,6 +250,9 @@ fn inspect_index(index: &Path, self_id: Option<&str>) -> Result<IndexFile> {
     ) else {
         return Ok(IndexFile::Stale);
     };
+    if apply_db_key_sqlite(&connection, db_key).is_err() {
+        return Ok(IndexFile::Stale);
+    }
     let Ok(application_id) =
         connection.query_row("PRAGMA application_id", [], |row| row.get::<_, i64>(0))
     else {
@@ -143,13 +278,14 @@ fn inspect_index(index: &Path, self_id: Option<&str>) -> Result<IndexFile> {
 
 /// Found the index file beside a vault from its own ladder, atomically (a side file, flushed,
 /// renamed), replacing whatever derived file was there.
-fn found_index_file(vault_path: &Path) -> Result<()> {
+fn found_index_file(vault_path: &Path, db_key: Option<&[u8; 32]>) -> Result<()> {
     let index = index_file_path(vault_path);
     remove_founding_leftovers(&index);
     let side = founding_path(&index);
     remove_founding_leftovers(&side);
     {
         let connection = Connection::open(&side)?;
+        apply_db_key(&connection, db_key)?;
         connection.pragma_update(None, "page_size", PAGE_SIZE)?;
         connection.pragma_update(None, "auto_vacuum", "NONE")?;
         for (name, value) in durability_pragmas(cfg!(target_vendor = "apple")) {
@@ -326,6 +462,8 @@ pub struct Vault {
     /// ([`Vault::sweep_unclaimed_files`]): the batches of a pass resume from it by name, and it
     /// is dropped when the pass ends, so no batch lists the library again.
     pub(crate) sweep_listing: RefCell<Option<Vec<String>>>,
+    db_key: Option<DbKey>,
+    _snapshot_key: RegisteredSnapshotKey,
 }
 
 impl Vault {
@@ -343,10 +481,34 @@ impl Vault {
         // `Refused(code=63, entity id is already held by another kind)`
         // (#1020 wave 3, lane E finding 1). `SeededIds` is for the simulation
         // and the golden fixtures, both of which inject it.
-        Self::create_with(path, Box::new(SystemClock), Box::new(ClockIds::system()))
+        Self::create_with_key(
+            path,
+            Box::new(SystemClock),
+            Box::new(ClockIds::system()),
+            None,
+        )
+    }
+
+    /// Found a new SQLCipher-encrypted vault keyed with `db_key`.
+    pub fn create_encrypted(path: impl AsRef<Path>, db_key: [u8; 32]) -> Result<Self> {
+        Self::create_with_key(
+            path,
+            Box::new(SystemClock),
+            Box::new(ClockIds::system()),
+            Some(db_key),
+        )
     }
 
     /// Found a vault against an injected clock and id source.
+    pub fn create_with(
+        path: impl AsRef<Path>,
+        clock: Box<dyn Clock>,
+        ids: Box<dyn Ids>,
+    ) -> Result<Self> {
+        Self::create_with_key(path, clock, ids, None)
+    }
+
+    /// Found a vault against an injected clock, id source, and optional SQLCipher key.
     ///
     /// **Founding is atomic** (#1191, V17). The file is made beside its final name
     /// (`<name>.founding`), run through the whole ladder, checkpointed into one file and
@@ -354,10 +516,11 @@ impl Vault {
     /// process killed at any point leaves either no vault at the path (and a leftover the next
     /// founding or open removes) or a complete one; there is no half-founded file that can be
     /// neither created over nor opened.
-    pub fn create_with(
+    pub fn create_with_key(
         path: impl AsRef<Path>,
         clock: Box<dyn Clock>,
         ids: Box<dyn Ids>,
+        db_key: Option<[u8; 32]>,
     ) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         if path.exists() {
@@ -373,6 +536,7 @@ impl Vault {
         let laid = (|| -> Result<()> {
             {
                 let connection = Connection::open(&side)?;
+                apply_db_key(&connection, db_key.as_ref())?;
                 // THE HEADER PRAGMAS, AND ONLY HERE. `page_size` and `auto_vacuum` are
                 // both recorded in the file header and both are silently ignored once a
                 // page exists — and `journal_mode = wal` writes one. Founding is the
@@ -422,9 +586,10 @@ impl Vault {
         // every entity; creating it here as well would immediately make `attach_index` replace it
         // because its initial `index_state` does not yet name this vault.
         let connection = Connection::open(&path)?;
+        apply_db_key(&connection, db_key.as_ref())?;
         Self::apply_pragmas(&connection)?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        let vault = Self::wrap(connection, path, head_version(), clock, ids)?;
+        let vault = Self::wrap(connection, path, head_version(), clock, ids, db_key)?;
         vault.attach_index()?;
         // What founding seeded (the seeded containers) is in the new index file now, and nothing is
         // owed: a fresh file is the whole of a fresh vault, small by construction.
@@ -435,18 +600,43 @@ impl Vault {
     /// Open an existing v1 vault, migrating it forward if it is behind.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         // See `create`: a seeded default restarts its sequence on every open.
-        Self::open_with(path, Box::new(SystemClock), Box::new(ClockIds::system()))
+        Self::open_with_key(
+            path,
+            Box::new(SystemClock),
+            Box::new(ClockIds::system()),
+            None,
+        )
+    }
+
+    /// Open an existing SQLCipher-encrypted vault keyed with `db_key`.
+    pub fn open_encrypted(path: impl AsRef<Path>, db_key: [u8; 32]) -> Result<Self> {
+        Self::open_with_key(
+            path,
+            Box::new(SystemClock),
+            Box::new(ClockIds::system()),
+            Some(db_key),
+        )
     }
 
     /// Open against an injected clock and id source.
-    ///
-    /// A founding that was killed leaves a `.founding` file beside the path; it is not a vault
-    /// and is removed here. A file that SQLite calls malformed, or that fails the quick check,
-    /// is [`VaultError::Damaged`]: it is not opened.
     pub fn open_with(
         path: impl AsRef<Path>,
         clock: Box<dyn Clock>,
         ids: Box<dyn Ids>,
+    ) -> Result<Self> {
+        Self::open_with_key(path, clock, ids, None)
+    }
+
+    /// Open against an injected clock, id source, and optional SQLCipher key.
+    ///
+    /// A founding that was killed leaves a `.founding` file beside the path; it is not a vault
+    /// and is removed here. A file that SQLite calls malformed, or that fails the quick check,
+    /// is [`VaultError::Damaged`]: it is not opened.
+    pub fn open_with_key(
+        path: impl AsRef<Path>,
+        clock: Box<dyn Clock>,
+        ids: Box<dyn Ids>,
+        db_key: Option<[u8; 32]>,
     ) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         if !Founding::is_under_way(&path) {
@@ -456,6 +646,7 @@ impl Vault {
             return Err(VaultError::Missing { path });
         }
         let connection = Connection::open(&path)?;
+        apply_db_key(&connection, db_key.as_ref())?;
 
         // The tag first: `user_version` on a file that is not ours means
         // nothing, and "your file is at version 42" is a worse message than
@@ -509,31 +700,68 @@ impl Vault {
             // transaction of its own. Wrapping after the ladder installs the history and census
             // triggers against the migrated schema, and keeps the injected clock and id source and
             // the foreign keys the connection was opened with.
-            connection.pragma_update(None, "foreign_keys", "OFF")?;
-            let reached = crate::migrations::run_from(&connection, found)?;
-            let broken = connection
-                .prepare("PRAGMA foreign_key_check")?
-                .query([])?
-                .next()?
-                .is_some();
-            if broken {
-                return Err(VaultError::Invariant {
-                    context: "a migration left rows that break a foreign key".to_owned(),
-                });
-            }
-            connection.pragma_update(None, "foreign_keys", "ON")?;
-            let vault = Self::wrap(connection, path, reached, clock, ids)?;
+            let reached = climb_and_record_write(&connection, crate::migrations::LADDER, found)?;
+            let vault = Self::wrap(connection, path, reached, clock, ids, db_key)?;
             vault.check_schema()?;
             vault.attach_index()?;
             remove_pre_migration_copies(vault.path());
             return Ok(vault);
         }
 
-        let vault = Self::wrap(connection, path, found, clock, ids)?;
+        let vault = Self::wrap(connection, path, found, clock, ids, db_key)?;
         vault.check_schema()?;
         vault.attach_index()?;
         remove_pre_migration_copies(vault.path());
         Ok(vault)
+    }
+
+    /// Lightweight read-only shelf probe: verifies the SQLite header, Centraid `application_id`,
+    /// schema `user_version`, and `vault.self_id` without running `quick_check`, migrations,
+    /// index attachment, or `PRAGMA optimize`.
+    ///
+    /// # Errors
+    /// Returns [`VaultError::Damaged`] if the file header or `vault` root is corrupt, or other
+    /// opener refusals (`NotAVault`, `EarlierModel`, `DowngradeRefused`).
+    pub fn probe_shelf_entry(path: impl AsRef<Path>) -> Result<Option<String>> {
+        let path = path.as_ref().to_path_buf();
+        if !path.exists() {
+            return Err(VaultError::Missing { path });
+        }
+        let connection = Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let application_id: i64 = connection
+            .query_row("PRAGMA application_id", [], |row| row.get(0))
+            .map_err(VaultError::from)?;
+        if application_id == EARLIER_APPLICATION_ID {
+            return Err(VaultError::EarlierModel { path });
+        }
+        if application_id != APPLICATION_ID {
+            return Err(VaultError::NotAVault {
+                path,
+                found: application_id,
+                expected: APPLICATION_ID,
+            });
+        }
+        let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if found > head_version() {
+            return Err(VaultError::DowngradeRefused {
+                path,
+                found,
+                expected: head_version(),
+            });
+        }
+        if found == 0 {
+            return Ok(None);
+        }
+        let self_id: Option<String> = connection
+            .query_row("SELECT self_id FROM vault WHERE id = 1", [], |row| {
+                crate::id::get_id(row, 0)
+            })
+            .optional()
+            .map_err(VaultError::from)?;
+        Ok(self_id)
     }
 
     /// ATTACH THE INDEX FILE (#1214, A15), `<stem>.index.db`, as schema `ix`: the search indexes, the
@@ -554,14 +782,14 @@ impl Vault {
                 crate::id::get_id(row, 0)
             })
             .optional()?;
-        match inspect_index(&index, self_id.as_deref())? {
+        match inspect_index(&index, self_id.as_deref(), self.db_key())? {
             IndexFile::Current => {}
             IndexFile::Missing | IndexFile::Stale => {
                 // THE QUEUE FIRST, THE FILE SECOND. The rows are owed in `vault.db` before the new
                 // file takes its name, so a kill between the two finds the old (or no) file again and
                 // owes the same rows again (a row owed twice is one row).
                 crate::index::owe_everything(&self.connection())?;
-                found_index_file(&self.path)?;
+                found_index_file(&self.path, self.db_key())?;
             }
             IndexFile::Foreign(found) => {
                 return Err(VaultError::NotAVault {
@@ -571,10 +799,20 @@ impl Vault {
                 });
             }
         }
-        self.connection().execute(
-            "ATTACH DATABASE ?1 AS ix",
-            [index.to_string_lossy().as_ref()],
-        )?;
+        if let Some(key) = self.db_key() {
+            let mut hex_key = format_raw_hex_key(key);
+            let result = self.connection().execute(
+                "ATTACH DATABASE ?1 AS ix KEY ?2",
+                [index.to_string_lossy().as_ref(), hex_key.as_str()],
+            );
+            hex_key.zeroize();
+            result?;
+        } else {
+            self.connection().execute(
+                "ATTACH DATABASE ?1 AS ix",
+                [index.to_string_lossy().as_ref()],
+            )?;
+        }
         Ok(())
     }
 
@@ -643,6 +881,7 @@ impl Vault {
         schema_version: i64,
         clock: Box<dyn Clock>,
         ids: Box<dyn Ids>,
+        db_key: Option<[u8; 32]>,
     ) -> Result<Self> {
         // ONE OPENER, ONE PRAGMA SET, ONE CONNECTION PER VAULT — and this is the
         // funnel all three meet in (#1029 §1). Every `Vault` in the process
@@ -660,6 +899,16 @@ impl Vault {
         // was wrapped, and nothing after it may write one (K2).
         crate::lookups::install(&mut connection)?;
         crate::index::install(&connection)?;
+        let snapshot_key = match (db_key, connection.path()) {
+            (Some(key), Some(conn_path)) if !conn_path.is_empty() => {
+                SNAPSHOT_KEYS
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(conn_path.to_owned(), DbKey(key));
+                RegisteredSnapshotKey(Some(conn_path.to_owned()))
+            }
+            _ => RegisteredSnapshotKey(None),
+        };
         Ok(Self {
             snapshot: RefCell::new(None),
             connection: Held(RefCell::new(Some(connection))),
@@ -673,6 +922,8 @@ impl Vault {
             words: crate::words::Words::default(),
             blobs: None,
             sweep_listing: RefCell::new(None),
+            db_key: db_key.map(DbKey),
+            _snapshot_key: snapshot_key,
         })
     }
 
@@ -711,6 +962,11 @@ impl Vault {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    #[must_use]
+    pub fn db_key(&self) -> Option<&[u8; 32]> {
+        self.db_key.as_ref().map(|k| &k.0)
     }
 
     /// The `user_version` this file carries — v1's own axis, counting v1's
@@ -806,6 +1062,7 @@ impl Vault {
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
                     | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
             )?;
+            apply_db_key(&conn, self.db_key())?;
             conn.pragma_update(None, "query_only", "ON")?;
             conn.busy_timeout(std::time::Duration::from_secs(5))?;
             *self.snapshot.borrow_mut() = Some(conn);
@@ -1440,6 +1697,38 @@ mod tests {
             Err(other) => panic!("expected Damaged, got {other}"),
             Ok(_) => panic!("a damaged vault opened"),
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn climbing_from_a_founded_version_bumps_vault_writes_once() {
+        let dir = scratch();
+        std::fs::create_dir_all(&dir).expect("the scratch dir is made");
+        let path = dir.join("vault.db");
+        let vault = Vault::create(&path).expect("founds");
+        vault.found("Home", "Ada").expect("founds");
+        vault.close().expect("closes");
+
+        let connection = Connection::open(&path).expect("opens");
+        let before: i64 = connection
+            .query_row("SELECT writes FROM vault", [], |row| row.get(0))
+            .expect("reads writes");
+        let ladder = [
+            crate::migrations::LADDER[0],
+            crate::migrations::Migration {
+                version: 2,
+                name: "bump test rung",
+                sql: "CREATE TABLE climb_write_test (id TEXT PRIMARY KEY) STRICT;",
+                step: None,
+            },
+        ];
+        let reached = climb_and_record_write(&connection, &ladder, 1).expect("climbs");
+        assert_eq!(reached, 2);
+        let after: i64 = connection
+            .query_row("SELECT writes FROM vault", [], |row| row.get(0))
+            .expect("reads writes after");
+        assert_eq!(after, before + 1);
+        drop(connection);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

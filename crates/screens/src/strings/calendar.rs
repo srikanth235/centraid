@@ -213,6 +213,17 @@ catalog! {
     plain field_travel = ("Travel time", "Travel time");
     plain field_joining_link = ("Joining link", "Joining link");
     plain joining_link_hint = ("Paste a joining link", "Paste a joining link");
+    plain field_conference_url = ("Video call", "Video call");
+    plain conference_url_hint = ("Video call link", "Video call link");
+    plain field_coordinates = ("Coordinates", "Coordinates");
+    plain field_lat = ("Latitude", "Latitude");
+    plain field_lon = ("Longitude", "Longitude");
+    plain error_coordinates_invalid = ("Enter valid latitude and longitude.", "Enter valid latitude and longitude.");
+    plain section_attachments = ("Attachments", "Attachments");
+    plain repeat_attachments = ("Attachments", "Attachments");
+    plain add_attachment = ("Add attachment link", "Add attachment link");
+    plain field_attachment_url = ("Link", "Link");
+    plain field_attachment_title = ("Title", "Title");
     plain field_guests = ("Guests", "Guests");
     plain custom_repeat_title = ("Custom repeat", "Custom repeat");
     plain custom_repeat_done = ("Done", "Done");

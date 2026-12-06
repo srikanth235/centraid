@@ -82,7 +82,21 @@ pub const TABLES: &[(&str, Role)] = &[
         },
     ),
     (
+        "person_org",
+        Role::Child {
+            hosts: &["person"],
+            via: "person_id",
+        },
+    ),
+    (
         "event_guest",
+        Role::Child {
+            hosts: &["event"],
+            via: "event_id",
+        },
+    ),
+    (
+        "event_attachment",
         Role::Child {
             hosts: &["event"],
             via: "event_id",
@@ -126,7 +140,7 @@ pub const TABLES: &[(&str, Role)] = &[
     (
         "reminder",
         Role::Child {
-            hosts: &["event", "task", "person", "locker_item"],
+            hosts: &["event", "task", "document", "person", "locker_item"],
             via: "entity_id",
         },
     ),
@@ -169,7 +183,10 @@ pub const TABLES: &[(&str, Role)] = &[
     ),
     (
         "occurrence",
-        Role::Outside("B1: a one-day override is not part of its series' snapshot"),
+        Role::Child {
+            hosts: &["event"],
+            via: "series_id",
+        },
     ),
     (
         "blob",
@@ -230,6 +247,7 @@ pub const TABLES: &[(&str, Role)] = &[
     ("source_shape", LOOKUP),
     ("derivative_variant", LOOKUP),
     ("person_date_kind", LOOKUP),
+    ("relation_inverse", LOOKUP),
     ("reminder_target", LOOKUP),
     ("health_metric", LOOKUP),
     ("edge_shape", LOOKUP),
@@ -292,6 +310,11 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
         "derived from title/body for single-index title sort",
     ),
     (
+        "note",
+        "import_key",
+        "import provenance: normalized source path is not a note edit",
+    ),
+    (
         "reminder",
         "snoozed_until",
         "a snooze moves one alert for a while and is not an edit of the item",
@@ -310,7 +333,19 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
     ("photo", "motion_duration_s", "immutable: the file"),
     ("photo", "exif", "immutable: the file"),
     ("photo", "burst", "immutable: the camera's"),
+    ("photo", "companion_blob", "immutable: the file"),
+    ("photo", "companion_media_type", "immutable: the file"),
     ("photo", "edited_from", "immutable: how it was made"),
+    (
+        "document",
+        "original_name",
+        "import provenance: raw source filename is not a document edit",
+    ),
+    (
+        "document",
+        "file_created_at",
+        "file provenance: OS file creation timestamp is not a document edit",
+    ),
     // A line's origin is not an edit: the one change it ever makes (a hand line confirmed as a
     // statement line) is the command's, and a restore must not undo it (the table refuses it).
     ("txn", "entered", "a line's origin is not an edit"),

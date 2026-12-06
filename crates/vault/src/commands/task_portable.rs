@@ -37,6 +37,7 @@ struct Task {
     scheduled_on: Option<String>,
     done_at: Option<String>,
     rule: Option<String>,
+    anchor: String,
     series_id: Option<String>,
     url: Option<String>,
     description: Option<String>,
@@ -47,6 +48,11 @@ struct Task {
     section: Option<String>,
     tags: Vec<String>,
     starred: bool,
+    location_name: Option<String>,
+    location_lat: Option<f64>,
+    location_lon: Option<f64>,
+    location_radius_m: Option<f64>,
+    location_proximity: Option<String>,
     /// Minutes before the due, one alert each.
     leads: Vec<i64>,
 }
@@ -124,8 +130,9 @@ fn tasks(connection: &Connection, list: Option<&str>, one: Option<&str>) -> Resu
            SELECT ?1 WHERE ?1 IS NOT NULL
            UNION ALL SELECT e.id FROM entity e JOIN under u ON e.parent_id = u.id)
          SELECT e.id, e.title, e.updated_at, t.status, t.priority, t.due, t.due_timing, t.zone,
-                t.scheduled_on, t.done_at, t.rule, t.series_id, t.url, t.description,
-                e.parent_id, e.starred_at IS NOT NULL, s.title
+                t.scheduled_on, t.done_at, t.rule, t.anchor, t.series_id, t.url, t.description,
+                e.parent_id, e.starred_at IS NOT NULL, s.title,
+                t.location_name, t.location_lat, t.location_lon, t.location_radius_m, t.location_proximity
            FROM task t JOIN entity e ON e.id = t.id
            LEFT JOIN task_section s ON s.id = t.section_id
           WHERE e.deleted_at IS NULL
@@ -155,17 +162,23 @@ fn tasks(connection: &Connection, list: Option<&str>, one: Option<&str>) -> Resu
                             .get::<_, Option<i64>>(9)?
                             .map(crate::clock::format_iso_ms),
                         rule: row.get(10)?,
-                        series_id: crate::id::get_opt_id(row, 11)?,
-                        url: row.get(12)?,
-                        description: row.get(13)?,
+                        anchor: row.get(11)?,
+                        series_id: crate::id::get_opt_id(row, 12)?,
+                        url: row.get(13)?,
+                        description: row.get(14)?,
                         parent_task: None,
                         list: None,
-                        section: row.get(16)?,
+                        section: row.get(17)?,
                         tags: Vec::new(),
-                        starred: row.get(15)?,
+                        starred: row.get(16)?,
+                        location_name: row.get(18)?,
+                        location_lat: row.get(19)?,
+                        location_lon: row.get(20)?,
+                        location_radius_m: row.get(21)?,
+                        location_proximity: row.get(22)?,
                         leads: Vec::new(),
                     },
-                    crate::id::get_opt_id(row, 14)?,
+                    crate::id::get_opt_id(row, 15)?,
                 ))
             },
         )?
@@ -254,6 +267,42 @@ fn file(tasks: &[Task]) -> String {
         }
         if let Some(series) = task.series_id.as_deref() {
             writer.line(&format!("X-CENTRAID-SERIES:{series}"));
+        }
+        if task.rule.is_some() && task.anchor == "completion" {
+            writer.line("X-CENTRAID-ANCHOR:completion");
+        }
+        if let Some(name) = task
+            .location_name
+            .as_deref()
+            .filter(|name| !name.trim().is_empty())
+        {
+            writer.text("X-CENTRAID-LOCATION-NAME", name);
+        }
+        if let (Some(lat), Some(lon)) = (task.location_lat, task.location_lon) {
+            let mut params = String::from(";VALUE=URI");
+            if let Some(radius) = task.location_radius_m {
+                params.push_str(&format!(";X-APPLE-RADIUS={radius}"));
+            }
+            if let Some(title) = task
+                .location_name
+                .as_deref()
+                .filter(|name| !name.trim().is_empty())
+            {
+                let clean: String = title
+                    .chars()
+                    .filter(|c| !matches!(c, '"' | '\r' | '\n'))
+                    .collect();
+                params.push_str(&format!(";X-TITLE=\"{clean}\""));
+            }
+            writer.line(&format!("X-APPLE-STRUCTURED-LOCATION{params}:geo:{lat},{lon}"));
+            writer.line(&format!("X-CENTRAID-LOCATION-LAT:{lat}"));
+            writer.line(&format!("X-CENTRAID-LOCATION-LON:{lon}"));
+            if let Some(radius) = task.location_radius_m {
+                writer.line(&format!("X-CENTRAID-LOCATION-RADIUS-M:{radius}"));
+            }
+            if let Some(proximity) = task.location_proximity.as_deref() {
+                writer.line(&format!("X-CENTRAID-LOCATION-PROXIMITY:{proximity}"));
+            }
         }
         if due.is_some() {
             for minutes in &task.leads {

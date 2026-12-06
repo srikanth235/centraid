@@ -275,6 +275,15 @@ fn it_writes_nothing_to_the_vault_and_replaces_the_last_staged_file() {
 }
 
 #[test]
+fn a_renamed_document_keeps_its_extension_from_media_type_on_export() {
+    let w = World::new();
+    w.document("2026 Tax Return", b"pdf bytes", None);
+    let (out, entries) = w.zip(json!({}));
+    assert_eq!(out["count"], 1);
+    assert_eq!(names(&entries), ["2026 Tax Return.pdf"]);
+}
+
+#[test]
 fn a_folder_that_is_not_there_is_refused_in_words() {
     let w = World::new();
     let outcome = w.run("document.export_zip", json!({ "folder_id": "nope" }));

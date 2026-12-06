@@ -67,7 +67,9 @@ fn seal(handle: &Handle, field_id: &str, secret: &str) -> (String, String) {
 /// passkey and two tags.
 fn seed_github(handle: &Handle) {
     let password_id = field_id_of(ITEM, "password");
+    let notes_id = field_id_of(ITEM, "notes");
     let (password, key_id) = seal(handle, &password_id, PASSWORD);
+    let (notes, _) = seal(handle, &notes_id, "2FA on the phone app.");
     let (recovery, _) = seal(handle, RECOVERY_FIELD, "1234-5678");
     command(
         handle,
@@ -80,7 +82,7 @@ fn seed_github(handle: &Handle) {
                 { "field_key": "username", "label": "Username", "kind": "text", "value": "alex" },
                 { "field_id": password_id, "field_key": "password", "label": "Password", "kind": "sealed", "value": password, "key_id": key_id },
                 { "field_id": URL_FIELD, "field_key": "url", "label": "Website", "kind": "url", "value": "github.com/login" },
-                { "field_key": "notes", "label": "Notes", "kind": "text", "value": "2FA on the phone app." },
+                { "field_id": notes_id, "field_key": "notes", "label": "Notes", "kind": "sealed", "value": notes, "key_id": key_id },
                 { "field_id": RECOVERY_FIELD, "label": "Recovery code", "kind": "sealed", "value": recovery, "key_id": key_id }
             ]
         }),
@@ -216,9 +218,8 @@ fn the_item_page_draws_the_board() {
         "prose \"Lock Locker to hide revealed values. Copies stay until they expire.\"",
         "fact \"Passkey\" \"Stored · MacBook\"",
         &format!("fact \"Recovery code\" \"{DOTS}\" kind=secret sealed"),
+        &format!("fact \"Notes\" \"{DOTS}\" kind=secret sealed"),
         "fact \"Tags\" \"dev · work\"",
-        "\"Memo · searchable, not for secrets\"",
-        "prose \"2FA on the phone app.\"",
         "prose \"Created 26 Nov 2026 · Password changed 26 Nov 2026\"",
     ] {
         assert!(
@@ -226,6 +227,10 @@ fn the_item_page_draws_the_board() {
             "missing {expected:?} in:\n{drawn}"
         );
     }
+    assert!(
+        !drawn.contains("2FA on the phone app."),
+        "sealed notes are hidden until revealed: {drawn}"
+    );
     assert!(
         !drawn.contains("#section/fields"),
         "the board's item page has no Fields section: {drawn}"
@@ -489,4 +494,81 @@ fn home_draws_tiles_and_starred_with_more_as_the_board() {
         drawn.contains("GitHub") && drawn.contains("Zerodha"),
         "All lists every item: {drawn}"
     );
+}
+
+#[test]
+fn reprompt_gate_and_url_match_mode_are_surfaced_and_saved() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_github(&handle);
+    let password_id = field_id_of(ITEM, "password");
+
+    let edit = open(&handle, &format!("locker/item/{ITEM}/edit"), false);
+    let drawn = text(&edit);
+    assert!(drawn.contains("#field/reprompt"), "{drawn}");
+    assert!(drawn.contains("#field/url_match_mode"), "{drawn}");
+
+    let edit = change(
+        &handle,
+        &edit,
+        "field/reprompt",
+        wire::room_change::Value::Flag(true),
+    );
+    let edit = change(
+        &handle,
+        &edit,
+        "field/url_match_mode",
+        wire::room_change::Value::Option("exact".to_owned()),
+    );
+    tap(&handle, &edit, "form/save");
+
+    let detail = open(&handle, &format!("locker/item/{ITEM}"), true);
+    let detail_text = text(&detail);
+    assert!(
+        detail_text.contains("Ask before showing"),
+        "reprompt chip missing:\n{detail_text}"
+    );
+    assert!(
+        detail_text.contains("Address · Exact"),
+        "url match_mode missing:\n{detail_text}"
+    );
+
+    let reveal_resp = tap(&handle, &detail, &format!("field/{password_id}/reveal"));
+    let owner_check = reveal_resp
+        .effects
+        .iter()
+        .find(|effect| {
+            matches!(
+                effect.kind.as_ref(),
+                Some(wire::shell_effect::Kind::OwnerCheck(check)) if !check.cancel
+            )
+        })
+        .expect("reprompt item gates reveal with OwnerCheck");
+    let unlocked = room_call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: detail.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::EffectResult(
+                    wire::ShellEffectResult {
+                        effect_id: owner_check.effect_id,
+                        outcome: Some(wire::shell_effect_result::Outcome::Owner(
+                            wire::ShellOwner {
+                                passed: true,
+                                ..Default::default()
+                            },
+                        )),
+                    },
+                )),
+            }),
+        }),
+    );
+    let revealed = shown_at(&unlocked, &format!("locker/item/{ITEM}"));
+    assert!(text(&revealed).contains(PASSWORD));
+
+    let url_meta = fields(&handle)
+        .into_iter()
+        .find(|f| f.id == URL_FIELD)
+        .expect("url field");
+    assert_eq!(url_meta.match_mode.as_deref(), Some("exact"));
 }

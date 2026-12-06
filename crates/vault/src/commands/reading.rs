@@ -52,10 +52,10 @@ pub const MAP: SystemMap = SystemMap {
     command: "follow.health_readings",
     kind: Kind::Reading,
     claims: None,
-    fields: &["metric", "at", "value", "value2", "context"],
+    fields: &["metric", "at", "offset_min", "sleep_on", "value", "value2", "context"],
     fixed: &[],
     children: &[],
-    match_on: &[Match::Column("metric"), Match::Minute("at")],
+    match_on: &[Match::Column("metric"), Match::Second("at")],
     gone: Gone::Forget,
     window: Some("at"),
     defaults: owner_defaults,
@@ -128,10 +128,26 @@ fn shape(
         }
         Some(_) => {}
     }
-    // `null` and absent say the same thing of the second figure and the context.
-    for name in ["value2", "context"] {
+    // `null` and absent say the same thing of the second figure, context, offset, and sleep day.
+    for name in ["value2", "context", "offset_min", "sleep_on"] {
         if fields.get(name).is_some_and(Json::is_null) {
             fields.remove(name);
+        }
+    }
+    if let Some(offset) = fields.get("offset_min") {
+        let Some(minutes) = offset.as_i64() else {
+            return Err("`offset_min` must be an integer minute offset".to_owned());
+        };
+        if !(-1080..=1080).contains(&minutes) {
+            return Err("`offset_min` must be between -1080 and 1080".to_owned());
+        }
+    }
+    if let Some(day) = fields.get("sleep_on").and_then(Json::as_str) {
+        let ok: bool = connection
+            .query_row("SELECT date(?1) IS ?1", [day], |row| row.get(0))
+            .unwrap_or(false);
+        if !ok {
+            return Err(format!("`{day}` is not a calendar day"));
         }
     }
     Ok(())
@@ -240,6 +256,12 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Err(sentence) = instant(connection, ctx.required_str("at")?)? {
         return Ok(Some(sentence));
     }
+    if let Some(day) = ctx.optional_str("sleep_on") {
+        let valid: bool = connection.query_row("SELECT date(?1) IS ?1", [day], |r| r.get(0))?;
+        if !valid {
+            return Ok(Some(format!("`{day}` is not a real day.")));
+        }
+    }
     Ok(context_refusal(ctx))
 }
 
@@ -249,6 +271,8 @@ struct AddReadingInput {
     person_id: Option<String>,
     metric: String,
     at: String,
+    offset_min: Option<i64>,
+    sleep_on: Option<String>,
     value: f64,
     value2: Option<f64>,
     context: Option<String>,
@@ -277,13 +301,19 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         None => ctx.insert_entity(Kind::Reading, "")?,
     };
     ctx.connection().execute(
-        "INSERT INTO reading (id, person_id, metric, at, value, value2, context)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO reading (id, person_id, metric, at, offset_min, sleep_on, value, value2, context)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         rusqlite::params![
             crate::id::parse_id_bytes(&id)?,
             crate::id::parse_id_bytes(&person)?,
             input.metric,
             at_ms,
+            input.offset_min,
+            input
+                .sleep_on
+                .as_deref()
+                .map(str::trim)
+                .filter(|d| !d.is_empty()),
             input.value,
             input.value2,
             input
@@ -328,6 +358,12 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some(sentence));
     }
+    if let Some(day) = ctx.optional_str("sleep_on") {
+        let valid: bool = connection.query_row("SELECT date(?1) IS ?1", [day], |r| r.get(0))?;
+        if !valid {
+            return Ok(Some(format!("`{day}` is not a real day.")));
+        }
+    }
     Ok(context_refusal(ctx))
 }
 
@@ -335,6 +371,10 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 struct EditReadingInput {
     id: String,
     at: Option<String>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    offset_min: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    sleep_on: Option<Option<String>>,
     value: Option<f64>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     value2: Option<Option<f64>>,
@@ -356,6 +396,18 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 detail: "not an ISO-8601 UTC instant".to_owned(),
             })?;
         sets.push(("at", Sql::Integer(held_ms)));
+    }
+    if let Some(offset_min) = input.offset_min {
+        sets.push(("offset_min", offset_min.map_or(Sql::Null, Sql::Integer)));
+    }
+    if let Some(sleep_on) = &input.sleep_on {
+        sets.push((
+            "sleep_on",
+            match sleep_on.as_deref().map(str::trim) {
+                Some(day) if !day.is_empty() => Sql::Text(day.to_owned()),
+                _ => Sql::Null,
+            },
+        ));
     }
     if let Some(value) = input.value {
         sets.push(("value", Sql::Real(value)));
@@ -406,6 +458,8 @@ pub struct ReadingRow {
     pub person_id: String,
     pub metric: String,
     pub at: String,
+    pub offset_min: Option<i64>,
+    pub sleep_on: Option<String>,
     pub value: f64,
     pub value2: Option<f64>,
     pub context: Option<String>,
@@ -414,18 +468,21 @@ pub struct ReadingRow {
     pub shown: String,
 }
 
-const COLUMNS: &str = "r.id, r.person_id, r.metric, r.at, r.value, r.value2, r.context, h.unit";
+const COLUMNS: &str =
+    "r.id, r.person_id, r.metric, r.at, r.offset_min, r.sleep_on, r.value, r.value2, r.context, h.unit";
 
 fn row_of(row: &rusqlite::Row<'_>, units: Units) -> rusqlite::Result<ReadingRow> {
-    let (value, value2, unit): (f64, Option<f64>, String) = (row.get(4)?, row.get(5)?, row.get(7)?);
+    let (value, value2, unit): (f64, Option<f64>, String) = (row.get(6)?, row.get(7)?, row.get(9)?);
     Ok(ReadingRow {
         id: crate::id::get_id(row, 0)?,
         person_id: crate::id::get_id(row, 1)?,
         metric: row.get(2)?,
         at: crate::clock::format_iso_ms(row.get::<_, i64>(3)?),
+        offset_min: row.get(4)?,
+        sleep_on: row.get(5)?,
         value,
         value2,
-        context: row.get(6)?,
+        context: row.get(8)?,
         shown: units.show(&unit, value, value2),
     })
 }
@@ -433,7 +490,7 @@ fn row_of(row: &rusqlite::Row<'_>, units: Units) -> rusqlite::Result<ReadingRow>
 /// A person's readings of one metric between two instants (`[from, to)`), oldest first: a walk of
 /// `reading_by_person` that stops at the limit, the trash left out.
 pub const OVER_TIME_SQL: &str =
-    "SELECT r.id, r.person_id, r.metric, r.at, r.value, r.value2, r.context, h.unit
+    "SELECT r.id, r.person_id, r.metric, r.at, r.offset_min, r.sleep_on, r.value, r.value2, r.context, h.unit
        FROM reading r
        JOIN entity e ON e.id = r.id
        JOIN health_metric h ON h.code = r.metric
@@ -444,7 +501,7 @@ pub const OVER_TIME_SQL: &str =
 
 /// The latest live reading of one metric for a person: the end of `reading_by_person`.
 pub const LATEST_SQL: &str =
-    "SELECT r.id, r.person_id, r.metric, r.at, r.value, r.value2, r.context, h.unit
+    "SELECT r.id, r.person_id, r.metric, r.at, r.offset_min, r.sleep_on, r.value, r.value2, r.context, h.unit
        FROM reading r
        JOIN entity e ON e.id = r.id
        JOIN health_metric h ON h.code = r.metric
@@ -545,6 +602,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "person_id": { "type": "string", "minLength": 1 },
                 "metric": { "type": "string", "minLength": 1 },
                 "at": { "type": "string", "minLength": 1 },
+                "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
+                "sleep_on": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
                 "value": { "type": "number" },
                 "value2": { "type": ["number", "null"] },
                 "context": { "type": "string", "minLength": 1 },
@@ -569,6 +628,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
                 "at": { "type": "string", "minLength": 1 },
+                "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
+                "sleep_on": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
                 "value": { "type": "number" },
                 "value2": { "type": ["number", "null"] },
                 "context": { "type": ["string", "null"] },

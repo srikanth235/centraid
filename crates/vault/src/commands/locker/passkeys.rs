@@ -22,23 +22,29 @@ struct SetPasskeyInput {
     item_id: String,
     passkey_id: Option<String>,
     rp_id: String,
+    rp_name: Option<String>,
     user_handle: Option<String>,
+    user_name: Option<String>,
     display_name: Option<String>,
     credential_id: Option<String>,
     algorithm: Option<String>,
+    sign_count: Option<i64>,
     private_key: Option<String>,
     key_id: Option<String>,
 }
 
-type ExistingPasskey = (
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    i64,
-);
+struct ExistingPasskey {
+    rp_name: Option<String>,
+    user_handle: Option<String>,
+    user_name: Option<String>,
+    display_name: Option<String>,
+    credential_id: Option<String>,
+    algorithm: Option<String>,
+    sign_count: i64,
+    private_key: Option<String>,
+    key_id: Option<String>,
+    created_at: i64,
+}
 
 fn sealing_value(input: &SetPasskeyInput) -> bool {
     input
@@ -64,6 +70,9 @@ fn refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             "that value is over the {SEALED_VALUE_BUDGET_BYTES}-byte budget for a sealed field"
         )));
     }
+    if input.sign_count.is_some_and(|count| count < 0) {
+        return Ok(Some("a passkey sign count cannot be negative".to_owned()));
+    }
     if let Err(error) = assert_key_generation(input.key_id.as_deref(), sealing_value(&input), ctx) {
         return Ok(Some(sentence_of(error)));
     }
@@ -75,6 +84,31 @@ fn refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         )?,
         None => 0,
     };
+    if let Some(credential_id) = input.credential_id.as_deref() {
+        let current_bytes = input
+            .passkey_id
+            .as_deref()
+            .and_then(crate::id::try_parse_id_bytes);
+        let conflict: i64 = match current_bytes {
+            Some(ref passkey_bytes) => ctx.connection().query_row(
+                "SELECT COUNT(*) FROM locker_item_passkey
+                  WHERE rp_id = ?1 AND credential_id = ?2 AND id <> ?3",
+                rusqlite::params![input.rp_id.trim(), credential_id, passkey_bytes.as_slice()],
+                |row| row.get(0),
+            )?,
+            None => ctx.connection().query_row(
+                "SELECT COUNT(*) FROM locker_item_passkey
+                  WHERE rp_id = ?1 AND credential_id = ?2",
+                rusqlite::params![input.rp_id.trim(), credential_id],
+                |row| row.get(0),
+            )?,
+        };
+        if conflict > 0 {
+            return Ok(Some(
+                "a passkey with that credential id already exists for this site".to_owned(),
+            ));
+        }
+    }
     match input.passkey_id.as_deref() {
         None if sealing_value(&input) => Ok(Some(
             "a new passkey must carry the id its key was sealed against, because the \
@@ -106,10 +140,13 @@ pub(super) fn set_passkey() -> CommandDefinition {
             "item_id": { "type": "string", "minLength": 1 },
             "passkey_id": { "type": "string", "minLength": 1, "maxLength": 96 },
             "rp_id": { "type": "string", "minLength": 1 },
+            "rp_name": { "type": "string" },
             "user_handle": { "type": "string" },
+            "user_name": { "type": "string" },
             "display_name": { "type": "string" },
             "credential_id": { "type": "string" },
             "algorithm": { "type": "string" },
+            "sign_count": { "type": "integer", "minimum": 0 },
             "private_key": { "type": "string" },
             "key_id": { "type": "string", "minLength": 1 }
           }
@@ -125,20 +162,23 @@ pub(super) fn set_passkey() -> CommandDefinition {
             let existing: Option<ExistingPasskey> = ctx
                 .connection()
                 .query_row(
-                    "SELECT user_handle, display_name, credential_id, algorithm,
-                            private_key, key_id, created_at FROM locker_item_passkey
+                    "SELECT rp_name, user_handle, user_name, display_name, credential_id, algorithm,
+                            sign_count, private_key, key_id, created_at FROM locker_item_passkey
                       WHERE id = ?1 AND item_id = ?2",
                     [id_bytes.as_slice(), item_id_bytes.as_slice()],
                     |row| {
-                        Ok((
-                            row.get(0)?,
-                            row.get(1)?,
-                            row.get(2)?,
-                            row.get(3)?,
-                            row.get(4)?,
-                            row.get(5)?,
-                            row.get(6)?,
-                        ))
+                        Ok(ExistingPasskey {
+                            rp_name: row.get(0)?,
+                            user_handle: row.get(1)?,
+                            user_name: row.get(2)?,
+                            display_name: row.get(3)?,
+                            credential_id: row.get(4)?,
+                            algorithm: row.get(5)?,
+                            sign_count: row.get(6)?,
+                            private_key: row.get(7)?,
+                            key_id: row.get(8)?,
+                            created_at: row.get(9)?,
+                        })
                     },
                 )
                 .optional()?;
@@ -147,38 +187,46 @@ pub(super) fn set_passkey() -> CommandDefinition {
             let (stored, stored_key_id) = match input.private_key.as_deref() {
                 Some(SEALED_PLACEHOLDER) | None => existing
                     .as_ref()
-                    .map_or((None, None), |(_, _, _, _, key, key_id, _)| {
-                        (key.clone(), key_id.clone())
-                    }),
+                    .map_or((None, None), |row| (row.private_key.clone(), row.key_id.clone())),
                 Some("") => (None, None),
                 Some(key) => (Some(key.to_owned()), input.key_id.clone()),
             };
-            let created_at = existing
-                .as_ref()
-                .map_or(ctx.now_ms, |(_, _, _, _, _, _, created)| *created);
+            let created_at = existing.as_ref().map_or(ctx.now_ms, |row| row.created_at);
+            let rp_name = input
+                .rp_name
+                .or_else(|| existing.as_ref().and_then(|row| row.rp_name.clone()));
             let user_handle = input
                 .user_handle
-                .or_else(|| existing.as_ref().and_then(|row| row.0.clone()));
+                .or_else(|| existing.as_ref().and_then(|row| row.user_handle.clone()));
+            let user_name = input
+                .user_name
+                .or_else(|| existing.as_ref().and_then(|row| row.user_name.clone()));
             let display_name = input
                 .display_name
-                .or_else(|| existing.as_ref().and_then(|row| row.1.clone()));
+                .or_else(|| existing.as_ref().and_then(|row| row.display_name.clone()));
             let credential_id = input
                 .credential_id
-                .or_else(|| existing.as_ref().and_then(|row| row.2.clone()));
+                .or_else(|| existing.as_ref().and_then(|row| row.credential_id.clone()));
             let algorithm = input
                 .algorithm
-                .or_else(|| existing.as_ref().and_then(|row| row.3.clone()));
+                .or_else(|| existing.as_ref().and_then(|row| row.algorithm.clone()));
+            let sign_count = input
+                .sign_count
+                .unwrap_or_else(|| existing.as_ref().map_or(0, |row| row.sign_count));
             ctx.connection().execute(
                 "INSERT INTO locker_item_passkey
-                   (id, item_id, rp_id, user_handle, display_name, credential_id, algorithm,
-                    private_key, key_id, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                   (id, item_id, rp_id, rp_name, user_handle, user_name, display_name,
+                    credential_id, algorithm, sign_count, private_key, key_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                  ON CONFLICT(id) DO UPDATE SET
                    rp_id = excluded.rp_id,
+                   rp_name = excluded.rp_name,
                    user_handle = excluded.user_handle,
+                   user_name = excluded.user_name,
                    display_name = excluded.display_name,
                    credential_id = excluded.credential_id,
                    algorithm = excluded.algorithm,
+                   sign_count = excluded.sign_count,
                    private_key = excluded.private_key,
                    key_id = excluded.key_id,
                    updated_at = excluded.updated_at",
@@ -186,10 +234,13 @@ pub(super) fn set_passkey() -> CommandDefinition {
                     id_bytes.as_slice(),
                     item_id_bytes.as_slice(),
                     input.rp_id.trim(),
+                    rp_name,
                     user_handle,
+                    user_name,
                     display_name,
                     credential_id,
                     algorithm,
+                    sign_count,
                     stored,
                     stored_key_id,
                     created_at,

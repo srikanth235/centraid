@@ -109,6 +109,8 @@ internal fun HostScreenEffects(
     scanDoor.Host()
     val previewDoor = remember { DocumentPreviewDoor() }
     previewDoor.Host()
+    val scanNextPageDoor = remember { ScanNextPageDoor() }
+    scanNextPageDoor.Host()
 
     val host = remember(session) {
         object : UiHost {
@@ -196,6 +198,7 @@ internal fun HostScreenEffects(
                     session.core,
                     { launch -> takingScan.ask(launch) },
                     scanCamera::launch,
+                    scanNextPageDoor::ask,
                 )
                 effect.photo_delete != null -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     deletePhotos(context, session.core, effect.photo_delete!!, deleting, deleteLauncher::launch)

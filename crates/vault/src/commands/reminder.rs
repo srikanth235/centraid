@@ -47,9 +47,9 @@ pub fn refusal(
     field_id: Option<&str>,
     offset_min: i64,
 ) -> Result<Option<String>> {
-    if !(0..=MAX_OFFSET_MIN).contains(&offset_min) {
+    if !(-MAX_OFFSET_MIN..=MAX_OFFSET_MIN).contains(&offset_min) {
         return Ok(Some(
-            "a reminder comes 0 minutes to a year before, not after".to_owned(),
+            "a reminder must be within a year of the event or task".to_owned(),
         ));
     }
     let found = match lookup_live(connection, entity_id)? {
@@ -60,7 +60,7 @@ pub fn refusal(
     if !TARGET_KINDS.contains(&found.kind.as_str()) {
         return Ok(Some(format!(
             "“{title}” is a {}, which has no time to remind at: a reminder goes on an event, a task, \
-             a person's date or a Locker date",
+             a document with an expiry date, a person's date or a Locker date",
             found.kind.noun()
         )));
     }
@@ -71,7 +71,7 @@ pub fn refusal(
     }
     let entity_bytes = crate::id::parse_id_bytes(entity_id)?;
     match found.kind {
-        Kind::Event | Kind::Task if date_id.is_some() || field_id.is_some() => {
+        Kind::Event | Kind::Task | Kind::Document if date_id.is_some() || field_id.is_some() => {
             return Ok(Some(format!(
                 "“{title}” takes a reminder directly: it has no date to name"
             )));
@@ -138,7 +138,8 @@ pub fn refusal(
         _ => {}
     }
     // A task counts its lead back from a due; the database refuses one on a task with none
-    // (`reminder_needs_a_due`).
+    // (`reminder_needs_a_due`). A document counts back from its expiry date
+    // (`reminder_needs_an_expiry`).
     if found.kind == Kind::Task {
         let dated: bool = connection.query_row(
             "SELECT due IS NOT NULL FROM task WHERE id = ?1",
@@ -148,6 +149,18 @@ pub fn refusal(
         if !dated {
             return Ok(Some(format!(
                 "“{title}” has no due date: a reminder counts back from one"
+            )));
+        }
+    }
+    if found.kind == Kind::Document {
+        let dated: bool = connection.query_row(
+            "SELECT expires_on IS NOT NULL FROM document WHERE id = ?1",
+            [entity_bytes],
+            |row| row.get(0),
+        )?;
+        if !dated {
+            return Ok(Some(format!(
+                "“{title}” has no expiry date: a reminder counts back from one"
             )));
         }
     }
@@ -164,9 +177,14 @@ pub fn refusal(
         |row| row.get(0),
     )?;
     if held {
-        return Ok(Some(format!(
-            "“{title}” already has a reminder {offset_min} minutes before"
-        )));
+        return Ok(Some(if offset_min < 0 {
+            format!(
+                "“{title}” already has a reminder {} minutes after",
+                -offset_min
+            )
+        } else {
+            format!("“{title}” already has a reminder {offset_min} minutes before")
+        }));
     }
     Ok(None)
 }
@@ -250,7 +268,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.input
             .get("offset_min")
             .and_then(serde_json::Value::as_i64)
-            .unwrap_or(-1),
+            .unwrap_or(MAX_OFFSET_MIN + 1),
     )
 }
 
@@ -316,7 +334,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "entity_id": { "type": "string", "minLength": 1 },
                 "date_id": { "type": "string", "minLength": 1 },
                 "field_id": { "type": "string", "minLength": 1 },
-                "offset_min": { "type": "integer", "minimum": 0, "maximum": 525600 }
+                "offset_min": { "type": "integer", "minimum": -525600, "maximum": 525600 }
               }
             }"#,
             Idempotency::Once,

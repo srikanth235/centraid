@@ -224,6 +224,13 @@ fn ics_projection_keeps_uid_sequence_and_reports_unsupported_batch_semantics() {
         "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nDTSTART:20260615T180000Z\r\nEND:VEVENT\r\nEND:VCALENDAR",
     );
     assert_eq!(method.method.as_deref(), Some("REQUEST"));
+
+    let tzid_with_seconds = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:tzid-sec\r\nDTSTART;TZID=America/New_York:20260615T093045\r\nDTEND;TZID=America/New_York:20260615T101530\r\nEND:VEVENT\r\nEND:VCALENDAR";
+    let tzid = inbox::parse_ics_calendar(tzid_with_seconds);
+    assert_eq!(tzid.events.len(), 1);
+    assert_eq!(tzid.events[0]["starts"], "2026-06-15T09:30:45");
+    assert_eq!(tzid.events[0]["ends"], "2026-06-15T10:15:30");
+    assert_eq!(tzid.events[0]["zone"], "America/New_York");
 }
 
 #[test]

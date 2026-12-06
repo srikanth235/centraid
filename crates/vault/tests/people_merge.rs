@@ -831,6 +831,7 @@ fn every_table_that_points_at_a_person_is_one_the_merge_moves() {
         "event_guest",
         "measurement",
         "person_date",
+        "person_org",
         "reading",
     ]
     .map(str::to_owned)

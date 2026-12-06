@@ -68,17 +68,21 @@ class FollowReadersTest {
     fun recurringProviderRowUsesDurationWhenDtendIsNull() {
         val start = System.currentTimeMillis()
         val query: PhoneStoreQuery = { uri, projection, _, _, _ ->
-            when (uri) {
-                CalendarContract.Calendars.CONTENT_URI -> MatrixCursor(projection).apply {
-                    addRow(arrayOf<Any?>(3L, "Work", "local", "member", "work-calendar"))
+            when {
+                uri == CalendarContract.Calendars.CONTENT_URI -> MatrixCursor(projection).apply {
+                    addRow(arrayOf<Any?>(3L, "Work", "local", "member", "work-calendar", null))
                 }
-                CalendarContract.Events.CONTENT_URI -> MatrixCursor(projection).apply {
+                uri == CalendarContract.Events.CONTENT_URI -> MatrixCursor(projection).apply {
                     addRow(
                         arrayOf<Any?>(
                             19L, "Standup", start, null, "PT1H", "UTC", 0,
                             "", "", "FREQ=WEEKLY", CalendarContract.Events.AVAILABILITY_BUSY, "event-19", 0, null,
+                            0, CalendarContract.Events.STATUS_CONFIRMED, null, null, null, null, "sync-19",
                         ),
                     )
+                }
+                uri.toString().startsWith(CalendarContract.Instances.CONTENT_URI.toString()) -> MatrixCursor(projection).apply {
+                    addRow(arrayOf<Any?>(19L, start))
                 }
                 else -> error("Unexpected Calendar provider URI: $uri")
             }
@@ -96,6 +100,8 @@ class FollowReadersTest {
             .atZone(ZoneId.of("UTC")).toLocalDateTime().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
 
         assertEquals(expectedEnd, fields.getString("ends"))
+        assertEquals("FREQ=WEEKLY", fields.getString("rule"))
+        assertEquals(1, fields.getJSONObject("overrides").getJSONArray("shown").length())
     }
 
     @Test
@@ -114,19 +120,25 @@ class FollowReadersTest {
         val query: PhoneStoreQuery = { uri, projection, _, _, _ ->
             when (uri) {
                 CalendarContract.Calendars.CONTENT_URI -> MatrixCursor(projection).apply {
-                    addRow(arrayOf<Any?>(3L, "Work", "local", "member", "work-calendar"))
+                    addRow(arrayOf<Any?>(3L, "Work", "local", "member", "work-calendar", 0xFF266FC4.toInt()))
                 }
                 CalendarContract.Events.CONTENT_URI -> MatrixCursor(projection).apply {
                     addRow(
                         arrayOf<Any?>(
                             7L, "Review", start, start + 3_600_000L, null, "UTC", 0,
-                            "", "", null, CalendarContract.Events.AVAILABILITY_BUSY, "event-7", 1, "alex@example.com",
+                            "Join at https://meet.google.com/abc-defg-hij", "", null,
+                            CalendarContract.Events.AVAILABILITY_TENTATIVE, "event-7", 1, "alex@example.com",
+                            1, CalendarContract.Events.STATUS_TENTATIVE, null, null, null, null, null,
                         ),
                     )
                 }
+                CalendarContract.Reminders.CONTENT_URI -> MatrixCursor(projection).apply {
+                    addRow(arrayOf<Any?>(15))
+                    addRow(arrayOf<Any?>(60))
+                }
                 CalendarContract.Attendees.CONTENT_URI -> MatrixCursor(projection).apply {
-                    addRow(arrayOf<Any?>("Alex", "alex@example.com", CalendarContract.Attendees.ATTENDEE_STATUS_ACCEPTED, CalendarContract.Attendees.RELATIONSHIP_NONE))
-                    addRow(arrayOf<Any?>("Me", "me@example.com", CalendarContract.Attendees.ATTENDEE_STATUS_INVITED, CalendarContract.Attendees.RELATIONSHIP_ATTENDEE))
+                    addRow(arrayOf<Any?>("Alex", "alex@example.com", CalendarContract.Attendees.ATTENDEE_STATUS_ACCEPTED, CalendarContract.Attendees.RELATIONSHIP_NONE, CalendarContract.Attendees.TYPE_REQUIRED))
+                    addRow(arrayOf<Any?>("Me", "me@example.com", CalendarContract.Attendees.ATTENDEE_STATUS_INVITED, CalendarContract.Attendees.RELATIONSHIP_ATTENDEE, CalendarContract.Attendees.TYPE_OPTIONAL))
                 }
                 else -> error("Unexpected Calendar provider URI: $uri")
             }
@@ -139,13 +151,20 @@ class FollowReadersTest {
                 query,
             ),
         ).getJSONArray("snapshots").getJSONObject(0)
-        val guests = snapshot.getJSONArray("records").getJSONObject(0)
-            .getJSONObject("fields").getJSONArray("attendees")
+        assertTrue(snapshot.getJSONObject("origin").has("color"))
+        val fields = snapshot.getJSONArray("records").getJSONObject(0).getJSONObject("fields")
+        assertEquals("tentative", fields.getString("availability"))
+        assertEquals("tentative", fields.getString("status"))
+        assertEquals("https://meet.google.com/abc-defg-hij", fields.getString("conference_url"))
+        assertEquals(listOf(15, 60), (0 until fields.getJSONArray("reminders").length()).map { fields.getJSONArray("reminders").getInt(it) })
+        val guests = fields.getJSONArray("attendees")
 
         assertEquals(2, guests.length())
         assertEquals("accepted", guests.getJSONObject(0).getString("state"))
+        assertEquals("required", guests.getJSONObject(0).getString("role"))
         assertEquals(true, guests.getJSONObject(0).optBoolean("organizer"))
         assertEquals("needs-action", guests.getJSONObject(1).getString("state"))
+        assertEquals("optional", guests.getJSONObject(1).getString("role"))
         assertEquals(false, guests.getJSONObject(1).has("organizer"))
     }
 
@@ -154,10 +173,10 @@ class FollowReadersTest {
         val query: PhoneStoreQuery = { uri, projection, _, _, _ ->
             when (uri) {
                 CalendarContract.Calendars.CONTENT_URI -> MatrixCursor(projection).apply {
-                    addRow(arrayOf<Any?>(1L, "Birthdays", "com.google", "member@gmail.com", "addressbook#contacts@group.v.calendar.google.com"))
-                    addRow(arrayOf<Any?>(2L, "Holidays", "com.google", "member@gmail.com", "en.uk#holiday@group.v.calendar.google.com"))
-                    addRow(arrayOf<Any?>(3L, "Team", "com.google", "team@example.com", "team-calendar"))
-                    addRow(arrayOf<Any?>(4L, "Local", "LOCAL", "member", "addressbook#contacts@group.v.calendar.google.com"))
+                    addRow(arrayOf<Any?>(1L, "Birthdays", "com.google", "member@gmail.com", "addressbook#contacts@group.v.calendar.google.com", null))
+                    addRow(arrayOf<Any?>(2L, "Holidays", "com.google", "member@gmail.com", "en.uk#holiday@group.v.calendar.google.com", null))
+                    addRow(arrayOf<Any?>(3L, "Team", "com.google", "team@example.com", "team-calendar", null))
+                    addRow(arrayOf<Any?>(4L, "Local", "LOCAL", "member", "addressbook#contacts@group.v.calendar.google.com", null))
                 }
                 CalendarContract.Events.CONTENT_URI -> MatrixCursor(projection)
                 else -> error("Unexpected Calendar provider URI: $uri")
@@ -180,6 +199,56 @@ class FollowReadersTest {
     }
 
     @Test
+    fun calendarOverridesSeparateMovedAndCancelledOccurrences() {
+        val start = System.currentTimeMillis()
+        val secondOccurrence = start + 86_400_000L
+        val thirdOccurrence = start + 172_800_000L
+        val query: PhoneStoreQuery = { uri, projection, _, _, _ ->
+            when {
+                uri == CalendarContract.Calendars.CONTENT_URI -> MatrixCursor(projection).apply {
+                    addRow(arrayOf<Any?>(5L, "Calendar", "local", "member", "cal-5", 0xFFBB365C.toInt()))
+                }
+                uri == CalendarContract.Events.CONTENT_URI -> MatrixCursor(projection).apply {
+                    addRow(arrayOf<Any?>(
+                        100L, "Sync", start, start + 1_800_000L, null, "UTC", 0,
+                        "", "", "FREQ=DAILY", CalendarContract.Events.AVAILABILITY_BUSY, "uid-100", 0, null,
+                        0, CalendarContract.Events.STATUS_CONFIRMED, null, null, null, null, "sync-100",
+                    ))
+                    addRow(arrayOf<Any?>(
+                        101L, "Sync Moved", secondOccurrence + 3_600_000L, secondOccurrence + 5_400_000L, null, "UTC", 0,
+                        "", "Room 2", null, CalendarContract.Events.AVAILABILITY_BUSY, null, 0, null,
+                        0, CalendarContract.Events.STATUS_CONFIRMED, "https://zoom.us/j/123", 100L, "sync-100", secondOccurrence, null,
+                    ))
+                    addRow(arrayOf<Any?>(
+                        102L, "Sync", thirdOccurrence, thirdOccurrence + 1_800_000L, null, "UTC", 0,
+                        "", "", null, CalendarContract.Events.AVAILABILITY_BUSY, null, 0, null,
+                        0, CalendarContract.Events.STATUS_CANCELED, null, 100L, "sync-100", thirdOccurrence, null,
+                    ))
+                }
+                uri.toString().startsWith(CalendarContract.Instances.CONTENT_URI.toString()) -> MatrixCursor(projection).apply {
+                    addRow(arrayOf<Any?>(100L, start))
+                    addRow(arrayOf<Any?>(100L, secondOccurrence))
+                    addRow(arrayOf<Any?>(100L, thirdOccurrence))
+                }
+                else -> error("Unexpected Calendar provider URI: $uri")
+            }
+        }
+        val fields = JSONObject(
+            FollowReaders.calendar(
+                RuntimeEnvironment.getApplication(),
+                ShellStoreRead(days_back = 30, days_on = 60),
+                ZoneId.of("UTC"),
+                query,
+            ),
+        ).getJSONArray("snapshots").getJSONObject(0).getJSONArray("records").getJSONObject(0).getJSONObject("fields")
+        val overrides = fields.getJSONObject("overrides")
+        assertEquals(1, overrides.getJSONArray("shown").length())
+        assertEquals(1, overrides.getJSONArray("moved").length())
+        assertEquals("Sync Moved", overrides.getJSONArray("moved").getJSONObject(0).getString("title"))
+        assertEquals("https://zoom.us/j/123", overrides.getJSONArray("moved").getJSONObject(0).getString("url"))
+    }
+
+    @Test
     fun clearedAndroidContactScalarsAreExplicitNullAndNamesKeepAValidFormAndTitle() {
         val before = JSONObject(FollowReaders.contacts(RuntimeEnvironment.getApplication(), contactsQuery(includeGraceDetails = true)))
         val after = JSONObject(FollowReaders.contacts(RuntimeEnvironment.getApplication(), contactsQuery(includeGraceDetails = false)))
@@ -191,15 +260,47 @@ class FollowReadersTest {
 
         assertEquals("person", graceBefore.getString("form"))
         assertEquals("Grace Hopper", graceBefore.getString("title"))
-        for (field in listOf("sort_name", "given", "family", "phonetic", "nickname", "org", "role")) {
+        for (field in listOf("sort_name", "prefix", "given", "middle", "family", "suffix", "phonetic", "nickname", "org", "role", "department", "notes")) {
             assertTrue("initial contact should contain $field", graceBefore.has(field))
             assertTrue("cleared contact must send JSON null for $field", graceAfter.has(field))
             assertTrue("cleared contact must not retain $field", graceAfter.isNull(field))
         }
+        assertEquals("Rear Admiral", graceBefore.getString("prefix"))
+        assertEquals("Brewster", graceBefore.getString("middle"))
+        assertEquals("PhD", graceBefore.getString("suffix"))
+        assertEquals("US Navy", graceBefore.getString("org"))
+        assertEquals("Commander", graceBefore.getString("role"))
+        assertEquals("Systems", graceBefore.getString("department"))
+        assertEquals("COBOL pioneer", graceBefore.getString("notes"))
+        assertEquals(true, graceBefore.getBoolean("starred"))
+        assertEquals(false, graceAfter.getBoolean("starred"))
+        assertEquals(1, graceBefore.getJSONArray("orgs").length())
+        assertEquals("Systems", graceBefore.getJSONArray("orgs").getJSONObject(0).getString("department"))
+        assertEquals("Engineering", graceBefore.getJSONArray("lists").getString(0))
+        assertEquals(1, graceBefore.getJSONArray("relationships").length())
+        assertEquals("friend", graceBefore.getJSONArray("relationships").getJSONObject(0).getString("kind"))
+
+        val points = graceBefore.getJSONArray("points")
+        assertEquals("url", points.getJSONObject(0).getString("kind"))
+        assertEquals("https://navy.example", points.getJSONObject(0).getString("value"))
+        assertEquals("im", points.getJSONObject(1).getString("kind"))
+
+        val dates = graceBefore.getJSONArray("dates")
+        assertEquals("other", dates.getJSONObject(0).getString("kind"))
+        assertEquals("Commissioning", dates.getJSONObject(0).getString("label"))
+
         assertEquals("person", graceAfter.getString("form"))
         assertEquals("Grace Hopper", graceAfter.getString("title"))
         assertEquals("org", organization.getString("form"))
         assertEquals("US Navy", organization.getString("title"))
+    }
+
+    @Test
+    fun sniffMimeTypeDetectsMagicBytesAndPaletteMapsArgbColors() {
+        assertEquals("application/pdf", FollowReaders.sniffMimeType("%PDF-1.7\n".toByteArray(), "application/octet-stream", "blob.bin"))
+        assertEquals("image/png", FollowReaders.sniffMimeType(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A), "", "pic.dat"))
+        assertEquals("image/jpeg", FollowReaders.sniffMimeType(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()), "application/octet-stream", "raw.bin"))
+        assertEquals("graphite", FollowReaders.paletteColorOfArgb(0xFF808080.toInt()))
     }
 
     @Test
@@ -227,32 +328,68 @@ class FollowReadersTest {
     private fun contactsQuery(includeGraceDetails: Boolean): PhoneStoreQuery = { uri, projection, selection, args, _ ->
         when (uri) {
             ContactsContract.Contacts.CONTENT_URI -> MatrixCursor(projection).apply {
-                addRow(arrayOf<Any?>(9L, "grace", "Grace Hopper", if (includeGraceDetails) "Hopper, Grace" else null, null))
-                addRow(arrayOf<Any?>(10L, "navy", "", "", null))
+                addRow(arrayOf<Any?>(
+                    9L, "grace", "Grace Hopper",
+                    if (includeGraceDetails) "Hopper, Grace" else null,
+                    null, if (includeGraceDetails) 1 else 0, null, 0L,
+                ))
+                addRow(arrayOf<Any?>(10L, "navy", "", "", null, 0, null, 0L))
+            }
+            ContactsContract.Groups.CONTENT_URI -> MatrixCursor(projection).apply {
+                addRow(arrayOf<Any?>(77L, "Engineering"))
             }
             ContactsContract.Data.CONTENT_URI -> {
-                assertEquals(8, args?.size)
-                assertEquals(8, selection?.count { it == '?' })
+                assertEquals(12, args?.size)
+                assertEquals(12, selection?.count { it == '?' })
                 assertTrue(args.orEmpty().contains(ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE))
+                assertTrue(args.orEmpty().contains(ContactsContract.CommonDataKinds.Relation.CONTENT_ITEM_TYPE))
                 MatrixCursor(projection).apply {
-                if (includeGraceDetails) {
+                    if (includeGraceDetails) {
+                        addRow(arrayOf<Any?>(
+                            9L, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
+                            null, "Grace", "Hopper", "Rear Admiral", "Brewster", "PhD", "G", "H", "P",
+                        ))
+                        addRow(arrayOf<Any?>(
+                            9L, ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE,
+                            "Amazing Grace", null, null, null, null, null, null, null, null,
+                        ))
+                        addRow(arrayOf<Any?>(
+                            9L, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE,
+                            "COBOL pioneer", null, null, null, null, null, null, null, null,
+                        ))
+                        addRow(arrayOf<Any?>(
+                            9L, ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE,
+                            "US Navy", null, null, "Commander", "Systems", null, null, null, null,
+                        ))
+                        addRow(arrayOf<Any?>(
+                            9L, ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE,
+                            "https://navy.example", ContactsContract.CommonDataKinds.Website.TYPE_WORK.toString(),
+                            null, null, null, null, null, null, null,
+                        ))
+                        addRow(arrayOf<Any?>(
+                            9L, ContactsContract.CommonDataKinds.Im.CONTENT_ITEM_TYPE,
+                            "@grace", ContactsContract.CommonDataKinds.Im.TYPE_WORK.toString(), null, null,
+                            ContactsContract.CommonDataKinds.Im.PROTOCOL_JABBER.toString(), null, null, null, null,
+                        ))
+                        addRow(arrayOf<Any?>(
+                            9L, ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE,
+                            "1944-05-01", ContactsContract.CommonDataKinds.Event.TYPE_CUSTOM.toString(),
+                            "Commissioning", null, null, null, null, null, null,
+                        ))
+                        addRow(arrayOf<Any?>(
+                            9L, ContactsContract.CommonDataKinds.Relation.CONTENT_ITEM_TYPE,
+                            "Jean Sammet", ContactsContract.CommonDataKinds.Relation.TYPE_FRIEND.toString(),
+                            null, null, null, null, null, null, null,
+                        ))
+                        addRow(arrayOf<Any?>(
+                            9L, ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE,
+                            "77", null, null, null, null, null, null, null, null,
+                        ))
+                    }
                     addRow(arrayOf<Any?>(
-                        9L, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
-                        null, "Grace", "Hopper", null, null, null, "G", "H", "P",
+                        10L, ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE,
+                        "US Navy", null, null, null, null, null, null, null, null,
                     ))
-                    addRow(arrayOf<Any?>(
-                        9L, ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE,
-                        "Amazing Grace", null, null, null, null, null, null, null, null,
-                    ))
-                    addRow(arrayOf<Any?>(
-                        9L, ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE,
-                        "US Navy", null, null, "Commander", null, null, null, null, null,
-                    ))
-                }
-                addRow(arrayOf<Any?>(
-                    10L, ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE,
-                    "US Navy", null, null, null, null, null, null, null, null,
-                ))
                 }
             }
             else -> error("Unexpected Contacts provider URI: $uri")

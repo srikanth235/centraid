@@ -604,3 +604,56 @@ fn an_invite_from_the_phone_offers_reply_in_calendar_and_nothing_else_does() {
     );
     assert!(!page.contains("Reply in Calendar"), "{page}");
 }
+
+#[test]
+fn editor_and_detail_surface_conference_url_and_coordinates() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+
+    let new_page = render(&open(&handle, "calendar/new"));
+    for field in [
+        "#field/conference_url",
+        "#field/lat",
+        "#field/lon",
+        "#repeat/attachments",
+    ] {
+        assert!(new_page.contains(field), "missing {field}\n{new_page}");
+    }
+
+    let meeting_id = "01900000-0000-7000-8000-000000000744";
+    let proposed = handle
+        .command(
+            "event.propose",
+            &json!({
+                "id": meeting_id,
+                "title": "Architecture Sync",
+                "calendar_id": CALENDAR,
+                "starts": "2026-11-05T10:00:00.000Z",
+                "ends": "2026-11-05T11:00:00.000Z",
+                "timing": "zoned",
+                "zone": "Asia/Kolkata",
+                "conference_url": "https://meet.example.com/123",
+                "lat": 51.5074,
+                "lon": -0.1278
+            }),
+            "propose-with-geo-conf",
+        )
+        .expect("command runs");
+    assert_eq!(proposed.status, centraid_vault::CommandStatus::Executed);
+
+    let detail = render(&open(&handle, &format!("calendar/event/{meeting_id}")));
+    assert!(detail.contains("meet.example.com/123"), "{detail}");
+    assert!(detail.contains("51.50740, -0.12780"), "{detail}");
+
+    let edit = open(&handle, &format!("calendar/event/{meeting_id}/edit"));
+    send(
+        &handle,
+        edit.instance,
+        text("conference_url", 1, "https://meet.example.com/456"),
+    );
+    send(&handle, edit.instance, tap("form/save"));
+    assert_eq!(
+        event(&handle, meeting_id).conference_url.as_deref(),
+        Some("https://meet.example.com/456")
+    );
+}

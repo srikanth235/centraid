@@ -76,6 +76,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("amount_minor", Ty::Int),
             opt("carry", Ty::Bool),
             req("category_id", Ty::Text),
+            opt("currency", Ty::Text),
             req("month", Ty::Text),
         ],
     )
@@ -88,6 +89,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             req("carry", Ty::Bool),
             req("category_id", Ty::Text),
+            opt("currency", Ty::Text),
             req("month", Ty::Text),
         ],
     )
@@ -125,13 +127,19 @@ pub const ACTIONS: &[ActionDecl] = &[
         "rule.add",
         &[
             opt("account_id", Ty::NullableText),
-            req("category_id", Ty::Text),
+            opt("action_json", Ty::Object),
+            opt("category_id", Ty::NullableText),
             opt("display_name", Ty::NullableText),
+            opt("enabled", Ty::Bool),
             mint("id"),
             req("match", Ty::OneOf(&["is", "contains", "matches"])),
             opt("max", Ty::Int),
             opt("min", Ty::Int),
             opt("position", Ty::Num),
+            opt(
+                "scope",
+                Ty::OneOf(&["txn", "note", "document", "task", "event", "photo"]),
+            ),
             req("text", Ty::Text),
         ],
     )
@@ -149,14 +157,20 @@ pub const ACTIONS: &[ActionDecl] = &[
         "rule.edit",
         &[
             opt("account_id", Ty::NullableText),
-            opt("category_id", Ty::Text),
+            opt("action_json", Ty::Object),
+            opt("category_id", Ty::NullableText),
             opt("display_name", Ty::NullableText),
+            opt("enabled", Ty::Bool),
             opt("expected_current", Ty::Object),
             req("id", Ty::Text),
             opt("match", Ty::OneOf(&["is", "contains", "matches"])),
             opt("max", Ty::Int),
             opt("min", Ty::Int),
             opt("position", Ty::Num),
+            opt(
+                "scope",
+                Ty::OneOf(&["txn", "note", "document", "task", "event", "photo"]),
+            ),
             opt("text", Ty::Text),
         ],
     )
@@ -174,7 +188,14 @@ pub const ACTIONS: &[ActionDecl] = &[
         "rule",
         "apply",
         "rule.apply",
-        &[opt("id", Ty::Text), opt("overwrite", Ty::Bool)],
+        &[
+            opt("id", Ty::Text),
+            opt("overwrite", Ty::Bool),
+            opt(
+                "scope",
+                Ty::OneOf(&["txn", "note", "document", "task", "event", "photo"]),
+            ),
+        ],
     )
     .hand(Handoff::Open),
     act(
@@ -187,6 +208,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("arrived_label", Ty::Text),
             opt("arrived_via", Ty::OneOf(&["csv"])),
             opt("category_id", Ty::Text),
+            opt("check_number", Ty::NullableText),
             mint("id"),
             opt("memo", Ty::Text),
             opt("original_amount_minor", Ty::Int),
@@ -195,6 +217,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("splits", Ty::List),
             opt("status", Ty::OneOf(&["pending", "posted"])),
             opt("title", Ty::Text),
+            opt("value_date", Ty::NullableText),
         ],
     )
     .here(&[Scope::Account, Scope::Day, Scope::Person])
@@ -230,6 +253,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("account_id", Ty::Text),
             opt("amount_minor", Ty::Int),
+            opt("check_number", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
             opt("memo", Ty::NullableText),
@@ -239,6 +263,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("splits", Ty::List),
             opt("status", Ty::OneOf(&["pending", "posted"])),
             opt("title", Ty::Text),
+            opt("value_date", Ty::NullableText),
         ],
     )
     .say("edit", &["transaction"])
@@ -310,6 +335,18 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("account_id", Ty::NullableText),
             opt("transaction_id", Ty::NullableText),
+        ],
+    )
+    .irreversible()
+    .owner()
+    .hand(Handoff::OwnerCheck),
+    act(
+        "txn",
+        "export_json",
+        "txn.export_json",
+        &[
+            opt("account_id", Ty::NullableText),
+            opt("include_trashed", Ty::Bool),
         ],
     )
     .irreversible()
@@ -669,7 +706,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req(
                 "rel",
                 Ty::OneOf(&[
-                    "contains", "tagged", "about", "attached", "with", "related", "depicts",
+                    "contains", "tagged", "about", "attached", "captured_in", "with", "related", "depicts",
                 ]),
             ),
             req("to", Ty::Text),
@@ -689,7 +726,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req(
                 "rel",
                 Ty::OneOf(&[
-                    "contains", "tagged", "about", "attached", "with", "related", "depicts",
+                    "contains", "tagged", "about", "attached", "captured_in", "with", "related", "depicts",
                 ]),
             ),
             req("to", Ty::Text),
@@ -710,7 +747,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req(
                 "rel",
                 Ty::OneOf(&[
-                    "contains", "tagged", "about", "attached", "with", "related", "depicts",
+                    "contains", "tagged", "about", "attached", "captured_in", "with", "related", "depicts",
                 ]),
             ),
             req("to", Ty::Text),
@@ -728,7 +765,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req(
                 "rel",
                 Ty::OneOf(&[
-                    "contains", "tagged", "about", "attached", "with", "related", "depicts",
+                    "contains", "tagged", "about", "attached", "captured_in", "with", "related", "depicts",
                 ]),
             ),
             req("to", Ty::Text),
@@ -865,15 +902,21 @@ pub const ACTIONS: &[ActionDecl] = &[
                 "arrived_via",
                 Ty::OneOf(&[
                     "picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics",
+                    "apple_health",
                 ]),
             ),
+            opt("attachments", Ty::List),
+            opt("availability", Ty::OneOf(&["busy", "free", "tentative"])),
             opt("busy", Ty::Bool),
             opt("calendar_id", Ty::Text),
+            opt("conference_url", Ty::NullableText),
             opt("description", Ty::NullableText),
             opt("ends", Ty::NullableText),
             opt("guests", Ty::List),
             mint("id"),
+            opt("lat", Ty::Num),
             opt("location", Ty::NullableText),
+            opt("lon", Ty::Num),
             opt("place_id", Ty::NullableText),
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
@@ -909,15 +952,21 @@ pub const ACTIONS: &[ActionDecl] = &[
                 "arrived_via",
                 Ty::OneOf(&[
                     "picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics",
+                    "apple_health",
                 ]),
             ),
+            opt("attachments", Ty::List),
+            opt("availability", Ty::OneOf(&["busy", "free", "tentative"])),
             opt("busy", Ty::Bool),
             opt("calendar_id", Ty::Text),
+            opt("conference_url", Ty::NullableText),
             opt("description", Ty::NullableText),
             opt("ends", Ty::NullableText),
             opt("guests", Ty::List),
             mint("id"),
+            opt("lat", Ty::Num),
             opt("location", Ty::NullableText),
+            opt("lon", Ty::Num),
             opt("place_id", Ty::NullableText),
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
@@ -979,13 +1028,18 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "event.edit",
         &[
+            opt("attachments", Ty::List),
+            opt("availability", Ty::OneOf(&["busy", "free", "tentative"])),
             opt("busy", Ty::Bool),
+            opt("conference_url", Ty::NullableText),
             opt("description", Ty::NullableText),
             opt("ends", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             opt("guests", Ty::List),
             req("id", Ty::Text),
+            opt("lat", Ty::Num),
             opt("location", Ty::NullableText),
+            opt("lon", Ty::Num),
             opt("place_id", Ty::NullableText),
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
@@ -1013,12 +1067,15 @@ pub const ACTIONS: &[ActionDecl] = &[
         "event.edit_occurrence",
         &[
             req("action", Ty::OneOf(&["skip", "override", "restore"])),
+            opt("conference_url", Ty::NullableText),
             opt("description", Ty::NullableText),
             opt("ends", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             opt("expected_current", Ty::Object),
             req("id", Ty::Text),
+            opt("lat", Ty::Num),
             opt("location", Ty::NullableText),
+            opt("lon", Ty::Num),
             req("original_start", Ty::Text),
             opt("preserve_exact", Ty::Bool),
             opt("place_id", Ty::NullableText),
@@ -1039,13 +1096,18 @@ pub const ACTIONS: &[ActionDecl] = &[
         "split",
         "event.split",
         &[
+            opt("attachments", Ty::List),
+            opt("availability", Ty::OneOf(&["busy", "free", "tentative"])),
             opt("busy", Ty::Bool),
+            opt("conference_url", Ty::NullableText),
             opt("description", Ty::NullableText),
             opt("ends", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             opt("guests", Ty::List),
             req("id", Ty::Text),
+            opt("lat", Ty::Num),
             opt("location", Ty::NullableText),
+            opt("lon", Ty::Num),
             req("original_start", Ty::Text),
             opt("place_id", Ty::NullableText),
             opt("reminders", Ty::List),
@@ -1108,7 +1170,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say_q(
         "reschedule",
-        &["task", "event", "person", "locker_item"],
+        &["task", "event", "document", "person", "locker_item"],
         "snooze",
     ),
     act(
@@ -1125,7 +1187,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("reminder.remove")
     .say_q(
         "edit",
-        &["task", "event", "person", "locker_item"],
+        &["task", "event", "document", "person", "locker_item"],
         "reminder",
     ),
     act(
@@ -1137,7 +1199,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("reminder.add")
     .say_q(
         "edit",
-        &["task", "event", "person", "locker_item"],
+        &["task", "event", "document", "person", "locker_item"],
         "no_reminder",
     ),
     act(
@@ -1150,6 +1212,11 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("done_at", Ty::NullableText),
             opt("due", Ty::NullableText),
             mint("id"),
+            opt("location_lat", Ty::Num),
+            opt("location_lon", Ty::Num),
+            opt("location_name", Ty::NullableText),
+            opt("location_proximity", Ty::NullableOneOf(&["enter", "leave"])),
+            opt("location_radius_m", Ty::Num),
             opt("parent_id", Ty::NullableText),
             opt("position", Ty::Num),
             opt("priority", Ty::Int),
@@ -1184,6 +1251,11 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("due", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
+            opt("location_lat", Ty::Num),
+            opt("location_lon", Ty::Num),
+            opt("location_name", Ty::NullableText),
+            opt("location_proximity", Ty::NullableOneOf(&["enter", "leave"])),
+            opt("location_radius_m", Ty::Num),
             opt("priority", Ty::Int),
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
@@ -1210,6 +1282,11 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("due", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
+            opt("location_lat", Ty::Num),
+            opt("location_lon", Ty::Num),
+            opt("location_name", Ty::NullableText),
+            opt("location_proximity", Ty::NullableOneOf(&["enter", "leave"])),
+            opt("location_radius_m", Ty::Num),
             opt("priority", Ty::Int),
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
@@ -1311,6 +1388,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("journal_on", Ty::NullableText),
             opt("mood", Ty::NullableText),
             opt("notebook_id", Ty::NullableText),
+            opt("properties", Ty::Object),
             req("title", Ty::Text),
         ],
     )
@@ -1334,6 +1412,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("id", Ty::Text),
             opt("journal_on", Ty::NullableText),
             opt("mood", Ty::NullableText),
+            opt("properties", Ty::Object),
             opt("title", Ty::Text),
         ],
     )
@@ -1377,6 +1456,7 @@ pub const ACTIONS: &[ActionDecl] = &[
                 "arrived_via",
                 Ty::OneOf(&[
                     "picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics",
+                    "apple_health",
                 ]),
             ),
             opt("dry_run", Ty::Bool),
@@ -1411,13 +1491,17 @@ pub const ACTIONS: &[ActionDecl] = &[
                 "arrived_via",
                 Ty::OneOf(&[
                     "picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics",
+                    "apple_health",
                 ]),
             ),
             req("blob", Ty::Text),
+            opt("expires_on", Ty::NullableText),
+            opt("file_created_at", Ty::NullableText),
             opt("folder_id", Ty::NullableText),
             opt("home", Ty::NullableText),
             mint("id"),
             req("media_type", Ty::Text),
+            opt("original_name", Ty::NullableText),
             opt("size", Ty::Int),
             opt("text", Ty::Text),
             req("title", Ty::Text),
@@ -1455,6 +1539,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("body_text", Ty::Text),
             opt("expected_rev", Ty::Int),
+            opt("expires_on", Ty::NullableText),
             req("id", Ty::Text),
             opt("title", Ty::Text),
         ],
@@ -1467,6 +1552,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "document.replace",
         &[
             req("blob", Ty::Text),
+            opt("expires_on", Ty::NullableText),
             req("id", Ty::Text),
             opt("media_type", Ty::Text),
             opt("size", Ty::Int),
@@ -1501,11 +1587,16 @@ pub const ACTIONS: &[ActionDecl] = &[
                 "arrived_via",
                 Ty::OneOf(&[
                     "picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics",
+                    "apple_health",
                 ]),
             ),
             req("blob", Ty::Text),
             opt("burst", Ty::NullableText),
+            opt("companion_blob", Ty::NullableText),
+            opt("companion_media_type", Ty::NullableText),
+            opt("companion_size", Ty::Int),
             opt("duration_s", Ty::Num),
+            opt("edit_params", Ty::Object),
             opt("edited_from", Ty::NullableText),
             opt("exif", Ty::Object),
             opt("form", Ty::Text),
@@ -1537,6 +1628,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "photo.edit",
         &[
+            opt("edit_params", Ty::Object),
             opt("edited_from", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
@@ -1618,16 +1710,21 @@ pub const ACTIONS: &[ActionDecl] = &[
         "person.add",
         &[
             opt("cadence_days", Ty::Int),
+            opt("department", Ty::Text),
             opt("family", Ty::Text),
             opt("form", Ty::Text),
             opt("given", Ty::Text),
             mint("id"),
             opt("list_id", Ty::Text),
             opt("met", Ty::Text),
+            opt("middle", Ty::Text),
             opt("nickname", Ty::Text),
+            opt("notes", Ty::Text),
             opt("org", Ty::Text),
             opt("phonetic", Ty::Text),
+            opt("prefix", Ty::Text),
             opt("role", Ty::Text),
+            opt("suffix", Ty::Text),
             req("title", Ty::Text),
         ],
     )
@@ -1649,16 +1746,21 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("create", Ty::Bool),
             req("dates", Ty::List),
             opt("cadence_days", Ty::Int),
+            opt("department", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             opt("family", Ty::NullableText),
             opt("form", Ty::NullableText),
             opt("given", Ty::NullableText),
             mint("id"),
             opt("met", Ty::NullableText),
+            opt("middle", Ty::NullableText),
             opt("nickname", Ty::NullableText),
+            opt("notes", Ty::NullableText),
             opt("org", Ty::NullableText),
             opt("phonetic", Ty::NullableText),
+            opt("prefix", Ty::NullableText),
             opt("role", Ty::NullableText),
+            opt("suffix", Ty::NullableText),
             req("title", Ty::Text),
         ],
     )
@@ -1670,17 +1772,22 @@ pub const ACTIONS: &[ActionDecl] = &[
         "person.edit",
         &[
             opt("cadence_days", Ty::Int),
+            opt("department", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             opt("family", Ty::NullableText),
             opt("form", Ty::Text),
             opt("given", Ty::NullableText),
             req("id", Ty::Text),
             opt("met", Ty::NullableText),
+            opt("middle", Ty::NullableText),
             opt("nickname", Ty::NullableText),
+            opt("notes", Ty::NullableText),
             opt("org", Ty::NullableText),
             opt("phonetic", Ty::NullableText),
+            opt("prefix", Ty::NullableText),
             opt("role", Ty::NullableText),
             opt("sort_name", Ty::NullableText),
+            opt("suffix", Ty::NullableText),
             opt("title", Ty::Text),
         ],
     )
@@ -1698,17 +1805,22 @@ pub const ACTIONS: &[ActionDecl] = &[
         "person.edit",
         &[
             opt("cadence_days", Ty::Int),
+            opt("department", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             opt("family", Ty::NullableText),
             opt("form", Ty::Text),
             opt("given", Ty::NullableText),
             req("id", Ty::Text),
             opt("met", Ty::NullableText),
+            opt("middle", Ty::NullableText),
             opt("nickname", Ty::NullableText),
+            opt("notes", Ty::NullableText),
             opt("org", Ty::NullableText),
             opt("phonetic", Ty::NullableText),
+            opt("prefix", Ty::NullableText),
             opt("role", Ty::NullableText),
             opt("sort_name", Ty::NullableText),
+            opt("suffix", Ty::NullableText),
             opt("title", Ty::Text),
         ],
     )
@@ -1812,6 +1924,46 @@ pub const ACTIONS: &[ActionDecl] = &[
     .hand(Handoff::Open),
     act(
         "person",
+        "add_org",
+        "person.add_org",
+        &[
+            opt("department", Ty::NullableText),
+            req("id", Ty::Text),
+            req("org", Ty::Text),
+            opt("org_id", Ty::Text),
+            opt("position", Ty::Num),
+            opt("role", Ty::NullableText),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
+        "person",
+        "edit_org",
+        "person.edit_org",
+        &[
+            opt("department", Ty::NullableText),
+            opt("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+            opt("org", Ty::Text),
+            req("org_id", Ty::Text),
+            opt("position", Ty::Num),
+            opt("role", Ty::NullableText),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
+        "person",
+        "remove_org",
+        "person.remove_org",
+        &[
+            opt("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+            req("org_id", Ty::Text),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
+        "person",
         "reorder_contact_points",
         "person.reorder_contact_points",
         &[req("id", Ty::Text), req("order", Ty::List)],
@@ -1851,6 +2003,7 @@ pub const ACTIONS: &[ActionDecl] = &[
                 "arrived_via",
                 Ty::OneOf(&[
                     "picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics",
+                    "apple_health",
                 ]),
             ),
             req("cards", Ty::Text),
@@ -1870,6 +2023,7 @@ pub const ACTIONS: &[ActionDecl] = &[
                 "arrived_via",
                 Ty::OneOf(&[
                     "picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics",
+                    "apple_health",
                 ]),
             ),
             req("csv", Ty::Text),
@@ -1912,6 +2066,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             mint("id"),
             req("kind", Ty::Text),
             opt("notes", Ty::Text),
+            opt("offset_min", Ty::Int),
             req("people", Ty::List),
             opt("place_id", Ty::Text),
             opt("starts", Ty::Text),
@@ -1931,6 +2086,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("id", Ty::Text),
             opt("kind", Ty::Text),
             opt("notes", Ty::NullableText),
+            opt("offset_min", Ty::Int),
             opt("people", Ty::List),
             opt("place_id", Ty::NullableText),
             opt("starts", Ty::Text),
@@ -1950,6 +2106,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             mint("id"),
             opt("moving_s", Ty::Int),
             opt("notes", Ty::Text),
+            opt("offset_min", Ty::Int),
             opt("place_id", Ty::Text),
             opt("recorded_by", Ty::Text),
             req("starts", Ty::Text),
@@ -1987,6 +2144,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("id", Ty::Text),
             opt("moving_s", Ty::Int),
             opt("notes", Ty::NullableText),
+            opt("offset_min", Ty::Int),
             opt("place_id", Ty::NullableText),
             opt("recorded_by", Ty::NullableText),
             opt("starts", Ty::Text),
@@ -2016,7 +2174,9 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("context", Ty::Text),
             mint("id"),
             req("metric", Ty::Text),
+            opt("offset_min", Ty::Int),
             opt("person_id", Ty::Text),
+            opt("sleep_on", Ty::NullableText),
             req("value", Ty::Num),
             opt("value2", Ty::Num),
         ],
@@ -2033,6 +2193,8 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("context", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
+            opt("offset_min", Ty::Int),
+            opt("sleep_on", Ty::NullableText),
             opt("value", Ty::Num),
             opt("value2", Ty::Num),
         ],
@@ -2085,6 +2247,19 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::OwnerCheck),
     act(
+        "health",
+        "import_apple_xml",
+        "health.import_apple_xml",
+        &[
+            opt("label", Ty::Text),
+            opt("path", Ty::Text),
+            opt("person_id", Ty::Text),
+            opt("xml", Ty::Text),
+        ],
+    )
+    .pair("entity.trash")
+    .hand(Handoff::PickFile),
+    act(
         "locker",
         "add_item",
         "locker.add_item",
@@ -2094,11 +2269,14 @@ pub const ACTIONS: &[ActionDecl] = &[
                 "arrived_via",
                 Ty::OneOf(&[
                     "picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics",
+                    "apple_health",
                 ]),
             ),
             opt("compromised", Ty::Bool),
             opt("fields", Ty::List),
             mint_req("item_id"),
+            opt("password_history", Ty::List),
+            opt("reprompt", Ty::Bool),
             req("title", Ty::Text),
             req(
                 "type",
@@ -2135,6 +2313,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("fields", Ty::List),
             req("item_id", Ty::Text),
             opt("remove", Ty::List),
+            opt("reprompt", Ty::Bool),
             opt("title", Ty::Text),
             opt(
                 "type",
@@ -2189,6 +2368,10 @@ pub const ACTIONS: &[ActionDecl] = &[
                 Ty::OneOf(&["text", "sealed", "url", "date", "otp", "file"]),
             ),
             opt("label", Ty::Text),
+            opt(
+                "match_mode",
+                Ty::NullableOneOf(&["domain", "host", "starts_with", "exact", "regex", "never"]),
+            ),
             opt("position", Ty::Num),
             opt("section", Ty::Text),
             opt("value", Ty::Text),
@@ -2216,7 +2399,10 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("passkey_id", Ty::Text),
             opt("private_key", Ty::Text),
             req("rp_id", Ty::Text),
+            opt("rp_name", Ty::Text),
+            opt("sign_count", Ty::Int),
             opt("user_handle", Ty::Text),
+            opt("user_name", Ty::Text),
         ],
     )
     .owner()
@@ -2245,6 +2431,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("confirm", Ty::Bool),
             req("device_passcode", Ty::Bool),
             opt("include_trashed", Ty::Bool),
+            opt("passphrase", Ty::Text),
         ],
     )
     .irreversible()

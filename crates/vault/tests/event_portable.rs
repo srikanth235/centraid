@@ -143,16 +143,16 @@ fn a_series_carries_its_rule_its_skipped_day_and_its_moved_day() {
     );
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": id, "original_start": "2026-03-09T08:00:00.000Z", "action": "skip" }),
+        json!({ "id": id, "original_start": "2026-03-09T09:00:00", "action": "skip" }),
     );
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": id, "original_start": "2026-03-16T08:00:00.000Z",
+        json!({ "id": id, "original_start": "2026-03-16T09:00:00",
                 "action": "override", "starts": "2026-03-16T11:00", "title": "Late standup" }),
     );
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": id, "original_start": "2026-03-23T08:00:00.000Z",
+        json!({ "id": id, "original_start": "2026-03-23T09:00:00",
                 "action": "override", "title": "Renamed standup" }),
     );
     let (_, text) = file(&w, json!({ "event_id": id }));
@@ -186,7 +186,7 @@ fn a_split_series_is_two_events_the_first_ending_in_an_until() {
     );
     w.ok(
         "event.split",
-        json!({ "id": id, "original_start": "2026-03-16T08:00:00.000Z", "starts": "2026-03-16T10:00" }),
+        json!({ "id": id, "original_start": "2026-03-16T09:00:00", "starts": "2026-03-16T10:00" }),
     );
     let (out, text) = file(&w, json!({}));
     assert_eq!(out["count"], 2);
@@ -297,7 +297,7 @@ fn a_changed_day_of_a_series_is_its_own_event_with_the_guests_repeated() {
     // Only its end changes: still a changed day.
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": id, "original_start": "2026-03-09T08:00:00.000Z",
+        json!({ "id": id, "original_start": "2026-03-09T09:00:00",
                 "action": "override", "ends": "2026-03-09T10:00" }),
     );
     let (_, text) = file(&w, json!({ "event_id": id }));

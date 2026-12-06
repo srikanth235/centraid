@@ -55,6 +55,7 @@ follow.statement
 follow.stop
 follow.take_stated
 health.export_csv
+health.import_apple_xml
 history.keep_version
 history.restore_many
 history.restore_version
@@ -90,9 +91,11 @@ note.restore_version
 person.add
 person.add_date
 person.add_note
+person.add_org
 person.add_relationship
 person.edit
 person.edit_date
+person.edit_org
 person.export_csv
 person.export_vcf
 person.import_csv
@@ -102,6 +105,7 @@ person.move
 person.prefer_contact_point
 person.remove_contact_point
 person.remove_date
+person.remove_org
 person.reorder_contact_points
 person.save
 person.save_contact_point
@@ -148,6 +152,7 @@ txn.confirm_match
 txn.dismiss_match
 txn.edit
 txn.export_csv
+txn.export_json
 txn.import
 txn.link_transfer
 txn.split

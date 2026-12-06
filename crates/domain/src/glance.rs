@@ -173,7 +173,7 @@ fn recurrence_key(
     occurrence: &centraid_vault::time::recurrence::Occurrence,
 ) -> String {
     match timing {
-        "zoned" => occurrence.original_start.clone(),
+        "zoned" => occurrence.wall_start.clone(),
         "floating" => occurrence.wall_start.chars().take(16).collect(),
         _ => occurrence.wall_start.chars().take(10).collect(),
     }
@@ -347,13 +347,27 @@ fn recurring_today(connection: &Connection, day: &Day<'_>) -> rusqlite::Result<V
         }
 
         let exception_limit = MAX_RECURRING_OCCURRENCES - overrides_used;
+        let (occ_low, occ_high) = if let Some(zone) = series_zone.as_ref() {
+            let start_ms = centraid_vault::time::recurrence::parse_instant_ms(&range_from)
+                .ok_or_else(|| glance_error("recurring range start is invalid"))?
+                - 86_400_000;
+            let end_ms = centraid_vault::time::recurrence::parse_instant_ms(&range_to)
+                .ok_or_else(|| glance_error("recurring range end is invalid"))?
+                + 86_400_000;
+            (
+                centraid_vault::time::zone::wall_iso(zone.zoned_parts(start_ms), true),
+                centraid_vault::time::zone::wall_iso(zone.zoned_parts(end_ms), true),
+            )
+        } else {
+            (range_from.clone(), range_to.clone())
+        };
         let overrides = collect_limited(
             connection,
             &calendar::OCCURRENCES_BY_SERIES,
             &Args::new()
                 .text("series_id", event.id.clone())
-                .text("low", range_from.clone())
-                .text("high", range_to.clone()),
+                .text("low", occ_low)
+                .text("high", occ_high),
             exception_limit,
         )?;
         overrides_used += overrides.len();

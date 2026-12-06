@@ -105,6 +105,7 @@ pub struct ImportRow {
     pub external_id: String,
     /// The printed day, `YYYY-MM-DD`; never shifted by a zone.
     pub posted_on: String,
+    pub value_date: Option<String>,
     /// The magnitude in minor units of the account's currency; always > 0.
     pub amount_minor: i64,
     pub direction: Direction,

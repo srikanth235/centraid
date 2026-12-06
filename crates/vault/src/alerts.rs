@@ -59,7 +59,7 @@ const EXPAND_AT_MOST: usize = 4_000;
 pub const ADVANCE_BATCH: usize = 200;
 
 /// The kinds a reminder may be on, and the other half of what `reminder_target` holds.
-pub const TARGET_KINDS: [&str; 4] = ["event", "task", "person", "locker_item"];
+pub const TARGET_KINDS: [&str; 5] = ["event", "task", "document", "person", "locker_item"];
 
 /// An event's alerts as the member meets them: the LONGEST lead first, so the first alert is the
 /// one that fires first (1440 then 60; 30 then 10). Every reader that hands an event's alerts on
@@ -262,6 +262,7 @@ pub fn sync(connection: &Connection, n: i64, now: i64) -> Result<()> {
     let fires = match kind.as_str() {
         "event" => event_fires(connection, &id, &reminders, refs)?,
         "task" => task_fires(connection, &id, &reminders, refs)?,
+        "document" => date_fires(connection, &reminders, refs, DateOf::Document)?,
         "person" => date_fires(connection, &reminders, refs, DateOf::Person)?,
         _ => date_fires(connection, &reminders, refs, DateOf::Field)?,
     };
@@ -387,7 +388,7 @@ fn expand_series(
     timing: &str,
     zone: Option<&str>,
     from: i64,
-) -> Vec<(i64, i64)> {
+) -> Vec<(String, i64)> {
     let space = if timing == "zoned" {
         Timing::Fixed
     } else {
@@ -398,7 +399,7 @@ fn expand_series(
         return Vec::new();
     };
     if rrule::parse(rule).is_none() {
-        return vec![(anchor_ms, anchor_ms)];
+        return vec![(starts.to_owned(), anchor_ms)];
     }
     let zone = zone.and_then(|name| FireZone::named(name).ok());
     let (from_text, to_text) = (text_in(space, from), text_in(space, from + HORIZON_MS));
@@ -412,10 +413,12 @@ fn expand_series(
     expand(&input)
         .iter()
         .filter_map(|occurrence| {
-            Some((
-                ms_in(space, &occurrence.original_start)?,
-                ms_in(space, &occurrence.start)?,
-            ))
+            let key = match timing {
+                "zoned" => occurrence.wall_start.clone(),
+                "floating" => occurrence.wall_start.chars().take(16).collect(),
+                _ => occurrence.wall_start.chars().take(10).collect(),
+            };
+            Some((key, ms_in(space, &occurrence.start)?))
         })
         .collect()
 }
@@ -656,12 +659,13 @@ fn series_starts(
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut overridden: HashSet<i64> = HashSet::new();
+    let mut overridden: HashSet<String> = HashSet::new();
     let mut moved: Vec<(Timing, i64)> = Vec::new();
     for (original, cancelled, new_start, own_timing) in rows {
-        // An occurrence is named by the series' own reading of its original start.
-        let Some((_, key)) = moment(timing, &original) else {
-            continue;
+        let key = if timing == "zoned" && original.len() == 16 {
+            format!("{original}:00")
+        } else {
+            original
         };
         if cancelled == 1 {
             overridden.insert(key);
@@ -768,6 +772,7 @@ fn task_fires(
 enum DateOf {
     Person,
     Field,
+    Document,
 }
 
 fn is_leap(year: i64) -> bool {
@@ -787,13 +792,18 @@ fn day_at_nine(year: i64, month: i64, day: i64) -> i64 {
     })
 }
 
-/// A person's date or a Locker date as (origin year, month, day): `YYYY-MM-DD`, or the yearless
-/// vCard `--MM-DD`.
+/// A person's date or a Locker date as (origin year, month, day): `YYYY-MM-DD`, `YYYY-MM`
+/// (resolved to the month's last day), or the yearless vCard `--MM-DD`.
 fn parse_date(text: &str) -> Option<(Option<i64>, i64, i64)> {
     if let Some(rest) = text.strip_prefix("--") {
         let month: i64 = rest.get(..2)?.parse().ok()?;
         let day: i64 = rest.get(3..5)?.parse().ok()?;
         return Some((None, month, day));
+    }
+    if text.len() == 7
+        && let Some((year, month, day)) = crate::commands::locker::schema::month_last_day(text)
+    {
+        return Some((Some(i64::from(year)), i64::from(month), i64::from(day)));
     }
     let wall = parse_wall_iso(text)?;
     Some((Some(wall.year), wall.month, wall.day))
@@ -833,6 +843,10 @@ fn date_fires(
             DateOf::Field => (
                 reminder.field_id.as_deref(),
                 "SELECT value_text FROM locker_item_field WHERE id = ?1 AND kind = 'date'",
+            ),
+            DateOf::Document => (
+                Some(reminder.entity_id.as_str()),
+                "SELECT expires_on FROM document WHERE id = ?1",
             ),
         };
         let Some(child) = child else { continue };
@@ -1158,6 +1172,11 @@ pub fn notice(connection: &Connection, reminder_id: &str) -> Result<Option<Notic
                 label,
             )
         }
+        "document" => (
+            shifted.map(|text| text[..10].to_owned()),
+            "date".to_owned(),
+            Some("expiry".to_owned()),
+        ),
         "event" => {
             let timing: String = connection
                 .prepare_cached("SELECT timing FROM event WHERE id = ?1")?
@@ -1407,6 +1426,11 @@ pub fn notices_for(
                 shifted.map(|text| text.get(..10).unwrap_or(&text).to_owned()),
                 "date".to_owned(),
                 row.locker_field_label,
+            ),
+            "document" => (
+                shifted.map(|text| text.get(..10).unwrap_or(&text).to_owned()),
+                "date".to_owned(),
+                Some("expiry".to_owned()),
             ),
             "event" => {
                 let Some(timing) = row.event_timing else {

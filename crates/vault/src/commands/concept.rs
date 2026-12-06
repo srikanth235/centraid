@@ -26,6 +26,8 @@ enum BudgetResolution {
 #[derive(Debug, Deserialize)]
 struct BudgetChoice {
     month: String,
+    #[serde(default)]
+    currency: Option<String>,
     choice: BudgetResolution,
     carry: Option<bool>,
 }
@@ -41,10 +43,21 @@ struct MergeInput {
 #[derive(Debug)]
 struct BudgetConflict {
     month: String,
+    currency: String,
     source_amount: i64,
     source_carry: bool,
     destination_amount: i64,
     destination_carry: bool,
+}
+
+fn default_merge_currency(connection: &rusqlite::Connection) -> Result<String> {
+    use rusqlite::OptionalExtension;
+    Ok(connection
+        .query_row("SELECT currency FROM vault WHERE id = 1", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()?
+        .unwrap_or_else(|| "USD".to_owned()))
 }
 
 fn budget_conflicts(
@@ -56,19 +69,22 @@ fn budget_conflicts(
     let destination_bytes = crate::id::parse_id_bytes(destination)?;
     Ok(connection
         .prepare_cached(
-            "SELECT source.month, source.amount_minor, source.carry, \
+            "SELECT source.month, source.currency, source.amount_minor, source.carry, \
                     destination.amount_minor, destination.carry \
                FROM budget source JOIN budget destination \
-                 ON destination.month = source.month AND destination.category_id = ?2 \
-              WHERE source.category_id = ?1 ORDER BY source.month",
+                 ON destination.month = source.month \
+                AND destination.currency = source.currency \
+                AND destination.category_id = ?2 \
+              WHERE source.category_id = ?1 ORDER BY source.month, source.currency",
         )?
         .query_map(rusqlite::params![source_bytes, destination_bytes], |row| {
             Ok(BudgetConflict {
                 month: row.get(0)?,
-                source_amount: row.get(1)?,
-                source_carry: row.get(2)?,
-                destination_amount: row.get(3)?,
-                destination_carry: row.get(4)?,
+                currency: row.get(1)?,
+                source_amount: row.get(2)?,
+                source_carry: row.get(3)?,
+                destination_amount: row.get(4)?,
+                destination_carry: row.get(5)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
@@ -81,21 +97,26 @@ fn budget_choice_refusal(
     choices: &[BudgetChoice],
 ) -> Result<Option<String>> {
     let conflicts = budget_conflicts(connection, source, destination)?;
-    let mut by_month = BTreeMap::new();
+    let default_currency = default_merge_currency(connection)?;
+    let mut by_key = BTreeMap::new();
     for choice in choices {
-        if by_month.insert(choice.month.as_str(), choice).is_some() {
+        let currency = choice.currency.as_deref().unwrap_or(&default_currency);
+        if by_key.insert((choice.month.as_str(), currency), choice).is_some() {
             return Ok(Some(format!(
-                "The budget choice for {} appears more than once.",
+                "The budget choice for {} ({currency}) appears more than once.",
                 choice.month
             )));
         }
     }
-    let conflict_months: BTreeSet<&str> = conflicts.iter().map(|row| row.month.as_str()).collect();
+    let conflict_keys: BTreeSet<(&str, &str)> = conflicts
+        .iter()
+        .map(|row| (row.month.as_str(), row.currency.as_str()))
+        .collect();
     for row in &conflicts {
-        let Some(choice) = by_month.get(row.month.as_str()) else {
+        let Some(choice) = by_key.get(&(row.month.as_str(), row.currency.as_str())) else {
             return Ok(Some(format!(
-                "The budgets for {} overlap. Choose the source budget, the destination budget, or combine them.",
-                row.month
+                "The budgets for {} ({}) overlap. Choose the source budget, the destination budget, or combine them.",
+                row.month, row.currency
             )));
         };
         match choice.choice {
@@ -106,33 +127,34 @@ fn budget_choice_refusal(
                     .is_none()
                 {
                     return Ok(Some(format!(
-                        "The combined budget for {} is too large to represent.",
-                        row.month
+                        "The combined budget for {} ({}) is too large to represent.",
+                        row.month, row.currency
                     )));
                 }
                 if row.source_carry != row.destination_carry && choice.carry.is_none() {
                     return Ok(Some(format!(
-                        "Combining the budgets for {} also needs a carry choice.",
-                        row.month
+                        "Combining the budgets for {} ({}) also needs a carry choice.",
+                        row.month, row.currency
                     )));
                 }
             }
             BudgetResolution::Source | BudgetResolution::Destination if choice.carry.is_some() => {
                 return Ok(Some(format!(
-                    "The carry choice for {} only applies when combining budgets.",
-                    row.month
+                    "The carry choice for {} ({}) only applies when combining budgets.",
+                    row.month, row.currency
                 )));
             }
             _ => {}
         }
     }
-    if let Some(extra) = choices
-        .iter()
-        .find(|choice| !conflict_months.contains(choice.month.as_str()))
-    {
+    if let Some(extra) = choices.iter().find(|choice| {
+        let currency = choice.currency.as_deref().unwrap_or(&default_currency);
+        !conflict_keys.contains(&(choice.month.as_str(), currency))
+    }) {
         return Ok(Some(format!(
-            "There is no overlapping budget for {} to resolve.",
-            extra.month
+            "There is no overlapping budget for {} ({}) to resolve.",
+            extra.month,
+            extra.currency.as_deref().unwrap_or(&default_currency)
         )));
     }
     Ok(None)
@@ -146,37 +168,47 @@ fn apply_budget_choices(
 ) -> Result<()> {
     let source_bytes = crate::id::parse_id_bytes(source)?;
     let destination_bytes = crate::id::parse_id_bytes(destination)?;
+    let default_currency = default_merge_currency(connection)?;
     let conflicts = budget_conflicts(connection, source, destination)?;
-    let by_month: BTreeMap<&str, &BudgetChoice> = choices
+    let by_key: BTreeMap<(&str, &str), &BudgetChoice> = choices
         .iter()
-        .map(|choice| (choice.month.as_str(), choice))
+        .map(|choice| {
+            (
+                (
+                    choice.month.as_str(),
+                    choice.currency.as_deref().unwrap_or(&default_currency),
+                ),
+                choice,
+            )
+        })
         .collect();
     connection.execute(
         "UPDATE budget SET category_id = ?2 \
           WHERE category_id = ?1 AND NOT EXISTS ( \
             SELECT 1 FROM budget destination \
-             WHERE destination.category_id = ?2 AND destination.month = budget.month)",
+             WHERE destination.category_id = ?2 AND destination.month = budget.month \
+               AND destination.currency = budget.currency)",
         rusqlite::params![source_bytes, destination_bytes],
     )?;
     for conflict in conflicts {
-        let choice = by_month
-            .get(conflict.month.as_str())
+        let choice = by_key
+            .get(&(conflict.month.as_str(), conflict.currency.as_str()))
             .expect("preflight resolved every budget conflict");
         match choice.choice {
             BudgetResolution::Source => {
                 connection.execute(
-                    "DELETE FROM budget WHERE category_id = ?1 AND month = ?2",
-                    rusqlite::params![destination_bytes, conflict.month.as_str()],
+                    "DELETE FROM budget WHERE category_id = ?1 AND month = ?2 AND currency = ?3",
+                    rusqlite::params![destination_bytes, conflict.month.as_str(), conflict.currency.as_str()],
                 )?;
                 connection.execute(
-                    "UPDATE budget SET category_id = ?2 WHERE category_id = ?1 AND month = ?3",
-                    rusqlite::params![source_bytes, destination_bytes, conflict.month.as_str()],
+                    "UPDATE budget SET category_id = ?2 WHERE category_id = ?1 AND month = ?3 AND currency = ?4",
+                    rusqlite::params![source_bytes, destination_bytes, conflict.month.as_str(), conflict.currency.as_str()],
                 )?;
             }
             BudgetResolution::Destination => {
                 connection.execute(
-                    "DELETE FROM budget WHERE category_id = ?1 AND month = ?2",
-                    rusqlite::params![source_bytes, conflict.month.as_str()],
+                    "DELETE FROM budget WHERE category_id = ?1 AND month = ?2 AND currency = ?3",
+                    rusqlite::params![source_bytes, conflict.month.as_str(), conflict.currency.as_str()],
                 )?;
             }
             BudgetResolution::Combine => {
@@ -187,12 +219,18 @@ fn apply_budget_choices(
                 let carry = choice.carry.unwrap_or(conflict.destination_carry);
                 connection.execute(
                     "UPDATE budget SET amount_minor = ?1, carry = ?2 \
-                      WHERE category_id = ?3 AND month = ?4",
-                    rusqlite::params![amount, i64::from(carry), destination_bytes, conflict.month],
+                      WHERE category_id = ?3 AND month = ?4 AND currency = ?5",
+                    rusqlite::params![
+                        amount,
+                        i64::from(carry),
+                        destination_bytes,
+                        conflict.month,
+                        conflict.currency
+                    ],
                 )?;
                 connection.execute(
-                    "DELETE FROM budget WHERE category_id = ?1 AND month = ?2",
-                    rusqlite::params![source_bytes, conflict.month.as_str()],
+                    "DELETE FROM budget WHERE category_id = ?1 AND month = ?2 AND currency = ?3",
+                    rusqlite::params![source_bytes, conflict.month.as_str(), conflict.currency.as_str()],
                 )?;
             }
         }
@@ -312,6 +350,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "type": "object", "required": ["month", "choice"], "additionalProperties": false,
               "properties": {
                 "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+                "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
                 "choice": { "type": "string", "enum": ["source", "destination", "combine"] },
                 "carry": { "type": "boolean" }
               }

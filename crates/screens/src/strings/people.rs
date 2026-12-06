@@ -94,6 +94,7 @@ catalog! {
     plain section_dates = ("Dates", "Dates");
     plain section_events = ("Events", "Events");
     plain section_notes = ("Notes", "Notes");
+    plain section_orgs = ("Organisations", "Organisations");
     plain section_photos = ("Photos", "Photos");
     plain section_payments = ("Payments", "Payments");
     plain section_workouts = ("Workouts", "Workouts");
@@ -117,15 +118,23 @@ catalog! {
     counted versions_summary = ("1 earlier version", "{n} earlier versions");
 
     plain field_name = ("Name", "Name");
+    plain field_full_name = ("Full name", "Full name");
+    plain field_prefix = ("Prefix", "Prefix");
     plain field_given = ("Given name", "Given name");
+    plain field_middle = ("Middle name", "Middle name");
     plain field_family = ("Family name", "Family name");
+    plain field_suffix = ("Suffix", "Suffix");
     plain field_phonetic = ("Pronunciation", "Pronunciation");
     plain field_form = ("Name form", "Name form");
     plain field_name_required = ("Enter a name", "Enter a name");
     plain field_role = ("Role", "Role");
+    plain field_department = ("Department", "Department");
     plain field_org = ("Organisation", "Organisation");
     plain field_nickname = ("Nickname", "Nickname");
     plain field_met = ("How you met", "How you met");
+    plain field_notes = ("Notes", "Notes");
+    plain field_more = ("More details", "More details");
+    plain field_more_hint = ("Prefix, middle, suffix, department, notes", "Prefix, middle, suffix, department, notes");
     plain field_cadence = ("Reach out every", "Reach out every");
     plain cadence_never = ("Never", "Never");
     counted cadence_option = ("1 day", "{n} days");

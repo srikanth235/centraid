@@ -192,6 +192,48 @@ impl Vault {
         crate::index::merge(&self.connection())
     }
 
+    /// Compact redundant older revisions into bounded keyframes for at most `limit` entities
+    /// starting after `after`, preserving the newest window, keyframe checkpoints, and elided
+    /// note-body anchors under `secure_delete = ON` without running `VACUUM`.
+    ///
+    /// # Errors
+    /// A database error.
+    pub fn compact_revisions_step(
+        &self,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<crate::history::CompactedRevisions> {
+        let should_run = self.read(|connection| {
+            crate::history::has_compactable(connection, crate::history::DEFAULT_KEEP_RECENT)
+        })?;
+        if !should_run {
+            return Ok(crate::history::CompactedRevisions {
+                compacted: 0,
+                released_blobs: Vec::new(),
+                next: None,
+            });
+        }
+        let outcome = self.commit(|tx| {
+            tx.set_producer("history.compact");
+            crate::history::compact_step(
+                tx,
+                after,
+                limit,
+                crate::history::DEFAULT_KEEP_RECENT,
+                crate::history::DEFAULT_KEYFRAME_STRIDE,
+            )
+        })?;
+        Ok(outcome.value)
+    }
+
+    /// Run one bounded batch of keyframe revision compaction from the beginning.
+    ///
+    /// # Errors
+    /// A database error.
+    pub fn compact_revisions(&self, limit: usize) -> Result<crate::history::CompactedRevisions> {
+        self.compact_revisions_step(None, limit)
+    }
+
     fn executed(outcome: &crate::commands::CommandOutcome, what: &str) -> Result<()> {
         if outcome.status == CommandStatus::Executed {
             return Ok(());

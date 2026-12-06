@@ -32,11 +32,13 @@ pub const EARLIER_APPLICATION_ID: i64 = 0x4345_4e31;
 
 /// The digest of the schema this build founds: see [`schema_digest`]. Updated with every change
 /// to the baseline, and held to the founded file by a test.
-pub const SCHEMA_DIGEST: &str = "1b28945d73a3a874549b2c53cdccd5494d56fdf9cac4fdf812fe594b310740d9";
+pub const SCHEMA_DIGEST: &str = "1e5882a51448f689cbca7b66af19838bc4f0d3f711e166417493c52bd347a3d9";
 
 /// BLAKE3, in hex, over the file's canonical structural metadata:
-/// - each table's columns (`PRAGMA table_xinfo`), foreign keys (`PRAGMA foreign_key_list`), and
-///   indexes (`PRAGMA index_list` + `PRAGMA index_xinfo`), in canonical sorted order;
+/// - each table's columns (`PRAGMA table_xinfo`), foreign keys (`PRAGMA foreign_key_list`),
+///   table options (`STRICT`, `WITHOUT ROWID`), normalized `CHECK (...)` constraints, and
+///   indexes (`PRAGMA index_list` + `PRAGMA index_xinfo` + partial `WHERE` predicates), in canonical
+///   sorted order;
 /// - each trigger and view's type, name, table name, and comment-free whitespace-collapsed SQL.
 ///
 /// Hashing structural metadata rather than raw `CREATE TABLE` DDL ensures an `ALTER TABLE ADD
@@ -59,26 +61,32 @@ pub fn schema_digest(connection: &Connection) -> rusqlite::Result<String> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
+    let index_sqls: std::collections::HashMap<&str, &str> = rows
+        .iter()
+        .filter(|(kind, _, _, _)| kind == "index")
+        .map(|(_, name, _, sql)| (name.as_str(), sql.as_str()))
+        .collect();
+
     let mut hasher = blake3::Hasher::new();
-    for (kind, name, table, sql) in rows {
-        if name.starts_with("sqlite_") || crate::log::guard::is_fts_shadow(&name) {
+    for (kind, name, table, sql) in &rows {
+        if name.starts_with("sqlite_") || crate::log::guard::is_fts_shadow(name) {
             continue;
         }
         match kind.as_str() {
             "table" => {
-                hash_parts(&mut hasher, &["table", &name]);
-                hash_table_structure(connection, &name, &mut hasher)?;
+                hash_parts(&mut hasher, &["table", name]);
+                hash_table_structure(connection, name, sql, &index_sqls, &mut hasher)?;
             }
             "trigger" | "view" => {
                 hash_parts(
                     &mut hasher,
-                    &[kind.as_str(), &name, &table, &normalised(&sql)],
+                    &[kind.as_str(), name, table, &normalised(sql)],
                 );
             }
             // Indexes are hashed structurally under their owning table via PRAGMA index_list.
             "index" => {}
             other => {
-                hash_parts(&mut hasher, &[other, &name, &table, &normalised(&sql)]);
+                hash_parts(&mut hasher, &[other, name, table, &normalised(sql)]);
             }
         }
     }
@@ -96,6 +104,8 @@ fn hash_parts(hasher: &mut blake3::Hasher, parts: &[&str]) {
 fn hash_table_structure(
     connection: &Connection,
     table: &str,
+    table_sql: &str,
+    index_sqls: &std::collections::HashMap<&str, &str>,
     hasher: &mut blake3::Hasher,
 ) -> rusqlite::Result<()> {
     let quoted = crate::log::quoted(table);
@@ -206,7 +216,7 @@ fn hash_table_structure(
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut canonical_idxs: Vec<(String, i64, String, i64, String)> = Vec::new();
+    let mut canonical_idxs: Vec<(String, i64, String, i64, String, String)> = Vec::new();
     for (idx_name, unique, origin, partial) in idx_list {
         let idx_quoted = crate::log::quoted(&idx_name);
         let mut xinfo_stmt = connection.prepare(&format!("PRAGMA index_xinfo({idx_quoted})"))?;
@@ -227,15 +237,23 @@ fn hash_table_structure(
             .map(|(_, col, desc, coll, key)| format!("{col}:{desc}:{coll}:{key}"))
             .collect::<Vec<_>>()
             .join(",");
+        let where_clause = if partial != 0 {
+            index_sqls
+                .get(idx_name.as_str())
+                .map(|sql| partial_index_where(sql))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         let key_name = if idx_name.starts_with("sqlite_autoindex_") {
             "_auto".to_owned()
         } else {
             idx_name
         };
-        canonical_idxs.push((key_name, unique, origin, partial, xcols_str));
+        canonical_idxs.push((key_name, unique, origin, partial, xcols_str, where_clause));
     }
     canonical_idxs.sort();
-    for (idx_name, unique, origin, partial, xcols_str) in canonical_idxs {
+    for (idx_name, unique, origin, partial, xcols_str, where_clause) in canonical_idxs {
         hash_parts(
             hasher,
             &[
@@ -245,11 +263,157 @@ fn hash_table_structure(
                 &origin,
                 &partial.to_string(),
                 &xcols_str,
+                &where_clause,
             ],
         );
     }
 
+    // 4. Table options (STRICT, WITHOUT ROWID) and normalized CHECK constraints.
+    let norm_sql = normalised(table_sql);
+    let (is_strict, is_without_rowid) = table_options(&norm_sql);
+    if is_strict {
+        hash_parts(hasher, &["opt", "strict"]);
+    }
+    if is_without_rowid {
+        hash_parts(hasher, &["opt", "without_rowid"]);
+    }
+    for clause in check_constraints(&norm_sql) {
+        hash_parts(hasher, &["check", &clause]);
+    }
+
     Ok(())
+}
+
+fn skip_quoted(bytes: &[u8], i: usize) -> Option<usize> {
+    let delim = bytes[i];
+    let close = match delim {
+        b'\'' | b'"' | b'`' => delim,
+        b'[' => b']',
+        _ => return None,
+    };
+    let mut j = i + 1;
+    while j < bytes.len() {
+        if bytes[j] == close {
+            if delim != b'[' && j + 1 < bytes.len() && bytes[j + 1] == close {
+                j += 2;
+                continue;
+            }
+            return Some(j + 1);
+        }
+        j += 1;
+    }
+    Some(bytes.len())
+}
+
+fn is_ident_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+fn table_options(norm_sql: &str) -> (bool, bool) {
+    let bytes = norm_sql.as_bytes();
+    let mut i = 0;
+    let mut last_close = None;
+    while i < bytes.len() {
+        if let Some(next) = skip_quoted(bytes, i) {
+            i = next;
+            continue;
+        }
+        if bytes[i] == b')' {
+            last_close = Some(i);
+        }
+        i += 1;
+    }
+    let Some(end) = last_close else {
+        return (false, false);
+    };
+    let tail = norm_sql[end + 1..].to_ascii_uppercase();
+    let words: Vec<&str> = tail
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let strict = words.contains(&"STRICT");
+    let without_rowid = words.windows(2).any(|w| w == ["WITHOUT", "ROWID"]);
+    (strict, without_rowid)
+}
+
+fn check_constraints(norm_sql: &str) -> Vec<String> {
+    let bytes = norm_sql.as_bytes();
+    let mut checks = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(next) = skip_quoted(bytes, i) {
+            i = next;
+            continue;
+        }
+        if i + 5 <= bytes.len()
+            && norm_sql[i..i + 5].eq_ignore_ascii_case("CHECK")
+            && (i == 0 || !is_ident_byte(bytes[i - 1]))
+            && (i + 5 == bytes.len() || !is_ident_byte(bytes[i + 5]))
+        {
+            let mut j = i + 5;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'(' {
+                let start = j + 1;
+                j += 1;
+                let mut depth = 1usize;
+                while j < bytes.len() && depth > 0 {
+                    if let Some(next) = skip_quoted(bytes, j) {
+                        j = next;
+                        continue;
+                    }
+                    match bytes[j] {
+                        b'(' => depth += 1,
+                        b')' => depth -= 1,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if depth == 0 {
+                    checks.push(norm_sql[start..j - 1].trim().to_owned());
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    checks.sort();
+    checks
+}
+
+fn partial_index_where(idx_sql: &str) -> String {
+    let norm = normalised(idx_sql);
+    let bytes = norm.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(next) = skip_quoted(bytes, i) {
+            i = next;
+            continue;
+        }
+        match bytes[i] {
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            _ if depth == 0
+                && i + 5 <= bytes.len()
+                && norm[i..i + 5].eq_ignore_ascii_case("WHERE")
+                && (i == 0 || !is_ident_byte(bytes[i - 1]))
+                && (i + 5 == bytes.len() || !is_ident_byte(bytes[i + 5])) =>
+            {
+                return norm[i + 5..].trim().to_owned();
+            }
+            _ => i += 1,
+        }
+    }
+    String::new()
 }
 
 /// The statement without its comments, whitespace collapsed to single spaces. A quoted string is
@@ -319,8 +483,8 @@ mod tests {
         let fresh = Connection::open_in_memory().expect("in-memory db");
         fresh
             .execute_batch(
-                "CREATE TABLE t (a TEXT PRIMARY KEY, b INTEGER NOT NULL DEFAULT 0) STRICT;
-                 CREATE INDEX t_b ON t(b);",
+                "CREATE TABLE t (a TEXT PRIMARY KEY, b INTEGER NOT NULL DEFAULT 0 CHECK (b >= 0)) STRICT;
+                 CREATE INDEX t_b ON t(b) WHERE b > 0;",
             )
             .expect("fresh");
 
@@ -328,8 +492,8 @@ mod tests {
         altered
             .execute_batch(
                 "CREATE TABLE t (a TEXT PRIMARY KEY) STRICT;
-                 ALTER TABLE t ADD COLUMN b INTEGER NOT NULL DEFAULT 0;
-                 CREATE INDEX t_b ON t(b);",
+                 ALTER TABLE t ADD COLUMN b INTEGER NOT NULL DEFAULT 0 CHECK (b >= 0);
+                 CREATE INDEX t_b ON t(b) WHERE b > 0;",
             )
             .expect("altered");
 
@@ -337,6 +501,44 @@ mod tests {
             schema_digest(&fresh).expect("fresh digest"),
             schema_digest(&altered).expect("altered digest")
         );
+    }
+
+    #[test]
+    fn schema_digest_captures_check_constraints_table_options_and_partial_where() {
+        let base = Connection::open_in_memory().expect("in-memory db");
+        base.execute_batch(
+            "CREATE TABLE t (id TEXT PRIMARY KEY, n INTEGER NOT NULL CHECK (n >= 0)) STRICT;
+             CREATE INDEX t_n ON t(n) WHERE n > 0;",
+        )
+        .expect("base");
+        let d_base = schema_digest(&base).expect("base digest");
+
+        let diff_check = Connection::open_in_memory().expect("in-memory db");
+        diff_check
+            .execute_batch(
+                "CREATE TABLE t (id TEXT PRIMARY KEY, n INTEGER NOT NULL CHECK (n >= 1)) STRICT;
+                 CREATE INDEX t_n ON t(n) WHERE n > 0;",
+            )
+            .expect("diff_check");
+        assert_ne!(d_base, schema_digest(&diff_check).expect("diff check"));
+
+        let no_strict = Connection::open_in_memory().expect("in-memory db");
+        no_strict
+            .execute_batch(
+                "CREATE TABLE t (id TEXT PRIMARY KEY, n INTEGER NOT NULL CHECK (n >= 0));
+                 CREATE INDEX t_n ON t(n) WHERE n > 0;",
+            )
+            .expect("no_strict");
+        assert_ne!(d_base, schema_digest(&no_strict).expect("no strict"));
+
+        let diff_where = Connection::open_in_memory().expect("in-memory db");
+        diff_where
+            .execute_batch(
+                "CREATE TABLE t (id TEXT PRIMARY KEY, n INTEGER NOT NULL CHECK (n >= 0)) STRICT;
+                 CREATE INDEX t_n ON t(n) WHERE n > 10;",
+            )
+            .expect("diff_where");
+        assert_ne!(d_base, schema_digest(&diff_where).expect("diff where"));
     }
 
     #[test]

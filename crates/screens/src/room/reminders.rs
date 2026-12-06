@@ -2555,6 +2555,14 @@ impl RoomScreen for TaskDetailRoom {
                     .into_block(),
             );
         }
+        if let Some(place) = format_task_location(&task) {
+            when.push(
+                blocks::still_row(&mut b.sel, "when/location", &words::fact_location(EN))
+                    .trailing(&place, wire::RoomTone::Neutral)
+                    .mark(blocks::glyph_mark("MapPin", "slate"))
+                    .into_block(),
+            );
+        }
         content.push(
             blocks::section(
                 &mut b.sel,
@@ -2888,6 +2896,29 @@ fn priority_label(p: i64) -> String {
     }
 }
 
+fn format_task_location(task: &centraid_domain::apps::reminders::TaskDetail) -> Option<String> {
+    let name = task
+        .location_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            let (lat, lon) = (task.location_lat?, task.location_lon?);
+            Some(format!("{lat:.4}, {lon:.4}"))
+        })?;
+    let mut parts = vec![name];
+    match task.location_proximity.as_deref() {
+        Some("enter") => parts.push(words::proximity_enter(EN)),
+        Some("leave") => parts.push(words::proximity_leave(EN)),
+        _ => {}
+    }
+    if let Some(radius) = task.location_radius_m.filter(|r| *r > 0.0) {
+        parts.push(format!("{} m", radius.round() as i64));
+    }
+    Some(parts.join(" · "))
+}
+
 fn extract_typed_date(
     title: &str,
     today: &str,
@@ -3210,6 +3241,9 @@ struct TaskForm {
     alert2: String,
     loaded_alerts: Vec<String>,
     more: bool,
+    location_proximity: String,
+    loaded_location: (String, String, String, String, String),
+    location_error: Option<String>,
     parent_lists_after: Option<String>,
     parent_lists_previous: Vec<Option<String>>,
     parent_lists_next: Option<String>,
@@ -3242,6 +3276,9 @@ impl TaskForm {
             alert2: "none".to_owned(),
             loaded_alerts: Vec::new(),
             more: false,
+            location_proximity: String::new(),
+            loaded_location: Default::default(),
+            location_error: None,
             parent_lists_after: None,
             parent_lists_previous: Vec::new(),
             parent_lists_next: None,
@@ -3249,7 +3286,16 @@ impl TaskForm {
     }
 
     fn values(&self, fields: &super::field::Fields) -> Vec<String> {
-        let mut values = fields.values(&["title", "due", "url", "notes"]);
+        let mut values = fields.values(&[
+            "title",
+            "due",
+            "url",
+            "notes",
+            "location_name",
+            "location_lat",
+            "location_lon",
+            "location_radius_m",
+        ]);
         values.extend([
             self.priority.clone(),
             self.parent_id.clone().unwrap_or_default(),
@@ -3257,6 +3303,7 @@ impl TaskForm {
             self.repeat.clone(),
             self.alert.clone(),
             self.alert2.clone(),
+            self.location_proximity.clone(),
         ]);
         values
     }
@@ -3325,7 +3372,36 @@ impl TaskForm {
         self.alert = leads.next().unwrap_or_else(|| "none".to_owned());
         self.alert2 = leads.next().unwrap_or_else(|| "none".to_owned());
         self.loaded_alerts = alerts.iter().map(|a| a.offset_min.to_string()).collect();
-        self.more = task.priority > 0 || task.url.as_deref().is_some_and(|u| !u.is_empty());
+        let loc_name = task.location_name.as_deref().unwrap_or("");
+        let loc_lat = task
+            .location_lat
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        let loc_lon = task
+            .location_lon
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        let loc_radius = task
+            .location_radius_m
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        b.ui.fields.get_or("location_name", loc_name);
+        b.ui.fields.get_or("location_lat", &loc_lat);
+        b.ui.fields.get_or("location_lon", &loc_lon);
+        b.ui.fields.get_or("location_radius_m", &loc_radius);
+        self.location_proximity = task.location_proximity.clone().unwrap_or_default();
+        self.loaded_location = (
+            loc_name.to_owned(),
+            loc_lat,
+            loc_lon,
+            loc_radius,
+            self.location_proximity.clone(),
+        );
+        self.more = task.priority > 0
+            || task.url.as_deref().is_some_and(|u| !u.is_empty())
+            || !loc_name.is_empty()
+            || task.location_lat.is_some()
+            || task.location_lon.is_some();
         let in_list = match &task.parent_id {
             Some(pid) => b
                 .run(&entity_reads::META_BY_ID, &Args::new().text("id", pid))
@@ -3524,6 +3600,84 @@ impl TaskForm {
                 payload.insert(key.to_owned(), Value::Null);
             }
         }
+        let loc_name = e.ui.fields.value("location_name").unwrap_or("").trim().to_owned();
+        let loc_lat_s = e.ui.fields.value("location_lat").unwrap_or("").trim().to_owned();
+        let loc_lon_s = e.ui.fields.value("location_lon").unwrap_or("").trim().to_owned();
+        let loc_radius_s = e
+            .ui
+            .fields
+            .value("location_radius_m")
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        let loc_state = (
+            loc_name.clone(),
+            loc_lat_s.clone(),
+            loc_lon_s.clone(),
+            loc_radius_s.clone(),
+            self.location_proximity.clone(),
+        );
+        if loc_state != self.loaded_location {
+            if loc_lat_s.is_empty() != loc_lon_s.is_empty() {
+                self.location_error = Some(words::location_coords_pair(EN));
+                return None;
+            }
+            let lat = if loc_lat_s.is_empty() {
+                None
+            } else if let Some(v) = loc_lat_s.parse::<f64>().ok().filter(|v| v.is_finite()) {
+                Some(v)
+            } else {
+                self.location_error = Some(words::location_invalid_number(EN));
+                return None;
+            };
+            let lon = if loc_lon_s.is_empty() {
+                None
+            } else if let Some(v) = loc_lon_s.parse::<f64>().ok().filter(|v| v.is_finite()) {
+                Some(v)
+            } else {
+                self.location_error = Some(words::location_invalid_number(EN));
+                return None;
+            };
+            let radius = if loc_radius_s.is_empty() {
+                None
+            } else if let Some(v) = loc_radius_s.parse::<f64>().ok().filter(|v| v.is_finite()) {
+                if v <= 0.0 {
+                    self.location_error = Some(words::location_radius_positive(EN));
+                    return None;
+                }
+                Some(v)
+            } else {
+                self.location_error = Some(words::location_invalid_number(EN));
+                return None;
+            };
+            if (radius.is_some() || !self.location_proximity.is_empty()) && lat.is_none() {
+                self.location_error = Some(words::location_coords_required(EN));
+                return None;
+            }
+            self.location_error = None;
+            payload.insert(
+                "location_name".to_owned(),
+                if loc_name.is_empty() {
+                    Value::Null
+                } else {
+                    Value::String(loc_name)
+                },
+            );
+            payload.insert("location_lat".to_owned(), lat.map_or(Value::Null, |v| json!(v)));
+            payload.insert("location_lon".to_owned(), lon.map_or(Value::Null, |v| json!(v)));
+            payload.insert(
+                "location_radius_m".to_owned(),
+                radius.map_or(Value::Null, |v| json!(v)),
+            );
+            payload.insert(
+                "location_proximity".to_owned(),
+                if self.location_proximity.is_empty() {
+                    Value::Null
+                } else {
+                    Value::String(self.location_proximity.clone())
+                },
+            );
+        }
         Some(payload)
     }
 }
@@ -3703,6 +3857,81 @@ impl RoomScreen for TaskForm {
                 )
                 .build(),
             );
+            let mut loc_name_field = form::text(
+                &mut b.sel,
+                &mut b.ui.fields,
+                "location_name",
+                &words::field_location_name(EN),
+                wire::RoomTextKind::Line,
+                "",
+                MAX_TEXT,
+            );
+            if let Some(err) = &self.location_error {
+                loc_name_field = loc_name_field.error(err);
+            }
+            fields.push(loc_name_field.build());
+            fields.push(
+                form::text(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    "location_lat",
+                    &words::field_location_lat(EN),
+                    wire::RoomTextKind::Line,
+                    "",
+                    32,
+                )
+                .build(),
+            );
+            fields.push(
+                form::text(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    "location_lon",
+                    &words::field_location_lon(EN),
+                    wire::RoomTextKind::Line,
+                    "",
+                    32,
+                )
+                .build(),
+            );
+            fields.push(
+                form::text(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    "location_radius_m",
+                    &words::field_location_radius(EN),
+                    wire::RoomTextKind::Line,
+                    "",
+                    32,
+                )
+                .build(),
+            );
+            fields.push(
+                form::choice(
+                    &mut b.sel,
+                    "location_proximity",
+                    &words::field_location_proximity(EN),
+                    wire::RoomChoiceStyle::Segmented,
+                    vec![
+                        blocks::option(
+                            "",
+                            &words::proximity_none(EN),
+                            self.location_proximity.is_empty(),
+                        ),
+                        blocks::option(
+                            "enter",
+                            &words::proximity_enter(EN),
+                            self.location_proximity == "enter",
+                        ),
+                        blocks::option(
+                            "leave",
+                            &words::proximity_leave(EN),
+                            self.location_proximity == "leave",
+                        ),
+                    ],
+                )
+                .build(),
+            );
         }
 
         let dirty = self.is_dirty(&b.ui.fields);
@@ -3843,12 +4072,16 @@ impl RoomScreen for TaskForm {
                 }
                 Outcome::default()
             }
-            "parent_id" | "priority" | "repeat" | "alert" | "alert2" => {
+            "parent_id" | "priority" | "repeat" | "alert" | "alert2" | "location_proximity" => {
                 if let Input::Option(opt) = input {
                     match tag {
                         "parent_id" => self.parent_id = (!opt.is_empty()).then(|| opt.clone()),
                         "priority" => opt.clone_into(&mut self.priority),
                         "repeat" => opt.clone_into(&mut self.repeat),
+                        "location_proximity" => {
+                            self.location_error = None;
+                            opt.clone_into(&mut self.location_proximity);
+                        }
                         "alert" => {
                             opt.clone_into(&mut self.alert);
                             if opt == "none" {
@@ -3941,7 +4174,15 @@ impl RoomScreen for TaskForm {
                     ..Outcome::default()
                 }
             }
-            _ => Outcome::default(),
+            _ => {
+                if matches!(
+                    tag,
+                    "location_name" | "location_lat" | "location_lon" | "location_radius_m"
+                ) {
+                    self.location_error = None;
+                }
+                Outcome::default()
+            }
         }
     }
 }

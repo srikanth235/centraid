@@ -83,6 +83,7 @@ pub struct WorkoutSummary {
     pub type_title: String,
     pub starts: String,
     pub ends: Option<String>,
+    pub offset_min: Option<i64>,
     pub moving_s: Option<i64>,
     pub distance_m: Option<f64>,
     pub energy_kcal: Option<f64>,
@@ -100,6 +101,7 @@ impl WorkoutSummary {
             type_title: row.get("type_title")?,
             starts: instant(row, "starts")?,
             ends: opt_instant(row, "ends")?,
+            offset_min: row.get("offset_min")?,
             moving_s: row.get("moving_s")?,
             distance_m: row.get("distance_m")?,
             energy_kcal: row.get("energy_kcal")?,
@@ -117,6 +119,7 @@ pub struct WorkoutDetail {
     pub type_id: String,
     pub starts: String,
     pub ends: Option<String>,
+    pub offset_min: Option<i64>,
     pub place_id: Option<String>,
     pub recorded_by: Option<String>,
     pub moving_s: Option<i64>,
@@ -139,6 +142,7 @@ impl WorkoutDetail {
             type_id: id(row, "type_id")?,
             starts: instant(row, "starts")?,
             ends: opt_instant(row, "ends")?,
+            offset_min: row.get("offset_min")?,
             place_id: opt_id(row, "place_id")?,
             recorded_by: row.get("recorded_by")?,
             moving_s: row.get("moving_s")?,
@@ -160,6 +164,8 @@ pub struct ReadingRow {
     pub id: String,
     pub metric: String,
     pub at: String,
+    pub offset_min: Option<i64>,
+    pub sleep_on: Option<String>,
     pub value: f64,
     pub value2: Option<f64>,
     pub context: Option<String>,
@@ -172,6 +178,8 @@ impl ReadingRow {
             id: id(row, "id")?,
             metric: row.get("metric")?,
             at: instant(row, "at")?,
+            offset_min: row.get("offset_min")?,
+            sleep_on: row.get("sleep_on")?,
             value: row.get("value")?,
             value2: row.get("value2")?,
             context: row.get("context")?,
@@ -186,6 +194,8 @@ pub struct ReadingDetail {
     pub person_id: String,
     pub metric: String,
     pub at: String,
+    pub offset_min: Option<i64>,
+    pub sleep_on: Option<String>,
     pub value: f64,
     pub value2: Option<f64>,
     pub context: Option<String>,
@@ -203,6 +213,8 @@ impl ReadingDetail {
             person_id: id(row, "person_id")?,
             metric: row.get("metric")?,
             at: instant(row, "at")?,
+            offset_min: row.get("offset_min")?,
+            sleep_on: row.get("sleep_on")?,
             value: row.get("value")?,
             value2: row.get("value2")?,
             context: row.get("context")?,
@@ -311,7 +323,7 @@ pub const WORKOUTS: Read<WorkoutSummary> = read(
     ReadDecl {
         name: "health.workouts",
         shape: Shape::PagedList,
-        sql: "SELECT w.id, e.title, w.type_id, te.title AS type_title, w.starts, w.ends, \
+        sql: "SELECT w.id, e.title, w.type_id, te.title AS type_title, w.starts, w.ends, w.offset_min, \
                      w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, e.starred_at \
               FROM workout w INDEXED BY workout_by_start \
               JOIN entity e ON e.id = w.id \
@@ -331,7 +343,7 @@ pub const WORKOUTS_IN_RANGE: Read<WorkoutSummary> = read(
     ReadDecl {
         name: "health.workouts_in_range",
         shape: Shape::PagedList,
-        sql: "SELECT w.id, e.title, w.type_id, te.title AS type_title, w.starts, w.ends, \
+        sql: "SELECT w.id, e.title, w.type_id, te.title AS type_title, w.starts, w.ends, w.offset_min, \
                      w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, e.starred_at \
               FROM workout w INDEXED BY workout_by_start \
               JOIN entity e ON e.id = w.id \
@@ -355,7 +367,7 @@ pub const WORKOUT_BY_ID: Read<WorkoutDetail> = read(
     ReadDecl {
         name: "health.workout_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT workout.id, entity.title, workout.type_id, workout.starts, workout.ends, \
+        sql: "SELECT workout.id, entity.title, workout.type_id, workout.starts, workout.ends, workout.offset_min, \
                      workout.place_id, workout.recorded_by, workout.moving_s, workout.distance_m, \
                      workout.energy_kcal, workout.heart_bpm, workout.climb_m, workout.notes, \
                      entity.starred_at, entity.arrived_via, entity.arrived_label, entity.updated_at \
@@ -374,7 +386,7 @@ pub const READINGS_BY_METRIC: Read<ReadingRow> = read(
     ReadDecl {
         name: "health.readings_by_metric",
         shape: Shape::PagedList,
-        sql: "SELECT r.id, r.metric, r.at, r.value, r.value2, r.context, hm.unit \
+        sql: "SELECT r.id, r.metric, r.at, r.offset_min, r.sleep_on, r.value, r.value2, r.context, hm.unit \
               FROM reading r INDEXED BY reading_by_person \
               JOIN entity e ON e.id = r.id \
               JOIN health_metric hm ON hm.code = r.metric \
@@ -394,8 +406,8 @@ pub const READING_BY_ID: Read<ReadingDetail> = read(
     ReadDecl {
         name: "health.reading_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT reading.id, reading.person_id, reading.metric, reading.at, reading.value, \
-                     reading.value2, reading.context, health_metric.unit, health_metric.has_value2, \
+        sql: "SELECT reading.id, reading.person_id, reading.metric, reading.at, reading.offset_min, reading.sleep_on, \
+                     reading.value, reading.value2, reading.context, health_metric.unit, health_metric.has_value2, \
                      entity.arrived_via, entity.arrived_label, entity.updated_at \
               FROM reading \
               JOIN entity ON entity.id = reading.id \

@@ -2224,19 +2224,35 @@ impl RoomScreen for DocDetail {
             ));
         }
         content.push(blocks::inline_facts(facts));
+        let mut detail_facts = Vec::new();
         if text_doc {
             let format = if markdown {
                 words::format_markdown(EN)
             } else {
                 words::format_text(EN)
             };
+            detail_facts.push(blocks::fact(
+                &words::fact_format(EN),
+                &format,
+                wire::RoomFactKind::Text,
+            ));
+        }
+        if let Some(created) = doc
+            .file_created_at
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            detail_facts.push(blocks::fact(
+                &words::fact_created(EN),
+                &when(b.door, created),
+                wire::RoomFactKind::Text,
+            ));
+        }
+        if !detail_facts.is_empty() {
             content.push(
                 blocks::section(&mut b.sel, "section/details", &words::section_details(EN))
-                    .block(blocks::facts(vec![blocks::fact(
-                        &words::fact_format(EN),
-                        &format,
-                        wire::RoomFactKind::Text,
-                    )]))
+                    .block(blocks::facts(detail_facts))
                     .into_block(),
             );
         }

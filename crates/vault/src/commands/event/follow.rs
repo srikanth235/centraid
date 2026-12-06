@@ -2,11 +2,12 @@
 //! derives from it (`settle`), and the fields that are rows of their own: a series' one-day
 //! overrides (`overrides`) and an event's alerts (`reminders`). The guests are `guests.rs`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value as Json, json};
 
+use crate::commands::follow::Child;
 use crate::commands::{CommandCtx, reminder};
 use crate::error::Result;
 use crate::time::recurrence::Semantics;
@@ -415,6 +416,21 @@ pub(crate) fn shape(
     _: &CommandCtx<'_, '_>,
     fields: &mut serde_json::Map<String, Json>,
 ) -> std::result::Result<(), String> {
+    if let Some(busy) = fields.remove("busy")
+        && !fields.contains_key("availability")
+    {
+        let availability = match busy {
+            Json::Bool(true) => "busy",
+            Json::Bool(false) => "free",
+            Json::Number(ref n) if n.as_i64() == Some(1) => "busy",
+            Json::Number(ref n) if n.as_i64() == Some(0) => "free",
+            _ => return Err("busy must be a boolean or 0/1".to_owned()),
+        };
+        fields.insert(
+            "availability".to_owned(),
+            Json::String(availability.to_owned()),
+        );
+    }
     if let Some(alerts) = fields.get("reminders") {
         let alerts = alerts_canon(alerts)?;
         fields.insert("reminders".to_owned(), alerts);
@@ -424,6 +440,94 @@ pub(crate) fn shape(
         && words.trim().is_empty()
     {
         fields.insert("location".to_owned(), Json::Null);
+    }
+    if let Some(structured) = fields.remove("structured_location") {
+        match structured {
+            Json::Null => {}
+            Json::Object(obj) => {
+                if let Some(name) = obj
+                    .get("title")
+                    .or_else(|| obj.get("name"))
+                    .and_then(Json::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && fields.get("location").is_none_or(Json::is_null)
+                {
+                    fields.insert("location".to_owned(), Json::String(name.to_owned()));
+                }
+                let raw_lat = obj.get("lat").filter(|v| !v.is_null());
+                let raw_lon = obj.get("lon").filter(|v| !v.is_null());
+                if raw_lat.is_some() != raw_lon.is_some() {
+                    return Err(
+                        "structured_location coordinates require both lat and lon".to_owned(),
+                    );
+                }
+                if let (Some(lat_v), Some(lon_v)) = (raw_lat, raw_lon) {
+                    let lat = lat_v
+                        .as_f64()
+                        .filter(|v| v.is_finite() && (-90.0..=90.0).contains(v))
+                        .ok_or_else(|| "lat must be between -90 and 90".to_owned())?;
+                    let lon = lon_v
+                        .as_f64()
+                        .filter(|v| v.is_finite() && (-180.0..=180.0).contains(v))
+                        .ok_or_else(|| "lon must be between -180 and 180".to_owned())?;
+                    fields.entry("lat".to_owned()).or_insert_with(|| json!(lat));
+                    fields.entry("lon".to_owned()).or_insert_with(|| json!(lon));
+                }
+            }
+            _ => return Err("structured_location must be an object".to_owned()),
+        }
+    }
+    if fields.contains_key("lat") || fields.contains_key("lon") {
+        let lat = fields.get("lat").filter(|v| !v.is_null());
+        let lon = fields.get("lon").filter(|v| !v.is_null());
+        if lat.is_some() != lon.is_some() {
+            return Err("lat and lon must be provided together".to_owned());
+        }
+        if let (Some(lat_v), Some(lon_v)) = (lat, lon) {
+            if !lat_v
+                .as_f64()
+                .is_some_and(|v| v.is_finite() && (-90.0..=90.0).contains(&v))
+            {
+                return Err("lat must be between -90 and 90".to_owned());
+            }
+            if !lon_v
+                .as_f64()
+                .is_some_and(|v| v.is_finite() && (-180.0..=180.0).contains(&v))
+            {
+                return Err("lon must be between -180 and 180".to_owned());
+            }
+        } else {
+            fields.entry("lat".to_owned()).or_insert(Json::Null);
+            fields.entry("lon".to_owned()).or_insert(Json::Null);
+        }
+    }
+    if let Some(status) = fields.get("status") {
+        let status = status.as_str().unwrap_or_default();
+        if !super::STATUSES.contains(&status) {
+            return Err(format!("“{status}” is not a status of an event"));
+        }
+    }
+    if let Some(travel_min) = fields.get("travel_min")
+        && !travel_min.is_null()
+        && travel_min.as_i64().is_none_or(|m| m < 0)
+    {
+        return Err("travel_min must be a non-negative integer".to_owned());
+    }
+    if let Some(conf) = fields.get("conference_url").cloned() {
+        match conf {
+            Json::Null => {}
+            Json::String(s) => {
+                let trimmed = s.trim();
+                let next = if trimmed.is_empty() {
+                    Json::Null
+                } else {
+                    Json::String(trimmed.to_owned())
+                };
+                fields.insert("conference_url".to_owned(), next);
+            }
+            _ => return Err("conference_url must be a string".to_owned()),
+        }
     }
     if !["starts", "ends", "timing", "zone"]
         .iter()
@@ -575,3 +679,195 @@ pub(crate) fn follow_home(
     )?;
     Ok(id)
 }
+
+// ---------------------------------------------------------------------------
+// Attachments (`event_attachment`), keyed by trimmed `url`
+// ---------------------------------------------------------------------------
+
+type AttachmentVal = (String, Option<String>, Option<String>);
+
+fn keyed_attachments(value: &Json) -> BTreeMap<String, AttachmentVal> {
+    let mut out = BTreeMap::new();
+    for item in value.as_array().into_iter().flatten() {
+        let Some(url) = item
+            .get("url")
+            .and_then(Json::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let clean = |key: &str| {
+            item.get(key)
+                .and_then(Json::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        out.entry(url.to_owned())
+            .or_insert_with(|| (url.to_owned(), clean("title"), clean("media_type")));
+    }
+    out
+}
+
+fn attachment_json((url, title, media_type): &AttachmentVal) -> Json {
+    let mut obj = serde_json::Map::new();
+    obj.insert("url".to_owned(), Json::String(url.clone()));
+    if let Some(title) = title {
+        obj.insert("title".to_owned(), Json::String(title.clone()));
+    }
+    if let Some(media_type) = media_type {
+        obj.insert("media_type".to_owned(), Json::String(media_type.clone()));
+    }
+    Json::Object(obj)
+}
+
+fn attachments_held(
+    connection: &Connection,
+    event_id: &str,
+) -> Result<BTreeMap<String, (String, AttachmentVal)>> {
+    let event_bytes = crate::id::parse_id_bytes(event_id)?;
+    let mut stmt = connection.prepare_cached(
+        "SELECT id, url, title, media_type FROM event_attachment
+          WHERE event_id = ?1 ORDER BY position ASC, id ASC",
+    )?;
+    let rows = stmt
+        .query_map([event_bytes], |row| {
+            Ok((
+                crate::id::get_id(row, 0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut out = BTreeMap::new();
+    for (id, url, title, media_type) in rows {
+        let trimmed = url.trim().to_owned();
+        out.entry(trimmed.clone())
+            .or_insert((id, (trimmed, title, media_type)));
+    }
+    Ok(out)
+}
+
+fn put_attachment(
+    ctx: &CommandCtx<'_, '_>,
+    event_id: &str,
+    row_id: Option<&str>,
+    wants: Option<&AttachmentVal>,
+) -> Result<bool> {
+    let connection = ctx.connection();
+    let event_bytes = crate::id::parse_id_bytes(event_id)?;
+    Ok(match (row_id, wants) {
+        (Some(id), None) => {
+            let id_bytes = crate::id::parse_id_bytes(id)?;
+            connection.execute("DELETE FROM event_attachment WHERE id = ?1", [id_bytes])? > 0
+        }
+        (Some(id), Some((url, title, media_type))) => {
+            let id_bytes = crate::id::parse_id_bytes(id)?;
+            connection.execute(
+                "UPDATE event_attachment SET url = ?2, title = ?3, media_type = ?4 WHERE id = ?1",
+                rusqlite::params![id_bytes, url, title, media_type],
+            )? > 0
+        }
+        (None, Some((url, title, media_type))) => {
+            let id_bytes = crate::id::parse_id_bytes(&ctx.next_id())?;
+            connection.execute(
+                "INSERT INTO event_attachment (id, event_id, url, title, media_type, position)
+                 VALUES (?1, ?2, ?3, ?4, ?5,
+                         (SELECT COALESCE(MAX(position), -1) + 1 FROM event_attachment WHERE event_id = ?2))",
+                rusqlite::params![id_bytes, event_bytes, url, title, media_type],
+            )? > 0
+        }
+        (None, None) => false,
+    })
+}
+
+pub(crate) fn attachments_read(connection: &Connection, id: &str) -> Result<Json> {
+    let event_bytes = crate::id::parse_id_bytes(id)?;
+    let mut stmt = connection.prepare_cached(
+        "SELECT url, title, media_type FROM event_attachment
+          WHERE event_id = ?1 ORDER BY position ASC, id ASC",
+    )?;
+    let list = stmt
+        .query_map([event_bytes], |row| {
+            let url: String = row.get(0)?;
+            let title: Option<String> = row.get(1)?;
+            let media_type: Option<String> = row.get(2)?;
+            Ok(attachment_json(&(url.trim().to_owned(), title, media_type)))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(attachments_canon(&Json::Array(list)))
+}
+
+pub(crate) fn attachments_canon(statement: &Json) -> Json {
+    Json::Array(
+        keyed_attachments(statement)
+            .values()
+            .map(attachment_json)
+            .collect(),
+    )
+}
+
+pub(crate) fn attachments_items(statement: &Json) -> BTreeMap<String, Json> {
+    keyed_attachments(statement)
+        .into_iter()
+        .map(|(key, val)| (key, attachment_json(&val)))
+        .collect()
+}
+
+pub(crate) fn attachments_merge(
+    ctx: &CommandCtx<'_, '_>,
+    id: &str,
+    stated: Option<&Json>,
+    new: &Json,
+) -> Result<bool> {
+    let (was, now) = (
+        stated.map(keyed_attachments).unwrap_or_default(),
+        keyed_attachments(new),
+    );
+    let held = attachments_held(ctx.connection(), id)?;
+    let keys: BTreeSet<&String> = was.keys().chain(now.keys()).chain(held.keys()).collect();
+    let mut changed = false;
+    for key in keys {
+        let (mine, said, wants) = (held.get(key), was.get(key), now.get(key));
+        let mine_val = mine.map(|(_, v)| v);
+        if mine_val != said || mine_val == wants {
+            continue;
+        }
+        changed |= put_attachment(ctx, id, mine.map(|(row_id, _)| row_id.as_str()), wants)?;
+    }
+    Ok(changed)
+}
+
+pub(crate) fn attachments_take(
+    ctx: &CommandCtx<'_, '_>,
+    id: &str,
+    item: Option<&str>,
+    stated: &Json,
+) -> Result<bool> {
+    let said = keyed_attachments(stated);
+    let held = attachments_held(ctx.connection(), id)?;
+    let keys: BTreeSet<&String> = said.keys().chain(held.keys()).collect();
+    let mut changed = false;
+    for key in keys {
+        if item.is_some_and(|item| item != key) {
+            continue;
+        }
+        let (mine, wants) = (held.get(key), said.get(key));
+        if mine.map(|(_, v)| v) != wants {
+            changed |= put_attachment(ctx, id, mine.map(|(row_id, _)| row_id.as_str()), wants)?;
+        }
+    }
+    Ok(changed)
+}
+
+pub const CHILD_ATTACHMENTS: Child = Child {
+    name: "attachments",
+    read: attachments_read,
+    canon: attachments_canon,
+    merge: attachments_merge,
+    items: Some(attachments_items),
+    take: attachments_take,
+    stamp: None,
+};

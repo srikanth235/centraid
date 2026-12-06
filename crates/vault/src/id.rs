@@ -308,6 +308,7 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
                 "id" | "person_id"
             )
             | ("event", "id" | "place_id")
+            | ("event_attachment", "id" | "event_id")
             | ("event_guest", "id" | "event_id" | "person_id")
             | ("reminder", "id" | "entity_id" | "date_id" | "field_id")
             | ("occurrence", "series_id" | "place_id")

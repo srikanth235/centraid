@@ -110,7 +110,8 @@ internal object FileFollowPaging {
                     }
                     pending.add(PendingDirectory(child.documentId, "$relativePath/", directory.depth + 1))
                 } else {
-                    files += FolderEntry(relativePath, child.documentId, name, child.mediaType, child.size, child.lastModified)
+                    val folderPath = directory.prefix.trimEnd('/')
+                    files += FolderEntry(relativePath, child.documentId, name, child.mediaType, child.size, child.lastModified, folderPath)
                     if (files.size > MAX_FILES) {
                         complete = false
                         return false
@@ -170,6 +171,7 @@ internal data class FolderEntry(
     val mediaType: String,
     val size: Long,
     val lastModified: Long,
+    val folderPath: String = "",
 )
 
 internal data class FolderWalk(

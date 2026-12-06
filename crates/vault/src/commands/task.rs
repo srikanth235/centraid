@@ -283,6 +283,11 @@ pub struct NewTask<'a> {
     pub reminders: Option<&'a [i64]>,
     /// A section of the list it is made in.
     pub section: Option<&'a str>,
+    pub location_name: Option<&'a str>,
+    pub location_lat: Option<f64>,
+    pub location_lon: Option<f64>,
+    pub location_radius_m: Option<f64>,
+    pub location_proximity: Option<&'a str>,
 }
 
 /// Found a task: the entity in its home, the kind row, its series when it repeats and its
@@ -329,11 +334,17 @@ pub fn found(ctx: &CommandCtx<'_, '_>, task: &NewTask<'_>) -> Result<String> {
             })
         })
         .transpose()?;
+    let location_name = task
+        .location_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     ctx.connection().execute(
         "INSERT INTO task (id, due, due_timing, zone, scheduled_on, description, priority,
-                           rule, anchor, series_id, position, url, status, done_at, section_id)
+                           rule, anchor, series_id, position, url, status, done_at, section_id,
+                           location_name, location_lat, location_lon, location_radius_m, location_proximity)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, 0), ?8, COALESCE(?9, 'scheduled'),
-                 ?10, ?11, ?12, CASE WHEN ?13 IS NULL THEN 'open' ELSE 'done' END, ?13, ?14)",
+                 ?10, ?11, ?12, CASE WHEN ?13 IS NULL THEN 'open' ELSE 'done' END, ?13, ?14,
+                 ?15, ?16, ?17, ?18, ?19)",
         rusqlite::params![
             crate::id::parse_id_bytes(&id)?,
             due.as_ref().map(|d| d.at.as_str()),
@@ -349,6 +360,11 @@ pub fn found(ctx: &CommandCtx<'_, '_>, task: &NewTask<'_>) -> Result<String> {
             task.url.map(str::trim),
             done_at_ms,
             crate::id::parse_opt_id_bytes(task.section)?,
+            location_name,
+            task.location_lat,
+            task.location_lon,
+            task.location_radius_m,
+            task.location_proximity,
         ],
     )?;
     let leads = match (task.reminders, &done_at_ms) {
@@ -381,13 +397,19 @@ struct Held {
     description: Option<String>,
     url: Option<String>,
     section_id: Option<String>,
+    location_name: Option<String>,
+    location_lat: Option<f64>,
+    location_lon: Option<f64>,
+    location_radius_m: Option<f64>,
+    location_proximity: Option<String>,
 }
 
 fn held(connection: &Connection, id: &str) -> Result<Option<Held>> {
     Ok(connection
         .query_row(
             "SELECT status, due, due_timing, zone, rule, anchor, series_id, scheduled_on, priority,
-                    description, url, section_id
+                    description, url, section_id, location_name, location_lat, location_lon,
+                    location_radius_m, location_proximity
                FROM task WHERE id = ?1",
             [crate::id::parse_id_bytes(id)?],
             |row| {
@@ -404,6 +426,11 @@ fn held(connection: &Connection, id: &str) -> Result<Option<Held>> {
                     description: row.get(9)?,
                     url: row.get(10)?,
                     section_id: crate::id::get_opt_id(row, 11)?,
+                    location_name: row.get(12)?,
+                    location_lat: row.get(13)?,
+                    location_lon: row.get(14)?,
+                    location_radius_m: row.get(15)?,
+                    location_proximity: row.get(16)?,
                 })
             },
         )
@@ -522,7 +549,69 @@ fn model_refusal(ctx: &CommandCtx<'_, '_>, held: Option<&Held>) -> Result<Option
     {
         return Ok(Some(sentence));
     }
+    if let Some(sentence) = location_refusal(ctx, held) {
+        return Ok(Some(sentence));
+    }
     Ok(None)
+}
+
+fn location_refusal(ctx: &CommandCtx<'_, '_>, held: Option<&Held>) -> Option<String> {
+    if let Some(name) = ctx.optional_str("location_name")
+        && name.trim().is_empty()
+    {
+        return Some("a location name says something; clear it instead".to_owned());
+    }
+    let has_lat = ctx.input.get("location_lat").is_some();
+    let has_lon = ctx.input.get("location_lon").is_some();
+    if has_lat != has_lon {
+        return Some("location coordinates need both latitude and longitude".to_owned());
+    }
+    let lat = ctx.input.get("location_lat").filter(|v| !v.is_null());
+    let lon = ctx.input.get("location_lon").filter(|v| !v.is_null());
+    if lat.is_some() != lon.is_some() {
+        return Some("location coordinates need both latitude and longitude".to_owned());
+    }
+    let has_coords = if has_lat {
+        if let (Some(lat_v), Some(lon_v)) = (lat, lon) {
+            if !lat_v
+                .as_f64()
+                .is_some_and(|v| v.is_finite() && (-90.0..=90.0).contains(&v))
+            {
+                return Some("latitude must be between -90 and 90".to_owned());
+            }
+            if !lon_v
+                .as_f64()
+                .is_some_and(|v| v.is_finite() && (-180.0..=180.0).contains(&v))
+            {
+                return Some("longitude must be between -180 and 180".to_owned());
+            }
+            true
+        } else {
+            false
+        }
+    } else {
+        held.is_some_and(|h| h.location_lat.is_some())
+    };
+    if let Some(radius) = ctx.input.get("location_radius_m").filter(|v| !v.is_null()) {
+        if !radius.as_f64().is_some_and(|r| r.is_finite() && r > 0.0) {
+            return Some("a location radius must be positive".to_owned());
+        }
+        if !has_coords {
+            return Some("a location radius needs coordinates".to_owned());
+        }
+    }
+    if let Some(prox) = ctx.input.get("location_proximity").filter(|v| !v.is_null()) {
+        if !prox
+            .as_str()
+            .is_some_and(|p| matches!(p, "enter" | "leave"))
+        {
+            return Some("location proximity must be enter or leave".to_owned());
+        }
+        if !has_coords {
+            return Some("a location trigger needs coordinates".to_owned());
+        }
+    }
+    None
 }
 
 /// A sentence when a stated section is not one of the list the task sits in directly: `home` is
@@ -663,6 +752,11 @@ struct AddTaskInput {
     done_at: Option<String>,
     reminders: Option<Vec<i64>>,
     section_id: Option<String>,
+    location_name: Option<String>,
+    location_lat: Option<f64>,
+    location_lon: Option<f64>,
+    location_radius_m: Option<f64>,
+    location_proximity: Option<String>,
 }
 
 fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
@@ -691,6 +785,11 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             done_at: input.done_at.as_deref(),
             reminders: leads.as_deref(),
             section: input.section_id.as_deref(),
+            location_name: input.location_name.as_deref(),
+            location_lat: input.location_lat,
+            location_lon: input.location_lon,
+            location_radius_m: input.location_radius_m,
+            location_proximity: input.location_proximity.as_deref(),
         },
     )?;
     crate::commands::mention::stage_pins(ctx, &id, "")?;
@@ -718,6 +817,16 @@ struct EditTaskInput {
     reminders: Option<Vec<i64>>,
     #[serde(default, deserialize_with = "deserialize_patch")]
     section_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    location_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    location_lat: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    location_lon: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    location_radius_m: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    location_proximity: Option<Option<String>>,
 }
 
 /// The columns an edit changes, written in ONE statement: the table's CHECKs judge the row after
@@ -815,6 +924,34 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             None => Sql::Null,
         };
         sets.0.push(("section_id", value));
+    }
+    if let Some(name) = &input.location_name {
+        sets.change(
+            "location_name",
+            &was.location_name,
+            name.as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+        );
+    }
+    if let (Some(lat), Some(lon)) = (input.location_lat, input.location_lon) {
+        sets.change("location_lat", &was.location_lat, lat);
+        sets.change("location_lon", &was.location_lon, lon);
+        if lat.is_none() {
+            if input.location_radius_m.is_none() {
+                sets.change("location_radius_m", &was.location_radius_m, None);
+            }
+            if input.location_proximity.is_none() {
+                sets.change("location_proximity", &was.location_proximity, None);
+            }
+        }
+    }
+    if let Some(radius) = input.location_radius_m {
+        sets.change("location_radius_m", &was.location_radius_m, radius);
+    }
+    if let Some(proximity) = &input.location_proximity {
+        sets.change("location_proximity", &was.location_proximity, proximity.clone());
     }
     let mut changed = sets.apply(ctx, &input.id)?;
     if let Some(title) = input.title.as_deref() {
@@ -969,7 +1106,7 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let series_bytes = crate::id::parse_opt_id_bytes(series.as_deref())?;
     connection.execute(
-        "UPDATE task SET status = 'done', done_at = ?2, series_id = ?3
+        "UPDATE task SET status = 'done', done_at = ?2, cancelled_at = NULL, series_id = ?3
           WHERE id = ?1",
         rusqlite::params![id_bytes, ctx.now_ms, series_bytes],
     )?;
@@ -977,10 +1114,25 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
     let (Some(rule), Some(due)) = (task.rule.as_deref(), task.due()) else {
         return Ok(done);
     };
+    let parsed_rule = rrule::inspect(rule).ok();
+    if parsed_rule
+        .as_ref()
+        .and_then(|parsed| parsed.count)
+        .is_some_and(|count| count <= 1)
+    {
+        return Ok(done);
+    }
     let anchor = RecurrenceAnchor::from_stored(Some(&task.anchor));
     let Some(next_due) = next_due(connection, rule, &due, anchor, &ctx.now) else {
         // A series that has run out stops here.
         return Ok(done);
+    };
+    let next_rule = match parsed_rule {
+        Some(mut parsed) if parsed.count.is_some_and(|count| count > 1) => {
+            parsed.count = parsed.count.map(|count| count - 1);
+            parsed.to_canonical()
+        }
+        _ => rule.to_owned(),
     };
     let (title, home): (String, Option<String>) = connection.query_row(
         "SELECT title, parent_id FROM entity WHERE id = ?1",
@@ -991,11 +1143,13 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
     let next_bytes = crate::id::parse_id_bytes(&next)?;
     connection.execute(
         "INSERT INTO task (id, status, priority, due, due_timing, zone, rule, anchor, series_id,
-                           description, position, url, section_id)
-         SELECT ?2, 'open', priority, ?3, due_timing, zone, rule, anchor, ?4,
-                description, position, url, section_id
+                           description, position, url, section_id,
+                           location_name, location_lat, location_lon, location_radius_m, location_proximity)
+         SELECT ?2, 'open', priority, ?3, due_timing, zone, ?4, anchor, ?5,
+                description, position, url, section_id,
+                location_name, location_lat, location_lon, location_radius_m, location_proximity
            FROM task WHERE id = ?1",
-        rusqlite::params![id_bytes, next_bytes, next_due, series_bytes],
+        rusqlite::params![id_bytes, next_bytes, next_due, next_rule, series_bytes],
     )?;
     connection.execute(
         "UPDATE entity SET starred_at = (SELECT starred_at FROM entity WHERE id = ?1) WHERE id = ?2",
@@ -1004,9 +1158,63 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
     connection.execute(
         "INSERT INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
          SELECT ?2, rel, to_id, label_id, position, anchor, ?3 FROM edge
-          WHERE from_id = ?1 AND rel IN ('about', 'tagged')",
+          WHERE from_id = ?1 AND rel IN ('about', 'tagged', 'attached', 'linked')",
         rusqlite::params![id_bytes, next_bytes, ctx.now_ms],
     )?;
+    connection.execute(
+        "INSERT INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
+         SELECT to_id, 'linked', ?2, label_id, position, anchor, ?3 FROM edge
+          WHERE from_id = ?1 AND rel = 'linked'",
+        rusqlite::params![id_bytes, next_bytes, ctx.now_ms],
+    )?;
+    struct ClonedSubtask {
+        title: String,
+        starred_at: Option<i64>,
+        priority: i64,
+        description: Option<String>,
+        position: f64,
+        url: Option<String>,
+    }
+    let subtasks: Vec<ClonedSubtask> = {
+        let mut stmt = connection.prepare(
+            "SELECT e.title, e.starred_at, t.priority, t.description, t.position, t.url
+               FROM entity e JOIN task t ON t.id = e.id
+              WHERE e.parent_id = ?1 AND e.kind = 'task' AND e.deleted_at IS NULL
+              ORDER BY t.position ASC, e.created_at ASC, e.id ASC",
+        )?;
+        stmt.query_map([id_bytes], |row| {
+            Ok(ClonedSubtask {
+                title: row.get(0)?,
+                starred_at: row.get(1)?,
+                priority: row.get(2)?,
+                description: row.get(3)?,
+                position: row.get(4)?,
+                url: row.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for sub in subtasks {
+        let sub_next = ctx.insert_entity_under(Kind::Task, &sub.title, Some(&next))?;
+        let sub_next_bytes = crate::id::parse_id_bytes(&sub_next)?;
+        connection.execute(
+            "INSERT INTO task (id, status, priority, description, position, url)
+             VALUES (?1, 'open', ?2, ?3, ?4, ?5)",
+            rusqlite::params![
+                sub_next_bytes,
+                sub.priority,
+                sub.description,
+                sub.position,
+                sub.url
+            ],
+        )?;
+        if let Some(starred_at) = sub.starred_at {
+            connection.execute(
+                "UPDATE entity SET starred_at = ?2 WHERE id = ?1",
+                rusqlite::params![sub_next_bytes, starred_at],
+            )?;
+        }
+    }
     let leads: Vec<i64> = reminder::list(connection, id)?
         .into_iter()
         .filter(|row| row.date_id.is_none() && row.field_id.is_none())
@@ -1039,10 +1247,15 @@ fn complete_command(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 /// Close or reopen a task without a completion successor.
 fn settle(ctx: &CommandCtx<'_, '_>, status: &str) -> Result<Json> {
     let input: TaskIdInput = ctx.parse_input()?;
+    let cancelled_at = (status == "cancelled").then_some(ctx.now_ms);
     let changed = ctx.connection().execute(
-        "UPDATE task SET status = ?2, done_at = NULL
+        "UPDATE task SET status = ?2, cancelled_at = ?3
           WHERE id = ?1 AND status <> ?2",
-        rusqlite::params![crate::id::parse_id_bytes(&input.id)?, status],
+        rusqlite::params![
+            crate::id::parse_id_bytes(&input.id)?,
+            status,
+            cancelled_at,
+        ],
     )?;
     if changed > 0 {
         ctx.touch(&input.id)?;
@@ -1060,7 +1273,7 @@ fn reopen(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         crate::commands::entity::trash_one(ctx, next_id, &stamp, &mut Vec::new())?;
     }
     let changed = ctx.connection().execute(
-        "UPDATE task SET status = 'open', done_at = NULL WHERE id = ?1 AND status <> 'open'",
+        "UPDATE task SET status = 'open', cancelled_at = NULL WHERE id = ?1 AND status <> 'open'",
         [crate::id::parse_id_bytes(&input.id)?],
     )?;
     if changed > 0 {
@@ -1162,6 +1375,11 @@ const ADD_SCHEMA: &str = concat!(
     "position": { "type": "number" },
     "url": { "type": ["string", "null"], "maxLength": 2048, "description": "A link the task points at." },
     "section_id": { "type": ["string", "null"], "description": "A section of the list it is made in." },
+    "location_name": { "type": ["string", "null"], "maxLength": 500 },
+    "location_lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
+    "location_lon": { "type": ["number", "null"], "minimum": -180, "maximum": 180 },
+    "location_radius_m": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+    "location_proximity": { "type": ["string", "null"], "enum": ["enter", "leave", null] },
     "done_at": { "type": ["string", "null"], "description": "Founds the task already done, at this instant (an import of a completed item)." }
   }
 }"#
@@ -1186,6 +1404,11 @@ const EDIT_SCHEMA: &str = concat!(
     "rule": { "type": ["string", "null"] },
     "url": { "type": ["string", "null"], "maxLength": 2048 },
     "section_id": { "type": ["string", "null"], "description": "A section of the list it sits in; null: none." },
+    "location_name": { "type": ["string", "null"], "maxLength": 500 },
+    "location_lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
+    "location_lon": { "type": ["number", "null"], "minimum": -180, "maximum": 180 },
+    "location_radius_m": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+    "location_proximity": { "type": ["string", "null"], "enum": ["enter", "leave", null] },
     "expected_rev": { "type": "integer", "minimum": 0 }
   }
 }"#
@@ -1446,6 +1669,107 @@ fn shape(
         let kept = url.as_str().map(str::trim).filter(|url| !url.is_empty());
         fields.insert("url".to_owned(), json!(kept));
     }
+    if let Some(structured) = fields.remove("structured_location") {
+        match structured {
+            Json::Null => {}
+            Json::Object(obj) => {
+                if let Some(name) = obj
+                    .get("title")
+                    .or_else(|| obj.get("name"))
+                    .and_then(Json::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && fields.get("location_name").is_none_or(Json::is_null)
+                {
+                    fields.insert("location_name".to_owned(), Json::String(name.to_owned()));
+                }
+                for (src, dst) in [
+                    ("lat", "location_lat"),
+                    ("lon", "location_lon"),
+                    ("radius_m", "location_radius_m"),
+                    ("proximity", "location_proximity"),
+                ] {
+                    if let Some(val) = obj.get(src)
+                        && !val.is_null()
+                        && fields.get(dst).is_none_or(Json::is_null)
+                    {
+                        fields.insert(dst.to_owned(), val.clone());
+                    }
+                }
+            }
+            _ => return Err("structured_location must be an object".to_owned()),
+        }
+    }
+    if let Some(name) = fields.get("location_name").cloned() {
+        match name {
+            Json::Null => {}
+            Json::String(s) => {
+                let trimmed = s.trim();
+                fields.insert(
+                    "location_name".to_owned(),
+                    if trimmed.is_empty() {
+                        Json::Null
+                    } else {
+                        Json::String(trimmed.to_owned())
+                    },
+                );
+            }
+            _ => return Err("location_name must be a string".to_owned()),
+        }
+    }
+    if fields.contains_key("location_lat")
+        || fields.contains_key("location_lon")
+        || fields.contains_key("location_radius_m")
+        || fields.contains_key("location_proximity")
+    {
+        let lat = fields.get("location_lat").filter(|v| !v.is_null());
+        let lon = fields.get("location_lon").filter(|v| !v.is_null());
+        if lat.is_some() != lon.is_some() {
+            return Err("location_lat and location_lon must be provided together".to_owned());
+        }
+        let has_coords = if let (Some(lat_v), Some(lon_v)) = (lat, lon) {
+            if !lat_v
+                .as_f64()
+                .is_some_and(|v| v.is_finite() && (-90.0..=90.0).contains(&v))
+            {
+                return Err("location_lat must be between -90 and 90".to_owned());
+            }
+            if !lon_v
+                .as_f64()
+                .is_some_and(|v| v.is_finite() && (-180.0..=180.0).contains(&v))
+            {
+                return Err("location_lon must be between -180 and 180".to_owned());
+            }
+            true
+        } else {
+            fields.entry("location_lat").or_insert(Json::Null);
+            fields.entry("location_lon").or_insert(Json::Null);
+            false
+        };
+        if let Some(radius) = fields.get("location_radius_m").filter(|v| !v.is_null()) {
+            if !radius.as_f64().is_some_and(|r| r.is_finite() && r > 0.0) {
+                return Err("location_radius_m must be positive".to_owned());
+            }
+            if !has_coords {
+                return Err("location_radius_m requires coordinates".to_owned());
+            }
+        } else if !has_coords && fields.contains_key("location_lat") {
+            fields.entry("location_radius_m").or_insert(Json::Null);
+        }
+        if let Some(prox) = fields.get("location_proximity").filter(|v| !v.is_null()) {
+            if !prox
+                .as_str()
+                .is_some_and(|p| matches!(p, "enter" | "leave"))
+            {
+                return Err("location_proximity must be enter or leave".to_owned());
+            }
+            if !has_coords {
+                return Err("location_proximity requires coordinates".to_owned());
+            }
+        } else if !has_coords && fields.contains_key("location_lat") {
+            fields.entry("location_proximity").or_insert(Json::Null);
+        }
+    }
     // A reminder counts back from a due.
     if let Some(reminders) = fields.get("reminders").cloned() {
         if let Some(list) = reminders.as_array()
@@ -1492,8 +1816,14 @@ pub const PHONE_REMINDERS: SystemMap = SystemMap {
         "due_timing",
         "zone",
         "priority",
+        "scheduled_on",
         "rule",
         "url",
+        "location_name",
+        "location_lat",
+        "location_lon",
+        "location_radius_m",
+        "location_proximity",
         "status",
         "done_at",
     ],

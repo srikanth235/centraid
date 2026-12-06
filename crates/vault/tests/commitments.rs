@@ -187,7 +187,17 @@ fn populate_every_blob_column(w: &World) {
             .unwrap_or_else(|error| panic!("{error}: {sql}"));
     };
     for label in [
-        "avatar", "doc", "doc2", "photo", "motion", "asset", "orig", "d-out", "thumb", "sealed",
+        "avatar",
+        "companion",
+        "doc",
+        "doc2",
+        "photo",
+        "motion",
+        "asset",
+        "orig",
+        "d-out",
+        "thumb",
+        "sealed",
     ] {
         c(format!(
             "INSERT INTO blob (hash, size) VALUES (X'{}', 1)",
@@ -225,9 +235,10 @@ fn populate_every_blob_column(w: &World) {
         })
         .expect("replaces");
     c(format!(
-        "UPDATE photo SET blob=X'{}',motion_blob=X'{}',effective_at={at_ms} WHERE id=X'{photo_hx}'",
+        "UPDATE photo SET blob=X'{}',motion_blob=X'{}',companion_blob=X'{}',companion_media_type='image/jpeg',effective_at={at_ms} WHERE id=X'{photo_hx}'",
         hash("photo"),
-        hash("motion")
+        hash("motion"),
+        hash("companion")
     ));
     c(format!(
         "INSERT INTO note_asset (id, note_id, blob, name, media_type, position)
@@ -457,6 +468,50 @@ fn mentions(sql: &str, column: &str) -> bool {
 /// A rule the database holds does not say a lookup's value: a new value is a seed row, and a list
 /// in a CHECK would be a rebuild of its table to widen. For every column that references a lookup
 /// table, no CHECK or trigger of its table that reads the column names one of that lookup's keys.
+#[test]
+fn no_growable_string_in_check_remains() {
+    let w = World::new("commit_no_growable_check");
+    read(&w, |connection| {
+        let tables: Vec<(String, String)> = connection
+            .prepare(
+                "SELECT name, sql FROM sqlite_schema
+                  WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+                    AND sql IS NOT NULL
+                  ORDER BY name",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let allowed_tables: BTreeSet<&str> = [
+            "health_metric",
+            "locker_builtin_field",
+            "locker_item_field",
+            "message",
+            "message_attachment",
+            "occurrence",
+            "revision",
+            "task",
+            "txn",
+            "event",
+        ]
+        .into_iter()
+        .collect();
+        let mut unexpected = Vec::new();
+        for (table, sql) in tables {
+            for clause in checks(&sql) {
+                let upper = clause.to_ascii_uppercase();
+                if upper.contains("IN (") && !literals(&clause).is_empty() && !allowed_tables.contains(table.as_str()) {
+                    unexpected.push(format!("{table}: {clause}"));
+                }
+            }
+        }
+        assert!(
+            unexpected.is_empty(),
+            "unexpected string-literal IN (...) CHECK constraints found: {unexpected:?}"
+        );
+        Ok(())
+    });
+}
+
 #[test]
 fn no_check_or_trigger_names_a_value_a_lookup_table_holds() {
     // The control: the reader finds a list planted in a CHECK, so an empty answer means none.
@@ -974,7 +1029,20 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("person", "role", Text::Found),
     ("person", "org", Text::Found),
     ("person", "met", Text::Found),
+    ("person", "prefix", Text::Found),
+    ("person", "middle", Text::Found),
+    ("person", "suffix", Text::Found),
+    ("person", "department", Text::Found),
+    ("person", "notes", Text::Found),
+    ("person_org", "org", Text::Found),
+    ("person_org", "role", Text::Found),
+    ("person_org", "department", Text::Found),
     ("person_date", "label", Text::Found),
+    (
+        "relation_inverse",
+        "inverse",
+        Text::Not("relationship lookup code for reciprocal edges"),
+    ),
     ("contact_point", "value", Text::Found),
     ("contact_point", "label", Text::Found),
     (
@@ -988,21 +1056,32 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("event", "description", Text::Found),
     ("event", "location", Text::Found),
     ("event", "url", Text::Found),
+    ("event", "conference_url", Text::Found),
     ("event", "rule", Text::Not("an RFC 5545 rule")),
     ("event", "zone", Text::Not("a time zone name")),
+    ("event_attachment", "url", Text::Found),
+    ("event_attachment", "title", Text::Found),
+    ("event_attachment", "media_type", Text::Not("a MIME type")),
     ("event_guest", "address", Text::Found),
     ("event_guest", "name", Text::Found),
     ("occurrence", "title", Text::Found),
     ("occurrence", "description", Text::Found),
     ("occurrence", "location", Text::Found),
     ("occurrence", "url", Text::Found),
+    ("occurrence", "conference_url", Text::Found),
     ("occurrence", "zone", Text::Not("a time zone name")),
     ("task", "description", Text::Found),
     ("task", "url", Text::Found),
+    ("task", "location_name", Text::Found),
     ("task", "rule", Text::Not("an RFC 5545 rule")),
     ("task", "zone", Text::Not("a time zone name")),
     ("note", "body", Text::Found),
     ("note", "mood", Text::Found),
+    (
+        "note",
+        "import_key",
+        Text::Not("normalized source path kept for re-import deduplication"),
+    ),
     (
         "note",
         "sort_title",
@@ -1027,7 +1106,13 @@ const TEXT: &[(&str, &str, Text)] = &[
         Text::Not("the title in a note's `[[words]]`: a copy of `note.body`, which is found"),
     ),
     ("document", "media_type", Text::Not("a MIME type")),
+    (
+        "document",
+        "original_name",
+        Text::Not("raw phone or import filename kept alongside entity.title"),
+    ),
     ("photo", "media_type", Text::Not("a MIME type")),
+    ("photo", "companion_media_type", Text::Not("a MIME type")),
     ("photo", "burst", Text::Not("a group key the camera minted")),
     ("account", "currency", Text::Not("an ISO code")),
     ("txn", "original_currency", Text::Not("an ISO code")),
@@ -1082,8 +1167,18 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("locker_item_passkey", "rp_id", Text::Found),
     (
         "locker_item_passkey",
+        "rp_name",
+        Text::Not("the relying party's display name; rp_id is what is searched"),
+    ),
+    (
+        "locker_item_passkey",
         "user_handle",
         Text::Not("a relying party's opaque handle"),
+    ),
+    (
+        "locker_item_passkey",
+        "user_name",
+        Text::Not("the relying party's account name; item username is what is searched"),
     ),
     (
         "locker_item_passkey",
@@ -1096,6 +1191,7 @@ const TEXT: &[(&str, &str, Text)] = &[
         Text::Not("a signature algorithm name"),
     ),
     ("txn", "memo", Text::Found),
+    ("txn", "check_number", Text::Found),
     ("txn_split", "memo", Text::Found),
     ("revision", "body", Text::Found),
     (

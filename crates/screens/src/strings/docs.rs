@@ -83,6 +83,7 @@ catalog! {
     plain menu_versions = ("Earlier versions", "Earlier versions");
 
     plain fact_changed = ("Changed {day}", "Changed {day}");
+    plain fact_created = ("Created", "Created");
     plain fact_tags = ("Tags", "Tags");
     plain fact_format = ("Format", "Format");
     plain format_text = ("Text document", "Text document");

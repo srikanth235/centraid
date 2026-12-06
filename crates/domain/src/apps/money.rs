@@ -358,6 +358,8 @@ pub struct TxnDetail {
     pub status: String,
     pub entered: String,
     pub memo: Option<String>,
+    pub check_number: Option<String>,
+    pub value_date: Option<String>,
     pub original_amount_minor: Option<i64>,
     pub original_currency: Option<String>,
     pub starred_at: Option<String>,
@@ -379,6 +381,8 @@ impl TxnDetail {
             status: row.get("status")?,
             entered: row.get("entered")?,
             memo: row.get("memo")?,
+            check_number: row.get("check_number")?,
+            value_date: row.get("value_date")?,
             original_amount_minor: row.get("original_amount_minor")?,
             original_currency: row.get("original_currency")?,
             starred_at: opt_instant(row, "starred_at")?,
@@ -503,6 +507,7 @@ pub struct BudgetRow {
     pub category_id: String,
     pub category_title: String,
     pub month: String,
+    pub currency: String,
     pub amount_minor: i64,
     pub carry: bool,
 }
@@ -510,6 +515,7 @@ pub struct BudgetRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BudgetConflict {
     pub month: String,
+    pub currency: String,
     pub source_amount_minor: i64,
     pub source_carry: bool,
     pub destination_amount_minor: i64,
@@ -520,6 +526,7 @@ impl BudgetConflict {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             month: row.get("month")?,
+            currency: row.get("currency")?,
             source_amount_minor: row.get("source_amount_minor")?,
             source_carry: row.get("source_carry")?,
             destination_amount_minor: row.get("destination_amount_minor")?,
@@ -534,6 +541,7 @@ impl BudgetRow {
             category_id: id(row, "category_id")?,
             category_title: row.get("category_title")?,
             month: row.get("month")?,
+            currency: row.get("currency")?,
             amount_minor: row.get("amount_minor")?,
             carry: row.get::<_, i64>("carry")? != 0,
         })
@@ -562,14 +570,17 @@ impl CategoryRow {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuleRow {
     pub id: String,
+    pub scope: String,
+    pub enabled: bool,
     pub account_id: Option<String>,
     pub match_mode: String,
     pub match_text: String,
     pub min_minor: Option<i64>,
     pub max_minor: Option<i64>,
     pub display_name: Option<String>,
-    pub category_id: String,
-    pub category_title: String,
+    pub category_id: Option<String>,
+    pub category_title: Option<String>,
+    pub action_json: Option<String>,
     pub position: f64,
 }
 
@@ -577,14 +588,17 @@ impl RuleRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
+            scope: row.get("scope")?,
+            enabled: row.get::<_, i64>("enabled")? != 0,
             account_id: opt_id(row, "account_id")?,
             match_mode: row.get("match_mode")?,
             match_text: row.get("match_text")?,
             min_minor: row.get("min_minor")?,
             max_minor: row.get("max_minor")?,
             display_name: row.get("display_name")?,
-            category_id: id(row, "category_id")?,
+            category_id: opt_id(row, "category_id")?,
             category_title: row.get("category_title")?,
+            action_json: row.get("action_json")?,
             position: row.get("position")?,
         })
     }
@@ -823,10 +837,11 @@ pub const BUDGET_STATE: Read<BudgetState> = read(
     ReadDecl {
         name: "money.budget_state",
         shape: Shape::ByKey,
-        sql: "SELECT amount_minor, carry FROM budget WHERE category_id = :category AND month = :month",
+        sql: "SELECT amount_minor, carry FROM budget WHERE category_id = :category AND month = :month AND currency = :currency",
         params: &[
             param("category", ParamTy::Id),
             param("month", ParamTy::Text),
+            param("currency", ParamTy::Text),
         ],
         reads: &["budget"],
         across: &[],
@@ -1174,6 +1189,7 @@ pub const TXN_BY_ID: Read<TxnDetail> = read(
                      (SELECT title FROM entity WHERE id = account.id) AS account_title, account.currency AS currency, \
                      txn.posted_on AS posted_on, txn.amount_minor AS amount_minor, \
                      txn.status AS status, txn.entered AS entered, txn.memo AS memo, \
+                     txn.check_number AS check_number, txn.value_date AS value_date, \
                      txn.original_amount_minor AS original_amount_minor, \
                      txn.original_currency AS original_currency, \
                      entity.starred_at AS starred_at, entity.arrived_via AS arrived_via, \
@@ -1355,11 +1371,11 @@ pub const BUDGETS_FOR_MONTH: Read<BudgetRow> = read(
         name: "money.budgets_for_month",
         shape: Shape::BoundedChild,
         sql: "SELECT b.category_id AS category_id, ce.title AS category_title, \
-                     b.month AS month, b.amount_minor AS amount_minor, b.carry AS carry \
+                     b.month AS month, b.currency AS currency, b.amount_minor AS amount_minor, b.carry AS carry \
               FROM budget b INDEXED BY budget_by_month \
               JOIN entity ce ON ce.id = b.category_id \
               WHERE b.month = :month AND ce.deleted_at IS NULL \
-              ORDER BY b.category_id ASC LIMIT 201",
+              ORDER BY b.category_id ASC, b.currency ASC LIMIT 201",
         params: MONTH_PARAM,
         reads: &["budget"],
         across: &["entity"],
@@ -1373,22 +1389,24 @@ pub const BUDGET_CONFLICTS: Read<BudgetConflict> = read(
     ReadDecl {
         name: "money.budget_conflicts",
         shape: Shape::PagedList,
-        sql: "SELECT source.month AS month, source.amount_minor AS source_amount_minor, \
-                     source.carry AS source_carry, destination.amount_minor AS destination_amount_minor, \
-                     destination.carry AS destination_carry \
+        sql: "SELECT source.month AS month, source.currency AS currency, \
+                     source.amount_minor AS source_amount_minor, source.carry AS source_carry, \
+                     destination.amount_minor AS destination_amount_minor, destination.carry AS destination_carry \
               FROM budget source INDEXED BY sqlite_autoindex_budget_1 \
               JOIN budget destination ON destination.month = source.month \
                 AND destination.category_id = :destination \
+                AND destination.currency = source.currency \
               JOIN entity se ON se.id = source.category_id \
               JOIN entity de ON de.id = destination.category_id \
-              WHERE source.category_id = :source AND source.month > :after_month \
+              WHERE source.category_id = :source \
+                AND (source.month, source.currency) > (:after_month, :after_currency) \
                 AND se.deleted_at IS NULL AND de.deleted_at IS NULL \
-              ORDER BY source.month ASC LIMIT :n",
+              ORDER BY source.month ASC, source.currency ASC LIMIT :n",
         params: BUDGET_CONFLICT_PARAMS,
         reads: &["budget"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("month", "after_month")],
+        cursor: &[asc("month", "after_month"), asc("currency", "after_currency")],
     },
     BudgetConflict::of,
 );
@@ -1432,10 +1450,11 @@ pub const RULES_BY_CATEGORY: Read<RuleRow> = read(
     ReadDecl {
         name: "money.rules_by_category",
         shape: Shape::BoundedChild,
-        sql: "SELECT r.id AS id, r.account_id AS account_id, r.match_mode AS match_mode, r.match_text AS match_text, \
+        sql: "SELECT r.id AS id, r.scope AS scope, r.enabled AS enabled, r.account_id AS account_id, \
+                     r.match_mode AS match_mode, r.match_text AS match_text, \
                      r.min_minor AS min_minor, r.max_minor AS max_minor, \
                      r.display_name AS display_name, r.category_id AS category_id, \
-                     ce.title AS category_title, r.position AS position \
+                     ce.title AS category_title, r.action_json AS action_json, r.position AS position \
               FROM rule r INDEXED BY rule_by_category \
               JOIN entity ce ON ce.id = r.category_id \
               WHERE r.category_id = :category AND ce.deleted_at IS NULL \
@@ -1449,16 +1468,40 @@ pub const RULES_BY_CATEGORY: Read<RuleRow> = read(
     RuleRow::of,
 );
 
+pub const RULES_BY_SCOPE: Read<RuleRow> = read(
+    ReadDecl {
+        name: "money.rules_by_scope",
+        shape: Shape::BoundedChild,
+        sql: "SELECT r.id AS id, r.scope AS scope, r.enabled AS enabled, r.account_id AS account_id, \
+                     r.match_mode AS match_mode, r.match_text AS match_text, \
+                     r.min_minor AS min_minor, r.max_minor AS max_minor, \
+                     r.display_name AS display_name, r.category_id AS category_id, \
+                     ce.title AS category_title, r.action_json AS action_json, r.position AS position \
+              FROM rule r INDEXED BY rule_by_scope \
+              LEFT JOIN entity ce ON ce.id = r.category_id AND ce.deleted_at IS NULL \
+              WHERE r.scope = :scope \
+              LIMIT 101",
+        params: &[param("scope", ParamTy::Text)],
+        reads: &["rule"],
+        across: &["entity"],
+        bound: 100,
+        cursor: &[],
+    },
+    RuleRow::of,
+);
+
 pub const RULE_BY_ID: Read<RuleRow> = read(
     ReadDecl {
         name: "money.rule_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT rule.id AS id, rule.account_id AS account_id, rule.match_mode AS match_mode, rule.match_text AS match_text, \
+        sql: "SELECT rule.id AS id, rule.scope AS scope, rule.enabled AS enabled, rule.account_id AS account_id, \
+                     rule.match_mode AS match_mode, rule.match_text AS match_text, \
                      rule.min_minor AS min_minor, rule.max_minor AS max_minor, \
                      rule.display_name AS display_name, rule.category_id AS category_id, \
-                     entity.title AS category_title, rule.position AS position \
-              FROM rule JOIN entity ON entity.id = rule.category_id \
-              WHERE rule.id = :id AND entity.deleted_at IS NULL",
+                     (SELECT entity.title FROM entity WHERE entity.id = rule.category_id AND entity.deleted_at IS NULL) AS category_title, \
+                     rule.action_json AS action_json, rule.position AS position \
+              FROM rule \
+              WHERE rule.id = :id",
         params: BY_ID_PARAM,
         reads: &["rule"],
         across: &["entity"],
@@ -1630,6 +1673,7 @@ pub const READS: &[ReadDecl] = &[
     CATEGORIES.decl,
     CATEGORY_BY_ID.decl,
     RULES_BY_CATEGORY.decl,
+    RULES_BY_SCOPE.decl,
     RULE_BY_ID.decl,
     CHECKPOINTS.decl,
     TRANSFERS.decl,

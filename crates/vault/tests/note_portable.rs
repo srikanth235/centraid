@@ -205,7 +205,7 @@ fn an_archive_imported_into_another_vault_gives_the_notes_back_with_their_links_
         String::from_utf8(entries.iter().find(|(p, _)| p == path).unwrap().1.clone()).unwrap()
     };
     assert!(
-        text_of("Trip/Paris.md").contains("[[Hotel]]"),
+        text_of("Trip/Paris.md").contains("[[Hotel|the hotel]]"),
         "links stay as written"
     );
     assert!(text_of("Trip/Hotel.md").contains("journal: 2026-02-24"));
@@ -299,4 +299,92 @@ fn an_export_of_one_notebook_holds_its_notes_and_a_file_too_big_for_a_note_is_le
         ] }),
     );
     assert_eq!((&done["notes"], &done["ignored"]), (&json!(1), &json!(1)));
+}
+
+#[test]
+fn note_import_key_prevents_duplicating_edited_imported_notes() {
+    let w = world("portable_import_key");
+    let first = w.ok(
+        "note.import",
+        json!({ "files": [{ "path": "/Work/roadmap.md", "text": "# Roadmap\nInitial v1" }] }),
+    );
+    assert_eq!(first["notes"], 1);
+    let id = first["ids"][0].as_str().expect("id").to_owned();
+    assert_eq!(
+        w.one::<Option<String>>("SELECT import_key FROM note WHERE id = ?1", &[&id])
+            .as_deref(),
+        Some("Work/roadmap.md")
+    );
+
+    w.ok(
+        "note.edit",
+        json!({ "id": &id, "title": "Q4 Roadmap", "body": "Edited inside Centraid" }),
+    );
+
+    let second = w.ok(
+        "note.import",
+        json!({ "files": [{ "path": "Work/roadmap.md", "text": "# Roadmap\nInitial v1" }] }),
+    );
+    assert_eq!(second["notes"], 0);
+    assert_eq!(second["skipped"], 1);
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM entity WHERE kind = 'note'", &[]),
+        1
+    );
+}
+
+#[test]
+fn nested_notebooks_properties_links_and_vault_wide_attachments_round_trip() {
+    let w = world("portable_nested_and_attachments");
+    let img_hash = w
+        .vault()
+        .blobs()
+        .expect("blobs")
+        .put(b"\x89PNG\r\n\x1a\nnested")
+        .expect("stage image");
+    let done = w.ok(
+        "note.import",
+        json!({
+            "files": [
+                {
+                    "path": "Work/2026/Q1/Plan.md",
+                    "text": "---\nstatus: draft\naliases: [Q1 Plan]\n---\nSee [[Budget|our budget]] and ![[diagram.png]]."
+                },
+                {
+                    "path": "Work/2026/Budget.md",
+                    "text": "Budget details."
+                },
+                {
+                    "path": "Attachments/diagram.png",
+                    "text": "",
+                    "blob": img_hash,
+                    "media_type": "image/png"
+                }
+            ]
+        }),
+    );
+    assert_eq!(done["notes"], 2);
+    assert_eq!(done["notebooks"], 3);
+    assert_eq!(done["assets"], 1);
+    assert_eq!(done["links"], 1);
+
+    let plan_id = done["ids"][0].as_str().expect("plan id").to_owned();
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM note_asset WHERE note_id = ?1", &[&plan_id]),
+        1
+    );
+    let props_raw: Option<String> = w.one("SELECT properties FROM note WHERE id = ?1", &[&plan_id]);
+    let props: Value = serde_json::from_str(props_raw.as_deref().expect("props")).expect("json");
+    assert_eq!(props["status"], "draft");
+    assert_eq!(props["aliases"], json!(["Q1 Plan"]));
+
+    let (_, entries) = exported(&w, json!({}));
+    let plan_entry = entries
+        .iter()
+        .find(|(path, _)| path == "Work/2026/Q1/Plan.md")
+        .expect("nested path preserved on export");
+    let md = std::str::from_utf8(&plan_entry.1).expect("utf8");
+    assert!(md.contains("[[Budget|our budget]]"));
+    assert!(md.contains("![[diagram.png]]"));
+    assert!(md.contains("status: \"draft\""));
 }

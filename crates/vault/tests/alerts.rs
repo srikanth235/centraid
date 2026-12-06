@@ -284,7 +284,9 @@ fn a_reminder_goes_on_an_event_a_task_a_persons_date_or_a_locker_date_and_nowher
         "not a person's date",
     );
     refused(w.add(&event, None, None, 10), "already has a reminder");
-    refused(w.add(&event, None, None, -1), "offset_min");
+    // Signed offsets (post-start/post-due) within +-1 year are accepted; out-of-range is refused.
+    assert!(w.add(&event, None, None, -15).is_ok());
+    refused(w.add(&event, None, None, -525_601), "offset_min");
     refused(w.add(&id(999), None, None, 5), "nothing with the id");
 
     w.ok("reminder.remove", json!({ "id": on_event }));
@@ -416,7 +418,7 @@ fn a_cancelled_day_and_a_one_day_override_are_honoured() {
     // A day moved LATER: today's occurrence is no longer at 10:00, it is at 20:00.
     w.sql(&format!(
         "INSERT INTO occurrence (series_id, timing, zone, original_start, starts)
-           VALUES ('{e}', 'zoned', 'UTC', '2026-01-01T10:00:00.000Z', '2026-01-01T20:00:00.000Z')"
+           VALUES ('{e}', 'zoned', 'UTC', '2026-01-01T10:00:00', '2026-01-01T20:00:00.000Z')"
     ));
     is(w.key(&r), "fixed", "2026-01-01T19:50:00.000Z");
     // Cancelled: the next is tomorrow's.
@@ -427,7 +429,7 @@ fn a_cancelled_day_and_a_one_day_override_are_honoured() {
     // Tomorrow moved EARLIER than today would be: the override wins over the rule.
     w.sql(&format!(
         "INSERT INTO occurrence (series_id, timing, zone, original_start, starts)
-           VALUES ('{e}', 'zoned', 'UTC', '2026-01-02T10:00:00.000Z', '2026-01-02T06:00:00.000Z')"
+           VALUES ('{e}', 'zoned', 'UTC', '2026-01-02T10:00:00', '2026-01-02T06:00:00.000Z')"
     ));
     is(w.key(&r), "fixed", "2026-01-02T05:50:00.000Z");
     // The override removed: the rule again.
@@ -606,7 +608,7 @@ fn editing_a_tasks_due_clears_its_snooze_and_saving_the_same_due_does_not() {
     // Cancelling and finishing end a snooze; reopening does not bring one back.
     snooze();
     w.sql(&format!(
-        "UPDATE task SET status = 'cancelled' WHERE id = '{t}'"
+        "UPDATE task SET status = 'cancelled', cancelled_at = '{AT}' WHERE id = '{t}'"
     ));
     assert_eq!(w.snoozes(), 0);
 }
@@ -833,7 +835,7 @@ fn the_alerts_equal_a_rebuild_from_the_rows() {
     w.remind(&e, 10);
     w.sql(&format!(
         "INSERT INTO occurrence (series_id, timing, zone, original_start, cancelled)
-           VALUES ('{e}', 'zoned', 'UTC', '2026-01-01T10:00:00.000Z', 1)"
+           VALUES ('{e}', 'zoned', 'UTC', '2026-01-01T10:00:00', 1)"
     ));
     let t = w.task(2, "2026-03-01T09:00", "floating", None, None);
     w.remind(&t, 5);

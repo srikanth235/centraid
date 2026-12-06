@@ -66,10 +66,20 @@ impl PinnedPages {
     /// [`PinError::NotWal`], [`PinError::NoPageTable`] for a build without
     /// `SQLITE_ENABLE_DBPAGE_VTAB`, or SQLite's refusal.
     pub fn begin(path: &Path) -> std::result::Result<Self, PinError> {
+        Self::begin_with_key(path, None)
+    }
+
+    /// Open `path` read-only with an optional SQLCipher key and pin one read transaction.
+    ///
+    /// # Errors
+    /// [`PinError::NotWal`], [`PinError::NoPageTable`] for a build without
+    /// `SQLITE_ENABLE_DBPAGE_VTAB`, or SQLite's refusal.
+    pub fn begin_with_key(path: &Path, db_key: Option<&[u8; 32]>) -> std::result::Result<Self, PinError> {
         let connection = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
+        crate::file::apply_db_key_sqlite(&connection, db_key)?;
         #[cfg(feature = "backup-test-support")]
         let connection = {
             let mut connection = connection;
@@ -87,10 +97,7 @@ impl PinnedPages {
         connection.query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
             row.get::<_, i64>(0)
         })?;
-        let page_size = u64::try_from(
-            connection.query_row("PRAGMA page_size", [], |row| row.get::<_, i64>(0))?,
-        )
-        .unwrap_or(0);
+        let page_size = u64::try_from(crate::file::query_page_size(&connection)?).unwrap_or(0);
         let page_count = u64::try_from(
             connection.query_row("PRAGMA page_count", [], |row| row.get::<_, i64>(0))?,
         )

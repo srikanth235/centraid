@@ -230,6 +230,7 @@ const RENTING: &[(&str, &str)] = &[
     ("note_asset", "blob"),
     ("person", "avatar"),
     ("photo", "blob"),
+    ("photo", "companion_blob"),
     ("photo", "motion_blob"),
     ("revision_blob", "blob"),
 ];

@@ -41,6 +41,10 @@ pub const SEALED_PLACEHOLDER: &str = "«sealed»";
 /// The field kinds the file stores (`locker_item_field.kind`).
 pub const FIELD_KINDS: [&str; 6] = ["text", "sealed", "url", "date", "otp", "file"];
 
+/// The address matching rules a `url` field may carry (`locker_item_field.match_mode`).
+pub const URL_MATCH_MODES: [&str; 6] =
+    ["domain", "host", "starts_with", "exact", "regex", "never"];
+
 /// Whether a kind keeps its value sealed under `K`: the ones the file gives `value_sealed` and
 /// `key_id` (a one-time-code seed and a sealed file's name and media type included).
 #[must_use]
@@ -93,7 +97,7 @@ const EVERY_TYPE: [BuiltIn; 3] = [
         single: false,
         claimed: false,
     },
-    one("notes", "", "Notes", "text"),
+    one("notes", "", "Notes", "sealed"),
     BuiltIn {
         key: "alias",
         section: "",
@@ -104,30 +108,53 @@ const EVERY_TYPE: [BuiltIn; 3] = [
     },
 ];
 
-const LOGIN: [BuiltIn; 3] = [
+const LOGIN: [BuiltIn; 4] = [
     one("username", "", "Username", "text"),
     one("password", "", "Password", "sealed"),
     one("otp_seed", "", "One-time code", "otp"),
+    one("recovery_codes", "", "Recovery codes", "sealed"),
 ];
-const CARD: [BuiltIn; 5] = [
+const CARD: [BuiltIn; 9] = [
     one("cardholder", "", "Cardholder", "text"),
     one("card_number", "", "Card number", "sealed"),
-    // Held as the LAST day of the expiry month (`2027-08-31` for 08/27), so it is a date a
-    // reminder can name; a screen shows it as `MM/YY` ([`expiry_display`]).
+    // Held as `YYYY-MM` (`2027-08` for 08/27) without an invented day, so alerts resolve to the
+    // month's last day while screens show `MM/YY` ([`expiry_display`]).
     one("expiry", "", "Expiry", "date"),
     one("cvv", "", "CVV", "sealed"),
     one("brand", "", "Brand", "text"),
+    one("pin", "", "PIN", "sealed"),
+    one("valid_from", "", "Valid from", "date"),
+    one("issuing_bank", "", "Issuing bank", "text"),
+    one("billing_address", "", "Billing address", "text"),
 ];
 const NOTE: [BuiltIn; 1] = [one("content", "", "Content", "sealed")];
-const IDENTITY: [BuiltIn; 4] = [
+const IDENTITY: [BuiltIn; 19] = [
     one("full_name", "", "Full name", "text"),
+    one("honorific", "", "Title", "text"),
+    one("first_name", "", "First name", "text"),
+    one("middle_name", "", "Middle name", "text"),
+    one("last_name", "", "Last name", "text"),
+    one("username", "", "Username", "text"),
+    one("company", "", "Company", "text"),
+    one("date_of_birth", "", "Date of birth", "date"),
     one("email", "", "Email", "text"),
     one("phone", "", "Phone", "text"),
     one("address", "", "Address", "text"),
+    one("address_line_two", "", "Address line 2", "text"),
+    one("city", "", "City", "text"),
+    one("state", "", "State or province", "text"),
+    one("postal_code", "", "Postal code", "text"),
+    one("country", "", "Country", "text"),
+    one("national_id", "", "National ID", "sealed"),
+    one("passport_number", "", "Passport number", "sealed"),
+    one("licence_number", "", "Licence number", "sealed"),
 ];
-const WIFI: [BuiltIn; 2] = [
+const WIFI: [BuiltIn; 5] = [
     one("network", "", "Network", "text"),
     one("password", "", "Password", "sealed"),
+    one("security", "", "Security", "text"),
+    one("admin_username", "", "Admin username", "text"),
+    one("admin_password", "", "Admin password", "sealed"),
 ];
 const PASSWORD: [BuiltIn; 1] = [one("password", "", "Password", "sealed")];
 const SSH_KEY: [BuiltIn; 6] = [
@@ -154,7 +181,7 @@ const PASSPORT: [BuiltIn; 7] = [
     one("expires", "Document", "Expires", "date"),
     one("place_of_issue", "Document", "Place of issue", "text"),
 ];
-const BANK_ACCOUNT: [BuiltIn; 6] = [
+const BANK_ACCOUNT: [BuiltIn; 11] = [
     one("account_holder", "Account", "Account holder", "text"),
     one("account_number", "Account", "Account number", "sealed"),
     one(
@@ -166,6 +193,11 @@ const BANK_ACCOUNT: [BuiltIn; 6] = [
     one("iban", "Account", "IBAN", "sealed"),
     one("bic", "Bank", "BIC or SWIFT", "text"),
     one("bank", "Bank", "Bank", "text"),
+    one("account_type", "Account", "Account type", "text"),
+    one("routing_number", "Account", "Routing number", "text"),
+    one("pin", "Account", "PIN", "sealed"),
+    one("branch_address", "Bank", "Branch address", "text"),
+    one("branch_phone", "Bank", "Branch phone", "text"),
 ];
 const DRIVING_LICENCE: [BuiltIn; 7] = [
     one("licence_number", "Licence", "Licence number", "sealed"),
@@ -316,7 +348,7 @@ pub fn is_derived_field_id_of_any_item(
 pub fn secret_keys() -> Vec<&'static str> {
     let mut keys: Vec<&'static str> = ITEM_TYPES
         .iter()
-        .flat_map(|item_type| own(item_type).iter())
+        .flat_map(|item_type| built_ins(item_type).into_iter())
         .filter(|field| is_sealed_kind(field.kind))
         .map(|field| field.key)
         .collect();
@@ -328,17 +360,17 @@ pub fn secret_keys() -> Vec<&'static str> {
 /// The type's secret built-in keys, in template order.
 #[must_use]
 pub fn secret_keys_of(item_type: &str) -> Vec<&'static str> {
-    own(item_type)
-        .iter()
+    built_ins(item_type)
+        .into_iter()
         .filter(|field| is_sealed_kind(field.kind))
         .map(|field| field.key)
         .collect()
 }
 
-/// Whether a built-in key's date is a month ([`normalise_date`] widens it to the month's last day).
+/// Whether a built-in key's date is a month ([`normalise_date`] normalises it to `YYYY-MM`).
 #[must_use]
 pub fn is_month_key(item_type: &str, key: &str) -> bool {
-    item_type == "card" && key == "expiry"
+    item_type == "card" && matches!(key, "expiry" | "valid_from")
 }
 
 fn last_day(year: i32, month: u32) -> u32 {
@@ -350,8 +382,26 @@ fn last_day(year: i32, month: u32) -> u32 {
     }
 }
 
-/// A card's expiry as the date the vault keeps: `MM/YY`, `MM/YYYY` (a space or hyphen may stand
-/// for the slash), `YYYY-MM` or a whole `YYYY-MM-DD`, all become the last day of that month.
+/// Resolve a `YYYY-MM` month string into `(year, month, last_day_of_month)` for alerts.
+#[must_use]
+pub fn month_last_day(ym: &str) -> Option<(i32, u32, u32)> {
+    let (y, m) = ym.split_once('-')?;
+    if y.len() != 4
+        || m.len() != 2
+        || !y.bytes().all(|b| b.is_ascii_digit())
+        || !m.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let year: i32 = y.parse().ok()?;
+    let month: u32 = m.parse().ok()?;
+    (1..=12)
+        .contains(&month)
+        .then(|| (year, month, last_day(year, month)))
+}
+
+/// A card's expiry as `YYYY-MM` without an invented day: `MM/YY`, `MM/YYYY` (a space or hyphen may
+/// stand for the slash), `YYYY-MM` or `YYYY-MM-DD`, all normalise to `YYYY-MM`.
 /// `None` for anything it cannot read.
 #[must_use]
 pub fn normalise_date(value: &str) -> Option<String> {
@@ -372,7 +422,7 @@ pub fn normalise_date(value: &str) -> Option<String> {
         _ => return None,
     };
     let month = u32::try_from(month).ok().filter(|m| (1..=12).contains(m))?;
-    Some(format!("{year:04}-{month:02}-{:02}", last_day(year, month)))
+    Some(format!("{year:04}-{month:02}"))
 }
 
 /// A stored expiry date as the card shows it, `MM/YY`.
@@ -453,28 +503,28 @@ mod tests {
     }
 
     #[test]
-    fn a_card_expiry_is_the_last_day_of_its_month() {
-        assert_eq!(normalise_date("08/27").as_deref(), Some("2027-08-31"));
-        assert_eq!(normalise_date("8 / 2027").as_deref(), Some("2027-08-31"));
-        assert_eq!(normalise_date("2027-08").as_deref(), Some("2027-08-31"));
-        assert_eq!(normalise_date("2027-08-05").as_deref(), Some("2027-08-31"));
-        assert_eq!(normalise_date("02/28").as_deref(), Some("2028-02-29"));
-        assert_eq!(normalise_date("02/27").as_deref(), Some("2027-02-28"));
-        assert_eq!(normalise_date("02/00").as_deref(), Some("2000-02-29"));
+    fn a_card_expiry_keeps_month_precision_without_inventing_a_day() {
+        assert_eq!(normalise_date("08/27").as_deref(), Some("2027-08"));
+        assert_eq!(normalise_date("8 / 2027").as_deref(), Some("2027-08"));
+        assert_eq!(normalise_date("2027-08").as_deref(), Some("2027-08"));
+        assert_eq!(normalise_date("2027-08-05").as_deref(), Some("2027-08"));
+        assert_eq!(normalise_date("02/28").as_deref(), Some("2028-02"));
+        assert_eq!(normalise_date("02/27").as_deref(), Some("2027-02"));
+        assert_eq!(normalise_date("02/00").as_deref(), Some("2000-02"));
         assert_eq!(normalise_date("13/27"), None);
         assert_eq!(normalise_date("soon"), None);
-        assert_eq!(expiry_display("2027-08-31").as_deref(), Some("08/27"));
+        assert_eq!(month_last_day("2028-02"), Some((2028, 2, 29)));
+        assert_eq!(month_last_day("2027-02"), Some((2027, 2, 28)));
+        assert_eq!(expiry_display("2027-08").as_deref(), Some("08/27"));
     }
 
     #[test]
     fn the_template_types_seal_only_the_value_that_is_the_credential() {
-        // A passport's number is sealed; the holder's name is not, because sealing metadata costs
-        // the browsable half for nothing.
-        assert_eq!(secret_keys_of("passport"), ["passport_number"]);
-        // A crypto wallet is the other end: three of six are the credential.
-        assert_eq!(secret_keys_of("crypto_wallet").len(), 3);
-        // A one-time-code seed is a secret key too.
+        assert_eq!(secret_keys_of("passport"), ["passport_number", "notes"]);
+        assert_eq!(secret_keys_of("crypto_wallet").len(), 4);
         assert!(secret_keys_of("login").contains(&"otp_seed"));
+        assert!(secret_keys_of("login").contains(&"recovery_codes"));
+        assert!(secret_keys().contains(&"notes"));
         assert!(secret_keys().contains(&"card_number"));
         // A dated field is plain.
         assert_eq!(

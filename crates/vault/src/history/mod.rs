@@ -86,11 +86,16 @@
 //! `blob(hash)`, so the bytes live for as long as the record (and its history) does. A restore of a
 //! column that points at something that is gone leaves it as it is ([`Restored::kept_current`]).
 
+mod compact;
 mod read;
 mod restore;
 mod shape;
 mod write;
 
+pub use compact::{
+    CompactedRevisions, DEFAULT_ENTITY_BATCH, DEFAULT_KEEP_RECENT, DEFAULT_KEYFRAME_STRIDE,
+    compact_step, has_compactable,
+};
 pub(crate) use read::open_snapshot;
 pub use read::{
     Change, Earlier, MASK, Record, Version, Who, changed_since, changes_by, count, current_state,
@@ -318,6 +323,8 @@ pub(crate) fn resolve_touched(
                         .query_row([rowid], |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)))
                         .optional()?
                     {
+                        out.history.insert(series.clone());
+                        out.stamp.insert(series.clone());
                         out.reindex.insert(series.clone());
                         out.occurrences.insert((series, start));
                     }

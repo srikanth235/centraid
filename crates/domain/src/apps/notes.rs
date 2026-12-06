@@ -50,6 +50,7 @@ pub struct NoteDetail {
     pub format: String,
     pub journal_on: Option<String>,
     pub mood: Option<String>,
+    pub properties: Option<String>,
 }
 
 impl NoteDetail {
@@ -67,6 +68,7 @@ impl NoteDetail {
             format: row.get("format")?,
             journal_on: row.get("journal_on")?,
             mood: row.get("mood")?,
+            properties: row.get("properties")?,
         })
     }
 }
@@ -213,7 +215,7 @@ pub const STARRED_BY_TITLE: Read<NoteRow> = read(
                      e.parent_id, e.starred_at AS at, 1 AS starred, n.journal_on, n.mood, \
                      substr(n.body, 1, 600) AS head \
               FROM note n INDEXED BY note_by_sort_title CROSS JOIN entity e ON e.id = n.id \
-              WHERE e.kind = 'note' AND e.starred_at IS NOT NULL AND n.journal_on IS NULL AND e.deleted_at IS NULL \
+              WHERE e.kind = 'note' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
                 AND n.sort_title COLLATE NOCASE >= :a COLLATE NOCASE \
                 AND ((n.sort_title COLLATE NOCASE), n.id) > (:a COLLATE NOCASE, :b) \
               ORDER BY n.sort_title COLLATE NOCASE ASC, n.id ASC LIMIT :n",
@@ -256,7 +258,7 @@ pub const STARRED: Read<NoteRow> = read(
                      1 AS starred, n.journal_on, n.mood, \
                      substr(n.body, 1, 600) AS head \
               FROM entity e JOIN note n ON n.id = e.id \
-              WHERE e.kind = 'note' AND e.starred_at IS NOT NULL AND n.journal_on IS NULL AND e.deleted_at IS NULL \
+              WHERE e.kind = 'note' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
                 AND (e.starred_at, e.id) < (:a, :b) \
               ORDER BY e.starred_at DESC, e.id DESC LIMIT :n",
         params: &[],
@@ -314,7 +316,7 @@ pub const BY_ID: Read<NoteDetail> = read(
         shape: Shape::ByKey,
         sql: "SELECT entity.id, entity.title, entity.parent_id, entity.created_at, entity.updated_at, \
                      entity.starred_at IS NOT NULL AS starred, entity.arrived_via, entity.arrived_label, \
-                     note.body, note.format, note.journal_on, note.mood \
+                     note.body, note.format, note.journal_on, note.mood, note.properties \
               FROM entity JOIN note ON note.id = entity.id \
               WHERE entity.id = :id AND entity.deleted_at IS NULL",
         params: &[param("id", ParamTy::Id)],

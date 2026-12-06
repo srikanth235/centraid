@@ -6,6 +6,7 @@ import LocalAuthentication
 #if os(iOS)
 import AVFoundation
 import Contacts
+import CoreLocation
 import EventKit
 import Photos
 import UIKit
@@ -786,7 +787,7 @@ final class RoomStore: ObservableObject {
         switch read.system {
         case "camera_roll": return await cameraRollSnapshot(read: read)
         case "contacts":
-            let result = await Self.contactsSnapshot(askPermission: read.askPermission)
+            let result = await Self.contactsSnapshot(askPermission: read.askPermission, core: core)
             return (result.grant, result.inputJSON)
         case "calendar":
             let result = await Self.calendarSnapshot(askPermission: read.askPermission, daysBack: Int(read.daysBack), daysOn: Int(read.daysOn))
@@ -916,13 +917,17 @@ final class RoomStore: ObservableObject {
     }
 
     private static func healthWatchTypes() -> [HKSampleType] {
-        let identifiers: [HKQuantityTypeIdentifier] = [
-            .stepCount, .activeEnergyBurned, .appleExerciseTime, .bodyMass,
-            .restingHeartRate
+        let quantityIDs: [HKQuantityTypeIdentifier] = [
+            .stepCount, .activeEnergyBurned, .basalEnergyBurned, .appleExerciseTime,
+            .flightsClimbed, .distanceWalkingRunning, .restingHeartRate, .heartRate,
+            .bodyMass, .height, .bodyMassIndex, .bodyFatPercentage, .leanBodyMass,
+            .heartRateVariabilitySDNN, .oxygenSaturation, .respiratoryRate, .vo2Max,
+            .bloodGlucose, .bodyTemperature, .bloodPressureSystolic, .bloodPressureDiastolic,
         ]
-        let quantities: [HKSampleType] = identifiers.compactMap { HKObjectType.quantityType(forIdentifier: $0) }
-        let sleep: [HKSampleType] = HKObjectType.categoryType(forIdentifier: .sleepAnalysis).map { [$0] } ?? []
-        return quantities + sleep + [HKObjectType.workoutType()]
+        let categoryIDs: [HKCategoryTypeIdentifier] = [.sleepAnalysis, .appleStandHour]
+        let quantities: [HKSampleType] = quantityIDs.compactMap { HKObjectType.quantityType(forIdentifier: $0) }
+        let categories: [HKSampleType] = categoryIDs.compactMap { HKObjectType.categoryType(forIdentifier: $0) }
+        return quantities + categories + [HKObjectType.workoutType()]
     }
 
     private func triggerFollow(_ system: String) async {
@@ -1020,6 +1025,7 @@ final class RoomStore: ObservableObject {
             case .original: role = "original"
             case .pairedVideo: role = "motion"
             case .cameraOriginal: role = "camera_original"
+            case .companion: role = "companion"
             }
             return ["role": role, "os_ref": resource.ref, "media_type": resource.mediaType]
         }
@@ -1027,8 +1033,12 @@ final class RoomStore: ObservableObject {
             "media_type": original?.mediaType ?? (asset.video ? "video/quicktime" : "image/heic"),
             "form": asset.video ? "video" : "image",
             "paired_roles": roles,
+            "starred": asset.starred,
+            "hidden": asset.hidden,
+            "albums": asset.albums,
         ]
         if !asset.capturedAt.isEmpty { fields["taken_at"] = asset.capturedAt }
+        if let offset = asset.offsetMinutes, (-1080...1080).contains(offset) { fields["offset_min"] = offset }
         if asset.width > 0 { fields["width"] = asset.width }
         if asset.height > 0 { fields["height"] = asset.height }
         if asset.video { fields["duration_s"] = asset.durationSeconds }
@@ -1036,7 +1046,10 @@ final class RoomStore: ObservableObject {
             fields["lat"] = latitude
             fields["lon"] = longitude
         }
-        if !asset.captureGroup.isEmpty { fields["burst"] = asset.captureGroup }
+        if !asset.caption.isEmpty { fields["caption"] = asset.caption }
+        if !asset.exif.isEmpty { fields["exif"] = asset.exif.mapValues(\.jsonValue) }
+        let burst = !asset.burstIdentifier.isEmpty ? asset.burstIdentifier : asset.captureGroup
+        if !burst.isEmpty { fields["burst"] = burst }
         return ["external_id": asset.localIdentifier, "version_token": asset.versionToken, "fields": fields]
     }
 
@@ -1072,7 +1085,10 @@ final class RoomStore: ObservableObject {
     }
 
 
-    private static func contactsSnapshot(askPermission: Bool) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
+    private static func contactsSnapshot(
+        askPermission: Bool,
+        core: (any ScreenCore)? = nil
+    ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
         let store = CNContactStore()
         var status = CNContactStore.authorizationStatus(for: .contacts)
         if askPermission && status == .notDetermined {
@@ -1088,11 +1104,26 @@ final class RoomStore: ObservableObject {
             limited = false
         }
         guard status == .authorized || limited else { return (followGrant(status), "") }
-        guard let data = await Task.detached(priority: .utility, operation: {
-            Self.contactsRecordsData()
-        }).value,
-              let records = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
-        else { return (.unavailable, "") }
+        guard let result = await Task.detached(priority: .utility, operation: {
+            Self.contactsRecordsPayload()
+        }).value else { return (.unavailable, "") }
+
+        var records = result.records
+        if let core {
+            for index in records.indices {
+                guard let externalID = records[index]["external_id"] as? String,
+                      let avatar = result.avatars[externalID],
+                      !avatar.isEmpty else { continue }
+                let mediaType = FileFollowMime.resolve(prefix: avatar, declared: "image/jpeg")
+                let begin = StageDoor.Begin(mediaType: mediaType)
+                if case .staged(let handle) = await StageDoor.stage(core, bytes: avatar, begin) {
+                    var fields = records[index]["fields"] as? [String: Any] ?? [:]
+                    fields["avatar"] = handle.contentHash.lowercased()
+                    fields["avatar_size"] = Int64(handle.byteSize)
+                    records[index]["fields"] = fields
+                }
+            }
+        }
         let payload: [String: Any] = [
             "origin": ["ref": "contacts", "label": "Contacts"],
             "records": records,
@@ -1104,9 +1135,14 @@ final class RoomStore: ObservableObject {
         return (limited ? .limited : .granted, inputJSON)
     }
 
-    private nonisolated static func contactsRecordsData() -> Data? {
+    private struct ContactsRecordsPayload: @unchecked Sendable {
+        let records: [[String: Any]]
+        let avatars: [String: Data]
+    }
+
+    private nonisolated static func contactsRecordsPayload() -> ContactsRecordsPayload? {
         let store = CNContactStore()
-        let keys: [CNKeyDescriptor] = [
+        let baseKeys: [CNKeyDescriptor] = [
             CNContactIdentifierKey as CNKeyDescriptor,
             CNContactTypeKey as CNKeyDescriptor,
             CNContactNamePrefixKey as CNKeyDescriptor,
@@ -1120,24 +1156,89 @@ final class RoomStore: ObservableObject {
             CNContactNicknameKey as CNKeyDescriptor,
             CNContactOrganizationNameKey as CNKeyDescriptor,
             CNContactJobTitleKey as CNKeyDescriptor,
+            CNContactDepartmentNameKey as CNKeyDescriptor,
             CNContactPhoneNumbersKey as CNKeyDescriptor,
             CNContactEmailAddressesKey as CNKeyDescriptor,
             CNContactUrlAddressesKey as CNKeyDescriptor,
             CNContactPostalAddressesKey as CNKeyDescriptor,
+            CNContactSocialProfilesKey as CNKeyDescriptor,
+            CNContactInstantMessageAddressesKey as CNKeyDescriptor,
+            CNContactRelationsKey as CNKeyDescriptor,
             CNContactBirthdayKey as CNKeyDescriptor,
+            CNContactNonGregorianBirthdayKey as CNKeyDescriptor,
+            CNContactDatesKey as CNKeyDescriptor,
+            CNContactImageDataAvailableKey as CNKeyDescriptor,
+            CNContactThumbnailImageDataKey as CNKeyDescriptor,
+            CNContactImageDataKey as CNKeyDescriptor,
         ]
-        var records: [[String: Any]] = []
-        let request = CNContactFetchRequest(keysToFetch: keys)
-        do {
+        let keysWithNotes = baseKeys + [CNContactNoteKey as CNKeyDescriptor]
+
+        var listsByContactID: [String: [String]] = [:]
+        if let groups = try? store.groups(matching: nil) {
+            for group in groups {
+                guard !Task.isCancelled else { return nil }
+                let groupName = group.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !groupName.isEmpty else { continue }
+                let predicate = CNContact.predicateForContactsInGroup(withIdentifier: group.identifier)
+                if let members = try? store.unifiedContacts(matching: predicate, keysToFetch: [CNContactIdentifierKey as CNKeyDescriptor]) {
+                    for member in members {
+                        listsByContactID[member.identifier, default: []].append(groupName)
+                    }
+                }
+            }
+        }
+
+        func enumerate(with keys: [CNKeyDescriptor]) throws -> ([CNContact], Bool) {
+            var collected: [CNContact] = []
+            let request = CNContactFetchRequest(keysToFetch: keys)
             try store.enumerateContacts(with: request) { contact, stop in
                 guard !Task.isCancelled else { stop.pointee = true; return }
-                if let record = Self.contactRecord(contact) { records.append(record) }
+                collected.append(contact)
+            }
+            return (collected, !Task.isCancelled)
+        }
+
+        let contacts: [CNContact]
+        do {
+            let (fetched, completed) = try enumerate(with: keysWithNotes)
+            guard completed else { return nil }
+            contacts = fetched
+        } catch let error as CNError where error.code == .authorizationDenied || error.code == .unauthorizedKeys {
+            do {
+                let (fetched, completed) = try enumerate(with: baseKeys)
+                guard completed else { return nil }
+                contacts = fetched
+            } catch {
+                return nil
             }
         } catch {
             return nil
         }
-        guard !Task.isCancelled else { return nil }
-        return try? JSONSerialization.data(withJSONObject: records, options: [.sortedKeys])
+
+        var records: [[String: Any]] = []
+        var avatars: [String: Data] = [:]
+        for contact in contacts {
+            guard !Task.isCancelled else { return nil }
+            let lists = listsByContactID[contact.identifier] ?? []
+            if let record = Self.contactRecord(contact, lists: lists) {
+                records.append(record)
+                if let avatar = Self.contactAvatarData(contact) {
+                    avatars[contact.identifier] = avatar
+                }
+            }
+        }
+        return ContactsRecordsPayload(records: records, avatars: avatars)
+    }
+
+    private nonisolated static func contactAvatarData(_ contact: CNContact) -> Data? {
+        guard contact.isKeyAvailable(CNContactImageDataAvailableKey), contact.imageDataAvailable else { return nil }
+        if contact.isKeyAvailable(CNContactThumbnailImageDataKey), let thumb = contact.thumbnailImageData, !thumb.isEmpty {
+            return thumb
+        }
+        if contact.isKeyAvailable(CNContactImageDataKey), let full = contact.imageData, !full.isEmpty {
+            return full
+        }
+        return nil
     }
 
     private static func calendarSnapshot(askPermission: Bool, daysBack: Int, daysOn: Int) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
@@ -1183,67 +1284,206 @@ final class RoomStore: ObservableObject {
         let today = calendarClock.startOfDay(for: Date())
         let from = calendarClock.date(byAdding: .day, value: -max(daysBack, 0), to: today) ?? today
         let until = calendarClock.date(byAdding: .day, value: max(daysOn, 1), to: today) ?? today
+        let fromISO = iso.string(from: from)
+        let untilISO = iso.string(from: until)
+
         var snapshots: [[String: Any]] = []
         for calendar in calendars {
             guard !Task.isCancelled else { return nil }
             let predicate = store.predicateForEvents(withStart: from, end: until, calendars: [calendar])
             let events = store.events(matching: predicate)
-            var seen = Set<String>()
-            var records: [[String: Any]] = []
+
+            var oneOffs: [EKEvent] = []
+            var seriesOrder: [String] = []
+            var seriesBuckets: [String: [EKEvent]] = [:]
+            var seenOneOffs = Set<String>()
+
             for event in events {
                 guard !Task.isCancelled else { return nil }
                 let itemID = event.calendarItemIdentifier
+                let masterID = event.eventIdentifier ?? itemID
+                guard !masterID.isEmpty else { continue }
                 let recurring = !(event.recurrenceRules ?? []).isEmpty || event.isDetached
-                let externalID = recurring
-                    ? Self.calendarOccurrenceID(itemID: itemID, occurrenceDate: event.occurrenceDate ?? event.startDate)
-                    : (event.eventIdentifier ?? itemID)
-                guard !itemID.isEmpty, seen.insert(externalID).inserted else { continue }
-                let timing = event.isAllDay ? "all-day" : (event.timeZone == nil ? "floating" : "zoned")
-                let starts: String
-                let ends: String
-                switch timing {
-                case "all-day": starts = day.string(from: event.startDate); ends = day.string(from: event.endDate)
-                case "floating": starts = floating.string(from: event.startDate); ends = floating.string(from: event.endDate)
-                default:
-                    starts = iso.string(from: event.startDate)
-                    ends = iso.string(from: event.endDate)
+                if recurring {
+                    if seriesBuckets[masterID] == nil { seriesOrder.append(masterID) }
+                    seriesBuckets[masterID, default: []].append(event)
+                } else if seenOneOffs.insert(masterID).inserted {
+                    oneOffs.append(event)
                 }
-                let alarms = (event.alarms ?? []).compactMap { alarm -> Int? in
-                    guard alarm.relativeOffset <= 0 else { return nil }
-                    return Int((-alarm.relativeOffset / 60).rounded())
-                }
-                let organizerURL = event.organizer?.url
-                let attendees = (event.attendees ?? []).map { participant -> [String: Any] in
-                    var guest: [String: Any] = ["name": participant.name, "email": participant.url.absoluteString, "state": Self.participantState(participant.participantStatus)]
-                    if let organizerURL, participant.url == organizerURL { guest["organizer"] = true }
-                    return guest
-                }
-                let fields: [String: Any] = [
-                    "title": event.title ?? "", "starts": starts, "ends": ends,
-                    "timing": timing, "zone": event.timeZone?.identifier as Any? ?? NSNull(),
-                    "description": event.notes as Any? ?? NSNull(), "url": event.url?.absoluteString as Any? ?? NSNull(),
-                    // EventKit returns expanded occurrences from events(matching:). Persist each
-                    // occurrence as a one-off row in this bounded read window, with a stable
-                    // per-occurrence external ID. A partial snapshot avoids treating the window
-                    // as the entire calendar and avoids inventing a recurrence rule. An instance
-                    // moved outside this query may not be returned; never use this window to infer
-                    // cancellations or a complete series override set.
-                    "location": event.location as Any? ?? NSNull(), "rule": NSNull(),
-                    "busy": event.availability == .free ? 0 : 1, "overrides": NSNull(),
-                    "reminders": alarms, "attendees": attendees,
-                ]
+            }
+
+            var records: [[String: Any]] = []
+            for event in oneOffs {
+                let externalID = event.eventIdentifier ?? event.calendarItemIdentifier
+                let fields = Self.calendarEventFields(
+                    event,
+                    rule: NSNull(),
+                    overrides: NSNull(),
+                    iso: iso,
+                    day: day,
+                    floating: floating
+                )
                 records.append(["external_id": externalID, "fields": fields])
             }
-            let color = calendar.cgColor.components?.map { String(format: "%.4f", $0) }.joined(separator: ",") ?? ""
+
+            for masterID in seriesOrder {
+                guard let occurrences = seriesBuckets[masterID], !occurrences.isEmpty else { continue }
+                let storedMaster = store.event(withIdentifier: masterID)
+                let master = storedMaster ?? occurrences.first(where: { !$0.isDetached }) ?? occurrences[0]
+                let masterTiming = Self.eventTiming(master)
+                let masterZone = master.timeZone ?? timeZone
+                let ruleString = Self.combinedRecurrenceRule(
+                    master.recurrenceRules,
+                    timing: masterTiming,
+                    zone: masterZone
+                )
+                var shown: [String] = []
+                var moved: [[String: Any]] = []
+                var seenKeys = Set<String>()
+
+                for occurrence in occurrences {
+                    let originalDate = occurrence.occurrenceDate ?? occurrence.startDate ?? master.startDate ?? from
+                    let key = Self.seriesWallKey(
+                        date: originalDate,
+                        timing: masterTiming,
+                        zone: masterZone
+                    )
+                    guard seenKeys.insert(key).inserted else { continue }
+                    if occurrence.isDetached {
+                        let occTiming = Self.eventTiming(occurrence)
+                        let (occStarts, occEnds) = Self.eventTimes(occurrence, timing: occTiming, iso: iso, day: day, floating: floating)
+                        var entry: [String: Any] = [
+                            "original_start": key,
+                            "starts": occStarts,
+                            "ends": occEnds,
+                            "timing": occTiming,
+                            "title": occurrence.title ?? "",
+                        ]
+                        if occTiming == "zoned", let occZone = occurrence.timeZone?.identifier {
+                            entry["zone"] = occZone
+                        }
+                        if let notes = occurrence.notes, !notes.isEmpty { entry["description"] = notes }
+                        if let url = occurrence.url?.absoluteString, !url.isEmpty { entry["url"] = url }
+                        if let location = occurrence.location, !location.isEmpty { entry["location"] = location }
+                        moved.append(entry)
+                    } else {
+                        shown.append(key)
+                    }
+                }
+
+                let overrides: Any = ruleString != nil ? [
+                    "from": fromISO,
+                    "to": untilISO,
+                    "shown": shown,
+                    "moved": moved,
+                ] as [String: Any] : NSNull()
+                let fields = Self.calendarEventFields(
+                    master,
+                    rule: ruleString as Any? ?? NSNull(),
+                    overrides: overrides,
+                    iso: iso,
+                    day: day,
+                    floating: floating
+                )
+                records.append(["external_id": masterID, "fields": fields])
+            }
+
+            let color = Self.calendarPaletteColor(calendar.cgColor)
             snapshots.append([
                 "origin": ["ref": "calendar:\(calendar.calendarIdentifier)", "label": calendar.title, "color": color],
-                "records": records, "complete": false,
+                "records": records,
+                "complete": false,
             ])
         }
         guard !Task.isCancelled,
               let data = try? JSONSerialization.data(withJSONObject: ["snapshots": snapshots], options: [.sortedKeys])
         else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    private nonisolated static func eventTiming(_ event: EKEvent) -> String {
+        event.isAllDay ? "all-day" : (event.timeZone == nil ? "floating" : "zoned")
+    }
+
+    private nonisolated static func eventTimes(
+        _ event: EKEvent,
+        timing: String,
+        iso: ISO8601DateFormatter,
+        day: DateFormatter,
+        floating: DateFormatter
+    ) -> (String, String) {
+        switch timing {
+        case "all-day":
+            return (day.string(from: event.startDate), day.string(from: event.endDate))
+        case "floating":
+            return (floating.string(from: event.startDate), floating.string(from: event.endDate))
+        default:
+            return (iso.string(from: event.startDate), iso.string(from: event.endDate))
+        }
+    }
+
+    private nonisolated static func seriesWallKey(date: Date, timing: String, zone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = zone
+        formatter.dateFormat = timing == "all-day" ? "yyyy-MM-dd" : "yyyy-MM-dd'T'HH:mm:ss"
+        return formatter.string(from: date)
+    }
+
+    nonisolated static func calendarEventFields(
+        _ event: EKEvent,
+        rule: Any,
+        overrides: Any,
+        iso: ISO8601DateFormatter,
+        day: DateFormatter,
+        floating: DateFormatter
+    ) -> [String: Any] {
+        let timing = eventTiming(event)
+        let (starts, ends) = eventTimes(event, timing: timing, iso: iso, day: day, floating: floating)
+        let alarms = (event.alarms ?? []).compactMap { alarm -> Int? in
+            guard alarm.relativeOffset <= 0 else { return nil }
+            return Int((-alarm.relativeOffset / 60).rounded())
+        }
+        let organizerURL = event.organizer?.url
+        let attendees = (event.attendees ?? []).map { participant -> [String: Any] in
+            var guest: [String: Any] = [
+                "email": participant.url.absoluteString,
+                "state": Self.participantState(participant.participantStatus),
+                "role": Self.participantRole(participant.participantRole),
+            ]
+            if let name = participant.name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guest["name"] = name
+            }
+            if let organizerURL, participant.url == organizerURL { guest["organizer"] = true }
+            return guest
+        }
+        var fields: [String: Any] = [
+            "title": event.title ?? "",
+            "starts": starts,
+            "ends": ends,
+            "timing": timing,
+            "zone": event.timeZone?.identifier as Any? ?? NSNull(),
+            "description": event.notes as Any? ?? NSNull(),
+            "url": event.url?.absoluteString as Any? ?? NSNull(),
+            "location": event.location as Any? ?? NSNull(),
+            "rule": rule,
+            "availability": Self.eventAvailability(event.availability),
+            "status": Self.eventStatus(event.status),
+            "overrides": overrides,
+            "reminders": alarms,
+            "attendees": attendees,
+            "attachments": [] as [[String: Any]],
+        ]
+        if let structured = Self.structuredLocationPayload(event.structuredLocation, proximity: nil) {
+            fields["structured_location"] = structured
+        }
+        if let conference = Self.conferenceURL(for: event) {
+            fields["conference_url"] = conference
+        } else {
+            fields["conference_url"] = NSNull()
+        }
+        return fields
     }
 
     private static func remindersSnapshot(askPermission: Bool) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
@@ -1499,10 +1739,19 @@ final class RoomStore: ObservableObject {
         guard digest.utf8.count == 64,
               digest.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }),
               FileFollowPaging.nextTotal(current: currentBytes, adding: handle.byteSize) != nil else { return nil }
+        var fields: [String: Any] = [
+            "title": entry.title,
+            "blob": digest,
+            "media_type": entry.mediaType,
+            "stat": entry.modified,
+            "folder_path": entry.folderPath,
+            "tags": entry.tags,
+            "file_created_at": entry.fileCreatedAt as Any? ?? NSNull(),
+        ]
         return [
             "external_id": entry.externalID,
             "size": handle.byteSize,
-            "fields": ["title": entry.title, "blob": digest, "media_type": entry.mediaType, "stat": entry.modified],
+            "fields": fields,
         ]
     }
 
@@ -1530,7 +1779,12 @@ final class RoomStore: ObservableObject {
     }
 
     private static func fileWalkWeight(_ walk: FileFollowWalk) -> Int {
-        walk.entries.reduce(0) { $0 + $1.externalID.utf8.count + $1.path.utf8.count + $1.title.utf8.count + $1.mediaType.utf8.count + $1.modified.utf8.count + 64 }
+        walk.entries.reduce(0) {
+            let tagBytes = $1.tags.reduce(0) { $0 + $1.utf8.count }
+            return $0 + $1.externalID.utf8.count + $1.path.utf8.count + $1.title.utf8.count
+                + $1.mediaType.utf8.count + $1.modified.utf8.count + $1.folderPath.utf8.count
+                + ($1.fileCreatedAt?.utf8.count ?? 0) + tagBytes + 64
+        }
     }
 
     private static func reminderTasks(in store: EKEventStore, list: EKCalendar) async -> Data? {
@@ -1541,39 +1795,62 @@ final class RoomStore: ObservableObject {
         }
     }
 
-    private nonisolated static func reminderRecordsData(_ reminders: [EKReminder]) -> Data? {
-        let records: [[String: Any]] = reminders.compactMap { task in
-            let externalID = task.calendarItemIdentifier
-            guard !externalID.isEmpty else { return nil }
-            var fields: [String: Any] = ["title": task.title ?? "", "status": task.isCompleted ? "done" : "open"]
-            if let due = task.dueDateComponents, let date = Calendar.current.date(from: due) {
-                if due.hour == nil, let year = due.year, let month = due.month, let day = due.day {
-                    fields["due"] = String(format: "%04d-%02d-%02d", year, month, day)
-                } else {
-                    let formatter = ISO8601DateFormatter()
-                    formatter.timeZone = due.timeZone ?? TimeZone.current
-                    fields["due"] = formatter.string(from: date)
-                }
-                fields["due_timing"] = due.hour == nil ? "all-day" : (due.timeZone == nil ? "floating" : "zoned")
-                fields["zone"] = due.timeZone?.identifier as Any? ?? NSNull()
-            } else { fields["due"] = NSNull() }
-            fields["priority"] = task.priority
-            fields["description"] = task.notes as Any? ?? NSNull()
-            fields["url"] = task.url?.absoluteString as Any? ?? NSNull()
-            fields["done_at"] = task.completionDate.map { ISO8601DateFormatter().string(from: $0) } as Any? ?? NSNull()
-            fields["rule"] = task.recurrenceRules?.first.map {
-                Self.recurrenceRule(
-                    $0,
-                    timing: task.dueDateComponents.map { $0.hour == nil ? "all-day" : ($0.timeZone == nil ? "floating" : "zoned") },
-                    zone: task.dueDateComponents?.timeZone
-                )
-            } as Any? ?? NSNull()
-            fields["reminders"] = (task.alarms ?? []).compactMap { alarm -> Int? in
-                guard alarm.relativeOffset <= 0 else { return nil }
-                return Int((-alarm.relativeOffset / 60).rounded())
+    nonisolated static func reminderRecord(_ task: EKReminder) -> [String: Any]? {
+        let ext = task.calendarItemExternalIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let externalID = ext.isEmpty ? task.calendarItemIdentifier : ext
+        guard !externalID.isEmpty else { return nil }
+        var fields: [String: Any] = ["title": task.title ?? "", "status": task.isCompleted ? "done" : "open"]
+        let dueTiming = task.dueDateComponents.map { $0.hour == nil ? "all-day" : ($0.timeZone == nil ? "floating" : "zoned") }
+        if let due = task.dueDateComponents, let date = Calendar.current.date(from: due) {
+            if due.hour == nil, let year = due.year, let month = due.month, let day = due.day {
+                fields["due"] = String(format: "%04d-%02d-%02d", year, month, day)
+            } else {
+                let formatter = ISO8601DateFormatter()
+                formatter.timeZone = due.timeZone ?? TimeZone.current
+                fields["due"] = formatter.string(from: date)
             }
-            return ["external_id": externalID, "fields": fields]
+            fields["due_timing"] = dueTiming
+            fields["zone"] = due.timeZone?.identifier as Any? ?? NSNull()
+        } else {
+            fields["due"] = NSNull()
         }
+        if let start = task.startDateComponents,
+           let year = start.year, let month = start.month, let day = start.day,
+           year > 0, year != NSDateComponentUndefined,
+           month > 0, month != NSDateComponentUndefined,
+           day > 0, day != NSDateComponentUndefined {
+            fields["scheduled_on"] = String(format: "%04d-%02d-%02d", year, month, day)
+        } else {
+            fields["scheduled_on"] = NSNull()
+        }
+        fields["priority"] = task.priority
+        fields["description"] = task.notes as Any? ?? NSNull()
+        fields["url"] = task.url?.absoluteString as Any? ?? NSNull()
+        fields["done_at"] = task.completionDate.map { ISO8601DateFormatter().string(from: $0) } as Any? ?? NSNull()
+        fields["rule"] = Self.combinedRecurrenceRule(
+            task.recurrenceRules,
+            timing: dueTiming,
+            zone: task.dueDateComponents?.timeZone
+        ) as Any? ?? NSNull()
+        fields["reminders"] = (task.alarms ?? []).compactMap { alarm -> Int? in
+            guard alarm.relativeOffset <= 0 else { return nil }
+            return Int((-alarm.relativeOffset / 60).rounded())
+        }
+        if let locationAlarm = (task.alarms ?? []).first(where: { $0.structuredLocation != nil }),
+           let structured = Self.structuredLocationPayload(locationAlarm.structuredLocation, proximity: locationAlarm.proximity) {
+            fields["structured_location"] = structured
+        } else {
+            fields["location_name"] = NSNull()
+            fields["location_lat"] = NSNull()
+            fields["location_lon"] = NSNull()
+            fields["location_radius_m"] = NSNull()
+            fields["location_proximity"] = NSNull()
+        }
+        return ["external_id": externalID, "fields": fields]
+    }
+
+    private nonisolated static func reminderRecordsData(_ reminders: [EKReminder]) -> Data? {
+        let records = reminders.compactMap(Self.reminderRecord)
         return try? JSONSerialization.data(withJSONObject: records, options: [.sortedKeys])
     }
 
@@ -1584,12 +1861,18 @@ final class RoomStore: ObservableObject {
     }
 
     private nonisolated static func enumerateRoomFiles(at root: URL, status: RoomDirectoryEnumerationStatus) -> [FileFollowEntry]? {
+        let resourceKeys: Set<URLResourceKey> = [
+            .isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey, .isPackageKey,
+            .fileSizeKey, .contentModificationDateKey, .creationDateKey, .tagNamesKey,
+        ]
         guard let enumerator = FileManager.default.enumerator(
             at: root,
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey],
+            includingPropertiesForKeys: Array(resourceKeys),
             options: [],
             errorHandler: { _, _ in status.fail(); return false }
         ) else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.timeZone = TimeZone(secondsFromGMT: 0)
         var entries: [FileFollowEntry] = []
         var cacheBytes = 0
         var visited = 0
@@ -1598,7 +1881,7 @@ final class RoomStore: ObservableObject {
             guard visited < 50_000 else { status.markPartial(); break }
             visited += 1
             let values: URLResourceValues
-            do { values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey]) }
+            do { values = try url.resourceValues(forKeys: resourceKeys) }
             catch { status.fail(); break }
             if values.isHidden == true || values.isSymbolicLink == true {
                 status.markPartial()
@@ -1614,17 +1897,31 @@ final class RoomStore: ObservableObject {
             guard !relative.isEmpty else { status.markPartial(); continue }
             let depth = relative.split(separator: "/").count
             guard depth <= 64 else { status.markPartial(); continue }
-            let mediaType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            let modified = values.contentModificationDate.map { ISO8601DateFormatter().string(from: $0) } ?? ""
+            let declared = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? FileFollowMime.unknown
+            let mediaType = FileFollowMime.resolve(at: url, declared: declared)
+            let byteSize = Int64(values.fileSize ?? 0)
+            let mtimeMs = Int64(((values.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000).rounded(.down))
+            let stat = "\(byteSize):\(mtimeMs)"
+            let folderPath = (relative as NSString).deletingLastPathComponent
+            let fileCreatedAt = values.creationDate.flatMap { date -> String? in
+                date.timeIntervalSince1970 >= 0 ? iso.string(from: date) : nil
+            }
+            let tags = (values.tagNames ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             let entry = FileFollowEntry(
                 externalID: relative,
                 path: url.path,
                 title: url.lastPathComponent,
                 mediaType: mediaType,
                 size: values.fileSize.map(Int64.init),
-                modified: modified
+                modified: stat,
+                folderPath: folderPath,
+                fileCreatedAt: fileCreatedAt,
+                tags: tags
             )
-            let entryBytes = relative.utf8.count + url.path.utf8.count + url.lastPathComponent.utf8.count + mediaType.utf8.count + modified.utf8.count + 64
+            let tagBytes = tags.reduce(0) { $0 + $1.utf8.count }
+            let entryBytes = relative.utf8.count + url.path.utf8.count + url.lastPathComponent.utf8.count
+                + mediaType.utf8.count + stat.utf8.count + folderPath.utf8.count
+                + (fileCreatedAt?.utf8.count ?? 0) + tagBytes + 64
             guard cacheBytes + entryBytes <= 8 * 1024 * 1024 else { status.markPartial(); break }
             cacheBytes += entryBytes
             entries.append(entry)
@@ -1643,14 +1940,225 @@ final class RoomStore: ObservableObject {
         case .accepted: return "accepted"
         case .declined: return "declined"
         case .tentative: return "tentative"
-        case .pending: return "pending"
-        default: return "unknown"
+        default: return "needs-action"
         }
+    }
+
+    nonisolated static func participantRole(_ role: EKParticipantRole) -> String {
+        switch role {
+        case .optional: return "optional"
+        case .nonParticipant: return "non-participant"
+        case .required, .chair, .unknown: return "required"
+        @unknown default: return "required"
+        }
+    }
+
+    nonisolated static func eventAvailability(_ availability: EKEventAvailability) -> String {
+        switch availability {
+        case .free: return "free"
+        case .tentative: return "tentative"
+        case .busy, .unavailable, .notSupported: return "busy"
+        @unknown default: return "busy"
+        }
+    }
+
+    nonisolated static func eventStatus(_ status: EKEventStatus) -> String {
+        switch status {
+        case .tentative: return "tentative"
+        case .canceled: return "cancelled"
+        case .confirmed, .none: return "confirmed"
+        @unknown default: return "confirmed"
+        }
+    }
+
+    nonisolated static func structuredLocationPayload(
+        _ location: EKStructuredLocation?,
+        proximity: EKAlarmProximity?
+    ) -> [String: Any]? {
+        guard let location else { return nil }
+        var out: [String: Any] = [:]
+        if let title = location.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            out["title"] = title
+        }
+        if let coord = location.geoLocation?.coordinate, CLLocationCoordinate2DIsValid(coord) {
+            out["lat"] = coord.latitude
+            out["lon"] = coord.longitude
+            if location.radius > 0 { out["radius_m"] = location.radius }
+            if let proximity {
+                switch proximity {
+                case .enter: out["proximity"] = "enter"
+                case .leave: out["proximity"] = "leave"
+                case .none: break
+                @unknown default: break
+                }
+            }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    nonisolated static func conferenceURL(for event: EKEvent) -> String? {
+        let hosts = ["zoom.us", "meet.google.com", "teams.microsoft.com", "teams.live.com", "webex.com", "facetime.apple.com", "meet.jit.si", "whereby.com"]
+        func isConferenceURL(_ url: URL) -> Bool {
+            guard let host = url.host?.lowercased() else { return false }
+            return hosts.contains { host == $0 || host.hasSuffix(".\($0)") }
+        }
+        if let direct = event.url, isConferenceURL(direct) {
+            return direct.absoluteString
+        }
+        let haystack = [event.location, event.notes].compactMap { $0 }.joined(separator: "\n")
+        guard !haystack.isEmpty,
+              let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+            return nil
+        }
+        let range = NSRange(haystack.startIndex..<haystack.endIndex, in: haystack)
+        for match in detector.matches(in: haystack, options: [], range: range) {
+            if let url = match.url, isConferenceURL(url) {
+                return url.absoluteString
+            }
+        }
+        return nil
+    }
+
+    nonisolated static func calendarPaletteColor(_ cgColor: CGColor?) -> String {
+        guard let cgColor,
+              let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+              let converted = cgColor.converted(to: srgb, intent: .defaultIntent, options: nil),
+              let components = converted.components,
+              components.count >= 3 else {
+            return "graphite"
+        }
+        return paletteColorKey(red: Double(components[0]), green: Double(components[1]), blue: Double(components[2]))
+    }
+
+    nonisolated static func paletteColorKey(red: Double, green: Double, blue: Double) -> String {
+        func linear(_ channel: Double) -> Double {
+            let clamped = min(max(channel, 0.0), 1.0)
+            return clamped <= 0.04045 ? clamped / 12.92 : pow((clamped + 0.055) / 1.055, 2.4)
+        }
+        func oklab(r: Double, g: Double, b: Double) -> (l: Double, a: Double, b: Double) {
+            let lr = linear(r), lg = linear(g), lb = linear(b)
+            let l = cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb)
+            let m = cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb)
+            let s = cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb)
+            return (
+                0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+                1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+                0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+            )
+        }
+        let target = oklab(r: red, g: green, b: blue)
+        if hypot(target.a, target.b) < 0.03 { return "graphite" }
+
+        let palette: [(String, Double, Double, Double)] = [
+            ("blue",      0x1E / 255.0, 0x72 / 255.0, 0xDC / 255.0),
+            ("mustard",   0xB0 / 255.0, 0x85 / 255.0, 0x05 / 255.0),
+            ("violet",    0xAA / 255.0, 0x71 / 255.0, 0xE3 / 255.0),
+            ("petrol",    0x13 / 255.0, 0x99 / 255.0, 0xB5 / 255.0),
+            ("indigo",    0x67 / 255.0, 0x85 / 255.0, 0xF5 / 255.0),
+            ("graphite",  0x66 / 255.0, 0x72 / 255.0, 0x7F / 255.0),
+            ("raspberry", 0xCC / 255.0, 0x42 / 255.0, 0x68 / 255.0),
+            ("orchid",    0xD4 / 255.0, 0x62 / 255.0, 0xB2 / 255.0),
+            ("rose",      0xE0 / 255.0, 0x3E / 255.0, 0x5A / 255.0),
+            ("amber",     0xD9 / 255.0, 0x6B / 255.0, 0x1E / 255.0),
+            ("ochre",     0xB5 / 255.0, 0x7A / 255.0, 0x24 / 255.0),
+            ("forest",    0x2B / 255.0, 0x7B / 255.0, 0x51 / 255.0),
+            ("teal",      0x00 / 255.0, 0x8C / 255.0, 0x8C / 255.0),
+            ("slate",     0x3A / 255.0, 0x5E / 255.0, 0x8B / 255.0),
+        ]
+        return palette.min { lhs, rhs in
+            let lo = oklab(r: lhs.1, g: lhs.2, b: lhs.3)
+            let ro = oklab(r: rhs.1, g: rhs.2, b: rhs.3)
+            let ld = (target.l - lo.l) * (target.l - lo.l) + (target.a - lo.a) * (target.a - lo.a) + (target.b - lo.b) * (target.b - lo.b)
+            let rd = (target.l - ro.l) * (target.l - ro.l) + (target.a - ro.a) * (target.a - ro.a) + (target.b - ro.b) * (target.b - ro.b)
+            return ld < rd
+        }?.0 ?? "graphite"
     }
 
     nonisolated static func calendarOccurrenceID(itemID: String, occurrenceDate: Date) -> String {
         let millis = Int64((occurrenceDate.timeIntervalSince1970 * 1000).rounded(.down))
         return "\(itemID)#\(millis)"
+    }
+
+    nonisolated static func combinedRecurrenceRule(
+        _ rules: [EKRecurrenceRule]?,
+        timing: String? = nil,
+        zone: TimeZone? = nil
+    ) -> String? {
+        guard let rules, !rules.isEmpty else { return nil }
+        if rules.count == 1 { return recurrenceRule(rules[0], timing: timing, zone: zone) }
+        let first = rules[0]
+        let compatible = rules.dropFirst().allSatisfy {
+            $0.frequency == first.frequency && $0.interval == first.interval
+        }
+        guard compatible else { return recurrenceRule(first, timing: timing, zone: zone) }
+
+        var byDay: [String] = []
+        var byMonthDay: [Int] = []
+        var byYearDay: [Int] = []
+        var byWeekNo: [Int] = []
+        var byMonth: [Int] = []
+        var bySetPos: [Int] = []
+        for rule in rules {
+            let names: [EKWeekday: String] = [
+                .sunday: "SU", .monday: "MO", .tuesday: "TU", .wednesday: "WE",
+                .thursday: "TH", .friday: "FR", .saturday: "SA",
+            ]
+            for day in rule.daysOfTheWeek ?? [] {
+                guard let name = names[day.dayOfTheWeek] else { continue }
+                let token = day.weekNumber == 0 ? name : "\(day.weekNumber)\(name)"
+                if !byDay.contains(token) { byDay.append(token) }
+            }
+            for v in rule.daysOfTheMonth ?? [] where !byMonthDay.contains(v.intValue) { byMonthDay.append(v.intValue) }
+            for v in rule.daysOfTheYear ?? [] where !byYearDay.contains(v.intValue) { byYearDay.append(v.intValue) }
+            for v in rule.weeksOfTheYear ?? [] where !byWeekNo.contains(v.intValue) { byWeekNo.append(v.intValue) }
+            for v in rule.monthsOfTheYear ?? [] where !byMonth.contains(v.intValue) { byMonth.append(v.intValue) }
+            for v in rule.setPositions ?? [] where !bySetPos.contains(v.intValue) { bySetPos.append(v.intValue) }
+        }
+        let frequency: String
+        switch first.frequency {
+        case .daily: frequency = "DAILY"
+        case .weekly: frequency = "WEEKLY"
+        case .monthly: frequency = "MONTHLY"
+        case .yearly: frequency = "YEARLY"
+        @unknown default: frequency = "DAILY"
+        }
+        var parts = ["FREQ=\(frequency)"]
+        if first.interval > 1 { parts.append("INTERVAL=\(first.interval)") }
+        if !byDay.isEmpty { parts.append("BYDAY=\(byDay.joined(separator: ","))") }
+        if !byMonthDay.isEmpty { parts.append("BYMONTHDAY=\(byMonthDay.map(String.init).joined(separator: ","))") }
+        if !byYearDay.isEmpty { parts.append("BYYEARDAY=\(byYearDay.map(String.init).joined(separator: ","))") }
+        if !byWeekNo.isEmpty { parts.append("BYWEEKNO=\(byWeekNo.map(String.init).joined(separator: ","))") }
+        if !byMonth.isEmpty { parts.append("BYMONTH=\(byMonth.map(String.init).joined(separator: ","))") }
+        if !bySetPos.isEmpty { parts.append("BYSETPOS=\(bySetPos.map(String.init).joined(separator: ","))") }
+        if let endPart = recurrenceEndPart(rules.compactMap(\.recurrenceEnd).first, timing: timing, zone: zone) {
+            parts.append(endPart)
+        }
+        return parts.joined(separator: ";")
+    }
+
+    private nonisolated static func recurrenceEndPart(
+        _ end: EKRecurrenceEnd?,
+        timing: String?,
+        zone: TimeZone?
+    ) -> String? {
+        guard let end else { return nil }
+        if end.occurrenceCount > 0 { return "COUNT=\(end.occurrenceCount)" }
+        guard let date = end.endDate else { return nil }
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        switch timing {
+        case "all-day":
+            formatter.timeZone = zone ?? TimeZone.current
+            formatter.dateFormat = "yyyyMMdd"
+        case "floating":
+            formatter.timeZone = TimeZone.current
+            formatter.dateFormat = "yyyyMMdd'T'HHmmss"
+        default:
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        }
+        return "UNTIL=\(formatter.string(from: date))"
     }
 
     nonisolated static func recurrenceRule(_ rule: EKRecurrenceRule, timing: String? = nil, zone: TimeZone? = nil) -> String {
@@ -1684,31 +2192,13 @@ final class RoomStore: ObservableObject {
         append("BYWEEKNO", rule.weeksOfTheYear)
         append("BYMONTH", rule.monthsOfTheYear)
         append("BYSETPOS", rule.setPositions)
-        if let end = rule.recurrenceEnd {
-            if end.occurrenceCount > 0 {
-                parts.append("COUNT=\(end.occurrenceCount)")
-            } else if let date = end.endDate {
-                let formatter = DateFormatter()
-                formatter.calendar = Calendar(identifier: .gregorian)
-                formatter.locale = Locale(identifier: "en_US_POSIX")
-                switch timing {
-                case "all-day":
-                    formatter.timeZone = zone ?? TimeZone.current
-                    formatter.dateFormat = "yyyyMMdd"
-                case "floating":
-                    formatter.timeZone = TimeZone.current
-                    formatter.dateFormat = "yyyyMMdd'T'HHmmss"
-                default:
-                    formatter.timeZone = TimeZone(secondsFromGMT: 0)
-                    formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-                }
-                parts.append("UNTIL=\(formatter.string(from: date))")
-            }
+        if let endPart = recurrenceEndPart(rule.recurrenceEnd, timing: timing, zone: zone) {
+            parts.append(endPart)
         }
         return parts.joined(separator: ";")
     }
 
-    nonisolated static func contactRecord(_ contact: CNContact) -> [String: Any]? {
+    nonisolated static func contactRecord(_ contact: CNContact, lists: [String] = []) -> [String: Any]? {
         let points = contactPoints(contact)
         let displayName = CNContactFormatter.string(from: contact, style: .fullName)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let firstReachable = points.first { ($0["value"] as? String)?.isEmpty == false }?["value"] as? String
@@ -1716,20 +2206,55 @@ final class RoomStore: ObservableObject {
             .compactMap { $0?.isEmpty == false ? $0 : nil }
             .first
         guard let title else { return nil }
+
+        let prefix = contact.isKeyAvailable(CNContactNamePrefixKey) ? contact.namePrefix : ""
+        let middle = contact.isKeyAvailable(CNContactMiddleNameKey) ? contact.middleName : ""
+        let suffix = contact.isKeyAvailable(CNContactNameSuffixKey) ? contact.nameSuffix : ""
+        let department = contact.isKeyAvailable(CNContactDepartmentNameKey) ? contact.departmentName : ""
+
+        var orgs: [[String: Any]] = []
+        let trimmedOrg = contact.organizationName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedOrg.isEmpty {
+            var orgEntry: [String: Any] = ["org": trimmedOrg]
+            let trimmedRole = contact.jobTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedRole.isEmpty { orgEntry["role"] = trimmedRole }
+            let trimmedDept = department.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedDept.isEmpty { orgEntry["department"] = trimmedDept }
+            orgs.append(orgEntry)
+        }
+
+        let uniqueLists = Array(Set(lists.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }))
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+
         var fields: [String: Any] = [
             "title": title,
             "form": contactForm(contact.contactType),
             "points": points,
             "dates": contactDates(contact),
+            "orgs": orgs,
+            "lists": uniqueLists,
+            "relationships": contactRelationships(contact),
         ]
         let phonetic = [contact.phoneticGivenName, contact.phoneticMiddleName, contact.phoneticFamilyName]
             .filter { !$0.isEmpty }.joined(separator: " ")
         for (key, value) in [
-            ("sort_name", displayName), ("given", contact.givenName), ("family", contact.familyName),
-            ("phonetic", phonetic), ("nickname", contact.nickname), ("org", contact.organizationName),
+            ("sort_name", displayName),
+            ("prefix", prefix),
+            ("given", contact.givenName),
+            ("middle", middle),
+            ("family", contact.familyName),
+            ("suffix", suffix),
+            ("phonetic", phonetic),
+            ("nickname", contact.nickname),
+            ("org", contact.organizationName),
             ("role", contact.jobTitle),
+            ("department", department),
         ] {
-            fields[key] = value.isEmpty ? NSNull() : value as Any
+            fields[key] = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? NSNull() : value as Any
+        }
+        if contact.isKeyAvailable(CNContactNoteKey) {
+            let note = contact.note.trimmingCharacters(in: .whitespacesAndNewlines)
+            fields["notes"] = note.isEmpty ? NSNull() : note
         }
         return ["external_id": contact.identifier, "fields": fields]
     }
@@ -1754,7 +2279,7 @@ final class RoomStore: ObservableObject {
         }
         for value in contact.urlAddresses {
             let label = value.label.map(CNLabeledValue<NSString>.localizedString(forLabel:))
-            var point: [String: Any] = ["kind": "handle", "value": String(value.value)]
+            var point: [String: Any] = ["kind": "url", "value": String(value.value)]
             if let label, !label.isEmpty { point["label"] = label }
             points.append(point)
         }
@@ -1764,23 +2289,107 @@ final class RoomStore: ObservableObject {
             if let label, !label.isEmpty { point["label"] = label }
             points.append(point)
         }
+        if contact.isKeyAvailable(CNContactSocialProfilesKey) {
+            for value in contact.socialProfiles {
+                let profile = value.value
+                let raw = !profile.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? profile.username
+                    : profile.urlString
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                let label = value.label.map(CNLabeledValue<CNSocialProfile>.localizedString(forLabel:))
+                    ?? (!profile.service.isEmpty ? profile.service : nil)
+                var point: [String: Any] = ["kind": "social", "value": trimmed]
+                if let label, !label.isEmpty { point["label"] = label }
+                points.append(point)
+            }
+        }
+        if contact.isKeyAvailable(CNContactInstantMessageAddressesKey) {
+            for value in contact.instantMessageAddresses {
+                let im = value.value
+                let trimmed = im.username.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                let label = value.label.map(CNLabeledValue<CNInstantMessageAddress>.localizedString(forLabel:))
+                    ?? (!im.service.isEmpty ? im.service : nil)
+                var point: [String: Any] = ["kind": "im", "value": trimmed]
+                if let label, !label.isEmpty { point["label"] = label }
+                points.append(point)
+            }
+        }
         return points
     }
 
-    private nonisolated static func contactDates(_ contact: CNContact) -> [[String: Any]] {
-        guard let birthday = contact.birthday,
-              let month = birthday.month,
-              let day = birthday.day,
-              month > 0,
-              day > 0
-        else { return [] }
-        let date: String
-        if let year = birthday.year, year > 0 {
-            date = String(format: "%04d-%02d-%02d", year, month, day)
-        } else {
-            date = String(format: "--%02d-%02d", month, day)
+    private nonisolated static func contactRelationships(_ contact: CNContact) -> [[String: Any]] {
+        guard contact.isKeyAvailable(CNContactRelationsKey) else { return [] }
+        return contact.contactRelations.compactMap { entry in
+            let name = entry.value.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return nil }
+            let rawLabel = entry.label.map(CNLabeledValue<CNContactRelation>.localizedString(forLabel:))
+                ?? entry.label
+                ?? "related"
+            let kind = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return ["name": name, "kind": kind.isEmpty ? "related" : kind]
         }
-        return [["kind": "birthday", "date": date]]
+    }
+
+    private nonisolated static func formatContactDate(_ components: DateComponents) -> String? {
+        guard let month = components.month, let day = components.day,
+              month > 0, month != NSDateComponentUndefined,
+              day > 0, day != NSDateComponentUndefined else {
+            return nil
+        }
+        if let year = components.year, year > 0, year != NSDateComponentUndefined {
+            return String(format: "%04d-%02d-%02d", year, month, day)
+        }
+        return String(format: "--%02d-%02d", month, day)
+    }
+
+    private nonisolated static func contactDates(_ contact: CNContact) -> [[String: Any]] {
+        var dates: [[String: Any]] = []
+        if let birthday = contact.birthday, let formatted = formatContactDate(birthday) {
+            dates.append(["kind": "birthday", "date": formatted])
+        }
+        if contact.isKeyAvailable(CNContactNonGregorianBirthdayKey),
+           let altBirthday = contact.nonGregorianBirthday {
+            let sourceCalendar = altBirthday.calendar ?? Calendar(identifier: .gregorian)
+            let gregorian = Calendar(identifier: .gregorian)
+            let hasYear = (altBirthday.year ?? 0) > 0 && altBirthday.year != NSDateComponentUndefined
+            var resolved: String?
+            if let date = sourceCalendar.date(from: altBirthday) {
+                let parts = gregorian.dateComponents([.year, .month, .day], from: date)
+                if let month = parts.month, let day = parts.day {
+                    if hasYear, let year = parts.year, year > 0 {
+                        resolved = String(format: "%04d-%02d-%02d", year, month, day)
+                    } else {
+                        resolved = String(format: "--%02d-%02d", month, day)
+                    }
+                }
+            }
+            if resolved == nil {
+                resolved = formatContactDate(altBirthday)
+            }
+            if let resolved {
+                dates.append(["kind": "other", "date": resolved, "label": "Alternate birthday"])
+            }
+        }
+        if contact.isKeyAvailable(CNContactDatesKey) {
+            for entry in contact.dates {
+                let components = entry.value as DateComponents
+                guard let formatted = formatContactDate(components) else { continue }
+                let rawLabel = entry.label ?? ""
+                let localized = entry.label.map(CNLabeledValue<NSDateComponents>.localizedString(forLabel:)) ?? ""
+                let isAnniversary = rawLabel == CNLabelDateAnniversary
+                    || localized.lowercased().contains("anniversary")
+                var item: [String: Any] = [
+                    "kind": isAnniversary ? "anniversary" : "other",
+                    "date": formatted,
+                ]
+                let label = localized.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !label.isEmpty { item["label"] = label }
+                dates.append(item)
+            }
+        }
+        return dates
     }
     #endif
 
@@ -2298,6 +2907,64 @@ final class RoomStore: ObservableObject {
     }
 
     #if os(iOS)
+    private struct HealthTotalSpec {
+        let code: String
+        let identifier: HKQuantityTypeIdentifier
+        let unit: HKUnit
+        let option: HKStatisticsOptions
+    }
+
+    private struct HealthReadingSpec {
+        let code: String
+        let identifier: HKQuantityTypeIdentifier
+        let unit: HKUnit
+        let scale: Double
+    }
+
+    private static let allHealthTypes: Set<String> = [
+        "steps", "sleep_min", "sleep_core_min", "sleep_deep_min", "sleep_rem_min",
+        "sleep_awake_min", "sleep_in_bed_min", "active_energy_kcal", "basal_energy_kcal",
+        "exercise_min", "stand_hours", "flights_climbed", "distance_walk_run_m",
+        "resting_hr_bpm", "lowest_hr_bpm", "highest_hr_bpm", "hrv_sdnn_ms", "spo2_pct",
+        "respiratory_rate_bpm", "vo2_max", "weight_kg", "height_cm", "bmi", "body_fat_pct",
+        "lean_body_mass_kg", "blood_pressure", "glucose_mmol", "body_temp_c", "workouts",
+    ]
+
+    private static let healthTotalSpecs: [HealthTotalSpec] = [
+        HealthTotalSpec(code: "steps", identifier: .stepCount, unit: .count(), option: .cumulativeSum),
+        HealthTotalSpec(code: "active_energy_kcal", identifier: .activeEnergyBurned, unit: .kilocalorie(), option: .cumulativeSum),
+        HealthTotalSpec(code: "basal_energy_kcal", identifier: .basalEnergyBurned, unit: .kilocalorie(), option: .cumulativeSum),
+        HealthTotalSpec(code: "exercise_min", identifier: .appleExerciseTime, unit: .minute(), option: .cumulativeSum),
+        HealthTotalSpec(code: "flights_climbed", identifier: .flightsClimbed, unit: .count(), option: .cumulativeSum),
+        HealthTotalSpec(code: "distance_walk_run_m", identifier: .distanceWalkingRunning, unit: .meter(), option: .cumulativeSum),
+        HealthTotalSpec(code: "resting_hr_bpm", identifier: .restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), option: .discreteAverage),
+        HealthTotalSpec(code: "lowest_hr_bpm", identifier: .heartRate, unit: HKUnit.count().unitDivided(by: .minute()), option: .discreteMin),
+        HealthTotalSpec(code: "highest_hr_bpm", identifier: .heartRate, unit: HKUnit.count().unitDivided(by: .minute()), option: .discreteMax),
+    ]
+
+    private static var healthReadingSpecs: [HealthReadingSpec] {
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        let vo2 = HKUnit.literUnit(with: .milli).unitDivided(by: HKUnit.gramUnit(with: .kilo).unitMultiplied(by: .minute()))
+        let glucose = HKUnit.moleUnit(with: .milli, molarMass: HKUnitMolarMassBloodGlucose).unitDivided(by: .liter())
+        return [
+            HealthReadingSpec(code: "weight_kg", identifier: .bodyMass, unit: .gramUnit(with: .kilo), scale: 1.0),
+            HealthReadingSpec(code: "height_cm", identifier: .height, unit: .meterUnit(with: .centi), scale: 1.0),
+            HealthReadingSpec(code: "bmi", identifier: .bodyMassIndex, unit: .count(), scale: 1.0),
+            HealthReadingSpec(code: "body_fat_pct", identifier: .bodyFatPercentage, unit: .percent(), scale: 100.0),
+            HealthReadingSpec(code: "lean_body_mass_kg", identifier: .leanBodyMass, unit: .gramUnit(with: .kilo), scale: 1.0),
+            HealthReadingSpec(code: "hrv_sdnn_ms", identifier: .heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), scale: 1.0),
+            HealthReadingSpec(code: "spo2_pct", identifier: .oxygenSaturation, unit: .percent(), scale: 100.0),
+            HealthReadingSpec(code: "respiratory_rate_bpm", identifier: .respiratoryRate, unit: bpm, scale: 1.0),
+            HealthReadingSpec(code: "vo2_max", identifier: .vo2Max, unit: vo2, scale: 1.0),
+            HealthReadingSpec(code: "glucose_mmol", identifier: .bloodGlucose, unit: glucose, scale: 1.0),
+            HealthReadingSpec(code: "body_temp_c", identifier: .bodyTemperature, unit: .degreeCelsius(), scale: 1.0),
+        ]
+    }
+
+    private static let sleepMetricCodes: Set<String> = [
+        "sleep_min", "sleep_core_min", "sleep_deep_min", "sleep_rem_min", "sleep_awake_min", "sleep_in_bed_min",
+    ]
+
     private static func healthSnapshot(
         askPermission: Bool,
         chosen: [String],
@@ -2308,18 +2975,34 @@ final class RoomStore: ObservableObject {
         guard HKHealthStore.isHealthDataAvailable() else { return (.unavailable, "") }
         let health = HKHealthStore()
         let workoutType = HKObjectType.workoutType()
-        let metrics: [(String, HKQuantityTypeIdentifier, HKUnit, HKStatisticsOptions)] = [
-            ("steps", .stepCount, .count(), .cumulativeSum),
-            ("active_energy_kcal", .activeEnergyBurned, .kilocalorie(), .cumulativeSum),
-            ("exercise_min", .appleExerciseTime, .minute(), .cumulativeSum),
-            ("resting_hr_bpm", .restingHeartRate, HKUnit.count().unitDivided(by: .minute()), .discreteAverage),
-        ]
-        let allowed = chosen.isEmpty ? Set(metrics.map(\.0) + ["weight_kg"]) : Set(chosen)
-        let selectedMetrics = metrics.filter { allowed.contains($0.0) }
-        let weightType = allowed.contains("weight_kg") ? HKObjectType.quantityType(forIdentifier: .bodyMass) : nil
-        let quantityTypes = selectedMetrics.compactMap { HKObjectType.quantityType(forIdentifier: $0.1) } + [weightType].compactMap { $0 }
-        var readTypes = Set<HKObjectType>([workoutType] + quantityTypes)
-        if allowed.contains("sleep_min"), let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) { readTypes.insert(sleep) }
+        let allowed = chosen.isEmpty ? allHealthTypes : Set(chosen)
+
+        let selectedTotals = healthTotalSpecs.filter { allowed.contains($0.code) }
+        let selectedReadings = healthReadingSpecs.filter { allowed.contains($0.code) }
+        let includeSleep = !allowed.isDisjoint(with: sleepMetricCodes)
+        let includeStand = allowed.contains("stand_hours")
+        let includeBP = allowed.contains("blood_pressure")
+
+        var readTypes = Set<HKObjectType>([workoutType])
+        for spec in selectedTotals {
+            if let type = HKObjectType.quantityType(forIdentifier: spec.identifier) { readTypes.insert(type) }
+        }
+        for spec in selectedReadings {
+            if let type = HKObjectType.quantityType(forIdentifier: spec.identifier) { readTypes.insert(type) }
+        }
+        if includeSleep, let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
+            readTypes.insert(sleep)
+        }
+        if includeStand, let stand = HKObjectType.categoryType(forIdentifier: .appleStandHour) {
+            readTypes.insert(stand)
+        }
+        if includeBP {
+            if let sys = HKObjectType.quantityType(forIdentifier: .bloodPressureSystolic) { readTypes.insert(sys) }
+            if let dia = HKObjectType.quantityType(forIdentifier: .bloodPressureDiastolic) { readTypes.insert(dia) }
+        }
+        if allowed.contains("workouts"), let hr = HKObjectType.quantityType(forIdentifier: .heartRate) {
+            readTypes.insert(hr)
+        }
         if askPermission {
             let authorized: Bool = await withCheckedContinuation { continuation in
                 health.requestAuthorization(toShare: [], read: readTypes) { success, error in
@@ -2354,17 +3037,43 @@ final class RoomStore: ObservableObject {
         guard let newAnchor = delta.2,
               let anchorData = try? NSKeyedArchiver.archivedData(withRootObject: newAnchor, requiringSecureCoding: true)
         else { return (.unavailable, "") }
+
         let iso = ISO8601DateFormatter()
+        iso.timeZone = TimeZone(secondsFromGMT: 0)
+        let hrType = HKObjectType.quantityType(forIdentifier: .heartRate)
+        let energyType = HKObjectType.quantityType(forIdentifier: .activeEnergyBurned)
+        let bpmUnit = HKUnit.count().unitDivided(by: .minute())
+
         let workouts: [[String: Any]] = (delta.0 as? [HKWorkout] ?? []).map { workout in
             var fields: [String: Any] = [
                 "kind": Self.workoutKind(workout.workoutActivityType),
                 "starts": iso.string(from: workout.startDate),
                 "ends": iso.string(from: workout.endDate),
                 "recorded_by": workout.sourceRevision.source.name,
-                "moving_s": Int(workout.duration.rounded()),
             ]
-            if let distance = workout.totalDistance { fields["distance_m"] = distance.doubleValue(for: .meter()) }
-            if let energy = workout.totalEnergyBurned { fields["energy_kcal"] = energy.doubleValue(for: .kilocalorie()) }
+            if let offset = Self.healthOffsetMinutes(metadata: workout.metadata, date: workout.startDate) {
+                fields["offset_min"] = offset
+            }
+            let movingSeconds = Int(workout.duration.rounded())
+            if movingSeconds > 0 { fields["moving_s"] = movingSeconds }
+            if let distance = workout.totalDistance {
+                let meters = distance.doubleValue(for: .meter())
+                if meters.isFinite, meters >= 0 { fields["distance_m"] = meters }
+            }
+            if let energyType,
+               let energy = workout.statistics(for: energyType)?.sumQuantity() {
+                let kcal = energy.doubleValue(for: .kilocalorie())
+                if kcal.isFinite, kcal >= 0 { fields["energy_kcal"] = kcal }
+            }
+            if let hrType,
+               let avgHR = workout.statistics(for: hrType)?.averageQuantity() {
+                let bpm = Int(avgHR.doubleValue(for: bpmUnit).rounded())
+                if bpm > 0 { fields["heart_bpm"] = bpm }
+            }
+            if let climbed = (workout.metadata?[HKMetadataKeyElevationAscended] as? HKQuantity)?.doubleValue(for: .meter()),
+               climbed.isFinite, climbed >= 0 {
+                fields["climb_m"] = climbed
+            }
             return ["external_id": workout.uuid.uuidString, "fields": fields]
         }
         let gone = (delta.1 ?? []).map { $0.uuid.uuidString }
@@ -2375,9 +3084,11 @@ final class RoomStore: ObservableObject {
         ]
         guard let healthData = await healthReadings(
             health,
-            metrics: selectedMetrics,
-            includeSleep: allowed.contains("sleep_min"),
-            includeWeight: allowed.contains("weight_kg"),
+            totals: selectedTotals,
+            readings: selectedReadings,
+            allowedSleep: allowed.intersection(sleepMetricCodes),
+            includeStand: includeStand,
+            includeBloodPressure: includeBP,
             daysBack: max(daysBack, 1)
         ) else {
             return (.unavailable, "")
@@ -2402,11 +3113,25 @@ final class RoomStore: ObservableObject {
         return String(data: data, encoding: .utf8)
     }
 
+    nonisolated static func healthOffsetMinutes(metadata: [String: Any]?, date: Date) -> Int? {
+        let zone: TimeZone
+        if let identifier = metadata?[HKMetadataKeyTimeZone] as? String,
+           let parsed = TimeZone(identifier: identifier) {
+            zone = parsed
+        } else {
+            zone = TimeZone.current
+        }
+        let minutes = zone.secondsFromGMT(for: date) / 60
+        return (-1080...1080).contains(minutes) ? minutes : nil
+    }
+
     private static func healthReadings(
         _ health: HKHealthStore,
-        metrics: [(String, HKQuantityTypeIdentifier, HKUnit, HKStatisticsOptions)],
-        includeSleep: Bool,
-        includeWeight: Bool,
+        totals: [HealthTotalSpec],
+        readings: [HealthReadingSpec],
+        allowedSleep: Set<String>,
+        includeStand: Bool,
+        includeBloodPressure: Bool,
         daysBack: Int
     ) async -> (days: [[String: Any]], readings: [[String: Any]])? {
         var days: [[String: Any]] = []
@@ -2422,14 +3147,17 @@ final class RoomStore: ObservableObject {
         dateFormatter.locale = Locale(identifier: "en_US_POSIX")
         dateFormatter.timeZone = calendar.timeZone
         dateFormatter.dateFormat = "yyyy-MM-dd"
-        for (metric, identifier, unit, option) in metrics {
-            guard let type = HKObjectType.quantityType(forIdentifier: identifier) else { continue }
-            let predicate = HKQuery.predicateForSamples(withStart: start, end: nil, options: .strictStartDate)
+        let iso = ISO8601DateFormatter()
+        iso.timeZone = TimeZone(secondsFromGMT: 0)
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: nil, options: .strictStartDate)
+
+        for spec in totals {
+            guard let type = HKObjectType.quantityType(forIdentifier: spec.identifier) else { continue }
             let values: [HKStatistics]? = await withCheckedContinuation { continuation in
                 let query = HKStatisticsCollectionQuery(
                     quantityType: type,
                     quantitySamplePredicate: predicate,
-                    options: option,
+                    options: spec.option,
                     anchorDate: anchor,
                     intervalComponents: interval
                 )
@@ -2440,13 +3168,21 @@ final class RoomStore: ObservableObject {
             }
             guard let values else { return nil }
             for statistic in values {
-                let quantity = option == .cumulativeSum ? statistic.sumQuantity() : statistic.averageQuantity()
+                let quantity: HKQuantity?
+                switch spec.option {
+                case .cumulativeSum: quantity = statistic.sumQuantity()
+                case .discreteMin: quantity = statistic.minimumQuantity()
+                case .discreteMax: quantity = statistic.maximumQuantity()
+                default: quantity = statistic.averageQuantity()
+                }
                 guard let quantity else { continue }
-                days.append(["day": dateFormatter.string(from: statistic.startDate), "metric": metric, "value": quantity.doubleValue(for: unit)])
+                let val = quantity.doubleValue(for: spec.unit)
+                guard val.isFinite, val >= 0 else { continue }
+                days.append(["day": dateFormatter.string(from: statistic.startDate), "metric": spec.code, "value": val])
             }
         }
-        if includeSleep, let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
-            let predicate = HKQuery.predicateForSamples(withStart: start, end: nil, options: .strictStartDate)
+
+        if !allowedSleep.isEmpty, let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
             let samples: [HKCategorySample]? = await withCheckedContinuation { continuation in
                 let query = HKSampleQuery(sampleType: sleepType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, error in
                     continuation.resume(returning: error == nil ? samples as? [HKCategorySample] : nil)
@@ -2454,50 +3190,201 @@ final class RoomStore: ObservableObject {
                 health.execute(query)
             }
             guard let samples else { return nil }
-            var totals: [String: TimeInterval] = [:]
-            for sample in samples where [
-                HKCategoryValueSleepAnalysis.asleep.rawValue,
-                HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
-                HKCategoryValueSleepAnalysis.asleepCore.rawValue,
-                HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
-                HKCategoryValueSleepAnalysis.asleepREM.rawValue,
-            ].contains(sample.value) {
+            var sleepBuckets: [String: [String: TimeInterval]] = [:]
+            for sample in samples {
+                let seconds = sample.endDate.timeIntervalSince(sample.startDate)
+                guard seconds > 0 else { continue }
                 let day = dateFormatter.string(from: sample.endDate)
-                totals[day, default: 0] += sample.endDate.timeIntervalSince(sample.startDate)
+                let asleepValues: Set<Int> = [
+                    HKCategoryValueSleepAnalysis.asleep.rawValue,
+                    HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
+                    HKCategoryValueSleepAnalysis.asleepCore.rawValue,
+                    HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
+                    HKCategoryValueSleepAnalysis.asleepREM.rawValue,
+                ]
+                if asleepValues.contains(sample.value), allowedSleep.contains("sleep_min") {
+                    sleepBuckets["sleep_min", default: [:]][day, default: 0] += seconds
+                }
+                let stageMetric: String?
+                switch sample.value {
+                case HKCategoryValueSleepAnalysis.asleepCore.rawValue: stageMetric = "sleep_core_min"
+                case HKCategoryValueSleepAnalysis.asleepDeep.rawValue: stageMetric = "sleep_deep_min"
+                case HKCategoryValueSleepAnalysis.asleepREM.rawValue: stageMetric = "sleep_rem_min"
+                case HKCategoryValueSleepAnalysis.awake.rawValue: stageMetric = "sleep_awake_min"
+                case HKCategoryValueSleepAnalysis.inBed.rawValue: stageMetric = "sleep_in_bed_min"
+                default: stageMetric = nil
+                }
+                if let stageMetric, allowedSleep.contains(stageMetric) {
+                    sleepBuckets[stageMetric, default: [:]][day, default: 0] += seconds
+                }
             }
-            for (day, seconds) in totals {
-                days.append(["day": day, "metric": "sleep_min", "value": seconds / 60])
+            for (metric, byDay) in sleepBuckets {
+                for (day, seconds) in byDay {
+                    days.append(["day": day, "metric": metric, "value": seconds / 60])
+                }
             }
         }
-        if includeWeight, let weightType = HKObjectType.quantityType(forIdentifier: .bodyMass) {
-            let predicate = HKQuery.predicateForSamples(withStart: start, end: nil, options: .strictStartDate)
+
+        if includeStand, let standType = HKObjectType.categoryType(forIdentifier: .appleStandHour) {
+            let samples: [HKCategorySample]? = await withCheckedContinuation { continuation in
+                let query = HKSampleQuery(sampleType: standType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, error in
+                    continuation.resume(returning: error == nil ? samples as? [HKCategorySample] : nil)
+                }
+                health.execute(query)
+            }
+            guard let samples else { return nil }
+            var standCounts: [String: Int] = [:]
+            for sample in samples where sample.value == HKCategoryValueAppleStandHour.stood.rawValue {
+                let day = dateFormatter.string(from: sample.startDate)
+                standCounts[day, default: 0] += 1
+            }
+            for (day, count) in standCounts {
+                days.append(["day": day, "metric": "stand_hours", "value": Double(count)])
+            }
+        }
+
+        for spec in readings {
+            guard let type = HKObjectType.quantityType(forIdentifier: spec.identifier) else { continue }
             let samples: [HKQuantitySample]? = await withCheckedContinuation { continuation in
-                let query = HKSampleQuery(sampleType: weightType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, error in
+                let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, error in
                     continuation.resume(returning: error == nil ? samples as? [HKQuantitySample] : nil)
                 }
                 health.execute(query)
             }
             guard let samples else { return nil }
             for sample in samples {
-                records.append([
-                    "external_id": sample.uuid.uuidString,
-                    "fields": ["metric": "weight_kg", "at": ISO8601DateFormatter().string(from: sample.startDate), "value": sample.quantity.doubleValue(for: .gramUnit(with: .kilo))],
-                ])
+                let val = sample.quantity.doubleValue(for: spec.unit) * spec.scale
+                guard val.isFinite else { continue }
+                var fields: [String: Any] = [
+                    "metric": spec.code,
+                    "at": iso.string(from: sample.startDate),
+                    "value": val,
+                ]
+                if let offset = Self.healthOffsetMinutes(metadata: sample.metadata, date: sample.startDate) {
+                    fields["offset_min"] = offset
+                }
+                records.append(["external_id": sample.uuid.uuidString, "fields": fields])
             }
+        }
+
+        if includeBloodPressure,
+           let bpType = HKObjectType.correlationType(forIdentifier: .bloodPressure),
+           let sysType = HKObjectType.quantityType(forIdentifier: .bloodPressureSystolic),
+           let diaType = HKObjectType.quantityType(forIdentifier: .bloodPressureDiastolic) {
+            let correlations: [HKCorrelation]? = await withCheckedContinuation { continuation in
+                let query = HKSampleQuery(sampleType: bpType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, error in
+                    continuation.resume(returning: error == nil ? samples as? [HKCorrelation] : nil)
+                }
+                health.execute(query)
+            }
+            guard let correlations else { return nil }
+            for correlation in correlations {
+                guard let sys = (correlation.objects(for: sysType).first as? HKQuantitySample)?.quantity.doubleValue(for: .millimeterOfMercury()),
+                      let dia = (correlation.objects(for: diaType).first as? HKQuantitySample)?.quantity.doubleValue(for: .millimeterOfMercury()),
+                      sys.isFinite, dia.isFinite else { continue }
+                var fields: [String: Any] = [
+                    "metric": "blood_pressure",
+                    "at": iso.string(from: correlation.startDate),
+                    "value": sys,
+                    "value2": dia,
+                ]
+                if let offset = Self.healthOffsetMinutes(metadata: correlation.metadata, date: correlation.startDate) {
+                    fields["offset_min"] = offset
+                }
+                records.append(["external_id": correlation.uuid.uuidString, "fields": fields])
+            }
+        }
+
+        if days.count > 4000 {
+            days.sort {
+                let d0 = $0["day"] as? String ?? ""
+                let d1 = $1["day"] as? String ?? ""
+                if d0 != d1 { return d0 > d1 }
+                return ($0["metric"] as? String ?? "") < ($1["metric"] as? String ?? "")
+            }
+            days = Array(days.prefix(4000))
         }
         return (days, records)
     }
 
-    private static func workoutKind(_ type: HKWorkoutActivityType) -> String {
+    nonisolated static func workoutKind(_ type: HKWorkoutActivityType) -> String {
         switch type {
-        case .walking: return "walking"
-        case .running: return "running"
-        case .cycling: return "cycling"
-        case .swimming: return "swimming"
-        case .hiking: return "hiking"
-        case .yoga: return "yoga"
+        case .running: return "run"
+        case .walking: return "walk"
+        case .cycling: return "cycle"
         case .traditionalStrengthTraining, .functionalStrengthTraining: return "strength"
-        default: return "workout-\(type.rawValue)"
+        case .swimming: return "swim"
+        case .hiking: return "hike"
+        case .yoga: return "yoga"
+        case .other: return "other"
+        case .americanFootball: return "American football"
+        case .archery: return "Archery"
+        case .australianFootball: return "Australian football"
+        case .badminton: return "Badminton"
+        case .baseball: return "Baseball"
+        case .basketball: return "Basketball"
+        case .bowling: return "Bowling"
+        case .boxing: return "Boxing"
+        case .climbing: return "Climbing"
+        case .cricket: return "Cricket"
+        case .crossTraining: return "Cross training"
+        case .curling: return "Curling"
+        case .dance, .danceInspiredTraining, .cardioDance, .socialDance: return "Dance"
+        case .elliptical: return "Elliptical"
+        case .equestrianSports: return "Equestrian"
+        case .fencing: return "Fencing"
+        case .fishing: return "Fishing"
+        case .golf: return "Golf"
+        case .gymnastics: return "Gymnastics"
+        case .handball: return "Handball"
+        case .hockey: return "Hockey"
+        case .hunting: return "Hunting"
+        case .lacrosse: return "Lacrosse"
+        case .martialArts: return "Martial arts"
+        case .mindAndBody: return "Mind and body"
+        case .mixedMetabolicCardioTraining, .mixedCardio: return "Mixed cardio"
+        case .paddleSports: return "Paddle sports"
+        case .play: return "Play"
+        case .preparationAndRecovery: return "Recovery"
+        case .racquetball: return "Racquetball"
+        case .rowing: return "Rowing"
+        case .rugby: return "Rugby"
+        case .sailing: return "Sailing"
+        case .skatingSports: return "Skating"
+        case .snowSports, .crossCountrySkiing, .downhillSkiing: return "Skiing"
+        case .soccer: return "Soccer"
+        case .softball: return "Softball"
+        case .squash: return "Squash"
+        case .stairClimbing, .stairs, .stepTraining: return "Stair climbing"
+        case .surfingSports: return "Surfing"
+        case .tableTennis: return "Table tennis"
+        case .tennis: return "Tennis"
+        case .trackAndField: return "Track and field"
+        case .volleyball: return "Volleyball"
+        case .waterFitness: return "Water fitness"
+        case .waterPolo: return "Water polo"
+        case .waterSports: return "Water sports"
+        case .wrestling: return "Wrestling"
+        case .barre: return "Barre"
+        case .coreTraining: return "Core training"
+        case .flexibility: return "Flexibility"
+        case .highIntensityIntervalTraining: return "HIIT"
+        case .jumpRope: return "Jump rope"
+        case .kickboxing: return "Kickboxing"
+        case .pilates: return "Pilates"
+        case .snowboarding: return "Snowboarding"
+        case .wheelchairWalkPace: return "Wheelchair walk"
+        case .wheelchairRunPace: return "Wheelchair run"
+        case .taiChi: return "Tai chi"
+        case .handCycling: return "Hand cycling"
+        case .discSports: return "Disc sports"
+        case .fitnessGaming: return "Fitness gaming"
+        case .pickleball: return "Pickleball"
+        case .cooldown: return "Cooldown"
+        case .swimBikeRun: return "Triathlon"
+        case .transition: return "Transition"
+        case .underwaterDiving: return "Underwater diving"
+        @unknown default: return "other"
         }
     }
 

@@ -61,6 +61,14 @@ fn rung_file(
     let mut reached = 0;
     for rung in ladder.iter().filter(|r| r.version <= version) {
         c.execute_batch(rung.sql)?;
+        if let Some(step) = rung.step {
+            step(&c).map_err(|error| {
+                RestoreError::Plane(invariant(format!(
+                    "migration {} `{}` step failed: {error}",
+                    rung.version, rung.name
+                )))
+            })?;
+        }
         reached = rung.version;
     }
     if reached != version || version < 1 {
@@ -629,7 +637,7 @@ impl<'a> Restore<'a> {
         if application_id != crate::format::APPLICATION_ID {
             return Err(failure("application_id", "this file is not a vault").into());
         }
-        let page_size: i64 = connection.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+        let page_size: i64 = crate::file::query_page_size(&connection)?;
         let page_count: i64 = connection.query_row("PRAGMA page_count", [], |r| r.get(0))?;
         if u64::try_from(page_size).ok() != Some(self.root.page_size)
             || u64::try_from(page_count).ok() != Some(self.root.page_count)
@@ -1003,6 +1011,17 @@ pub enum CheckError {
 /// # Errors
 /// A missing file, or SQLite's refusal.
 pub fn restore_check(file: &Path) -> std::result::Result<StructuralReport, CheckError> {
+    restore_check_with_key(file, None)
+}
+
+/// [`restore_check`] with an optional SQLCipher database key.
+///
+/// # Errors
+/// A missing file, wrong/missing key, or SQLite's refusal.
+pub fn restore_check_with_key(
+    file: &Path,
+    db_key: Option<&[u8; 32]>,
+) -> std::result::Result<StructuralReport, CheckError> {
     if !file.exists() {
         return Err(CheckError::Missing(file.to_path_buf()));
     }
@@ -1010,6 +1029,7 @@ pub fn restore_check(file: &Path) -> std::result::Result<StructuralReport, Check
         file,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
     )?;
+    crate::file::apply_db_key_sqlite(&connection, db_key)?;
     let integrity: String = connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
     let mut violations = Vec::new();
     {

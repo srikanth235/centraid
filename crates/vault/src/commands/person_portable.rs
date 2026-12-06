@@ -42,13 +42,21 @@ pub struct CardDate {
 /// One card, read.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Card {
+    pub uid: Option<String>,
     pub name: String,
+    pub prefix: Option<String>,
     pub given: Option<String>,
+    pub middle: Option<String>,
     pub family: Option<String>,
+    pub suffix: Option<String>,
     pub phonetic: Option<String>,
     pub nickname: Option<String>,
     pub org: Option<String>,
+    pub department: Option<String>,
     pub role: Option<String>,
+    pub extra_orgs: Vec<(String, Option<String>, Option<String>)>,
+    pub note: Option<String>,
+    pub photo_base64: Option<(String, String)>,
     pub dates: Vec<CardDate>,
     pub points: Vec<Point>,
 }
@@ -265,6 +273,9 @@ pub fn parse(text: &str) -> Vec<Card> {
                     };
                     card.family = part(0);
                     card.given = part(1);
+                    card.middle = part(2);
+                    card.prefix = part(3);
+                    card.suffix = part(4);
                     // `N:Full Name;;;;` is how a card with one name and no parts is written.
                     if card.given.is_none() && card.family.as_deref() == Some(card.name.trim()) {
                         card.family = None;
@@ -316,6 +327,12 @@ pub fn parse(text: &str) -> Vec<Card> {
         match property.as_str() {
             "FN" => card.name = unescape(value).trim().to_owned(),
             "N" => structured = Some(split_unescaped(value, ';')),
+            "UID" => {
+                card.uid = Some(unescape(value).trim().to_owned()).filter(|u| !u.is_empty());
+            }
+            "NOTE" => {
+                card.note = Some(unescape(value).trim().to_owned()).filter(|n| !n.is_empty());
+            }
             "NICKNAME" => {
                 card.nickname = Some(unescape(value).trim().to_owned()).filter(|n| !n.is_empty());
             }
@@ -323,10 +340,22 @@ pub fn parse(text: &str) -> Vec<Card> {
                 card.role = Some(unescape(value).trim().to_owned()).filter(|role| !role.is_empty());
             }
             "ORG" => {
-                card.org = split_unescaped(value, ';')
+                let parts: Vec<String> = split_unescaped(value, ';')
                     .into_iter()
-                    .find(|part| !part.trim().is_empty())
-                    .map(|part| part.trim().to_owned());
+                    .map(|part| part.trim().to_owned())
+                    .collect();
+                if card.org.is_none() && card.department.is_none() {
+                    let org = parts.first().filter(|p| !p.is_empty()).cloned();
+                    let dept = parts.get(1).filter(|p| !p.is_empty()).cloned();
+                    if org.is_some() || dept.is_some() {
+                        card.org = org;
+                        card.department = dept;
+                    }
+                } else if let Some(org_name) = parts.iter().find(|part| !part.is_empty()).cloned() {
+                    let second = parts.get(1).filter(|p| !p.is_empty()).cloned();
+                    let third = parts.get(2).filter(|p| !p.is_empty()).cloned();
+                    card.extra_orgs.push((org_name, second, third));
+                }
             }
             "X-PHONETIC-FIRST-NAME" => sound.0 = Some(unescape(value).trim().to_owned()),
             "X-PHONETIC-LAST-NAME" => sound.1 = Some(unescape(value).trim().to_owned()),
@@ -415,12 +444,23 @@ fn fold(line: &str) -> String {
 #[must_use]
 pub fn write(card: &Card) -> String {
     let mut out = String::from("BEGIN:VCARD\r\nVERSION:3.0\r\n");
+    if let Some(uid) = &card.uid {
+        out.push_str(&fold(&format!("UID:{}", escape(uid))));
+    }
     out.push_str(&fold(&format!("FN:{}", escape(&card.name))));
-    if card.given.is_some() || card.family.is_some() {
+    if card.given.is_some()
+        || card.family.is_some()
+        || card.middle.is_some()
+        || card.prefix.is_some()
+        || card.suffix.is_some()
+    {
         out.push_str(&fold(&format!(
-            "N:{};{};;;",
+            "N:{};{};{};{};{}",
             escape(card.family.as_deref().unwrap_or_default()),
-            escape(card.given.as_deref().unwrap_or_default())
+            escape(card.given.as_deref().unwrap_or_default()),
+            escape(card.middle.as_deref().unwrap_or_default()),
+            escape(card.prefix.as_deref().unwrap_or_default()),
+            escape(card.suffix.as_deref().unwrap_or_default())
         )));
     } else {
         out.push_str(&fold(&format!("N:{};;;;", escape(&card.name))));
@@ -434,11 +474,45 @@ pub fn write(card: &Card) -> String {
     if let Some(nick) = &card.nickname {
         out.push_str(&fold(&format!("NICKNAME:{}", escape(nick))));
     }
-    if let Some(org) = &card.org {
-        out.push_str(&fold(&format!("ORG:{}", escape(org))));
+    if card.org.is_some() || card.department.as_deref().is_some_and(|d| !d.trim().is_empty()) {
+        let org = card.org.as_deref().unwrap_or_default();
+        match card.department.as_deref().filter(|d| !d.trim().is_empty()) {
+            Some(dept) => out.push_str(&fold(&format!("ORG:{};{}", escape(org), escape(dept)))),
+            None => out.push_str(&fold(&format!("ORG:{}", escape(org)))),
+        }
     }
     if let Some(role) = &card.role {
         out.push_str(&fold(&format!("TITLE:{}", escape(role))));
+    }
+    for (org, role, dept) in &card.extra_orgs {
+        let mut line = format!("ORG:{}", escape(org));
+        match (
+            dept.as_deref().filter(|s| !s.trim().is_empty()),
+            role.as_deref().filter(|s| !s.trim().is_empty()),
+        ) {
+            (Some(d), Some(r)) => {
+                line.push(';');
+                line.push_str(&escape(d));
+                line.push(';');
+                line.push_str(&escape(r));
+            }
+            (Some(d), None) => {
+                line.push(';');
+                line.push_str(&escape(d));
+            }
+            (None, Some(r)) => {
+                line.push(';');
+                line.push_str(&escape(r));
+            }
+            (None, None) => {}
+        }
+        out.push_str(&fold(&line));
+    }
+    if let Some(note) = &card.note {
+        out.push_str(&fold(&format!("NOTE:{}", escape(note))));
+    }
+    if let Some((kind, data)) = &card.photo_base64 {
+        out.push_str(&fold(&format!("PHOTO;ENCODING=b;TYPE={kind}:{data}")));
     }
     for date in &card.dates {
         let property = match date.kind {
@@ -482,10 +556,13 @@ pub fn write(card: &Card) -> String {
 // ---------------------------------------------------------------------------
 
 /// The columns an export writes, in order. A header the importer does not know is left alone.
-pub const CSV_HEADER: [&str; 14] = [
+pub const CSV_HEADER: [&str; 20] = [
     "Name",
     "Given name",
     "Family name",
+    "Prefix",
+    "Middle name",
+    "Suffix",
     "Phonetic name",
     "Nickname",
     "Organization",
@@ -497,6 +574,9 @@ pub const CSV_HEADER: [&str; 14] = [
     "Email",
     "Address",
     "URL",
+    "Department",
+    "Notes",
+    "Extra organizations",
 ];
 
 /// What a cell holding several values is split at.
@@ -552,10 +632,28 @@ pub fn csv_write(cards: &[Card]) -> String {
             })
             .collect::<Vec<_>>()
             .join(MANY);
+        let extra_orgs = card
+            .extra_orgs
+            .iter()
+            .map(|(org, role, dept)| {
+                let mut parts = vec![org.as_str()];
+                if let Some(d) = dept.as_deref().filter(|s| !s.trim().is_empty()) {
+                    parts.push(d);
+                }
+                if let Some(r) = role.as_deref().filter(|s| !s.trim().is_empty()) {
+                    parts.push(r);
+                }
+                parts.join("; ")
+            })
+            .collect::<Vec<_>>()
+            .join(MANY);
         out.push_str(&csv_row(&[
             card.name.clone(),
             card.given.clone().unwrap_or_default(),
             card.family.clone().unwrap_or_default(),
+            card.prefix.clone().unwrap_or_default(),
+            card.middle.clone().unwrap_or_default(),
+            card.suffix.clone().unwrap_or_default(),
             card.phonetic.clone().unwrap_or_default(),
             card.nickname.clone().unwrap_or_default(),
             card.org.clone().unwrap_or_default(),
@@ -567,6 +665,9 @@ pub fn csv_write(cards: &[Card]) -> String {
             points("email"),
             points("address"),
             points("url"),
+            card.department.clone().unwrap_or_default(),
+            card.note.clone().unwrap_or_default(),
+            extra_orgs,
         ]));
     }
     out
@@ -629,12 +730,18 @@ fn csv_rows(text: &str) -> Vec<Vec<String>> {
 fn csv_field(header: &str) -> Option<&'static str> {
     Some(match header.trim().to_lowercase().as_str() {
         "name" | "full name" | "display name" => "name",
+        "prefix" | "name prefix" | "honorific prefix" => "prefix",
         "given name" | "first name" => "given",
+        "middle name" | "middle" | "additional name" => "middle",
         "family name" | "last name" | "surname" => "family",
+        "suffix" | "name suffix" | "honorific suffix" => "suffix",
         "phonetic name" => "phonetic",
         "nickname" => "nickname",
         "organization" | "organisation" | "company" | "organization name" => "org",
         "title" | "job title" | "organization title" => "role",
+        "department" => "department",
+        "notes" | "note" => "note",
+        "extra organizations" | "extra organisations" | "other organizations" => "extra_orgs",
         "birthday" | "birthdate" => "birthday",
         "anniversary" => "anniversary",
         "other dates" => "other",
@@ -672,12 +779,27 @@ pub fn csv_parse(text: &str) -> Vec<Card> {
             };
             match *field {
                 "name" => card.name = cell.to_owned(),
+                "prefix" => card.prefix = Some(cell.to_owned()),
                 "given" => card.given = Some(cell.to_owned()),
+                "middle" => card.middle = Some(cell.to_owned()),
                 "family" => card.family = Some(cell.to_owned()),
+                "suffix" => card.suffix = Some(cell.to_owned()),
                 "phonetic" => card.phonetic = Some(cell.to_owned()),
                 "nickname" => card.nickname = Some(cell.to_owned()),
                 "org" => card.org = Some(cell.to_owned()),
                 "role" => card.role = Some(cell.to_owned()),
+                "department" => card.department = Some(cell.to_owned()),
+                "note" => card.note = Some(cell.to_owned()),
+                "extra_orgs" => {
+                    for value in many() {
+                        let mut parts = value.split(';').map(str::trim).filter(|s| !s.is_empty());
+                        if let Some(org) = parts.next() {
+                            let second = parts.next().map(str::to_owned);
+                            let third = parts.next().map(str::to_owned);
+                            card.extra_orgs.push((org.to_owned(), third, second));
+                        }
+                    }
+                }
                 "birthday" => {
                     if let Some(date) =
                         day_of(cell).or_else(|| crate::commands::person_date::normalize(cell))
@@ -735,11 +857,17 @@ pub fn csv_parse(text: &str) -> Vec<Card> {
             }
         }
         if card.name.trim().is_empty() {
-            card.name = [card.given.as_deref(), card.family.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" ");
+            card.name = [
+                card.prefix.as_deref(),
+                card.given.as_deref(),
+                card.middle.as_deref(),
+                card.family.as_deref(),
+                card.suffix.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
         }
         card.points.truncate(MAX_POINTS);
         card.dates.truncate(MAX_DATES);

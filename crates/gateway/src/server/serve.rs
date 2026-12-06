@@ -147,7 +147,10 @@ impl GatewayEndpoint {
                 .relay_mode(RelayMode::Disabled)
                 .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled),
         };
-        builder = builder.secret_key(secret_key).alpns(alpns);
+        builder = builder
+            .crypto_provider(crate::pq_crypto_provider())
+            .secret_key(secret_key)
+            .alpns(alpns);
         if clear_ip {
             builder = builder.clear_ip_transports();
         } else if let Some(addr) = bind_addr {

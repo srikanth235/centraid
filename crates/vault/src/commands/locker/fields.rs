@@ -29,7 +29,7 @@ use super::custody::{
     invalid, sentence_of,
 };
 use super::schema::{
-    FIELD_KINDS, SEALED_PLACEHOLDER, built_in, field_id_of, is_derived_field_id,
+    FIELD_KINDS, SEALED_PLACEHOLDER, URL_MATCH_MODES, built_in, field_id_of, is_derived_field_id,
     is_derived_field_id_for, is_derived_field_id_of_any_item, is_month_key, is_sealed_kind,
     normalise_date, position_of,
 };
@@ -54,6 +54,9 @@ pub(super) struct FieldIn {
     pub kind: Option<String>,
     /// Absent: leave the value. Empty: clear it. The placeholder: leave the secret alone.
     pub value: Option<String>,
+    /// Match rule for a `url` field (`domain`, `host`, `starts_with`, `exact`, `regex`, `never`).
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    pub match_mode: Option<Option<String>>,
     /// A `file` field's `lkf1` bytes, already in the content store.
     pub blob: Option<String>,
     pub position: Option<f64>,
@@ -76,6 +79,7 @@ macro_rules! field_schema {
             "label": { "type": "string", "maxLength": 200 },
             "kind": { "type": "string", "enum": ["text", "sealed", "url", "date", "otp", "file"] },
             "value": { "type": "string" },
+            "match_mode": { "type": ["string", "null"], "enum": ["domain", "host", "starts_with", "exact", "regex", "never", null] },
             "blob": { "type": "string", "minLength": 64, "maxLength": 64 },
             "position": { "type": "number" },
             "key_id": { "type": "string", "minLength": 1 },
@@ -94,6 +98,7 @@ struct Existing {
     label: String,
     kind: String,
     value_text: Option<String>,
+    match_mode: Option<String>,
     value_sealed: Option<String>,
     value_blob: Option<String>,
     key_id: Option<String>,
@@ -128,6 +133,7 @@ pub(super) struct Plan {
     pub section: String,
     pub label: String,
     pub kind: String,
+    pub match_mode: Option<String>,
     pub position: f64,
     created_at: Option<i64>,
     pub write: Write,
@@ -143,13 +149,13 @@ fn existing_of(ctx: &CommandCtx<'_, '_>, item_id: &str, id: &str) -> Result<Opti
     Ok(ctx
         .connection()
         .query_row(
-            "SELECT field_key, section, label, kind, value_text, value_sealed, value_blob, key_id,
-                    value_set_at, position, created_at
+            "SELECT field_key, section, label, kind, value_text, match_mode, value_sealed,
+                    value_blob, key_id, value_set_at, position, created_at
                FROM locker_item_field WHERE id = ?1 AND item_id = ?2",
             [id_bytes.as_slice(), item_id_bytes.as_slice()],
             |row| {
                 let value_blob = row
-                    .get::<_, Option<Vec<u8>>>(6)?
+                    .get::<_, Option<Vec<u8>>>(7)?
                     .map(|b| crate::blob::encode_hash(&b));
                 Ok(Existing {
                     field_key: row.get(0)?,
@@ -157,12 +163,13 @@ fn existing_of(ctx: &CommandCtx<'_, '_>, item_id: &str, id: &str) -> Result<Opti
                     label: row.get(2)?,
                     kind: row.get(3)?,
                     value_text: row.get(4)?,
-                    value_sealed: row.get(5)?,
+                    match_mode: row.get(5)?,
+                    value_sealed: row.get(6)?,
                     value_blob,
-                    key_id: row.get(7)?,
-                    value_set_at: row.get(8)?,
-                    position: row.get(9)?,
-                    created_at: row.get(10)?,
+                    key_id: row.get(8)?,
+                    value_set_at: row.get(9)?,
+                    position: row.get(10)?,
+                    created_at: row.get(11)?,
                 })
             },
         )
@@ -261,6 +268,19 @@ pub(super) fn plan(
     if input.kind.as_deref().is_some_and(|given| given != kind) {
         refuse!("a field's kind cannot change: take it away and add another");
     }
+    let match_mode = match &input.match_mode {
+        Some(None) => None,
+        Some(Some(mode)) => {
+            if kind != "url" {
+                refuse!("only a website or app address field can have a match rule");
+            }
+            if !URL_MATCH_MODES.contains(&mode.as_str()) {
+                refuse!("`{mode}` is not a valid address match rule");
+            }
+            Some(mode.clone())
+        }
+        None => found.as_ref().and_then(|row| row.match_mode.clone()),
+    };
     let sealed = is_sealed_kind(&kind);
     let label = input
         .label
@@ -326,6 +346,7 @@ pub(super) fn plan(
         section,
         label,
         kind: kind.clone(),
+        match_mode: match_mode.clone(),
         position,
         created_at: found.as_ref().map(|row| row.created_at),
         write: Write::Delete,
@@ -454,6 +475,9 @@ pub(super) fn plan(
     if is_locker_ciphertext(&value) {
         refuse!("a plain field never holds a sealed value: put a secret in a sealed field");
     }
+    if match_mode.as_deref() == Some("regex") && !super::reads::is_valid_url_regex(&value) {
+        refuse!("that address regular expression is not valid");
+    }
     if kind == "date" {
         let wanted = if is_month_key(item_type, plan.field_key.as_deref().unwrap_or("")) {
             normalise_date(&value)
@@ -547,13 +571,14 @@ pub(super) fn apply(ctx: &CommandCtx<'_, '_>, item_id: &str, planned: &Plan) -> 
             ctx.connection().execute(
                 "INSERT INTO locker_item_field
                    (id, item_id, item_type, field_key, single, claimed, section, label, kind, value_text,
-                    value_sealed, value_blob, key_id, value_set_at, position, created_at,
+                    match_mode, value_sealed, value_blob, key_id, value_set_at, position, created_at,
                     updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
                  ON CONFLICT(id) DO UPDATE SET
                    section = excluded.section,
                    label = excluded.label,
                    value_text = excluded.value_text,
+                   match_mode = excluded.match_mode,
                    value_sealed = excluded.value_sealed,
                    value_blob = excluded.value_blob,
                    key_id = excluded.key_id,
@@ -571,6 +596,7 @@ pub(super) fn apply(ctx: &CommandCtx<'_, '_>, item_id: &str, planned: &Plan) -> 
                     planned.label,
                     planned.kind,
                     value_text,
+                    planned.match_mode,
                     value_sealed,
                     value_blob_bytes.as_ref().map(<[u8; 32]>::as_slice),
                     key_id,
@@ -662,6 +688,7 @@ pub(super) fn set_field() -> CommandDefinition {
             "label": { "type": "string", "maxLength": 200 },
             "kind": { "type": "string", "enum": ["text", "sealed", "url", "date", "otp", "file"] },
             "value": { "type": "string" },
+            "match_mode": { "type": ["string", "null"], "enum": ["domain", "host", "starts_with", "exact", "regex", "never", null] },
             "blob": { "type": "string", "minLength": 64, "maxLength": 64 },
             "position": { "type": "number" },
             "key_id": { "type": "string", "minLength": 1 },

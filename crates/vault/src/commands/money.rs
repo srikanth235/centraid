@@ -39,11 +39,11 @@ use crate::model::{Kind, fold_label};
 /// Every month a category has a budget for: a seek by the primary
 /// key `(category_id, month)`. `money_walks.rs` plans it.
 pub const PLANS_OF_CATEGORY: &str =
-    "SELECT month, amount_minor, carry FROM budget WHERE category_id = ?1";
+    "SELECT month, currency, amount_minor, carry FROM budget WHERE category_id = ?1 ORDER BY month, currency";
 
 /// A category's budgets of one month, across every category: a seek by `budget_by_month`.
 pub const BUDGETS_OF_MONTH: &str =
-    "SELECT category_id, amount_minor, carry FROM budget WHERE month = ?1 ORDER BY category_id";
+    "SELECT category_id, currency, amount_minor, carry FROM budget WHERE month = ?1 ORDER BY category_id, currency";
 
 pub(crate) fn unless(ok: bool, sentence: &str) -> Option<String> {
     (!ok).then(|| sentence.to_owned())
@@ -632,7 +632,7 @@ pub const POSTED_BETWEEN: &str = "SELECT COALESCE(SUM(t.amount_minor), 0)
 /// The statement behind [`spending_in_month`]: the month's lines by day, each line's parts by key.
 pub const SPENDING_OF_MONTH: &str =
     "SELECT a.currency, s.category_id, COALESCE(s.amount_minor, t.amount_minor)
-   FROM txn t
+   FROM txn t INDEXED BY txn_by_day
    CROSS JOIN entity e ON e.id = t.id
    CROSS JOIN account a ON a.id = t.account_id
    LEFT JOIN txn_split s ON s.txn_id = t.id
@@ -770,11 +770,12 @@ pub fn spending_in_month(connection: &Connection, month: &str) -> Result<Vec<Spe
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Budgeted {
     pub category_id: String,
+    pub currency: String,
     pub amount_minor: i64,
     pub carry: bool,
 }
 
-/// Every budget of one month, in the vault's currency.
+/// Every budget of one month.
 ///
 /// # Errors
 /// A database error.
@@ -784,8 +785,9 @@ pub fn budgets_of_month(connection: &Connection, month: &str) -> Result<Vec<Budg
         .query_map([month], |row| {
             Ok(Budgeted {
                 category_id: crate::id::get_id(row, 0)?,
-                amount_minor: row.get(1)?,
-                carry: row.get(2)?,
+                currency: row.get(1)?,
+                amount_minor: row.get(2)?,
+                carry: row.get(3)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
@@ -795,6 +797,22 @@ pub fn budgets_of_month(connection: &Connection, month: &str) -> Result<Vec<Budg
 // Budgets and checkpoints
 // ---------------------------------------------------------------------------
 
+fn is_iso_currency(code: &str) -> bool {
+    code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase())
+}
+
+fn resolve_budget_currency(connection: &Connection, explicit: Option<&str>) -> Result<String> {
+    if let Some(code) = explicit {
+        return Ok(code.to_owned());
+    }
+    Ok(connection
+        .query_row("SELECT currency FROM vault WHERE id = 1", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()?
+        .unwrap_or_else(|| "USD".to_owned()))
+}
+
 fn pre_plan(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     if !is_month(connection, ctx.required_str("month")?)? {
@@ -803,6 +821,11 @@ fn pre_plan(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if !is_live(connection, ctx.required_str("category_id")?, Kind::Category)? {
         return Ok(Some("There is no such category.".to_owned()));
     }
+    if let Some(currency) = ctx.optional_str("currency")
+        && !is_iso_currency(currency)
+    {
+        return Ok(Some("Currency must be a 3-letter ISO code.".to_owned()));
+    }
     Ok(None)
 }
 
@@ -810,6 +833,7 @@ fn pre_plan(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 struct SetPlanInput {
     month: String,
     category_id: String,
+    currency: Option<String>,
     amount_minor: Option<i64>,
     carry: Option<bool>,
 }
@@ -818,13 +842,14 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: SetPlanInput = ctx.parse_input()?;
     let (month, category) = (input.month.as_str(), input.category_id.as_str());
     let category_bytes = crate::id::parse_id_bytes(category)?;
+    let currency = resolve_budget_currency(ctx.connection(), input.currency.as_deref())?;
     // What the month held before, so the act is taken back by setting it again (or by removing
     // the budget when there was none): a budget is no part of a record, so the history keeps none.
     let before: Option<(i64, bool)> = ctx
         .connection()
         .query_row(
-            "SELECT amount_minor, carry FROM budget WHERE month = ?1 AND category_id = ?2",
-            rusqlite::params![month, category_bytes],
+            "SELECT amount_minor, carry FROM budget WHERE month = ?1 AND category_id = ?2 AND currency = ?3",
+            rusqlite::params![month, category_bytes, &currency],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -838,10 +863,10 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
     };
     let Some(amount) = input.amount_minor else {
-        // `null` removes the budget for that month.
+        // `null` removes the budget for that month and currency.
         let removed = ctx.connection().execute(
-            "DELETE FROM budget WHERE month = ?1 AND category_id = ?2",
-            rusqlite::params![month, category_bytes],
+            "DELETE FROM budget WHERE month = ?1 AND category_id = ?2 AND currency = ?3",
+            rusqlite::params![month, category_bytes, &currency],
         )? > 0;
         let current = if removed {
             None
@@ -856,6 +881,7 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             "budget_undo": removed.then(|| json!({
                 "category_id": category,
                 "month": month,
+                "currency": &currency,
                 "expected_current": current,
                 "restore": before.as_ref().map(|(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry }))
             }))
@@ -863,20 +889,20 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     };
     let carry = input.carry.map(i64::from);
     let changed = ctx.connection().execute(
-        "INSERT INTO budget (category_id, month, amount_minor, carry)
-         VALUES (?1, ?2, ?3, COALESCE(?4, 0))
-         ON CONFLICT (category_id, month) DO UPDATE SET
+        "INSERT INTO budget (category_id, month, currency, amount_minor, carry)
+         VALUES (?1, ?2, ?3, ?4, COALESCE(?5, 0))
+         ON CONFLICT (category_id, month, currency) DO UPDATE SET
            amount_minor = excluded.amount_minor,
-           carry = COALESCE(?4, budget.carry)
+           carry = COALESCE(?5, budget.carry)
          WHERE budget.amount_minor IS NOT excluded.amount_minor
-            OR (?4 IS NOT NULL AND budget.carry IS NOT ?4)",
-        rusqlite::params![category_bytes, month, amount, carry],
+            OR (?5 IS NOT NULL AND budget.carry IS NOT ?5)",
+        rusqlite::params![category_bytes, month, &currency, amount, carry],
     )? > 0;
     let current: Option<(i64, bool)> = ctx
         .connection()
         .query_row(
-            "SELECT amount_minor, carry FROM budget WHERE month = ?1 AND category_id = ?2",
-            rusqlite::params![month, category_bytes],
+            "SELECT amount_minor, carry FROM budget WHERE month = ?1 AND category_id = ?2 AND currency = ?3",
+            rusqlite::params![month, category_bytes, &currency],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -886,6 +912,7 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         "budget_undo": changed.then(|| json!({
             "category_id": category,
             "month": month,
+            "currency": currency,
             "expected_current": current.map(|(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry })),
             "restore": before.map(|(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry }))
         }))
@@ -897,10 +924,16 @@ fn pre_carry(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if !is_month(connection, ctx.required_str("month")?)? {
         return Ok(Some("That is not a real month.".to_owned()));
     }
+    if let Some(currency) = ctx.optional_str("currency")
+        && !is_iso_currency(currency)
+    {
+        return Ok(Some("Currency must be a 3-letter ISO code.".to_owned()));
+    }
+    let currency = resolve_budget_currency(connection, ctx.optional_str("currency"))?;
     let found: bool = match crate::id::try_parse_id_bytes(ctx.required_str("category_id")?) {
         Some(cat_bytes) => connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM budget WHERE month = ?1 AND category_id = ?2)",
-            rusqlite::params![ctx.required_str("month")?, cat_bytes],
+            "SELECT EXISTS (SELECT 1 FROM budget WHERE month = ?1 AND category_id = ?2 AND currency = ?3)",
+            rusqlite::params![ctx.required_str("month")?, cat_bytes, currency],
             |row| row.get(0),
         )?,
         None => false,
@@ -912,33 +945,36 @@ fn pre_carry(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 struct SetCarryInput {
     month: String,
     category_id: String,
+    currency: Option<String>,
     carry: Option<bool>,
 }
 
 fn set_carry(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: SetCarryInput = ctx.parse_input()?;
     let category_bytes = crate::id::parse_id_bytes(&input.category_id)?;
+    let currency = resolve_budget_currency(ctx.connection(), input.currency.as_deref())?;
     let before: Option<bool> = ctx
         .connection()
         .query_row(
-            "SELECT carry FROM budget WHERE month = ?1 AND category_id = ?2",
-            rusqlite::params![input.month.as_str(), category_bytes],
+            "SELECT carry FROM budget WHERE month = ?1 AND category_id = ?2 AND currency = ?3",
+            rusqlite::params![input.month.as_str(), category_bytes, &currency],
             |row| row.get(0),
         )
         .optional()?;
     let changed = ctx.connection().execute(
-        "UPDATE budget SET carry = ?1 WHERE month = ?2 AND category_id = ?3 AND carry IS NOT ?1",
+        "UPDATE budget SET carry = ?1 WHERE month = ?2 AND category_id = ?3 AND currency = ?4 AND carry IS NOT ?1",
         rusqlite::params![
             i64::from(input.carry.unwrap_or(false)),
             input.month,
-            category_bytes
+            category_bytes,
+            &currency,
         ],
     )? > 0;
     let after: Option<(i64, bool)> = ctx
         .connection()
         .query_row(
-            "SELECT amount_minor, carry FROM budget WHERE month = ?1 AND category_id = ?2",
-            rusqlite::params![input.month.as_str(), category_bytes],
+            "SELECT amount_minor, carry FROM budget WHERE month = ?1 AND category_id = ?2 AND currency = ?3",
+            rusqlite::params![input.month.as_str(), category_bytes, &currency],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -949,6 +985,7 @@ fn set_carry(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             json!({
                 "category_id": input.category_id,
                 "month": input.month,
+                "currency": currency,
                 "expected_current": after.map(|(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry })),
                 "restore": before.map(|carry| {
                     after.map(|(amount_minor, _)| json!({ "amount_minor": amount_minor, "carry": carry }))
@@ -1404,6 +1441,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "properties": {
                 "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
                 "category_id": { "type": "string", "minLength": 1 },
+                "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
                 "amount_minor": { "type": ["integer", "null"], "minimum": 0 },
                 "carry": { "type": "boolean" }
               }
@@ -1422,6 +1460,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "properties": {
                 "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
                 "category_id": { "type": "string", "minLength": 1 },
+                "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
                 "carry": { "type": "boolean" }
               }
             }"#,

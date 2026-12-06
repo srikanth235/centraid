@@ -210,10 +210,10 @@ pub fn live_folders(connection: &Connection) -> Result<BTreeMap<String, Folder>>
     Ok(folders)
 }
 
-/// Every live document: its title, its blob and its folder, in the order it was made.
+/// Every live document: its title, its blob, its folder and its media type, in the order it was made.
 pub fn live_documents(connection: &Connection) -> Result<Vec<DocumentRow>> {
     let mut statement = connection.prepare_cached(
-        "SELECT e.n, e.title, d.blob, e.parent_id
+        "SELECT e.n, e.title, d.blob, e.parent_id, d.media_type
            FROM entity e JOIN document d ON d.id = e.id
           WHERE e.kind = 'document' AND e.deleted_at IS NULL",
     )?;
@@ -226,6 +226,7 @@ pub fn live_documents(connection: &Connection) -> Result<Vec<DocumentRow>> {
                     row.get::<_, String>(1)?,
                     crate::blob::encode_hash(&row.get::<_, Vec<u8>>(2)?),
                     crate::id::get_opt_id(row, 3)?,
+                    row.get::<_, String>(4)?,
                 ),
             ))
         })?
@@ -234,8 +235,48 @@ pub fn live_documents(connection: &Connection) -> Result<Vec<DocumentRow>> {
     Ok(rows.into_iter().map(|(_, row)| row).collect())
 }
 
-/// A document to write: its title, its blob's hash and the folder it is in.
-pub type DocumentRow = (String, String, Option<String>);
+/// A document to write: its title, its blob's hash, the folder it is in, and its media type.
+pub type DocumentRow = (String, String, Option<String>, String);
+
+fn extension_for_media_type(media_type: &str) -> Option<&'static str> {
+    let base = media_type.split(';').next().unwrap_or_default().trim();
+    Some(match base.to_ascii_lowercase().as_str() {
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        "text/markdown" | "text/x-markdown" => "md",
+        "text/csv" => "csv",
+        "application/json" => "json",
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/heic" => "heic",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "audio/mpeg" => "mp3",
+        "audio/mp4" | "audio/x-m4a" => "m4a",
+        "video/mp4" => "mp4",
+        "video/quicktime" => "mov",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
+        _ => return None,
+    })
+}
+
+fn export_file_name(title: &str, media_type: &str) -> String {
+    let safe = file_name(title);
+    let has_extension = safe.rsplit_once('.').is_some_and(|(stem, extension)| {
+        !stem.trim().is_empty()
+            && (1..=12).contains(&extension.chars().count())
+            && extension.chars().all(char::is_alphanumeric)
+    });
+    if has_extension {
+        return safe;
+    }
+    match extension_for_media_type(media_type) {
+        Some(ext) => file_name(&format!("{title}.{ext}")),
+        None => safe,
+    }
+}
 
 /// `document.export_zip`: see the module header.
 fn export_zip(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
@@ -344,16 +385,17 @@ fn add_documents_inner<W: Write + Seek>(
     let mut dirs: BTreeSet<String> = BTreeSet::new();
     let mut added = 0_u64;
     let mut left: Vec<LeftOut> = Vec::new();
-    for (title, blob, folder) in documents {
+    for (title, blob, folder, media_type) in documents {
         if cancelled.is_some_and(|token| token.load(std::sync::atomic::Ordering::SeqCst)) {
             return Err(VaultError::Invariant {
                 context: "the whole-vault export was cancelled".to_owned(),
             });
         }
+        let doc_name = export_file_name(&title, &media_type);
         let Some(mut names) = path_of(folders, folder.as_deref(), scope) else {
             if scope.is_none() {
                 left.push(LeftOut {
-                    name: file_name(&title),
+                    name: doc_name,
                     why: NO_FOLDER_PATH,
                 });
             }
@@ -361,7 +403,9 @@ fn add_documents_inner<W: Write + Seek>(
         };
         let shown = format!(
             "{prefix}{}",
-            [names.as_slice(), &[file_name(&title)]].concat().join("/")
+            [names.as_slice(), std::slice::from_ref(&doc_name)]
+                .concat()
+                .join("/")
         );
         let (path, why) = match blobs.path_of(&blob) {
             Ok(Some(path)) => (Some(path), UNREADABLE),
@@ -380,7 +424,7 @@ fn add_documents_inner<W: Write + Seek>(
         for depth in 1..=names.len() {
             dirs.insert(format!("{prefix}{}", names[..depth].join("/")).to_lowercase());
         }
-        names.push(file_name(&title));
+        names.push(doc_name);
         let name = unique_among(&mut used, &dirs, format!("{prefix}{}", names.join("/")));
         if let Some(cancelled) = cancelled {
             zip.add(
@@ -512,6 +556,7 @@ mod tests {
                     (*title).to_owned(),
                     (*blob).to_owned(),
                     folder.map(str::to_owned),
+                    String::new(),
                 )
             })
             .collect();

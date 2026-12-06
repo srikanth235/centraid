@@ -32,10 +32,32 @@ fn when_line(local: &CaptureLocal) -> String {
     .join(" · ")
 }
 
-fn badge(media_type: &str) -> String {
+fn badge_label(media_type: &str) -> String {
     match format_name(media_type).as_str() {
         "HEIC" => "HEIF".to_owned(),
         other => other.to_owned(),
+    }
+}
+
+fn badge(photo: &reads::PhotoDetail) -> String {
+    let primary = badge_label(&photo.media_type);
+    if photo
+        .companion_blob
+        .as_deref()
+        .is_none_or(|blob| blob.is_empty())
+    {
+        return primary;
+    }
+    let companion = photo
+        .companion_media_type
+        .as_deref()
+        .filter(|m| !m.is_empty())
+        .map(badge_label)
+        .unwrap_or_else(|| "RAW".to_owned());
+    if companion == primary {
+        primary
+    } else {
+        format!("{primary} + {companion}")
     }
 }
 
@@ -87,7 +109,7 @@ pub(super) fn build(
         file_name: camera.file_name,
         camera: Some(wire::RoomPhotoCamera {
             model: camera.model,
-            format: badge(&photo.media_type),
+            format: badge(photo),
             lens: camera.lens,
             size_line: size_line(photo),
             exposure: camera.exposure,

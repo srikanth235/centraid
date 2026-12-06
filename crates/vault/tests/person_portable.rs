@@ -15,6 +15,14 @@ impl World {
         Self(Base::new("vcards"))
     }
 
+    fn with_blobs(seed: &str) -> Self {
+        Self(Base {
+            scratch: common::Scratch::founded_with_blobs(seed).expect("a vault"),
+            registry: centraid_vault::commands::Registry::with_system_commands()
+                .expect("a registry"),
+        })
+    }
+
     fn ok(&self, name: &str, input: serde_json::Value) -> serde_json::Value {
         self.0.ok(name, input)
     }
@@ -45,6 +53,10 @@ fn matches_are_proposals_nothing_is_written_until_confirmed_and_a_second_import_
         .as_str()
         .unwrap()
         .to_owned();
+    w.ok(
+        "person.save_contact_point",
+        json!({ "id": maya, "kind": "email", "value": "maya@example.com" }),
+    );
     // Sam is in the vault under a number only the card shares.
     let sam = w.ok("person.add", json!({ "title": "S. Lee (work)" }))["id"]
         .as_str()
@@ -67,7 +79,7 @@ fn matches_are_proposals_nothing_is_written_until_confirmed_and_a_second_import_
             preview["merged"].as_i64(),
             preview["unchanged"].as_i64()
         ),
-        // Maya matches by name and has more to give; "Sam Lee" matches S. Lee by his number and
+        // Maya matches by her email and has more to give; "Sam Lee" matches S. Lee by his number and
         // has nothing to add; "Someone Else" is new.
         (Some(3), Some(1), Some(1), Some(1)),
         "{preview}"
@@ -82,8 +94,8 @@ fn matches_are_proposals_nothing_is_written_until_confirmed_and_a_second_import_
     );
     assert_eq!(
         w.count("SELECT COUNT(*) FROM contact_point"),
-        1,
-        "only Sam's own number"
+        2,
+        "Sam's number and Maya's email only"
     );
 
     // Declining the merges adds only the new person.
@@ -100,8 +112,8 @@ fn matches_are_proposals_nothing_is_written_until_confirmed_and_a_second_import_
         w.count(&format!(
             "SELECT COUNT(*) FROM contact_point WHERE person_id = '{maya}'"
         )),
-        0,
-        "the match was not merged"
+        1,
+        "Maya's match was not merged yet"
     );
 
     // Confirming merges: Maya gains her role, birthday and points; nothing is replaced.
@@ -237,7 +249,11 @@ fn contact_import_reports_created_and_updated_targets_for_one_atomic_undo() {
         .as_str()
         .unwrap()
         .to_owned();
-    let cards = "BEGIN:VCARD\nVERSION:3.0\nFN:Maya Rao\nTITLE:Designer\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:New Person\nEMAIL:new@example.com\nEND:VCARD\n";
+    w.ok(
+        "person.save_contact_point",
+        json!({ "id": existing, "kind": "email", "value": "maya@example.com" }),
+    );
+    let cards = "BEGIN:VCARD\nVERSION:3.0\nFN:Maya Rao\nEMAIL:maya@example.com\nTITLE:Designer\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:New Person\nEMAIL:new@example.com\nEND:VCARD\n";
     let imported = w.ok("person.import_vcf", json!({ "cards": cards }));
     assert_eq!(imported["created_items"].as_array().unwrap().len(), 1);
     assert_eq!(
@@ -428,8 +444,15 @@ fn a_spreadsheet_round_trips_the_same_people_and_a_matching_row_only_adds() {
         ),
         (Some(0), Some(0), Some(1))
     );
-    other.ok("person.add", json!({ "title": "Sam" }));
-    let sparse = "Name,Organization,Birthday\nSam,Initech,03-14\n";
+    let sam_csv_id = other.ok("person.add", json!({ "title": "Sam" }))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    other.ok(
+        "person.save_contact_point",
+        json!({ "id": sam_csv_id, "kind": "email", "value": "sam@initech.example" }),
+    );
+    let sparse = "Name,Organization,Birthday,Email\nSam,Initech,03-14,sam@initech.example\n";
     let said = other.ok("person.import_csv", json!({ "csv": sparse }));
     assert_eq!(said["merged"], 1);
     assert_eq!(dates(&other, "Sam"), ["birthday:--03-14:"]);
@@ -500,4 +523,57 @@ fn a_vcard_preview_reports_cards_beyond_the_bounded_import_window() {
         1,
         "preview writes no people"
     );
+}
+
+#[test]
+fn two_different_people_with_same_name_do_not_merge_without_contact_point() {
+    let w = World::new();
+    let first = w.ok("person.add", json!({ "title": "Alex Rivera" }))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    w.ok(
+        "person.save_contact_point",
+        json!({ "id": first, "kind": "email", "value": "alex1@example.com" }),
+    );
+    let cards = concat!(
+        "BEGIN:VCARD\nVERSION:3.0\nFN:Alex Rivera\nEMAIL:alex2@example.com\nEND:VCARD\n",
+        "BEGIN:VCARD\nVERSION:3.0\nFN:Alex Rivera\nTEL:+1 555 010 9999\nEND:VCARD\n"
+    );
+    let preview = w.ok(
+        "person.import_vcf",
+        json!({ "cards": cards, "dry_run": true }),
+    );
+    assert_eq!(preview["merged"], 0);
+    assert_eq!(preview["added"], 2);
+}
+
+#[test]
+fn export_vcf_includes_uid_photo_note_and_extra_orgs() {
+    let w = World::with_blobs("vcards_photo");
+    let alice = w.ok(
+        "person.add",
+        json!({ "title": "Alice Ng", "org": "Primary Co", "role": "CTO", "met": "Confer 2025" }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let org2 = w.ok(
+        "person.add_org",
+        json!({ "id": &alice, "org": "Board Inc", "role": "Advisor" }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _ = org2;
+    let store = w.0.vault().blobs().expect("blobs");
+    let png = b"\x89PNG\r\n\x1a\navatar";
+    let blob = store.put(png).expect("put avatar");
+    let _ = png;
+    w.ok("person.set_avatar", json!({ "id": &alice, "blob": &blob }));
+    let vcf = w.text("person.export_vcf", json!({ "person_id": &alice }));
+    assert!(vcf.contains(&format!("UID:{alice}")), "{vcf}");
+    assert!(vcf.contains("NOTE:Confer 2025"), "{vcf}");
+    assert!(vcf.contains("PHOTO;ENCODING=b;TYPE=PNG:"), "{vcf}");
+    assert!(vcf.contains("ORG:Board Inc;Advisor"), "{vcf}");
 }

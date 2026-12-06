@@ -9,7 +9,7 @@
 //! ```text
 //! file   = header chunk+
 //! header = "lkf1" ‖ plaintext_chunk_size (u32, big-endian)              8 bytes
-//! chunk  = nonce (12 random bytes) ‖ AES-256-GCM(plaintext chunk) ‖ tag (16)
+//! chunk  = nonce (24 random bytes) ‖ XChaCha20-Poly1305(plaintext chunk) ‖ tag (16)
 //! AAD    = header ‖ field id ‖ 0x1F ‖ key id ‖ chunk index (u64, big-endian) ‖ final flag
 //!          final flag: 0x01 on the last chunk, 0x00 before it
 //! ```
@@ -36,8 +36,8 @@
 
 use std::io::{self, Read, Write};
 
-use aes_gcm::aead::{Aead, Payload};
-use aes_gcm::{Aes256Gcm, KeyInit};
+use chacha20poly1305::aead::{Aead, Payload};
+use chacha20poly1305::{KeyInit, XChaCha20Poly1305};
 
 use super::locker_key::LOCKER_KEY_BYTES;
 
@@ -54,7 +54,7 @@ pub const DEFAULT_CHUNK_BYTES: u32 = 64 * 1024;
 /// gigabyte buffer.
 pub const MAX_CHUNK_BYTES: u32 = 16 * 1024 * 1024;
 
-const NONCE_BYTES: usize = 12;
+const NONCE_BYTES: usize = 24;
 const TAG_BYTES: usize = 16;
 /// What a chunk adds to its plaintext.
 pub const CHUNK_OVERHEAD: usize = NONCE_BYTES + TAG_BYTES;
@@ -97,11 +97,11 @@ fn into_io(error: SealedFileError) -> io::Error {
     }
 }
 
-fn cipher_for(key: &[u8]) -> Result<Aes256Gcm, SealedFileError> {
+fn cipher_for(key: &[u8]) -> Result<XChaCha20Poly1305, SealedFileError> {
     if key.len() != LOCKER_KEY_BYTES {
         return Err(SealedFileError::KeyLength(key.len()));
     }
-    Aes256Gcm::new_from_slice(key).map_err(|_| SealedFileError::KeyLength(key.len()))
+    XChaCha20Poly1305::new_from_slice(key).map_err(|_| SealedFileError::KeyLength(key.len()))
 }
 
 /// The header for a chunk size.
@@ -196,7 +196,7 @@ type NonceSource = Box<dyn FnMut() -> [u8; NONCE_BYTES] + Send>;
 /// A `Read` over a file's SEALED bytes, made from a `Read` over its plaintext.
 pub struct SealReader<R> {
     plain: R,
-    cipher: Aes256Gcm,
+    cipher: XChaCha20Poly1305,
     header: [u8; HEADER_BYTES],
     field_id: String,
     key_id: String,
@@ -333,7 +333,7 @@ impl<R: Read> Read for SealReader<R> {
 /// A `Read` over a file's PLAINTEXT, made from a `Read` over its sealed bytes.
 pub struct OpenReader<R> {
     sealed: R,
-    cipher: Aes256Gcm,
+    cipher: XChaCha20Poly1305,
     header: Option<[u8; HEADER_BYTES]>,
     field_id: String,
     key_id: String,
@@ -613,7 +613,7 @@ mod tests {
         assert!(chunk_size_of(b"lkf1\0\0\0\0").is_none());
         assert!(chunk_size_of(&[b'l', b'k', b'f', b'1', 0xFF, 0xFF, 0xFF, 0xFF]).is_none());
         assert!(!is_shaped_like_one(b"lkf1\0\0\0\x10", 8));
-        assert!(!is_shaped_like_one(b"lkf1\0\0\0\x10", 8 + 27));
-        assert!(is_shaped_like_one(b"lkf1\0\0\0\x10", 8 + 28));
+        assert!(!is_shaped_like_one(b"lkf1\0\0\0\x10", 8 + CHUNK_OVERHEAD as u64 - 1));
+        assert!(is_shaped_like_one(b"lkf1\0\0\0\x10", 8 + CHUNK_OVERHEAD as u64));
     }
 }

@@ -544,6 +544,7 @@ fn a_backup_of_an_earlier_baseline_is_refused_with_a_sentence_before_anything_is
         version: 1,
         name: "baseline",
         sql: "CREATE TABLE a_table_of_another_baseline (id TEXT PRIMARY KEY) STRICT;",
+        step: None,
     }];
     let error = restore.records_on(&ladder, &path).expect_err("refused");
     assert!(

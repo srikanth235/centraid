@@ -1428,6 +1428,7 @@ impl Client {
         };
 
         builder = builder
+            .crypto_provider(crate::pq_crypto_provider())
             .secret_key(secret_key)
             .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);
         if self.relay_only.load(Ordering::SeqCst) {

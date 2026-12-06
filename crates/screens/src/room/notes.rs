@@ -107,6 +107,9 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/linked") {
                     return Some(Box::new(NoteLinkedSheet { id: id.to_owned() }));
                 }
+                if let Some(id) = rest.strip_suffix("/properties") {
+                    return Some(Box::new(NotePropertiesSheet::new(id.to_owned())));
+                }
                 if let Some(page) = super::timeline::resolve(
                     super::timeline::Kind::Note,
                     "notes/note",
@@ -1725,12 +1728,13 @@ fn editor_when(b: &mut Build<'_>, note: &reads::NoteDetail) -> Option<String> {
     })
 }
 
-/// What the note's menu counts beside Attachments, Linked to and History.
+/// What the note's menu counts beside Attachments, Linked to, Tags, Properties and History.
 #[derive(Default)]
 struct MenuCounts {
     attachments: u64,
     linked: u64,
     tags: u64,
+    properties: u64,
     versions: u64,
 }
 
@@ -1884,6 +1888,32 @@ impl RoomScreen for NoteEditor {
             counts.tags = b
                 .run(&reads::NOTE_TAGS, &Args::new().text("id", &id))
                 .map_or(0, |tags| tags.rows.len() as u64);
+            let props = parse_properties(note.properties.as_deref());
+            counts.properties = props.len() as u64;
+            if !props.is_empty() {
+                let facts: Vec<_> = props
+                    .iter()
+                    .map(|(k, v)| {
+                        blocks::fact(k, &property_display(v), wire::RoomFactKind::Text)
+                    })
+                    .collect();
+                footer_blocks.push(
+                    blocks::section(
+                        &mut b.sel,
+                        "section/properties",
+                        &words::section_properties(EN),
+                    )
+                    .trailing(blocks::action(
+                        &mut b.sel,
+                        "properties/edit",
+                        &words::menu_properties(EN),
+                        "List",
+                        Handler::Open(format!("notes/note/{id}/properties")),
+                    ))
+                    .block(blocks::facts(facts))
+                    .into_block(),
+                );
+            }
 
             if let Some(label) = arrived_label {
                 let line = fill(&shared::origin_line(EN), &[("label", &label)]);
@@ -2019,6 +2049,16 @@ impl RoomScreen for NoteEditor {
                                 ),
                                 "Tag",
                                 counts.tags,
+                            ),
+                            counted(
+                                blocks::menu_item(
+                                    &mut b.sel,
+                                    "header/menu/properties",
+                                    &words::menu_properties(EN),
+                                    Handler::Open(format!("notes/note/{id}/properties")),
+                                ),
+                                "List",
+                                counts.properties,
                             ),
                             counted(
                                 blocks::menu_item(
@@ -3110,6 +3150,272 @@ impl RoomScreen for EmptyTrashConfirm {
                 }
                 Err(refused) => Outcome::refuse(&refused.0),
             };
+        }
+        Outcome::default()
+    }
+}
+
+fn parse_properties(raw: Option<&str>) -> serde_json::Map<String, serde_json::Value> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return serde_json::Map::new();
+    };
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    }
+}
+
+fn property_display(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::Bool(b) => b.to_string(),
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(property_display)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+        other @ serde_json::Value::Object(_) => other.to_string(),
+    }
+}
+
+struct NotePropertiesSheet {
+    id: String,
+    expected_rev: Option<i64>,
+    props: BTreeMap<String, serde_json::Value>,
+    loaded: bool,
+    key_error: Option<String>,
+}
+
+impl NotePropertiesSheet {
+    fn new(id: String) -> Self {
+        Self {
+            id,
+            expected_rev: None,
+            props: BTreeMap::new(),
+            loaded: false,
+            key_error: None,
+        }
+    }
+
+    fn save_props(
+        &mut self,
+        e: &mut Event<'_>,
+        props: &BTreeMap<String, serde_json::Value>,
+    ) -> Outcome {
+        let Some(rev) = self.expected_rev else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        let payload_props = if props.is_empty() {
+            serde_json::Value::Null
+        } else {
+            let map: serde_json::Map<String, serde_json::Value> =
+                props.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            serde_json::Value::Object(map)
+        };
+        let act = Act::new(
+            "note.edit",
+            json!({
+                "id": self.id,
+                "expected_rev": rev,
+                "properties": payload_props,
+            }),
+        );
+        match e.door.act(&act) {
+            Ok(done) => {
+                self.props = props.clone();
+                self.loaded = false;
+                if let Some(f) = e.ui.fields.get_mut("key") {
+                    f.set("");
+                }
+                if let Some(f) = e.ui.fields.get_mut("value") {
+                    f.set("");
+                }
+                Outcome {
+                    status: Some(super::screen::Status {
+                        sentence: words::property_saved(EN),
+                        undo: done.undo,
+                        refused: false,
+                        seq: 0,
+                    }),
+                    ..Outcome::default()
+                }
+            }
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
+impl RoomScreen for NotePropertiesSheet {
+    fn key(&self) -> String {
+        format!("notes/note/{}/properties", self.id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if !self.loaded {
+            if let Ok(head) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", &self.id))
+                && let Some(row) = head.rows.first()
+            {
+                self.expected_rev = Some(row.seq);
+            }
+            let detail = match b.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
+                Ok(answer) => answer.rows.into_iter().next(),
+                Err(err) => {
+                    return room(wire::RoomKind::Sheet, &self.key())
+                        .title(&words::menu_properties(EN))
+                        .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            };
+            let Some(note) = detail else {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&words::menu_properties(EN))
+                    .ready(vec![blocks::empty(
+                        glyph("List", "notes"),
+                        &words::not_found(EN),
+                        "",
+                        None,
+                    )])
+                    .build();
+            };
+            self.props = parse_properties(note.properties.as_deref())
+                .into_iter()
+                .collect();
+            self.loaded = true;
+        }
+
+        let mut content = Vec::new();
+        if self.props.is_empty() {
+            content.push(blocks::empty(
+                glyph("List", "notes"),
+                &words::properties_empty_title(EN),
+                &words::properties_empty_body(EN),
+                None,
+            ));
+        } else {
+            let rows: Vec<_> = self
+                .props
+                .iter()
+                .enumerate()
+                .map(|(idx, (k, v))| {
+                    blocks::row(
+                        &mut b.sel,
+                        &format!("prop/{idx}"),
+                        k,
+                        Handler::Tag(format!("select:{k}")),
+                    )
+                    .trailing(&property_display(v), wire::RoomTone::Neutral)
+                    .into_block()
+                })
+                .collect();
+            content.push(
+                blocks::section(
+                    &mut b.sel,
+                    "section/properties",
+                    &words::section_properties(EN),
+                )
+                .blocks(rows)
+                .into_block(),
+            );
+        }
+
+        let mut key_field = form::text(
+            &mut b.sel,
+            &mut b.ui.fields,
+            "key",
+            &words::field_property_key(EN),
+            wire::RoomTextKind::Line,
+            "",
+            MAX_NAME_CHARS,
+        );
+        if let Some(err) = &self.key_error {
+            key_field = key_field.error(err);
+        }
+        let val_field = form::text(
+            &mut b.sel,
+            &mut b.ui.fields,
+            "value",
+            &words::field_property_value(EN),
+            wire::RoomTextKind::Line,
+            "",
+            2000,
+        );
+        let save_label = shared::kit_save(EN);
+        let cancel_label = shared::kit_cancel(EN);
+        let current_key = b.ui.fields.value("key").unwrap_or("").trim().to_owned();
+        let save_spec = form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &save_label,
+                save: Handler::Tag("form:save".to_owned()),
+                cancel_label: &cancel_label,
+                cancel: Handler::Back,
+                save_enabled: true,
+                dirty: !current_key.is_empty(),
+                drafted: false,
+            },
+        );
+        content.push(form::form(
+            vec![key_field.build(), val_field.build()],
+            Vec::new(),
+            Save::Explicit(save_spec),
+        ));
+        if !current_key.is_empty() && self.props.contains_key(&current_key) {
+            content.push(blocks::action_pills(vec![blocks::destructive(
+                &mut b.sel,
+                "prop/remove",
+                &words::property_remove(EN),
+                "Trash",
+                Handler::Tag("prop:remove".to_owned()),
+            )]));
+        }
+
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&words::menu_properties(EN))
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag == "key" {
+            self.key_error = None;
+            return Outcome::default();
+        }
+        if let Some(k) = tag.strip_prefix("select:") {
+            if let Some(v) = self.props.get(k) {
+                e.ui.fields.get_or("key", "");
+                if let Some(f) = e.ui.fields.get_mut("key") {
+                    f.set(k);
+                }
+                e.ui.fields.get_or("value", "");
+                if let Some(f) = e.ui.fields.get_mut("value") {
+                    f.set(property_display(v));
+                }
+                self.key_error = None;
+            }
+            return Outcome::default();
+        }
+        if tag == "prop:remove" {
+            let key = e.ui.fields.value("key").unwrap_or("").trim().to_owned();
+            if key.is_empty() {
+                return Outcome::default();
+            }
+            let mut next = self.props.clone();
+            next.remove(&key);
+            return self.save_props(e, &next);
+        }
+        if tag == "form:save" {
+            let key = e.ui.fields.value("key").unwrap_or("").trim().to_owned();
+            if key.is_empty() {
+                self.key_error = Some(words::property_key_required(EN));
+                return Outcome::default();
+            }
+            let val = e.ui.fields.value("value").unwrap_or("").trim().to_owned();
+            let mut next = self.props.clone();
+            next.insert(key, serde_json::Value::String(val));
+            return self.save_props(e, &next);
         }
         Outcome::default()
     }

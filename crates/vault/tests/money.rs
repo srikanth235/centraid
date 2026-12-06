@@ -636,7 +636,7 @@ fn a_hand_line_is_entered_edited_and_trashed_on_any_account_and_there_is_no_void
             Ok(())
         })
         .expect_err("a status of the closed set");
-    assert!(error.to_string().contains("CHECK"), "{error}");
+    assert!(error.to_string().contains("FOREIGN KEY"), "{error}");
     w.ok("entity.trash", json!({ "id": id }));
     w.ok("entity.restore", json!({ "id": id }));
     // A line on an account that is not there is refused with a sentence.
@@ -1725,19 +1725,19 @@ fn a_category_is_added_under_a_group() {
 #[test]
 fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_no_copy_of_others() {
     let w = world("budgets");
-    // A budget has no currency: the vault's is the one it is in.
-    assert_eq!(
-        w.one::<i64>(
-            "SELECT COUNT(*) FROM pragma_table_info('budget') WHERE name = 'currency'",
-            &[]
-        ),
-        0
-    );
+    // Multi-currency budgets support explicit ISO currency codes independently of USD.
     let outcome = w.run(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 1, "currency": "EUR" }),
+        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 1, "currency": "eur" }),
     );
     assert_eq!(outcome.status, centraid_vault::CommandStatus::Failed);
+    assert_eq!(
+        w.ok(
+            "budget.set",
+            json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 45_000, "currency": "EUR" }),
+        )["changed"],
+        true
+    );
     let plan =
         json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 60_000 });
     let revisions =
@@ -1780,9 +1780,17 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
     assert_eq!(
         month
             .iter()
-            .map(|b| (b.category_id.as_str(), b.amount_minor, b.carry))
+            .map(|b| (
+                b.category_id.as_str(),
+                b.currency.as_str(),
+                b.amount_minor,
+                b.carry
+            ))
             .collect::<Vec<_>>(),
-        [("category:food", 60_000, true)]
+        [
+            ("category:food", "EUR", 45_000, false),
+            ("category:food", "USD", 60_000, true),
+        ]
     );
     // Setting the amount again keeps the carry it had.
     w.ok(
@@ -1790,13 +1798,24 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
         json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 65_000 }),
     );
     assert_eq!(
-        w.one::<i64>("SELECT carry FROM budget WHERE month = '2026-03'", &[]),
+        w.one::<i64>(
+            "SELECT carry FROM budget WHERE month = '2026-03' AND currency = 'USD'",
+            &[]
+        ),
         1
     );
     assert_eq!(
         w.ok(
             "budget.set",
             json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": null })
+        )["changed"],
+        true
+    );
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM budget", &[]), 2);
+    assert_eq!(
+        w.ok(
+            "budget.set",
+            json!({ "month": "2026-03", "category_id": "category:food", "currency": "EUR", "amount_minor": null })
         )["changed"],
         true
     );
@@ -2669,5 +2688,276 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
         rule_current(&w, &id),
         before_undo,
         "the returned guarded inverse restores the prior rule exactly"
+    );
+}
+
+#[test]
+fn d15_cross_app_rules_target_non_txn_entities_and_respect_enabled_flag() {
+    let w = world("d15-cross-app-rules");
+    let urgent_note = w.ok("note.create", json!({ "title": "Tax Invoice 2026", "body": "..." }))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other_note = w.ok("note.create", json!({ "title": "Grocery ideas", "body": "..." }))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let rule_id = w.ok(
+        "rule.add",
+        json!({
+            "scope": "note",
+            "match": "contains",
+            "text": "invoice",
+            "action_json": { "star": true, "tag": "taxes" }
+        }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let disabled_rule = w.ok(
+        "rule.add",
+        json!({
+            "scope": "note",
+            "enabled": false,
+            "match": "contains",
+            "text": "grocery",
+            "action_json": { "star": true }
+        }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let applied = w.ok("rule.apply", json!({ "scope": "note" }));
+    assert_eq!(applied["matched"], 1);
+    assert_eq!(applied["updated"], 1);
+    assert!(
+        w.one::<Option<i64>>("SELECT starred_at FROM entity WHERE id = ?1", &[&urgent_note])
+            .is_some()
+    );
+    assert!(
+        w.one::<Option<i64>>("SELECT starred_at FROM entity WHERE id = ?1", &[&other_note])
+            .is_none()
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'tagged'",
+            &[&urgent_note]
+        ),
+        1
+    );
+
+    // Non-txn rule cannot specify account_id or amount bounds.
+    assert!(
+        w.refused(
+            "rule.add",
+            json!({
+                "scope": "note",
+                "match": "is",
+                "text": "x",
+                "min": 100,
+                "action_json": { "star": true }
+            })
+        )
+        .contains("transaction")
+    );
+    // Disabling an active rule or editing enabled flag works cleanly.
+    w.ok("rule.edit", json!({ "id": rule_id, "enabled": false }));
+    assert_eq!(
+        w.ok("rule.apply", json!({ "scope": "note" }))["matched"],
+        0
+    );
+    w.ok("rule.edit", json!({ "id": disabled_rule, "enabled": true }));
+    assert_eq!(
+        w.ok("rule.apply", json!({ "scope": "note" }))["updated"],
+        1
+    );
+}
+
+#[test]
+fn check_number_and_value_date_are_validated_edited_and_confirmed_like_memo() {
+    let w = world("check_number_and_value_date");
+    let id = account(&w, "Everyday");
+
+    assert!(
+        w.refused(
+            "txn.add",
+            json!({
+                "account_id": id,
+                "posted_on": "2026-03-05",
+                "value_date": "2026-02-30",
+                "amount_minor": -500
+            })
+        )
+        .contains("real date")
+    );
+
+    let line_id = w.ok(
+        "txn.add",
+        json!({
+            "account_id": id,
+            "posted_on": "2026-03-05",
+            "value_date": "2026-03-04",
+            "amount_minor": -1_200,
+            "title": "Rent",
+            "check_number": " 1042 "
+        }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[&line_id]),
+        Some("1042".to_owned())
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT value_date FROM txn WHERE id = ?1", &[&line_id]),
+        Some("2026-03-04".to_owned())
+    );
+
+    let blank_check = w.ok(
+        "txn.add",
+        json!({
+            "account_id": id,
+            "posted_on": "2026-03-05",
+            "amount_minor": -300,
+            "title": "Cash",
+            "check_number": "   "
+        }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[&blank_check]),
+        None
+    );
+
+    assert!(
+        w.refused(
+            "txn.edit",
+            json!({ "id": line_id, "value_date": "2026-02-29" })
+        )
+        .contains("real date")
+    );
+
+    let noop = w.ok(
+        "txn.edit",
+        json!({ "id": line_id, "check_number": "1042", "value_date": "2026-03-04" }),
+    );
+    assert_eq!(noop["changed"], false);
+
+    let updated = w.ok(
+        "txn.edit",
+        json!({ "id": line_id, "check_number": " 1043 ", "value_date": "2026-03-03" }),
+    );
+    assert_eq!(updated["changed"], true);
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[&line_id]),
+        Some("1043".to_owned())
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT value_date FROM txn WHERE id = ?1", &[&line_id]),
+        Some("2026-03-03".to_owned())
+    );
+
+    let cleared = w.ok(
+        "txn.edit",
+        json!({ "id": line_id, "check_number": "", "value_date": null }),
+    );
+    assert_eq!(cleared["changed"], true);
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[&line_id]),
+        None
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT value_date FROM txn WHERE id = ?1", &[&line_id]),
+        None
+    );
+
+    // confirm_match copies check_number and value_date from statement onto hand line only when missing.
+    let hand_blank = w.ok(
+        "txn.add",
+        json!({
+            "account_id": id,
+            "posted_on": "2026-04-01",
+            "amount_minor": -2_500,
+            "title": "Hand blank"
+        }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let hand_kept = w.ok(
+        "txn.add",
+        json!({
+            "account_id": id,
+            "posted_on": "2026-04-02",
+            "value_date": "2026-04-01",
+            "amount_minor": -3_500,
+            "title": "Hand kept",
+            "check_number": "777"
+        }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+
+    w.ok(
+        "follow.statement",
+        json!({
+            "origin": { "ref": id, "label": "Everyday", "fills": id },
+            "records": [
+                {
+                    "external_id": "csv:confirm-blank",
+                    "fields": {
+                        "title": "STMT BLANK",
+                        "posted_on": "2026-04-01",
+                        "value_date": "2026-03-31",
+                        "amount_minor": -2_500,
+                        "check_number": "501"
+                    }
+                },
+                {
+                    "external_id": "csv:confirm-kept",
+                    "fields": {
+                        "title": "STMT KEPT",
+                        "posted_on": "2026-04-02",
+                        "value_date": "2026-03-30",
+                        "amount_minor": -3_500,
+                        "check_number": "888"
+                    }
+                }
+            ]
+        }),
+    );
+    let stmt_blank = stated(&w, "csv:confirm-blank");
+    let stmt_kept = stated(&w, "csv:confirm-kept");
+
+    w.ok(
+        "txn.confirm_match",
+        json!({ "hand_id": hand_blank, "statement_id": stmt_blank }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[&hand_blank]),
+        Some("501".to_owned())
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT value_date FROM txn WHERE id = ?1", &[&hand_blank]),
+        Some("2026-03-31".to_owned())
+    );
+
+    w.ok(
+        "txn.confirm_match",
+        json!({ "hand_id": hand_kept, "statement_id": stmt_kept }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[&hand_kept]),
+        Some("777".to_owned())
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT value_date FROM txn WHERE id = ?1", &[&hand_kept]),
+        Some("2026-04-01".to_owned())
     );
 }

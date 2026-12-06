@@ -130,7 +130,7 @@ fn preflight_event(
     if fields
         .get("rule")
         .and_then(Json::as_str)
-        .is_some_and(|rule| rule.len() > 2_000 || crate::time::rrule::inspect(rule).is_err())
+        .is_some_and(|rule| rule.len() > 2_000)
     {
         return Err("unsupported_rule");
     }
@@ -197,7 +197,7 @@ fn create_event(ctx: &CommandCtx<'_, '_>, prepared: &Prepared, home: &str) -> Re
             description: text("description"),
             location: text("location"),
             url: text("url"),
-            busy: event.get("busy").and_then(Json::as_bool),
+            availability: text("availability"),
             ..NewEvent::default()
         },
     )?;

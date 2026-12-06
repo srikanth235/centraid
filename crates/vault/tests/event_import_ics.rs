@@ -52,18 +52,33 @@ fn import_is_atomic_has_no_source_and_uid_retries_do_not_update_arrivals() {
             "records":[], "complete":false
         }),
     );
-    let mut invalid = event("uid-bad", "Unsupported", "");
-    invalid["rule"] = json!("FREQ=NO_SUCH_RULE");
+    let mut invalid = event("uid-bad", "Bad Start", "");
+    invalid["starts"] = json!("not-a-timestamp");
+    let mut unsupported_rule = event("uid-raw-rule", "Custom Repeat", "Keep unsupported RRULE");
+    unsupported_rule["rule"] = json!("FREQ=NO_SUCH_RULE");
     let first = w.ok(
         "event.import_ics",
         file(
-            vec![event("uid-a", "Planning", "Plan agenda"), invalid],
+            vec![
+                event("uid-a", "Planning", "Plan agenda"),
+                unsupported_rule,
+                invalid,
+            ],
             Some(&selected),
         ),
     );
-    assert_eq!(first["imported"], 1, "{first}");
+    assert_eq!(first["imported"], 2, "{first}");
     assert_eq!(first["skipped"], 1, "{first}");
-    assert_eq!(first["created_items"].as_array().unwrap().len(), 1);
+    assert_eq!(first["created_items"].as_array().unwrap().len(), 2);
+    let raw_rule_id = event_id(&w, "Custom Repeat");
+    assert_eq!(
+        w.one::<i64>("SELECT rule_supported FROM event WHERE id = ?1", &[&raw_rule_id]),
+        0
+    );
+    assert_eq!(
+        w.one::<String>("SELECT rule FROM event WHERE id = ?1", &[&raw_rule_id]),
+        "FREQ=NO_SUCH_RULE"
+    );
     let id_a = event_id(&w, "Planning");
     assert_eq!(
         w.one::<String>("SELECT parent_id FROM entity WHERE id = ?1", &[&id_a]),
@@ -89,7 +104,7 @@ fn import_is_atomic_has_no_source_and_uid_retries_do_not_update_arrivals() {
             "SELECT count(*) FROM action_key WHERE key LIKE 'ics:%'",
             &[]
         ),
-        1
+        2
     );
 
     let corrected = w.ok(

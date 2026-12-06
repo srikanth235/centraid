@@ -155,13 +155,31 @@ fn a_task_is_made_edited_completed_reopened_and_cancelled() {
     w.ok("task.reopen", json!({ "id": id }));
     assert_eq!(status(&w, &id), "open");
     assert_eq!(
-        w.one::<Option<String>>("SELECT done_at FROM task WHERE id = ?1", &[&id]),
-        None
+        w.one::<Option<String>>("SELECT done_at FROM task WHERE id = ?1", &[&id])
+            .as_deref(),
+        Some(at.as_str()),
+        "reopening preserves the prior done_at timestamp"
     );
     w.ok("task.cancel", json!({ "id": id }));
     assert_eq!(status(&w, &id), "cancelled");
+    assert!(
+        w.one::<Option<String>>("SELECT cancelled_at FROM task WHERE id = ?1", &[&id])
+            .is_some(),
+        "cancelling stamps cancelled_at"
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT done_at FROM task WHERE id = ?1", &[&id])
+            .as_deref(),
+        Some(at.as_str()),
+        "cancelling preserves any prior done_at"
+    );
     w.ok("task.reopen", json!({ "id": id }));
     assert_eq!(status(&w, &id), "open");
+    assert_eq!(
+        w.one::<Option<String>>("SELECT cancelled_at FROM task WHERE id = ?1", &[&id]),
+        None,
+        "reopening clears cancelled_at"
+    );
 }
 
 #[test]
@@ -749,6 +767,117 @@ fn a_successor_is_one_step_on_in_the_form_its_due_has_and_a_series_that_ran_out_
     let next = w.ok("task.complete", json!({ "id": from_done }));
     let next_due = next["next_due"].as_str().expect("a next due");
     assert!(next_due.starts_with("2026-01-"), "{next_due}");
+}
+
+#[test]
+fn repeating_task_completion_decrements_count_and_clones_subtasks_and_links() {
+    let w = World {
+        scratch: common::Scratch::founded_with_blobs("task_repeat_subtasks").expect("a vault"),
+        registry: centraid_vault::commands::Registry::with_system_commands().expect("a registry"),
+    };
+    // COUNT=2 spawns once (with COUNT=1) and stops after the second completion.
+    let twice = task(
+        &w,
+        json!({ "title": "t2", "due": "2026-03-02", "rule": "FREQ=DAILY;COUNT=2" }),
+    );
+    let second = w.ok("task.complete", json!({ "id": twice }));
+    let second_id = second["next_id"].as_str().expect("second occurrence");
+    assert_eq!(second["next_due"], "2026-03-03");
+    assert!(
+        w.ok("task.complete", json!({ "id": second_id }))["next_id"].is_null(),
+        "COUNT=2 must stop after two completions"
+    );
+    // Completing a repeating task clones its live subtasks (reset to open) and attached/linked edges,
+    // and reopening atomically trashes the cloned subtasks with the successor.
+    let parent = task(
+        &w,
+        json!({ "title": "Weekly review", "due": "2026-03-02", "rule": "FREQ=WEEKLY" }),
+    );
+    let sub_done = task(&w, json!({ "title": "Inbox zero", "parent_id": parent }));
+    let sub_open = task(&w, json!({ "title": "Plan week", "parent_id": parent }));
+    w.ok("task.complete", json!({ "id": sub_done }));
+    let doc_blob = w
+        .vault()
+        .blobs()
+        .expect("a store")
+        .put(b"checklist ref")
+        .expect("stored");
+    w.ok(
+        "blob.stage",
+        json!({ "hash": doc_blob, "size": b"checklist ref".len() }),
+    );
+    let doc = w.ok(
+        "document.add",
+        json!({ "title": "Guide.pdf", "blob": doc_blob, "media_type": "application/pdf" }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let note = w.note("Review notes");
+    w.ok(
+        "edge.add",
+        json!({ "from": parent, "rel": "attached", "to": doc }),
+    );
+    w.ok("link.add", json!({ "a": parent, "b": note }));
+    let review_done = w.ok("task.complete", json!({ "id": parent }));
+    let next_parent = review_done["next_id"].as_str().expect("next parent");
+    let next_parent_due = review_done["next_due"].as_str().expect("next due");
+    let cloned_subs: Vec<(String, String)> = w
+        .vault()
+        .read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT e.title, t.status FROM entity e JOIN task t ON t.id = e.id
+                  WHERE e.parent_id = ?1 AND e.kind = 'task' AND e.deleted_at IS NULL
+                  ORDER BY e.title",
+            )?;
+            Ok(stmt
+                .query_map([common::bind_param(next_parent)], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .expect("cloned subtasks");
+    assert_eq!(
+        cloned_subs,
+        vec![
+            ("Inbox zero".to_owned(), "open".to_owned()),
+            ("Plan week".to_owned(), "open".to_owned()),
+        ]
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'attached' AND to_id = ?2",
+            &[next_parent, &doc]
+        ),
+        1
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'linked' AND to_id = ?2",
+            &[next_parent, &note]
+        ),
+        1
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'linked' AND to_id = ?2",
+            &[&note, next_parent]
+        ),
+        1
+    );
+    assert_ne!(sub_open, "");
+    w.ok(
+        "task.reopen",
+        json!({ "id": parent, "next_id": next_parent, "next_due": next_parent_due }),
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM entity WHERE parent_id = ?1 AND deleted_at IS NULL",
+            &[next_parent]
+        ),
+        0,
+        "reopen trashes cloned subtasks alongside the untouched successor"
+    );
 }
 
 #[test]
@@ -1375,12 +1504,160 @@ fn the_words_the_code_reads_are_the_checks_the_file_holds() {
             .collect::<BTreeSet<_>>()
     };
     assert_eq!(words("status"), set(&task::STATUSES));
+    let anchors: BTreeSet<String> = w
+        .strings("SELECT code FROM vocab WHERE domain = 'task_anchor'", &[])
+        .into_iter()
+        .collect();
     assert_eq!(
-        words("anchor"),
+        anchors,
         task::ANCHORS
             .iter()
             .map(|anchor| anchor.as_str().to_owned())
             .collect()
     );
     assert_eq!(words("due_timing"), set(&task::TIMINGS));
+}
+
+#[test]
+fn task_location_triggers_add_edit_complete_and_follow() {
+    let w = World::new("task_location");
+    assert!(
+        w.refused(
+            "task.add",
+            json!({ "title": "Bad", "location_lat": 37.7 })
+        )
+        .contains("latitude and longitude")
+    );
+    assert!(
+        w.refused(
+            "task.add",
+            json!({ "title": "Bad", "location_proximity": "enter" })
+        )
+        .contains("coordinates")
+    );
+    assert!(
+        w.refused(
+            "task.add",
+            json!({ "title": "Bad", "location_radius_m": 100.0 })
+        )
+        .contains("coordinates")
+    );
+
+    let id = task(
+        &w,
+        json!({
+            "title": "Pick up groceries",
+            "due": "2026-03-02",
+            "rule": "FREQ=WEEKLY",
+            "location_name": "  Corner Market ",
+            "location_lat": 37.7749,
+            "location_lon": -122.4194,
+            "location_radius_m": 150.0,
+            "location_proximity": "enter"
+        }),
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT location_name || '|' || location_proximity FROM task WHERE id = ?1",
+            &[&id]
+        ),
+        "Corner Market|enter"
+    );
+    assert_eq!(
+        w.one::<f64>("SELECT location_radius_m FROM task WHERE id = ?1", &[&id]),
+        150.0
+    );
+
+    // Repeating completion copies all 5 location_* columns onto the successor.
+    let done = w.ok("task.complete", json!({ "id": &id }));
+    let next_id = done["next_id"].as_str().expect("next_id");
+    assert_eq!(
+        w.one::<String>(
+            "SELECT location_name || '|' || location_proximity FROM task WHERE id = ?1",
+            &[next_id]
+        ),
+        "Corner Market|enter"
+    );
+    assert_eq!(
+        w.one::<f64>("SELECT location_lat FROM task WHERE id = ?1", &[next_id]),
+        37.7749
+    );
+
+    // Edit updates proximity, and clearing coords auto-clears radius and proximity.
+    w.ok(
+        "task.edit",
+        json!({ "id": next_id, "location_proximity": "leave", "location_radius_m": 200.0 }),
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT location_proximity FROM task WHERE id = ?1",
+            &[next_id]
+        ),
+        "leave"
+    );
+    w.ok(
+        "task.edit",
+        json!({ "id": next_id, "location_lat": null, "location_lon": null }),
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT (location_lat IS NULL) + (location_lon IS NULL) + (location_radius_m IS NULL) + (location_proximity IS NULL)
+               FROM task WHERE id = ?1",
+            &[next_id]
+        ),
+        4
+    );
+
+    // follow.reminders unpacks structured_location and validates geofence fields.
+    let list_id = w.container("task_list", "Phone Errands");
+    let follow_out = w.ok(
+        "follow.reminders",
+        json!({
+            "origin": { "ref": "rem:errands", "label": "Errands", "device_id": "phone-1", "fills": &list_id },
+            "complete": true,
+            "records": [
+                {
+                    "external_id": "r1",
+                    "device_id": "phone-1",
+                    "fields": {
+                        "title": "Drop off package",
+                        "structured_location": {
+                            "title": "Post Office",
+                            "lat": 40.7128,
+                            "lon": -74.0060,
+                            "radius_m": 100.0,
+                            "proximity": "leave"
+                        }
+                    }
+                },
+                {
+                    "external_id": "r2",
+                    "device_id": "phone-1",
+                    "fields": {
+                        "title": "Bad geofence",
+                        "location_proximity": "enter"
+                    }
+                }
+            ]
+        }),
+    );
+    assert_eq!(follow_out["added"], 1);
+    assert_eq!(follow_out["refused"], 1);
+    let followed_id: String = w.one(
+        "SELECT entity_id FROM source WHERE external_id = 'r1'",
+        &[],
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT location_name || '|' || location_proximity FROM task WHERE id = ?1",
+            &[&followed_id]
+        ),
+        "Post Office|leave"
+    );
+    assert!(
+        w.vault()
+            .read(|c| centraid_vault::commands::follow::differences(c, &followed_id))
+            .expect("diffs")
+            .is_empty()
+    );
 }

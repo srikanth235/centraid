@@ -368,10 +368,11 @@ pub const ATTACHMENTS: Read<AttachmentRow> = read(
         sql: "SELECT id, kind, title, media_type, size FROM (
                 SELECT e.id AS id, e.kind AS kind, e.title AS title,
                        COALESCE(d.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
-                FROM entity e INDEXED BY entity_by_home
+                FROM edge x INDEXED BY edge_reverse
+                JOIN entity e ON e.id = x.from_id
                 LEFT JOIN document d ON d.id = e.id LEFT JOIN blob bd ON bd.hash = d.blob
                 LEFT JOIN photo p ON p.id = e.id LEFT JOIN blob bp ON bp.hash = p.blob
-                WHERE e.parent_id = :id AND e.kind IN ('photo', 'document')
+                WHERE x.to_id = :id AND x.rel = 'captured_in'
                   AND e.deleted_at IS NULL LIMIT 41
               ) UNION ALL
               SELECT id, kind, title, media_type, size FROM (
@@ -381,7 +382,9 @@ pub const ATTACHMENTS: Read<AttachmentRow> = read(
                 LEFT JOIN document d ON d.id = e.id LEFT JOIN blob bd ON bd.hash = d.blob
                 LEFT JOIN photo p ON p.id = e.id LEFT JOIN blob bp ON bp.hash = p.blob
                 WHERE x.from_id = :id AND x.rel = 'attached' AND e.deleted_at IS NULL
-                  AND (e.parent_id IS NOT :id OR e.kind NOT IN ('photo', 'document'))
+                  AND NOT EXISTS (
+                    SELECT 1 FROM edge c WHERE c.from_id = e.id AND c.rel = 'captured_in' AND c.to_id = :id
+                  )
                 LIMIT 41
               ) LIMIT 41",
         params: &[param("id", ParamTy::Id)],

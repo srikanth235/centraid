@@ -69,12 +69,11 @@ pub(crate) use pins_property;
 enum Store {
     Column(&'static str, &'static str),
     DocumentText,
-    LockerNotes,
 }
 
 /// Every prose field that takes mentions, by kind and slot. Titles, names and structured values
 /// are never here (owner, 2026-12-04).
-const FIELDS: [(Kind, &str, Store); 15] = [
+const FIELDS: [(Kind, &str, Store); 14] = [
     (Kind::Note, "", Store::Column("note", "body")),
     (Kind::Note, "mood", Store::Column("note", "mood")),
     (Kind::Event, "", Store::Column("event", "description")),
@@ -97,7 +96,6 @@ const FIELDS: [(Kind, &str, Store); 15] = [
         Store::Column("reading", "context"),
     ),
     (Kind::Document, "", Store::DocumentText),
-    (Kind::LockerItem, "notes", Store::LockerNotes),
 ];
 
 /// Every text of an item, read in one statement: its kind, then one column per [`FIELDS`] row in
@@ -108,8 +106,6 @@ const TEXTS: &str = "SELECT e.kind,
         (SELECT d.text FROM document doc
            JOIN derivative d ON d.blob = doc.blob AND d.variant = 'text'
           WHERE doc.id = e.id AND doc.media_type LIKE 'text/%'),
-        (SELECT f.value_text FROM locker_item_field f
-          WHERE f.item_id = e.id AND f.field_key = 'notes' AND f.single = 1 AND f.kind = 'text'),
         EXISTS (SELECT 1 FROM mention m WHERE m.source_id = e.id)
    FROM entity e
    LEFT JOIN note n ON n.id = e.id
@@ -205,6 +201,17 @@ fn pinnable(connection: &Connection, target: &[u8]) -> Result<bool> {
 /// unclosed `[[` is skipped rather than swallowing what follows it, and when a second `[[` opens
 /// before the first closes the second is the link. Titles are trimmed; `[[Plan]]` and `[[ plan ]]`
 /// are two occurrences of one title, and both are kept (a text may name a thing twice).
+fn parse_wikilink(inner: &str) -> (&str, Option<&str>) {
+    let (before_pipe, alias) = inner.split_once('|').map_or((inner, None), |(left, right)| {
+        (left, Some(right.trim()).filter(|s| !s.is_empty()))
+    });
+    let target = before_pipe
+        .split_once('#')
+        .map_or(before_pipe, |(left, _)| left)
+        .trim();
+    (target, alias)
+}
+
 #[must_use]
 pub fn wikilinks(body: &str) -> Vec<String> {
     let mut titles: Vec<String> = Vec::new();
@@ -221,7 +228,7 @@ pub fn wikilinks(body: &str) -> Vec<String> {
                 rest = &rest[open + 2 + reopened..];
                 continue;
             }
-            let title = inner.trim();
+            let (title, _) = parse_wikilink(inner);
             if !title.is_empty() {
                 titles.push(title.to_owned());
             }
@@ -231,8 +238,9 @@ pub fn wikilinks(body: &str) -> Vec<String> {
     titles
 }
 
-/// `body` with every `[[title]]` whose trimmed title is in `titles` written as the plain title.
-/// The scan is [`wikilinks`]'s, so what it unlinks is exactly what a mention row was made from.
+/// `body` with every `[[title]]` (or `[[title|alias]]`, `[[title#anchor]]`, `![[title]]`) whose
+/// trimmed target is in `titles` written as its alias or plain title. The scan is
+/// [`wikilinks`]'s, so what it unlinks is exactly what a mention row was made from.
 fn unwikilink(body: &str, titles: &HashSet<String>) -> String {
     let mut out = String::with_capacity(body.len());
     for line in body.split_inclusive('\n') {
@@ -253,10 +261,11 @@ fn unwikilink(body: &str, titles: &HashSet<String>) -> String {
                 rest = &rest[open + 2 + reopened..];
                 continue;
             }
-            let title = inner.trim();
+            let (title, alias) = parse_wikilink(inner);
             if !title.is_empty() && titles.contains(title) {
-                out.push_str(&rest[..open]);
-                out.push_str(title);
+                let bang = usize::from(rest[..open].ends_with('!'));
+                out.push_str(&rest[..open - bang]);
+                out.push_str(alias.unwrap_or(title));
             } else {
                 out.push_str(&rest[..open + 2 + close + 2]);
             }
@@ -482,6 +491,24 @@ pub(crate) fn resolve_waiting(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> 
     Ok(())
 }
 
+/// Pin every resolved unpinned `[[title]]` pointing at `id` before `id`'s title changes, so
+/// hand-typed `[[OldTitle]]` links keep pointing to the renamed item without editing the note.
+pub(crate) fn pin_on_rename(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    ctx.connection().execute(
+        "INSERT OR IGNORE INTO mention_pin (source_id, slot, title, pin_id)
+         SELECT source_id, slot, lower(trim(wikilink)), ?1
+           FROM mention
+          WHERE to_id = ?1 AND pin_id IS NULL",
+        [id_bytes.as_slice()],
+    )?;
+    ctx.connection().execute(
+        "UPDATE mention SET pin_id = ?1 WHERE to_id = ?1 AND pin_id IS NULL",
+        [id_bytes.as_slice()],
+    )?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // `link.remove_mention`
 // ---------------------------------------------------------------------------
@@ -701,14 +728,6 @@ fn set_words(
             )? > 0
         }
         Store::DocumentText => crate::commands::document::set_text(ctx, id, text)?,
-        Store::LockerNotes => {
-            connection.execute(
-                "UPDATE locker_item_field SET value_text = ?2, updated_at = ?3
-                  WHERE item_id = ?1 AND field_key = 'notes' AND single = 1 AND kind = 'text'
-                    AND value_text <> ?2",
-                rusqlite::params![id_bytes, text, ctx.now_ms],
-            )? > 0
-        }
     };
     if changed && kind == Kind::Note.as_str() {
         crate::commands::note::sync_sort_title(connection, id)?;

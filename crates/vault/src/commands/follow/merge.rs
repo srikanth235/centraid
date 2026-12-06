@@ -23,7 +23,7 @@ use super::{DOUBTED_AT_LEAST, Gone, Home, Match, OriginRow, SystemMap};
 fn is_blob_column(table: &str, column: &str) -> bool {
     matches!(
         (table, column),
-        ("photo", "blob" | "motion_blob")
+        ("photo", "blob" | "motion_blob" | "companion_blob")
             | ("document", "blob")
             | ("person", "avatar")
             | ("container", "cover")
@@ -37,6 +37,7 @@ fn is_instant_column(table: &str, column: &str) -> bool {
         ("reading", "at")
             | ("workout" | "touch", "starts" | "ends")
             | ("photo", "taken_at" | "effective_at")
+            | ("document", "file_created_at")
             | ("task", "done_at")
             | ("person", "last_touch_at")
             | ("locker_item", "last_used_at")
@@ -795,26 +796,14 @@ fn vault_match_secret(connection: &Connection) -> Result<[u8; 32]> {
 }
 
 fn normalize_contact_point(kind: &str, value: &str) -> Option<String> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
+    if !matches!(kind, "email" | "phone") {
         return None;
     }
-    match kind {
-        "email" => Some(format!("email:{}", trimmed.to_lowercase())),
-        "phone" => {
-            let plus = trimmed.starts_with('+');
-            let digits: String = trimmed.chars().filter(char::is_ascii_digit).collect();
-            if digits.is_empty() {
-                return None;
-            }
-            if plus {
-                Some(format!("phone:+{digits}"))
-            } else {
-                Some(format!("phone:{digits}"))
-            }
-        }
-        _ => None,
+    let norm = crate::commands::contact_point::reach_key(kind, value);
+    if norm.is_empty() || crate::commands::contact_point::invalid_value(kind, &norm).is_some() {
+        return None;
     }
+    Some(format!("{kind}:{norm}"))
 }
 
 /// Extract normalized `(kind:value)` qualifying contact points (phone or email) from a JSON
@@ -877,6 +866,7 @@ fn compute_fingerprints(
         let norm = match key {
             Match::Title => val.as_str().map(|s| s.trim().to_lowercase()),
             Match::Minute(_) => val.as_str().map(|s| s.chars().take(16).collect::<String>()),
+            Match::Second(_) => val.as_str().map(|s| s.chars().take(19).collect::<String>()),
             Match::Column(_) => Some(match val {
                 Json::String(s) => s.clone(),
                 other => other.to_string(),
@@ -899,10 +889,11 @@ pub(crate) fn tombstone_sources_for_entity(
     entity_id_bytes: &[u8; 16],
 ) -> Result<()> {
     let secret = vault_match_secret(connection)?;
-    let rows: Vec<(Vec<u8>, String, Option<String>)> = connection
-        .prepare("SELECT id, system, stated FROM source WHERE entity_id = ?1")?
+    type EntitySourceRow = (Vec<u8>, String, Option<String>, Option<String>);
+    let rows: Vec<EntitySourceRow> = connection
+        .prepare("SELECT id, system, entity_kind, stated FROM source WHERE entity_id = ?1")?
         .query_map([entity_id_bytes.as_slice()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
     if rows.is_empty() {
@@ -916,8 +907,10 @@ pub(crate) fn tombstone_sources_for_entity(
             SET entity_id = NULL, entity_kind = NULL, stated = NULL, stated_title = NULL, gone_at = NULL
           WHERE id = ?1",
     )?;
-    for (source_id, system, stated_raw) in rows {
-        if let Some(map) = super::systems::SYSTEMS.iter().find(|m| m.system == system)
+    for (source_id, system, entity_kind, stated_raw) in rows {
+        if let Some(map) = super::systems::SYSTEMS
+            .iter()
+            .find(|m| m.system == system && entity_kind.as_deref() == Some(m.kind.as_str()))
             && let Some(raw) = stated_raw
             && let Ok(Json::Object(fields)) = serde_json::from_str::<Json>(&raw)
         {
@@ -1017,7 +1010,7 @@ fn match_existing(
     for key in map.match_on {
         let value = match key {
             Match::Title => to_sql(&record.fields[key.field()]),
-            Match::Column(name) | Match::Minute(name) => {
+            Match::Column(name) | Match::Minute(name) | Match::Second(name) => {
                 to_sql_for(host, name, &record.fields[*name])
             }
         };
@@ -1035,6 +1028,19 @@ fn match_existing(
                 } else {
                     format!(
                         "substr(k.{}, 1, 16) IS substr(?{at}, 1, 16)",
+                        crate::log::quoted(name)
+                    )
+                }
+            }
+            Match::Second(name) => {
+                if is_instant_column(host, name) {
+                    format!(
+                        "(k.{} / 1000) IS (?{at} / 1000)",
+                        crate::log::quoted(name)
+                    )
+                } else {
+                    format!(
+                        "substr(k.{}, 1, 19) IS substr(?{at}, 1, 19)",
                         crate::log::quoted(name)
                     )
                 }
@@ -1064,7 +1070,52 @@ fn match_existing(
             eligible.push(id);
         }
     }
-    Ok((eligible.len() == 1).then(|| eligible.remove(0)))
+    if eligible.len() == 1 {
+        return Ok(Some(eligible.remove(0)));
+    }
+    // Cross-device fallback for edited photos whose blob hash changed: match unique live
+    // same-origin photo from a prior device sharing exact taken_at + width + height.
+    if map.kind == crate::model::Kind::Photo
+        && eligible.is_empty()
+        && let Some(device_id) = record.device_id.as_deref()
+        && let Some(taken_raw) = record.fields.get("taken_at").filter(|v| !v.is_null())
+        && let Some(width) = record.fields.get("width").and_then(Json::as_i64)
+        && let Some(height) = record.fields.get("height").and_then(Json::as_i64)
+    {
+        let taken_sql = to_sql_for("photo", "taken_at", taken_raw);
+        let origin_bytes = crate::id::parse_id_bytes(&origin.id)?;
+        let candidates: Vec<String> = connection
+            .prepare_cached(
+                "SELECT DISTINCT e.id
+                   FROM entity e
+                   JOIN photo p INDEXED BY photo_by_taken_dims ON p.id = e.id
+                   JOIN source s ON s.entity_id = e.id
+                  WHERE p.taken_at = ?1 AND p.width = ?2 AND p.height = ?3
+                    AND e.kind = 'photo' AND e.deleted_at IS NULL
+                    AND s.origin_id = ?4
+                    AND s.device_id IS NOT NULL AND s.device_id <> ?5
+                    AND NOT EXISTS (
+                        SELECT 1 FROM source s2
+                         WHERE s2.entity_id = e.id
+                           AND s2.origin_id = ?4
+                           AND s2.device_id = ?5
+                    )
+                  ORDER BY e.created_at, e.id",
+            )?
+            .query_map(
+                rusqlite::params![taken_sql, width, height, origin_bytes.as_slice(), device_id],
+                |row| crate::id::get_id(row, 0),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut fallback = Vec::new();
+        for id in candidates {
+            if !entity::is_self(connection, &id)? {
+                fallback.push(id);
+            }
+        }
+        return Ok((fallback.len() == 1).then(|| fallback.remove(0)));
+    }
+    Ok(None)
 }
 
 /// Match a replacement phone's record against a purged source tombstone using vault-keyed

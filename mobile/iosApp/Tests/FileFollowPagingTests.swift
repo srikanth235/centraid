@@ -47,10 +47,56 @@ final class FileFollowPagingTests: XCTestCase {
     }
 
     func testWalkFingerprintIsStableAndChangesWithMetadata() {
-        let first = FileFollowEntry(externalID: "a.txt", path: "/root/a.txt", title: "a.txt", mediaType: "text/plain", size: 3, modified: "2026-11-28T00:00:00Z")
-        let same = FileFollowEntry(externalID: "a.txt", path: "/root/a.txt", title: "a.txt", mediaType: "text/plain", size: 3, modified: "2026-11-28T00:00:00Z")
-        let changed = FileFollowEntry(externalID: "a.txt", path: "/root/a.txt", title: "a.txt", mediaType: "text/plain", size: 4, modified: "2026-11-28T00:00:00Z")
+        let first = FileFollowEntry(
+            externalID: "a.txt", path: "/root/a.txt", title: "a.txt",
+            mediaType: "text/plain", size: 3, modified: "3:1795910400000",
+            folderPath: "receipts/2026", fileCreatedAt: "2026-11-28T00:00:00Z", tags: ["tax"]
+        )
+        let same = FileFollowEntry(
+            externalID: "a.txt", path: "/root/a.txt", title: "a.txt",
+            mediaType: "text/plain", size: 3, modified: "3:1795910400000",
+            folderPath: "receipts/2026", fileCreatedAt: "2026-11-28T00:00:00Z", tags: ["tax"]
+        )
+        let changed = FileFollowEntry(
+            externalID: "a.txt", path: "/root/a.txt", title: "a.txt",
+            mediaType: "text/plain", size: 4, modified: "4:1795910400000",
+            folderPath: "receipts/2026", fileCreatedAt: "2026-11-28T00:00:00Z", tags: ["tax"]
+        )
         XCTAssertEqual(FileFollowWalk.fingerprint([first]), FileFollowWalk.fingerprint([same]))
         XCTAssertNotEqual(FileFollowWalk.fingerprint([first]), FileFollowWalk.fingerprint([changed]))
+    }
+
+    func testMagicByteMimeSniffingHandlesBinaryAndSpoofedTypes() {
+        XCTAssertEqual(
+            FileFollowMime.resolve(prefix: Data("%PDF-1.7\n".utf8), declared: "application/octet-stream"),
+            "application/pdf"
+        )
+        XCTAssertEqual(
+            FileFollowMime.resolve(prefix: Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), declared: "image/jpeg"),
+            "image/png"
+        )
+        XCTAssertEqual(
+            FileFollowMime.resolve(prefix: Data([0xFF, 0xD8, 0xFF, 0xE0]), declared: "application/octet-stream"),
+            "image/jpeg"
+        )
+        XCTAssertEqual(
+            FileFollowMime.resolve(prefix: Data("<html><body>hi</body></html>".utf8), declared: "text/plain"),
+            "text/html"
+        )
+        XCTAssertEqual(
+            FileFollowMime.resolve(prefix: Data("<svg></svg>".utf8), declared: "image/png"),
+            "image/svg+xml"
+        )
+        XCTAssertEqual(
+            FileFollowMime.resolve(
+                prefix: Data([0x50, 0x4B, 0x03, 0x04]),
+                declared: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+        XCTAssertEqual(
+            FileFollowMime.resolve(prefix: Data("hello world\n".utf8), declared: "application/octet-stream"),
+            "text/plain"
+        )
     }
 }
