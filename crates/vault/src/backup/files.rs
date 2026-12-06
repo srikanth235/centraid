@@ -127,7 +127,7 @@ fn select_files() -> String {
         SELECT b.hash,b.size,
          (SELECT variant FROM derivative WHERE out=b.hash LIMIT 1) AS variant,
          COALESCE((SELECT media_type FROM all_owners WHERE hash=b.hash ORDER BY is_sealed DESC,owner_kind DESC LIMIT 1),'application/octet-stream'),
-         COALESCE((SELECT max(p.taken_at) FROM derivative d JOIN photo p ON p.blob=d.blob OR p.motion_blob=d.blob WHERE d.out=b.hash),
+         COALESCE((SELECT max(p.taken_at) FROM derivative d JOIN photo p ON p.blob=d.blob OR p.motion_blob=d.blob OR p.companion_blob=d.blob WHERE d.out=b.hash),
                   (SELECT max(created_at) FROM derivative WHERE out=b.hash),
                   (SELECT max(priority_ts_ms) FROM all_owners WHERE hash=b.hash)),
          EXISTS(SELECT 1 FROM all_owners WHERE hash=b.hash AND is_sealed=1),
@@ -162,6 +162,7 @@ pub const RENTERS: &[(&str, &str, &str)] = &[
     ("person", "avatar", "id"),
     ("photo", "blob", "id"),
     ("photo", "motion_blob", "id"),
+    ("photo", "companion_blob", "id"),
     ("revision_blob", "blob", "entity_id"),
 ];
 
@@ -402,6 +403,9 @@ const OWNER_CTE: &str = "WITH owners AS (
  SELECT p.id,'motion',p.motion_blob,2,'image/live-photo',0,0,COALESCE(p.taken_at,e.created_at)
  FROM photo p JOIN entity e ON e.id=p.id WHERE p.motion_blob IS NOT NULL
  UNION ALL
+ SELECT p.id,'companion',p.companion_blob,2,COALESCE(p.companion_media_type,'image/x-raw'),0,0,COALESCE(p.taken_at,e.created_at)
+ FROM photo p JOIN entity e ON e.id=p.id WHERE p.companion_blob IS NOT NULL
+ UNION ALL
  SELECT f.item_id,'field:'||lower(hex(f.id)),f.value_blob,3,'application/octet-stream',0,1,e.created_at
  FROM locker_item_field f JOIN entity e ON e.id=f.item_id WHERE f.value_blob IS NOT NULL
  UNION ALL
@@ -478,6 +482,11 @@ pub(crate) fn owners_for_hash_query() -> String {
         (
             "FROM photo p JOIN entity e ON e.id=p.id WHERE p.motion_blob IS NOT NULL",
             "p.motion_blob",
+            true,
+        ),
+        (
+            "FROM photo p JOIN entity e ON e.id=p.id WHERE p.companion_blob IS NOT NULL",
+            "p.companion_blob",
             true,
         ),
         (

@@ -11,7 +11,7 @@ use crate::read::{
     read,
 };
 
-use super::{Held, Titled, Trashed, id, instant, opt_instant, trash};
+use super::{Held, Titled, Trashed, id, instant, opt_blob_hash, opt_instant, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersonSummary {
@@ -43,12 +43,18 @@ pub struct PersonDetail {
     pub id: String,
     pub title: String,
     pub form: String,
+    pub prefix: Option<String>,
     pub given: Option<String>,
+    pub middle: Option<String>,
     pub family: Option<String>,
+    pub suffix: Option<String>,
     pub nickname: Option<String>,
     pub role: Option<String>,
+    pub department: Option<String>,
     pub org: Option<String>,
     pub met: Option<String>,
+    pub notes: Option<String>,
+    pub avatar: Option<String>,
     pub cadence_days: Option<i64>,
     pub starred_at: Option<String>,
     pub arrived_via: Option<String>,
@@ -63,12 +69,18 @@ impl PersonDetail {
             id: id(row, "id")?,
             title: row.get("title")?,
             form: row.get("form")?,
+            prefix: row.get("prefix")?,
             given: row.get("given")?,
+            middle: row.get("middle")?,
             family: row.get("family")?,
+            suffix: row.get("suffix")?,
             nickname: row.get("nickname")?,
             role: row.get("role")?,
+            department: row.get("department")?,
             org: row.get("org")?,
             met: row.get("met")?,
+            notes: row.get("notes")?,
+            avatar: opt_blob_hash(row, "avatar")?,
             cadence_days: row.get("cadence_days")?,
             starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
@@ -164,6 +176,7 @@ pub struct PersonOrg {
     pub id: String,
     pub org: String,
     pub role: Option<String>,
+    pub department: Option<String>,
     pub position: f64,
 }
 
@@ -173,6 +186,7 @@ impl PersonOrg {
             id: id(row, "id")?,
             org: row.get("org")?,
             role: row.get("role")?,
+            department: row.get("department")?,
             position: row.get("position")?,
         })
     }
@@ -517,8 +531,10 @@ pub const BY_ID: Read<PersonDetail> = read(
         name: "people.by_id",
         shape: Shape::ByKey,
         sql: "SELECT entity.id AS id, entity.title AS title, person.form AS form, \
-                     person.given AS given, person.family AS family, person.nickname AS nickname, \
-                     person.role AS role, person.org AS org, person.met AS met, \
+                     person.prefix AS prefix, person.given AS given, person.middle AS middle, \
+                     person.family AS family, person.suffix AS suffix, person.nickname AS nickname, \
+                     person.role AS role, person.department AS department, person.org AS org, \
+                     person.met AS met, person.notes AS notes, person.avatar AS avatar, \
                      person.cadence_days AS cadence_days, entity.starred_at AS starred_at, \
                      entity.arrived_via AS arrived_via, entity.arrived_label AS arrived_label, \
                      entity.updated_at AS updated_at, person.last_touch_at AS last_touch \
@@ -616,7 +632,7 @@ pub const ORGS: Read<PersonOrg> = read(
     ReadDecl {
         name: "people.orgs",
         shape: Shape::BoundedChild,
-        sql: "SELECT id, org, role, position \
+        sql: "SELECT id, org, role, department, position \
               FROM person_org INDEXED BY person_org_by_person \
               WHERE person_id = :person \
               ORDER BY position ASC, id ASC LIMIT 51",

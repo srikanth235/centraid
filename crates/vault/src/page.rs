@@ -26,6 +26,7 @@ fn is_instant_column(table: &str, column: &str) -> bool {
             | ("task", "done_at")
             | ("workout" | "touch", "starts" | "ends")
             | ("photo", "taken_at" | "effective_at")
+            | ("document", "file_created_at")
             | (
                 "message" | "locker_item_passkey",
                 "created_at" | "updated_at"
@@ -46,7 +47,7 @@ fn is_blob_hash_column(table: &str, column: &str) -> bool {
             | ("derivative", "blob" | "out")
             | ("revision_blob" | "note_asset" | "document", "blob")
             | ("person", "avatar")
-            | ("photo", "blob" | "motion_blob")
+            | ("photo", "blob" | "motion_blob" | "companion_blob")
             | ("message_attachment", "thumb")
             | ("locker_item_field", "value_blob")
     )

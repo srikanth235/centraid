@@ -44,8 +44,11 @@ pub struct CardDate {
 pub struct Card {
     pub uid: Option<String>,
     pub name: String,
+    pub prefix: Option<String>,
     pub given: Option<String>,
+    pub middle: Option<String>,
     pub family: Option<String>,
+    pub suffix: Option<String>,
     pub phonetic: Option<String>,
     pub nickname: Option<String>,
     pub org: Option<String>,
@@ -269,6 +272,9 @@ pub fn parse(text: &str) -> Vec<Card> {
                     };
                     card.family = part(0);
                     card.given = part(1);
+                    card.middle = part(2);
+                    card.prefix = part(3);
+                    card.suffix = part(4);
                     // `N:Full Name;;;;` is how a card with one name and no parts is written.
                     if card.given.is_none() && card.family.as_deref() == Some(card.name.trim()) {
                         card.family = None;
@@ -436,11 +442,19 @@ pub fn write(card: &Card) -> String {
         out.push_str(&fold(&format!("UID:{}", escape(uid))));
     }
     out.push_str(&fold(&format!("FN:{}", escape(&card.name))));
-    if card.given.is_some() || card.family.is_some() {
+    if card.given.is_some()
+        || card.family.is_some()
+        || card.middle.is_some()
+        || card.prefix.is_some()
+        || card.suffix.is_some()
+    {
         out.push_str(&fold(&format!(
-            "N:{};{};;;",
+            "N:{};{};{};{};{}",
             escape(card.family.as_deref().unwrap_or_default()),
-            escape(card.given.as_deref().unwrap_or_default())
+            escape(card.given.as_deref().unwrap_or_default()),
+            escape(card.middle.as_deref().unwrap_or_default()),
+            escape(card.prefix.as_deref().unwrap_or_default()),
+            escape(card.suffix.as_deref().unwrap_or_default())
         )));
     } else {
         out.push_str(&fold(&format!("N:{};;;;", escape(&card.name))));
@@ -516,10 +530,13 @@ pub fn write(card: &Card) -> String {
 // ---------------------------------------------------------------------------
 
 /// The columns an export writes, in order. A header the importer does not know is left alone.
-pub const CSV_HEADER: [&str; 14] = [
+pub const CSV_HEADER: [&str; 17] = [
     "Name",
     "Given name",
     "Family name",
+    "Prefix",
+    "Middle name",
+    "Suffix",
     "Phonetic name",
     "Nickname",
     "Organization",
@@ -590,6 +607,9 @@ pub fn csv_write(cards: &[Card]) -> String {
             card.name.clone(),
             card.given.clone().unwrap_or_default(),
             card.family.clone().unwrap_or_default(),
+            card.prefix.clone().unwrap_or_default(),
+            card.middle.clone().unwrap_or_default(),
+            card.suffix.clone().unwrap_or_default(),
             card.phonetic.clone().unwrap_or_default(),
             card.nickname.clone().unwrap_or_default(),
             card.org.clone().unwrap_or_default(),
@@ -663,8 +683,11 @@ fn csv_rows(text: &str) -> Vec<Vec<String>> {
 fn csv_field(header: &str) -> Option<&'static str> {
     Some(match header.trim().to_lowercase().as_str() {
         "name" | "full name" | "display name" => "name",
+        "prefix" | "name prefix" | "honorific prefix" => "prefix",
         "given name" | "first name" => "given",
+        "middle name" | "middle" | "additional name" => "middle",
         "family name" | "last name" | "surname" => "family",
+        "suffix" | "name suffix" | "honorific suffix" => "suffix",
         "phonetic name" => "phonetic",
         "nickname" => "nickname",
         "organization" | "organisation" | "company" | "organization name" => "org",
@@ -706,8 +729,11 @@ pub fn csv_parse(text: &str) -> Vec<Card> {
             };
             match *field {
                 "name" => card.name = cell.to_owned(),
+                "prefix" => card.prefix = Some(cell.to_owned()),
                 "given" => card.given = Some(cell.to_owned()),
+                "middle" => card.middle = Some(cell.to_owned()),
                 "family" => card.family = Some(cell.to_owned()),
+                "suffix" => card.suffix = Some(cell.to_owned()),
                 "phonetic" => card.phonetic = Some(cell.to_owned()),
                 "nickname" => card.nickname = Some(cell.to_owned()),
                 "org" => card.org = Some(cell.to_owned()),
@@ -769,11 +795,17 @@ pub fn csv_parse(text: &str) -> Vec<Card> {
             }
         }
         if card.name.trim().is_empty() {
-            card.name = [card.given.as_deref(), card.family.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" ");
+            card.name = [
+                card.prefix.as_deref(),
+                card.given.as_deref(),
+                card.middle.as_deref(),
+                card.family.as_deref(),
+                card.suffix.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
         }
         card.points.truncate(MAX_POINTS);
         card.dates.truncate(MAX_DATES);

@@ -115,9 +115,9 @@ fn event(connection: &Connection, entry: &Entry, existing: bool) -> Result<()> {
         "SELECT original_start AS start FROM occurrence WHERE series_id=?1"
     };
     let sql = format!(
-        "SELECT {ORDINAL},o.title,o.description,o.url,o.location, o.series_id IS NOT NULL FROM ({keys}) k
+        "SELECT {ORDINAL},o.title,o.description,o.url,o.conference_url,o.location, o.series_id IS NOT NULL FROM ({keys}) k
          LEFT JOIN occurrence o ON o.series_id=?1 AND o.original_start=k.start
-         AND (o.title IS NOT NULL OR o.description IS NOT NULL OR o.url IS NOT NULL OR o.location IS NOT NULL)"
+         AND (o.title IS NOT NULL OR o.description IS NOT NULL OR o.url IS NOT NULL OR o.conference_url IS NOT NULL OR o.location IS NOT NULL)"
     );
     let mut statement = connection.prepare_cached(&sql)?;
     let mut rows = if hinted {
@@ -135,16 +135,21 @@ fn event(connection: &Connection, entry: &Entry, existing: bool) -> Result<()> {
     };
     while let Some(row) = rows.next()? {
         let ordinal = row.get(0)?;
-        if row.get::<_, bool>(5)? {
+        if row.get::<_, bool>(6)? {
             let title = row
                 .get::<_, Option<String>>(1)?
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| entry.title.clone());
-            let body = [row.get::<_, Option<String>>(2)?, row.get(3)?, row.get(4)?]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" ");
+            let body = [
+                row.get::<_, Option<String>>(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
             write(
                 connection,
                 entry,

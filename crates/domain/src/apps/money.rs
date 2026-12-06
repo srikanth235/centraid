@@ -358,6 +358,8 @@ pub struct TxnDetail {
     pub status: String,
     pub entered: String,
     pub memo: Option<String>,
+    pub check_number: Option<String>,
+    pub value_date: Option<String>,
     pub original_amount_minor: Option<i64>,
     pub original_currency: Option<String>,
     pub starred_at: Option<String>,
@@ -379,6 +381,8 @@ impl TxnDetail {
             status: row.get("status")?,
             entered: row.get("entered")?,
             memo: row.get("memo")?,
+            check_number: row.get("check_number")?,
+            value_date: row.get("value_date")?,
             original_amount_minor: row.get("original_amount_minor")?,
             original_currency: row.get("original_currency")?,
             starred_at: opt_instant(row, "starred_at")?,
@@ -1185,6 +1189,7 @@ pub const TXN_BY_ID: Read<TxnDetail> = read(
                      (SELECT title FROM entity WHERE id = account.id) AS account_title, account.currency AS currency, \
                      txn.posted_on AS posted_on, txn.amount_minor AS amount_minor, \
                      txn.status AS status, txn.entered AS entered, txn.memo AS memo, \
+                     txn.check_number AS check_number, txn.value_date AS value_date, \
                      txn.original_amount_minor AS original_amount_minor, \
                      txn.original_currency AS original_currency, \
                      entity.starred_at AS starred_at, entity.arrived_via AS arrived_via, \

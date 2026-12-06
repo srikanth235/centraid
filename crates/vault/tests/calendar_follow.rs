@@ -1015,3 +1015,78 @@ fn a_row_the_phone_unlinked_reports_nothing() {
     read(&w, vec![]);
     assert!(differences(&w, &event).is_empty());
 }
+
+#[test]
+fn follow_calendar_tier2_structured_location_status_travel_conference_and_attachments() {
+    let w = World::new("cal_follow_tier2");
+    let rec = json!({
+        "external_id": "uid:tier2",
+        "device_id": "phone-1",
+        "fields": {
+            "title": "Design Review",
+            "starts": "2026-03-02T09:00",
+            "ends": "2026-03-02T10:00",
+            "timing": "floating",
+            "structured_location": { "title": "HQ", "lat": 37.7749, "lon": -122.4194 },
+            "status": "tentative",
+            "travel_min": 15,
+            "conference_url": " https://meet.example/design ",
+            "attachments": [
+                { "url": "https://docs.example/spec", "title": "Spec", "media_type": "text/html" },
+                { "url": "https://docs.example/slides", "title": "Slides" }
+            ]
+        }
+    });
+    let bad_travel = with(meeting("uid:bad1", "Bad travel"), "travel_min", json!(-5));
+    let bad_status = with(meeting("uid:bad2", "Bad status"), "status", json!("unknown"));
+    let out = read(&w, vec![rec, bad_travel, bad_status]);
+    assert_eq!(out["added"], 1);
+    assert_eq!(out["refused"], 2);
+
+    let event = event_of(&w, "uid:tier2");
+    assert_eq!(
+        w.one::<String>(
+            "SELECT location || '|' || status || '|' || travel_min || '|' || conference_url
+               FROM event WHERE id = ?1",
+            &[&event]
+        ),
+        "HQ|tentative|15|https://meet.example/design"
+    );
+    assert_eq!(
+        w.one::<f64>("SELECT lat FROM event WHERE id = ?1", &[&event]),
+        37.7749
+    );
+    assert_eq!(
+        w.strings(
+            "SELECT url || '=' || COALESCE(title, '') FROM event_attachment WHERE event_id = ?1 ORDER BY url",
+            &[&event]
+        ),
+        vec![
+            "https://docs.example/slides=Slides",
+            "https://docs.example/spec=Spec"
+        ]
+    );
+    assert!(differences(&w, &event).is_empty());
+
+    // Member edits attachments; phone's next pass preserves member's edit on that item.
+    w.ok(
+        "event.edit",
+        json!({
+            "id": &event,
+            "attachments": [
+                { "url": "https://docs.example/spec", "title": "My Spec", "media_type": "text/html" },
+                { "url": "https://docs.example/notes", "title": "Notes" }
+            ]
+        }),
+    );
+    let diff_fields: Vec<String> = differences(&w, &event)
+        .into_iter()
+        .map(|d| d.field)
+        .collect();
+    assert_eq!(diff_fields, vec!["attachments"]);
+    w.ok(
+        "follow.take_stated",
+        json!({ "entity": &event, "field": "attachments" }),
+    );
+    assert!(differences(&w, &event).is_empty());
+}

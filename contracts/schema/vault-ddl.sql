@@ -109,6 +109,9 @@ CREATE INDEX entity_starred    ON entity(kind, starred_at, id)  WHERE starred_at
 -- index entity_trashed on entity
 CREATE INDEX entity_trashed    ON entity(deleted_at, n) WHERE deleted_at IS NOT NULL;
 
+-- index event_attachment_by_event on event_attachment
+CREATE INDEX event_attachment_by_event ON event_attachment(event_id, position, id);
+
 -- index event_by_availability on event
 CREATE INDEX event_by_availability ON event(availability, id);
 
@@ -171,6 +174,9 @@ CREATE INDEX locker_item_field_by_type_key ON locker_item_field(item_type, field
 
 -- index locker_item_field_by_url on locker_item_field
 CREATE INDEX locker_item_field_by_url ON locker_item_field(value_text COLLATE NOCASE) WHERE kind = 'url';
+
+-- index locker_item_field_by_url_pattern on locker_item_field
+CREATE INDEX locker_item_field_by_url_pattern ON locker_item_field(match_mode, item_id) WHERE kind = 'url' AND match_mode IN ('starts_with', 'regex');
 
 -- index locker_item_field_claimed on locker_item_field
 CREATE UNIQUE INDEX locker_item_field_claimed ON locker_item_field(value_text COLLATE NOCASE) WHERE claimed = 1;
@@ -282,6 +288,9 @@ CREATE INDEX photo_by_blob        ON photo(blob);
 
 -- index photo_by_burst on photo
 CREATE INDEX photo_by_burst       ON photo(burst, effective_at, id) WHERE burst IS NOT NULL;
+
+-- index photo_by_companion on photo
+CREATE INDEX photo_by_companion   ON photo(companion_blob) WHERE companion_blob IS NOT NULL;
 
 -- index photo_by_edited_from on photo
 CREATE INDEX photo_by_edited_from ON photo(edited_from) WHERE edited_from IS NOT NULL;
@@ -555,9 +564,10 @@ CREATE TABLE document (
   id             BLOB PRIMARY KEY CHECK (length(id) = 16),
   kind           TEXT GENERATED ALWAYS AS ('document') VIRTUAL,
   blob           BLOB NOT NULL REFERENCES blob(hash) ON DELETE NO ACTION CHECK (length(blob) = 32),
-  media_type     TEXT NOT NULL CHECK (length(trim(media_type)) > 0),
-  original_name  TEXT,
-  expires_on     TEXT CHECK (expires_on IS NULL OR date(expires_on) IS expires_on),
+  media_type      TEXT NOT NULL CHECK (length(trim(media_type)) > 0),
+  original_name   TEXT,
+  file_created_at INTEGER CHECK (file_created_at IS NULL OR file_created_at >= 0),
+  expires_on      TEXT CHECK (expires_on IS NULL OR date(expires_on) IS expires_on),
   library_hidden INTEGER NOT NULL DEFAULT 0 CHECK (library_hidden IN (0, 1)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
@@ -650,8 +660,11 @@ CREATE TABLE event (
   availability_domain TEXT GENERATED ALWAYS AS ('event_availability') VIRTUAL,
   busy                INTEGER GENERATED ALWAYS AS (CASE WHEN availability = 'free' THEN 0 ELSE 1 END) VIRTUAL,
   location            TEXT CHECK (location IS NULL OR length(trim(location)) > 0),
+  lat                 REAL CHECK (lat IS NULL OR lat BETWEEN -90 AND 90),
+  lon                 REAL CHECK (lon IS NULL OR lon BETWEEN -180 AND 180),
   place_id            BLOB REFERENCES place(id) ON DELETE NO ACTION CHECK (place_id IS NULL OR length(place_id) = 16),
   url                 TEXT,
+  conference_url      TEXT CHECK (conference_url IS NULL OR length(trim(conference_url)) > 0),
   travel_min          INTEGER CHECK (travel_min IS NULL OR travel_min >= 0),
   description         TEXT,
   -- 1 when the event runs past a week (any of the three timings parses in `date()`); a calendar read
@@ -662,9 +675,20 @@ CREATE TABLE event (
   FOREIGN KEY (status, status_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   FOREIGN KEY (availability, availability_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   CHECK ((timing = 'zoned') = (zone IS NOT NULL)),
+  CHECK ((lat IS NULL) = (lon IS NULL)),
   CHECK (ends IS NULL OR ends >= starts),
   CHECK (CASE timing WHEN 'zoned' THEN strftime('%Y-%m-%dT%H:%M:%fZ', starts) IS starts WHEN 'floating' THEN strftime('%Y-%m-%dT%H:%M', starts) IS starts ELSE date(starts) IS starts END),
   CHECK (ends IS NULL OR CASE timing WHEN 'zoned' THEN strftime('%Y-%m-%dT%H:%M:%fZ', ends) IS ends WHEN 'floating' THEN strftime('%Y-%m-%dT%H:%M', ends) IS ends ELSE date(ends) IS ends END)
+) STRICT;
+
+-- table event_attachment on event_attachment
+CREATE TABLE event_attachment (
+  id         BLOB PRIMARY KEY CHECK (length(id) = 16),
+  event_id   BLOB NOT NULL REFERENCES event(id) ON DELETE CASCADE CHECK (length(event_id) = 16),
+  url        TEXT NOT NULL CHECK (length(trim(url)) > 0),
+  title      TEXT CHECK (title IS NULL OR length(trim(title)) > 0),
+  media_type TEXT CHECK (media_type IS NULL OR length(trim(media_type)) > 0),
+  position   REAL NOT NULL DEFAULT 0
 ) STRICT;
 
 -- table event_guest on event_guest
@@ -726,6 +750,7 @@ CREATE TABLE locker_item (
   type        TEXT NOT NULL,
   type_domain TEXT GENERATED ALWAYS AS ('locker_type') VIRTUAL,
   compromised INTEGER NOT NULL DEFAULT 0 CHECK (compromised IN (0,1)),
+  reprompt    INTEGER NOT NULL DEFAULT 0 CHECK (reprompt IN (0,1)),
   -- When the core last opened one of this item's sealed cells (#1146). A use is not an edit: stamping
   -- it does not move the entity's `updated_at` and makes no revision. (I3: `password_set_at` and
   -- `memo` are gone: a secret's age is `locker_item_field.value_set_at`, the memo is the `notes` field.)
@@ -747,6 +772,7 @@ CREATE TABLE locker_item_field (
   label        TEXT NOT NULL,
   kind         TEXT NOT NULL CHECK (kind IN ('text','sealed','url','date','otp','file')),
   value_text   TEXT,
+  match_mode   TEXT CHECK (match_mode IS NULL OR match_mode IN ('domain', 'host', 'starts_with', 'exact', 'regex', 'never')),
   value_sealed TEXT,
   value_blob   BLOB REFERENCES blob(hash) ON DELETE NO ACTION CHECK (value_blob IS NULL OR length(value_blob) = 32),
   key_id       TEXT REFERENCES locker_key(key_id) ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED,
@@ -764,6 +790,7 @@ CREATE TABLE locker_item_field (
   CHECK ((kind IN ('sealed','otp','file')) = (value_set_at IS NOT NULL)),
   CHECK ((kind = 'file') = (value_blob IS NOT NULL)),
   CHECK (kind NOT IN ('sealed','otp','file') OR value_text IS NULL),
+  CHECK (match_mode IS NULL OR kind = 'url'),
   CHECK (
     kind <> 'date'
     OR date(value_text) IS value_text
@@ -929,10 +956,14 @@ CREATE TABLE occurrence (
   title          TEXT,
   description    TEXT,
   url            TEXT,
+  conference_url TEXT CHECK (conference_url IS NULL OR length(trim(conference_url)) > 0),
   location       TEXT,
+  lat            REAL CHECK (lat IS NULL OR lat BETWEEN -90 AND 90),
+  lon            REAL CHECK (lon IS NULL OR lon BETWEEN -180 AND 180),
   place_id       BLOB REFERENCES place(id) ON DELETE NO ACTION CHECK (place_id IS NULL OR length(place_id) = 16),
   PRIMARY KEY (series_id, original_start),
   CHECK ((timing IS 'zoned') = (zone IS NOT NULL)),
+  CHECK ((lat IS NULL) = (lon IS NULL)),
   CHECK (strftime('%Y-%m-%dT%H:%M:%S', original_start) IS original_start
       OR strftime('%Y-%m-%dT%H:%M', original_start) IS original_start
       OR date(original_start) IS original_start),
@@ -1001,6 +1032,11 @@ CREATE TABLE person (
   role         TEXT,
   org          TEXT,
   met          TEXT,
+  prefix       TEXT,
+  middle       TEXT,
+  suffix       TEXT,
+  department   TEXT,
+  notes        TEXT,
   avatar       BLOB REFERENCES blob(hash) ON DELETE NO ACTION CHECK (avatar IS NULL OR length(avatar) = 32),
   cadence_days INTEGER CHECK (cadence_days IS NULL OR cadence_days > 0),
   last_touch_at INTEGER CHECK (last_touch_at IS NULL OR last_touch_at >= 0),
@@ -1030,11 +1066,12 @@ CREATE TABLE person_date_kind (
 
 -- table person_org on person_org
 CREATE TABLE person_org (
-  id        BLOB PRIMARY KEY CHECK (length(id) = 16),
-  person_id BLOB NOT NULL REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16),
-  org       TEXT NOT NULL CHECK (length(trim(org)) > 0),
-  role      TEXT CHECK (role IS NULL OR length(trim(role)) > 0),
-  position  REAL NOT NULL DEFAULT 0
+  id         BLOB PRIMARY KEY CHECK (length(id) = 16),
+  person_id  BLOB NOT NULL REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16),
+  org        TEXT NOT NULL CHECK (length(trim(org)) > 0),
+  role       TEXT CHECK (role IS NULL OR length(trim(role)) > 0),
+  department TEXT CHECK (department IS NULL OR length(trim(department)) > 0),
+  position   REAL NOT NULL DEFAULT 0
 ) STRICT;
 
 -- table photo on photo
@@ -1055,6 +1092,8 @@ CREATE TABLE photo (
   lon         REAL CHECK (lon IS NULL OR lon BETWEEN -180 AND 180),
   motion_blob BLOB REFERENCES blob(hash) ON DELETE NO ACTION CHECK (motion_blob IS NULL OR length(motion_blob) = 32),
   motion_duration_s REAL CHECK (motion_duration_s IS NULL OR motion_duration_s >= 0),
+  companion_blob BLOB REFERENCES blob(hash) ON DELETE NO ACTION CHECK (companion_blob IS NULL OR length(companion_blob) = 32),
+  companion_media_type TEXT CHECK (companion_media_type IS NULL OR length(trim(companion_media_type)) > 0),
   exif        TEXT CHECK (exif IS NULL OR json_valid(exif)),
   edit_params TEXT CHECK (edit_params IS NULL OR json_valid(edit_params)),
   burst       TEXT,
@@ -1064,6 +1103,7 @@ CREATE TABLE photo (
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   CHECK ((lat IS NULL) = (lon IS NULL)),
   CHECK (motion_duration_s IS NULL OR motion_blob IS NOT NULL),
+  CHECK ((companion_blob IS NULL) = (companion_media_type IS NULL)),
   CHECK (edited_from IS NULL OR edited_from <> id),
   FOREIGN KEY (form, form_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
@@ -1252,18 +1292,26 @@ CREATE TABLE task (
   rule          TEXT,
   anchor        TEXT NOT NULL DEFAULT 'scheduled',
   anchor_domain TEXT GENERATED ALWAYS AS ('task_anchor') VIRTUAL,
-  series_id     BLOB CHECK (series_id IS NULL OR length(series_id) = 16),
-  url           TEXT CHECK (url IS NULL OR length(trim(url)) > 0),
-  description   TEXT,
-  position      REAL NOT NULL DEFAULT 0,
-  section_id    BLOB REFERENCES task_section(id) ON DELETE SET NULL CHECK (section_id IS NULL OR length(section_id) = 16),
+  series_id          BLOB CHECK (series_id IS NULL OR length(series_id) = 16),
+  url                TEXT CHECK (url IS NULL OR length(trim(url)) > 0),
+  location_name      TEXT CHECK (location_name IS NULL OR length(trim(location_name)) > 0),
+  location_lat       REAL CHECK (location_lat IS NULL OR location_lat BETWEEN -90 AND 90),
+  location_lon       REAL CHECK (location_lon IS NULL OR location_lon BETWEEN -180 AND 180),
+  location_radius_m  REAL CHECK (location_radius_m IS NULL OR location_radius_m > 0),
+  location_proximity TEXT CHECK (location_proximity IS NULL OR location_proximity IN ('enter','leave')),
+  description        TEXT,
+  position           REAL NOT NULL DEFAULT 0,
+  section_id         BLOB REFERENCES task_section(id) ON DELETE SET NULL CHECK (section_id IS NULL OR length(section_id) = 16),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (anchor, anchor_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   CHECK (status <> 'done' OR done_at IS NOT NULL),
   CHECK ((due IS NULL) = (due_timing IS NULL)),
   CHECK ((due_timing IS 'zoned') = (zone IS NOT NULL)),
   CHECK (due IS NULL OR CASE due_timing WHEN 'zoned' THEN strftime('%Y-%m-%dT%H:%M:%fZ', due) IS due WHEN 'floating' THEN strftime('%Y-%m-%dT%H:%M', due) IS due ELSE date(due) IS due END),
-  CHECK (rule IS NULL OR due IS NOT NULL)
+  CHECK (rule IS NULL OR due IS NOT NULL),
+  CHECK ((location_lat IS NULL) = (location_lon IS NULL)),
+  CHECK (location_proximity IS NULL OR location_lat IS NOT NULL),
+  CHECK (location_radius_m IS NULL OR location_lat IS NOT NULL)
 ) STRICT;
 
 -- table task_section on task_section
@@ -1321,6 +1369,8 @@ CREATE TABLE txn (
   status_domain TEXT GENERATED ALWAYS AS ('txn_status') VIRTUAL,
   entered       TEXT NOT NULL DEFAULT 'statement' CHECK (entered IN ('statement','hand')),
   memo          TEXT,
+  check_number  TEXT CHECK (check_number IS NULL OR length(trim(check_number)) > 0),
+  value_date    TEXT CHECK (value_date IS NULL OR date(value_date) IS value_date),
   original_amount_minor INTEGER,
   original_currency     TEXT CHECK (original_currency IS NULL OR (length(original_currency) = 3 AND original_currency GLOB '[A-Z][A-Z][A-Z]')),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,

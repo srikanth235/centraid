@@ -1098,3 +1098,119 @@ fn repeat_rule_edit_or_removal_preserves_dropped_overrides_in_version_history() 
         Some("Special standup")
     );
 }
+
+#[test]
+fn event_coords_conference_url_and_attachments_propose_edit_occurrence_and_split() {
+    let w = World::new("event_tier2");
+    assert!(
+        w.refused(
+            "event.propose",
+            json!({ "title": "Bad coords", "starts": "2026-03-02T09:00", "lat": 37.7 })
+        )
+        .contains("together")
+    );
+    assert!(
+        w.refused(
+            "event.propose",
+            json!({ "title": "Bad conf", "starts": "2026-03-02T09:00", "conference_url": "   " })
+        )
+        .contains("conference link")
+    );
+
+    let id = event(
+        &w,
+        json!({
+            "title": "Weekly Sync",
+            "starts": "2026-03-02T09:00",
+            "ends": "2026-03-02T09:30",
+            "timing": "floating",
+            "rule": "FREQ=WEEKLY",
+            "lat": 37.7749,
+            "lon": -122.4194,
+            "conference_url": " https://meet.example/sync ",
+            "attachments": [
+                { "url": "https://docs.example/agenda", "title": "Agenda", "media_type": "text/html" }
+            ]
+        }),
+    );
+    assert_eq!(
+        text(&w, "SELECT conference_url FROM event WHERE id = ?1", &[&id]).as_deref(),
+        Some("https://meet.example/sync")
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM event_attachment WHERE event_id = ?1 AND url = 'https://docs.example/agenda'",
+            &[&id]
+        ),
+        1
+    );
+
+    // Paired lat/lon enforced on edit and edit_occurrence.
+    assert!(
+        w.refused("event.edit", json!({ "id": &id, "lat": 40.0 }))
+            .contains("together")
+    );
+    assert!(
+        w.refused(
+            "event.edit_occurrence",
+            json!({
+                "id": &id,
+                "original_start": "2026-03-09T09:00",
+                "action": "override",
+                "lon": -74.0
+            })
+        )
+        .contains("together")
+    );
+
+    let occ = w.ok(
+        "event.edit_occurrence",
+        json!({
+            "id": &id,
+            "original_start": "2026-03-09T09:00",
+            "action": "override",
+            "lat": 40.7128,
+            "lon": -74.0060,
+            "conference_url": " https://meet.example/nyc "
+        }),
+    );
+    assert_eq!(
+        occ["replaced"]["expected_current"]["conference_url"],
+        json!("https://meet.example/nyc")
+    );
+    assert_eq!(
+        text(
+            &w,
+            "SELECT conference_url FROM occurrence WHERE series_id = ?1 AND original_start = '2026-03-09T09:00'",
+            &[&id]
+        )
+        .as_deref(),
+        Some("https://meet.example/nyc")
+    );
+
+    // Split carries over lat, lon, conference_url, and attachments.
+    let split = w.ok(
+        "event.split",
+        json!({
+            "id": &id,
+            "original_start": "2026-03-16T09:00",
+            "title": "Split Sync"
+        }),
+    );
+    let new_id = split["new_id"].as_str().expect("new_id");
+    assert_eq!(
+        text(&w, "SELECT conference_url FROM event WHERE id = ?1", &[new_id]).as_deref(),
+        Some("https://meet.example/sync")
+    );
+    assert_eq!(
+        w.one::<f64>("SELECT lat FROM event WHERE id = ?1", &[new_id]),
+        37.7749
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM event_attachment WHERE event_id = ?1",
+            &[new_id]
+        ),
+        1
+    );
+}

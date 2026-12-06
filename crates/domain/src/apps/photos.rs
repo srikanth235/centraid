@@ -71,7 +71,9 @@ pub struct PhotoDetail {
     pub arrived_label: Option<String>,
     pub blob: String,
     pub motion_blob: Option<String>,
+    pub companion_blob: Option<String>,
     pub media_type: String,
+    pub companion_media_type: Option<String>,
     pub form: String,
     pub taken_at: Option<String>,
     /// Minutes east of UTC where the photo was taken, when the file said.
@@ -104,7 +106,9 @@ impl PhotoDetail {
             arrived_label: row.get("arrived_label")?,
             blob: blob_hash(row, "blob")?,
             motion_blob: opt_blob_hash(row, "motion_blob")?,
+            companion_blob: opt_blob_hash(row, "companion_blob")?,
             media_type: row.get("media_type")?,
+            companion_media_type: row.get("companion_media_type")?,
             form: row.get("form")?,
             taken_at: opt_instant(row, "taken_at")?,
             offset_min: row.get("offset_min")?,
@@ -441,7 +445,8 @@ pub const BY_ID: Read<PhotoDetail> = read(
         shape: Shape::ByKey,
         sql: "SELECT entity.id, entity.title, entity.created_at, entity.starred_at IS NOT NULL AS starred, \
                      entity.archived_at IS NOT NULL AS archived, \
-                     entity.arrived_via, entity.arrived_label, photo.blob, photo.motion_blob, photo.media_type, photo.form, \
+                     entity.arrived_via, entity.arrived_label, photo.blob, photo.motion_blob, photo.companion_blob, \
+                     photo.media_type, photo.companion_media_type, photo.form, \
                      photo.taken_at, photo.offset_min, photo.width, photo.height, photo.duration_s, \
                      photo.lat, photo.lon, photo.exif, photo.edit_params, \
                      photo.place_id, photo.edited_from, \

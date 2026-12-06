@@ -629,7 +629,10 @@ fn occurrence_expected_current(exception: Option<&reads::OccurrenceOverride>) ->
             "title": row.title,
             "description": row.description,
             "url": row.url,
+            "conference_url": row.conference_url,
             "location": row.location,
+            "lat": row.lat,
+            "lon": row.lon,
             "place_id": row.place_id,
         }),
         None => json!({
@@ -643,7 +646,10 @@ fn occurrence_expected_current(exception: Option<&reads::OccurrenceOverride>) ->
             "title": null,
             "description": null,
             "url": null,
+            "conference_url": null,
             "location": null,
+            "lat": null,
+            "lon": null,
             "place_id": null,
         }),
     }

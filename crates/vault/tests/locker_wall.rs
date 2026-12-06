@@ -237,3 +237,63 @@ fn an_items_contents_leave_only_through_lockers_own_export_which_needs_a_passcod
         );
     }
 }
+
+#[test]
+fn reprompt_match_mode_and_password_history_stay_behind_lockers_wall() {
+    let w = world("locker_wall_stage1b");
+    let item = item_id(&w);
+    let pwd_id = common::locker::id_of(&item, "password");
+    let live = common::locker::key_id(&w);
+    let history_secret = "locker-wall-history-secret-8a3f";
+    w.ok(
+        "locker.add_item",
+        json!({
+            "item_id": item,
+            "type": "login",
+            "title": "WallStage1B",
+            "reprompt": true,
+            "fields": [
+                plain("username", "walluser"),
+                secret(&w, &item, "password", "locker-wall-current-secret"),
+                { "field_key": "url", "value": "https://wall.example", "match_mode": "host" }
+            ],
+            "password_history": [
+                {
+                    "value": common::locker::seal(&w, &pwd_id, history_secret),
+                    "key_id": live,
+                    "last_used_at": "2024-03-01T00:00:00Z"
+                }
+            ]
+        }),
+    );
+
+    let out = w.ok(
+        "locker.export",
+        json!({ "confirm": true, "device_passcode": true }),
+    );
+    assert_eq!(out["items"][0]["reprompt"], true);
+    let url_field = out["items"][0]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["field_key"] == "url")
+        .unwrap();
+    assert_eq!(url_field["match_mode"], "host");
+
+    let everything = w.ok("vault.export_all", json!({}));
+    let archive =
+        std::fs::read(everything["path"].as_str().expect("archive path")).expect("archive bytes");
+    let entries = centraid_vault::portable::zip::stored_entries(&archive).expect("zip entries");
+    let content = entries
+        .iter()
+        .flat_map(|(_, bytes)| bytes.iter().copied())
+        .collect::<Vec<_>>();
+    for private in ["WallStage1B", "walluser", history_secret, "lk1:"] {
+        assert!(
+            !content
+                .windows(private.len())
+                .any(|part| part == private.as_bytes()),
+            "the whole-vault archive included Locker data `{private}`"
+        );
+    }
+}

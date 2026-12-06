@@ -41,6 +41,10 @@ pub const SEALED_PLACEHOLDER: &str = "«sealed»";
 /// The field kinds the file stores (`locker_item_field.kind`).
 pub const FIELD_KINDS: [&str; 6] = ["text", "sealed", "url", "date", "otp", "file"];
 
+/// The address matching rules a `url` field may carry (`locker_item_field.match_mode`).
+pub const URL_MATCH_MODES: [&str; 6] =
+    ["domain", "host", "starts_with", "exact", "regex", "never"];
+
 /// Whether a kind keeps its value sealed under `K`: the ones the file gives `value_sealed` and
 /// `key_id` (a one-time-code seed and a sealed file's name and media type included).
 #[must_use]
@@ -110,7 +114,7 @@ const LOGIN: [BuiltIn; 4] = [
     one("otp_seed", "", "One-time code", "otp"),
     one("recovery_codes", "", "Recovery codes", "sealed"),
 ];
-const CARD: [BuiltIn; 5] = [
+const CARD: [BuiltIn; 9] = [
     one("cardholder", "", "Cardholder", "text"),
     one("card_number", "", "Card number", "sealed"),
     // Held as `YYYY-MM` (`2027-08` for 08/27) without an invented day, so alerts resolve to the
@@ -118,17 +122,39 @@ const CARD: [BuiltIn; 5] = [
     one("expiry", "", "Expiry", "date"),
     one("cvv", "", "CVV", "sealed"),
     one("brand", "", "Brand", "text"),
+    one("pin", "", "PIN", "sealed"),
+    one("valid_from", "", "Valid from", "date"),
+    one("issuing_bank", "", "Issuing bank", "text"),
+    one("billing_address", "", "Billing address", "text"),
 ];
 const NOTE: [BuiltIn; 1] = [one("content", "", "Content", "sealed")];
-const IDENTITY: [BuiltIn; 4] = [
+const IDENTITY: [BuiltIn; 19] = [
     one("full_name", "", "Full name", "text"),
+    one("honorific", "", "Title", "text"),
+    one("first_name", "", "First name", "text"),
+    one("middle_name", "", "Middle name", "text"),
+    one("last_name", "", "Last name", "text"),
+    one("username", "", "Username", "text"),
+    one("company", "", "Company", "text"),
+    one("date_of_birth", "", "Date of birth", "date"),
     one("email", "", "Email", "text"),
     one("phone", "", "Phone", "text"),
     one("address", "", "Address", "text"),
+    one("address_line_two", "", "Address line 2", "text"),
+    one("city", "", "City", "text"),
+    one("state", "", "State or province", "text"),
+    one("postal_code", "", "Postal code", "text"),
+    one("country", "", "Country", "text"),
+    one("national_id", "", "National ID", "sealed"),
+    one("passport_number", "", "Passport number", "sealed"),
+    one("licence_number", "", "Licence number", "sealed"),
 ];
-const WIFI: [BuiltIn; 2] = [
+const WIFI: [BuiltIn; 5] = [
     one("network", "", "Network", "text"),
     one("password", "", "Password", "sealed"),
+    one("security", "", "Security", "text"),
+    one("admin_username", "", "Admin username", "text"),
+    one("admin_password", "", "Admin password", "sealed"),
 ];
 const PASSWORD: [BuiltIn; 1] = [one("password", "", "Password", "sealed")];
 const SSH_KEY: [BuiltIn; 6] = [
@@ -155,7 +181,7 @@ const PASSPORT: [BuiltIn; 7] = [
     one("expires", "Document", "Expires", "date"),
     one("place_of_issue", "Document", "Place of issue", "text"),
 ];
-const BANK_ACCOUNT: [BuiltIn; 6] = [
+const BANK_ACCOUNT: [BuiltIn; 11] = [
     one("account_holder", "Account", "Account holder", "text"),
     one("account_number", "Account", "Account number", "sealed"),
     one(
@@ -167,6 +193,11 @@ const BANK_ACCOUNT: [BuiltIn; 6] = [
     one("iban", "Account", "IBAN", "sealed"),
     one("bic", "Bank", "BIC or SWIFT", "text"),
     one("bank", "Bank", "Bank", "text"),
+    one("account_type", "Account", "Account type", "text"),
+    one("routing_number", "Account", "Routing number", "text"),
+    one("pin", "Account", "PIN", "sealed"),
+    one("branch_address", "Bank", "Branch address", "text"),
+    one("branch_phone", "Bank", "Branch phone", "text"),
 ];
 const DRIVING_LICENCE: [BuiltIn; 7] = [
     one("licence_number", "Licence", "Licence number", "sealed"),
@@ -339,7 +370,7 @@ pub fn secret_keys_of(item_type: &str) -> Vec<&'static str> {
 /// Whether a built-in key's date is a month ([`normalise_date`] normalises it to `YYYY-MM`).
 #[must_use]
 pub fn is_month_key(item_type: &str, key: &str) -> bool {
-    item_type == "card" && key == "expiry"
+    item_type == "card" && matches!(key, "expiry" | "valid_from")
 }
 
 fn last_day(year: i32, month: u32) -> u32 {

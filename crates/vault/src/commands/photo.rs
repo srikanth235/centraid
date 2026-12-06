@@ -51,18 +51,20 @@
 //! photograph, and a purge clears the covers that named the purged bytes so the bytes can be
 //! collected.
 
+use std::collections::BTreeMap;
+
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value as Json;
 
 use crate::commands::document::{claim, pre_claimable};
 use crate::commands::edge::{self, Extras};
 use crate::commands::entity::{STALE_GUARD, lookup_live, with_rev};
-use crate::commands::follow::{Gone, Match, OriginRow, SystemMap};
+use crate::commands::follow::{Child, Gone, Match, OriginRow, SystemMap};
 use crate::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, arrival, deserialize_patch,
 };
 use crate::error::Result;
-use crate::model::{Kind, Rel};
+use crate::model::{Kind, Rel, fold_label};
 
 /// What the bytes are, as the library draws them: the `photo_form` lookup's rows, held equal to
 /// the table by `tests/lookups.rs`. Whether a value is one is the table's (the column's key); this
@@ -167,6 +169,20 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     if let Some(sentence) = pre_claimable(ctx, "motion_blob", "motion_size")? {
         return Ok(Some(sentence));
+    }
+    if let Some(sentence) = pre_claimable(ctx, "companion_blob", "companion_size")? {
+        return Ok(Some(sentence));
+    }
+    let given = |key: &str| ctx.input.get(key).is_some_and(|value| !value.is_null());
+    if given("companion_blob") != given("companion_media_type") {
+        return Ok(Some(
+            "a companion file and its media type go together: give both or neither".to_owned(),
+        ));
+    }
+    if let Some(media_type) = ctx.optional_str("companion_media_type")
+        && media_type.trim().is_empty()
+    {
+        return Ok(Some("a companion file needs a media type".to_owned()));
     }
     if ctx
         .input
@@ -306,6 +322,8 @@ struct AddPhotoInput {
     home: Option<String>,
     motion_blob: Option<String>,
     motion_duration_s: Option<f64>,
+    companion_blob: Option<String>,
+    companion_media_type: Option<String>,
     phash: Option<String>,
     thumbhash: Option<String>,
 }
@@ -316,6 +334,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: AddPhotoInput = ctx.parse_input()?;
     claim(ctx, "blob", "size")?;
     claim(ctx, "motion_blob", "motion_size")?;
+    claim(ctx, "companion_blob", "companion_size")?;
     if let Some((id, trashed)) = photograph_over(ctx, &input.blob, input.home.as_deref())? {
         // The burst the bytes now say they belong to, on a photograph that has none yet; a
         // photograph in the trash is left exactly as the member left it.
@@ -373,11 +392,18 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         .as_deref()
         .map(|h| crate::blob::require_hash("motion_blob", h))
         .transpose()?;
+    let companion_bytes = input
+        .companion_blob
+        .as_deref()
+        .map(|h| crate::blob::require_hash("companion_blob", h))
+        .transpose()?;
+    let companion_media_type = input.companion_media_type.as_deref().map(str::trim);
     ctx.connection().execute(
         "INSERT INTO photo (id, blob, media_type, form, taken_at, effective_at, offset_min, width, height,
-                            duration_s, lat, lon, motion_blob, motion_duration_s, exif, edit_params, burst,
-                            edited_from, place_id, library_hidden)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                            duration_s, lat, lon, motion_blob, motion_duration_s, companion_blob,
+                            companion_media_type, exif, edit_params, burst, edited_from, place_id,
+                            library_hidden)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         rusqlite::params![
             id_bytes,
             blob_bytes.as_slice(),
@@ -393,6 +419,8 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             lon,
             motion_bytes.as_ref().map(<[u8; 32]>::as_slice),
             input.motion_duration_s,
+            companion_bytes.as_ref().map(<[u8; 32]>::as_slice),
+            companion_media_type,
             exif,
             edit_params,
             input.burst,
@@ -685,6 +713,261 @@ fn set_cover(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 // The camera roll, followed
 // ---------------------------------------------------------------------------
 
+fn flag_read(connection: &Connection, id: &str, column: &str) -> Result<Json> {
+    let sql = match column {
+        "starred_at" => "SELECT starred_at IS NOT NULL FROM entity WHERE id = ?1",
+        "archived_at" => "SELECT archived_at IS NOT NULL FROM entity WHERE id = ?1",
+        _ => unreachable!(),
+    };
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let set: bool = connection.query_row(sql, [id_bytes], |row| row.get(0))?;
+    Ok(Json::Bool(set))
+}
+
+fn flag_canon(value: &Json) -> Json {
+    Json::Bool(match value {
+        Json::Bool(flag) => *flag,
+        Json::Number(number) => number.as_i64().is_some_and(|n| n != 0),
+        _ => false,
+    })
+}
+
+fn flag_set(ctx: &CommandCtx<'_, '_>, id: &str, column: &str, on: bool) -> Result<bool> {
+    let (set_sql, clear_sql) = match column {
+        "starred_at" => (
+            "UPDATE entity SET starred_at = ?2 WHERE id = ?1 AND starred_at IS NULL",
+            "UPDATE entity SET starred_at = NULL WHERE id = ?1 AND starred_at IS NOT NULL",
+        ),
+        "archived_at" => (
+            "UPDATE entity SET archived_at = ?2 WHERE id = ?1 AND archived_at IS NULL",
+            "UPDATE entity SET archived_at = NULL WHERE id = ?1 AND archived_at IS NOT NULL",
+        ),
+        _ => unreachable!(),
+    };
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let changed = if on {
+        ctx.connection()
+            .execute(set_sql, rusqlite::params![id_bytes, ctx.now_ms])?
+    } else {
+        ctx.connection().execute(clear_sql, [id_bytes])?
+    };
+    Ok(changed > 0)
+}
+
+fn flag_merge(
+    ctx: &CommandCtx<'_, '_>,
+    id: &str,
+    column: &str,
+    before: Option<&Json>,
+    now: &Json,
+) -> Result<bool> {
+    let held = flag_read(ctx.connection(), id, column)?
+        .as_bool()
+        .unwrap_or(false);
+    let wanted = flag_canon(now).as_bool().unwrap_or(false);
+    if wanted == held {
+        return Ok(false);
+    }
+    let ours = before.map_or(!held, |said| {
+        flag_canon(said).as_bool().unwrap_or(false) == held
+    });
+    if !ours {
+        return Ok(false);
+    }
+    flag_set(ctx, id, column, wanted)
+}
+
+fn flag_take(ctx: &CommandCtx<'_, '_>, id: &str, column: &str, stated: &Json) -> Result<bool> {
+    let wanted = flag_canon(stated).as_bool().unwrap_or(false);
+    flag_set(ctx, id, column, wanted)
+}
+
+const STARRED: Child = Child {
+    name: "starred",
+    read: |connection, id| flag_read(connection, id, "starred_at"),
+    canon: flag_canon,
+    merge: |ctx, id, before, now| flag_merge(ctx, id, "starred_at", before, now),
+    items: None,
+    take: |ctx, id, _, stated| flag_take(ctx, id, "starred_at", stated),
+    stamp: None,
+};
+
+const HIDDEN: Child = Child {
+    name: "hidden",
+    read: |connection, id| flag_read(connection, id, "archived_at"),
+    canon: flag_canon,
+    merge: |ctx, id, before, now| flag_merge(ctx, id, "archived_at", before, now),
+    items: None,
+    take: |ctx, id, _, stated| flag_take(ctx, id, "archived_at", stated),
+    stamp: None,
+};
+
+fn albums_read(connection: &Connection, id: &str) -> Result<Json> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT e.title
+           FROM edge x INDEXED BY edge_reverse
+           JOIN container c ON c.id = x.from_id
+           JOIN entity e ON e.id = c.id
+          WHERE x.rel = 'contains' AND x.to_id = ?1
+            AND c.kind = 'album' AND e.deleted_at IS NULL
+          ORDER BY e.title COLLATE NOCASE, e.id",
+    )?;
+    let titles: Vec<Json> = statement
+        .query_map([id_bytes], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .map(Json::String)
+        .collect();
+    Ok(Json::Array(titles))
+}
+
+fn albums_keyed(value: &Json) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for entry in value.as_array().into_iter().flatten() {
+        let Some(raw) = entry.as_str() else {
+            continue;
+        };
+        let key = fold_label(raw);
+        if key.is_empty() {
+            continue;
+        }
+        let display = raw.trim().to_owned();
+        out.entry(key).or_insert(display);
+    }
+    out
+}
+
+fn albums_canon(value: &Json) -> Json {
+    Json::Array(
+        albums_keyed(value)
+            .into_keys()
+            .map(Json::String)
+            .collect(),
+    )
+}
+
+fn albums_items(value: &Json) -> BTreeMap<String, Json> {
+    albums_keyed(value)
+        .into_keys()
+        .map(|key| (key.clone(), Json::String(key)))
+        .collect()
+}
+
+fn ensure_album(ctx: &CommandCtx<'_, '_>, title: &str) -> Result<String> {
+    if let Some(existing) = ctx
+        .connection()
+        .query_row(
+            "SELECT c.id
+               FROM container c JOIN entity e ON e.id = c.id
+              WHERE c.kind = 'album' AND e.title = ?1 COLLATE NOCASE AND e.deleted_at IS NULL
+              ORDER BY e.created_at, e.id LIMIT 1",
+            [title],
+            |row| crate::id::get_id(row, 0),
+        )
+        .optional()?
+    {
+        return Ok(existing);
+    }
+    let id = ctx.insert_entity_under(Kind::Album, title, None)?;
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
+    ctx.connection().execute(
+        "INSERT INTO container (id, kind, position)
+         VALUES (?1, 'album',
+           (SELECT COALESCE(MAX(c.position), 0) + 1 FROM container c JOIN entity e ON e.id = c.id
+             WHERE c.kind = 'album' AND e.parent_id IS NULL))",
+        [id_bytes],
+    )?;
+    Ok(id)
+}
+
+fn set_album_member(ctx: &CommandCtx<'_, '_>, photo_id: &str, title: &str, on: bool) -> Result<bool> {
+    if on {
+        let album_id = ensure_album(ctx, title)?;
+        edge::put(ctx, &album_id, Rel::Contains, photo_id, None, &Extras::default())
+    } else {
+        let photo_bytes = crate::id::parse_id_bytes(photo_id)?;
+        let removed = ctx.connection().execute(
+            "DELETE FROM edge
+              WHERE rel = 'contains' AND to_id = ?1
+                AND from_id IN (
+                    SELECT c.id FROM container c JOIN entity e ON e.id = c.id
+                     WHERE c.kind = 'album' AND e.title = ?2 COLLATE NOCASE AND e.deleted_at IS NULL
+                )",
+            rusqlite::params![photo_bytes, title],
+        )?;
+        Ok(removed > 0)
+    }
+}
+
+fn albums_merge(
+    ctx: &CommandCtx<'_, '_>,
+    id: &str,
+    before: Option<&Json>,
+    now: &Json,
+) -> Result<bool> {
+    let was = before.map(albums_keyed).unwrap_or_default();
+    let wanted = albums_keyed(now);
+    let held = albums_keyed(&albums_read(ctx.connection(), id)?);
+    let keys: std::collections::BTreeSet<&String> =
+        was.keys().chain(wanted.keys()).chain(held.keys()).collect();
+    let mut changed = false;
+    for key in keys {
+        let (in_held, in_said, in_wants) = (
+            held.contains_key(key),
+            was.contains_key(key),
+            wanted.contains_key(key),
+        );
+        if in_held != in_said || in_held == in_wants {
+            continue;
+        }
+        changed |= if in_wants {
+            set_album_member(ctx, id, &wanted[key], true)?
+        } else {
+            set_album_member(ctx, id, &held[key], false)?
+        };
+    }
+    Ok(changed)
+}
+
+fn albums_take(
+    ctx: &CommandCtx<'_, '_>,
+    id: &str,
+    item: Option<&str>,
+    stated: &Json,
+) -> Result<bool> {
+    let said = albums_keyed(stated);
+    let held = albums_keyed(&albums_read(ctx.connection(), id)?);
+    let filter_key = item.map(fold_label);
+    let keys: std::collections::BTreeSet<&String> = said.keys().chain(held.keys()).collect();
+    let mut changed = false;
+    for key in keys {
+        if filter_key.as_ref().is_some_and(|wanted| wanted != key) {
+            continue;
+        }
+        let (in_held, in_wants) = (held.contains_key(key), said.contains_key(key));
+        if in_held == in_wants {
+            continue;
+        }
+        changed |= if in_wants {
+            set_album_member(ctx, id, &said[key], true)?
+        } else {
+            set_album_member(ctx, id, &held[key], false)?
+        };
+    }
+    Ok(changed)
+}
+
+const ALBUMS: Child = Child {
+    name: "albums",
+    read: albums_read,
+    canon: albums_canon,
+    merge: albums_merge,
+    items: Some(albums_items),
+    take: albums_take,
+    stamp: None,
+};
+
 /// A record of the roll: the file's own facts are read as the library draws them. A record with
 /// no media type, or whose bytes are sound, is not a photograph (the pass counts it refused); the
 /// form is the one the bytes say when the phone did not name it; a clip's bytes are claimed at the
@@ -705,6 +988,39 @@ fn roll_shape(
         && let Some(hash) = fields.get("motion_blob").and_then(Json::as_str)
     {
         crate::blob::stage(ctx.connection(), hash, size).map_err(|error| error.to_string())?;
+    }
+    if let Some(size) = fields.remove("companion_size").and_then(|size| size.as_i64())
+        && let Some(hash) = fields.get("companion_blob").and_then(Json::as_str)
+    {
+        crate::blob::stage(ctx.connection(), hash, size).map_err(|error| error.to_string())?;
+    }
+    let companion_blob = fields.get("companion_blob").filter(|value| !value.is_null());
+    let companion_media_type = fields
+        .get("companion_media_type")
+        .filter(|value| !value.is_null());
+    if companion_blob.is_some() != companion_media_type.is_some() {
+        return Err(
+            "a companion file and its media type go together: give both or neither".to_owned(),
+        );
+    }
+    if let Some(media_type) = companion_media_type {
+        let Some(trimmed) = media_type.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            return Err("a companion file needs a media type".to_owned());
+        };
+        fields.insert(
+            "companion_media_type".to_owned(),
+            Json::String(trimmed.to_owned()),
+        );
+    }
+    if let Some(caption) = fields.remove("caption")
+        && !fields.contains_key("title")
+    {
+        let text = match caption {
+            Json::String(text) => text.trim().to_owned(),
+            Json::Null => String::new(),
+            _ => return Err("a photograph's caption is text".to_owned()),
+        };
+        fields.insert("title".to_owned(), Json::String(text));
     }
     // The capture's metadata is one JSON text, so what the row holds and what was stated compare.
     if let Some(exif) = fields.get_mut("exif")
@@ -758,6 +1074,8 @@ pub const ROLL: SystemMap = SystemMap {
         "lon",
         "motion_blob",
         "motion_duration_s",
+        "companion_blob",
+        "companion_media_type",
         "burst",
     ],
     fixed: &[
@@ -768,8 +1086,10 @@ pub const ROLL: SystemMap = SystemMap {
         "height",
         "duration_s",
         "exif",
+        "companion_blob",
+        "companion_media_type",
     ],
-    children: &[],
+    children: &[STARRED, HIDDEN, ALBUMS],
     match_on: &[Match::Column("blob")],
     gone: Gone::Mark,
     window: Some("taken_at"),
@@ -849,6 +1169,9 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "motion_blob": { "type": ["string", "null"], "minLength": 64, "maxLength": 64 },
                 "motion_size": { "type": "integer", "minimum": 0 },
                 "motion_duration_s": { "type": ["number", "null"], "minimum": 0 },
+                "companion_blob": { "type": ["string", "null"], "minLength": 64, "maxLength": 64 },
+                "companion_size": { "type": "integer", "minimum": 0 },
+                "companion_media_type": { "type": ["string", "null"], "minLength": 1 },
                 "phash": { "type": ["string", "null"], "maxLength": 128 },
                 "thumbhash": { "type": ["string", "null"], "maxLength": 512 },
                 "#,

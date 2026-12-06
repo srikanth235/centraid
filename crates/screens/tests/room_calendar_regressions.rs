@@ -89,7 +89,10 @@ fn occurrence_snapshot(row: &calendar_reads::OccurrenceOverride) -> serde_json::
         "title": row.title,
         "description": row.description,
         "url": row.url,
+        "conference_url": row.conference_url,
         "location": row.location,
+        "lat": row.lat,
+        "lon": row.lon,
         "place_id": row.place_id,
     })
 }

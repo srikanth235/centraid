@@ -1661,3 +1661,155 @@ fn document_expiry_date_fires_reminder_and_clears_when_removed() {
     );
     assert!(refused.reason.unwrap_or_default().contains("expiry"));
 }
+
+#[test]
+fn photo_add_supports_raw_jpeg_companion_blob_and_paired_validation() {
+    let w = world("dp_companion_blob");
+    let raw = bytes(&w, "raw-dng-bytes");
+    let store = w.vault().blobs().expect("store");
+    let companion = store.put(b"jpeg-companion-bytes").expect("stored companion");
+
+    let id = id_of(&w.ok(
+        "photo.add",
+        json!({
+            "blob": raw,
+            "media_type": "image/x-adobe-dng",
+            "companion_blob": companion,
+            "companion_size": b"jpeg-companion-bytes".len(),
+            "companion_media_type": "image/jpeg"
+        }),
+    ));
+    assert_eq!(
+        w.one::<Option<String>>("SELECT companion_blob FROM photo WHERE id = ?1", &[&id])
+            .as_deref(),
+        Some(companion.as_str())
+    );
+    assert_eq!(
+        w.one::<Option<String>>(
+            "SELECT companion_media_type FROM photo WHERE id = ?1",
+            &[&id]
+        )
+        .as_deref(),
+        Some("image/jpeg")
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT size FROM blob WHERE hash = ?1", &[&companion]),
+        i64::try_from(b"jpeg-companion-bytes".len()).expect("len")
+    );
+
+    let released = w.ok("blob.collect", json!({}))["released"].clone();
+    assert!(
+        !released
+            .as_array()
+            .expect("list")
+            .iter()
+            .any(|h| h.as_str() == Some(companion.as_str())),
+        "live companion_blob must not be collected"
+    );
+
+    assert!(
+        w.refused(
+            "photo.add",
+            json!({
+                "blob": bytes(&w, "raw-only"),
+                "media_type": "image/x-adobe-dng",
+                "companion_blob": companion
+            }),
+        )
+        .contains("go together")
+    );
+    assert!(
+        w.refused(
+            "photo.add",
+            json!({
+                "blob": bytes(&w, "mt-only"),
+                "media_type": "image/x-adobe-dng",
+                "companion_media_type": "image/jpeg"
+            }),
+        )
+        .contains("go together")
+    );
+    assert!(
+        w.refused(
+            "photo.add",
+            json!({
+                "blob": bytes(&w, "missing-companion"),
+                "media_type": "image/x-adobe-dng",
+                "companion_blob": "ef".repeat(32),
+                "companion_media_type": "image/jpeg"
+            }),
+        )
+        .contains("not in this device's content store")
+    );
+
+    w.ok("entity.trash", json!({ "id": id }));
+    let purged = w.ok("entity.purge", json!({ "id": id }));
+    assert!(
+        purged["released"]
+            .as_array()
+            .expect("list")
+            .iter()
+            .any(|h| h.as_str() == Some(companion.as_str())),
+        "purging photo releases companion_blob: {purged}"
+    );
+}
+
+#[test]
+fn document_add_records_optional_file_created_at_and_validates_instant() {
+    let w = world("dp_doc_file_created_at");
+    let doc_id = id_of(&w.ok(
+        "document.add",
+        json!({
+            "title": "Contract",
+            "blob": bytes(&w, "contract-pdf"),
+            "media_type": "application/pdf",
+            "file_created_at": "2024-05-01T08:30:00Z"
+        }),
+    ));
+    assert_eq!(
+        w.one::<Option<String>>("SELECT file_created_at FROM document WHERE id = ?1", &[&doc_id])
+            .as_deref(),
+        Some("2024-05-01T08:30:00.000Z")
+    );
+
+    let without_id = id_of(&w.ok(
+        "document.add",
+        json!({
+            "title": "Plain",
+            "blob": bytes(&w, "plain-pdf"),
+            "media_type": "application/pdf"
+        }),
+    ));
+    assert_eq!(
+        w.one::<Option<String>>(
+            "SELECT file_created_at FROM document WHERE id = ?1",
+            &[&without_id]
+        ),
+        None
+    );
+
+    assert!(
+        w.refused(
+            "document.add",
+            json!({
+                "title": "Bad Date",
+                "blob": bytes(&w, "bad-date"),
+                "media_type": "application/pdf",
+                "file_created_at": "not-an-instant"
+            }),
+        )
+        .contains("ISO-8601")
+    );
+    assert!(
+        w.refused(
+            "document.add",
+            json!({
+                "title": "Pre-epoch",
+                "blob": bytes(&w, "pre-epoch"),
+                "media_type": "application/pdf",
+                "file_created_at": "1969-12-31T23:59:59.000Z"
+            }),
+        )
+        .contains("non-negative")
+    );
+}

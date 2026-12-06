@@ -96,6 +96,13 @@ pub const TABLES: &[(&str, Role)] = &[
         },
     ),
     (
+        "event_attachment",
+        Role::Child {
+            hosts: &["event"],
+            via: "event_id",
+        },
+    ),
+    (
         "txn_split",
         Role::Child {
             hosts: &["txn"],
@@ -326,11 +333,18 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
     ("photo", "motion_duration_s", "immutable: the file"),
     ("photo", "exif", "immutable: the file"),
     ("photo", "burst", "immutable: the camera's"),
+    ("photo", "companion_blob", "immutable: the file"),
+    ("photo", "companion_media_type", "immutable: the file"),
     ("photo", "edited_from", "immutable: how it was made"),
     (
         "document",
         "original_name",
         "import provenance: raw source filename is not a document edit",
+    ),
+    (
+        "document",
+        "file_created_at",
+        "file provenance: OS file creation timestamp is not a document edit",
     ),
     // A line's origin is not an edit: the one change it ever makes (a hand line confirmed as a
     // statement line) is the command's, and a restore must not undo it (the table refuses it).

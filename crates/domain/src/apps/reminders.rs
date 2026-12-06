@@ -53,7 +53,7 @@ impl TaskSummary {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TaskDetail {
     pub id: String,
     pub title: String,
@@ -71,6 +71,11 @@ pub struct TaskDetail {
     pub series_id: Option<String>,
     pub section_id: Option<String>,
     pub url: Option<String>,
+    pub location_name: Option<String>,
+    pub location_lat: Option<f64>,
+    pub location_lon: Option<f64>,
+    pub location_radius_m: Option<f64>,
+    pub location_proximity: Option<String>,
     pub description: Option<String>,
     pub starred_at: Option<String>,
     pub arrived_via: Option<String>,
@@ -97,6 +102,11 @@ impl TaskDetail {
             series_id: opt_id(row, "series_id")?,
             section_id: opt_id(row, "section_id")?,
             url: row.get("url")?,
+            location_name: row.get("location_name")?,
+            location_lat: row.get("location_lat")?,
+            location_lon: row.get("location_lon")?,
+            location_radius_m: row.get("location_radius_m")?,
+            location_proximity: row.get("location_proximity")?,
             description: row.get("description")?,
             starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
@@ -518,7 +528,10 @@ pub const BY_ID: Read<TaskDetail> = read(
                 task.cancelled_at AS cancelled_at, \
                 task.rule AS rule, task.anchor AS anchor, task.series_id AS series_id, \
                 task.section_id AS section_id, \
-                task.url AS url, task.description AS description, \
+                task.url AS url, task.location_name AS location_name, \
+                task.location_lat AS location_lat, task.location_lon AS location_lon, \
+                task.location_radius_m AS location_radius_m, \
+                task.location_proximity AS location_proximity, task.description AS description, \
                 entity.starred_at AS starred_at, entity.arrived_via AS arrived_via, \
                 entity.arrived_label AS arrived_label, entity.created_at AS created_at \
               FROM task JOIN entity ON entity.id = task.id \

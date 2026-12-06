@@ -31,8 +31,8 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
     let mut fields = Fields::default();
     let (body, facets) = match kind {
         Kind::Person => (
-            "SELECT met FROM person WHERE id=?1",
-            "SELECT given FROM person WHERE id=?1 UNION ALL SELECT family FROM person WHERE id=?1 UNION ALL SELECT nickname FROM person WHERE id=?1 UNION ALL SELECT phonetic FROM person WHERE id=?1 UNION ALL SELECT org FROM person WHERE id=?1 UNION ALL SELECT role FROM person WHERE id=?1 UNION ALL SELECT org FROM person_org WHERE person_id=?1 UNION ALL SELECT role FROM person_org WHERE person_id=?1 UNION ALL SELECT label FROM person_date WHERE person_id=?1 UNION ALL SELECT value FROM contact_point WHERE person_id=?1 UNION ALL SELECT label FROM contact_point WHERE person_id=?1 UNION ALL SELECT r.title FROM edge l JOIN entity r ON r.id=l.label_id AND r.deleted_at IS NULL WHERE l.from_id=?1 AND l.rel='related'",
+            "SELECT met FROM person WHERE id=?1 UNION ALL SELECT notes FROM person WHERE id=?1",
+            "SELECT given FROM person WHERE id=?1 UNION ALL SELECT family FROM person WHERE id=?1 UNION ALL SELECT nickname FROM person WHERE id=?1 UNION ALL SELECT phonetic FROM person WHERE id=?1 UNION ALL SELECT prefix FROM person WHERE id=?1 UNION ALL SELECT middle FROM person WHERE id=?1 UNION ALL SELECT suffix FROM person WHERE id=?1 UNION ALL SELECT department FROM person WHERE id=?1 UNION ALL SELECT org FROM person WHERE id=?1 UNION ALL SELECT role FROM person WHERE id=?1 UNION ALL SELECT org FROM person_org WHERE person_id=?1 UNION ALL SELECT role FROM person_org WHERE person_id=?1 UNION ALL SELECT department FROM person_org WHERE person_id=?1 UNION ALL SELECT label FROM person_date WHERE person_id=?1 UNION ALL SELECT value FROM contact_point WHERE person_id=?1 UNION ALL SELECT label FROM contact_point WHERE person_id=?1 UNION ALL SELECT r.title FROM edge l JOIN entity r ON r.id=l.label_id AND r.deleted_at IS NULL WHERE l.from_id=?1 AND l.rel='related'",
         ),
         Kind::Place => (
             "SELECT address FROM place WHERE id=?1",
@@ -43,12 +43,12 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
             "SELECT mood FROM note WHERE id=?1",
         ),
         Kind::Event => (
-            "SELECT description FROM event WHERE id=?1 UNION ALL SELECT url FROM event WHERE id=?1",
-            "SELECT location FROM event WHERE id=?1 UNION ALL SELECT p.title FROM event v JOIN entity p ON p.id=v.place_id AND p.deleted_at IS NULL WHERE v.id=?1 UNION ALL SELECT p.address FROM event v JOIN place p ON p.id=v.place_id JOIN entity live ON live.id=p.id AND live.deleted_at IS NULL WHERE v.id=?1 UNION ALL SELECT g.name FROM event_guest g WHERE g.event_id=?1 UNION ALL SELECT p.title FROM event_guest g JOIN entity p ON p.id=g.person_id AND p.deleted_at IS NULL WHERE g.event_id=?1 UNION ALL SELECT address FROM event_guest WHERE event_id=?1",
+            "SELECT description FROM event WHERE id=?1 UNION ALL SELECT url FROM event WHERE id=?1 UNION ALL SELECT conference_url FROM event WHERE id=?1",
+            "SELECT location FROM event WHERE id=?1 UNION ALL SELECT p.title FROM event v JOIN entity p ON p.id=v.place_id AND p.deleted_at IS NULL WHERE v.id=?1 UNION ALL SELECT p.address FROM event v JOIN place p ON p.id=v.place_id JOIN entity live ON live.id=p.id AND live.deleted_at IS NULL WHERE v.id=?1 UNION ALL SELECT g.name FROM event_guest g WHERE g.event_id=?1 UNION ALL SELECT p.title FROM event_guest g JOIN entity p ON p.id=g.person_id AND p.deleted_at IS NULL WHERE g.event_id=?1 UNION ALL SELECT address FROM event_guest WHERE event_id=?1 UNION ALL SELECT title FROM event_attachment WHERE event_id=?1 UNION ALL SELECT url FROM event_attachment WHERE event_id=?1",
         ),
         Kind::Task => (
             "SELECT description FROM task WHERE id=?1 UNION ALL SELECT url FROM task WHERE id=?1",
-            "SELECT NULL WHERE ?1 IS NOT NULL",
+            "SELECT location_name FROM task WHERE id=?1",
         ),
         Kind::Workout => (
             "SELECT notes FROM workout WHERE id=?1",
@@ -60,7 +60,7 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
         ),
         Kind::Txn => (
             "SELECT memo FROM txn WHERE id=?1 UNION ALL SELECT memo FROM txn_split WHERE txn_id=?1",
-            "SELECT c.title FROM txn_split s JOIN entity c ON c.id=s.category_id AND c.deleted_at IS NULL WHERE s.txn_id=?1 UNION ALL SELECT a.title FROM txn t JOIN entity a ON a.id=t.account_id AND a.deleted_at IS NULL WHERE t.id=?1 UNION ALL SELECT stated_title FROM source WHERE entity_id=?1",
+            "SELECT c.title FROM txn_split s JOIN entity c ON c.id=s.category_id AND c.deleted_at IS NULL WHERE s.txn_id=?1 UNION ALL SELECT a.title FROM txn t JOIN entity a ON a.id=t.account_id AND a.deleted_at IS NULL WHERE t.id=?1 UNION ALL SELECT check_number FROM txn WHERE id=?1 UNION ALL SELECT stated_title FROM source WHERE entity_id=?1",
         ),
         Kind::Photo => (
             "SELECT d.text FROM photo p JOIN derivative d ON d.blob=p.blob WHERE p.id=?1 AND d.variant='caption'",

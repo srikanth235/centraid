@@ -44,8 +44,8 @@ use crate::error::Result;
 
 pub use fields::{PLAIN_VALUE_BUDGET_BYTES, SEALED_VALUE_BUDGET_BYTES};
 pub use schema::{
-    BuiltIn, FIELD_KINDS, ITEM_TYPES, SEALED_PLACEHOLDER, built_in, built_ins, expiry_display,
-    field_id_of, is_sealed_kind, normalise_date, secret_keys, secret_keys_of,
+    BuiltIn, FIELD_KINDS, ITEM_TYPES, SEALED_PLACEHOLDER, URL_MATCH_MODES, built_in, built_ins,
+    expiry_display, field_id_of, is_sealed_kind, normalise_date, secret_keys, secret_keys_of,
 };
 
 use custody::{invalid, mark_unlock_failed, mark_unlocked, mark_used, totp_code};

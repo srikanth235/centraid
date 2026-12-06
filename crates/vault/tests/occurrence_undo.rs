@@ -23,7 +23,10 @@ fn absent() -> Value {
         "title": null,
         "description": null,
         "url": null,
+        "conference_url": null,
         "location": null,
+        "lat": null,
+        "lon": null,
         "place_id": null
     })
 }
@@ -34,7 +37,7 @@ fn current(w: &World, id: &str) -> Value {
             Ok(connection
                 .query_row(
                     "SELECT (SELECT timing FROM event WHERE id = series_id) AS series_timing, cancelled, starts, ends, timing, zone, title,
-                            description, url, location, place_id
+                            description, url, conference_url, location, lat, lon, place_id
                        FROM occurrence WHERE series_id = ?1 AND original_start = ?2",
                     rusqlite::params![common::bind_param(id), common::bind_param(KEY)],
                     |row| {
@@ -49,8 +52,11 @@ fn current(w: &World, id: &str) -> Value {
                             "title": row.get::<_, Option<String>>(6)?,
                             "description": row.get::<_, Option<String>>(7)?,
                             "url": row.get::<_, Option<String>>(8)?,
-                            "location": row.get::<_, Option<String>>(9)?,
-                            "place_id": common::column::<Option<String>>(row, 10)?
+                            "conference_url": row.get::<_, Option<String>>(9)?,
+                            "location": row.get::<_, Option<String>>(10)?,
+                            "lat": row.get::<_, Option<f64>>(11)?,
+                            "lon": row.get::<_, Option<f64>>(12)?,
+                            "place_id": common::column::<Option<String>>(row, 13)?
                         }))
                     },
                 )
@@ -85,7 +91,10 @@ fn carry_metadata(snapshot: &Value, changes: &mut Value) {
         "title",
         "description",
         "url",
+        "conference_url",
         "location",
+        "lat",
+        "lon",
         "place_id",
         "timing",
         "zone",

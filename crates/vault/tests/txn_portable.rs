@@ -161,6 +161,7 @@ fn a_header_then_one_row_per_transaction_with_plain_decimal_amounts() {
         rows[0],
         [
             "Date",
+            "Value date",
             "Account",
             "Payee",
             "Description",
@@ -176,19 +177,19 @@ fn a_header_then_one_row_per_transaction_with_plain_decimal_amounts() {
         ]
     );
     assert_eq!(rows.len(), 5);
-    assert!(rows.iter().all(|r| r.len() == 13));
-    let by_payee = |payee: &str| rows.iter().find(|r| r[2] == payee).expect("a row").clone();
-    assert_eq!(by_payee("COFFEE")[5], "-12.34");
-    assert_eq!(by_payee("COFFEE")[6], "USD");
+    assert!(rows.iter().all(|r| r.len() == 14));
+    let by_payee = |payee: &str| rows.iter().find(|r| r[3] == payee).expect("a row").clone();
+    assert_eq!(by_payee("COFFEE")[6], "-12.34");
+    assert_eq!(by_payee("COFFEE")[7], "USD");
     assert_eq!(by_payee("COFFEE")[0], "2026-03-02");
-    assert_eq!(by_payee("COFFEE")[1], "Everyday");
-    assert_eq!(by_payee("COFFEE")[7], "posted");
-    assert_eq!(by_payee("PAYROLL")[5], "2500.00");
-    assert_eq!(by_payee("FEE")[5], "-0.05");
-    assert_eq!(by_payee("RAMEN")[5], "-1200");
-    assert_eq!(by_payee("RAMEN")[6], "JPY");
+    assert_eq!(by_payee("COFFEE")[2], "Everyday");
+    assert_eq!(by_payee("COFFEE")[8], "posted");
+    assert_eq!(by_payee("PAYROLL")[6], "2500.00");
+    assert_eq!(by_payee("FEE")[6], "-0.05");
+    assert_eq!(by_payee("RAMEN")[6], "-1200");
+    assert_eq!(by_payee("RAMEN")[7], "JPY");
     // Oldest first, as a statement reads.
-    assert_eq!(rows[1][2], "PAYROLL");
+    assert_eq!(rows[1][3], "PAYROLL");
 }
 
 #[test]
@@ -209,10 +210,10 @@ fn commas_quotes_and_line_breaks_are_quoted_and_survive_a_round_trip() {
     assert!(!text.replace("\r\n", "").contains('\r'));
     let rows = records(&text);
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[1][1], "Joint, \"main\"");
-    assert_eq!(rows[1][2], "Cafe \"Uno\", Main St");
-    assert_eq!(rows[1][8], "table for two\nlate bill, paid");
-    assert_eq!(rows[1][9], "1042");
+    assert_eq!(rows[1][2], "Joint, \"main\"");
+    assert_eq!(rows[1][3], "Cafe \"Uno\", Main St");
+    assert_eq!(rows[1][9], "table for two\nlate bill, paid");
+    assert_eq!(rows[1][10], "1042");
 }
 
 #[test]
@@ -231,9 +232,9 @@ fn the_members_name_is_the_payee_and_the_banks_words_stay_and_a_category_is_name
     );
     let (_, text) = w.file(json!({}));
     let rows = records(&text);
-    assert_eq!(rows[1][2], "Blue Bottle");
-    assert_eq!(rows[1][3], "SQ *BLUE BOTTLE 123");
-    assert_eq!(rows[1][4], "Coffee");
+    assert_eq!(rows[1][3], "Blue Bottle");
+    assert_eq!(rows[1][4], "SQ *BLUE BOTTLE 123");
+    assert_eq!(rows[1][5], "Coffee");
 }
 
 #[test]
@@ -266,14 +267,14 @@ fn a_hand_line_a_split_and_a_foreign_purchase_are_written_with_where_they_came_f
     );
     let (_, text) = w.file(json!({}));
     let rows = records(&text);
-    let bank = rows.iter().find(|r| r[2] == "BANK LINE").expect("a row");
-    assert_eq!(bank[12], "statement");
-    let row = rows.iter().find(|r| r[2] == "Costco").expect("a row");
-    assert_eq!(row[4], "Groceries; Clothes and household");
-    assert_eq!(row[5], "-10.00");
-    assert_eq!(row[8], "big shop, \"bulk\"");
+    let bank = rows.iter().find(|r| r[3] == "BANK LINE").expect("a row");
+    assert_eq!(bank[13], "statement");
+    let row = rows.iter().find(|r| r[3] == "Costco").expect("a row");
+    assert_eq!(row[5], "Food: Groceries; Shopping: Clothes and household");
+    assert_eq!(row[6], "-10.00");
+    assert_eq!(row[9], "big shop, \"bulk\"");
     assert_eq!(
-        (row[10].as_str(), row[11].as_str(), row[12].as_str()),
+        (row[11].as_str(), row[12].as_str(), row[13].as_str()),
         ("-9.00", "EUR", "hand")
     );
     // A trashed line is not in the file, a restored one is again.
@@ -308,7 +309,40 @@ fn one_transaction_is_named_for_its_payee_and_day_and_writes_nothing() {
     assert_eq!(out["count"], 1);
     let rows = records(&text);
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[1][5], "-25.99");
+    assert_eq!(rows[1][6], "-25.99");
     assert!(!text.contains("OTHER"));
     assert_eq!(w.writes(), before, "an export writes nothing");
+}
+
+#[test]
+fn value_date_check_number_and_category_hierarchy_export_cleanly() {
+    let w = World::new();
+    let account = w.account("Everyday", "USD");
+    let top = w.id("category.add", json!({ "title": "Misc" }));
+    let nested = w.id(
+        "category.add",
+        json!({ "title": "Specialty", "parent_id": top }),
+    );
+    w.id(
+        "txn.add",
+        json!({
+            "account_id": account,
+            "posted_on": "2026-09-02",
+            "value_date": "2026-09-01",
+            "amount_minor": -4500,
+            "title": "Landlord",
+            "check_number": "1088",
+            "splits": [
+                { "category_id": nested, "amount_minor": -3000 },
+                { "category_id": top, "amount_minor": -1500 }
+            ]
+        }),
+    );
+    let (_, text) = w.file(json!({}));
+    let rows = records(&text);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1][0], "2026-09-02");
+    assert_eq!(rows[1][1], "2026-09-01");
+    assert_eq!(rows[1][5], "Misc: Specialty; Misc");
+    assert_eq!(rows[1][10], "1088");
 }

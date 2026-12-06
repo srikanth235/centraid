@@ -23,7 +23,7 @@ use super::guests;
 use super::times::{
     Times, day_start, expand_series, moved_end, occurrence_at, resolve_times, row_of,
 };
-use super::{NewEvent, found, reminders_held};
+use super::{AttachmentIn, NewEvent, attachments_of, found, reminders_held};
 
 /// What the old half has that the new one starts from.
 struct Old {
@@ -31,17 +31,22 @@ struct Old {
     calendar: String,
     description: Option<String>,
     location: Option<String>,
+    lat: Option<f64>,
+    lon: Option<f64>,
     place_id: Option<String>,
     url: Option<String>,
+    conference_url: Option<String>,
     travel_min: Option<i64>,
     status: String,
     availability: String,
+    attachments: Vec<AttachmentIn>,
 }
 
 fn old_of(connection: &rusqlite::Connection, id: &str) -> Result<Old> {
+    let attachments = attachments_of(connection, id)?;
     Ok(connection.query_row(
-        "SELECT e.title, e.parent_id, v.description, v.location, v.place_id, v.url, v.travel_min,
-                v.status, v.availability
+        "SELECT e.title, e.parent_id, v.description, v.location, v.lat, v.lon, v.place_id,
+                v.url, v.conference_url, v.travel_min, v.status, v.availability
            FROM event v JOIN entity e ON e.id = v.id WHERE v.id = ?1",
         [crate::id::parse_id_bytes(id)?],
         |row| {
@@ -50,11 +55,15 @@ fn old_of(connection: &rusqlite::Connection, id: &str) -> Result<Old> {
                 calendar: crate::id::get_id(row, 1)?,
                 description: row.get(2)?,
                 location: row.get(3)?,
-                place_id: crate::id::get_opt_id(row, 4)?,
-                url: row.get(5)?,
-                travel_min: row.get(6)?,
-                status: row.get(7)?,
-                availability: row.get(8)?,
+                lat: row.get(4)?,
+                lon: row.get(5)?,
+                place_id: crate::id::get_opt_id(row, 6)?,
+                url: row.get(7)?,
+                conference_url: row.get(8)?,
+                travel_min: row.get(9)?,
+                status: row.get(10)?,
+                availability: row.get(11)?,
+                attachments: attachments.clone(),
             })
         },
     )?)
@@ -168,12 +177,21 @@ pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput
         Some(value) => value.clone(),
         None => was.clone(),
     };
-    let (description, location, place_id, url) = (
+    let (description, location, place_id, url, conference_url) = (
         text(&input.description, &old.description),
         text(&input.location, &old.location).map(|words| words.trim().to_owned()),
         text(&input.place_id, &old.place_id),
         text(&input.url, &old.url),
+        text(&input.conference_url, &old.conference_url).map(|words| words.trim().to_owned()),
     );
+    let (lat, lon) = match (input.lat, input.lon) {
+        (Some(lat), Some(lon)) => (lat, lon),
+        _ => (old.lat, old.lon),
+    };
+    let attachments = match &input.attachments {
+        Some(list) => list.clone().unwrap_or_default(),
+        None => old.attachments,
+    };
     let travel_min = match input.travel_min {
         Some(minutes) => minutes,
         None => old.travel_min,
@@ -193,8 +211,11 @@ pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput
             reminders: &leads,
             description: description.as_deref(),
             location: location.as_deref(),
+            lat,
+            lon,
             place_id: place_id.as_deref(),
             url: url.as_deref(),
+            conference_url: conference_url.as_deref(),
             travel_min,
             status: Some(input.status.as_deref().unwrap_or(&old.status)),
             busy: input.busy,
@@ -205,6 +226,7 @@ pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput
                     .or(input.busy.map(|busy| if busy { "busy" } else { "free" }))
                     .unwrap_or(&old.availability),
             ),
+            attachments: &attachments,
         },
     )?;
     let new_id_bytes = crate::id::parse_id_bytes(&new_id)?;

@@ -187,7 +187,17 @@ fn populate_every_blob_column(w: &World) {
             .unwrap_or_else(|error| panic!("{error}: {sql}"));
     };
     for label in [
-        "avatar", "doc", "doc2", "photo", "motion", "asset", "orig", "d-out", "thumb", "sealed",
+        "avatar",
+        "companion",
+        "doc",
+        "doc2",
+        "photo",
+        "motion",
+        "asset",
+        "orig",
+        "d-out",
+        "thumb",
+        "sealed",
     ] {
         c(format!(
             "INSERT INTO blob (hash, size) VALUES (X'{}', 1)",
@@ -225,9 +235,10 @@ fn populate_every_blob_column(w: &World) {
         })
         .expect("replaces");
     c(format!(
-        "UPDATE photo SET blob=X'{}',motion_blob=X'{}',effective_at={at_ms} WHERE id=X'{photo_hx}'",
+        "UPDATE photo SET blob=X'{}',motion_blob=X'{}',companion_blob=X'{}',companion_media_type='image/jpeg',effective_at={at_ms} WHERE id=X'{photo_hx}'",
         hash("photo"),
-        hash("motion")
+        hash("motion"),
+        hash("companion")
     ));
     c(format!(
         "INSERT INTO note_asset (id, note_id, blob, name, media_type, position)
@@ -1018,8 +1029,14 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("person", "role", Text::Found),
     ("person", "org", Text::Found),
     ("person", "met", Text::Found),
+    ("person", "prefix", Text::Found),
+    ("person", "middle", Text::Found),
+    ("person", "suffix", Text::Found),
+    ("person", "department", Text::Found),
+    ("person", "notes", Text::Found),
     ("person_org", "org", Text::Found),
     ("person_org", "role", Text::Found),
+    ("person_org", "department", Text::Found),
     ("person_date", "label", Text::Found),
     (
         "relation_inverse",
@@ -1039,17 +1056,23 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("event", "description", Text::Found),
     ("event", "location", Text::Found),
     ("event", "url", Text::Found),
+    ("event", "conference_url", Text::Found),
     ("event", "rule", Text::Not("an RFC 5545 rule")),
     ("event", "zone", Text::Not("a time zone name")),
+    ("event_attachment", "url", Text::Found),
+    ("event_attachment", "title", Text::Found),
+    ("event_attachment", "media_type", Text::Not("a MIME type")),
     ("event_guest", "address", Text::Found),
     ("event_guest", "name", Text::Found),
     ("occurrence", "title", Text::Found),
     ("occurrence", "description", Text::Found),
     ("occurrence", "location", Text::Found),
     ("occurrence", "url", Text::Found),
+    ("occurrence", "conference_url", Text::Found),
     ("occurrence", "zone", Text::Not("a time zone name")),
     ("task", "description", Text::Found),
     ("task", "url", Text::Found),
+    ("task", "location_name", Text::Found),
     ("task", "rule", Text::Not("an RFC 5545 rule")),
     ("task", "zone", Text::Not("a time zone name")),
     ("note", "body", Text::Found),
@@ -1089,6 +1112,7 @@ const TEXT: &[(&str, &str, Text)] = &[
         Text::Not("raw phone or import filename kept alongside entity.title"),
     ),
     ("photo", "media_type", Text::Not("a MIME type")),
+    ("photo", "companion_media_type", Text::Not("a MIME type")),
     ("photo", "burst", Text::Not("a group key the camera minted")),
     ("account", "currency", Text::Not("an ISO code")),
     ("txn", "original_currency", Text::Not("an ISO code")),
@@ -1167,6 +1191,7 @@ const TEXT: &[(&str, &str, Text)] = &[
         Text::Not("a signature algorithm name"),
     ),
     ("txn", "memo", Text::Found),
+    ("txn", "check_number", Text::Found),
     ("txn_split", "memo", Text::Found),
     ("revision", "body", Text::Found),
     (

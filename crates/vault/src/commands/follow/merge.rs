@@ -23,7 +23,7 @@ use super::{DOUBTED_AT_LEAST, Gone, Home, Match, OriginRow, SystemMap};
 fn is_blob_column(table: &str, column: &str) -> bool {
     matches!(
         (table, column),
-        ("photo", "blob" | "motion_blob")
+        ("photo", "blob" | "motion_blob" | "companion_blob")
             | ("document", "blob")
             | ("person", "avatar")
             | ("container", "cover")
@@ -37,6 +37,7 @@ fn is_instant_column(table: &str, column: &str) -> bool {
         ("reading", "at")
             | ("workout" | "touch", "starts" | "ends")
             | ("photo", "taken_at" | "effective_at")
+            | ("document", "file_created_at")
             | ("task", "done_at")
             | ("person", "last_touch_at")
             | ("locker_item", "last_used_at")

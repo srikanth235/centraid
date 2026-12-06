@@ -820,3 +820,423 @@ fn follow_files_sniffs_media_type_and_preserves_original_name() {
         Some("receipt.bin")
     );
 }
+
+#[test]
+fn camera_roll_supports_companion_blob_and_caption() {
+    let w = world("dpf_roll_companion_caption");
+    let store = w.vault().blobs().expect("store");
+    let companion_bytes = b"jpeg-companion-for-raw";
+    let companion_hash = store.put(companion_bytes).expect("put companion");
+    let other_companion = store.put(b"other-companion").expect("put other");
+
+    let tally = roll(
+        &w,
+        None,
+        false,
+        vec![
+            shot(
+                "RAW1",
+                "raw-primary",
+                json!({
+                    "media_type": "image/x-adobe-dng",
+                    "companion_blob": companion_hash,
+                    "companion_size": companion_bytes.len(),
+                    "companion_media_type": "image/jpeg",
+                    "caption": "  Mountain sunrise  "
+                }),
+            ),
+            shot(
+                "BAD_COMP",
+                "raw-bad",
+                json!({
+                    "media_type": "image/x-adobe-dng",
+                    "companion_blob": companion_hash
+                }),
+            ),
+        ],
+    );
+    assert_eq!(tally["added"], json!(1));
+    assert_eq!(tally["refused"], json!(1));
+
+    let raw_id = entity_of(&w, "RAW1");
+    assert_eq!(
+        w.one::<Option<String>>("SELECT companion_blob FROM photo WHERE id = ?1", &[&raw_id])
+            .as_deref(),
+        Some(companion_hash.as_str())
+    );
+    assert_eq!(
+        w.one::<Option<String>>(
+            "SELECT companion_media_type FROM photo WHERE id = ?1",
+            &[&raw_id]
+        )
+        .as_deref(),
+        Some("image/jpeg")
+    );
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&raw_id]),
+        "Mountain sunrise"
+    );
+
+    // companion_blob/media_type are fixed; caption updates title while untouched by member.
+    roll(
+        &w,
+        None,
+        false,
+        vec![shot(
+            "RAW1",
+            "raw-primary",
+            json!({
+                "media_type": "image/x-adobe-dng",
+                "companion_blob": other_companion,
+                "companion_size": b"other-companion".len(),
+                "companion_media_type": "image/heic",
+                "caption": "Alpine dawn"
+            }),
+        )],
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT companion_blob FROM photo WHERE id = ?1", &[&raw_id])
+            .as_deref(),
+        Some(companion_hash.as_str()),
+        "companion_blob is immutable"
+    );
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&raw_id]),
+        "Alpine dawn"
+    );
+
+    // Member edit of caption stands; take_stated restores phone's caption.
+    w.ok(
+        "entity.retitle",
+        json!({ "id": raw_id, "title": "My own caption" }),
+    );
+    roll(
+        &w,
+        None,
+        false,
+        vec![shot(
+            "RAW1",
+            "raw-primary",
+            json!({
+                "media_type": "image/x-adobe-dng",
+                "companion_blob": companion_hash,
+                "companion_media_type": "image/jpeg",
+                "caption": "Phone updated caption"
+            }),
+        )],
+    );
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&raw_id]),
+        "My own caption"
+    );
+    w.ok(
+        "follow.take_stated",
+        json!({ "entity": raw_id, "field": "title" }),
+    );
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&raw_id]),
+        "Phone updated caption"
+    );
+}
+
+#[test]
+fn camera_roll_merges_starred_hidden_and_albums_with_member_precedence() {
+    let w = world("dpf_roll_children");
+    roll(
+        &w,
+        None,
+        false,
+        vec![shot(
+            "P1",
+            "photo-children",
+            json!({
+                "starred": true,
+                "hidden": true,
+                "albums": ["Summer", "Trips"]
+            }),
+        )],
+    );
+    let id = entity_of(&w, "P1");
+    assert!(
+        w.one::<Option<String>>("SELECT starred_at FROM entity WHERE id = ?1", &[&id])
+            .is_some()
+    );
+    assert!(
+        w.one::<Option<String>>("SELECT archived_at FROM entity WHERE id = ?1", &[&id])
+            .is_some()
+    );
+    assert_eq!(
+        w.strings(
+            "SELECT e.title FROM edge x JOIN container c ON c.id = x.from_id JOIN entity e ON e.id = c.id
+              WHERE x.rel = 'contains' AND x.to_id = ?1 AND c.kind = 'album' AND e.deleted_at IS NULL
+              ORDER BY e.title",
+            &[&id]
+        ),
+        vec!["Summer", "Trips"]
+    );
+
+    // Member unstars, unhides, removes from Summer, and adds to Best.
+    w.ok("flag.clear", json!({ "id": id, "flag": "starred" }));
+    w.ok("flag.clear", json!({ "id": id, "flag": "archived" }));
+    let summer = w.one::<String>(
+        "SELECT c.id FROM container c JOIN entity e ON e.id = c.id WHERE c.kind = 'album' AND e.title = 'Summer'",
+        &[],
+    );
+    w.ok(
+        "edge.remove",
+        json!({ "from": summer, "rel": "contains", "to": id }),
+    );
+    let best = id_of(&w.ok(
+        "container.create",
+        json!({ "kind": "album", "title": "Best" }),
+    ));
+    w.ok(
+        "edge.add",
+        json!({ "from": best, "rel": "contains", "to": id }),
+    );
+
+    let diffs = w.vault().read(|c| differences(c, &id)).expect("diffs");
+    assert!(diffs.iter().any(|d| d.field == "starred"));
+    assert!(diffs.iter().any(|d| d.field == "hidden"));
+    let albums_diff = diffs
+        .iter()
+        .find(|d| d.field == "albums")
+        .expect("albums diff");
+    assert!(albums_diff.items.iter().any(|i| i.key == "summer"));
+    assert!(albums_diff.items.iter().any(|i| i.key == "best"));
+
+    // Next pass flips flags and drops Trips while adding Family; member's edits stand, Family is added.
+    roll(
+        &w,
+        None,
+        false,
+        vec![shot(
+            "P1",
+            "photo-children",
+            json!({
+                "starred": false,
+                "hidden": false,
+                "albums": ["Summer", "Family"]
+            }),
+        )],
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT starred_at FROM entity WHERE id = ?1", &[&id]),
+        None
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT archived_at FROM entity WHERE id = ?1", &[&id]),
+        None
+    );
+    assert_eq!(
+        w.strings(
+            "SELECT e.title FROM edge x JOIN container c ON c.id = x.from_id JOIN entity e ON e.id = c.id
+              WHERE x.rel = 'contains' AND x.to_id = ?1 AND c.kind = 'album' AND e.deleted_at IS NULL
+              ORDER BY e.title",
+            &[&id]
+        ),
+        vec!["Best", "Family"]
+    );
+
+    // take_stated per item ("summer") and whole ("albums").
+    w.ok(
+        "follow.take_stated",
+        json!({ "entity": id, "field": "albums", "item_key": "summer" }),
+    );
+    assert_eq!(
+        w.strings(
+            "SELECT e.title FROM edge x JOIN container c ON c.id = x.from_id JOIN entity e ON e.id = c.id
+              WHERE x.rel = 'contains' AND x.to_id = ?1 AND c.kind = 'album' AND e.deleted_at IS NULL
+              ORDER BY e.title",
+            &[&id]
+        ),
+        vec!["Best", "Family", "Summer"]
+    );
+    w.ok(
+        "follow.take_stated",
+        json!({ "entity": id, "field": "albums" }),
+    );
+    assert_eq!(
+        w.strings(
+            "SELECT e.title FROM edge x JOIN container c ON c.id = x.from_id JOIN entity e ON e.id = c.id
+              WHERE x.rel = 'contains' AND x.to_id = ?1 AND c.kind = 'album' AND e.deleted_at IS NULL
+              ORDER BY e.title",
+            &[&id]
+        ),
+        vec!["Family", "Summer"]
+    );
+}
+
+#[test]
+fn follow_files_syncs_file_created_at_folder_path_and_tags() {
+    let w = world("dpf_files_tier2");
+    let root = folder(&w, "Drive");
+    let store = w.vault().blobs().expect("store");
+    let raw = b"tax-pdf-bytes";
+    let blob = store.put(raw).expect("put");
+
+    let first = w.ok(
+        "follow.files",
+        json!({
+            "origin": { "ref": "/Drive", "label": "Drive", "fills": root, "device_id": "phone-a" },
+            "records": [{
+                "external_id": "/Drive/2025/Q1/w2.pdf",
+                "device_id": "phone-a",
+                "size": raw.len(),
+                "fields": {
+                    "title": "w2.pdf",
+                    "blob": blob,
+                    "media_type": "application/pdf",
+                    "file_created_at": "2024-01-15T12:00:00+02:00",
+                    "folder_path": "/2025//Q1/",
+                    "tags": ["Tax", "receipts"]
+                }
+            }],
+            "complete": true
+        }),
+    );
+    assert_eq!(first["added"], json!(1));
+    let doc_id = entity_of(&w, "/Drive/2025/Q1/w2.pdf");
+    assert_eq!(
+        w.one::<Option<String>>(
+            "SELECT file_created_at FROM document WHERE id = ?1",
+            &[&doc_id]
+        )
+        .as_deref(),
+        Some("2024-01-15T10:00:00.000Z")
+    );
+    let q1_id = w.one::<String>("SELECT parent_id FROM entity WHERE id = ?1", &[&doc_id]);
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&q1_id]),
+        "Q1"
+    );
+    let y2025_id = w.one::<String>("SELECT parent_id FROM entity WHERE id = ?1", &[&q1_id]);
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&y2025_id]),
+        "2025"
+    );
+    assert_eq!(
+        w.one::<String>("SELECT parent_id FROM entity WHERE id = ?1", &[&y2025_id]),
+        root
+    );
+    assert_eq!(
+        w.strings(
+            "SELECT e.title FROM edge x JOIN concept c ON c.id = x.to_id JOIN entity e ON e.id = c.id
+              WHERE x.from_id = ?1 AND x.rel = 'tagged' AND c.kind = 'tag' ORDER BY c.key",
+            &[&doc_id]
+        ),
+        vec!["receipts", "Tax"]
+    );
+    assert!(w.vault().read(|c| differences(c, &doc_id)).expect("diffs").is_empty());
+
+    // Canonical separator / case rescan is unchanged and leaves no differences.
+    let second = w.ok(
+        "follow.files",
+        json!({
+            "origin": { "ref": "/Drive", "label": "Drive", "fills": root, "device_id": "phone-a" },
+            "records": [{
+                "external_id": "/Drive/2025/Q1/w2.pdf",
+                "device_id": "phone-a",
+                "size": raw.len(),
+                "fields": {
+                    "title": "w2.pdf",
+                    "blob": blob,
+                    "media_type": "application/pdf",
+                    "file_created_at": "2024-01-15T10:00:00.000Z",
+                    "folder_path": "2025/Q1",
+                    "tags": ["tax", "Receipts"]
+                }
+            }],
+            "complete": true
+        }),
+    );
+    assert_eq!(second["unchanged"], json!(1));
+    assert!(w.vault().read(|c| differences(c, &doc_id)).expect("diffs").is_empty());
+
+    // Member moves doc outside fills, untags Tax, and adds Urgent.
+    w.ok("entity.move", json!({ "id": doc_id, "parent": null }));
+    w.ok("tag.remove", json!({ "id": doc_id, "label": "Tax" }));
+    w.ok("tag.add", json!({ "id": doc_id, "label": "Urgent" }));
+
+    let diffs = w.vault().read(|c| differences(c, &doc_id)).expect("diffs");
+    let fp_diff = diffs
+        .iter()
+        .find(|d| d.field == "folder_path")
+        .expect("folder_path diff");
+    assert_eq!(fp_diff.stated, json!("2025/Q1"));
+    assert_eq!(fp_diff.held, json!(null));
+    let tags_diff = diffs.iter().find(|d| d.field == "tags").expect("tags diff");
+    assert!(tags_diff.items.iter().any(|i| i.key == "tax"));
+    assert!(tags_diff.items.iter().any(|i| i.key == "urgent"));
+
+    // Next pass updates folder_path -> 2025/Q2, adds Archived tag, updates file_created_at.
+    w.ok(
+        "follow.files",
+        json!({
+            "origin": { "ref": "/Drive", "label": "Drive", "fills": root, "device_id": "phone-a" },
+            "records": [{
+                "external_id": "/Drive/2025/Q1/w2.pdf",
+                "device_id": "phone-a",
+                "size": raw.len(),
+                "fields": {
+                    "title": "w2.pdf",
+                    "blob": blob,
+                    "media_type": "application/pdf",
+                    "file_created_at": "2024-02-01T00:00:00Z",
+                    "folder_path": "2025/Q2",
+                    "tags": ["Tax", "receipts", "Archived"]
+                }
+            }],
+            "complete": true
+        }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT parent_id FROM entity WHERE id = ?1", &[&doc_id]),
+        None,
+        "member move outside fills stands"
+    );
+    assert_eq!(
+        w.one::<Option<String>>(
+            "SELECT file_created_at FROM document WHERE id = ?1",
+            &[&doc_id]
+        )
+        .as_deref(),
+        Some("2024-02-01T00:00:00.000Z")
+    );
+    assert_eq!(
+        w.strings(
+            "SELECT e.title FROM edge x JOIN concept c ON c.id = x.to_id JOIN entity e ON e.id = c.id
+              WHERE x.from_id = ?1 AND x.rel = 'tagged' AND c.kind = 'tag' ORDER BY c.key",
+            &[&doc_id]
+        ),
+        vec!["Archived", "receipts", "Urgent"]
+    );
+
+    // take_stated restores folder_path and tags.
+    w.ok(
+        "follow.take_stated",
+        json!({ "entity": doc_id, "field": "folder_path" }),
+    );
+    let q2_id = w.one::<String>("SELECT parent_id FROM entity WHERE id = ?1", &[&doc_id]);
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&q2_id]),
+        "Q2"
+    );
+    assert_eq!(
+        w.one::<String>("SELECT parent_id FROM entity WHERE id = ?1", &[&q2_id]),
+        y2025_id,
+        "reuses existing 2025 subfolder"
+    );
+    w.ok(
+        "follow.take_stated",
+        json!({ "entity": doc_id, "field": "tags" }),
+    );
+    assert_eq!(
+        w.strings(
+            "SELECT e.title FROM edge x JOIN concept c ON c.id = x.to_id JOIN entity e ON e.id = c.id
+              WHERE x.from_id = ?1 AND x.rel = 'tagged' AND c.kind = 'tag' ORDER BY c.key",
+            &[&doc_id]
+        ),
+        vec!["Archived", "receipts", "Tax"]
+    );
+}

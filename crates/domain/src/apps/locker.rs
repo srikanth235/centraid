@@ -13,6 +13,7 @@ pub struct LockerItemSummary {
     pub title: String,
     pub item_type: String,
     pub compromised: bool,
+    pub reprompt: bool,
     pub last_used_at: Option<String>,
     pub starred_at: Option<String>,
     pub at: String,
@@ -27,6 +28,7 @@ impl LockerItemSummary {
             title: row.get("title")?,
             item_type: row.get("item_type")?,
             compromised: row.get::<_, i64>("compromised")? != 0,
+            reprompt: row.get::<_, i64>("reprompt")? != 0,
             last_used_at: opt_instant(row, "last_used_at")?,
             starred_at: opt_instant(row, "starred_at")?,
             at: instant(row, "at")?,
@@ -42,6 +44,7 @@ pub struct LockerItemDetail {
     pub title: String,
     pub item_type: String,
     pub compromised: bool,
+    pub reprompt: bool,
     pub last_used_at: Option<String>,
     pub starred_at: Option<String>,
     pub arrived_via: Option<String>,
@@ -57,6 +60,7 @@ impl LockerItemDetail {
             title: row.get("title")?,
             item_type: row.get("item_type")?,
             compromised: row.get::<_, i64>("compromised")? != 0,
+            reprompt: row.get::<_, i64>("reprompt")? != 0,
             last_used_at: opt_instant(row, "last_used_at")?,
             starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
@@ -76,6 +80,7 @@ pub struct LockerFieldMeta {
     pub section: String,
     pub label: String,
     pub value_text: Option<String>,
+    pub match_mode: Option<String>,
     pub value_set_at: Option<String>,
     pub position: f64,
 }
@@ -90,6 +95,7 @@ impl LockerFieldMeta {
             section: row.get("section")?,
             label: row.get("label")?,
             value_text: row.get("value_text")?,
+            match_mode: row.get("match_mode")?,
             value_set_at: opt_instant(row, "value_set_at")?,
             position: row.get("position")?,
         })
@@ -152,7 +158,7 @@ pub const ITEMS: Read<LockerItemSummary> = read(
     ReadDecl {
         name: "locker.items",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, l.type AS item_type, l.compromised, l.last_used_at, \
+        sql: "SELECT e.id, e.title, l.type AS item_type, l.compromised, l.reprompt, l.last_used_at, \
                      e.starred_at, e.updated_at AS at, \
                      (SELECT f.value_text FROM locker_item_field f \
                        WHERE f.item_id = l.id AND f.field_key = 'username' LIMIT 1) AS username, \
@@ -175,7 +181,7 @@ pub const ITEMS_BY_TYPE: Read<LockerItemSummary> = read(
     ReadDecl {
         name: "locker.items_by_type",
         shape: Shape::PagedList,
-        sql: "SELECT l.id, e.title, l.type AS item_type, l.compromised, l.last_used_at, \
+        sql: "SELECT l.id, e.title, l.type AS item_type, l.compromised, l.reprompt, l.last_used_at, \
                      e.starred_at, e.updated_at AS at, \
                      (SELECT f.value_text FROM locker_item_field f \
                        WHERE f.item_id = l.id AND f.field_key = 'username' LIMIT 1) AS username, \
@@ -198,7 +204,7 @@ pub const STARRED: Read<LockerItemSummary> = read(
     ReadDecl {
         name: "locker.starred",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, l.type AS item_type, l.compromised, l.last_used_at, \
+        sql: "SELECT e.id, e.title, l.type AS item_type, l.compromised, l.reprompt, l.last_used_at, \
                      e.starred_at, e.starred_at AS at, \
                      (SELECT f.value_text FROM locker_item_field f \
                        WHERE f.item_id = l.id AND f.field_key = 'username' LIMIT 1) AS username, \
@@ -222,7 +228,7 @@ pub const ITEM_BY_ID: Read<LockerItemDetail> = read(
         name: "locker.item_by_id",
         shape: Shape::ByKey,
         sql: "SELECT locker_item.id, entity.title, locker_item.type AS item_type, \
-                     locker_item.compromised, locker_item.last_used_at, entity.starred_at, \
+                     locker_item.compromised, locker_item.reprompt, locker_item.last_used_at, entity.starred_at, \
                      entity.arrived_via, entity.arrived_label, entity.created_at, entity.updated_at \
               FROM locker_item JOIN entity ON entity.id = locker_item.id \
               WHERE locker_item.id = :id AND entity.deleted_at IS NULL",
@@ -240,7 +246,7 @@ pub const FIELDS_OF_ITEM: Read<LockerFieldMeta> = read(
     ReadDecl {
         name: "locker.fields_of_item",
         shape: Shape::BoundedChild,
-        sql: "SELECT f.id, f.item_id, f.field_key, f.kind, f.section, f.label, f.value_text, f.value_set_at, f.position \
+        sql: "SELECT f.id, f.item_id, f.field_key, f.kind, f.section, f.label, f.value_text, f.match_mode, f.value_set_at, f.position \
               FROM locker_item_field f JOIN entity e ON e.id = f.item_id \
               WHERE f.item_id = :item_id AND e.deleted_at IS NULL \
               ORDER BY f.position ASC, f.id ASC LIMIT 201",
@@ -299,7 +305,7 @@ pub const RECENTLY_USED: Read<LockerItemSummary> = read(
     ReadDecl {
         name: "locker.recently_used",
         shape: Shape::PagedList,
-        sql: "SELECT l.id, e.title, l.type AS item_type, l.compromised, l.last_used_at, \
+        sql: "SELECT l.id, e.title, l.type AS item_type, l.compromised, l.reprompt, l.last_used_at, \
                      e.starred_at, l.last_used_at AS at, \
                      (SELECT f.value_text FROM locker_item_field f \
                        WHERE f.item_id = l.id AND f.field_key = 'username' LIMIT 1) AS username, \

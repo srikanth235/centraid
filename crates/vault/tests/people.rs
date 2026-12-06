@@ -1135,3 +1135,120 @@ fn multi_org_relation_inverse_and_e164_phone_reach_key() {
         "mentee"
     );
 }
+
+#[test]
+fn social_im_points_tier2_person_fields_department_orgs_and_merge() {
+    let w = World::new("people_tier2");
+    assert_eq!(contact_point::reach_key("social", "@Alice_Dev"), "alice_dev");
+    assert_eq!(contact_point::reach_key("im", " @Bob:matrix.org "), "bob:matrix.org");
+
+    let a = id_of(
+        &w.ok(
+            "person.add",
+            json!({
+                "title": "Dr. Alice M. Smith Jr.",
+                "prefix": "Dr.",
+                "given": "Alice",
+                "middle": "Marie",
+                "family": "Smith",
+                "suffix": "Jr.",
+                "department": "Research",
+                "notes": "Met at conference"
+            }),
+        ),
+        "id",
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT prefix || '|' || middle || '|' || suffix || '|' || department || '|' || notes
+               FROM person WHERE id = ?1",
+            &[&a]
+        ),
+        "Dr.|Marie|Jr.|Research|Met at conference"
+    );
+
+    w.ok(
+        "person.save_contact_point",
+        json!({ "id": &a, "kind": "social", "value": "@alice", "label": "mastodon" }),
+    );
+    w.ok(
+        "person.save_contact_point",
+        json!({ "id": &a, "kind": "im", "value": "alice@chat.example", "label": "xmpp" }),
+    );
+    assert!(
+        w.refused(
+            "person.save_contact_point",
+            json!({ "id": &a, "kind": "social", "value": "a" })
+        )
+        .contains("valid handle")
+    );
+
+    let org_id = id_of(
+        &w.ok(
+            "person.add_org",
+            json!({ "id": &a, "org": "Lab", "role": "Lead", "department": "AI" }),
+        ),
+        "id",
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT department FROM person_org WHERE id = ?1", &[&org_id])
+            .as_deref(),
+        Some("AI")
+    );
+    w.ok(
+        "person.edit_org",
+        json!({ "id": &a, "org_id": &org_id, "department": "Systems", "expected_rev": 3 }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT department FROM person_org WHERE id = ?1", &[&org_id])
+            .as_deref(),
+        Some("Systems")
+    );
+
+    let b = id_of(
+        &w.ok(
+            "person.add",
+            json!({
+                "title": "Alice Clone",
+                "prefix": "Prof.",
+                "middle": "X.",
+                "suffix": "PhD",
+                "department": "Engineering",
+                "notes": "Other note"
+            }),
+        ),
+        "id",
+    );
+    w.ok(
+        "person.add_org",
+        json!({ "id": &b, "org": "Lab", "role": "Lead", "department": "Hardware" }),
+    );
+    w.ok("person.edit", json!({ "id": &a, "department": null }));
+    w.ok("person.merge", json!({ "from": &b, "into": &a }));
+    assert_eq!(
+        w.one::<String>(
+            "SELECT prefix || '|' || department || '|' || notes FROM person WHERE id = ?1",
+            &[&a]
+        ),
+        "Dr.|Engineering|Met at conference"
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM person_org WHERE person_id = ?1", &[&a]),
+        2
+    );
+
+    // Export/import vCard preserves prefix, middle, suffix.
+    let vcf_b64 = w.ok("person.export_vcf", json!({ "person_id": &a }))["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let vcf = String::from_utf8(
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, vcf_b64).unwrap(),
+    )
+    .unwrap();
+    let cards = centraid_vault::commands::person_portable::parse(&vcf);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].prefix.as_deref(), Some("Dr."));
+    assert_eq!(cards[0].middle.as_deref(), Some("Marie"));
+    assert_eq!(cards[0].suffix.as_deref(), Some("Jr."));
+}

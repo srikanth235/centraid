@@ -75,6 +75,7 @@ pub struct CsvProfile {
     pub skip_rows: usize,
     pub has_header: bool,
     pub date: usize,
+    pub value_date: Option<usize>,
     pub date_order: DateOrder,
     pub description: usize,
     pub memo: Option<usize>,
@@ -385,6 +386,7 @@ fn normalise_header(cell: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Role {
     Date(u8),
+    ValueDate,
     Amount,
     AmountIn(String),
     Debit,
@@ -424,6 +426,9 @@ fn header_role(raw: &str) -> Role {
     if has("date") {
         if has("due") || has("statement") {
             return Role::Other;
+        }
+        if n == "value date" || n == "effective date" {
+            return Role::ValueDate;
         }
         let rank = if contains("post") {
             3
@@ -483,7 +488,9 @@ fn is_blank(record: &kit_csv::Record) -> bool {
 fn find_header(records: &[kit_csv::Record]) -> Option<usize> {
     records.iter().take(50).position(|record| {
         let roles: Vec<Role> = record.cells.iter().map(|cell| header_role(cell)).collect();
-        let dated = roles.iter().any(|r| matches!(r, Role::Date(_)));
+        let dated = roles
+            .iter()
+            .any(|r| matches!(r, Role::Date(_) | Role::ValueDate));
         let moneyed = roles.iter().any(|r| {
             matches!(
                 r,
@@ -666,6 +673,7 @@ fn detect_profile(
         .filter(|&c| stats[c].fraction(stats[c].dates) >= 0.5)
         .filter_map(|c| match roles[c] {
             Role::Date(rank) => Some((rank, c)),
+            Role::ValueDate => Some((0, c)),
             _ => None,
         })
         .min_by_key(|&(rank, c)| (std::cmp::Reverse(rank), c))
@@ -673,9 +681,20 @@ fn detect_profile(
         .or_else(|| dated.first().copied())
         .ok_or(Refusal::NotAStatement)?;
     used[date_col] = true;
+    let value_date = (0..width).find(|&c| {
+        roles[c] == Role::ValueDate
+            && !used[c]
+            && stats[c].nonblank > 0
+            && stats[c].fraction(stats[c].dates) >= 0.5
+    });
+    if let Some(vc) = value_date {
+        used[vc] = true;
+    }
     let mut dated = dated;
-    if !dated.contains(&date_col) {
-        dated.push(date_col);
+    for c in [Some(date_col), value_date].into_iter().flatten() {
+        if !dated.contains(&c) {
+            dated.push(c);
+        }
     }
 
     // --- Date order over every dated column's cells: they share a format.
@@ -723,7 +742,10 @@ fn detect_profile(
             .filter(|&c| {
                 stats[c].is_numeric()
                     && !used[c]
-                    && !matches!(roles[c], Role::Check | Role::Balance | Role::Date(_))
+                    && !matches!(
+                        roles[c],
+                        Role::Check | Role::Balance | Role::Date(_) | Role::ValueDate
+                    )
             })
             .collect();
         let pair = if header_amount.is_none() {
@@ -827,6 +849,7 @@ fn detect_profile(
         skip_rows,
         has_header: header_at.is_some(),
         date: date_col,
+        value_date,
         date_order: order,
         description,
         memo,
@@ -940,6 +963,12 @@ fn read_row(
     }
     let posted_on = date::resolve(date::shape(printed), profile.date_order)
         .ok_or(RejectReason::UnreadableDate)?;
+    let value_date = profile.value_date.and_then(|at| {
+        let raw = cell(at);
+        (!raw.is_empty())
+            .then(|| date::resolve(date::shape(raw), profile.date_order))
+            .flatten()
+    });
     let (direction, magnitude) = match &profile.amounts {
         AmountSpec::Signed { amount } => signed(money_cell(cell(*amount), exponent)?, false)?,
         AmountSpec::Flip { amount } => signed(money_cell(cell(*amount), exponent)?, true)?,
@@ -991,6 +1020,7 @@ fn read_row(
     Ok(ImportRow {
         external_id,
         posted_on,
+        value_date,
         amount_minor: magnitude,
         direction,
         description,

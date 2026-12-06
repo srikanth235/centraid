@@ -17,6 +17,7 @@ pub struct DocRow {
     pub starred: bool,
     pub blob: String,
     pub media_type: String,
+    pub file_created_at: Option<String>,
     pub size: i64,
 }
 
@@ -30,6 +31,7 @@ impl DocRow {
             starred: row.get("starred")?,
             blob: blob_hash(row, "blob")?,
             media_type: row.get("media_type")?,
+            file_created_at: opt_instant(row, "file_created_at")?,
             size: row.get("size")?,
         })
     }
@@ -69,6 +71,7 @@ pub struct DocDetail {
     pub blob: String,
     pub media_type: String,
     pub original_name: Option<String>,
+    pub file_created_at: Option<String>,
     pub expires_on: Option<String>,
     pub size: i64,
     pub body_text: Option<String>,
@@ -88,6 +91,7 @@ impl DocDetail {
             blob: blob_hash(row, "blob")?,
             media_type: row.get("media_type")?,
             original_name: row.get("original_name")?,
+            file_created_at: opt_instant(row, "file_created_at")?,
             expires_on: row.get("expires_on")?,
             size: row.get("size")?,
             body_text: row.get("body_text")?,
@@ -147,7 +151,7 @@ pub const TOP_LEVEL: Read<DocRow> = read(
         name: "docs.top_level",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.parent_id IS NULL AND d.library_hidden = 0 AND e.deleted_at IS NULL \
                 AND (e.updated_at, e.id) < (:a, :b) \
@@ -166,7 +170,7 @@ pub const IN_FOLDER: Read<DocRow> = read(
         name: "docs.in_folder",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.parent_id = :folder AND e.kind = 'document' AND e.deleted_at IS NULL \
                 AND (e.updated_at, e.id) < (:a, :b) \
@@ -185,7 +189,7 @@ pub const STARRED: Read<DocRow> = read(
         name: "docs.starred",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.starred_at AS at, \
-                     1 AS starred, d.blob, d.media_type, b.size \
+                     1 AS starred, d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
                 AND d.library_hidden = 0 \
@@ -207,7 +211,7 @@ pub const LIBRARY: Read<DocRow> = read(
         name: "docs.library",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e INDEXED BY entity_by_updated \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
@@ -237,7 +241,7 @@ pub const LIBRARY_OLDEST: Read<DocRow> = read(
         name: "docs.library_oldest",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e INDEXED BY entity_by_updated \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
@@ -268,7 +272,7 @@ pub const LIBRARY_BY_TITLE: Read<DocRow> = read(
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.title AS title_key, e.created_at AS sort_key, \
                      e.parent_id, e.updated_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     d.blob, d.media_type, b.size \
+                     d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e INDEXED BY entity_by_title_nocase \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
@@ -303,7 +307,7 @@ pub const LIBRARY_BY_TITLE_DESC: Read<DocRow> = read(
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.title AS title_key, e.created_at AS sort_key, \
                      e.parent_id, e.updated_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     d.blob, d.media_type, b.size \
+                     d.blob, d.media_type, d.file_created_at, b.size \
               FROM entity e INDEXED BY entity_by_title_nocase \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
@@ -408,7 +412,8 @@ pub const BY_ID: Read<DocDetail> = read(
         shape: Shape::ByKey,
         sql: "SELECT entity.id, entity.title, entity.parent_id, entity.created_at, entity.updated_at, \
                      entity.starred_at IS NOT NULL AS starred, entity.arrived_via, entity.arrived_label, \
-                     document.blob, document.media_type, document.original_name, document.expires_on, blob.size, \
+                     document.blob, document.media_type, document.original_name, document.file_created_at, \
+                     document.expires_on, blob.size, \
                      (SELECT text FROM derivative WHERE blob = document.blob AND variant = 'text') AS body_text \
               FROM entity JOIN document ON document.id = entity.id JOIN blob ON blob.hash = document.blob \
               WHERE entity.id = :id AND entity.deleted_at IS NULL",

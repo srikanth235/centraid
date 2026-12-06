@@ -2,14 +2,14 @@
 //! one account, or one transaction (what a transaction page shares) as one CSV file (RFC 4180).
 //! Writes nothing.
 //!
-//! One row per transaction, newest last as the statement reads: the day, the account, the
-//! payee (the member's name for the line, else the bank's words), the bank's own words, the
-//! categories (a split line names each, in order), the amount as a plain decimal with its currency
-//! code (the account's) in the next column (money out is negative), the status, the memo (the
-//! member's, else the bank's), the check number, what a foreign purchase was charged and where the
-//! line came from (`statement` or `hand`). Lines in the trash, and the lines of a trashed account,
-//! are not in it. Fields holding a comma, a quote or a line break
-//! are quoted with the quote doubled; lines end in CRLF; the text is UTF-8.
+//! One row per transaction, newest last as the statement reads: the day, the value date, the
+//! account, the payee (the member's name for the line, else the bank's words), the bank's own
+//! words, the categories (a split line names each, in order, with parent group when nested), the
+//! amount as a plain decimal with its currency code (the account's) in the next column (money out
+//! is negative), the status, the memo (the member's, else the bank's), the check number, what a
+//! foreign purchase was charged and where the line came from (`statement` or `hand`). Lines in
+//! the trash, and the lines of a trashed account, are not in it. Fields holding a comma, a quote
+//! or a line break are quoted with the quote doubled; lines end in CRLF; the text is UTF-8.
 
 use rusqlite::Connection;
 use serde_json::Value as Json;
@@ -20,8 +20,9 @@ use crate::commands::{CommandCtx, CommandDefinition, Idempotency};
 use crate::error::Result;
 
 /// The header row.
-const HEADER: [&str; 13] = [
+const HEADER: [&str; 14] = [
     "Date",
+    "Value date",
     "Account",
     "Payee",
     "Description",
@@ -39,6 +40,7 @@ const HEADER: [&str; 13] = [
 /// One transaction as the file reads it.
 struct Line {
     day: String,
+    value_date: String,
     account: String,
     payee: String,
     bank: String,
@@ -84,18 +86,22 @@ fn decimal(minor: i64, currency: &str) -> String {
 
 fn lines(connection: &Connection, account: Option<&str>, one: Option<&str>) -> Result<Vec<Line>> {
     let mut statement = connection.prepare_cached(
-        "SELECT t.posted_on, a.title, e.title,
+        "SELECT t.posted_on, t.value_date, a.title, e.title,
                 (SELECT s.stated_title FROM source s
                   WHERE s.entity_id = t.id ORDER BY s.seen_at DESC, s.id LIMIT 1),
                 (SELECT group_concat(title, '; ') FROM
-                   (SELECT c.title FROM txn_split s JOIN entity c ON c.id = s.category_id
+                   (SELECT CASE WHEN p.title IS NOT NULL THEN p.title || ': ' || c.title ELSE c.title END AS title
+                      FROM txn_split s
+                      JOIN entity c ON c.id = s.category_id
+                      LEFT JOIN entity p ON p.id = c.parent_id AND p.deleted_at IS NULL
                      WHERE s.txn_id = t.id ORDER BY s.position)),
                 t.amount_minor, ac.currency, t.status,
                 COALESCE(t.memo,
                          (SELECT json_extract(s.stated, '$.line.memo') FROM source s
                            WHERE s.entity_id = t.id ORDER BY s.seen_at DESC, s.id LIMIT 1)),
-                (SELECT json_extract(s.stated, '$.line.check_number') FROM source s
-                  WHERE s.entity_id = t.id ORDER BY s.seen_at DESC, s.id LIMIT 1),
+                COALESCE(t.check_number,
+                         (SELECT json_extract(s.stated, '$.line.check_number') FROM source s
+                           WHERE s.entity_id = t.id ORDER BY s.seen_at DESC, s.id LIMIT 1)),
                 t.original_amount_minor, t.original_currency, t.entered
            FROM txn t
            JOIN entity e ON e.id = t.id
@@ -122,22 +128,23 @@ fn lines(connection: &Connection, account: Option<&str>, one: Option<&str>) -> R
                         _ => String::new(),
                     })
                 };
-                let payee: String = row.get(2)?;
-                let bank = said(3)?;
+                let payee: String = row.get(3)?;
+                let bank = said(4)?;
                 Ok(Line {
                     day: row.get(0)?,
-                    account: row.get(1)?,
+                    value_date: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    account: row.get(2)?,
                     bank: if bank.is_empty() { payee.clone() } else { bank },
                     payee,
-                    category: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                    amount_minor: row.get(5)?,
-                    currency: row.get(6)?,
-                    status: row.get(7)?,
-                    memo: said(8)?,
-                    check_number: said(9)?,
-                    original_minor: row.get(10)?,
-                    original_currency: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
-                    entered: row.get(12)?,
+                    category: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                    amount_minor: row.get(6)?,
+                    currency: row.get(7)?,
+                    status: row.get(8)?,
+                    memo: said(9)?,
+                    check_number: said(10)?,
+                    original_minor: row.get(11)?,
+                    original_currency: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
+                    entered: row.get(13)?,
                 })
             },
         )?
@@ -153,6 +160,7 @@ fn file(rows: &[Line]) -> String {
             .map(|minor| decimal(minor, &line.original_currency));
         text.push_str(&row(&[
             words(&line.day),
+            words(&line.value_date),
             words(&line.account),
             words(&line.payee),
             words(&line.bank),

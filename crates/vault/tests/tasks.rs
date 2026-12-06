@@ -1517,3 +1517,147 @@ fn the_words_the_code_reads_are_the_checks_the_file_holds() {
     );
     assert_eq!(words("due_timing"), set(&task::TIMINGS));
 }
+
+#[test]
+fn task_location_triggers_add_edit_complete_and_follow() {
+    let w = World::new("task_location");
+    assert!(
+        w.refused(
+            "task.add",
+            json!({ "title": "Bad", "location_lat": 37.7 })
+        )
+        .contains("latitude and longitude")
+    );
+    assert!(
+        w.refused(
+            "task.add",
+            json!({ "title": "Bad", "location_proximity": "enter" })
+        )
+        .contains("coordinates")
+    );
+    assert!(
+        w.refused(
+            "task.add",
+            json!({ "title": "Bad", "location_radius_m": 100.0 })
+        )
+        .contains("coordinates")
+    );
+
+    let id = task(
+        &w,
+        json!({
+            "title": "Pick up groceries",
+            "due": "2026-03-02",
+            "rule": "FREQ=WEEKLY",
+            "location_name": "  Corner Market ",
+            "location_lat": 37.7749,
+            "location_lon": -122.4194,
+            "location_radius_m": 150.0,
+            "location_proximity": "enter"
+        }),
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT location_name || '|' || location_proximity FROM task WHERE id = ?1",
+            &[&id]
+        ),
+        "Corner Market|enter"
+    );
+    assert_eq!(
+        w.one::<f64>("SELECT location_radius_m FROM task WHERE id = ?1", &[&id]),
+        150.0
+    );
+
+    // Repeating completion copies all 5 location_* columns onto the successor.
+    let done = w.ok("task.complete", json!({ "id": &id }));
+    let next_id = done["next_id"].as_str().expect("next_id");
+    assert_eq!(
+        w.one::<String>(
+            "SELECT location_name || '|' || location_proximity FROM task WHERE id = ?1",
+            &[next_id]
+        ),
+        "Corner Market|enter"
+    );
+    assert_eq!(
+        w.one::<f64>("SELECT location_lat FROM task WHERE id = ?1", &[next_id]),
+        37.7749
+    );
+
+    // Edit updates proximity, and clearing coords auto-clears radius and proximity.
+    w.ok(
+        "task.edit",
+        json!({ "id": next_id, "location_proximity": "leave", "location_radius_m": 200.0 }),
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT location_proximity FROM task WHERE id = ?1",
+            &[next_id]
+        ),
+        "leave"
+    );
+    w.ok(
+        "task.edit",
+        json!({ "id": next_id, "location_lat": null, "location_lon": null }),
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT (location_lat IS NULL) + (location_lon IS NULL) + (location_radius_m IS NULL) + (location_proximity IS NULL)
+               FROM task WHERE id = ?1",
+            &[next_id]
+        ),
+        4
+    );
+
+    // follow.reminders unpacks structured_location and validates geofence fields.
+    let list_id = w.container("task_list", "Phone Errands");
+    let follow_out = w.ok(
+        "follow.reminders",
+        json!({
+            "origin": { "ref": "rem:errands", "label": "Errands", "device_id": "phone-1", "fills": &list_id },
+            "complete": true,
+            "records": [
+                {
+                    "external_id": "r1",
+                    "device_id": "phone-1",
+                    "fields": {
+                        "title": "Drop off package",
+                        "structured_location": {
+                            "title": "Post Office",
+                            "lat": 40.7128,
+                            "lon": -74.0060,
+                            "radius_m": 100.0,
+                            "proximity": "leave"
+                        }
+                    }
+                },
+                {
+                    "external_id": "r2",
+                    "device_id": "phone-1",
+                    "fields": {
+                        "title": "Bad geofence",
+                        "location_proximity": "enter"
+                    }
+                }
+            ]
+        }),
+    );
+    assert_eq!(follow_out["added"], 1);
+    assert_eq!(follow_out["refused"], 1);
+    let followed_id: String = w.one(
+        "SELECT entity_id FROM source WHERE external_id = 'r1'",
+        &[],
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT location_name || '|' || location_proximity FROM task WHERE id = ?1",
+            &[&followed_id]
+        ),
+        "Post Office|leave"
+    );
+    assert!(
+        w.vault()
+            .read(|c| centraid_vault::commands::follow::differences(c, &followed_id))
+            .expect("diffs")
+            .is_empty()
+    );
+}

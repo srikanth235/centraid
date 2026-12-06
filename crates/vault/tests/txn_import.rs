@@ -394,3 +394,110 @@ fn malformed_layout_restore_refuses_before_trashing_imported_rows() {
         ","
     );
 }
+
+#[test]
+fn csv_detects_value_date_column_only_when_distinct_from_primary_date() {
+    use centraid_vault::commands::txn_import::{CsvOptions, read_csv};
+
+    let with_value = read_csv(
+        b"Date,Value date,Description,Amount\n2026-03-02,2026-03-01,Cafe,-4.20\n",
+        &CsvOptions::new("USD"),
+    )
+    .unwrap();
+    let profile = with_value.profile.as_ref().unwrap();
+    assert_eq!(profile.date, 0);
+    assert_eq!(profile.value_date, Some(1));
+    let (_, row) = with_value.readable().next().unwrap();
+    assert_eq!(row.posted_on, "2026-03-02");
+    assert_eq!(row.value_date.as_deref(), Some("2026-03-01"));
+
+    let effective_before_posted = read_csv(
+        b"Effective date,Posted date,Description,Amount\n2026-03-04,2026-03-05,Bakery,-8.50\n",
+        &CsvOptions::new("USD"),
+    )
+    .unwrap();
+    let profile = effective_before_posted.profile.as_ref().unwrap();
+    assert_eq!(profile.date, 1);
+    assert_eq!(profile.value_date, Some(0));
+    let (_, row) = effective_before_posted.readable().next().unwrap();
+    assert_eq!(row.posted_on, "2026-03-05");
+    assert_eq!(row.value_date.as_deref(), Some("2026-03-04"));
+
+    let only_value = read_csv(
+        b"Value date,Description,Amount\n2026-03-01,Cafe,-4.20\n",
+        &CsvOptions::new("USD"),
+    )
+    .unwrap();
+    let profile = only_value.profile.as_ref().unwrap();
+    assert_eq!(profile.date, 0);
+    assert_eq!(profile.value_date, None);
+    let (_, row) = only_value.readable().next().unwrap();
+    assert_eq!(row.posted_on, "2026-03-01");
+    assert_eq!(row.value_date, None);
+}
+
+#[test]
+fn txn_import_writes_check_number_and_value_date_and_validates_value_date() {
+    let w = World::new("statement-import-check-value-date");
+    let acc = account(&w);
+    let imported = w.ok(
+        "txn.import",
+        json!({
+            "account_id": acc,
+            "rows": [
+                {
+                    "external_id": "csv:chk-1",
+                    "posted_on": "2026-03-05",
+                    "value_date": "2026-03-03",
+                    "amount_minor": -1500,
+                    "description": "Rent Check",
+                    "check_number": " 1042 ",
+                    "source": "csv"
+                },
+                {
+                    "external_id": "csv:chk-blank",
+                    "posted_on": "2026-03-06",
+                    "value_date": null,
+                    "amount_minor": -500,
+                    "description": "Coffee",
+                    "check_number": "   ",
+                    "source": "csv"
+                }
+            ]
+        }),
+    );
+    let first_id = imported["created_ids"][0].as_str().unwrap();
+    let second_id = imported["created_ids"][1].as_str().unwrap();
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[first_id]),
+        Some("1042".to_owned())
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT value_date FROM txn WHERE id = ?1", &[first_id]),
+        Some("2026-03-03".to_owned())
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[second_id]),
+        None
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT value_date FROM txn WHERE id = ?1", &[second_id]),
+        None
+    );
+
+    let refused = w.refused(
+        "txn.import",
+        json!({
+            "account_id": acc,
+            "rows": [{
+                "external_id": "csv:bad-vd",
+                "posted_on": "2026-03-05",
+                "value_date": "2026-02-30",
+                "amount_minor": -100,
+                "description": "Bad",
+                "source": "csv"
+            }]
+        }),
+    );
+    assert!(refused.contains("value date"));
+}

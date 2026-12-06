@@ -61,7 +61,7 @@ pub fn reach_key(kind: &str, raw: &str) -> String {
                 digits
             }
         }
-        "handle" => value.trim_start_matches('@').to_lowercase(),
+        "handle" | "social" | "im" => value.trim_start_matches('@').to_lowercase(),
         // An address and a link: runs of whitespace fold to one space.
         _ => value
             .split_whitespace()
@@ -91,7 +91,7 @@ fn invalid(kind: &str, key: &str) -> Option<&'static str> {
             (!(7..=15).contains(&digits.len()) || !digits.chars().all(|c| c.is_ascii_digit()))
                 .then_some("enter a phone number with 7 to 15 digits")
         }
-        "handle" => {
+        "handle" | "social" | "im" => {
             let valid = (2..=100).contains(&key.chars().count())
                 && key
                     .chars()

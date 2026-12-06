@@ -2774,3 +2774,190 @@ fn d15_cross_app_rules_target_non_txn_entities_and_respect_enabled_flag() {
         1
     );
 }
+
+#[test]
+fn check_number_and_value_date_are_validated_edited_and_confirmed_like_memo() {
+    let w = world("check_number_and_value_date");
+    let id = account(&w, "Everyday");
+
+    assert!(
+        w.refused(
+            "txn.add",
+            json!({
+                "account_id": id,
+                "posted_on": "2026-03-05",
+                "value_date": "2026-02-30",
+                "amount_minor": -500
+            })
+        )
+        .contains("real date")
+    );
+
+    let line_id = w.ok(
+        "txn.add",
+        json!({
+            "account_id": id,
+            "posted_on": "2026-03-05",
+            "value_date": "2026-03-04",
+            "amount_minor": -1_200,
+            "title": "Rent",
+            "check_number": " 1042 "
+        }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[&line_id]),
+        Some("1042".to_owned())
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT value_date FROM txn WHERE id = ?1", &[&line_id]),
+        Some("2026-03-04".to_owned())
+    );
+
+    let blank_check = w.ok(
+        "txn.add",
+        json!({
+            "account_id": id,
+            "posted_on": "2026-03-05",
+            "amount_minor": -300,
+            "title": "Cash",
+            "check_number": "   "
+        }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[&blank_check]),
+        None
+    );
+
+    assert!(
+        w.refused(
+            "txn.edit",
+            json!({ "id": line_id, "value_date": "2026-02-29" })
+        )
+        .contains("real date")
+    );
+
+    let noop = w.ok(
+        "txn.edit",
+        json!({ "id": line_id, "check_number": "1042", "value_date": "2026-03-04" }),
+    );
+    assert_eq!(noop["changed"], false);
+
+    let updated = w.ok(
+        "txn.edit",
+        json!({ "id": line_id, "check_number": " 1043 ", "value_date": "2026-03-03" }),
+    );
+    assert_eq!(updated["changed"], true);
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[&line_id]),
+        Some("1043".to_owned())
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT value_date FROM txn WHERE id = ?1", &[&line_id]),
+        Some("2026-03-03".to_owned())
+    );
+
+    let cleared = w.ok(
+        "txn.edit",
+        json!({ "id": line_id, "check_number": "", "value_date": null }),
+    );
+    assert_eq!(cleared["changed"], true);
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[&line_id]),
+        None
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT value_date FROM txn WHERE id = ?1", &[&line_id]),
+        None
+    );
+
+    // confirm_match copies check_number and value_date from statement onto hand line only when missing.
+    let hand_blank = w.ok(
+        "txn.add",
+        json!({
+            "account_id": id,
+            "posted_on": "2026-04-01",
+            "amount_minor": -2_500,
+            "title": "Hand blank"
+        }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let hand_kept = w.ok(
+        "txn.add",
+        json!({
+            "account_id": id,
+            "posted_on": "2026-04-02",
+            "value_date": "2026-04-01",
+            "amount_minor": -3_500,
+            "title": "Hand kept",
+            "check_number": "777"
+        }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+
+    w.ok(
+        "follow.statement",
+        json!({
+            "origin": { "ref": id, "label": "Everyday", "fills": id },
+            "records": [
+                {
+                    "external_id": "csv:confirm-blank",
+                    "fields": {
+                        "title": "STMT BLANK",
+                        "posted_on": "2026-04-01",
+                        "value_date": "2026-03-31",
+                        "amount_minor": -2_500,
+                        "check_number": "501"
+                    }
+                },
+                {
+                    "external_id": "csv:confirm-kept",
+                    "fields": {
+                        "title": "STMT KEPT",
+                        "posted_on": "2026-04-02",
+                        "value_date": "2026-03-30",
+                        "amount_minor": -3_500,
+                        "check_number": "888"
+                    }
+                }
+            ]
+        }),
+    );
+    let stmt_blank = stated(&w, "csv:confirm-blank");
+    let stmt_kept = stated(&w, "csv:confirm-kept");
+
+    w.ok(
+        "txn.confirm_match",
+        json!({ "hand_id": hand_blank, "statement_id": stmt_blank }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[&hand_blank]),
+        Some("501".to_owned())
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT value_date FROM txn WHERE id = ?1", &[&hand_blank]),
+        Some("2026-03-31".to_owned())
+    );
+
+    w.ok(
+        "txn.confirm_match",
+        json!({ "hand_id": hand_kept, "statement_id": stmt_kept }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[&hand_kept]),
+        Some("777".to_owned())
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT value_date FROM txn WHERE id = ?1", &[&hand_kept]),
+        Some("2026-04-01".to_owned())
+    );
+}

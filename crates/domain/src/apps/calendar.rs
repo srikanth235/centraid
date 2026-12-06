@@ -42,7 +42,7 @@ impl EventSummary {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EventDetail {
     pub id: String,
     pub title: String,
@@ -55,7 +55,10 @@ pub struct EventDetail {
     pub status: String,
     pub busy: bool,
     pub location: Option<String>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
     pub url: Option<String>,
+    pub conference_url: Option<String>,
     pub travel_min: Option<i64>,
     pub description: Option<String>,
     pub starred_at: Option<String>,
@@ -67,7 +70,7 @@ pub struct EventDetail {
 /// One stored exception to a recurring event. Nullable fields stay nullable: a null here means
 /// the series value was not overridden, while the occurrence's stored title/location preserve an
 /// explicit empty value when the member cleared one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OccurrenceOverride {
     pub series_id: String,
     pub original_start: String,
@@ -80,7 +83,10 @@ pub struct OccurrenceOverride {
     pub title: Option<String>,
     pub description: Option<String>,
     pub url: Option<String>,
+    pub conference_url: Option<String>,
     pub location: Option<String>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
     pub place_id: Option<String>,
 }
 
@@ -98,7 +104,10 @@ impl OccurrenceOverride {
             title: row.get("title")?,
             description: row.get("description")?,
             url: row.get("url")?,
+            conference_url: row.get("conference_url")?,
             location: row.get("location")?,
+            lat: row.get("lat")?,
+            lon: row.get("lon")?,
             place_id: opt_id(row, "place_id")?,
         })
     }
@@ -118,13 +127,37 @@ impl EventDetail {
             status: row.get("status")?,
             busy: row.get::<_, i64>("busy")? != 0,
             location: row.get("location")?,
+            lat: row.get("lat")?,
+            lon: row.get("lon")?,
             url: row.get("url")?,
+            conference_url: row.get("conference_url")?,
             travel_min: row.get("travel_min")?,
             description: row.get("description")?,
             starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
             created_at: instant(row, "created_at")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttachmentRow {
+    pub id: String,
+    pub url: String,
+    pub title: Option<String>,
+    pub media_type: Option<String>,
+    pub position: f64,
+}
+
+impl AttachmentRow {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            url: row.get("url")?,
+            title: row.get("title")?,
+            media_type: row.get("media_type")?,
+            position: row.get("position")?,
         })
     }
 }
@@ -395,7 +428,7 @@ pub const OCCURRENCES_BY_SERIES: Read<OccurrenceOverride> = read(
         shape: Shape::PagedList,
         sql: "SELECT o.series_id, o.original_start, e.timing AS series_timing, o.cancelled, \
                      o.starts, o.ends, o.timing, o.zone, o.title, o.description, o.url, \
-                     o.location, o.place_id \
+                     o.conference_url, o.location, o.lat, o.lon, o.place_id \
               FROM occurrence o INDEXED BY sqlite_autoindex_occurrence_1 \
               JOIN event e ON e.id = o.series_id \
               WHERE o.series_id = :series_id AND o.original_start >= :low AND o.original_start < :high \
@@ -423,7 +456,8 @@ pub const OCCURRENCE_BY_KEY: Read<OccurrenceOverride> = read(
         sql: "SELECT occurrence.series_id, occurrence.original_start, event.timing AS series_timing, \
                      occurrence.cancelled, occurrence.starts, occurrence.ends, occurrence.timing, \
                      occurrence.zone, occurrence.title, occurrence.description, occurrence.url, \
-                     occurrence.location, occurrence.place_id \
+                     occurrence.conference_url, occurrence.location, occurrence.lat, \
+                     occurrence.lon, occurrence.place_id \
               FROM occurrence INDEXED BY sqlite_autoindex_occurrence_1 \
               JOIN event ON event.id = occurrence.series_id \
               WHERE occurrence.series_id = :series_id AND occurrence.original_start = :original_start",
@@ -447,7 +481,7 @@ pub const MOVED_OCCURRENCES: Read<OccurrenceOverride> = read(
         shape: Shape::PagedList,
         sql: "SELECT o.series_id, o.original_start, e.timing AS series_timing, o.cancelled, \
                      o.starts, o.ends, o.timing, o.zone, o.title, o.description, o.url, \
-                     o.location, o.place_id \
+                     o.conference_url, o.location, o.lat, o.lon, o.place_id \
               FROM occurrence o INDEXED BY occurrence_by_moved \
               JOIN event e ON e.id = o.series_id \
               WHERE o.starts >= :low AND o.starts < :high AND o.cancelled = 0 \
@@ -473,7 +507,8 @@ pub const BY_ID: Read<EventDetail> = read(
         sql: "SELECT event.id AS id, entity.title AS title, entity.parent_id AS calendar_id, \
                 event.starts AS starts, event.ends AS ends, event.timing AS timing, \
                 event.zone AS zone, event.rule AS rule, event.status AS status, \
-                event.busy AS busy, event.location AS location, event.url AS url, \
+                event.busy AS busy, event.location AS location, event.lat AS lat, \
+                event.lon AS lon, event.url AS url, event.conference_url AS conference_url, \
                 event.travel_min AS travel_min, \
                 event.description AS description, entity.starred_at AS starred_at, \
                 entity.arrived_via AS arrived_via, entity.arrived_label AS arrived_label, \
@@ -487,6 +522,23 @@ pub const BY_ID: Read<EventDetail> = read(
         cursor: &[],
     },
     EventDetail::of,
+);
+
+pub const ATTACHMENTS: Read<AttachmentRow> = read(
+    ReadDecl {
+        name: "calendar.attachments",
+        shape: Shape::BoundedChild,
+        sql: "SELECT id, url, title, media_type, position \
+              FROM event_attachment INDEXED BY event_attachment_by_event \
+              WHERE event_id = :event_id \
+              ORDER BY position ASC, id ASC LIMIT 101",
+        params: &[param("event_id", ParamTy::Id)],
+        reads: &["event_attachment"],
+        across: &[],
+        bound: 100,
+        cursor: &[],
+    },
+    AttachmentRow::of,
 );
 
 pub const GUESTS: Read<GuestRow> = read(
@@ -638,6 +690,7 @@ pub const READS: &[ReadDecl] = &[
     OCCURRENCE_BY_KEY.decl,
     MOVED_OCCURRENCES.decl,
     BY_ID.decl,
+    ATTACHMENTS.decl,
     GUESTS.decl,
     REMINDERS.decl,
     SNOOZE.decl,
