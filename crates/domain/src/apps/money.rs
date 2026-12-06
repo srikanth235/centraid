@@ -823,7 +823,7 @@ pub const BUDGET_STATE: Read<BudgetState> = read(
     ReadDecl {
         name: "money.budget_state",
         shape: Shape::ByKey,
-        sql: "SELECT amount_minor, carry FROM budget WHERE category_id = :category AND month = :month",
+        sql: "SELECT amount_minor, carry FROM budget WHERE category_id = :category AND month = :month AND currency = 'USD'",
         params: &[
             param("category", ParamTy::Id),
             param("month", ParamTy::Text),
@@ -1379,6 +1379,7 @@ pub const BUDGET_CONFLICTS: Read<BudgetConflict> = read(
               FROM budget source INDEXED BY sqlite_autoindex_budget_1 \
               JOIN budget destination ON destination.month = source.month \
                 AND destination.category_id = :destination \
+                AND destination.currency = source.currency \
               JOIN entity se ON se.id = source.category_id \
               JOIN entity de ON de.id = destination.category_id \
               WHERE source.category_id = :source AND source.month > :after_month \

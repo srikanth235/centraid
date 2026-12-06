@@ -608,7 +608,7 @@ fn editing_a_tasks_due_clears_its_snooze_and_saving_the_same_due_does_not() {
     // Cancelling and finishing end a snooze; reopening does not bring one back.
     snooze();
     w.sql(&format!(
-        "UPDATE task SET status = 'cancelled' WHERE id = '{t}'"
+        "UPDATE task SET status = 'cancelled', cancelled_at = '{AT}' WHERE id = '{t}'"
     ));
     assert_eq!(w.snoozes(), 0);
 }

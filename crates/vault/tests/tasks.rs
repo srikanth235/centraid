@@ -155,13 +155,31 @@ fn a_task_is_made_edited_completed_reopened_and_cancelled() {
     w.ok("task.reopen", json!({ "id": id }));
     assert_eq!(status(&w, &id), "open");
     assert_eq!(
-        w.one::<Option<String>>("SELECT done_at FROM task WHERE id = ?1", &[&id]),
-        None
+        w.one::<Option<String>>("SELECT done_at FROM task WHERE id = ?1", &[&id])
+            .as_deref(),
+        Some(at.as_str()),
+        "reopening preserves the prior done_at timestamp"
     );
     w.ok("task.cancel", json!({ "id": id }));
     assert_eq!(status(&w, &id), "cancelled");
+    assert!(
+        w.one::<Option<String>>("SELECT cancelled_at FROM task WHERE id = ?1", &[&id])
+            .is_some(),
+        "cancelling stamps cancelled_at"
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT done_at FROM task WHERE id = ?1", &[&id])
+            .as_deref(),
+        Some(at.as_str()),
+        "cancelling preserves any prior done_at"
+    );
     w.ok("task.reopen", json!({ "id": id }));
     assert_eq!(status(&w, &id), "open");
+    assert_eq!(
+        w.one::<Option<String>>("SELECT cancelled_at FROM task WHERE id = ?1", &[&id]),
+        None,
+        "reopening clears cancelled_at"
+    );
 }
 
 #[test]

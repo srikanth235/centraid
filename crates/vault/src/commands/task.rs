@@ -969,7 +969,7 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let series_bytes = crate::id::parse_opt_id_bytes(series.as_deref())?;
     connection.execute(
-        "UPDATE task SET status = 'done', done_at = ?2, series_id = ?3
+        "UPDATE task SET status = 'done', done_at = ?2, cancelled_at = NULL, series_id = ?3
           WHERE id = ?1",
         rusqlite::params![id_bytes, ctx.now_ms, series_bytes],
     )?;
@@ -1108,10 +1108,15 @@ fn complete_command(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 /// Close or reopen a task without a completion successor.
 fn settle(ctx: &CommandCtx<'_, '_>, status: &str) -> Result<Json> {
     let input: TaskIdInput = ctx.parse_input()?;
+    let cancelled_at = (status == "cancelled").then_some(ctx.now_ms);
     let changed = ctx.connection().execute(
-        "UPDATE task SET status = ?2, done_at = NULL
+        "UPDATE task SET status = ?2, cancelled_at = ?3
           WHERE id = ?1 AND status <> ?2",
-        rusqlite::params![crate::id::parse_id_bytes(&input.id)?, status],
+        rusqlite::params![
+            crate::id::parse_id_bytes(&input.id)?,
+            status,
+            cancelled_at,
+        ],
     )?;
     if changed > 0 {
         ctx.touch(&input.id)?;
@@ -1129,7 +1134,7 @@ fn reopen(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         crate::commands::entity::trash_one(ctx, next_id, &stamp, &mut Vec::new())?;
     }
     let changed = ctx.connection().execute(
-        "UPDATE task SET status = 'open', done_at = NULL WHERE id = ?1 AND status <> 'open'",
+        "UPDATE task SET status = 'open', cancelled_at = NULL WHERE id = ?1 AND status <> 'open'",
         [crate::id::parse_id_bytes(&input.id)?],
     )?;
     if changed > 0 {

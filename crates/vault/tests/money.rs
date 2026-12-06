@@ -636,7 +636,7 @@ fn a_hand_line_is_entered_edited_and_trashed_on_any_account_and_there_is_no_void
             Ok(())
         })
         .expect_err("a status of the closed set");
-    assert!(error.to_string().contains("CHECK"), "{error}");
+    assert!(error.to_string().contains("FOREIGN KEY"), "{error}");
     w.ok("entity.trash", json!({ "id": id }));
     w.ok("entity.restore", json!({ "id": id }));
     // A line on an account that is not there is refused with a sentence.
@@ -1725,13 +1725,13 @@ fn a_category_is_added_under_a_group() {
 #[test]
 fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_no_copy_of_others() {
     let w = world("budgets");
-    // A budget has no currency: the vault's is the one it is in.
+    // Multi-currency budgets add an ISO currency column defaulting to 'USD' while keeping `budget.set` simple until multi-currency budget UX wires it.
     assert_eq!(
         w.one::<i64>(
             "SELECT COUNT(*) FROM pragma_table_info('budget') WHERE name = 'currency'",
             &[]
         ),
-        0
+        1
     );
     let outcome = w.run(
         "budget.set",

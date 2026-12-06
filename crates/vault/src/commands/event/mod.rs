@@ -101,6 +101,8 @@ pub struct NewEvent<'a> {
     pub status: Option<&'a str>,
     /// Whether it blocks its time; it does when none is said.
     pub busy: Option<bool>,
+    /// Calendar availability (`busy`, `free`, or `tentative`). Overrides `busy` when set.
+    pub availability: Option<&'a str>,
 }
 
 /// Found an event: the entity (born in its calendar) and the kind row. Returns its id.
@@ -114,9 +116,13 @@ pub fn found(ctx: &CommandCtx<'_, '_>, event: &NewEvent<'_>) -> Result<String> {
         Some(id) => id.to_owned(),
         None => ctx.next_id(),
     };
+    let availability = event.availability.unwrap_or(match event.busy {
+        Some(false) => "free",
+        _ => "busy",
+    });
     ctx.insert_entity_in(&id, Kind::Event, title, Some(calendar))?;
     ctx.connection().execute(
-        "INSERT INTO event (id, starts, ends, timing, zone, rule, rule_supported, status, busy,
+        "INSERT INTO event (id, starts, ends, timing, zone, rule, rule_supported, status, availability,
                             location, place_id, url, description, travel_min)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         rusqlite::params![
@@ -128,7 +134,7 @@ pub fn found(ctx: &CommandCtx<'_, '_>, event: &NewEvent<'_>) -> Result<String> {
             event.rule,
             event.rule.is_none_or(|rule| rrule::inspect(rule).is_ok()),
             event.status.unwrap_or("confirmed"),
-            event.busy.unwrap_or(true),
+            availability,
             event.location,
             crate::id::parse_opt_id_bytes(event.place_id)?,
             event.url,

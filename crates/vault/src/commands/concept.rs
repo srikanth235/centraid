@@ -155,7 +155,8 @@ fn apply_budget_choices(
         "UPDATE budget SET category_id = ?2 \
           WHERE category_id = ?1 AND NOT EXISTS ( \
             SELECT 1 FROM budget destination \
-             WHERE destination.category_id = ?2 AND destination.month = budget.month)",
+             WHERE destination.category_id = ?2 AND destination.month = budget.month \
+               AND destination.currency = budget.currency)",
         rusqlite::params![source_bytes, destination_bytes],
     )?;
     for conflict in conflicts {

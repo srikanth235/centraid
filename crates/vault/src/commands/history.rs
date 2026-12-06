@@ -699,7 +699,7 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             ctx.connection().execute(
                 "INSERT INTO budget (category_id, month, amount_minor, carry)
                  VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(category_id, month) DO UPDATE SET
+                 ON CONFLICT(category_id, month, currency) DO UPDATE SET
                    amount_minor = excluded.amount_minor, carry = excluded.carry",
                 rusqlite::params![category_bytes, item.month, state.amount_minor, state.carry],
             )?;

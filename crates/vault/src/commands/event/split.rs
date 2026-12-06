@@ -35,13 +35,13 @@ struct Old {
     url: Option<String>,
     travel_min: Option<i64>,
     status: String,
-    busy: bool,
+    availability: String,
 }
 
 fn old_of(connection: &rusqlite::Connection, id: &str) -> Result<Old> {
     Ok(connection.query_row(
         "SELECT e.title, e.parent_id, v.description, v.location, v.place_id, v.url, v.travel_min,
-                v.status, v.busy
+                v.status, v.availability
            FROM event v JOIN entity e ON e.id = v.id WHERE v.id = ?1",
         [crate::id::parse_id_bytes(id)?],
         |row| {
@@ -54,7 +54,7 @@ fn old_of(connection: &rusqlite::Connection, id: &str) -> Result<Old> {
                 url: row.get(5)?,
                 travel_min: row.get(6)?,
                 status: row.get(7)?,
-                busy: row.get(8)?,
+                availability: row.get(8)?,
             })
         },
     )?)
@@ -197,7 +197,14 @@ pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput
             url: url.as_deref(),
             travel_min,
             status: Some(input.status.as_deref().unwrap_or(&old.status)),
-            busy: Some(input.busy.unwrap_or(old.busy)),
+            busy: input.busy,
+            availability: Some(
+                input
+                    .availability
+                    .as_deref()
+                    .or(input.busy.map(|busy| if busy { "busy" } else { "free" }))
+                    .unwrap_or(&old.availability),
+            ),
         },
     )?;
     let new_id_bytes = crate::id::parse_id_bytes(&new_id)?;

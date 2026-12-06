@@ -316,6 +316,7 @@ struct ProposeInput {
     travel_min: Option<i64>,
     status: Option<String>,
     busy: Option<bool>,
+    availability: Option<String>,
     reminders: Option<Vec<i64>>,
     guests: Option<Vec<GuestIn>>,
 }
@@ -344,6 +345,7 @@ fn propose(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             travel_min: input.travel_min,
             status: input.status.as_deref(),
             busy: input.busy,
+            availability: input.availability.as_deref(),
         },
     )?;
     crate::commands::arrival::record(ctx, &id, Kind::Event)?;
@@ -370,6 +372,7 @@ pub(super) struct EditInput {
     pub(super) url: Option<Option<String>>,
     pub(super) status: Option<String>,
     pub(super) busy: Option<bool>,
+    pub(super) availability: Option<String>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     pub(super) travel_min: Option<Option<i64>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
@@ -459,10 +462,13 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
             rusqlite::params![id_bytes, status],
         )?;
     }
-    if let Some(busy) = input.busy {
+    if let Some(availability) = input.availability.as_deref().or(input
+        .busy
+        .map(|busy| if busy { "busy" } else { "free" }))
+    {
         connection.execute(
-            "UPDATE event SET busy = ?2 WHERE id = ?1",
-            rusqlite::params![id_bytes, busy],
+            "UPDATE event SET availability = ?2 WHERE id = ?1",
+            rusqlite::params![id_bytes, availability],
         )?;
     }
     if let Some(travel_min) = input.travel_min {
@@ -783,6 +789,7 @@ const PROPOSE_SCHEMA: &str = concat!(
     r#",
     "status": { "type": "string", "enum": ["confirmed", "tentative", "cancelled"] },
     "busy": { "type": "boolean" },
+    "availability": { "type": "string", "enum": ["busy", "free", "tentative"] },
     "#,
     crate::commands::arrival::arrived_property!(),
     r#"
@@ -822,6 +829,7 @@ macro_rules! edit_schema {
             r#",
     "status": { "type": "string", "enum": ["confirmed", "tentative", "cancelled"] },
     "busy": { "type": "boolean" },
+    "availability": { "type": "string", "enum": ["busy", "free", "tentative"] },
     "expected_rev": { "type": "integer", "minimum": 0 }
   }
 }"#

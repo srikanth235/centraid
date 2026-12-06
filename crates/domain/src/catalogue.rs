@@ -867,6 +867,7 @@ pub const ACTIONS: &[ActionDecl] = &[
                     "picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics",
                 ]),
             ),
+            opt("availability", Ty::OneOf(&["busy", "free", "tentative"])),
             opt("busy", Ty::Bool),
             opt("calendar_id", Ty::Text),
             opt("description", Ty::NullableText),
@@ -911,6 +912,7 @@ pub const ACTIONS: &[ActionDecl] = &[
                     "picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics",
                 ]),
             ),
+            opt("availability", Ty::OneOf(&["busy", "free", "tentative"])),
             opt("busy", Ty::Bool),
             opt("calendar_id", Ty::Text),
             opt("description", Ty::NullableText),
@@ -979,6 +981,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "event.edit",
         &[
+            opt("availability", Ty::OneOf(&["busy", "free", "tentative"])),
             opt("busy", Ty::Bool),
             opt("description", Ty::NullableText),
             opt("ends", Ty::NullableText),
@@ -1039,6 +1042,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "split",
         "event.split",
         &[
+            opt("availability", Ty::OneOf(&["busy", "free", "tentative"])),
             opt("busy", Ty::Bool),
             opt("description", Ty::NullableText),
             opt("ends", Ty::NullableText),

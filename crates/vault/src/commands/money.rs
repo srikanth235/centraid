@@ -632,7 +632,7 @@ pub const POSTED_BETWEEN: &str = "SELECT COALESCE(SUM(t.amount_minor), 0)
 /// The statement behind [`spending_in_month`]: the month's lines by day, each line's parts by key.
 pub const SPENDING_OF_MONTH: &str =
     "SELECT a.currency, s.category_id, COALESCE(s.amount_minor, t.amount_minor)
-   FROM txn t
+   FROM txn t INDEXED BY txn_by_day
    CROSS JOIN entity e ON e.id = t.id
    CROSS JOIN account a ON a.id = t.account_id
    LEFT JOIN txn_split s ON s.txn_id = t.id
@@ -865,7 +865,7 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let changed = ctx.connection().execute(
         "INSERT INTO budget (category_id, month, amount_minor, carry)
          VALUES (?1, ?2, ?3, COALESCE(?4, 0))
-         ON CONFLICT (category_id, month) DO UPDATE SET
+         ON CONFLICT (category_id, month, currency) DO UPDATE SET
            amount_minor = excluded.amount_minor,
            carry = COALESCE(?4, budget.carry)
          WHERE budget.amount_minor IS NOT excluded.amount_minor
