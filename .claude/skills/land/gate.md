@@ -5,8 +5,8 @@ Run `cargo xtask gate --profile <local|pr|nightly|mobile-jvm>` before calling a 
 ## The profiles
 
 - `local`: `fmt`, `clippy`, `test`, `rules`, `doc-links`, then focused `restore-drill`, `registry`, `prompt-injection` and `model-record` suites. `test` narrows to affected crates and dependents; `cargo xtask test-plan` explains the selection. `CENTRAID_GATE_TESTS=all` widens it; `CENTRAID_GATE_BASE` names another base. Without nextest, the whole workspace runs.
-- `pr`: `fmt`, `clippy`, the whole workspace's tests and doctests, `rules`, `doc-links`, `buf`, `deny`, `ci-policy`, `release-build`, `sites`, `design`, `design-render`, `fault-door`. The workspace test already contains the focused local suites. Adapter bytes are verified before tests. `release-build` builds `centraid-core-ffi` and checks linked release outputs for debug-only loaders.
-- `nightly`: `pr` plus `backup-volume`, which runs the ignored volume tests and asserts counts and data.
+- `pr`: `fmt`, `clippy`, the whole workspace's tests and doctests, `rules`, `doc-links`, `buf`, `deny`, `ci-policy`, `sites`, `design`, `design-render`, `fault-door`. The workspace test already contains the focused local suites. Adapter bytes are verified before tests.
+- `nightly`: `pr` plus `release-build` (builds `centraid-core-ffi` and checks linked release outputs for debug-only loaders; also run on `main` pushes by `gate.yml` as `--profile nightly --lane release-build`) and `backup-volume`, which runs the ignored volume tests and asserts counts and data, and `backup-sim`, which runs `backup_sim`'s ignored full seed sweep (PRs run four fixed seeds).
 - `mobile-jvm`: builds `centraid-core-ffi`, runs `./gradlew mobileJvm`, then checks design drift. It does not compile Compose or run on a device; see [mobile](mobile.md).
 - `--lane <name>` selects one step; an unknown name fails.
 

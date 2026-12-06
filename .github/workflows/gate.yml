@@ -11,10 +11,15 @@ name: gate
 #                      (.github/actions/setup, `cargo-cache-save-pr`).
 #   engine             the on-device chat's llama.cpp build, too slow for the
 #                      `pr` profile (R-CHAT-10).
-#   ios                Swift 6 app/XCTest and the Rust simulator and unsigned device cores.
+#   ios                the Rust simulator and unsigned device cores, the Swift 6 app and its XCTest
+#                      unit tests, and the generic-device build. The accessibility audit UI tests
+#                      and the Reduce Motion pass are nightly.yml's `ios-ui` job, and also run on
+#                      `main` pushes (`ios-ui`, not a required check).
 #   android            the Compose shell compiled against the Android SDK, the Robolectric
 #                      unit tests, and opt-in Robolectric review captures from Rust Core Rooms.
 #                      It does not package the Android JNI libraries or run on a device.
+#   release-build      on `main` pushes only (a step of `gate`), not on pull requests: the
+#                      `release-build` step is in the `nightly` profile (crates/xtask/README.md).
 #   dependency-review  the PR's dependency diff, read through the API.
 #   pr-title           the squash subject, checked by `.githooks/commit-msg`.
 
@@ -35,8 +40,8 @@ jobs:
   # UIKit needs a real Apple SDK; Linux's JVM gate cannot compile the shell.
   ios:
     runs-on: macos-26
-    # Cold Apple SDK builds plus simulator, full accessibility tour, Reduce Motion,
-    # and generic-device verification can exceed the default 90-minute window.
+    # Cold Apple SDK builds plus simulator unit tests and generic-device verification
+    # can exceed the default 90-minute window.
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,7 +63,7 @@ jobs:
           export IPHONEOS_DEPLOYMENT_TARGET
           mobile/scripts/ios-core.sh aarch64-apple-ios-sim aarch64-apple-ios 2>&1 | tee target/ios-verification/rust-core.log
       - name: Compile Swift 6 app and run XCTest
-        run: bash mobile/scripts/verify-ios.sh
+        run: bash mobile/scripts/verify-ios.sh unit
       - name: Build unsigned iPhone app for a generic device
         if: ${{ !cancelled() && steps.ios_core.outcome == 'success' }}
         working-directory: mobile/iosApp
@@ -96,6 +101,44 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  # The accessibility audit UI tests and the Reduce Motion pass: `main` pushes only,
+  # and nightly.yml's `ios-ui` job runs the same script.
+  ios-ui:
+    if: github.event_name == 'push'
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select pinned Xcode (fail if unavailable)
+        run: bash mobile/scripts/select-xcode.sh
+      - uses: ./.github/actions/setup
+        with:
+          rust: "true"
+          rust-targets: aarch64-apple-ios-sim
+          cargo-cache: ios-simulator
+      - name: Install the native generators
+        run: brew install xcodegen protobuf swift-protobuf
+      - name: Build the simulator core with llama
+        run: |
+          set -euo pipefail
+          mkdir -p target/ios-verification
+          IPHONEOS_DEPLOYMENT_TARGET="$(cat mobile/ios-deployment-target)"
+          export IPHONEOS_DEPLOYMENT_TARGET
+          mobile/scripts/ios-core.sh aarch64-apple-ios-sim 2>&1 | tee target/ios-verification/rust-core.log
+      - name: Run the accessibility audit and Reduce Motion UI tests
+        run: bash mobile/scripts/verify-ios.sh ui
+      - name: Upload iOS UI evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ios-ui-verification
+          path: |
+            target/ios-verification/*.log
+            target/ios-verification/*.xcresult
+            target/ios-verification/screenshots/**
+          retention-days: 7
+          if-no-files-found: warn
+
   gate:
     runs-on: ubuntu-latest
     # A backstop against a hung job, not a performance budget: the gate does not
@@ -127,6 +170,10 @@ jobs:
       - name: Pre-commit hygiene over tracked files
         run: sh .githooks/pre-commit --all
       - run: cargo xtask gate --profile pr
+      # Too slow for a pull request; a `nightly` step, run here on `main` pushes as well.
+      - name: Release build of the core
+        if: github.event_name == 'push'
+        run: cargo xtask gate --profile nightly --lane release-build
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()
         with:

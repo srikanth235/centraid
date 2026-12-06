@@ -107,14 +107,15 @@ pub fn steps(profile: Profile) -> Vec<Step> {
         step("buf", run_buf),
         step("deny", run_deny),
         step("ci-policy", run_ci_policy),
-        step("release-build", run_release_build),
         step("sites", run_sites),
         step("design", run_design),
         step("design-render", run_design_render),
         step("fault-door", run_fault_door),
     ]);
     if profile == Profile::Nightly {
+        selected.push(step("release-build", run_release_build));
         selected.push(step("backup-volume", run_backup_volume));
+        selected.push(step("backup-sim", run_backup_sim));
     }
     selected
 }
@@ -481,6 +482,23 @@ fn run_backup_volume(ctx: &Ctx) -> Result<Outcome> {
             "--",
             "--ignored",
             "--test-threads=1",
+        ],
+    )
+}
+
+fn run_backup_sim(ctx: &Ctx) -> Result<Outcome> {
+    process(
+        ctx,
+        "backup-sim",
+        "cargo",
+        &[
+            "test",
+            "-p",
+            "centraid-vault",
+            "--test",
+            "backup_sim",
+            "--",
+            "--ignored",
         ],
     )
 }
@@ -1824,6 +1842,18 @@ INSTALL
     }
 
     #[test]
+    fn backup_sim_selects_only_the_nightly_step() {
+        let selected = select(Profile::Nightly, Some("backup-sim")).expect("sim lane");
+        assert_eq!(
+            selected.iter().map(|step| step.name).collect::<Vec<_>>(),
+            ["backup-sim"]
+        );
+        for profile in [Profile::Local, Profile::Pr, Profile::MobileJvm] {
+            assert!(select(profile, Some("backup-sim")).is_err());
+        }
+    }
+
+    #[test]
     fn backup_volume_selects_only_the_nightly_step() {
         let selected = select(Profile::Nightly, Some("backup-volume")).expect("volume lane");
         assert_eq!(
@@ -2082,6 +2112,17 @@ INSTALL
         assert!(pr.contains(&"design"), "{pr:?}");
         assert!(!pr.contains(&"emitters"), "{pr:?}");
         assert!(names(Profile::Nightly).contains(&"design"));
+    }
+
+    #[test]
+    fn release_build_is_a_nightly_step_and_not_a_pull_request_one() {
+        assert!(!names(Profile::Pr).contains(&"release-build"));
+        assert!(!names(Profile::Local).contains(&"release-build"));
+        let selected = select(Profile::Nightly, Some("release-build")).expect("nightly lane");
+        assert_eq!(
+            selected.iter().map(|step| step.name).collect::<Vec<_>>(),
+            ["release-build"]
+        );
     }
 
     #[test]
