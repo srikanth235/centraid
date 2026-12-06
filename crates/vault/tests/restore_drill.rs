@@ -239,30 +239,6 @@ fn check_my_backup_restores_into_scratch_and_removes_it() {
 }
 
 #[test]
-fn the_head_to_restore_is_the_greatest_epoch_generation_and_writes() {
-    use centraid_vault::backup::store::Head;
-    let head = |epoch, generation, writes| Head {
-        name: Name::from_bytes([epoch as u8; 32]),
-        prev: None,
-        taken_at_ms: 0,
-        epoch,
-        generation,
-        writes,
-        set_at_ms: 0,
-    };
-    let heads = vec![
-        ("a".to_owned(), head(1, 9, 100)),
-        ("b".to_owned(), head(2, 1, 5)),
-        ("c".to_owned(), head(2, 1, 7)),
-    ];
-    assert_eq!(
-        restore::pick_head(&heads).map(|(id, _)| id.as_str()),
-        Some("c")
-    );
-    assert!(restore::pick_head(&[]).is_none());
-}
-
-#[test]
 fn the_structural_check_still_judges_a_vault_file() {
     let rig = Rig::new("structural");
     rig.grow(5, "s");

@@ -13,7 +13,6 @@
 //! | [`zone`] | THE vault's zone, resolved in two tiers with v0's host-local third DELETED; the DST policy; all civil arithmetic |
 //! | [`rrule`] | ONE parser for every day-or-coarser RFC 5545 rule, three call shapes, a refused-never-dropped remainder, and the rule's structural [`shape`](rrule::shape) (its words are the core strings') |
 //! | `period` | the days an RFC 5545 rule selects in one period of its frequency: the `BYxxx` expand and limit, `BYSETPOS`, weeks under `WKST` (crate-private; the expander calls it) |
-//! | [`repeat`] | [`RepeatSpec`], the repeat editor's view of a rule, to and from RRULE text |
 //! | [`recurrence`] | the expander, the exception matcher, the next occurrence and the missed-period collapse |
 //! | [`occurrence`] | `original_start_local` — the ONE place the stored spelling appears (#996 R21, drift ONT-25) |
 //! | [`temporal`] | which of the four readings a temporal column is holding (#996 R21, drift ONT-31) |
@@ -50,7 +49,6 @@ pub mod civil;
 pub mod occurrence;
 pub(crate) mod period;
 pub mod recurrence;
-pub mod repeat;
 pub mod rrule;
 pub mod temporal;
 pub mod zone;
@@ -66,7 +64,6 @@ pub use recurrence::{
     RecurrenceAnchor, RecurrenceException, Semantics, apply_exceptions, collapse_missed, expand,
     next_occurrence, parse_instant_ms, shift_temporal,
 };
-pub use repeat::{MonthlyBasis, RepeatEnd, RepeatSpec, Weekday};
 pub use rrule::{
     DayRule, Freq, ParsedRrule, Refusal, RuleShape, ShapeEnd, Until, assert_supported,
     canonicalize, inspect, normalize, shape,

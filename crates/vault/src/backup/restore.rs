@@ -7,19 +7,12 @@ use std::sync::Mutex;
 use centraid_media::sealed::{self, BackupKeys, Name, PlaintextHash, RecordsRef};
 use rusqlite::OptionalExtension;
 
-use super::store::{Head, Store, StoreError};
+use super::store::{Store, StoreError};
 use super::tree::{self, BlobSetItem, Node, NodeSource, RANGE_BYTES, RangeBranch, Root};
 use super::{PlaneError, Result, invariant};
 use crate::migrations::{LADDER, Migration};
 
 const RANGE_BATCH_SIZE: usize = 64;
-
-#[must_use]
-pub fn pick_head(heads: &[(String, Head)]) -> Option<&(String, Head)> {
-    heads
-        .iter()
-        .max_by_key(|(_, h)| (h.epoch, h.generation, h.writes))
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum RestoreError {

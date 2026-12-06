@@ -597,6 +597,63 @@ impl Vault {
         Ok(vault)
     }
 
+    pub(crate) fn open_template_copy(
+        path: impl AsRef<Path>,
+        clock: Box<dyn Clock>,
+        ids: Box<dyn Ids>,
+    ) -> Result<Self> {
+        struct TemplateSnapshot {
+            vault_bytes: Vec<u8>,
+            index_bytes: Vec<u8>,
+        }
+        static EMPTY_TEMPLATE: std::sync::OnceLock<TemplateSnapshot> = std::sync::OnceLock::new();
+
+        let snap = EMPTY_TEMPLATE.get_or_init(|| {
+            let dir = centraid_ontology::scratch::scratch_dir();
+            std::fs::create_dir_all(&dir).expect("create template scratch dir");
+            let vault_path = dir.join("vault.db");
+            let vault = Self::create_with(
+                &vault_path,
+                Box::new(crate::clock::FixedClock::frozen()),
+                Box::new(crate::clock::SeededIds::new("template")),
+            )
+            .expect("create template vault");
+            let _ = vault
+                .connection()
+                .query_row("PRAGMA ix.wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+            vault.finish().expect("finish template vault");
+            let vault_bytes = std::fs::read(&vault_path).expect("read template vault bytes");
+            let index_bytes =
+                std::fs::read(index_file_path(&vault_path)).expect("read template index bytes");
+            let _ = std::fs::remove_dir_all(&dir);
+            TemplateSnapshot {
+                vault_bytes,
+                index_bytes,
+            }
+        });
+
+        let path = path.as_ref().to_path_buf();
+        if path.exists() {
+            return Err(VaultError::Invariant {
+                context: format!("{} already exists; open it instead", path.display()),
+            });
+        }
+        let index = index_file_path(&path);
+        std::fs::write(&path, &snap.vault_bytes)?;
+        std::fs::write(&index, &snap.index_bytes)?;
+
+        let connection = Connection::open(&path)?;
+        Self::apply_pragmas_mode(&connection, true)?;
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        let vault = Self::wrap_mode(connection, path, head_version(), clock, ids, None, true)?;
+        vault.connection().execute(
+            "ATTACH DATABASE ?1 AS ix",
+            [index.to_string_lossy().as_ref()],
+        )?;
+        let _ = vault.connection().pragma_update(Some("ix"), "synchronous", "OFF");
+        Ok(vault)
+    }
+
     /// Open an existing v1 vault, migrating it forward if it is behind.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         // See `create`: a seeded default restarts its sequence on every open.
@@ -858,12 +915,26 @@ impl Vault {
     /// that only take on an empty file, so they are stated once in
     /// [`Self::create_with`] where the statement can actually succeed.
     fn apply_pragmas(connection: &Connection) -> Result<()> {
+        Self::apply_pragmas_mode(connection, false)
+    }
+
+    fn apply_pragmas_mode(connection: &Connection, fast_test: bool) -> Result<()> {
         // DEFENSIVE: `sqlite_dbpage`, which the snapshot reads pages through (#1191 B11), is writable
         // by design, and a write to it skips every check SQLite makes. This is the one connection
         // that writes the vault, so a raw page write through it is refused at the engine.
         connection.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
-        for (name, value) in durability_pragmas(cfg!(target_vendor = "apple")) {
-            connection.pragma_update(None, name, value)?;
+        if fast_test {
+            connection.pragma_update(None, "journal_mode", "wal")?;
+            connection.pragma_update(None, "synchronous", "OFF")?;
+            connection.pragma_update(None, "secure_delete", "ON")?;
+            if cfg!(target_vendor = "apple") {
+                connection.pragma_update(None, "fullfsync", "OFF")?;
+                connection.pragma_update(None, "checkpoint_fullfsync", "OFF")?;
+            }
+        } else {
+            for (name, value) in durability_pragmas(cfg!(target_vendor = "apple")) {
+                connection.pragma_update(None, name, value)?;
+            }
         }
         connection.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT)?;
         // R5: the core owns checkpoints. Nothing folds the WAL into the file but the core, after
@@ -876,12 +947,24 @@ impl Vault {
     }
 
     fn wrap(
+        connection: Connection,
+        path: PathBuf,
+        schema_version: i64,
+        clock: Box<dyn Clock>,
+        ids: Box<dyn Ids>,
+        db_key: Option<[u8; 32]>,
+    ) -> Result<Self> {
+        Self::wrap_mode(connection, path, schema_version, clock, ids, db_key, false)
+    }
+
+    fn wrap_mode(
         mut connection: Connection,
         path: PathBuf,
         schema_version: i64,
         clock: Box<dyn Clock>,
         ids: Box<dyn Ids>,
         db_key: Option<[u8; 32]>,
+        fast_test: bool,
     ) -> Result<Self> {
         // ONE OPENER, ONE PRAGMA SET, ONE CONNECTION PER VAULT — and this is the
         // funnel all three meet in (#1029 §1). Every `Vault` in the process
@@ -893,7 +976,7 @@ impl Vault {
         // rather than served from a pool, and nothing else in the process
         // opens the file for writing. (The snapshot plane opens it READ-ONLY, on a reader of its
         // own, to read its pages without holding this one: `pagesource`.)
-        Self::apply_pragmas(&connection)?;
+        Self::apply_pragmas_mode(&connection, fast_test)?;
         crate::log::guard::install_without_rowid_census(&connection)?;
         // The lookup tables are fixed from here on: a migration ran on this connection before it
         // was wrapped, and nothing after it may write one (K2).

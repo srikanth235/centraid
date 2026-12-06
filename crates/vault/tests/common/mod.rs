@@ -402,8 +402,22 @@ pub struct Scratch {
 }
 
 impl Scratch {
-    /// A vault with the schema and nothing else.
+    /// A vault with the schema and nothing else (cloned from the fast template, zero `fsync`).
     pub fn empty(seed: &str) -> Result<Self> {
+        let dir = centraid_ontology::scratch::scratch_dir();
+        std::fs::create_dir_all(&dir)?;
+        let clock = Arc::new(FixedClock::frozen());
+        let vault = centraid_vault::testdoor::open_template_copy(
+            dir.join("vault.db"),
+            Box::new(Arc::clone(&clock)),
+            Box::new(SeededIds::new(seed)),
+        )?;
+        Ok(Self { dir, vault, clock })
+    }
+
+    /// A real on-disk vault founded through the production path (`synchronous = FULL`, `fsync`),
+    /// reserved for durability and pragma tests.
+    pub fn durable_founded(seed: &str) -> Result<Self> {
         let dir = centraid_ontology::scratch::scratch_dir();
         std::fs::create_dir_all(&dir)?;
         let clock = Arc::new(FixedClock::frozen());
@@ -412,6 +426,7 @@ impl Scratch {
             Box::new(Arc::clone(&clock)),
             Box::new(SeededIds::new(seed)),
         )?;
+        vault.found("Test", "Test Owner")?;
         Ok(Self { dir, vault, clock })
     }
 
@@ -442,7 +457,7 @@ impl Scratch {
         let store = centraid_blobs::ByteStore::open(file.with_extension("bytes"))
             .expect("a content store opens");
         let blobs = centraid_blobs::ContentBytes::new(store);
-        let vault = Vault::create_with(
+        let vault = centraid_vault::testdoor::open_template_copy(
             file,
             Box::new(Arc::clone(&clock)),
             Box::new(SeededIds::new(seed)),
@@ -472,7 +487,7 @@ impl Scratch {
                 .expect("the device state opens"),
         ));
         let blobs = centraid_blobs::ContentBytes::new(store).with_state(Arc::clone(&ledger));
-        let vault = Vault::create_with(
+        let vault = centraid_vault::testdoor::open_template_copy(
             file,
             Box::new(Arc::clone(&clock)),
             Box::new(SeededIds::new(seed)),

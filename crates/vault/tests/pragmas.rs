@@ -35,7 +35,7 @@ fn apple_targets_set_fullfsync() {
 #[cfg(target_vendor = "apple")]
 #[test]
 fn a_vault_on_an_apple_target_reads_fullfsync_on() {
-    let scratch = common::Scratch::founded("pragmas").expect("a vault");
+    let scratch = common::Scratch::durable_founded("pragmas").expect("a vault");
     for pragma in ["fullfsync", "checkpoint_fullfsync"] {
         let value: i64 = scratch
             .vault
@@ -50,7 +50,7 @@ fn a_vault_on_an_apple_target_reads_fullfsync_on() {
 /// On every target the real vault reads the cross-platform set.
 #[test]
 fn a_founded_vault_reads_the_pragmas_the_list_names() {
-    let scratch = common::Scratch::founded("pragmas-real").expect("a vault");
+    let scratch = common::Scratch::durable_founded("pragmas-real").expect("a vault");
     let sync: i64 = scratch
         .vault
         .read(|connection| Ok(connection.query_row("PRAGMA synchronous", [], |r| r.get(0))?))

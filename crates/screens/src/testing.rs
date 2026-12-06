@@ -214,7 +214,7 @@ impl Driver {
     ) -> Self {
         let dir = centraid_ontology::scratch::scratch_dir();
         std::fs::create_dir_all(&dir).expect("the scratch directory is made");
-        let config = CoreConfig::new(dir.join("vault.db"));
+        let config = CoreConfig::new(dir.join("vault.db")).for_fast_test();
         let config = if keyed {
             let words = ["abandon"; 23].join(" ") + " art";
             let seed = centraid_identity::RecoveryPhrase::parse(&words)

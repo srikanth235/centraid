@@ -37,6 +37,16 @@
 
 use rusqlite::Connection;
 
+/// Open a pre-founded template schema copy in test mode (`synchronous = OFF`, zero `fsync`),
+/// skipping DDL execution and initial index rebuild.
+pub fn open_template_copy(
+    path: impl AsRef<std::path::Path>,
+    clock: Box<dyn crate::Clock>,
+    ids: Box<dyn crate::Ids>,
+) -> crate::Result<crate::Vault> {
+    crate::Vault::open_template_copy(path, clock, ids)
+}
+
 /// How many `vault` rows a file holds: one once it is founded.
 ///
 /// A file with no such table answers **0** rather than failing: "this is not a

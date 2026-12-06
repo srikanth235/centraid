@@ -91,6 +91,9 @@ pub struct CoreConfig {
     /// relays); `Some(vec![])` disables Pkarr network access; `Some(relays)`
     /// targets only those relay URLs (used for deterministic offline tests).
     pub pkarr_relays: Option<Vec<String>>,
+    /// Test-only fast path: clone a cached schema image with `synchronous = OFF` instead of
+    /// executing baseline DDL and `fsync` on every scratch vault.
+    pub fast_test: bool,
 }
 
 /// The directory a shelf holds its vaults in, and the one debug hook it takes.
@@ -139,7 +142,15 @@ impl CoreConfig {
             shelf: None,
             without_vault: false,
             pkarr_relays: None,
+            fast_test: false,
         }
+    }
+
+    /// Use a cached template schema image with `synchronous = OFF` for fast isolated tests.
+    #[must_use]
+    pub fn for_fast_test(mut self) -> Self {
+        self.fast_test = true;
+        self
     }
 
     /// Override the Pkarr relay URLs used for short-code pairing and encrypted
