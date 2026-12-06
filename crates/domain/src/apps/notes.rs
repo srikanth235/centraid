@@ -50,6 +50,7 @@ pub struct NoteDetail {
     pub format: String,
     pub journal_on: Option<String>,
     pub mood: Option<String>,
+    pub properties: Option<String>,
 }
 
 impl NoteDetail {
@@ -67,6 +68,7 @@ impl NoteDetail {
             format: row.get("format")?,
             journal_on: row.get("journal_on")?,
             mood: row.get("mood")?,
+            properties: row.get("properties")?,
         })
     }
 }
@@ -314,7 +316,7 @@ pub const BY_ID: Read<NoteDetail> = read(
         shape: Shape::ByKey,
         sql: "SELECT entity.id, entity.title, entity.parent_id, entity.created_at, entity.updated_at, \
                      entity.starred_at IS NOT NULL AS starred, entity.arrived_via, entity.arrived_label, \
-                     note.body, note.format, note.journal_on, note.mood \
+                     note.body, note.format, note.journal_on, note.mood, note.properties \
               FROM entity JOIN note ON note.id = entity.id \
               WHERE entity.id = :id AND entity.deleted_at IS NULL",
         params: &[param("id", ParamTy::Id)],

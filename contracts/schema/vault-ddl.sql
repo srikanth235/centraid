@@ -901,6 +901,7 @@ CREATE TABLE note (
   sort_title    TEXT NOT NULL DEFAULT 'Untitled',
   -- O-18: a journal entry's mood, the member's own word; only an entry has one.
   mood          TEXT CHECK (mood IS NULL OR (length(trim(mood)) > 0 AND journal_on IS NOT NULL)),
+  properties    TEXT CHECK (properties IS NULL OR (json_valid(properties) AND json_type(properties) IS 'object')),
   import_key    TEXT CHECK (import_key IS NULL OR length(trim(import_key)) > 0),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (format, format_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION

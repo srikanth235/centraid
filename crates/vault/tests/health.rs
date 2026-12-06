@@ -1677,7 +1677,7 @@ fn apple_health_export_xml_streams_records_workouts_and_wake_day_sleep_idempoten
     );
     assert_eq!(first["readings_added"], 3);
     assert_eq!(first["workouts_added"], 1);
-    assert_eq!(first["measurements_written"], 2);
+    assert_eq!(first["measurements_written"], 3);
     assert_eq!(first["skipped_existing"], 0);
 
     let owner_id = owner(&w);
@@ -1705,6 +1705,13 @@ fn apple_health_export_xml_streams_records_workouts_and_wake_day_sleep_idempoten
     assert_eq!(
         w.one::<f64>(
             "SELECT value FROM measurement WHERE person_id = ?1 AND day = '2026-03-02' AND metric = 'sleep_min'",
+            &[&owner_id]
+        ),
+        450.0
+    );
+    assert_eq!(
+        w.one::<f64>(
+            "SELECT value FROM measurement WHERE person_id = ?1 AND day = '2026-03-02' AND metric = 'sleep_core_min'",
             &[&owner_id]
         ),
         450.0
@@ -1739,4 +1746,68 @@ fn apple_health_export_xml_streams_records_workouts_and_wake_day_sleep_idempoten
     assert_eq!(second["workouts_added"], 0);
     assert_eq!(second["measurements_written"], 0);
     assert_eq!(second["skipped_existing"], 4);
+}
+
+#[test]
+fn apple_health_imports_stage_1a_scalar_metrics_and_sleep_stages() {
+    let w = World::new("apple-health-stage1a");
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<HealthData locale="en_US">
+  <Record type="HKCategoryTypeIdentifierSleepAnalysis" startDate="2026-04-01 23:00:00 +0000" endDate="2026-04-02 01:00:00 +0000" value="HKCategoryValueSleepAnalysisInBed"/>
+  <Record type="HKCategoryTypeIdentifierSleepAnalysis" startDate="2026-04-02 00:00:00 +0000" endDate="2026-04-02 01:30:00 +0000" value="HKCategoryValueSleepAnalysisAsleepDeep"/>
+  <Record type="HKCategoryTypeIdentifierSleepAnalysis" startDate="2026-04-02 01:30:00 +0000" endDate="2026-04-02 02:30:00 +0000" value="HKCategoryValueSleepAnalysisAsleepREM"/>
+  <Record type="HKCategoryTypeIdentifierSleepAnalysis" startDate="2026-04-02 02:30:00 +0000" endDate="2026-04-02 02:45:00 +0000" value="HKCategoryValueSleepAnalysisAwake"/>
+  <Record type="HKCategoryTypeIdentifierAppleStandHour" startDate="2026-04-02 09:00:00 +0000" endDate="2026-04-02 10:00:00 +0000" value="HKCategoryValueAppleStandHourStood"/>
+  <Record type="HKCategoryTypeIdentifierAppleStandHour" startDate="2026-04-02 10:00:00 +0000" endDate="2026-04-02 11:00:00 +0000" value="HKCategoryValueAppleStandHourIdle"/>
+  <Record type="HKQuantityTypeIdentifierFlightsClimbed" unit="count" startDate="2026-04-02 11:00:00 +0000" endDate="2026-04-02 11:10:00 +0000" value="7"/>
+  <Record type="HKQuantityTypeIdentifierDistanceWalkingRunning" unit="km" startDate="2026-04-02 12:00:00 +0000" endDate="2026-04-02 12:30:00 +0000" value="2.5"/>
+  <Record type="HKQuantityTypeIdentifierBasalEnergyBurned" unit="kcal" startDate="2026-04-02 12:00:00 +0000" endDate="2026-04-02 13:00:00 +0000" value="1500"/>
+  <Record type="HKQuantityTypeIdentifierHeartRateVariabilitySDNN" unit="ms" startDate="2026-04-02 06:00:00 +0000" endDate="2026-04-02 06:01:00 +0000" value="54.2"/>
+  <Record type="HKQuantityTypeIdentifierOxygenSaturation" unit="%" startDate="2026-04-02 06:02:00 +0000" endDate="2026-04-02 06:02:00 +0000" value="0.98"/>
+  <Record type="HKQuantityTypeIdentifierRespiratoryRate" unit="count/min" startDate="2026-04-02 06:03:00 +0000" endDate="2026-04-02 06:03:00 +0000" value="15.5"/>
+  <Record type="HKQuantityTypeIdentifierVO2Max" unit="mL/kg·min" startDate="2026-04-02 06:04:00 +0000" endDate="2026-04-02 06:04:00 +0000" value="44.8"/>
+  <Record type="HKQuantityTypeIdentifierHeight" unit="m" startDate="2026-04-02 06:05:00 +0000" endDate="2026-04-02 06:05:00 +0000" value="1.78"/>
+  <Record type="HKQuantityTypeIdentifierBodyMassIndex" unit="count" startDate="2026-04-02 06:06:00 +0000" endDate="2026-04-02 06:06:00 +0000" value="22.4"/>
+  <Record type="HKQuantityTypeIdentifierBodyFatPercentage" unit="%" startDate="2026-04-02 06:07:00 +0000" endDate="2026-04-02 06:07:00 +0000" value="0.185"/>
+  <Record type="HKQuantityTypeIdentifierLeanBodyMass" unit="kg" startDate="2026-04-02 06:08:00 +0000" endDate="2026-04-02 06:08:00 +0000" value="58.1"/>
+</HealthData>"#;
+
+    let res = w.ok("health.import_apple_xml", json!({ "xml": xml }));
+    assert_eq!(res["readings_added"], 8);
+    assert_eq!(res["measurements_written"], 9);
+
+    let owner_id = owner(&w);
+    for (metric, expected) in [
+        ("sleep_min", 150.0),
+        ("sleep_deep_min", 90.0),
+        ("sleep_rem_min", 60.0),
+        ("sleep_awake_min", 15.0),
+        ("sleep_in_bed_min", 120.0),
+        ("stand_hours", 1.0),
+        ("flights_climbed", 7.0),
+        ("distance_walk_run_m", 2500.0),
+        ("basal_energy_kcal", 1500.0),
+    ] {
+        let got: f64 = w.one(
+            "SELECT value FROM measurement WHERE person_id = ?1 AND day = '2026-04-02' AND metric = ?2",
+            &[&owner_id, metric],
+        );
+        assert!((got - expected).abs() < 1e-4, "{metric}: {got}");
+    }
+    for (metric, expected) in [
+        ("hrv_sdnn_ms", 54.2),
+        ("spo2_pct", 98.0),
+        ("respiratory_rate_bpm", 15.5),
+        ("vo2_max", 44.8),
+        ("height_cm", 178.0),
+        ("bmi", 22.4),
+        ("body_fat_pct", 18.5),
+        ("lean_body_mass_kg", 58.1),
+    ] {
+        let got: f64 = w.one(
+            "SELECT value FROM reading WHERE person_id = ?1 AND metric = ?2",
+            &[&owner_id, metric],
+        );
+        assert!((got - expected).abs() < 1e-4, "{metric}: {got}");
+    }
 }

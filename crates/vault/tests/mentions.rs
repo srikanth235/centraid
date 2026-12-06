@@ -547,3 +547,44 @@ fn hand_typed_wikilink_is_pinned_when_target_is_renamed_without_touching_note() 
     assert_eq!(rows(&w, &note)[0].2.as_deref(), Some(alex.as_str()));
     assert_eq!(rows(&w, &note)[0].3.as_deref(), Some(alex.as_str()));
 }
+
+#[test]
+fn wikilink_aliases_anchors_and_embeds_resolve_and_unlink_cleanly() {
+    let w = World::new("mention_alias_anchor_embed");
+    let hotel = id_of(
+        &w.ok("note.create", json!({ "title": "Hotel", "body": "" })),
+        "id",
+    );
+    let plan = id_of(
+        &w.ok("note.create", json!({ "title": "Plan", "body": "" })),
+        "id",
+    );
+    let note = id_of(
+        &w.ok(
+            "note.create",
+            json!({
+                "title": "Trip",
+                "body": "Stay at [[Hotel|the hotel]], check [[Plan#Day 1]], and ![[Hotel#Map|hotel map]]."
+            }),
+        ),
+        "id",
+    );
+    let links = rows(&w, &note);
+    assert_eq!(links.len(), 3);
+    assert_eq!(links[0].1, "Hotel");
+    assert_eq!(links[0].2.as_deref(), Some(hotel.as_str()));
+    assert_eq!(links[1].1, "Plan");
+    assert_eq!(links[1].2.as_deref(), Some(plan.as_str()));
+    assert_eq!(links[2].1, "Hotel");
+    assert_eq!(links[2].2.as_deref(), Some(hotel.as_str()));
+
+    w.ok(
+        "link.remove_mention",
+        json!({ "source": &note, "target": &hotel }),
+    );
+    let body: String = w.one("SELECT body FROM note WHERE id = ?1", &[&note]);
+    assert_eq!(
+        body,
+        "Stay at the hotel, check [[Plan#Day 1]], and hotel map."
+    );
+}

@@ -201,6 +201,17 @@ fn pinnable(connection: &Connection, target: &[u8]) -> Result<bool> {
 /// unclosed `[[` is skipped rather than swallowing what follows it, and when a second `[[` opens
 /// before the first closes the second is the link. Titles are trimmed; `[[Plan]]` and `[[ plan ]]`
 /// are two occurrences of one title, and both are kept (a text may name a thing twice).
+fn parse_wikilink(inner: &str) -> (&str, Option<&str>) {
+    let (before_pipe, alias) = inner.split_once('|').map_or((inner, None), |(left, right)| {
+        (left, Some(right.trim()).filter(|s| !s.is_empty()))
+    });
+    let target = before_pipe
+        .split_once('#')
+        .map_or(before_pipe, |(left, _)| left)
+        .trim();
+    (target, alias)
+}
+
 #[must_use]
 pub fn wikilinks(body: &str) -> Vec<String> {
     let mut titles: Vec<String> = Vec::new();
@@ -217,7 +228,7 @@ pub fn wikilinks(body: &str) -> Vec<String> {
                 rest = &rest[open + 2 + reopened..];
                 continue;
             }
-            let title = inner.trim();
+            let (title, _) = parse_wikilink(inner);
             if !title.is_empty() {
                 titles.push(title.to_owned());
             }
@@ -227,8 +238,9 @@ pub fn wikilinks(body: &str) -> Vec<String> {
     titles
 }
 
-/// `body` with every `[[title]]` whose trimmed title is in `titles` written as the plain title.
-/// The scan is [`wikilinks`]'s, so what it unlinks is exactly what a mention row was made from.
+/// `body` with every `[[title]]` (or `[[title|alias]]`, `[[title#anchor]]`, `![[title]]`) whose
+/// trimmed target is in `titles` written as its alias or plain title. The scan is
+/// [`wikilinks`]'s, so what it unlinks is exactly what a mention row was made from.
 fn unwikilink(body: &str, titles: &HashSet<String>) -> String {
     let mut out = String::with_capacity(body.len());
     for line in body.split_inclusive('\n') {
@@ -249,10 +261,11 @@ fn unwikilink(body: &str, titles: &HashSet<String>) -> String {
                 rest = &rest[open + 2 + reopened..];
                 continue;
             }
-            let title = inner.trim();
+            let (title, alias) = parse_wikilink(inner);
             if !title.is_empty() && titles.contains(title) {
-                out.push_str(&rest[..open]);
-                out.push_str(title);
+                let bang = usize::from(rest[..open].ends_with('!'));
+                out.push_str(&rest[..open - bang]);
+                out.push_str(alias.unwrap_or(title));
             } else {
                 out.push_str(&rest[..open + 2 + close + 2]);
             }

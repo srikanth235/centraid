@@ -1338,6 +1338,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("journal_on", Ty::NullableText),
             opt("mood", Ty::NullableText),
             opt("notebook_id", Ty::NullableText),
+            opt("properties", Ty::Object),
             req("title", Ty::Text),
         ],
     )
@@ -1361,6 +1362,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("id", Ty::Text),
             opt("journal_on", Ty::NullableText),
             opt("mood", Ty::NullableText),
+            opt("properties", Ty::Object),
             opt("title", Ty::Text),
         ],
     )

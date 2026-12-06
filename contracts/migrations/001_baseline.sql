@@ -1080,6 +1080,7 @@ CREATE TABLE note (
   sort_title    TEXT NOT NULL DEFAULT 'Untitled',
   -- O-18: a journal entry's mood, the member's own word; only an entry has one.
   mood          TEXT CHECK (mood IS NULL OR (length(trim(mood)) > 0 AND journal_on IS NOT NULL)),
+  properties    TEXT CHECK (properties IS NULL OR (json_valid(properties) AND json_type(properties) IS 'object')),
   import_key    TEXT CHECK (import_key IS NULL OR length(trim(import_key)) > 0),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (format, format_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
@@ -1666,17 +1667,34 @@ INSERT INTO relation_inverse (code, inverse) VALUES
 INSERT INTO reminder_target (kind, via_child) VALUES ('event', 0), ('task', 0), ('document', 0), ('person', 1), ('locker_item', 1);
 
 INSERT INTO health_metric (code, cadence, has_value2, unit, min_value, max_value) VALUES
-  ('steps',              'total',   0, 'count',  0,    NULL),
-  ('active_energy_kcal', 'total',   0, 'kcal',   0,    NULL),
-  ('exercise_min',       'total',   0, 'min',    0,    NULL),
-  ('sleep_min',          'total',   0, 'min',    0,    NULL),
-  ('resting_hr_bpm',     'total',   0, 'bpm',    0,    NULL),
-  ('lowest_hr_bpm',      'total',   0, 'bpm',    0,    NULL),
-  ('highest_hr_bpm',     'total',   0, 'bpm',    0,    NULL),
-  ('weight_kg',          'reading', 0, 'kg',     NULL, NULL),
-  ('blood_pressure',     'reading', 1, 'mmHg',   NULL, NULL),
-  ('glucose_mmol',       'reading', 0, 'mmol/L', NULL, NULL),
-  ('body_temp_c',        'reading', 0, 'degC',   NULL, NULL);
+  ('steps',               'total',   0, 'count',       0,    NULL),
+  ('active_energy_kcal',  'total',   0, 'kcal',        0,    NULL),
+  ('exercise_min',        'total',   0, 'min',         0,    NULL),
+  ('sleep_min',           'total',   0, 'min',         0,    NULL),
+  ('sleep_core_min',      'total',   0, 'min',         0,    NULL),
+  ('sleep_deep_min',      'total',   0, 'min',         0,    NULL),
+  ('sleep_rem_min',       'total',   0, 'min',         0,    NULL),
+  ('sleep_awake_min',     'total',   0, 'min',         0,    NULL),
+  ('sleep_in_bed_min',    'total',   0, 'min',         0,    NULL),
+  ('resting_hr_bpm',      'total',   0, 'bpm',         0,    NULL),
+  ('lowest_hr_bpm',       'total',   0, 'bpm',         0,    NULL),
+  ('highest_hr_bpm',      'total',   0, 'bpm',         0,    NULL),
+  ('stand_hours',         'total',   0, 'hr',          0,    NULL),
+  ('flights_climbed',     'total',   0, 'count',       0,    NULL),
+  ('distance_walk_run_m', 'total',   0, 'm',           0,    NULL),
+  ('basal_energy_kcal',   'total',   0, 'kcal',        0,    NULL),
+  ('weight_kg',           'reading', 0, 'kg',          NULL, NULL),
+  ('blood_pressure',      'reading', 1, 'mmHg',        NULL, NULL),
+  ('glucose_mmol',        'reading', 0, 'mmol/L',      NULL, NULL),
+  ('body_temp_c',         'reading', 0, 'degC',        NULL, NULL),
+  ('hrv_sdnn_ms',         'reading', 0, 'ms',          0,    NULL),
+  ('spo2_pct',            'reading', 0, '%',           0,    100),
+  ('respiratory_rate_bpm','reading', 0, 'breaths/min', 0,    NULL),
+  ('vo2_max',             'reading', 0, 'mL/kg/min',   0,    NULL),
+  ('height_cm',           'reading', 0, 'cm',          0,    NULL),
+  ('bmi',                 'reading', 0, 'kg/m2',       0,    NULL),
+  ('body_fat_pct',        'reading', 0, '%',           0,    100),
+  ('lean_body_mass_kg',   'reading', 0, 'kg',          0,    NULL);
 
 -- `*` is any linkable kind.
 INSERT INTO edge_shape (rel, from_kind, to_kind, label_kind, ordered, anchored) VALUES

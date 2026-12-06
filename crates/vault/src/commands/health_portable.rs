@@ -753,31 +753,47 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             let unit = attr(&attrs, "unit").unwrap_or_default();
             let val_str = attr(&attrs, "value").unwrap_or_default();
 
+            let mass_to_kg = |raw_val: f64, unit_str: &str| match unit_str {
+                "lb" | "lbs" => raw_val * 0.453_592_37,
+                "g" => raw_val / 1_000.0,
+                "st" => raw_val * 6.350_293_18,
+                _ => raw_val,
+            };
+            let pct_to_100 = |raw_val: f64| {
+                if (0.0..=1.0).contains(&raw_val) {
+                    raw_val * 100.0
+                } else {
+                    raw_val
+                }
+            };
+
             match kind {
-                "HKQuantityTypeIdentifierBodyMass" => {
+                "HKQuantityTypeIdentifierBodyMass" | "HKQuantityTypeIdentifierLeanBodyMass" => {
                     if let Ok(raw_val) = val_str.parse::<f64>() {
-                        let kg = match unit {
-                            "lb" | "lbs" => raw_val * 0.453_592_37,
-                            "g" => raw_val / 1_000.0,
-                            "st" => raw_val * 6.350_293_18,
-                            _ => raw_val,
-                        };
-                        if insert_imported_reading(
-                            ctx,
-                            &ImportedReading {
-                                person_bytes: &person_bytes,
-                                metric: "weight_kg",
-                                at_ms: start_ms,
-                                offset_min: start_off,
-                                sleep_on: None,
-                                value: kg,
-                                value2: None,
-                                context: None,
-                                label: &label,
-                            },
-                        )? {
-                            readings_added += 1;
+                        let metric = if kind == "HKQuantityTypeIdentifierBodyMass" {
+                            "weight_kg"
                         } else {
+                            "lean_body_mass_kg"
+                        };
+                        let kg = mass_to_kg(raw_val, unit);
+                        if kg >= 0.0
+                            && insert_imported_reading(
+                                ctx,
+                                &ImportedReading {
+                                    person_bytes: &person_bytes,
+                                    metric,
+                                    at_ms: start_ms,
+                                    offset_min: start_off,
+                                    sleep_on: None,
+                                    value: kg,
+                                    value2: None,
+                                    context: None,
+                                    label: &label,
+                                },
+                            )?
+                        {
+                            readings_added += 1;
+                        } else if kg >= 0.0 {
                             skipped_existing += 1;
                         }
                     }
@@ -839,6 +855,98 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                         }
                     }
                 }
+                "HKQuantityTypeIdentifierHeartRateVariabilitySDNN"
+                | "HKQuantityTypeIdentifierRespiratoryRate"
+                | "HKQuantityTypeIdentifierVO2Max"
+                | "HKQuantityTypeIdentifierBodyMassIndex"
+                | "HKQuantityTypeIdentifierHeight"
+                | "HKQuantityTypeIdentifierOxygenSaturation"
+                | "HKQuantityTypeIdentifierBodyFatPercentage" => {
+                    if let Ok(raw_val) = val_str.parse::<f64>() {
+                        let mapped = match kind {
+                            "HKQuantityTypeIdentifierHeartRateVariabilitySDNN" => (
+                                "hrv_sdnn_ms",
+                                if unit.eq_ignore_ascii_case("s") {
+                                    raw_val * 1_000.0
+                                } else {
+                                    raw_val
+                                },
+                                None,
+                            ),
+                            "HKQuantityTypeIdentifierRespiratoryRate" => {
+                                ("respiratory_rate_bpm", raw_val, None)
+                            }
+                            "HKQuantityTypeIdentifierVO2Max" => ("vo2_max", raw_val, None),
+                            "HKQuantityTypeIdentifierBodyMassIndex" => ("bmi", raw_val, None),
+                            "HKQuantityTypeIdentifierHeight" => {
+                                let cm = match unit {
+                                    "m" => raw_val * 100.0,
+                                    "in" => raw_val * 2.54,
+                                    "ft" => raw_val * 30.48,
+                                    "mm" => raw_val / 10.0,
+                                    _ => raw_val,
+                                };
+                                ("height_cm", cm, None)
+                            }
+                            "HKQuantityTypeIdentifierOxygenSaturation" => {
+                                ("spo2_pct", pct_to_100(raw_val), Some(100.0))
+                            }
+                            "HKQuantityTypeIdentifierBodyFatPercentage" => {
+                                ("body_fat_pct", pct_to_100(raw_val), Some(100.0))
+                            }
+                            _ => unreachable!(),
+                        };
+                        let in_bounds = mapped.1.is_finite()
+                            && mapped.1 >= 0.0
+                            && mapped.2.is_none_or(|max| mapped.1 <= max);
+                        if in_bounds {
+                            if insert_imported_reading(
+                                ctx,
+                                &ImportedReading {
+                                    person_bytes: &person_bytes,
+                                    metric: mapped.0,
+                                    at_ms: start_ms,
+                                    offset_min: start_off,
+                                    sleep_on: None,
+                                    value: mapped.1,
+                                    value2: None,
+                                    context: None,
+                                    label: &label,
+                                },
+                            )? {
+                                readings_added += 1;
+                            } else {
+                                skipped_existing += 1;
+                            }
+                        }
+                    }
+                }
+                "HKCategoryTypeIdentifierSleepAnalysis" => {
+                    if let Some((end_ms, _, wake_day)) = end_parsed
+                        && end_ms > start_ms
+                    {
+                        let mins = (end_ms - start_ms) as f64 / 60_000.0;
+                        let stage = if val_str.contains("AsleepCore") {
+                            Some("sleep_core_min")
+                        } else if val_str.contains("AsleepDeep") {
+                            Some("sleep_deep_min")
+                        } else if val_str.contains("AsleepREM") {
+                            Some("sleep_rem_min")
+                        } else if val_str.contains("Awake") {
+                            Some("sleep_awake_min")
+                        } else if val_str.contains("InBed") {
+                            Some("sleep_in_bed_min")
+                        } else {
+                            None
+                        };
+                        if val_str.contains("Asleep") {
+                            *daily_sums.entry((wake_day.clone(), "sleep_min")).or_default() += mins;
+                        }
+                        if let Some(metric) = stage {
+                            *daily_sums.entry((wake_day, metric)).or_default() += mins;
+                        }
+                    }
+                }
                 "HKQuantityTypeIdentifierBloodPressureSystolic"
                 | "HKQuantityTypeIdentifierBloodPressureDiastolic" => {
                     if let Ok(raw_val) = val_str.parse::<f64>() {
@@ -877,15 +985,6 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                         }
                     }
                 }
-                "HKCategoryTypeIdentifierSleepAnalysis" => {
-                    let is_asleep = val_str.contains("Asleep");
-                    if is_asleep && let Some((end_ms, _, wake_day)) = end_parsed
-                        && end_ms > start_ms
-                    {
-                        let mins = (end_ms - start_ms) as f64 / 60_000.0;
-                        *daily_sums.entry((wake_day, "sleep_min")).or_default() += mins;
-                    }
-                }
                 "HKQuantityTypeIdentifierStepCount" => {
                     if let Ok(v) = val_str.parse::<f64>()
                         && v >= 0.0
@@ -893,7 +992,8 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                         *daily_sums.entry((start_day, "steps")).or_default() += v;
                     }
                 }
-                "HKQuantityTypeIdentifierActiveEnergyBurned" => {
+                "HKQuantityTypeIdentifierActiveEnergyBurned"
+                | "HKQuantityTypeIdentifierBasalEnergyBurned" => {
                     if let Ok(v) = val_str.parse::<f64>()
                         && v >= 0.0
                     {
@@ -902,9 +1002,12 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                         } else {
                             v
                         };
-                        *daily_sums
-                            .entry((start_day, "active_energy_kcal"))
-                            .or_default() += kcal;
+                        let metric = if kind == "HKQuantityTypeIdentifierActiveEnergyBurned" {
+                            "active_energy_kcal"
+                        } else {
+                            "basal_energy_kcal"
+                        };
+                        *daily_sums.entry((start_day, metric)).or_default() += kcal;
                     }
                 }
                 "HKQuantityTypeIdentifierAppleExerciseTime" => {
@@ -917,6 +1020,34 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                             v
                         };
                         *daily_sums.entry((start_day, "exercise_min")).or_default() += mins;
+                    }
+                }
+                "HKCategoryTypeIdentifierAppleStandHour" => {
+                    if val_str.contains("Stood") {
+                        *daily_sums.entry((start_day, "stand_hours")).or_default() += 1.0;
+                    }
+                }
+                "HKQuantityTypeIdentifierFlightsClimbed" => {
+                    if let Ok(v) = val_str.parse::<f64>()
+                        && v >= 0.0
+                    {
+                        *daily_sums.entry((start_day, "flights_climbed")).or_default() += v;
+                    }
+                }
+                "HKQuantityTypeIdentifierDistanceWalkingRunning" => {
+                    if let Ok(v) = val_str.parse::<f64>()
+                        && v >= 0.0
+                    {
+                        let meters = match unit {
+                            "km" => v * 1_000.0,
+                            "mi" => v * 1_609.344,
+                            "ft" => v * 0.3048,
+                            "yd" => v * 0.9144,
+                            _ => v,
+                        };
+                        *daily_sums
+                            .entry((start_day, "distance_walk_run_m"))
+                            .or_default() += meters;
                     }
                 }
                 "HKQuantityTypeIdentifierRestingHeartRate" => {

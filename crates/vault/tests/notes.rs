@@ -1118,3 +1118,36 @@ fn restoring_a_version_with_an_earlier_title_resolves_the_mentions_waiting_for_i
         Some(target.as_str())
     );
 }
+
+#[test]
+fn note_properties_create_edit_and_restore_work_end_to_end() {
+    let w = world("note_properties");
+    let id = w
+        .ok(
+            "note.create",
+            json!({
+                "title": "Reading list",
+                "body": "Book one",
+                "properties": { "status": "reading", "rating": 5 }
+            }),
+        )["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let saved: Option<String> = w.one("SELECT properties FROM note WHERE id = ?1", &[&id]);
+    let saved_json: serde_json::Value =
+        serde_json::from_str(saved.as_deref().expect("properties")).expect("valid json");
+    assert_eq!(saved_json, json!({ "status": "reading", "rating": 5 }));
+
+    w.ok(
+        "note.edit",
+        json!({ "id": &id, "properties": { "status": "done", "rating": 4 } }),
+    );
+    let updated: String = w.one("SELECT properties FROM note WHERE id = ?1", &[&id]);
+    let updated_json: serde_json::Value = serde_json::from_str(&updated).expect("valid json");
+    assert_eq!(updated_json, json!({ "status": "done", "rating": 4 }));
+
+    w.ok("note.edit", json!({ "id": &id, "properties": null }));
+    let cleared: Option<String> = w.one("SELECT properties FROM note WHERE id = ?1", &[&id]);
+    assert_eq!(cleared, None);
+}
