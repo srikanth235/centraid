@@ -90,6 +90,39 @@ enum IndexFile {
     Foreign(i64),
 }
 
+/// Run every pending migration rung above `found`, check foreign keys, restore `foreign_keys = ON`,
+/// and bump `vault.writes` when upgrading an existing database (`found > 0 && reached > found`).
+fn climb_and_record_write(
+    connection: &Connection,
+    ladder: &[crate::migrations::Migration],
+    found: i64,
+) -> Result<i64> {
+    connection.pragma_update(None, "foreign_keys", "OFF")?;
+    let climbed = crate::migrations::run_rungs(connection, ladder, found);
+    let broken = match &climbed {
+        Ok(_) => connection
+            .prepare("PRAGMA foreign_key_check")?
+            .query([])?
+            .next()?
+            .is_some(),
+        Err(_) => false,
+    };
+    let fk_on = connection.pragma_update(None, "foreign_keys", "ON");
+    let reached = climbed?;
+    fk_on?;
+    if broken {
+        return Err(VaultError::Invariant {
+            context: "a migration left rows that break a foreign key".to_owned(),
+        });
+    }
+    if found > 0 && reached > found {
+        // Record the schema climb so the backup engine knows `vault.db` changed and owes a
+        // new snapshot; an un-founded file with zero `vault` rows is untouched.
+        connection.execute("UPDATE vault SET writes = writes + 1", [])?;
+    }
+    Ok(reached)
+}
+
 /// Refuse a current-rung file whose schema differs from this build's.
 fn check_schema_connection(connection: &Connection, path: &Path) -> Result<()> {
     let found = crate::format::schema_digest(connection)?;
@@ -509,19 +542,7 @@ impl Vault {
             // transaction of its own. Wrapping after the ladder installs the history and census
             // triggers against the migrated schema, and keeps the injected clock and id source and
             // the foreign keys the connection was opened with.
-            connection.pragma_update(None, "foreign_keys", "OFF")?;
-            let reached = crate::migrations::run_from(&connection, found)?;
-            let broken = connection
-                .prepare("PRAGMA foreign_key_check")?
-                .query([])?
-                .next()?
-                .is_some();
-            if broken {
-                return Err(VaultError::Invariant {
-                    context: "a migration left rows that break a foreign key".to_owned(),
-                });
-            }
-            connection.pragma_update(None, "foreign_keys", "ON")?;
+            let reached = climb_and_record_write(&connection, crate::migrations::LADDER, found)?;
             let vault = Self::wrap(connection, path, reached, clock, ids)?;
             vault.check_schema()?;
             vault.attach_index()?;
@@ -1440,6 +1461,38 @@ mod tests {
             Err(other) => panic!("expected Damaged, got {other}"),
             Ok(_) => panic!("a damaged vault opened"),
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn climbing_from_a_founded_version_bumps_vault_writes_once() {
+        let dir = scratch();
+        std::fs::create_dir_all(&dir).expect("the scratch dir is made");
+        let path = dir.join("vault.db");
+        let vault = Vault::create(&path).expect("founds");
+        vault.found("Home", "Ada").expect("founds");
+        vault.close().expect("closes");
+
+        let connection = Connection::open(&path).expect("opens");
+        let before: i64 = connection
+            .query_row("SELECT writes FROM vault", [], |row| row.get(0))
+            .expect("reads writes");
+        let ladder = [
+            crate::migrations::LADDER[0],
+            crate::migrations::Migration {
+                version: 2,
+                name: "bump test rung",
+                sql: "CREATE TABLE climb_write_test (id TEXT PRIMARY KEY) STRICT;",
+                step: None,
+            },
+        ];
+        let reached = climb_and_record_write(&connection, &ladder, 1).expect("climbs");
+        assert_eq!(reached, 2);
+        let after: i64 = connection
+            .query_row("SELECT writes FROM vault", [], |row| row.get(0))
+            .expect("reads writes after");
+        assert_eq!(after, before + 1);
+        drop(connection);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

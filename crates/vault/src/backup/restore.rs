@@ -61,6 +61,14 @@ fn rung_file(
     let mut reached = 0;
     for rung in ladder.iter().filter(|r| r.version <= version) {
         c.execute_batch(rung.sql)?;
+        if let Some(step) = rung.step {
+            step(&c).map_err(|error| {
+                RestoreError::Plane(invariant(format!(
+                    "migration {} `{}` step failed: {error}",
+                    rung.version, rung.name
+                )))
+            })?;
+        }
         reached = rung.version;
     }
     if reached != version || version < 1 {

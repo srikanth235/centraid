@@ -16,10 +16,22 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 
 use super::tree::NodeSource;
 use super::{Result, invariant};
+use crate::migrations::{Migration, run_rungs};
 
 pub const STATE_APPLICATION_ID: i64 = 0x4342_5333;
 
-const STATE_VERSION: i64 = 1;
+pub(crate) const STATE_FOUNDING_SQL: &str = include_str!("state_ladder/001_founding.sql");
+
+pub(crate) const STATE_LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "state baseline",
+    sql: STATE_FOUNDING_SQL,
+    step: None,
+}];
+
+fn state_head_version(ladder: &[Migration]) -> i64 {
+    ladder.last().map_or(0, |rung| rung.version)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
@@ -239,13 +251,14 @@ const GATEWAY_COLUMNS: &str = "gateway_id, addrs, relay_url, relay_custom, label
      checked_ms, checked_head, checked_bytes, acked_writes, readback_ms";
 
 pub(crate) fn has_state_header(connection: &Connection) -> Result<bool> {
+    let head = state_head_version(STATE_LADDER);
     let header: (i64, i64) = connection.query_row(
         "SELECT application_id, user_version FROM pragma_application_id, pragma_user_version",
         [],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     match header {
-        (STATE_APPLICATION_ID, STATE_VERSION) => Ok(true),
+        (STATE_APPLICATION_ID, version) if version == head => Ok(true),
         (0, 0) => Ok(false),
         _ => Err(invariant("unsupported backup device state format")),
     }
@@ -253,23 +266,45 @@ pub(crate) fn has_state_header(connection: &Connection) -> Result<bool> {
 
 impl DeviceState {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let mut connection = Connection::open(path.as_ref())?;
-        if !has_state_header(&connection)? {
-            let tx =
-                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            if !has_state_header(&tx)? {
-                let populated: bool =
-                    tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [], |row| {
-                        row.get(0)
-                    })?;
+        Self::open_with_ladder(path, STATE_LADDER)
+    }
+
+    pub(crate) fn open_with_ladder(path: impl AsRef<Path>, ladder: &[Migration]) -> Result<Self> {
+        let head = state_head_version(ladder);
+        let connection = Connection::open(path.as_ref())?;
+        let (app_id, version): (i64, i64) = connection.query_row(
+            "SELECT application_id, user_version FROM pragma_application_id, pragma_user_version",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        match (app_id, version) {
+            (0, 0) => {
+                let populated: bool = connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema)",
+                    [],
+                    |row| row.get(0),
+                )?;
                 if populated {
                     return Err(invariant("this file is not a backup device state"));
                 }
-                tx.execute_batch(include_str!("state_ladder/001_founding.sql"))?;
-                tx.pragma_update(None, "application_id", STATE_APPLICATION_ID)?;
-                tx.pragma_update(None, "user_version", STATE_VERSION)?;
+                connection.pragma_update(None, "application_id", STATE_APPLICATION_ID)?;
+                run_rungs(&connection, ladder, 0).map_err(|error| invariant(error.to_string()))?;
             }
-            tx.commit()?;
+            (STATE_APPLICATION_ID, v) if v == head => {}
+            (STATE_APPLICATION_ID, v) if v > 0 && v < head => {
+                connection.pragma_update(None, "foreign_keys", "OFF")?;
+                let climbed =
+                    run_rungs(&connection, ladder, v).map_err(|error| invariant(error.to_string()));
+                let fk_on = connection.pragma_update(None, "foreign_keys", "ON");
+                climbed?;
+                fk_on?;
+            }
+            (STATE_APPLICATION_ID, v) if v > head => {
+                return Err(invariant(format!(
+                    "backup device state version {v} is newer than this build ({head})"
+                )));
+            }
+            _ => return Err(invariant("unsupported backup device state format")),
         }
         connection.pragma_update(None, "journal_mode", "wal")?;
         connection.pragma_update(None, "synchronous", "FULL")?;
@@ -1032,5 +1067,66 @@ impl DeviceState {
 impl NodeSource for DeviceState {
     fn plaintext(&self, name: &Name) -> Result<Option<Vec<u8>>> {
         self.get_node(name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_db_climbs_forward_only_ladder_and_preserves_existing_rows() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("vault.state.db");
+        let v1 = DeviceState::open_with_ladder(&path, STATE_LADDER).expect("opens v1");
+        v1.add_dirty_ranges([7, 42], 1_700_000_000_000)
+            .expect("writes dirty ranges");
+        drop(v1);
+
+        let v2_ladder = [
+            STATE_LADDER[0],
+            Migration {
+                version: 2,
+                name: "add companion note column",
+                sql: "ALTER TABLE undone ADD COLUMN reason TEXT;",
+                step: Some(|c| {
+                    c.execute("UPDATE undone SET reason = 'migrated'", [])?;
+                    Ok(())
+                }),
+            },
+        ];
+        let v2 = DeviceState::open_with_ladder(&path, &v2_ladder).expect("climbs to v2");
+        let version: i64 = v2
+            .connection()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("reads user_version");
+        assert_eq!(version, 2);
+        assert_eq!(v2.dirty_ranges().expect("reads ranges"), BTreeSet::from([7, 42]));
+        let has_col: bool = v2
+            .connection()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('undone') WHERE name = 'reason')",
+                [],
+                |row| row.get(0),
+            )
+            .expect("checks column");
+        assert!(has_col);
+    }
+
+    #[test]
+    fn state_db_refuses_file_from_newer_build() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("vault.state.db");
+        let v1 = DeviceState::open(&path).expect("opens v1");
+        v1.connection()
+            .pragma_update(None, "user_version", 99)
+            .expect("bumps version");
+        drop(v1);
+
+        let err = match DeviceState::open(&path) {
+            Ok(_) => panic!("newer build version must be refused"),
+            Err(err) => err,
+        };
+        assert!(err.to_string().contains("newer than this build"), "{err}");
     }
 }
