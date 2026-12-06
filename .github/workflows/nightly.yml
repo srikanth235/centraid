@@ -15,8 +15,10 @@ name: nightly
 #
 # The nightly profile also carries `release-build`, which pull requests skip.
 #
-# All four green moves `refs/candidates/latest`, which is what `release.yml`
-# requires a tag to point at.
+# `gate`, `mobile-jvm` and `prebuilt-core` green move `refs/candidates/latest`,
+# which is what `release.yml` requires a tag to point at. `ios-ui` does not hold
+# the candidate back: its accessibility findings are a nightly backlog, not a v0
+# blocker (owner, 2026-12-06, #1257).
 
 on:
   schedule:
@@ -119,7 +121,7 @@ jobs:
 
   # The candidate pointer `release.yml` and `cargo xtask release prepare` check.
   promote-candidate:
-    needs: [gate, mobile-jvm, ios-ui, prebuilt-core]
+    needs: [gate, mobile-jvm, prebuilt-core]
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5

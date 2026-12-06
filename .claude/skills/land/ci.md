@@ -37,6 +37,6 @@ The workflow has `concurrency: group: gate-<PR number, or the ref>` with `cancel
 
 ## Other workflows
 
-`nightly.yml` runs at 05:30 UTC: `gate --profile nightly`, `gate --profile mobile-jvm`, the `ios-ui` job and the prebuilt-core lane. Its artifacts are `nightly-gate-artifacts`, `nightly-mobile-jvm-artifacts` and `nightly-ios-ui-verification`. When all four pass it moves `refs/candidates/latest`, which `release.yml` requires a tag to point at. `codeql.yml`, `trainer.yml` and the `lane-*.yml` and `release.yml` files are separate and are not part of the PR gate.
+`nightly.yml` runs at 05:30 UTC: `gate --profile nightly`, `gate --profile mobile-jvm`, the `ios-ui` job and the prebuilt-core lane. Its artifacts are `nightly-gate-artifacts`, `nightly-mobile-jvm-artifacts` and `nightly-ios-ui-verification`. When `gate`, `mobile-jvm` and prebuilt-core pass it moves `refs/candidates/latest`, which `release.yml` requires a tag to point at. `ios-ui` does not hold the candidate back: its accessibility findings are a nightly backlog, not a v0 blocker (owner, 2026-12-06, #1257). `codeql.yml`, `trainer.yml` and the `lane-*.yml` and `release.yml` files are separate and are not part of the PR gate.
 
 `lane-prebuilt-core.yml` builds six CLI binary triples and gateway binaries on Linux and macOS, with required triples and identity/checksum verification. The mobile release lane is an explicitly dispatched, unsigned iOS device archive. It uploads `release-ios-archive`, receives no signing secrets, and does not submit to a store.
