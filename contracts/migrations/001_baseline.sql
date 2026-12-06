@@ -1604,6 +1604,7 @@ INSERT INTO vocab (domain, code) VALUES
   ('palette','slate'),
   ('arrival_via','vcard'), ('arrival_via','csv'), ('arrival_via','upload'), ('arrival_via','picker'),
   ('arrival_via','markdown'), ('arrival_via','scan'), ('arrival_via','share'), ('arrival_via','ics'),
+  ('arrival_via','apple_health'),
   ('contact_point_kind','phone'), ('contact_point_kind','email'), ('contact_point_kind','address'),
   ('contact_point_kind','url'), ('contact_point_kind','handle'),
   ('photo_form','photo'), ('photo_form','video'), ('photo_form','scan'),
@@ -1636,7 +1637,8 @@ INSERT INTO vocab (domain, code) VALUES
 INSERT INTO arrival_via_kind (via, entity_kind) VALUES
   ('picker','photo'), ('vcard','person'), ('markdown','note'), ('csv','person'), ('csv','locker_item'),
   ('csv','txn'), ('scan','document'), ('upload','document'),
-  ('share','document'), ('share','photo'), ('share','note'), ('ics','event');
+  ('share','document'), ('share','photo'), ('share','note'), ('ics','event'),
+  ('apple_health','workout'), ('apple_health','reading');
 
 -- The followed stores. A camera roll is one; the one-shot arrivals above are not.
 INSERT INTO origin_system (code, fills_kind, can_retire, on_device) VALUES

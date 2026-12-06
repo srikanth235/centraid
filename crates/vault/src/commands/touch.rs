@@ -101,6 +101,14 @@ fn shared_refusal(ctx: &CommandCtx<'_, '_>, starts: Option<&str>) -> Result<Opti
     if let Some(place) = ctx.optional_str("place_id") {
         return place_refusal(ctx.connection(), place);
     }
+    if let Some(offset) = ctx.input.get("offset_min")
+        && !offset.is_null()
+        && offset
+            .as_i64()
+            .is_none_or(|minutes| !(-1080..=1080).contains(&minutes))
+    {
+        return Ok(Some("Timezone offset must be between -1080 and 1080 minutes.".to_owned()));
+    }
     Ok(None)
 }
 
@@ -152,13 +160,15 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         .optional_str("ends")
         .and_then(instant)
         .and_then(|s| crate::clock::parse_iso_ms(&s));
+    let offset_min = ctx.input.get("offset_min").and_then(Json::as_i64);
     connection.execute(
-        "INSERT INTO touch (id, type_id, starts, ends, place_id, notes) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO touch (id, type_id, starts, ends, offset_min, place_id, notes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         rusqlite::params![
             id_bytes,
             kind_bytes,
             starts_ms,
             ends_ms,
+            offset_min,
             place_bytes,
             ctx.optional_str("notes")
                 .map(str::trim)
@@ -268,6 +278,8 @@ struct EditInput {
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     ends: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    offset_min: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     place_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     notes: Option<Option<String>>,
@@ -315,6 +327,12 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         connection.execute(
             "UPDATE touch SET ends = ?2 WHERE id = ?1",
             rusqlite::params![id_bytes, ends_ms],
+        )?;
+    }
+    if let Some(offset_min) = input.offset_min {
+        connection.execute(
+            "UPDATE touch SET offset_min = ?2 WHERE id = ?1",
+            rusqlite::params![id_bytes, offset_min],
         )?;
     }
     if let Some(place) = input.place_id {
@@ -381,6 +399,7 @@ pub struct TouchRow {
     pub kind: String,
     pub starts: String,
     pub ends: Option<String>,
+    pub offset_min: Option<i64>,
     pub place_id: Option<String>,
     pub notes: Option<String>,
     /// The people in it, in name order.
@@ -394,7 +413,7 @@ pub struct TouchRow {
 pub fn touches_of(connection: &Connection, person: &str, limit: usize) -> Result<Vec<TouchRow>> {
     let person_bytes = crate::id::parse_id_bytes(person)?;
     let mut statement = connection.prepare_cached(
-        "SELECT t.id, t.type_id, k.title, t.starts, t.ends, t.place_id, t.notes
+        "SELECT t.id, t.type_id, k.title, t.starts, t.ends, t.offset_min, t.place_id, t.notes
            FROM edge w JOIN touch t ON t.id = w.from_id
            JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL
            JOIN entity k ON k.id = t.type_id
@@ -413,8 +432,9 @@ pub fn touches_of(connection: &Connection, person: &str, limit: usize) -> Result
                     ends: row
                         .get::<_, Option<i64>>(4)?
                         .map(crate::clock::format_iso_ms),
-                    place_id: crate::id::get_opt_id(row, 5)?,
-                    notes: row.get(6)?,
+                    offset_min: row.get(5)?,
+                    place_id: crate::id::get_opt_id(row, 6)?,
+                    notes: row.get(7)?,
                     people: Vec::new(),
                 })
             },
@@ -544,6 +564,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "kind": { "type": "string", "minLength": 1, "maxLength": 100 },
                 "starts": { "type": "string" },
                 "ends": { "type": "string" },
+                "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
                 "place_id": { "type": "string", "minLength": 1 },
                 "notes": { "type": "string" },
                 "#,
@@ -572,6 +593,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "kind": { "type": "string", "minLength": 1, "maxLength": 100 },
                 "starts": { "type": "string" },
                 "ends": { "type": ["string", "null"] },
+                "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
                 "place_id": { "type": ["string", "null"] },
                 "notes": { "type": ["string", "null"] },
                 "#,

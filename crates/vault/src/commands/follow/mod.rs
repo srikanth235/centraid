@@ -199,9 +199,11 @@ pub enum Match {
     Title,
     /// A column of the kind's own row, exactly.
     Column(&'static str),
-    /// A column holding an instant, to the minute (`YYYY-MM-DDTHH:MM`): a phone
-    /// that re-reads a workout may state the seconds differently.
+    /// A column holding an instant, to the minute (`YYYY-MM-DDTHH:MM`).
     Minute(&'static str),
+    /// A column holding an instant, to the second (`YYYY-MM-DDTHH:MM:SS`): distinguishes
+    /// records within the same minute while ignoring sub-second drift.
+    Second(&'static str),
 }
 
 impl Match {
@@ -209,7 +211,7 @@ impl Match {
     const fn field(self) -> &'static str {
         match self {
             Self::Title => "title",
-            Self::Column(name) | Self::Minute(name) => name,
+            Self::Column(name) | Self::Minute(name) | Self::Second(name) => name,
         }
     }
 }

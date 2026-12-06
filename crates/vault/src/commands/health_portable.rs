@@ -12,15 +12,23 @@
 //! The earlier versions of a workout or a reading are the shared history's (`history.*`), not a
 //! file of this module's.
 
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+
 use rusqlite::{Connection, OptionalExtension};
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 
 use crate::commands::csv::{self, row, text_row, words};
+use crate::commands::entity::lookup_live;
 use crate::commands::note_portable::file_stem;
+use crate::commands::tag::ensure_concept;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
-use crate::error::Result;
+use crate::error::{Result, VaultError};
+use crate::model::Kind;
 use crate::time::recurrence::parse_instant_ms;
-use crate::time::zone::{FireZone, wall_iso};
+use crate::time::zone::{FireZone, parse_wall_iso, wall_epoch, wall_from_epoch, wall_iso};
 
 const WORKOUTS: &str = "workouts";
 const READINGS: &str = "readings";
@@ -71,23 +79,39 @@ fn member_zone(connection: &Connection) -> Option<FireZone> {
         .ok()
 }
 
-/// A stored instant as local ISO 8601 with its offset (an empty end stays empty).
-fn local_time(zone: Option<&FireZone>, stored: &str) -> String {
-    let (Some(zone), true) = (zone, stored.len() > 10) else {
-        return stored.to_owned();
+fn format_local_ms(zone: Option<&FireZone>, millis: i64, offset_min: Option<i64>) -> String {
+    let minutes = match offset_min {
+        Some(m) => i32::try_from(m).unwrap_or(0),
+        None => match zone {
+            Some(z) => z.offset_minutes(millis),
+            None => 0,
+        },
     };
-    let Some(millis) = parse_instant_ms(stored) else {
-        return stored.to_owned();
-    };
-    let minutes = zone.offset_minutes(millis);
+    let shifted_ms = millis + i64::from(minutes) * 60_000;
+    let wall = wall_from_epoch(shifted_ms);
     let sign = if minutes < 0 { '-' } else { '+' };
-    let minutes = minutes.abs();
+    let abs_min = minutes.abs();
     format!(
         "{}{sign}{:02}:{:02}",
-        wall_iso(zone.zoned_parts(millis), true),
-        minutes / 60,
-        minutes % 60
+        wall_iso(wall, true),
+        abs_min / 60,
+        abs_min % 60
     )
+}
+
+/// A stored instant as local ISO 8601 with its offset (an empty end stays empty).
+fn local_time_with_offset(
+    zone: Option<&FireZone>,
+    stored: &str,
+    offset_min: Option<i64>,
+) -> String {
+    let (true, Some(millis)) = (stored.len() > 10, parse_instant_ms(stored)) else {
+        return stored.to_owned();
+    };
+    if offset_min.is_none() && zone.is_none() {
+        return stored.to_owned();
+    }
+    format_local_ms(zone, millis, offset_min)
 }
 
 /// A stored number as the file spells it: the shortest text that reads back as the same value.
@@ -148,7 +172,7 @@ pub(crate) fn measurements(connection: &Connection, only: Option<&str>) -> Resul
 /// The live readings, oldest first (every metric, or one).
 pub(crate) fn readings(connection: &Connection, only: Option<&str>) -> Result<(String, i64)> {
     let mut statement = connection.prepare_cached(
-        "SELECT r.at, r.metric, r.value, r.value2, h.unit, r.context
+        "SELECT r.at, r.offset_min, r.metric, r.value, r.value2, h.unit, r.context
            FROM reading r
            JOIN entity e ON e.id = r.id
            JOIN health_metric h ON h.code = r.metric
@@ -159,19 +183,20 @@ pub(crate) fn readings(connection: &Connection, only: Option<&str>) -> Result<(S
         .query_map([only], |row| {
             Ok((
                 crate::clock::format_iso_ms(row.get::<_, i64>(0)?),
-                row.get::<_, String>(1)?,
-                row.get::<_, f64>(2)?,
-                row.get::<_, Option<f64>>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, f64>(3)?,
+                row.get::<_, Option<f64>>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, Option<String>>(6)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let zone = member_zone(connection);
     let mut text = text_row(&READING_HEADER);
-    for (at, metric, value, second, unit, context) in &rows {
+    for (at, offset_min, metric, value, second, unit, context) in &rows {
         text.push_str(&row(&[
-            words(&local_time(zone.as_ref(), at)),
+            words(&local_time_with_offset(zone.as_ref(), at, *offset_min)),
             words(&metric_name(metric)),
             csv::number(&number(*value)),
             csv::number(&optional(*second, number)),
@@ -188,8 +213,8 @@ type Workouts = (String, i64, Option<(String, String)>);
 
 pub(crate) fn workouts(connection: &Connection, one: Option<&str>) -> Result<Workouts> {
     let mut statement = connection.prepare_cached(
-        "SELECT w.starts, w.ends, t.title, e.title, w.moving_s, w.distance_m, w.energy_kcal,
-                w.heart_bpm, w.climb_m, w.recorded_by,
+        "SELECT w.starts, w.ends, w.offset_min, t.title, e.title, w.moving_s, w.distance_m,
+                w.energy_kcal, w.heart_bpm, w.climb_m, w.recorded_by,
                 (SELECT p.title FROM entity p WHERE p.id = w.place_id),
                 (SELECT group_concat(q.title, '; ') FROM edge ed JOIN entity q ON q.id = ed.to_id
                   WHERE ed.from_id = w.id AND ed.rel = 'with'),
@@ -206,33 +231,44 @@ pub(crate) fn workouts(connection: &Connection, one: Option<&str>) -> Result<Wor
                 crate::clock::format_iso_ms(row.get::<_, i64>(0)?),
                 row.get::<_, Option<i64>>(1)?
                     .map(crate::clock::format_iso_ms),
-                row.get::<_, String>(2)?,
+                row.get::<_, Option<i64>>(2)?,
                 row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
                 (
-                    row.get::<_, Option<i64>>(4)?,
-                    row.get::<_, Option<f64>>(5)?,
+                    row.get::<_, Option<i64>>(5)?,
                     row.get::<_, Option<f64>>(6)?,
-                    row.get::<_, Option<i64>>(7)?,
-                    row.get::<_, Option<f64>>(8)?,
+                    row.get::<_, Option<f64>>(7)?,
+                    row.get::<_, Option<i64>>(8)?,
+                    row.get::<_, Option<f64>>(9)?,
                 ),
                 (
-                    row.get::<_, Option<String>>(9)?,
                     row.get::<_, Option<String>>(10)?,
                     row.get::<_, Option<String>>(11)?,
                     row.get::<_, Option<String>>(12)?,
+                    row.get::<_, Option<String>>(13)?,
                 ),
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let zone = member_zone(connection);
     let mut text = text_row(&WORKOUT_HEADER);
-    for (starts, ends, kind, title, (moving, distance, energy, heart, climb), words_of) in &rows {
+    for (
+        starts,
+        ends,
+        offset_min,
+        kind,
+        title,
+        (moving, distance, energy, heart, climb),
+        words_of,
+    ) in &rows
+    {
         let (by, place, with, notes) = words_of;
         text.push_str(&row(&[
-            words(&local_time(zone.as_ref(), starts)),
-            words(&local_time(
+            words(&local_time_with_offset(zone.as_ref(), starts, *offset_min)),
+            words(&local_time_with_offset(
                 zone.as_ref(),
                 ends.as_deref().unwrap_or_default(),
+                *offset_min,
             )),
             words(kind),
             words(title),
@@ -249,7 +285,7 @@ pub(crate) fn workouts(connection: &Connection, one: Option<&str>) -> Result<Wor
     }
     let first = rows
         .first()
-        .map(|found| (found.3.clone(), found.0.chars().take(10).collect()));
+        .map(|found| (found.4.clone(), found.0.chars().take(10).collect()));
     Ok((text, i64::try_from(rows.len()).unwrap_or(i64::MAX), first))
 }
 
@@ -342,20 +378,713 @@ const SCHEMA: &str = r#"{
   }
 }"#;
 
+// ---------------------------------------------------------------------------
+// Streaming Apple Health export.xml importer (bounded BufRead scanner)
+// ---------------------------------------------------------------------------
+
+const MAX_TAG_BYTES: usize = 64 * 1024;
+const MAX_PENDING_BP: usize = 64;
+
+fn unescape_xml(raw: &str) -> String {
+    if !raw.contains('&') {
+        return raw.to_owned();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        if let Some(semi) = after.find(';') {
+            let entity = &after[..semi];
+            let ch = match entity {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                    u32::from_str_radix(&entity[2..], 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                }
+                _ if entity.starts_with('#') => {
+                    entity[1..].parse::<u32>().ok().and_then(char::from_u32)
+                }
+                _ => None,
+            };
+            if let Some(c) = ch {
+                out.push(c);
+                rest = &after[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn next_xml_tag(reader: &mut dyn BufRead, buf: &mut Vec<u8>) -> Result<Option<String>> {
+    loop {
+        buf.clear();
+        let read_to_lt = reader.read_until(b'<', buf)?;
+        if read_to_lt == 0 {
+            return Ok(None);
+        }
+        buf.clear();
+        let read_to_gt = reader.read_until(b'>', buf)?;
+        if read_to_gt == 0 {
+            return Ok(None);
+        }
+        if buf.len() > MAX_TAG_BYTES {
+            return Err(VaultError::InvalidInput {
+                name: "xml".to_owned(),
+                detail: "XML tag exceeded streaming 64 KiB tag limit".to_owned(),
+            });
+        }
+        let s = std::str::from_utf8(buf).map_err(|_| VaultError::InvalidInput {
+            name: "xml".to_owned(),
+            detail: "Apple Health XML must be UTF-8".to_owned(),
+        })?;
+        let trimmed = s.trim_end_matches('>').trim();
+        if trimmed.starts_with('?') {
+            continue;
+        }
+        if trimmed.starts_with("!--") {
+            let mut joined = s.to_owned();
+            while !joined.trim_end().ends_with("-->") {
+                buf.clear();
+                if reader.read_until(b'>', buf)? == 0 {
+                    return Ok(None);
+                }
+                if joined.len() + buf.len() > MAX_TAG_BYTES * 4 {
+                    return Err(VaultError::InvalidInput {
+                        name: "xml".to_owned(),
+                        detail: "XML comment exceeded streaming limit".to_owned(),
+                    });
+                }
+                joined.push_str(std::str::from_utf8(buf).unwrap_or_default());
+            }
+            continue;
+        }
+        if trimmed.starts_with("!DOCTYPE") {
+            if trimmed.contains('[') && !trimmed.contains(']') {
+                buf.clear();
+                if reader.read_until(b']', buf)? == 0 {
+                    return Ok(None);
+                }
+                buf.clear();
+                if reader.read_until(b'>', buf)? == 0 {
+                    return Ok(None);
+                }
+            }
+            continue;
+        }
+        if trimmed.starts_with('!') || trimmed.starts_with('/') {
+            continue;
+        }
+        return Ok(Some(trimmed.to_owned()));
+    }
+}
+
+fn parse_tag_attrs(tag: &str) -> (&str, Vec<(String, String)>) {
+    let tag = tag.trim_end_matches('/').trim();
+    let bytes = tag.as_bytes();
+    let mut name_end = 0usize;
+    while name_end < bytes.len() && !bytes[name_end].is_ascii_whitespace() {
+        name_end += 1;
+    }
+    let name = &tag[..name_end];
+    let mut attrs = Vec::new();
+    let mut rest = tag[name_end..].trim_start();
+    while !rest.is_empty() {
+        let Some(eq) = rest.find('=') else {
+            break;
+        };
+        let key = rest[..eq].trim();
+        let after_eq = rest[eq + 1..].trim_start();
+        let Some(quote) = after_eq.chars().next().filter(|c| *c == '"' || *c == '\'') else {
+            break;
+        };
+        let after_q = &after_eq[1..];
+        let Some(end_q) = after_q.find(quote) else {
+            break;
+        };
+        let val = unescape_xml(&after_q[..end_q]);
+        if !key.is_empty() {
+            attrs.push((key.to_owned(), val));
+        }
+        rest = after_q[end_q + 1..].trim_start();
+    }
+    (name, attrs)
+}
+
+fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    attrs
+        .iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.as_str())
+}
+
+fn parse_apple_health_ts(raw: &str) -> Option<(i64, Option<i64>, String)> {
+    let trimmed = raw.trim();
+    if trimmed.len() < 19 {
+        return None;
+    }
+    let date_part = trimmed.get(0..10)?;
+    let time_part = trimmed.get(11..19)?;
+    let wall_text = format!("{date_part}T{time_part}");
+    let wall = parse_wall_iso(&wall_text)?;
+    let tz = trimmed[19..].trim();
+    let offset_min = if tz.is_empty() {
+        None
+    } else if tz == "Z" || tz == "z" {
+        Some(0_i64)
+    } else {
+        let sign = match tz.chars().next()? {
+            '+' => 1_i64,
+            '-' => -1_i64,
+            _ => return None,
+        };
+        let digits: String = tz[1..].chars().filter(char::is_ascii_digit).collect();
+        if digits.len() != 4 {
+            return None;
+        }
+        let hh: i64 = digits[0..2].parse().ok()?;
+        let mm: i64 = digits[2..4].parse().ok()?;
+        if hh > 18 || mm >= 60 {
+            return None;
+        }
+        let off = sign * (hh * 60 + mm);
+        (-1080..=1080).contains(&off).then_some(off)
+    };
+    let utc_ms = wall_epoch(wall) - offset_min.unwrap_or(0) * 60_000;
+    let local_day = format!("{:04}-{:02}-{:02}", wall.year, wall.month, wall.day);
+    Some((utc_ms, offset_min, local_day))
+}
+
+fn humanize_workout_type(raw: &str) -> String {
+    let stripped = raw.strip_prefix("HKWorkoutActivityType").unwrap_or(raw);
+    let mut out = String::new();
+    for (i, ch) in stripped.chars().enumerate() {
+        if i > 0 && ch.is_ascii_uppercase() && !out.ends_with(' ') {
+            out.push(' ');
+        }
+        out.push(ch);
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        "Workout".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn reading_exists_at_second(
+    connection: &Connection,
+    person_bytes: &[u8; 16],
+    metric: &str,
+    at_ms: i64,
+) -> Result<bool> {
+    let sec = at_ms.div_euclid(1000);
+    Ok(connection.query_row(
+        "SELECT EXISTS (
+            SELECT 1 FROM reading r JOIN entity e ON e.id = r.id
+             WHERE r.person_id = ?1 AND r.metric = ?2 AND (r.at / 1000) = ?3 AND e.deleted_at IS NULL
+        )",
+        rusqlite::params![person_bytes, metric, sec],
+        |row| row.get(0),
+    )?)
+}
+
+struct ImportedReading<'a> {
+    person_bytes: &'a [u8; 16],
+    metric: &'a str,
+    at_ms: i64,
+    offset_min: Option<i64>,
+    sleep_on: Option<&'a str>,
+    value: f64,
+    value2: Option<f64>,
+    context: Option<&'a str>,
+    label: &'a str,
+}
+
+fn insert_imported_reading(
+    ctx: &CommandCtx<'_, '_>,
+    item: &ImportedReading<'_>,
+) -> Result<bool> {
+    if !item.value.is_finite() || item.value2.is_some_and(|v| !v.is_finite()) {
+        return Ok(false);
+    }
+    if reading_exists_at_second(ctx.connection(), item.person_bytes, item.metric, item.at_ms)? {
+        return Ok(false);
+    }
+    let id = ctx.insert_entity(Kind::Reading, "")?;
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
+    ctx.connection().execute(
+        "UPDATE entity SET arrived_via = 'apple_health', arrived_label = ?2 WHERE id = ?1",
+        rusqlite::params![id_bytes, item.label],
+    )?;
+    ctx.connection().execute(
+        "INSERT INTO reading (id, person_id, metric, at, offset_min, sleep_on, value, value2, context)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        rusqlite::params![
+            id_bytes,
+            item.person_bytes,
+            item.metric,
+            item.at_ms,
+            item.offset_min,
+            item.sleep_on,
+            item.value,
+            item.value2,
+            item.context.map(str::trim).filter(|s| !s.is_empty()),
+        ],
+    )?;
+    Ok(true)
+}
+
+fn pre_import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let has_path = ctx.optional_str("path").is_some();
+    let has_xml = ctx.optional_str("xml").is_some();
+    if has_path == has_xml {
+        return Ok(Some(
+            "Provide either 'path' or 'xml' for the Apple Health export.".to_owned(),
+        ));
+    }
+    if let Some(path) = ctx.optional_str("path") {
+        let p = Path::new(path);
+        if !p.is_file() {
+            return Ok(Some(
+                "There is no readable Apple Health export file at that path.".to_owned(),
+            ));
+        }
+    }
+    if let Some(person_id) = ctx.optional_str("person_id") {
+        match lookup_live(ctx.connection(), person_id)? {
+            Err(sentence) => return Ok(Some(sentence)),
+            Ok(found) if found.kind != Kind::Person => {
+                return Ok(Some(format!(
+                    "“{}” is a {}, not a person",
+                    found.title,
+                    found.kind.noun()
+                )));
+            }
+            Ok(_) => {}
+        }
+    }
+    Ok(None)
+}
+
+#[derive(serde::Deserialize)]
+struct ImportAppleXmlInput {
+    path: Option<String>,
+    xml: Option<String>,
+    label: Option<String>,
+    person_id: Option<String>,
+}
+
+fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let input: ImportAppleXmlInput = ctx.parse_input()?;
+    let label = input
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            input
+                .path
+                .as_deref()
+                .and_then(|p| Path::new(p).file_name())
+                .and_then(|n| n.to_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "export.xml".to_owned());
+    let person_id = match input.person_id {
+        Some(p) => p,
+        None => ctx
+            .connection()
+            .query_row("SELECT self_id FROM vault WHERE id = 1", [], |row| {
+                crate::id::get_id(row, 0)
+            })?,
+    };
+    let person_bytes = crate::id::parse_id_bytes(&person_id)?;
+
+    let mut file_reader: Option<BufReader<File>> = None;
+    let mut mem_reader: Option<BufReader<&[u8]>> = None;
+    if let Some(path) = input.path.as_deref() {
+        let file = File::open(path).map_err(|error| VaultError::InvalidInput {
+            name: "path".to_owned(),
+            detail: format!("could not open Apple Health export: {error}"),
+        })?;
+        file_reader = Some(BufReader::with_capacity(64 * 1024, file));
+    } else if let Some(xml) = input.xml.as_deref() {
+        mem_reader = Some(BufReader::new(xml.as_bytes()));
+    }
+    let reader: &mut dyn BufRead = match (&mut file_reader, &mut mem_reader) {
+        (Some(f), _) => f,
+        (_, Some(m)) => m,
+        _ => unreachable!("precondition requires path or xml"),
+    };
+
+    type PendingBp = BTreeMap<i64, (Option<f64>, Option<f64>, Option<i64>)>;
+    let mut buf = Vec::with_capacity(4096);
+    let mut daily_sums: BTreeMap<(String, &'static str), f64> = BTreeMap::new();
+    let mut resting_hr: BTreeMap<String, (f64, usize)> = BTreeMap::new();
+    let mut pending_bp: PendingBp = BTreeMap::new();
+    let mut readings_added = 0usize;
+    let mut workouts_added = 0usize;
+    let mut skipped_existing = 0usize;
+
+    while let Some(tag) = next_xml_tag(reader, &mut buf)? {
+        let (elem, attrs) = parse_tag_attrs(&tag);
+        if elem == "Record" {
+            let Some(kind) = attr(&attrs, "type") else {
+                continue;
+            };
+            let Some(start_str) = attr(&attrs, "startDate") else {
+                continue;
+            };
+            let Some((start_ms, start_off, start_day)) = parse_apple_health_ts(start_str) else {
+                continue;
+            };
+            let end_parsed = attr(&attrs, "endDate").and_then(parse_apple_health_ts);
+            let unit = attr(&attrs, "unit").unwrap_or_default();
+            let val_str = attr(&attrs, "value").unwrap_or_default();
+
+            match kind {
+                "HKQuantityTypeIdentifierBodyMass" => {
+                    if let Ok(raw_val) = val_str.parse::<f64>() {
+                        let kg = match unit {
+                            "lb" | "lbs" => raw_val * 0.453_592_37,
+                            "g" => raw_val / 1_000.0,
+                            "st" => raw_val * 6.350_293_18,
+                            _ => raw_val,
+                        };
+                        if insert_imported_reading(
+                            ctx,
+                            &ImportedReading {
+                                person_bytes: &person_bytes,
+                                metric: "weight_kg",
+                                at_ms: start_ms,
+                                offset_min: start_off,
+                                sleep_on: None,
+                                value: kg,
+                                value2: None,
+                                context: None,
+                                label: &label,
+                            },
+                        )? {
+                            readings_added += 1;
+                        } else {
+                            skipped_existing += 1;
+                        }
+                    }
+                }
+                "HKQuantityTypeIdentifierBloodGlucose" => {
+                    if let Ok(raw_val) = val_str.parse::<f64>() {
+                        let mmol = if unit.eq_ignore_ascii_case("mg/dL") {
+                            raw_val / 18.0182
+                        } else {
+                            raw_val
+                        };
+                        if insert_imported_reading(
+                            ctx,
+                            &ImportedReading {
+                                person_bytes: &person_bytes,
+                                metric: "glucose_mmol",
+                                at_ms: start_ms,
+                                offset_min: start_off,
+                                sleep_on: None,
+                                value: mmol,
+                                value2: None,
+                                context: None,
+                                label: &label,
+                            },
+                        )? {
+                            readings_added += 1;
+                        } else {
+                            skipped_existing += 1;
+                        }
+                    }
+                }
+                "HKQuantityTypeIdentifierBodyTemperature" => {
+                    if let Ok(raw_val) = val_str.parse::<f64>() {
+                        let degc = if unit.eq_ignore_ascii_case("degF")
+                            || unit == "°F"
+                            || unit.eq_ignore_ascii_case("F")
+                        {
+                            (raw_val - 32.0) * 5.0 / 9.0
+                        } else {
+                            raw_val
+                        };
+                        if insert_imported_reading(
+                            ctx,
+                            &ImportedReading {
+                                person_bytes: &person_bytes,
+                                metric: "body_temp_c",
+                                at_ms: start_ms,
+                                offset_min: start_off,
+                                sleep_on: None,
+                                value: degc,
+                                value2: None,
+                                context: None,
+                                label: &label,
+                            },
+                        )? {
+                            readings_added += 1;
+                        } else {
+                            skipped_existing += 1;
+                        }
+                    }
+                }
+                "HKQuantityTypeIdentifierBloodPressureSystolic"
+                | "HKQuantityTypeIdentifierBloodPressureDiastolic" => {
+                    if let Ok(raw_val) = val_str.parse::<f64>() {
+                        let sec_key = start_ms.div_euclid(1000);
+                        if pending_bp.len() >= MAX_PENDING_BP && !pending_bp.contains_key(&sec_key)
+                            && let Some(oldest) = pending_bp.keys().next().copied()
+                        {
+                            pending_bp.remove(&oldest);
+                        }
+                        let entry = pending_bp.entry(sec_key).or_insert((None, None, start_off));
+                        if kind.ends_with("Systolic") {
+                            entry.0 = Some(raw_val);
+                        } else {
+                            entry.1 = Some(raw_val);
+                        }
+                        if let (Some(sys), Some(dia), off) = *entry {
+                            pending_bp.remove(&sec_key);
+                            if insert_imported_reading(
+                                ctx,
+                                &ImportedReading {
+                                    person_bytes: &person_bytes,
+                                    metric: "blood_pressure",
+                                    at_ms: start_ms,
+                                    offset_min: off,
+                                    sleep_on: None,
+                                    value: sys,
+                                    value2: Some(dia),
+                                    context: None,
+                                    label: &label,
+                                },
+                            )? {
+                                readings_added += 1;
+                            } else {
+                                skipped_existing += 1;
+                            }
+                        }
+                    }
+                }
+                "HKCategoryTypeIdentifierSleepAnalysis" => {
+                    let is_asleep = val_str.contains("Asleep");
+                    if is_asleep && let Some((end_ms, _, wake_day)) = end_parsed
+                        && end_ms > start_ms
+                    {
+                        let mins = (end_ms - start_ms) as f64 / 60_000.0;
+                        *daily_sums.entry((wake_day, "sleep_min")).or_default() += mins;
+                    }
+                }
+                "HKQuantityTypeIdentifierStepCount" => {
+                    if let Ok(v) = val_str.parse::<f64>()
+                        && v >= 0.0
+                    {
+                        *daily_sums.entry((start_day, "steps")).or_default() += v;
+                    }
+                }
+                "HKQuantityTypeIdentifierActiveEnergyBurned" => {
+                    if let Ok(v) = val_str.parse::<f64>()
+                        && v >= 0.0
+                    {
+                        let kcal = if unit.eq_ignore_ascii_case("kJ") {
+                            v / 4.184
+                        } else {
+                            v
+                        };
+                        *daily_sums
+                            .entry((start_day, "active_energy_kcal"))
+                            .or_default() += kcal;
+                    }
+                }
+                "HKQuantityTypeIdentifierAppleExerciseTime" => {
+                    if let Ok(v) = val_str.parse::<f64>()
+                        && v >= 0.0
+                    {
+                        let mins = if unit.eq_ignore_ascii_case("s") {
+                            v / 60.0
+                        } else {
+                            v
+                        };
+                        *daily_sums.entry((start_day, "exercise_min")).or_default() += mins;
+                    }
+                }
+                "HKQuantityTypeIdentifierRestingHeartRate" => {
+                    if let Ok(v) = val_str.parse::<f64>()
+                        && v > 0.0
+                    {
+                        let entry = resting_hr.entry(start_day).or_insert((0.0, 0));
+                        entry.0 += v;
+                        entry.1 += 1;
+                    }
+                }
+                _ => {}
+            }
+        } else if elem == "Workout" {
+            let Some(raw_type) = attr(&attrs, "workoutActivityType") else {
+                continue;
+            };
+            let Some(start_str) = attr(&attrs, "startDate") else {
+                continue;
+            };
+            let Some((starts_ms, offset_min, _)) = parse_apple_health_ts(start_str) else {
+                continue;
+            };
+            let ends_ms = attr(&attrs, "endDate")
+                .and_then(parse_apple_health_ts)
+                .map(|(ms, _, _)| ms)
+                .filter(|&e| e >= starts_ms);
+            let kind_word = humanize_workout_type(raw_type);
+            let type_id = ensure_concept(ctx, Kind::WorkoutKind, &kind_word)?;
+            let type_bytes = crate::id::parse_id_bytes(&type_id)?;
+            let sec = starts_ms.div_euclid(1000);
+            let exists: bool = ctx.connection().query_row(
+                "SELECT EXISTS (
+                    SELECT 1 FROM workout w JOIN entity e ON e.id = w.id
+                     WHERE w.type_id = ?1 AND (w.starts / 1000) = ?2 AND e.deleted_at IS NULL
+                )",
+                rusqlite::params![type_bytes, sec],
+                |row| row.get(0),
+            )?;
+            if exists {
+                skipped_existing += 1;
+                continue;
+            }
+            let title: String = ctx.connection().query_row(
+                "SELECT title FROM entity WHERE id = ?1",
+                [type_bytes],
+                |row| row.get(0),
+            )?;
+            let moving_s = attr(&attrs, "duration")
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|&v| v > 0.0)
+                .map(|v| match attr(&attrs, "durationUnit") {
+                    Some("hr") | Some("h") => (v * 3600.0).round() as i64,
+                    Some("s") | Some("sec") => v.round() as i64,
+                    _ => (v * 60.0).round() as i64,
+                })
+                .filter(|&s| s > 0);
+            let distance_m = attr(&attrs, "totalDistance")
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|&v| v >= 0.0)
+                .map(|v| match attr(&attrs, "totalDistanceUnit") {
+                    Some("km") => v * 1_000.0,
+                    Some("mi") => v * 1_609.344,
+                    _ => v,
+                });
+            let energy_kcal = attr(&attrs, "totalEnergyBurned")
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|&v| v >= 0.0)
+                .map(|v| match attr(&attrs, "totalEnergyBurnedUnit") {
+                    Some(u) if u.eq_ignore_ascii_case("kJ") => v / 4.184,
+                    _ => v,
+                });
+            let recorded_by = attr(&attrs, "sourceName")
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            let id = ctx.insert_entity(Kind::Workout, &title)?;
+            let id_bytes = crate::id::parse_id_bytes(&id)?;
+            ctx.connection().execute(
+                "UPDATE entity SET arrived_via = 'apple_health', arrived_label = ?2 WHERE id = ?1",
+                rusqlite::params![id_bytes, &label],
+            )?;
+            ctx.connection().execute(
+                "INSERT INTO workout (id, type_id, starts, ends, offset_min, recorded_by, moving_s, distance_m, energy_kcal)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                rusqlite::params![
+                    id_bytes,
+                    type_bytes,
+                    starts_ms,
+                    ends_ms,
+                    offset_min,
+                    recorded_by,
+                    moving_s,
+                    distance_m,
+                    energy_kcal,
+                ],
+            )?;
+            workouts_added += 1;
+        }
+    }
+
+    for (day, (sum, count)) in resting_hr {
+        if count > 0 {
+            daily_sums.insert((day, "resting_hr_bpm"), sum / count as f64);
+        }
+    }
+
+    let mut measurements_written = 0usize;
+    let mut upsert_day = ctx.connection().prepare_cached(
+        "INSERT OR IGNORE INTO measurement (person_id, day, metric, manual_value)
+         VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for ((day, metric), val) in daily_sums {
+        if val.is_finite()
+            && val >= 0.0
+            && upsert_day.execute(rusqlite::params![person_bytes, &day, metric, val])? > 0
+        {
+            measurements_written += 1;
+        }
+    }
+
+    Ok(json!({
+        "readings_added": readings_added,
+        "workouts_added": workouts_added,
+        "measurements_written": measurements_written,
+        "skipped_existing": skipped_existing,
+    }))
+}
+
+const IMPORT_APPLE_XML_SCHEMA: &str = r#"{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "path": { "type": "string", "minLength": 1 },
+    "xml": { "type": "string", "minLength": 1 },
+    "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "person_id": { "type": "string", "minLength": 1 }
+  }
+}"#;
+
 #[must_use]
 pub fn definitions() -> Vec<CommandDefinition> {
     const EXPORT: &[CommandCondition] = &[CommandCondition {
         predicate: "a_metric_is_one_the_file_knows_of_the_kind_the_file_holds",
         check: pre_export,
     }];
-    vec![CommandDefinition::plain(
-        "health.export_csv",
-        "health",
-        SCHEMA,
-        Idempotency::Idempotent,
-        EXPORT,
-        export_csv,
-    )]
+    const IMPORT: &[CommandCondition] = &[CommandCondition {
+        predicate: "apple_health_export_is_readable",
+        check: pre_import_apple_xml,
+    }];
+    vec![
+        CommandDefinition::plain(
+            "health.export_csv",
+            "health",
+            SCHEMA,
+            Idempotency::Idempotent,
+            EXPORT,
+            export_csv,
+        ),
+        CommandDefinition::plain(
+            "health.import_apple_xml",
+            "health",
+            IMPORT_APPLE_XML_SCHEMA,
+            Idempotency::Idempotent,
+            IMPORT,
+            import_apple_xml,
+        ),
+    ]
 }
 
 #[cfg(test)]

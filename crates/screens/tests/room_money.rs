@@ -2084,7 +2084,7 @@ fn rule_editor_refuses_stale_save_and_preserves_hidden_filters_on_edit_and_undo(
     assert!(snapshot::render(refused_room).contains("Local merchant"));
     let remote = rule_row(&handle, RULE_EDIT_ID);
     assert_eq!(remote.match_text, "Remote merchant");
-    assert_eq!(remote.category_id, CAT_DINING_ID);
+    assert_eq!(remote.category_id.as_deref(), Some(CAT_DINING_ID));
     assert_eq!(remote.position, 2.5);
     assert_eq!(remote.min_minor, Some(125));
     assert_eq!(remote.max_minor, Some(899));
@@ -2117,7 +2117,7 @@ fn rule_editor_refuses_stale_save_and_preserves_hidden_filters_on_edit_and_undo(
     let saved = send(&handle, changed.instance, tap("form/save")).remove(0);
     let after = rule_row(&handle, RULE_EDIT_ID);
     assert_eq!(after.match_text, "Fresh merchant");
-    assert_eq!(after.category_id, CAT_GROCERIES_ID);
+    assert_eq!(after.category_id.as_deref(), Some(CAT_GROCERIES_ID));
     assert_eq!(
         after.display_name, None,
         "blank Payee name clears via explicit null"
@@ -2135,7 +2135,7 @@ fn rule_editor_refuses_stale_save_and_preserves_hidden_filters_on_edit_and_undo(
     send(&handle, saved.instance, tap(&undo));
     let undone = rule_row(&handle, RULE_EDIT_ID);
     assert_eq!(undone.match_text, "Remote merchant");
-    assert_eq!(undone.category_id, CAT_DINING_ID);
+    assert_eq!(undone.category_id.as_deref(), Some(CAT_DINING_ID));
     assert_eq!(undone.display_name.as_deref(), Some("Special store"));
     assert_eq!(undone.position, 2.5);
     assert_eq!(undone.min_minor, Some(125));

@@ -477,7 +477,14 @@ fn month_overview(
             &reads::BUDGETS_FOR_MONTH,
             &Args::new().text("month", ym_string(year, month)),
         )
-        .map(|answer| answer.rows.iter().map(|row| row.amount_minor).sum())
+        .map(|answer| {
+            answer
+                .rows
+                .iter()
+                .filter(|row| row.currency == currency)
+                .map(|row| row.amount_minor)
+                .sum()
+        })
         .unwrap_or(0);
     let (cy, cm) = current_ym(now_ms);
     let this_month = (year, month) == (cy, cm);
@@ -1378,6 +1385,7 @@ impl RoomScreen for SpendingRoom {
         let mut groups: BTreeMap<String, CurrencySpend> = BTreeMap::new();
         let Some(budget_total) = budgets
             .iter()
+            .filter(|budget| budget.currency == currency)
             .try_fold(0_i64, |sum, budget| sum.checked_add(budget.amount_minor))
         else {
             return failed(b, &shared::read_failed(EN));
@@ -5995,17 +6003,17 @@ impl RulesRoom {
 /// "contains · files under Groceries · shown as Market Fresh · amount limits": the rule in words,
 /// after its bank text.
 fn rule_meta(rule: &reads::RuleRow) -> String {
-    let mut parts = vec![
-        match rule.match_mode.as_str() {
-            "is" => words::rule_mode_is(EN),
-            "matches" => words::rule_mode_matches(EN),
-            _ => words::rule_mode_contains(EN),
-        },
-        fill(
+    let mut parts = vec![match rule.match_mode.as_str() {
+        "is" => words::rule_mode_is(EN),
+        "matches" => words::rule_mode_matches(EN),
+        _ => words::rule_mode_contains(EN),
+    }];
+    if let Some(category_title) = rule.category_title.as_deref() {
+        parts.push(fill(
             &words::rule_files_under(EN),
-            &[("category", &rule.category_title)],
-        ),
-    ];
+            &[("category", category_title)],
+        ));
+    }
     if let Some(name) = rule.display_name.as_deref().filter(|name| !name.is_empty()) {
         parts.push(fill(&words::rule_shown_as(EN), &[("name", name)]));
     }
@@ -6680,7 +6688,7 @@ impl RoomScreen for RuleEditForm {
                 rule.display_name.as_deref().unwrap_or_default(),
             );
             self.match_kind.clone_from(&rule.match_mode);
-            self.category_id.clone_from(&rule.category_id);
+            self.category_id = rule.category_id.clone().unwrap_or_default();
             self.position = rule.position;
             self.expected = Some(RuleEditSnapshot {
                 account_id: rule.account_id,
@@ -6688,7 +6696,7 @@ impl RoomScreen for RuleEditForm {
                 match_text: rule.match_text,
                 min_minor: rule.min_minor,
                 max_minor: rule.max_minor,
-                category_id: rule.category_id,
+                category_id: rule.category_id.unwrap_or_default(),
                 display_name: rule.display_name,
                 position: rule.position,
             });
@@ -7036,6 +7044,12 @@ impl RoomScreen for CategoryMergeConfirm {
             let mut all_resolved = true;
             for conflict in &conflicts {
                 let month = conflict.month.clone();
+                let row_currency = &conflict.currency;
+                let state_key = if row_currency == &currency {
+                    month.clone()
+                } else {
+                    format!("{month}/{row_currency}")
+                };
                 let heading = month
                     .split_once('-')
                     .and_then(|(year, month_num)| {
@@ -7046,18 +7060,27 @@ impl RoomScreen for CategoryMergeConfirm {
                             .map(|n| short_month_label(year.parse().unwrap_or_default(), n))
                     })
                     .unwrap_or_else(|| month.clone());
-                let source_amount = fmt_minor(conflict.source_amount_minor, &currency);
-                let destination_amount = fmt_minor(conflict.destination_amount_minor, &currency);
+                let heading = if row_currency == &currency {
+                    heading
+                } else {
+                    format!("{heading} ({row_currency})")
+                };
+                let source_amount = fmt_minor(conflict.source_amount_minor, row_currency);
+                let destination_amount = fmt_minor(conflict.destination_amount_minor, row_currency);
                 let combined = conflict
                     .source_amount_minor
                     .checked_add(conflict.destination_amount_minor)
-                    .map(|minor| fmt_minor(minor, &currency));
-                let selected = self.choices.get(&month).map(String::as_str).unwrap_or("");
+                    .map(|minor| fmt_minor(minor, row_currency));
+                let selected = self
+                    .choices
+                    .get(&state_key)
+                    .map(String::as_str)
+                    .unwrap_or("");
                 if selected.is_empty()
                     || (selected == "combine" && combined.is_none())
                     || (selected == "combine"
                         && conflict.source_carry != conflict.destination_carry
-                        && !self.carries.contains_key(&month))
+                        && !self.carries.contains_key(&state_key))
                 {
                     all_resolved = false;
                 }
@@ -7086,25 +7109,30 @@ impl RoomScreen for CategoryMergeConfirm {
                         selected == "combine",
                     ));
                 }
-                let mut group = blocks::section(&mut b.sel, &format!("budget/{month}"), &heading)
-                    .block(blocks::facts(vec![
-                        blocks::fact(&from_name, &source_amount, wire::RoomFactKind::Money),
-                        blocks::fact(&into_name, &destination_amount, wire::RoomFactKind::Money),
-                    ]))
-                    .block(blocks::choice_block(blocks::choice(
-                        &mut b.sel,
-                        &format!("budget/{month}/choice"),
-                        &fill(
-                            &words::category_merge_budget_choice(EN),
-                            &[("month", &heading)],
-                        ),
-                        wire::RoomChoiceStyle::Menu,
-                        false,
-                        options,
-                        &format!("budget-choice:{month}"),
-                    )));
+                let mut group =
+                    blocks::section(&mut b.sel, &format!("budget/{state_key}"), &heading)
+                        .block(blocks::facts(vec![
+                            blocks::fact(&from_name, &source_amount, wire::RoomFactKind::Money),
+                            blocks::fact(
+                                &into_name,
+                                &destination_amount,
+                                wire::RoomFactKind::Money,
+                            ),
+                        ]))
+                        .block(blocks::choice_block(blocks::choice(
+                            &mut b.sel,
+                            &format!("budget/{state_key}/choice"),
+                            &fill(
+                                &words::category_merge_budget_choice(EN),
+                                &[("month", &heading)],
+                            ),
+                            wire::RoomChoiceStyle::Menu,
+                            false,
+                            options,
+                            &format!("budget-choice:{state_key}"),
+                        )));
                 if selected == "combine" && conflict.source_carry != conflict.destination_carry {
-                    let carry = self.carries.get(&month).copied();
+                    let carry = self.carries.get(&state_key).copied();
                     let carry_options = vec![
                         blocks::option(
                             "off",
@@ -7119,12 +7147,12 @@ impl RoomScreen for CategoryMergeConfirm {
                     ];
                     group = group.block(blocks::choice_block(blocks::choice(
                         &mut b.sel,
-                        &format!("budget/{month}/carry"),
+                        &format!("budget/{state_key}/carry"),
                         &words::category_merge_carry_choice(EN),
                         wire::RoomChoiceStyle::Segmented,
                         false,
                         carry_options,
-                        &format!("budget-carry:{month}"),
+                        &format!("budget-carry:{state_key}"),
                     )));
                 }
                 blocks_out.push(group.into_block());
@@ -7194,15 +7222,33 @@ impl RoomScreen for CategoryMergeConfirm {
         }
         if tag == "merge:yes" {
             let mut budget_choices = Vec::with_capacity(self.conflicts.len());
+            let mut seen_months = BTreeSet::new();
+            let mut dup_months = BTreeSet::new();
             for conflict in &self.conflicts {
-                let Some(choice) = self.choices.get(&conflict.month) else {
+                if !seen_months.insert(&conflict.month) {
+                    dup_months.insert(&conflict.month);
+                }
+            }
+            for conflict in &self.conflicts {
+                let state_key = if self.choices.contains_key(&conflict.month) {
+                    conflict.month.clone()
+                } else {
+                    format!("{}/{}", conflict.month, conflict.currency)
+                };
+                let Some(choice) = self.choices.get(&state_key) else {
                     return Outcome::refuse(&words::category_merge_unresolved(EN));
                 };
                 let mut item = serde_json::Map::new();
                 item.insert("month".to_owned(), Value::String(conflict.month.clone()));
+                if !dup_months.is_empty() || conflict.currency != "USD" {
+                    item.insert(
+                        "currency".to_owned(),
+                        Value::String(conflict.currency.clone()),
+                    );
+                }
                 item.insert("choice".to_owned(), Value::String(choice.clone()));
                 if choice == "combine" && conflict.source_carry != conflict.destination_carry {
-                    let Some(carry) = self.carries.get(&conflict.month) else {
+                    let Some(carry) = self.carries.get(&state_key) else {
                         return Outcome::refuse(&words::category_merge_unresolved(EN));
                     };
                     item.insert("carry".to_owned(), Value::Bool(*carry));

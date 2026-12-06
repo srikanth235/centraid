@@ -157,6 +157,8 @@ enum Auxiliary {
     Budget {
         category: String,
         month: String,
+        #[serde(default = "default_budget_currency")]
+        currency: String,
     },
     Checkpoint {
         account: String,
@@ -167,6 +169,9 @@ enum Auxiliary {
         day: String,
         metric: String,
     },
+}
+fn default_budget_currency() -> String {
+    "USD".to_owned()
 }
 impl Auxiliary {
     fn state(&self, conn: &Connection) -> centraid_vault::Result<Value> {
@@ -191,10 +196,17 @@ impl Auxiliary {
                     "origin_id": row.origin_id,
                 })
             })),
-            Self::Budget { category, month } => Ok(one(
+            Self::Budget {
+                category,
+                month,
+                currency,
+            } => Ok(one(
                 conn,
                 &money::BUDGET_STATE,
-                &Args::new().text("category", category).text("month", month),
+                &Args::new()
+                    .text("category", category)
+                    .text("month", month)
+                    .text("currency", currency),
             )?
             .map_or(
                 Value::Null,
@@ -307,6 +319,7 @@ pub(super) fn auxiliary_changes(
             Auxiliary::Budget {
                 category: category.into(),
                 month: month.into(),
+                currency: v["currency"].as_str().unwrap_or("USD").into(),
             },
             &v["restore"],
             &v["expected_current"],

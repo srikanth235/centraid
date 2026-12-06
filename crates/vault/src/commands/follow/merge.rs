@@ -865,6 +865,7 @@ fn compute_fingerprints(
         let norm = match key {
             Match::Title => val.as_str().map(|s| s.trim().to_lowercase()),
             Match::Minute(_) => val.as_str().map(|s| s.chars().take(16).collect::<String>()),
+            Match::Second(_) => val.as_str().map(|s| s.chars().take(19).collect::<String>()),
             Match::Column(_) => Some(match val {
                 Json::String(s) => s.clone(),
                 other => other.to_string(),
@@ -887,10 +888,11 @@ pub(crate) fn tombstone_sources_for_entity(
     entity_id_bytes: &[u8; 16],
 ) -> Result<()> {
     let secret = vault_match_secret(connection)?;
-    let rows: Vec<(Vec<u8>, String, Option<String>)> = connection
-        .prepare("SELECT id, system, stated FROM source WHERE entity_id = ?1")?
+    type EntitySourceRow = (Vec<u8>, String, Option<String>, Option<String>);
+    let rows: Vec<EntitySourceRow> = connection
+        .prepare("SELECT id, system, entity_kind, stated FROM source WHERE entity_id = ?1")?
         .query_map([entity_id_bytes.as_slice()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
     if rows.is_empty() {
@@ -904,8 +906,10 @@ pub(crate) fn tombstone_sources_for_entity(
             SET entity_id = NULL, entity_kind = NULL, stated = NULL, stated_title = NULL, gone_at = NULL
           WHERE id = ?1",
     )?;
-    for (source_id, system, stated_raw) in rows {
-        if let Some(map) = super::systems::SYSTEMS.iter().find(|m| m.system == system)
+    for (source_id, system, entity_kind, stated_raw) in rows {
+        if let Some(map) = super::systems::SYSTEMS
+            .iter()
+            .find(|m| m.system == system && entity_kind.as_deref() == Some(m.kind.as_str()))
             && let Some(raw) = stated_raw
             && let Ok(Json::Object(fields)) = serde_json::from_str::<Json>(&raw)
         {
@@ -1005,7 +1009,7 @@ fn match_existing(
     for key in map.match_on {
         let value = match key {
             Match::Title => to_sql(&record.fields[key.field()]),
-            Match::Column(name) | Match::Minute(name) => {
+            Match::Column(name) | Match::Minute(name) | Match::Second(name) => {
                 to_sql_for(host, name, &record.fields[*name])
             }
         };
@@ -1023,6 +1027,19 @@ fn match_existing(
                 } else {
                     format!(
                         "substr(k.{}, 1, 16) IS substr(?{at}, 1, 16)",
+                        crate::log::quoted(name)
+                    )
+                }
+            }
+            Match::Second(name) => {
+                if is_instant_column(host, name) {
+                    format!(
+                        "(k.{} / 1000) IS (?{at} / 1000)",
+                        crate::log::quoted(name)
+                    )
+                } else {
+                    format!(
+                        "substr(k.{}, 1, 19) IS substr(?{at}, 1, 19)",
                         crate::log::quoted(name)
                     )
                 }

@@ -170,10 +170,16 @@ impl MeasurementState {
     }
 }
 
+fn default_budget_currency() -> String {
+    "USD".to_owned()
+}
+
 #[derive(serde::Deserialize)]
 struct BudgetUndo {
     category_id: String,
     month: String,
+    #[serde(default = "default_budget_currency")]
+    currency: String,
     expected_current: Option<BudgetState>,
     restore: Option<BudgetState>,
 }
@@ -462,8 +468,8 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         let held: Option<(i64, bool)> = ctx
             .connection()
             .query_row(
-                "SELECT amount_minor, carry FROM budget WHERE category_id = ?1 AND month = ?2",
-                rusqlite::params![category_bytes, item.month],
+                "SELECT amount_minor, carry FROM budget WHERE category_id = ?1 AND month = ?2 AND currency = ?3",
+                rusqlite::params![category_bytes, item.month, item.currency],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
@@ -697,21 +703,27 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         let category_bytes = crate::id::parse_id_bytes(&item.category_id)?;
         if let Some(state) = &item.restore {
             ctx.connection().execute(
-                "INSERT INTO budget (category_id, month, amount_minor, carry)
-                 VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO budget (category_id, month, currency, amount_minor, carry)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(category_id, month, currency) DO UPDATE SET
                    amount_minor = excluded.amount_minor, carry = excluded.carry",
-                rusqlite::params![category_bytes, item.month, state.amount_minor, state.carry],
+                rusqlite::params![
+                    category_bytes,
+                    item.month,
+                    item.currency,
+                    state.amount_minor,
+                    state.carry
+                ],
             )?;
         } else {
             ctx.connection().execute(
-                "DELETE FROM budget WHERE category_id = ?1 AND month = ?2",
-                rusqlite::params![category_bytes, item.month],
+                "DELETE FROM budget WHERE category_id = ?1 AND month = ?2 AND currency = ?3",
+                rusqlite::params![category_bytes, item.month, item.currency],
             )?;
         }
     }
     Ok(
-        serde_json::json!({ "items": restored, "trashed": trashed, "statement_layouts": layouts, "checkpoints": checkpoints, "measurements": input.measurements.iter().map(|item| json!({"person_id": item.person_id, "day": item.day, "metric": item.metric})).collect::<Vec<_>>(), "budgets": input.budgets.iter().map(|item| json!({"category_id": item.category_id, "month": item.month})).collect::<Vec<_>>() }),
+        serde_json::json!({ "items": restored, "trashed": trashed, "statement_layouts": layouts, "checkpoints": checkpoints, "measurements": input.measurements.iter().map(|item| json!({"person_id": item.person_id, "day": item.day, "metric": item.metric})).collect::<Vec<_>>(), "budgets": input.budgets.iter().map(|item| json!({"category_id": item.category_id, "month": item.month, "currency": item.currency})).collect::<Vec<_>>() }),
     )
 }
 
@@ -1076,6 +1088,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                     "properties": {
                       "category_id": { "type": "string", "minLength": 1 },
                       "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+                      "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
                       "expected_current": { "$ref": "#/$defs/budget_state" },
                       "restore": { "$ref": "#/$defs/budget_state" }
                     }

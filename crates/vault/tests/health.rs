@@ -872,7 +872,7 @@ fn a_member_edit_of_a_followed_workout_and_reading_is_kept_and_the_phone_says_it
 }
 
 #[test]
-fn a_workout_gone_from_the_phone_stays_and_is_found_again_by_kind_and_minute() {
+fn a_workout_gone_from_the_phone_stays_and_is_found_again_by_kind_and_second() {
     let w = World::new("health_follow_gone");
     let (a, b) = (
         run("w:1", "run", "2026-03-04T07:00:00Z", 5_000.0),
@@ -893,12 +893,12 @@ fn a_workout_gone_from_the_phone_stays_and_is_found_again_by_kind_and_minute() {
         w.count_where("SELECT COUNT(*) FROM entity WHERE kind = 'workout'", ""),
         2
     );
-    // a new phone, new ids, a start seconds off: the same rows
+    // a new phone, new ids, same second (sub-second drift ignored): matches the forgotten row
     let met = pass(
         &w,
         "follow.health",
         "phone-b",
-        &[run("w:901", "swim", "2026-03-05T07:00:10Z", 1_000.0)],
+        &[run("w:901", "swim", "2026-03-05T07:00:00.400Z", 1_000.0)],
         false,
     );
     assert_eq!(
@@ -908,6 +908,22 @@ fn a_workout_gone_from_the_phone_stays_and_is_found_again_by_kind_and_minute() {
     assert_eq!(
         w.count_where("SELECT COUNT(*) FROM entity WHERE kind = 'workout'", ""),
         2
+    );
+    // a different second in the same minute stays distinct instead of colliding
+    let distinct = pass(
+        &w,
+        "follow.health",
+        "phone-b",
+        &[
+            run("w:901", "swim", "2026-03-05T07:00:00.400Z", 1_000.0),
+            run("w:902", "swim", "2026-03-05T07:00:10Z", 1_200.0),
+        ],
+        false,
+    );
+    assert_eq!(distinct["added"].as_i64(), Some(1));
+    assert_eq!(
+        w.count_where("SELECT COUNT(*) FROM entity WHERE kind = 'workout'", ""),
+        3
     );
     // a reading gone from a complete read is kept too
     pass(
@@ -1547,4 +1563,180 @@ fn guarded_measurement_undo_restores_only_the_value_it_wrote() {
         15.0
     );
     assert!(logged["measurement_undo"].is_object());
+}
+
+#[test]
+fn two_readings_in_same_minute_stay_distinct_and_tombstone_hashes_both_kinds() {
+    let w = World::new("health-second-match-and-tombstone");
+    pass(
+        &w,
+        "follow.health_readings",
+        "phone-a",
+        &[
+            weight("r:1", "2026-03-04T07:00:00Z", 71.0),
+            weight("r:2", "2026-03-04T07:00:25Z", 71.2),
+        ],
+        false,
+    );
+    pass(
+        &w,
+        "follow.health",
+        "phone-a",
+        &[run("w:1", "run", "2026-03-04T07:00:00Z", 4_000.0)],
+        false,
+    );
+    assert_eq!(w.count("SELECT COUNT(*) FROM reading"), 2);
+    assert_eq!(w.count("SELECT COUNT(*) FROM workout"), 1);
+
+    let r1 = source_of(&w, "r:1");
+    let w1 = source_of(&w, "w:1");
+    w.ok("entity.trash", json!({ "ids": [&r1, &w1] }));
+    w.ok("entity.purge", json!({ "id": &r1 }));
+    w.ok("entity.purge", json!({ "id": &w1 }));
+    // Both the reading tombstone (via entity_kind = 'reading') and workout tombstone (entity_kind = 'workout')
+    // get distinct source_fingerprint rows.
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM source_fingerprint"),
+        2,
+        "expected fingerprints for both reading and workout sources"
+    );
+}
+
+#[test]
+fn offset_min_and_sleep_on_persist_and_csv_uses_stored_offset() {
+    let w = World::new("health-offset-and-sleep-on");
+    let ada = person(&w, "Ada");
+    let r = id_of(
+        &w.ok(
+            "reading.add",
+            json!({
+                "metric": "weight_kg",
+                "at": "2026-03-04T07:00:00Z",
+                "offset_min": 330,
+                "sleep_on": "2026-03-04",
+                "value": 70.5
+            }),
+        ),
+        "id",
+    );
+    w.ok(
+        "workout.log",
+        json!({
+            "type": "run",
+            "starts": "2026-03-04T08:00:00Z",
+            "offset_min": -300
+        }),
+    );
+    w.ok(
+        "touch.log",
+        json!({
+            "people": [ada],
+            "kind": "Call",
+            "starts": "2026-03-04T09:00:00Z",
+            "offset_min": 60
+        }),
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT offset_min FROM reading WHERE id = ?1", &[&r]),
+        330
+    );
+    assert_eq!(
+        w.one::<String>("SELECT sleep_on FROM reading WHERE id = ?1", &[&r]),
+        "2026-03-04"
+    );
+    assert_eq!(w.one::<i64>("SELECT offset_min FROM workout", &[]), -300);
+    assert_eq!(w.one::<i64>("SELECT offset_min FROM touch", &[]), 60);
+
+    let (_, readings_csv) = file(&w, json!({ "what": "readings" }));
+    assert!(readings_csv.contains("2026-03-04T12:30:00+05:30"), "{readings_csv}");
+    let (_, workouts_csv) = file(&w, json!({ "what": "workouts" }));
+    assert!(workouts_csv.contains("2026-03-04T03:00:00-05:00"), "{workouts_csv}");
+}
+
+#[test]
+fn apple_health_export_xml_streams_records_workouts_and_wake_day_sleep_idempotently() {
+    let w = World::new("apple-health-xml");
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE HealthData [
+<!ELEMENT HealthData (Record|Workout)*>
+]>
+<HealthData locale="en_US">
+  <Record type="HKQuantityTypeIdentifierBodyMass" sourceName="Scale" unit="lb" startDate="2026-03-01 07:30:15 -0500" endDate="2026-03-01 07:30:15 -0500" value="160.0"/>
+  <Record type="HKQuantityTypeIdentifierBloodPressureSystolic" sourceName="Cuff" unit="mmHg" startDate="2026-03-01 08:00:00 -0500" endDate="2026-03-01 08:00:00 -0500" value="118"/>
+  <Record type="HKQuantityTypeIdentifierBloodPressureDiastolic" sourceName="Cuff" unit="mmHg" startDate="2026-03-01 08:00:00 -0500" endDate="2026-03-01 08:00:00 -0500" value="76"/>
+  <Record type="HKQuantityTypeIdentifierBloodGlucose" sourceName="Meter" unit="mg/dL" startDate="2026-03-01 09:00:00 -0500" endDate="2026-03-01 09:00:00 -0500" value="90.091"/>
+  <Record type="HKCategoryTypeIdentifierSleepAnalysis" sourceName="Watch" startDate="2026-03-01 23:30:00 +0530" endDate="2026-03-02 07:00:00 +0530" value="HKCategoryValueSleepAnalysisAsleepCore"/>
+  <Record type="HKQuantityTypeIdentifierStepCount" sourceName="Phone" unit="count" startDate="2026-03-02 10:00:00 +0530" endDate="2026-03-02 10:30:00 +0530" value="3200"/>
+  <Record type="HKQuantityTypeIdentifierStepCount" sourceName="Phone" unit="count" startDate="2026-03-02 14:00:00 +0530" endDate="2026-03-02 14:30:00 +0530" value="1800"/>
+  <Workout workoutActivityType="HKWorkoutActivityTypeRunning" duration="30" durationUnit="min" totalDistance="5" totalDistanceUnit="km" totalEnergyBurned="320" totalEnergyBurnedUnit="kcal" sourceName="Apple Watch" startDate="2026-03-02 06:30:00 +0530" endDate="2026-03-02 07:00:00 +0530"/>
+</HealthData>"#;
+
+    let first = w.ok(
+        "health.import_apple_xml",
+        json!({ "xml": xml, "label": "iphone-export.xml" }),
+    );
+    assert_eq!(first["readings_added"], 3);
+    assert_eq!(first["workouts_added"], 1);
+    assert_eq!(first["measurements_written"], 2);
+    assert_eq!(first["skipped_existing"], 0);
+
+    let owner_id = owner(&w);
+    // Body mass lb -> kg (~72.57 kg) & offset_min (-300)
+    let weight: f64 = w.one(
+        "SELECT value FROM reading WHERE person_id = ?1 AND metric = 'weight_kg'",
+        &[&owner_id],
+    );
+    assert!((weight - 72.574_779_2).abs() < 1e-4, "{weight}");
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT offset_min FROM reading WHERE person_id = ?1 AND metric = 'weight_kg'",
+            &[&owner_id]
+        ),
+        -300
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT arrived_via || '|' || arrived_label FROM entity WHERE kind = 'reading' LIMIT 1",
+            &[]
+        ),
+        "apple_health|iphone-export.xml"
+    );
+    // Overnight sleep ends 2026-03-02 07:00 +0530 -> wake day 2026-03-02 (450 min)
+    assert_eq!(
+        w.one::<f64>(
+            "SELECT value FROM measurement WHERE person_id = ?1 AND day = '2026-03-02' AND metric = 'sleep_min'",
+            &[&owner_id]
+        ),
+        450.0
+    );
+    // Steps accumulated per day = 5000
+    assert_eq!(
+        w.one::<f64>(
+            "SELECT value FROM measurement WHERE person_id = ?1 AND day = '2026-03-02' AND metric = 'steps'",
+            &[&owner_id]
+        ),
+        5000.0
+    );
+    // Workout imported with offset_min = 330, 5000m, 1800s
+    assert_eq!(
+        w.one::<i64>("SELECT offset_min FROM workout", &[]),
+        330
+    );
+    assert_eq!(
+        w.one::<f64>("SELECT distance_m FROM workout", &[]),
+        5000.0
+    );
+
+    // Stream via file path as second idempotent pass: adds 0 rows.
+    let tmp = std::path::PathBuf::from(format!("/tmp/apple-health-test-{}.xml", std::process::id()));
+    std::fs::write(&tmp, xml).expect("write xml temp file");
+    let second = w.ok(
+        "health.import_apple_xml",
+        json!({ "path": tmp.to_string_lossy() }),
+    );
+    let _ = std::fs::remove_file(&tmp);
+    assert_eq!(second["readings_added"], 0);
+    assert_eq!(second["workouts_added"], 0);
+    assert_eq!(second["measurements_written"], 0);
+    assert_eq!(second["skipped_existing"], 4);
 }

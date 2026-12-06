@@ -33,7 +33,7 @@ macro_rules! arrived_property {
     () => {
         r#""arrived_via": {
           "type": "string",
-          "enum": ["picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics"],
+          "enum": ["picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics", "apple_health"],
           "description": "How the item came in when the member did not type it. Omit it for a typed item."
         },
         "arrived_label": {

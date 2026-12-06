@@ -55,6 +55,7 @@ follow.statement
 follow.stop
 follow.take_stated
 health.export_csv
+health.import_apple_xml
 history.keep_version
 history.restore_many
 history.restore_version

@@ -61,6 +61,7 @@ pub const MAP: SystemMap = SystemMap {
         "type_id",
         "starts",
         "ends",
+        "offset_min",
         "recorded_by",
         "moving_s",
         "distance_m",
@@ -70,7 +71,7 @@ pub const MAP: SystemMap = SystemMap {
     ],
     fixed: &[],
     children: &[],
-    match_on: &[Match::Column("type_id"), Match::Minute("starts")],
+    match_on: &[Match::Column("type_id"), Match::Second("starts")],
     gone: Gone::Forget,
     window: Some("starts"),
     defaults: no_defaults,
@@ -138,6 +139,17 @@ fn shape(
     ) && ends < starts
     {
         return Err("a workout cannot end before it starts".to_owned());
+    }
+    if fields.get("offset_min").is_some_and(Json::is_null) {
+        fields.remove("offset_min");
+    }
+    if let Some(offset) = fields.get("offset_min") {
+        let Some(minutes) = offset.as_i64() else {
+            return Err("`offset_min` must be an integer minute offset".to_owned());
+        };
+        if !(-1080..=1080).contains(&minutes) {
+            return Err("`offset_min` must be between -1080 and 1080".to_owned());
+        }
     }
     Ok(())
 }
@@ -254,6 +266,7 @@ struct LogWorkoutInput {
     title: Option<String>,
     starts: String,
     ends: Option<String>,
+    offset_min: Option<i64>,
     place_id: Option<String>,
     notes: Option<String>,
     #[serde(default)]
@@ -332,14 +345,15 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         None => None,
     };
     connection.execute(
-        "INSERT INTO workout (id, type_id, starts, ends, place_id, recorded_by, moving_s,
+        "INSERT INTO workout (id, type_id, starts, ends, offset_min, place_id, recorded_by, moving_s,
                               distance_m, energy_kcal, heart_bpm, climb_m, notes)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         rusqlite::params![
             crate::id::parse_id_bytes(&id)?,
             kind_bytes,
             starts_ms,
             ends_ms,
+            input.offset_min,
             crate::id::parse_opt_id_bytes(input.place_id.as_deref())?,
             input.recorded_by,
             input.moving_s,
@@ -430,6 +444,8 @@ struct EditWorkoutInput {
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     ends: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    offset_min: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     place_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     notes: Option<Option<String>>,
@@ -496,6 +512,9 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             None => Sql::Null,
         };
         sets.push(("ends", held));
+    }
+    if let Some(offset_min) = input.offset_min {
+        sets.push(("offset_min", offset_min.map_or(Sql::Null, Sql::Integer)));
     }
     if let Some(place_id) = &input.place_id {
         let val = match place_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -582,7 +601,7 @@ pub const DAY_LIMIT: i64 = 200;
 /// The workouts that started in `[from, to)`, in the order they started: a walk of
 /// `workout_by_start` that stops at [`DAY_LIMIT`]. Calendar's day view calls it with the day's two
 /// instants (it owns the member's zone), and joins People's touches to the same day.
-pub const ON_DAY_SQL: &str = "SELECT w.id, e.title, k.title, w.starts, w.ends, w.place_id,
+pub const ON_DAY_SQL: &str = "SELECT w.id, e.title, k.title, w.starts, w.ends, w.offset_min, w.place_id,
             w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, w.recorded_by,
             w.notes
        FROM workout w
@@ -601,6 +620,7 @@ pub struct DayWorkout {
     pub kind: String,
     pub starts: String,
     pub ends: Option<String>,
+    pub offset_min: Option<i64>,
     pub place_id: Option<String>,
     pub moving_s: Option<i64>,
     /// The distance as the member reads it, in their units.
@@ -640,16 +660,17 @@ pub fn on_day(
                 ends: row
                     .get::<_, Option<i64>>(4)?
                     .map(crate::clock::format_iso_ms),
-                place_id: crate::id::get_opt_id(row, 5)?,
-                moving_s: row.get(6)?,
+                offset_min: row.get(5)?,
+                place_id: crate::id::get_opt_id(row, 6)?,
+                moving_s: row.get(7)?,
                 distance: row
-                    .get::<_, Option<f64>>(7)?
+                    .get::<_, Option<f64>>(8)?
                     .map(|metres| units.distance(metres)),
-                energy_kcal: row.get(8)?,
-                heart_bpm: row.get(9)?,
-                climb_m: row.get(10)?,
-                recorded_by: row.get(11)?,
-                notes: row.get(12)?,
+                energy_kcal: row.get(9)?,
+                heart_bpm: row.get(10)?,
+                climb_m: row.get(11)?,
+                recorded_by: row.get(12)?,
+                notes: row.get(13)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -787,6 +808,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "title": { "type": "string", "minLength": 1, "maxLength": 200 },
                 "starts": { "type": "string", "minLength": 1 },
                 "ends": { "type": "string", "minLength": 1 },
+                "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
                 "place_id": { "type": "string", "minLength": 1 },
                 "notes": { "type": "string" },
                 "#,
@@ -820,6 +842,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "title": { "type": "string", "maxLength": 200 },
                 "starts": { "type": "string", "minLength": 1 },
                 "ends": { "type": ["string", "null"], "minLength": 1 },
+                "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
                 "place_id": { "type": ["string", "null"], "minLength": 1 },
                 "notes": { "type": ["string", "null"] },
                 "#,

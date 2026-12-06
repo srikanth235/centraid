@@ -1725,19 +1725,19 @@ fn a_category_is_added_under_a_group() {
 #[test]
 fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_no_copy_of_others() {
     let w = world("budgets");
-    // Multi-currency budgets add an ISO currency column defaulting to 'USD' while keeping `budget.set` simple until multi-currency budget UX wires it.
-    assert_eq!(
-        w.one::<i64>(
-            "SELECT COUNT(*) FROM pragma_table_info('budget') WHERE name = 'currency'",
-            &[]
-        ),
-        1
-    );
+    // Multi-currency budgets support explicit ISO currency codes independently of USD.
     let outcome = w.run(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 1, "currency": "EUR" }),
+        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 1, "currency": "eur" }),
     );
     assert_eq!(outcome.status, centraid_vault::CommandStatus::Failed);
+    assert_eq!(
+        w.ok(
+            "budget.set",
+            json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 45_000, "currency": "EUR" }),
+        )["changed"],
+        true
+    );
     let plan =
         json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 60_000 });
     let revisions =
@@ -1780,9 +1780,17 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
     assert_eq!(
         month
             .iter()
-            .map(|b| (b.category_id.as_str(), b.amount_minor, b.carry))
+            .map(|b| (
+                b.category_id.as_str(),
+                b.currency.as_str(),
+                b.amount_minor,
+                b.carry
+            ))
             .collect::<Vec<_>>(),
-        [("category:food", 60_000, true)]
+        [
+            ("category:food", "EUR", 45_000, false),
+            ("category:food", "USD", 60_000, true),
+        ]
     );
     // Setting the amount again keeps the carry it had.
     w.ok(
@@ -1790,13 +1798,24 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
         json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 65_000 }),
     );
     assert_eq!(
-        w.one::<i64>("SELECT carry FROM budget WHERE month = '2026-03'", &[]),
+        w.one::<i64>(
+            "SELECT carry FROM budget WHERE month = '2026-03' AND currency = 'USD'",
+            &[]
+        ),
         1
     );
     assert_eq!(
         w.ok(
             "budget.set",
             json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": null })
+        )["changed"],
+        true
+    );
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM budget", &[]), 2);
+    assert_eq!(
+        w.ok(
+            "budget.set",
+            json!({ "month": "2026-03", "category_id": "category:food", "currency": "EUR", "amount_minor": null })
         )["changed"],
         true
     );
@@ -2669,5 +2688,89 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
         rule_current(&w, &id),
         before_undo,
         "the returned guarded inverse restores the prior rule exactly"
+    );
+}
+
+#[test]
+fn d15_cross_app_rules_target_non_txn_entities_and_respect_enabled_flag() {
+    let w = world("d15-cross-app-rules");
+    let urgent_note = w.ok("note.create", json!({ "title": "Tax Invoice 2026", "body": "..." }))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other_note = w.ok("note.create", json!({ "title": "Grocery ideas", "body": "..." }))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let rule_id = w.ok(
+        "rule.add",
+        json!({
+            "scope": "note",
+            "match": "contains",
+            "text": "invoice",
+            "action_json": { "star": true, "tag": "taxes" }
+        }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let disabled_rule = w.ok(
+        "rule.add",
+        json!({
+            "scope": "note",
+            "enabled": false,
+            "match": "contains",
+            "text": "grocery",
+            "action_json": { "star": true }
+        }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let applied = w.ok("rule.apply", json!({ "scope": "note" }));
+    assert_eq!(applied["matched"], 1);
+    assert_eq!(applied["updated"], 1);
+    assert!(
+        w.one::<Option<i64>>("SELECT starred_at FROM entity WHERE id = ?1", &[&urgent_note])
+            .is_some()
+    );
+    assert!(
+        w.one::<Option<i64>>("SELECT starred_at FROM entity WHERE id = ?1", &[&other_note])
+            .is_none()
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'tagged'",
+            &[&urgent_note]
+        ),
+        1
+    );
+
+    // Non-txn rule cannot specify account_id or amount bounds.
+    assert!(
+        w.refused(
+            "rule.add",
+            json!({
+                "scope": "note",
+                "match": "is",
+                "text": "x",
+                "min": 100,
+                "action_json": { "star": true }
+            })
+        )
+        .contains("transaction")
+    );
+    // Disabling an active rule or editing enabled flag works cleanly.
+    w.ok("rule.edit", json!({ "id": rule_id, "enabled": false }));
+    assert_eq!(
+        w.ok("rule.apply", json!({ "scope": "note" }))["matched"],
+        0
+    );
+    w.ok("rule.edit", json!({ "id": disabled_rule, "enabled": true }));
+    assert_eq!(
+        w.ok("rule.apply", json!({ "scope": "note" }))["updated"],
+        1
     );
 }
