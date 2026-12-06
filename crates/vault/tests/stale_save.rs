@@ -327,7 +327,7 @@ fn occurrence_edit_refuses_a_stale_series_head_without_counting_the_occurrence_a
         .as_str()
         .expect("series id")
         .to_owned();
-    let original_start = "2026-03-09T08:00:00.000Z";
+    let original_start = "2026-03-09T09:00:00";
 
     let changed = w.ok(
         "event.edit",
@@ -368,7 +368,8 @@ fn occurrence_edit_refuses_a_stale_series_head_without_counting_the_occurrence_a
             "expected_rev": 1
         }),
     );
-    assert_eq!(fresh["rev"], 1, "the occurrence is outside series history");
+    assert_eq!(fresh["rev"], 2, "occurrence overrides record a series revision");
+    assert_eq!(w.versions(&series), 2);
     assert_eq!(
         w.count(
             "SELECT COUNT(*) FROM occurrence WHERE series_id = ?1",
@@ -384,7 +385,7 @@ fn occurrence_edit_refuses_a_stale_series_head_without_counting_the_occurrence_a
             "id": series,
             "original_start": original_start,
             "action": "restore",
-            "expected_rev": 1
+            "expected_rev": 2
         }),
     );
     assert_eq!(trashed.status, CommandStatus::Failed);

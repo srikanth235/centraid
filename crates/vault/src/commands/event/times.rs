@@ -277,12 +277,12 @@ pub(super) fn expand_series(
 }
 
 /// The key a day of a series has in `occurrence.original_start`, in the form the series' timing
-/// holds (the table checks it): the resolved instant of a zoned series' day, the wall clock to the
-/// minute of a floating one's, the date of an all-day one's. It names the DAY the rule produced,
-/// never where a change moved it.
+/// holds (D3): the series-local wall clock (`YYYY-MM-DDTHH:MM:SS`) of a zoned series' day, the
+/// wall clock to the minute of a floating one's, the date of an all-day one's. It names the DAY
+/// the rule produced, never where a change moved it.
 pub(super) fn day_key(timing: Semantics, day: &Occurrence) -> String {
     match timing {
-        Semantics::Zoned => day.original_start.clone(),
+        Semantics::Zoned => day.wall_start.clone(),
         Semantics::Floating => day.wall_start.chars().take(16).collect(),
         Semantics::AllDay => day.wall_start.chars().take(10).collect(),
     }

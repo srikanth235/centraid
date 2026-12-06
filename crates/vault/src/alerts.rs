@@ -387,7 +387,7 @@ fn expand_series(
     timing: &str,
     zone: Option<&str>,
     from: i64,
-) -> Vec<(i64, i64)> {
+) -> Vec<(String, i64)> {
     let space = if timing == "zoned" {
         Timing::Fixed
     } else {
@@ -398,7 +398,7 @@ fn expand_series(
         return Vec::new();
     };
     if rrule::parse(rule).is_none() {
-        return vec![(anchor_ms, anchor_ms)];
+        return vec![(starts.to_owned(), anchor_ms)];
     }
     let zone = zone.and_then(|name| FireZone::named(name).ok());
     let (from_text, to_text) = (text_in(space, from), text_in(space, from + HORIZON_MS));
@@ -412,10 +412,12 @@ fn expand_series(
     expand(&input)
         .iter()
         .filter_map(|occurrence| {
-            Some((
-                ms_in(space, &occurrence.original_start)?,
-                ms_in(space, &occurrence.start)?,
-            ))
+            let key = match timing {
+                "zoned" => occurrence.wall_start.clone(),
+                "floating" => occurrence.wall_start.chars().take(16).collect(),
+                _ => occurrence.wall_start.chars().take(10).collect(),
+            };
+            Some((key, ms_in(space, &occurrence.start)?))
         })
         .collect()
 }
@@ -656,12 +658,13 @@ fn series_starts(
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut overridden: HashSet<i64> = HashSet::new();
+    let mut overridden: HashSet<String> = HashSet::new();
     let mut moved: Vec<(Timing, i64)> = Vec::new();
     for (original, cancelled, new_start, own_timing) in rows {
-        // An occurrence is named by the series' own reading of its original start.
-        let Some((_, key)) = moment(timing, &original) else {
-            continue;
+        let key = if timing == "zoned" && original.len() == 16 {
+            format!("{original}:00")
+        } else {
+            original
         };
         if cancelled == 1 {
             overridden.insert(key);

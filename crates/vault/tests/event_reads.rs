@@ -122,11 +122,11 @@ fn a_series_shows_its_days_with_the_changes_to_them() {
     );
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": &id, "original_start": "2026-03-09T08:00:00.000Z", "action": "skip" }),
+        json!({ "id": &id, "original_start": "2026-03-09T09:00:00", "action": "skip" }),
     );
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": &id, "original_start": "2026-03-16T08:00:00.000Z", "action": "override",
+        json!({ "id": &id, "original_start": "2026-03-16T09:00:00", "action": "override",
                 "starts": "2026-03-17T10:30", "title": "Late standup", "location": "Room 4" }),
     );
     let march = read(&w, |c| reads::month(c, 2026, 3, Some("Europe/Paris")));
@@ -143,7 +143,7 @@ fn a_series_shows_its_days_with_the_changes_to_them() {
     let moved = &march[1];
     assert_eq!(
         moved.original_start.as_deref(),
-        Some("2026-03-16T08:00:00.000Z")
+        Some("2026-03-16T09:00:00")
     );
     assert_eq!(moved.location.as_deref(), Some("Room 4"));
     assert_eq!(
@@ -153,7 +153,7 @@ fn a_series_shows_its_days_with_the_changes_to_them() {
     );
     assert!(moved.repeats);
     // A split ends the old series and starts the new: the days read as one run.
-    w.ok("event.split", json!({ "id": &id, "original_start": "2026-03-23T08:00:00.000Z", "starts": "2026-03-23T10:00", "title": "Late standup" }));
+    w.ok("event.split", json!({ "id": &id, "original_start": "2026-03-23T09:00:00", "starts": "2026-03-23T10:00", "title": "Late standup" }));
     let after = read(&w, |c| reads::month(c, 2026, 3, Some("Europe/Paris")));
     assert_eq!(
         titles(&after),

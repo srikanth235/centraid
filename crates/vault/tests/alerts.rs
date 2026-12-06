@@ -418,7 +418,7 @@ fn a_cancelled_day_and_a_one_day_override_are_honoured() {
     // A day moved LATER: today's occurrence is no longer at 10:00, it is at 20:00.
     w.sql(&format!(
         "INSERT INTO occurrence (series_id, timing, zone, original_start, starts)
-           VALUES ('{e}', 'zoned', 'UTC', '2026-01-01T10:00:00.000Z', '2026-01-01T20:00:00.000Z')"
+           VALUES ('{e}', 'zoned', 'UTC', '2026-01-01T10:00:00', '2026-01-01T20:00:00.000Z')"
     ));
     is(w.key(&r), "fixed", "2026-01-01T19:50:00.000Z");
     // Cancelled: the next is tomorrow's.
@@ -429,7 +429,7 @@ fn a_cancelled_day_and_a_one_day_override_are_honoured() {
     // Tomorrow moved EARLIER than today would be: the override wins over the rule.
     w.sql(&format!(
         "INSERT INTO occurrence (series_id, timing, zone, original_start, starts)
-           VALUES ('{e}', 'zoned', 'UTC', '2026-01-02T10:00:00.000Z', '2026-01-02T06:00:00.000Z')"
+           VALUES ('{e}', 'zoned', 'UTC', '2026-01-02T10:00:00', '2026-01-02T06:00:00.000Z')"
     ));
     is(w.key(&r), "fixed", "2026-01-02T05:50:00.000Z");
     // The override removed: the rule again.
@@ -835,7 +835,7 @@ fn the_alerts_equal_a_rebuild_from_the_rows() {
     w.remind(&e, 10);
     w.sql(&format!(
         "INSERT INTO occurrence (series_id, timing, zone, original_start, cancelled)
-           VALUES ('{e}', 'zoned', 'UTC', '2026-01-01T10:00:00.000Z', 1)"
+           VALUES ('{e}', 'zoned', 'UTC', '2026-01-01T10:00:00', 1)"
     ));
     let t = w.task(2, "2026-03-01T09:00", "floating", None, None);
     w.remind(&t, 5);

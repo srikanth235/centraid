@@ -415,6 +415,21 @@ pub(crate) fn shape(
     _: &CommandCtx<'_, '_>,
     fields: &mut serde_json::Map<String, Json>,
 ) -> std::result::Result<(), String> {
+    if let Some(busy) = fields.remove("busy")
+        && !fields.contains_key("availability")
+    {
+        let availability = match busy {
+            Json::Bool(true) => "busy",
+            Json::Bool(false) => "free",
+            Json::Number(ref n) if n.as_i64() == Some(1) => "busy",
+            Json::Number(ref n) if n.as_i64() == Some(0) => "free",
+            _ => return Err("busy must be a boolean or 0/1".to_owned()),
+        };
+        fields.insert(
+            "availability".to_owned(),
+            Json::String(availability.to_owned()),
+        );
+    }
     if let Some(alerts) = fields.get("reminders") {
         let alerts = alerts_canon(alerts)?;
         fields.insert("reminders".to_owned(), alerts);

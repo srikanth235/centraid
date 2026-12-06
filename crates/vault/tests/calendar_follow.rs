@@ -476,13 +476,13 @@ fn a_followed_series_skips_what_the_phone_does_not_show_and_moves_what_it_moved(
         w.one::<i64>("SELECT rule_supported FROM event WHERE id = ?1", &[&id]),
         1
     );
-    // The days are keyed as the series' timing keys them: the instant of a zoned series' day.
+    // The days are keyed by series-local wall clock (D3).
     assert_eq!(
         days(&w, &id),
         [
-            ("2026-03-09T08:00:00.000Z".to_owned(), 1, None),
+            ("2026-03-09T09:00:00".to_owned(), 1, None),
             (
-                "2026-03-16T08:00:00.000Z".to_owned(),
+                "2026-03-16T09:00:00".to_owned(),
                 0,
                 Some("2026-03-16T13:00:00.000Z".to_owned())
             ),
@@ -519,16 +519,16 @@ fn the_phone_does_not_undo_a_day_the_member_changed_and_a_slid_window_forgets_no
     // The member brings the skipped week back, and skips another.
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": &id, "original_start": "2026-03-09T08:00:00.000Z", "action": "restore" }),
+        json!({ "id": &id, "original_start": "2026-03-09T09:00:00", "action": "restore" }),
     );
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": &id, "original_start": "2026-03-23T08:00:00.000Z", "action": "skip" }),
+        json!({ "id": &id, "original_start": "2026-03-23T09:00:00", "action": "skip" }),
     );
     standup(&w, series_fields(window(&shown, json!([]))));
     assert_eq!(
         days(&w, &id),
-        [("2026-03-23T08:00:00.000Z".to_owned(), 1, None)]
+        [("2026-03-23T09:00:00".to_owned(), 1, None)]
     );
     // The phone now drops the 30th over a window that slid past the 2nd.
     let shown_now = [
@@ -541,8 +541,8 @@ fn the_phone_does_not_undo_a_day_the_member_changed_and_a_slid_window_forgets_no
     assert_eq!(
         days(&w, &id),
         [
-            ("2026-03-23T08:00:00.000Z".to_owned(), 1, None),
-            ("2026-03-30T07:00:00.000Z".to_owned(), 1, None),
+            ("2026-03-23T09:00:00".to_owned(), 1, None),
+            ("2026-03-30T09:00:00".to_owned(), 1, None),
         ]
     );
 }
@@ -950,12 +950,12 @@ fn a_series_that_moves_in_the_day_takes_its_overrides_with_it_and_one_that_stops
     let id: String = w.one("SELECT entity_id FROM source", &[]);
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": &id, "original_start": "2026-03-09T08:00:00.000Z", "action": "skip" }),
+        json!({ "id": &id, "original_start": "2026-03-09T09:00:00", "action": "skip" }),
     );
     read(&w, vec![series("2026-03-02T10:00:00", "FREQ=WEEKLY")]);
     assert_eq!(
         days(&w, &id),
-        [("2026-03-09T09:00:00.000Z".to_owned(), 1, None)],
+        [("2026-03-09T10:00:00".to_owned(), 1, None)],
         "the skipped week is still skipped, at the hour the series keeps now"
     );
     read(&w, vec![series("2026-03-02T10:00:00", "FREQ=MONTHLY")]);

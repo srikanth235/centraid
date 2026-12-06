@@ -1180,7 +1180,7 @@ fn the_today_widget_projects_recurrences_and_their_occurrence_exceptions() {
     );
     world.occurrence(
         &daily,
-        "2026-11-26T10:00:00.000Z",
+        "2026-11-26T10:00:00",
         "override",
         json!({ "title": "Daily title override" }),
     );
@@ -1192,7 +1192,7 @@ fn the_today_widget_projects_recurrences_and_their_occurrence_exceptions() {
         Some("UTC"),
         "FREQ=DAILY",
     );
-    world.occurrence(&skipped, "2026-11-26T12:00:00.000Z", "skip", json!({}));
+    world.occurrence(&skipped, "2026-11-26T12:00:00", "skip", json!({}));
     let moved = world.recurring_event(
         702,
         "Moved",
@@ -1203,7 +1203,7 @@ fn the_today_widget_projects_recurrences_and_their_occurrence_exceptions() {
     );
     world.occurrence(
         &moved,
-        "2026-11-20T14:00:00.000Z",
+        "2026-11-20T14:00:00",
         "override",
         json!({
             "starts": "2026-11-26T15:00:00.000Z",

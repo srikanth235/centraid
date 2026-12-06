@@ -37,6 +37,7 @@ struct Task {
     scheduled_on: Option<String>,
     done_at: Option<String>,
     rule: Option<String>,
+    anchor: String,
     series_id: Option<String>,
     url: Option<String>,
     description: Option<String>,
@@ -124,7 +125,7 @@ fn tasks(connection: &Connection, list: Option<&str>, one: Option<&str>) -> Resu
            SELECT ?1 WHERE ?1 IS NOT NULL
            UNION ALL SELECT e.id FROM entity e JOIN under u ON e.parent_id = u.id)
          SELECT e.id, e.title, e.updated_at, t.status, t.priority, t.due, t.due_timing, t.zone,
-                t.scheduled_on, t.done_at, t.rule, t.series_id, t.url, t.description,
+                t.scheduled_on, t.done_at, t.rule, t.anchor, t.series_id, t.url, t.description,
                 e.parent_id, e.starred_at IS NOT NULL, s.title
            FROM task t JOIN entity e ON e.id = t.id
            LEFT JOIN task_section s ON s.id = t.section_id
@@ -155,17 +156,18 @@ fn tasks(connection: &Connection, list: Option<&str>, one: Option<&str>) -> Resu
                             .get::<_, Option<i64>>(9)?
                             .map(crate::clock::format_iso_ms),
                         rule: row.get(10)?,
-                        series_id: crate::id::get_opt_id(row, 11)?,
-                        url: row.get(12)?,
-                        description: row.get(13)?,
+                        anchor: row.get(11)?,
+                        series_id: crate::id::get_opt_id(row, 12)?,
+                        url: row.get(13)?,
+                        description: row.get(14)?,
                         parent_task: None,
                         list: None,
-                        section: row.get(16)?,
+                        section: row.get(17)?,
                         tags: Vec::new(),
-                        starred: row.get(15)?,
+                        starred: row.get(16)?,
                         leads: Vec::new(),
                     },
-                    crate::id::get_opt_id(row, 14)?,
+                    crate::id::get_opt_id(row, 15)?,
                 ))
             },
         )?
@@ -254,6 +256,9 @@ fn file(tasks: &[Task]) -> String {
         }
         if let Some(series) = task.series_id.as_deref() {
             writer.line(&format!("X-CENTRAID-SERIES:{series}"));
+        }
+        if task.rule.is_some() && task.anchor == "completion" {
+            writer.line("X-CENTRAID-ANCHOR:completion");
         }
         if due.is_some() {
             for minutes in &task.leads {

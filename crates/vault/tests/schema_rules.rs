@@ -2048,11 +2048,12 @@ fn a_one_day_override_is_keyed_in_its_series_form_and_belongs_to_its_timing() {
             "INSERT INTO occurrence (series_id, original_start, {columns}) VALUES ({series}, '{key}', {values})"
         )
     };
-    // The key is in the form the series reads in.
-    w.refuses(&day(&zoned, "2026-03-09T09:00"));
+    // The key is in the wall-clock form the series reads in (zoned & floating use wall-clock date-time, all-day uses date).
+    w.refuses(&day(&zoned, "2026-03-09T08:00:00.000Z"));
+    w.refuses(&day(&zoned, "2026-03-09"));
     w.refuses(&day(&floating, "2026-03-09T09:00:00.000Z"));
     w.refuses(&day(&all_day, "2026-03-09T09:00"));
-    w.takes(&day(&zoned, "2026-03-09T08:00:00.000Z"));
+    w.takes(&day(&zoned, "2026-03-09T09:00:00"));
     w.takes(&day(&floating, "2026-03-09T09:00"));
     w.takes(&day(&all_day, "2026-03-09"));
     // One row a day.

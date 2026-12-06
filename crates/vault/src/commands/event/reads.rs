@@ -580,7 +580,19 @@ fn series(connection: &Connection, frame: &Frame<'_>, out: &mut Vec<Appearance>)
         } else {
             vec![(row.starts.clone(), row.starts.clone())]
         };
-        let changed = changed_days(connection, &row.id, &from, &to)?;
+        let changed = if timing == Semantics::Zoned {
+            let (wall_from, wall_to) = (
+                bound(
+                    Semantics::Floating,
+                    frame.zone,
+                    add_wall_days(frame.from, -(length_days + 3)),
+                ),
+                bound(Semantics::Floating, frame.zone, add_wall_days(frame.to, 2)),
+            );
+            changed_days(connection, &row.id, &wall_from, &wall_to)?
+        } else {
+            changed_days(connection, &row.id, &from, &to)?
+        };
         for (key, start) in days {
             walked.insert((row.id.clone(), key.clone()));
             out.extend(day_of_series(

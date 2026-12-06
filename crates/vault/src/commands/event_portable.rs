@@ -84,13 +84,19 @@ fn moment(
     }
 }
 
-/// A day's key (`occurrence.original_start`: the instant of a zoned series' day, the wall clock of
-/// a floating one's, the date of an all-day one's) as a property: `(parameters, value)`.
+/// A day's key (`occurrence.original_start`: the series-local wall clock of a zoned series' day,
+/// the wall clock of a floating one's, the date of an all-day one's) as a property: `(parameters, value)`.
 fn series_key(timing: &str, zone: Option<&str>, key: &str) -> Option<(String, String)> {
     match timing {
         "all-day" => Some((";VALUE=DATE".to_owned(), ical::compact_date(key)?)),
         "floating" => Some((String::new(), ical::compact_wall(parse_wall_iso(key)?))),
         _ => {
+            if let Some(wall) = parse_wall_iso(key) {
+                return Some(match zone.and_then(|name| FireZone::named(name).ok()) {
+                    Some(zone) => (format!(";TZID={}", zone.name()), ical::compact_wall(wall)),
+                    None => (String::new(), ical::compact_wall(wall)),
+                });
+            }
             let millis = parse_instant_ms(key)?;
             Some(match zone.and_then(|name| FireZone::named(name).ok()) {
                 Some(zone) => (
@@ -425,7 +431,20 @@ fn file(connection: &Connection, events: &[Event]) -> Result<String> {
             } else {
                 zone
             };
-            let starts = day.starts.as_deref().unwrap_or(&day.original_start);
+            let resolved_original;
+            let starts = match day.starts.as_deref() {
+                Some(starts) => starts,
+                None if event.timing == "zoned" => {
+                    resolved_original = parse_wall_iso(&day.original_start)
+                        .and_then(|wall| {
+                            zone.and_then(|name| FireZone::named(name).ok())
+                                .map(|z| z.resolve_wall_time_forward(wall).instant)
+                        })
+                        .unwrap_or_else(|| day.original_start.clone());
+                    &resolved_original
+                }
+                None => &day.original_start,
+            };
             let derived_ends = event.ends.as_deref().map(|series_ends| {
                 let semantics = match timing {
                     "floating" => Semantics::Floating,

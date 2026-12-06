@@ -206,7 +206,7 @@ pub const SYSTEMS: &[SystemMap] = &[
             "timing",
             "zone",
             "rule",
-            "busy",
+            "availability",
         ],
         fixed: &[],
         children: &[

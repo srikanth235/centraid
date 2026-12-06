@@ -318,6 +318,8 @@ pub(crate) fn resolve_touched(
                         .query_row([rowid], |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)))
                         .optional()?
                     {
+                        out.history.insert(series.clone());
+                        out.stamp.insert(series.clone());
                         out.reindex.insert(series.clone());
                         out.occurrences.insert((series, start));
                     }

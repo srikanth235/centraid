@@ -257,6 +257,7 @@ mod tests {
             zone: None,
             scheduled_on: None,
             done_at: None,
+            cancelled_at: None,
             rule: None,
             series_id: None,
             section_id: None,

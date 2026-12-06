@@ -22,6 +22,7 @@ pub struct TaskSummary {
     pub zone: Option<String>,
     pub scheduled_on: Option<String>,
     pub done_at: Option<String>,
+    pub cancelled_at: Option<String>,
     pub rule: Option<String>,
     pub series_id: Option<String>,
     pub section_id: Option<String>,
@@ -42,6 +43,7 @@ impl TaskSummary {
             zone: row.get("zone")?,
             scheduled_on: row.get("scheduled_on")?,
             done_at: opt_instant(row, "done_at")?,
+            cancelled_at: opt_instant(row, "cancelled_at")?,
             rule: row.get("rule")?,
             series_id: opt_id(row, "series_id")?,
             section_id: opt_id(row, "section_id")?,
@@ -63,6 +65,7 @@ pub struct TaskDetail {
     pub zone: Option<String>,
     pub scheduled_on: Option<String>,
     pub done_at: Option<String>,
+    pub cancelled_at: Option<String>,
     pub rule: Option<String>,
     pub anchor: String,
     pub series_id: Option<String>,
@@ -88,6 +91,7 @@ impl TaskDetail {
             zone: row.get("zone")?,
             scheduled_on: row.get("scheduled_on")?,
             done_at: opt_instant(row, "done_at")?,
+            cancelled_at: opt_instant(row, "cancelled_at")?,
             rule: row.get("rule")?,
             anchor: row.get("anchor")?,
             series_id: opt_id(row, "series_id")?,
@@ -115,7 +119,7 @@ pub const INBOX: Read<TaskSummary> = read(
         name: "reminders.inbox",
         shape: Shape::PagedList,
         sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
-                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, \
+                t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.series_id, t.section_id, e.starred_at, \
                 coalesce(t.due, t.scheduled_on, '') AS at \
               FROM entity e INDEXED BY entity_by_title \
                 CROSS JOIN task t ON t.id = e.id \
@@ -284,7 +288,7 @@ pub const OPEN_BY_DUE: Read<TaskSummary> = read(
         name: "reminders.open_by_due",
         shape: Shape::PagedList,
         sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
-                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, t.due AS at \
+                t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.series_id, t.section_id, e.starred_at, t.due AS at \
               FROM task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id = t.id \
               WHERE t.status = 'open' AND t.due IS NOT NULL AND e.deleted_at IS NULL \
                 AND (t.due, t.id) > (:a, :b) \
@@ -303,7 +307,7 @@ pub const OPEN_UNDATED: Read<TaskSummary> = read(
         name: "reminders.open_undated",
         shape: Shape::PagedList,
         sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
-                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, '' AS at \
+                t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.series_id, t.section_id, e.starred_at, '' AS at \
               FROM task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id = t.id \
               WHERE t.status = 'open' AND t.due IS NULL AND e.deleted_at IS NULL \
                 AND t.id > :a \
@@ -322,7 +326,7 @@ pub const COMPLETED: Read<TaskSummary> = read(
         name: "reminders.completed",
         shape: Shape::PagedList,
         sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
-                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, t.done_at AS at \
+                t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.series_id, t.section_id, e.starred_at, t.done_at AS at \
               FROM task t INDEXED BY task_by_done CROSS JOIN entity e ON e.id = t.id \
               WHERE t.status = 'done' AND t.done_at IS NOT NULL AND e.deleted_at IS NULL \
                 AND (t.done_at, t.id) < (:a, :b) \
@@ -341,7 +345,7 @@ pub const STARRED: Read<TaskSummary> = read(
         name: "reminders.starred",
         shape: Shape::PagedList,
         sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
-                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, e.starred_at AS at \
+                t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.series_id, t.section_id, e.starred_at, e.starred_at AS at \
               FROM entity e INDEXED BY entity_starred JOIN task t ON t.id = e.id \
               WHERE e.kind = 'task' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
                 AND (e.starred_at, e.id) < (:a, :b) \
@@ -360,7 +364,7 @@ pub const IN_LIST: Read<TaskSummary> = read(
         name: "reminders.in_list",
         shape: Shape::PagedList,
         sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
-                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
+                t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
               FROM entity e INDEXED BY entity_by_home JOIN task t ON t.id = e.id \
               WHERE e.parent_id = :list_id AND e.kind = 'task' AND e.deleted_at IS NULL \
                 AND t.status = 'open' AND (e.updated_at, e.id) < (:a, :b) \
@@ -380,7 +384,7 @@ pub const IN_LIST_DONE: Read<TaskSummary> = read(
         name: "reminders.in_list_done",
         shape: Shape::PagedList,
         sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
-                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
+                t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
               FROM entity e INDEXED BY entity_by_home JOIN task t ON t.id = e.id \
               WHERE e.parent_id = :list_id AND e.kind = 'task' AND e.deleted_at IS NULL \
                 AND t.status = 'done' AND (e.updated_at, e.id) < (:a, :b) \
@@ -418,7 +422,7 @@ pub const LIST_SUBTASKS: Read<TaskSummary> = read(
         name: "reminders.list_subtasks",
         shape: Shape::BoundedChild,
         sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
-                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
+                t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
               FROM entity p INDEXED BY entity_by_home \
                 CROSS JOIN entity e INDEXED BY entity_by_home ON e.parent_id = p.id AND e.kind = 'task' \
                 CROSS JOIN task t ON t.id = e.id \
@@ -472,7 +476,7 @@ pub const SUBTASKS: Read<TaskSummary> = read(
         name: "reminders.subtasks",
         shape: Shape::BoundedChild,
         sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
-                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
+                t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
               FROM entity e INDEXED BY entity_by_home JOIN task t ON t.id = e.id \
               WHERE e.parent_id = :task_id AND e.kind = 'task' AND e.deleted_at IS NULL \
               ORDER BY e.updated_at DESC, e.id DESC LIMIT 101",
@@ -490,7 +494,7 @@ pub const SERIES: Read<TaskSummary> = read(
         name: "reminders.series",
         shape: Shape::BoundedChild,
         sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
-                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, ifnull(t.due, '') AS at \
+                t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.series_id, t.section_id, e.starred_at, ifnull(t.due, '') AS at \
               FROM task t INDEXED BY task_by_series JOIN entity e ON e.id = t.id \
               WHERE t.series_id = :series_id AND e.deleted_at IS NULL \
               ORDER BY t.due ASC, t.id ASC LIMIT 51",
@@ -511,6 +515,7 @@ pub const BY_ID: Read<TaskDetail> = read(
                 task.status AS status, task.priority AS priority, task.due AS due, \
                 task.due_timing AS due_timing, task.zone AS zone, \
                 task.scheduled_on AS scheduled_on, task.done_at AS done_at, \
+                task.cancelled_at AS cancelled_at, \
                 task.rule AS rule, task.anchor AS anchor, task.series_id AS series_id, \
                 task.section_id AS section_id, \
                 task.url AS url, task.description AS description, \

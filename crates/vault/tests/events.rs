@@ -594,14 +594,14 @@ fn an_earlier_version_with_three_guests_restores_three_and_keeps_no_copy_of_the_
 fn a_day_of_a_series_is_skipped_moved_and_put_back_by_its_wall_clock() {
     let w = World::new("event_days");
     let id = standup(&w);
-    let key = "2026-03-09T08:00:00.000Z";
+    let key = "2026-03-09T09:00:00";
     w.ok(
         "event.edit_occurrence",
         json!({ "id": &id, "original_start": key, "action": "skip" }),
     );
     assert_eq!(days(&w, &id), vec![(key.to_owned(), 1, None)]);
     // A moved day states its own start; the rest is the series'.
-    let key2 = "2026-03-16T08:00:00.000Z";
+    let key2 = "2026-03-16T09:00:00";
     w.ok(
         "event.edit_occurrence",
         json!({ "id": &id, "original_start": key2, "action": "override",
@@ -623,7 +623,7 @@ fn a_day_of_a_series_is_skipped_moved_and_put_back_by_its_wall_clock() {
     // A day the rule does not land on is refused.
     let sentence = w.refused(
         "event.edit_occurrence",
-        json!({ "id": &id, "original_start": "2026-03-10T08:00:00.000Z", "action": "skip" }),
+        json!({ "id": &id, "original_start": "2026-03-10T09:00:00", "action": "skip" }),
     );
     assert!(
         sentence.contains("not one the event lands on"),
@@ -717,11 +717,11 @@ fn this_and_following_splits_the_series_and_a_change_of_timing_to_the_future_is_
     );
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": &id, "original_start": "2026-03-09T08:00:00.000Z", "action": "skip" }),
+        json!({ "id": &id, "original_start": "2026-03-09T09:00:00", "action": "skip" }),
     );
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": &id, "original_start": "2026-03-23T08:00:00.000Z", "action": "skip" }),
+        json!({ "id": &id, "original_start": "2026-03-23T09:00:00", "action": "skip" }),
     );
     let tag = w.made(Kind::Tag, "team");
     w.ok(
@@ -736,7 +736,7 @@ fn this_and_following_splits_the_series_and_a_change_of_timing_to_the_future_is_
     // From the 16th the standup is at ten: a change of timing, to the future.
     let out = w.ok(
         "event.split",
-        json!({ "id": &id, "original_start": "2026-03-16T08:00:00.000Z",
+        json!({ "id": &id, "original_start": "2026-03-16T09:00:00",
                 "starts": "2026-03-16T10:00", "ends": "2026-03-16T10:45", "title": "Late standup" }),
     );
     assert_eq!(out["split"], json!(true));
@@ -871,7 +871,7 @@ fn splitting_at_the_first_day_is_the_edit_of_the_whole_series_and_a_day_off_the_
     let before = w.one::<i64>("SELECT COUNT(*) FROM event", &[]);
     let out = w.ok(
         "event.split",
-        json!({ "id": &id, "original_start": "2026-03-02T08:00:00.000Z", "title": "Daily-ish" }),
+        json!({ "id": &id, "original_start": "2026-03-02T09:00:00", "title": "Daily-ish" }),
     );
     assert_eq!(out["split"], json!(false));
     assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM event", &[]), before);
@@ -881,7 +881,7 @@ fn splitting_at_the_first_day_is_the_edit_of_the_whole_series_and_a_day_off_the_
     );
     let sentence = w.refused(
         "event.split",
-        json!({ "id": &id, "original_start": "2026-03-03T08:00:00.000Z", "title": "Nope" }),
+        json!({ "id": &id, "original_start": "2026-03-03T09:00:00", "title": "Nope" }),
     );
     assert!(
         sentence.contains("not one the event lands on"),
@@ -904,7 +904,7 @@ fn a_change_to_the_whole_series_moves_its_days_with_it_and_a_new_timing_drops_th
     let id = standup(&w);
     w.ok(
         "event.edit_occurrence",
-        json!({ "id": &id, "original_start": "2026-03-09T08:00:00.000Z", "action": "skip" }),
+        json!({ "id": &id, "original_start": "2026-03-09T09:00:00", "action": "skip" }),
     );
     // The standup moves from nine to ten for the whole series: the skipped week stays skipped.
     w.ok(
@@ -913,7 +913,7 @@ fn a_change_to_the_whole_series_moves_its_days_with_it_and_a_new_timing_drops_th
     );
     assert_eq!(
         days(&w, &id),
-        vec![("2026-03-09T09:00:00.000Z".to_owned(), 1, None)]
+        vec![("2026-03-09T10:00:00".to_owned(), 1, None)]
     );
     // A series that stops repeating has no days to change.
     w.ok("event.edit", json!({ "id": &id, "timing": "floating", "starts": "2026-03-02T10:00", "ends": "2026-03-02T10:30", "zone": null }));
@@ -1056,4 +1056,45 @@ fn a_series_day_that_is_skipped_or_moved_moves_the_alert() {
         json!({ "id": &id, "original_start": "2026-03-06T09:00", "action": "override", "starts": "2026-03-06T07:30" }),
     );
     assert_eq!(fire(&w), vec!["2026-03-06T07:30"]);
+}
+
+#[test]
+fn repeat_rule_edit_or_removal_preserves_dropped_overrides_in_version_history() {
+    let w = World::new("event_override_history");
+    let id = standup(&w);
+    w.ok(
+        "event.edit_occurrence",
+        json!({
+            "id": &id,
+            "original_start": "2026-03-09T09:00:00",
+            "action": "override",
+            "title": "Special standup"
+        }),
+    );
+    assert_eq!(days(&w, &id).len(), 1);
+
+    // Clearing the repeat rule deletes `occurrence` rows, capturing them in pre-edit revision `seq`.
+    w.ok("event.edit", json!({ "id": &id, "rule": null }));
+    assert!(days(&w, &id).is_empty());
+
+    let seq = w
+        .vault()
+        .read(|c| centraid_vault::history::head(c, &id))
+        .unwrap();
+    assert!(seq >= 1);
+    w.ok("history.restore_version", json!({ "id": &id, "seq": seq }));
+    assert_eq!(
+        text(&w, "SELECT rule FROM event WHERE id = ?1", &[&id]).as_deref(),
+        Some("FREQ=WEEKLY")
+    );
+    assert_eq!(days(&w, &id), vec![("2026-03-09T09:00:00".to_owned(), 0, None)]);
+    assert_eq!(
+        text(
+            &w,
+            "SELECT title FROM occurrence WHERE series_id = ?1 AND original_start = '2026-03-09T09:00:00'",
+            &[&id]
+        )
+        .as_deref(),
+        Some("Special standup")
+    );
 }

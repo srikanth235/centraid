@@ -917,7 +917,7 @@ CREATE TABLE occurrence (
   place_id       BLOB REFERENCES place(id) ON DELETE NO ACTION CHECK (place_id IS NULL OR length(place_id) = 16),
   PRIMARY KEY (series_id, original_start),
   CHECK ((timing IS 'zoned') = (zone IS NOT NULL)),
-  CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', original_start) IS original_start
+  CHECK (strftime('%Y-%m-%dT%H:%M:%S', original_start) IS original_start
       OR strftime('%Y-%m-%dT%H:%M', original_start) IS original_start
       OR date(original_start) IS original_start),
   CHECK (starts IS NULL OR CASE WHEN timing IS NOT NULL THEN
@@ -1582,7 +1582,8 @@ CREATE TRIGGER occurrence_series_and_interval_on_insert BEFORE INSERT ON occurre
     SELECT RAISE(ABORT, 'original_start must match the series timing')
      WHERE EXISTS (
        SELECT 1 FROM event e WHERE e.id = new.series_id AND NOT (
-         (e.timing = 'zoned' AND strftime('%Y-%m-%dT%H:%M:%fZ', new.original_start) IS new.original_start)
+         (e.timing = 'zoned' AND (strftime('%Y-%m-%dT%H:%M:%S', new.original_start) IS new.original_start
+                                  OR strftime('%Y-%m-%dT%H:%M', new.original_start) IS new.original_start))
          OR (e.timing = 'floating' AND strftime('%Y-%m-%dT%H:%M', new.original_start) IS new.original_start)
          OR (e.timing = 'all-day' AND date(new.original_start) IS new.original_start)
        ));
@@ -1603,7 +1604,7 @@ CREATE TRIGGER occurrence_series_and_interval_on_insert BEFORE INSERT ON occurre
     SELECT RAISE(ABORT, 'occurrence ends cannot precede its effective start')
      WHERE new.ends IS NOT NULL AND EXISTS (
        SELECT 1 FROM event e WHERE e.id = new.series_id
-         AND (new.starts IS NOT NULL OR new.timing IS NULL OR new.timing = e.timing)
+         AND (new.starts IS NOT NULL OR (e.timing <> 'zoned' AND (new.timing IS NULL OR new.timing = e.timing)))
          AND new.ends < COALESCE(new.starts, new.original_start));
   END;
 
@@ -1615,7 +1616,8 @@ CREATE TRIGGER occurrence_series_and_interval_on_update BEFORE UPDATE ON occurre
     SELECT RAISE(ABORT, 'original_start must match the series timing')
      WHERE EXISTS (
        SELECT 1 FROM event e WHERE e.id = new.series_id AND NOT (
-         (e.timing = 'zoned' AND strftime('%Y-%m-%dT%H:%M:%fZ', new.original_start) IS new.original_start)
+         (e.timing = 'zoned' AND (strftime('%Y-%m-%dT%H:%M:%S', new.original_start) IS new.original_start
+                                  OR strftime('%Y-%m-%dT%H:%M', new.original_start) IS new.original_start))
          OR (e.timing = 'floating' AND strftime('%Y-%m-%dT%H:%M', new.original_start) IS new.original_start)
          OR (e.timing = 'all-day' AND date(new.original_start) IS new.original_start)
        ));
@@ -1636,7 +1638,7 @@ CREATE TRIGGER occurrence_series_and_interval_on_update BEFORE UPDATE ON occurre
     SELECT RAISE(ABORT, 'occurrence ends cannot precede its effective start')
      WHERE new.ends IS NOT NULL AND EXISTS (
        SELECT 1 FROM event e WHERE e.id = new.series_id
-         AND (new.starts IS NOT NULL OR new.timing IS NULL OR new.timing = e.timing)
+         AND (new.starts IS NOT NULL OR (e.timing <> 'zoned' AND (new.timing IS NULL OR new.timing = e.timing)))
          AND new.ends < COALESCE(new.starts, new.original_start));
   END;
 

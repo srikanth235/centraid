@@ -169,7 +169,10 @@ pub const TABLES: &[(&str, Role)] = &[
     ),
     (
         "occurrence",
-        Role::Outside("B1: a one-day override is not part of its series' snapshot"),
+        Role::Child {
+            hosts: &["event"],
+            via: "series_id",
+        },
     ),
     (
         "blob",

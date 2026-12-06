@@ -602,16 +602,15 @@ fn recurrence_key(
     }
 }
 
-/// The Calendar exception table's key shape mirrors Vault's event recurrence command: zoned
-/// series use the resolved original instant, floating series use the series-local minute, and
-/// all-day series use the civil date. The recurrence expander keeps a seconds-bearing wall clock
-/// for matching in `apply_exceptions`, so this is deliberately not `wall_start` for every timing.
+/// The Calendar exception table's key shape mirrors Vault's event recurrence command (D3):
+/// zoned series use the series-local wall clock (`YYYY-MM-DDTHH:MM:SS`), floating series use the
+/// series-local minute, and all-day series use the civil date.
 fn recurrence_occurrence_key(
     timing: &str,
     occurrence: &centraid_vault::time::recurrence::Occurrence,
 ) -> String {
     match timing {
-        "zoned" => occurrence.original_start.clone(),
+        "zoned" => occurrence.wall_start.clone(),
         "floating" => occurrence.wall_start.chars().take(16).collect(),
         _ => occurrence.wall_start.chars().take(10).collect(),
     }
@@ -662,16 +661,22 @@ fn occurrence_base_start(
         .as_deref()
         .ok_or_else(|| Refused(words::occurrence_not_found(EN)))?;
     let semantics = recurrence_semantics(&event.timing);
-    let high = match semantics {
-        centraid_vault::time::recurrence::Semantics::AllDay => shift_day(original_start, 1),
-        centraid_vault::time::recurrence::Semantics::Zoned
-        | centraid_vault::time::recurrence::Semantics::Floating => {
-            centraid_vault::time::recurrence::shift_temporal(original_start, 60_000)
+    let (from, high) = match semantics {
+        centraid_vault::time::recurrence::Semantics::Zoned => {
+            centraid_vault::time::occurrence::search_window(original_start, 2)
+                .ok_or_else(|| Refused(words::occurrence_not_found(EN)))?
         }
+        centraid_vault::time::recurrence::Semantics::AllDay => {
+            (original_start.to_owned(), shift_day(original_start, 1))
+        }
+        centraid_vault::time::recurrence::Semantics::Floating => (
+            original_start.to_owned(),
+            centraid_vault::time::recurrence::shift_temporal(original_start, 60_000),
+        ),
     };
-    let input = ExpandInput::new(rule, &event.starts, original_start, &high)
+    let input = ExpandInput::new(rule, &event.starts, &from, &high)
         .with_semantics(semantics)
-        .at_most(2);
+        .at_most(16);
     let occurrences = if event.timing == "zoned" {
         let fallback_zone = door.time_zone();
         let zone_name = event
@@ -831,10 +836,24 @@ fn recurrence_span(
     }
     let mut exceptions = Vec::new();
     let mut by_key = std::collections::BTreeMap::new();
+    let (occ_low, occ_high) = if let Some(zone) = zone.as_ref() {
+        let start_ms = centraid_vault::time::recurrence::parse_instant_ms(&range_from)
+            .ok_or_else(|| Refused(shared::read_failed(EN)))?
+            - 86_400_000;
+        let end_ms = centraid_vault::time::recurrence::parse_instant_ms(&range_to)
+            .ok_or_else(|| Refused(shared::read_failed(EN)))?
+            + 86_400_000;
+        (
+            centraid_vault::time::zone::wall_iso(zone.zoned_parts(start_ms), true),
+            centraid_vault::time::zone::wall_iso(zone.zoned_parts(end_ms), true),
+        )
+    } else {
+        (range_from, range_to)
+    };
     let mut args = Args::new()
         .text("series_id", event.id.clone())
-        .text("low", range_from)
-        .text("high", range_to);
+        .text("low", occ_low)
+        .text("high", occ_high);
     loop {
         let page = b.run(&reads::OCCURRENCES_BY_SERIES, &args)?;
         for row in page.rows {

@@ -501,7 +501,7 @@ fn parse_ics_moment(params: &str, value: &str) -> Option<(String, &'static str, 
             ));
         }
         if let Some(zone) = tzid {
-            return Some((format!("{y}-{m}-{d}T{hh}:{mm}"), "zoned", Some(zone)));
+            return Some((format!("{y}-{m}-{d}T{hh}:{mm}:{ss}"), "zoned", Some(zone)));
         }
         return Some((format!("{y}-{m}-{d}T{hh}:{mm}"), "floating", None));
     }

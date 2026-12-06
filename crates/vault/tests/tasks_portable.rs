@@ -156,3 +156,32 @@ fn a_reminder_carries_its_parent_tags_list_and_star() {
     assert!(!text.contains("RELATED-TO") && !text.contains("CATEGORIES"));
     assert!(!text.contains("X-CENTRAID-STARRED"));
 }
+
+#[test]
+fn repeating_tasks_export_completion_anchor_only_when_set() {
+    let w = World::new("ics_tasks_anchor");
+    id(
+        &w,
+        "task.add",
+        json!({
+            "title": "Water plants",
+            "due": "2026-03-02",
+            "rule": "FREQ=WEEKLY",
+            "anchor": "completion"
+        }),
+    );
+    let scheduled = id(
+        &w,
+        "task.add",
+        json!({
+            "title": "Pay rent",
+            "due": "2026-03-01",
+            "rule": "FREQ=MONTHLY",
+            "anchor": "scheduled"
+        }),
+    );
+    let (_, all_text) = file(&w, json!({}));
+    assert!(has(&lines(&all_text), "X-CENTRAID-ANCHOR:completion"));
+    let (_, sched_text) = file(&w, json!({ "task_id": scheduled }));
+    assert!(!sched_text.contains("X-CENTRAID-ANCHOR"));
+}

@@ -165,6 +165,19 @@ fn restore_state(
             writer.home(was.as_str())?;
         }
     }
+    let occurrence_reset = scope == Scope::All
+        && now.get("event").is_some_and(Json::is_object)
+        && (now.pointer("/event/rule") != wanted.pointer("/event/rule")
+            || now.pointer("/event/timing") != wanted.pointer("/event/timing"));
+    if occurrence_reset {
+        // Clear occurrences before updating `event.rule`/`event.timing` so
+        // `event_with_occurrences_keeps_rule_and_timing` does not block restoring the host row.
+        ctx.connection().execute(
+            "DELETE FROM occurrence WHERE series_id = ?1",
+            [crate::id::parse_id_bytes(id)?],
+        )?;
+        writer.changed = true;
+    }
     for part in shape.hosts() {
         let (Some(wanted_row), Some(held_row)) = (
             wanted.get(part.name).filter(|row| row.is_object()),
@@ -187,6 +200,7 @@ fn restore_state(
         writer.update(part, wanted_row, held_row, &[], only.as_deref())?;
     }
     if scope == Scope::All {
+        let empty = Json::Array(Vec::new());
         for host in shape.hosts() {
             if now.get(host.name).is_none_or(Json::is_null) {
                 continue;
@@ -197,7 +211,12 @@ fn restore_state(
                 else {
                     continue;
                 };
-                writer.child(child, wanted_rows, held_rows)?;
+                let effective_held = if occurrence_reset && child.name == "occurrence" {
+                    &empty
+                } else {
+                    held_rows
+                };
+                writer.child(child, wanted_rows, effective_held)?;
             }
         }
     }
