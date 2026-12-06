@@ -46,18 +46,29 @@ impl Planted {
     }
 
     fn leaked(&self, bytes: &[u8]) -> Option<String> {
-        for needle in self.needles() {
-            if contains(bytes, needle.as_bytes()) {
-                return Some(needle.to_owned());
+        let needles = self.needles();
+        let file_prefix = &self.file_plain[..64];
+        for (i, &b) in bytes.iter().enumerate() {
+            if b == b'P' && bytes[i..].starts_with(b"PLANTED-") {
+                let tail = &bytes[i..];
+                for needle in &needles {
+                    if tail.starts_with(needle.as_bytes()) {
+                        return Some((*needle).to_owned());
+                    }
+                }
+                if tail.starts_with(file_prefix) {
+                    return Some("sealed file bytes".to_owned());
+                }
             }
-        }
-        if contains(bytes, &self.file_plain[..64]) {
-            return Some("sealed file bytes".to_owned());
-        }
-        let lower = bytes.to_ascii_lowercase();
-        for token in &self.tokens {
-            if contains(&lower, token.as_bytes()) {
-                return Some(token.clone());
+            let lower = b.to_ascii_lowercase();
+            if matches!(lower, b'z' | b'k' | b'b' | b'f' | b'h') {
+                let tail = &bytes[i..];
+                for token in &self.tokens {
+                    let tb = token.as_bytes();
+                    if tail.len() >= tb.len() && tail[..tb.len()].eq_ignore_ascii_case(tb) {
+                        return Some(token.clone());
+                    }
+                }
             }
         }
         None
@@ -521,4 +532,61 @@ fn the_command_plane_cannot_be_talked_into_storing_a_plaintext_secret() {
         )
         .contains("sealed")
     );
+}
+
+#[test]
+fn raw_sql_cannot_file_a_capture_into_a_locker_item() {
+    let w = world("locker-capture-trigger");
+    let item = item_id(&w);
+    add(&w, &item, "login", "Bank", vec![]);
+    let hash = w.vault().blobs().expect("blobs").put(b"capture-bytes").expect("put");
+    let hash_bytes = hex::decode(hash.strip_prefix("blob:blake3-").unwrap_or(&hash)).expect("hex");
+
+    for (kind, id_seed) in [("photo", "cap-photo-1"), ("document", "cap-doc-1")] {
+        let cap_id = common::id_text(id_seed);
+        let now = w.vault().clock().now_text();
+        let now_ms = w.vault().clock().now_ms();
+        w.vault()
+            .commit(|tx| {
+                centraid_vault::blob::stage(tx.connection(), &hash, 13)?;
+                tx.insert_entity(&cap_id, centraid_vault::model::Kind::parse(kind).unwrap(), kind, &now)?;
+                if kind == "photo" {
+                    tx.connection().execute(
+                        "INSERT INTO photo (id, blob, media_type, form, effective_at) VALUES (?1, ?2, 'image/jpeg', 'photo', ?3)",
+                        rusqlite::params![common::bind_id(&cap_id), hash_bytes.as_slice(), now_ms],
+                    )?;
+                } else {
+                    tx.connection().execute(
+                        "INSERT INTO document (id, blob, media_type) VALUES (?1, ?2, 'application/pdf')",
+                        rusqlite::params![common::bind_id(&cap_id), hash_bytes.as_slice()],
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("capture entity lands");
+
+        let refused_edge = w.vault().commit(|tx| {
+            tx.connection().execute(
+                "INSERT INTO edge (from_id, rel, to_id, created_at) VALUES (?1, 'captured_in', ?2, ?3)",
+                rusqlite::params![common::bind_id(&cap_id), common::bind_id(&item), now_ms],
+            )?;
+            Ok(())
+        });
+        assert!(
+            refused_edge.is_err(),
+            "raw SQL must reject `captured_in` from {kind} into locker_item"
+        );
+
+        let refused_parent = w.vault().commit(|tx| {
+            tx.connection().execute(
+                "UPDATE entity SET parent_id = ?1, parent_kind = 'locker_item' WHERE id = ?2",
+                rusqlite::params![common::bind_id(&item), common::bind_id(&cap_id)],
+            )?;
+            Ok(())
+        });
+        assert!(
+            refused_parent.is_err(),
+            "raw SQL must reject parent_kind='locker_item' for {kind}"
+        );
+    }
 }

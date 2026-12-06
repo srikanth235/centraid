@@ -990,3 +990,44 @@ fn the_largest_range_tree_is_walked_with_one_leaf_and_bounded_batches() {
     );
     assert_eq!(store.fetched.borrow().len(), 1024 + 2 + blob_node_count);
 }
+
+#[test]
+fn restore_all_streaming_restores_records_thumbnails_and_originals_through_scratch_files() {
+    let (rig, originals) = rig_with_a_library("streaming-drill");
+    let store = MemoryStore::new("desk");
+    let taken = back_up(&rig, &[&store], T0);
+    let before = dump(rig.vault()).expect("dumps");
+
+    let restored_dir = tempfile::tempdir().expect("tempdir");
+    let scratch_dir = restored_dir.path().join("stream-scratch");
+    std::fs::create_dir_all(&scratch_dir).expect("scratch dir");
+    let path = restored_dir.path().join("vault.db");
+    let head = store.head().expect("head").expect("head");
+    assert_eq!(head.name, taken.root.name);
+    let restore = Restore::open(&rig.keys, &[&store], &head.name).expect("opens tree");
+
+    let mut opened_rows = None;
+    let mut opened = |p: &std::path::Path| -> centraid_vault::backup::Result<()> {
+        let vault = Vault::open(p).expect("opens restored vault");
+        opened_rows = Some(dump(&vault).expect("dumps"));
+        Ok(())
+    };
+    let mut landed: BTreeMap<PlaintextHash, Vec<u8>> = BTreeMap::new();
+    let mut sink = |entry: &Entry, file: &std::path::Path| -> centraid_vault::backup::Result<()> {
+        let bytes = std::fs::read(file).expect("reads streamed temp file");
+        assert_eq!(PlaintextHash::of(&bytes), entry.h);
+        landed.insert(entry.h, bytes);
+        Ok(())
+    };
+    let (records, thumbnails, originals_report) = restore
+        .restore_all_streaming(&path, &scratch_dir, &mut opened, &mut sink)
+        .expect("streaming restore succeeds");
+
+    assert_eq!(opened_rows.expect("opened callback ran"), before);
+    assert!(records.ranges > 0);
+    assert_eq!((thumbnails.restored, thumbnails.missing, thumbnails.damaged), (4, 0, 0));
+    assert_eq!((originals_report.restored, originals_report.missing, originals_report.damaged), (4, 0, 0));
+    for h in originals {
+        assert!(landed.contains_key(&h), "missing streamed original {h:?}");
+    }
+}

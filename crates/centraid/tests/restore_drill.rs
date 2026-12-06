@@ -303,6 +303,22 @@ fn found_in(haystacks: &[(PathBuf, Vec<u8>)], needles: &[(String, Vec<u8>)]) -> 
 
 #[test]
 fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
+    run_restore_drill(256 * 1024, 64 * 1024, 5, 64 * 1024, false);
+}
+
+#[test]
+#[ignore = "full-volume multi-chunk film + 50-commit drill runs on Nightly"]
+fn lose_the_phone_full_volume_multi_chunk_restore_drill() {
+    run_restore_drill(LARGE_FILM_BYTES, 2 * 1024 * 1024, 50, 10 * 1024 * 1024, true);
+}
+
+fn run_restore_drill(
+    film_bytes: usize,
+    photo_bytes: usize,
+    extra_notes: usize,
+    min_held_bytes: usize,
+    require_multi_chunk: bool,
+) {
     let gateway = gateway();
     let old_dir = tempfile::tempdir().expect("a directory");
     let old_path = old_dir.path().join("vault.db");
@@ -347,7 +363,7 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
     let real = jpeg();
     let real_handle = stage(&old, owned("image/jpeg", &real), &real);
     add_asset(&old, &real_handle, "photo");
-    let photo = bytes_of("a photograph the app holds", 2 * 1024 * 1024);
+    let photo = bytes_of("a photograph the app holds", photo_bytes);
     let photo_handle = stage(&old, owned("image/heic", &photo), &photo);
     // A photograph is named first: its thumbnail and preview are claimed beside it.
     add_asset(&old, &photo_handle, "photo");
@@ -357,13 +373,13 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
         derivative(&photo_handle, "thumb", &photo_thumb),
         &photo_thumb,
     );
-    let photo_preview = bytes_of("the photograph's preview", 180_000);
+    let photo_preview = bytes_of("the photograph's preview", 32_000);
     stage(
         &old,
         derivative(&photo_handle, "preview", &photo_preview),
         &photo_preview,
     );
-    let still = bytes_of("a photograph the library holds", 300_000);
+    let still = bytes_of("a photograph the library holds", 48_000);
     // The row is named from bytes that really exist in this device store. The library stage
     // records the OS reference for backup/rebuild; it deliberately does not copy those bytes.
     let still_owned = stage(&old, owned("image/heic", &still), &still);
@@ -376,7 +392,7 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
             *blake3::hash(&still).as_bytes(),
         ))
         .expect("remove the temporary owned copy");
-    let film = bytes_of("a film above one part", LARGE_FILM_BYTES);
+    let film = bytes_of("a film above one part", film_bytes);
     let film_handle = stage(&old, owned("video/mp4", &film), &film);
     add_asset(&old, &film_handle, "video");
     let poster = bytes_of("the film's poster", 12_000);
@@ -429,10 +445,12 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
                 .collect::<Vec<_>>()
         })
         .collect();
-    assert!(
-        names.len() > files.len(),
-        "the film of more than two chunks is more than one object"
-    );
+    if require_multi_chunk {
+        assert!(
+            names.len() > files.len(),
+            "the film of more than two chunks is more than one object"
+        );
+    }
     let state = DeviceState::open_beside(&old_path).expect("the device state opens");
     let destination = state.gateway(&gateway_id).expect("reads").expect("paired");
     assert_eq!(destination.epoch, 1, "pairing is the first claim");
@@ -489,7 +507,7 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
     let held = gateway.files();
     let held_bytes: usize = held.iter().map(|(_, bytes)| bytes.len()).sum();
     assert!(
-        held_bytes > 10 * 1024 * 1024,
+        held_bytes > min_held_bytes,
         "the gateway holds the objects on disk ({} files, {} bytes)",
         held.len(),
         held_bytes
@@ -497,8 +515,8 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
     let leaked = found_in(&held, &needles);
     assert!(leaked.is_empty(), "the gateway can read: {leaked:?}");
 
-    // ---- 2. FIFTY MORE COMMITS AND A SECOND SNAPSHOT ----------------------
-    for index in 0..50 {
+    // ---- 2. ADDITIONAL COMMITS AND A SECOND SNAPSHOT ---------------------
+    for index in 0..extra_notes {
         command(
             &old,
             "note.create",
@@ -517,8 +535,8 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
         .with_vault(|vault| Ok(dump(vault)))
         .expect("the lost vault dumps");
     assert!(
-        lost.get("note").is_some_and(|rows| rows.len() >= 50),
-        "the fifty notes are in what was lost"
+        lost.get("note").is_some_and(|rows| rows.len() >= extra_notes),
+        "the extra notes are in what was lost"
     );
 
     // ---- 3. THE PHONE IS LOST; A NEW ONE RESTORES FROM THE WORDS ----------
@@ -624,7 +642,7 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
     };
     assert_eq!(fetched.outcome, wire::FetchOutcome::AlreadyHeld as i32);
     let landed = std::fs::read(&fetched.path).expect("reads");
-    assert_eq!(landed.len(), LARGE_FILM_BYTES);
+    assert_eq!(landed.len(), film_bytes);
     assert_eq!(
         blake3::hash(&landed).to_hex().as_str(),
         film_handle.content_hash,

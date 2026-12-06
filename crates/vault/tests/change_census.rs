@@ -115,8 +115,8 @@ fn a_rollback_reports_nothing_and_does_not_leak_into_the_next_commit() {
         .vault
         .read(|connection| {
             Ok(connection.query_row(
-                "SELECT COUNT(*) FROM entity WHERE id = 'p-gone'",
-                [],
+                "SELECT COUNT(*) FROM entity WHERE id = ?1",
+                [common::bind_id("p-gone")],
                 |row| row.get(0),
             )?)
         })
