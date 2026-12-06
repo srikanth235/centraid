@@ -13,6 +13,7 @@ room editor key="person/01900000-0000-7000-8000-000000000010/edit"
         option "14 days" selected
         option "30 days"
         option "90 days"
+      toggle #field/more "More details" off hint="Prefix, middle, suffix, department, notes"
       repeat "Contact points" #repeat/contacts
         group #repeat/cp/1 remove=#repeat/cp/1/remove
           choice #field/cp_1_kind "Type"

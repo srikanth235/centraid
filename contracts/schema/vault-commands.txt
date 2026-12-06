@@ -152,6 +152,7 @@ txn.confirm_match
 txn.dismiss_match
 txn.edit
 txn.export_csv
+txn.export_json
 txn.import
 txn.link_transfer
 txn.split

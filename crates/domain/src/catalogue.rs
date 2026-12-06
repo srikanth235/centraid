@@ -341,6 +341,18 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::OwnerCheck),
     act(
+        "txn",
+        "export_json",
+        "txn.export_json",
+        &[
+            opt("account_id", Ty::NullableText),
+            opt("include_trashed", Ty::Bool),
+        ],
+    )
+    .irreversible()
+    .owner()
+    .hand(Handoff::OwnerCheck),
+    act(
         "container",
         "create",
         "container.create",

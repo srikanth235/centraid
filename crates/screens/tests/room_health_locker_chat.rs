@@ -923,7 +923,7 @@ fn locker_item_edit_retries_required_reads_before_accepting_a_save() {
                 "field_key": "password",
                 "label": "Password",
                 "kind": "sealed",
-                "value": "lk1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "value": "lk1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
                 "key_id": door.vault.locker_generation().expect("Locker key")
             }]
         }),
@@ -1857,12 +1857,12 @@ fn locker_secure_wall_masked_facts_type_change_alerts_and_no_drafts() {
     let item_id = "019a1111-1111-7111-8111-111111111111";
     let date_field_id = "019a1111-1111-7111-8111-222222222222";
     let key_id = door.vault.locker_generation().expect("locker key");
-    let sealed_secret = "lk1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-    let sealed_file = "lk1:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+    let sealed_secret = "lk1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let sealed_file = "lk1:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
     let mut file_bytes = Vec::new();
     file_bytes.extend_from_slice(b"lkf1");
     file_bytes.extend_from_slice(&65_536u32.to_be_bytes());
-    file_bytes.extend_from_slice(&[0x55u8; 32]);
+    file_bytes.extend_from_slice(&[0x55u8; 40]);
     let blob_hash = door
         .vault
         .blobs()
@@ -2131,7 +2131,7 @@ fn chat_locker_reveal_is_owner_gated_and_wiped_on_cover_background_and_reopen() 
                 "field_key": "password",
                 "label": "Password",
                 "kind": "sealed",
-                "value": "lk1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "value": "lk1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
                 "key_id": door.vault.locker_generation().expect("Locker key")
             }]
         }),

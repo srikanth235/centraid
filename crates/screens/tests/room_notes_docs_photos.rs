@@ -1646,3 +1646,95 @@ fn a_text_document_is_edited_in_place_and_its_words_take_a_mention() {
     let person_page = snapshot::render(priya.room.as_ref().expect("person page"));
     assert!(person_page.contains("Lease Summary"), "{person_page}");
 }
+
+#[test]
+fn note_properties_doc_created_and_photo_companion_surface_in_rooms() {
+    const DOC_CREATED_ID: &str = "01900000-0000-7000-8000-000000002099";
+    const PHOTO_RAW_ID: &str = "01900000-0000-7000-8000-000000003099";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_all(&handle);
+
+    let pdf_blob = stage_bytes(&handle, "application/pdf", b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n");
+    cmd(
+        &handle,
+        "document.add",
+        json!({
+            "id": DOC_CREATED_ID,
+            "title": "Tax Return.pdf",
+            "blob": pdf_blob.content_hash.as_str(),
+            "size": pdf_blob.byte_size,
+            "media_type": "application/pdf",
+            "file_created_at": "2026-11-01T10:00:00Z"
+        }),
+        "seed-doc-created",
+    );
+    let doc_page = rendered(&[open(&handle, &format!("docs/doc/{DOC_CREATED_ID}"), "docs", false)]);
+    assert!(doc_page.contains("\"Details\""), "{doc_page}");
+    assert!(doc_page.contains("fact \"Created\""), "{doc_page}");
+
+    let raw_blob = stage_bytes(&handle, "image/x-sony-arw", &vec![0x55; 1024]);
+    let jpg_blob = stage_bytes(&handle, "image/jpeg", SMALL_PNG);
+    cmd(
+        &handle,
+        "photo.add",
+        json!({
+            "id": PHOTO_RAW_ID,
+            "title": "Harbour RAW",
+            "blob": raw_blob.content_hash.as_str(),
+            "size": raw_blob.byte_size,
+            "media_type": "image/x-sony-arw",
+            "form": "photo",
+            "taken_at": "2026-11-26T10:15:00.000Z",
+            "width": 6000,
+            "height": 4000,
+            "companion_blob": jpg_blob.content_hash.as_str(),
+            "companion_media_type": "image/jpeg",
+            "companion_size": jpg_blob.byte_size
+        }),
+        "seed-photo-raw",
+    );
+    let photo_page = rendered(&[open(
+        &handle,
+        &format!("photos/photo/{PHOTO_RAW_ID}"),
+        "photos",
+        false,
+    )]);
+    assert!(
+        photo_page.contains("fact \"Paired copy\" \"JPEG\""),
+        "{photo_page}"
+    );
+    assert!(photo_page.contains("format=\"ARW + JPEG\""), "{photo_page}");
+
+    let editor = open(&handle, &format!("notes/note/{NOTE_STARRED_ID}"), "notes", false);
+    let editor_text = snapshot::render(editor.room.as_ref().expect("note editor"));
+    assert!(
+        editor_text.contains("#header/menu/properties"),
+        "{editor_text}"
+    );
+    let props_sheet = open(
+        &handle,
+        &format!("notes/note/{NOTE_STARRED_ID}/properties"),
+        "notes",
+        false,
+    );
+    send(&handle, props_sheet.instance, text_change("field/key", 1, "status"));
+    send(
+        &handle,
+        props_sheet.instance,
+        text_change("field/value", 2, "draft"),
+    );
+    let saved_sheet = rendered(&send(&handle, props_sheet.instance, tap("form/save")));
+    assert!(saved_sheet.contains("Properties saved"), "{saved_sheet}");
+
+    let updated_editor = rendered(&[open(
+        &handle,
+        &format!("notes/note/{NOTE_STARRED_ID}"),
+        "notes",
+        false,
+    )]);
+    assert!(
+        updated_editor.contains("fact \"status\" \"draft\""),
+        "{updated_editor}"
+    );
+}

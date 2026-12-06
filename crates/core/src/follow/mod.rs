@@ -32,13 +32,35 @@ pub enum Store {
 }
 
 /// The types Health follows until the member chooses others.
-pub const HEALTH_TYPES: [&str; 7] = [
+pub const HEALTH_TYPES: [&str; 29] = [
     "steps",
     "sleep_min",
+    "sleep_core_min",
+    "sleep_deep_min",
+    "sleep_rem_min",
+    "sleep_awake_min",
+    "sleep_in_bed_min",
     "active_energy_kcal",
+    "basal_energy_kcal",
     "exercise_min",
+    "stand_hours",
+    "flights_climbed",
+    "distance_walk_run_m",
     "resting_hr_bpm",
+    "lowest_hr_bpm",
+    "highest_hr_bpm",
+    "hrv_sdnn_ms",
+    "spo2_pct",
+    "respiratory_rate_bpm",
+    "vo2_max",
     "weight_kg",
+    "height_cm",
+    "bmi",
+    "body_fat_pct",
+    "lean_body_mass_kg",
+    "blood_pressure",
+    "glucose_mmol",
+    "body_temp_c",
     "workouts",
 ];
 
@@ -1239,7 +1261,10 @@ impl crate::handle::HandleState {
                 .get("fields")
                 .and_then(Value::as_object)
                 .ok_or_else(|| refused("a camera candidate carries metadata"))?;
-            if fields.contains_key("blob") || fields.contains_key("motion_blob") {
+            if fields.contains_key("blob")
+                || fields.contains_key("motion_blob")
+                || fields.contains_key("companion_blob")
+            {
                 return Err(refused(
                     "camera discovery carries metadata without file hashes",
                 ));

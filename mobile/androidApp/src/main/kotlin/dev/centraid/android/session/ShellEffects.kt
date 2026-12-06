@@ -200,7 +200,7 @@ internal class ShellEffects(
         val snapshot = try {
             when {
                 !grantAllowsSnapshot(read.system, grant) -> ""
-                read.system == "contacts" -> withContext(Dispatchers.IO) { FollowReaders.contacts(context) }
+                read.system == "contacts" -> withContext(Dispatchers.IO) { FollowReaders.contacts(context, core) }
                 read.system == "calendar" -> withContext(Dispatchers.IO) {
                     FollowReaders.calendar(context, read, java.time.ZoneId.systemDefault())
                 }

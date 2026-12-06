@@ -531,8 +531,8 @@ pub fn earlier_versions(
         });
     };
     // What replaced the newest version shown: the next row up, or the entity as it is.
-    let mut replacement = match version_state(connection, id, newest.seq + 1)? {
-        Some(state) => Some(state),
+    let mut replacement = match next_seq(connection, id, newest.seq)? {
+        Some(next) => version_state(connection, id, next)?,
         None => current_state(connection, id)?,
     };
     // The version below the last one shown dates it: the extra row read, else the record's birth.
@@ -585,10 +585,21 @@ pub fn earlier_versions(
     })
 }
 
+/// The smallest existing `seq` strictly greater than `seq`, if any.
+fn next_seq(connection: &Connection, id: &str, seq: i64) -> Result<Option<i64>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    Ok(connection
+        .prepare_cached(
+            "SELECT seq FROM revision WHERE entity_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT 1",
+        )?
+        .query_row(rusqlite::params![id_bytes, seq], |row| row.get(0))
+        .optional()?)
+}
+
 /// The state a version was replaced by: the next version up, else the record as it is.
 fn replacement_of(connection: &Connection, id: &str, seq: i64) -> Result<Option<Json>> {
-    match version_state(connection, id, seq + 1)? {
-        Some(state) => Ok(Some(state)),
+    match next_seq(connection, id, seq)? {
+        Some(next) => version_state(connection, id, next),
         None => current_state(connection, id),
     }
 }
@@ -627,8 +638,12 @@ pub fn changed_since(connection: &Connection, id: &str, seq: i64) -> Result<bool
     let Some(mine) = changes_by(connection, id, seq)? else {
         return Ok(false);
     };
-    let newest = head(connection, id)?;
-    for later in seq + 1..=newest {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let later_seqs: Vec<i64> = connection
+        .prepare_cached("SELECT seq FROM revision WHERE entity_id = ?1 AND seq > ?2 ORDER BY seq ASC")?
+        .query_map(rusqlite::params![id_bytes, seq], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for later in later_seqs {
         let Some(theirs) = changes_by(connection, id, later)? else {
             continue;
         };

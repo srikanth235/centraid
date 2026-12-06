@@ -174,6 +174,34 @@ fn field_kind_label(kind: &str) -> String {
     }
 }
 
+fn match_mode_label(mode: &str) -> String {
+    match mode {
+        "domain" => words::match_mode_domain(EN),
+        "host" => words::match_mode_host(EN),
+        "starts_with" => words::match_mode_starts_with(EN),
+        "exact" => words::match_mode_exact(EN),
+        "regex" => words::match_mode_regex(EN),
+        "never" => words::match_mode_never(EN),
+        _ => words::match_mode_default(EN),
+    }
+}
+
+fn match_mode_options(current: Option<&str>) -> Vec<wire::RoomOption> {
+    let selected = current.unwrap_or("");
+    [
+        ("", words::match_mode_default(EN)),
+        ("domain", words::match_mode_domain(EN)),
+        ("host", words::match_mode_host(EN)),
+        ("starts_with", words::match_mode_starts_with(EN)),
+        ("exact", words::match_mode_exact(EN)),
+        ("regex", words::match_mode_regex(EN)),
+        ("never", words::match_mode_never(EN)),
+    ]
+    .into_iter()
+    .map(|(code, label)| blocks::option(code, &label, selected == code))
+    .collect()
+}
+
 /// The address a login's website opens at: `https://` unless it names its own web scheme.
 fn website(address: &str) -> Option<String> {
     let address = address.trim();
@@ -799,6 +827,7 @@ impl RoomScreen for LockerItemsRoom {
 
 struct LockerDetailRoom {
     id: String,
+    reprompt: bool,
     revealed: BTreeMap<String, Zeroizing<String>>,
     otp_fields: std::collections::BTreeSet<String>,
     plain_values: BTreeMap<String, String>,
@@ -809,10 +838,49 @@ impl LockerDetailRoom {
     fn new(id: String) -> Self {
         Self {
             id,
+            reprompt: false,
             revealed: BTreeMap::new(),
             otp_fields: std::collections::BTreeSet::new(),
             plain_values: BTreeMap::new(),
             revision_seq: None,
+        }
+    }
+
+    fn perform_reveal(&mut self, e: &mut Event<'_>, id: &str) -> Outcome {
+        match e.door.locker_reveal_field(&self.id, id) {
+            Ok(value) => {
+                self.revealed.insert(id.to_owned(), value);
+                Outcome::default()
+            }
+            Err(_) => Outcome::refuse(&words::wall_unlock_failed(EN)),
+        }
+    }
+
+    fn perform_copy(&self, e: &mut Event<'_>, id: &str) -> Outcome {
+        if let Some(value) = self.plain_values.get(id) {
+            if e.door
+                .command_result("locker.mark_used", &json!({ "item_id": self.id }))
+                .is_err()
+            {
+                return Outcome::refuse(&words::item_copy_failed(EN));
+            }
+            return Outcome::effect("locker:copy", clipboard_copy(e.door, value));
+        }
+        if self.otp_fields.contains(id) {
+            if e.door
+                .command_result("locker.mark_used", &json!({ "item_id": self.id }))
+                .is_err()
+            {
+                return Outcome::refuse(&words::item_copy_failed(EN));
+            }
+            return match e.door.locker_otp_code(&self.id, id) {
+                Ok(code) => Outcome::effect("locker:copy", clipboard_copy(e.door, &code.code)),
+                Err(_) => Outcome::refuse(&words::item_copy_failed(EN)),
+            };
+        }
+        match e.door.locker_reveal_field(&self.id, id) {
+            Ok(value) => Outcome::effect("locker:copy", clipboard_copy(e.door, value.as_str())),
+            Err(_) => Outcome::refuse(&words::item_copy_failed(EN)),
         }
     }
 
@@ -924,6 +992,7 @@ impl RoomScreen for LockerDetailRoom {
             .map(|a| a.rows)
             .unwrap_or_default();
 
+        self.reprompt = item.reprompt;
         let type_name = type_label(&item.item_type);
         let mut hero = blocks::hero(&item.title).mark(blocks::initials_mark(
             &initial_of(&item.title),
@@ -934,6 +1003,12 @@ impl RoomScreen for LockerDetailRoom {
             hero = hero.chip(blocks::chip(
                 &words::chip_compromised(EN),
                 wire::RoomTone::Warning,
+            ));
+        }
+        if item.reprompt {
+            hero = hero.chip(blocks::chip(
+                &words::chip_reprompt(EN),
+                wire::RoomTone::Neutral,
             ));
         }
         let used_line = item.last_used_at.as_deref().map_or_else(
@@ -960,10 +1035,17 @@ impl RoomScreen for LockerDetailRoom {
         let mut holds_secret = false;
         for f in &fields {
             let own = f.field_key.as_deref().is_some_and(|key| key != "alias");
-            let label = if f.field_key.as_deref() == Some("url") {
+            let base_label = if f.field_key.as_deref() == Some("url") {
                 words::item_address(EN)
             } else {
                 f.label.clone()
+            };
+            let label = match (f.kind.as_str(), f.match_mode.as_deref()) {
+                ("url", Some(mode)) if !mode.is_empty() => fill(
+                    &words::item_url_match_label(EN),
+                    &[("label", &base_label), ("mode", &match_mode_label(mode))],
+                ),
+                _ => base_label,
             };
             let fact = match f.kind.as_str() {
                 "otp" => {
@@ -1319,45 +1401,50 @@ impl RoomScreen for LockerDetailRoom {
         if tag == "code:refresh" {
             return Outcome::default();
         }
+        if let Some(rest) = tag.strip_prefix("reprompt:") {
+            return match input {
+                Input::Effect(result) => match &result.outcome {
+                    Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.passed => {
+                        if let Some(id) = rest.strip_prefix("reveal:") {
+                            self.perform_reveal(e, id)
+                        } else if let Some(id) = rest.strip_prefix("copy:") {
+                            self.perform_copy(e, id)
+                        } else {
+                            Outcome::default()
+                        }
+                    }
+                    _ => Outcome::refuse(&words::wall_unlock_failed(EN)),
+                },
+                _ => Outcome::default(),
+            };
+        }
         if let Some(id) = tag.strip_prefix("reveal:") {
-            match e.door.locker_reveal_field(&self.id, id) {
-                Ok(value) => {
-                    self.revealed.insert(id.to_owned(), value);
-                    return Outcome::default();
-                }
-                Err(_) => return Outcome::refuse(&words::wall_unlock_failed(EN)),
+            if self.reprompt {
+                return Outcome::effect(
+                    &format!("reprompt:{tag}"),
+                    wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
+                        reason: words::reprompt_reason(EN),
+                        ..wire::ShellOwnerCheck::default()
+                    }),
+                );
             }
+            return self.perform_reveal(e, id);
         }
         if let Some(id) = tag.strip_prefix("hide:") {
             self.revealed.remove(id);
             return Outcome::default();
         }
         if let Some(id) = tag.strip_prefix("copy:") {
-            if let Some(value) = self.plain_values.get(id) {
-                if e.door
-                    .command_result("locker.mark_used", &json!({ "item_id": self.id }))
-                    .is_err()
-                {
-                    return Outcome::refuse(&words::item_copy_failed(EN));
-                }
-                return Outcome::effect("locker:copy", clipboard_copy(e.door, value));
+            if self.reprompt {
+                return Outcome::effect(
+                    &format!("reprompt:{tag}"),
+                    wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
+                        reason: words::reprompt_reason(EN),
+                        ..wire::ShellOwnerCheck::default()
+                    }),
+                );
             }
-            if self.otp_fields.contains(id) {
-                if e.door
-                    .command_result("locker.mark_used", &json!({ "item_id": self.id }))
-                    .is_err()
-                {
-                    return Outcome::refuse(&words::item_copy_failed(EN));
-                }
-                return match e.door.locker_otp_code(&self.id, id) {
-                    Ok(code) => Outcome::effect("locker:copy", clipboard_copy(e.door, &code.code)),
-                    Err(_) => Outcome::refuse(&words::item_copy_failed(EN)),
-                };
-            }
-            return match e.door.locker_reveal_field(&self.id, id) {
-                Ok(value) => Outcome::effect("locker:copy", clipboard_copy(e.door, value.as_str())),
-                Err(_) => Outcome::refuse(&words::item_copy_failed(EN)),
-            };
+            return self.perform_copy(e, id);
         }
         Outcome::default()
     }
@@ -1373,12 +1460,16 @@ struct LockerItemForm {
     expected_rev: Option<i64>,
     compromised: bool,
     was_compromised: bool,
+    reprompt: bool,
+    was_reprompt: bool,
     /// Each plain field's value when the form opened, by its key.
     plain: BTreeMap<String, String>,
     /// The secrets that hold a saved value, by key.
     stored: std::collections::BTreeSet<String>,
     /// The item's first address: its row id and value.
     address: Option<(String, String)>,
+    url_match_mode: Option<String>,
+    was_url_match_mode: Option<String>,
     tags: Vec<String>,
     /// The generator's length and symbol choice, and the password it last drew: held only in this
     /// room, so a relock or leaving drops it with the rest of the editor.
@@ -1531,9 +1622,13 @@ impl LockerItemForm {
             expected_rev: None,
             compromised: false,
             was_compromised: false,
+            reprompt: false,
+            was_reprompt: false,
             plain: BTreeMap::new(),
             stored: std::collections::BTreeSet::new(),
             address: None,
+            url_match_mode: None,
+            was_url_match_mode: None,
             tags: Vec::new(),
             gen_length: crate::kit::password::DEFAULT_LENGTH,
             gen_symbols: true,
@@ -1636,6 +1731,8 @@ impl LockerItemForm {
         self.item_type = item.item_type;
         self.compromised = item.compromised;
         self.was_compromised = item.compromised;
+        self.reprompt = item.reprompt;
+        self.was_reprompt = item.reprompt;
         self.expected_rev = Some(head);
         b.ui.fields.reset("title", &item.title);
         for field in fields.rows {
@@ -1647,6 +1744,8 @@ impl LockerItemForm {
                     let value = field.value_text.unwrap_or_default();
                     b.ui.fields.reset("url", &value);
                     self.address = Some((field.id, value));
+                    self.url_match_mode.clone_from(&field.match_mode);
+                    self.was_url_match_mode = field.match_mode;
                 }
             } else if centraid_vault::commands::locker::is_sealed_kind(&field.kind) {
                 self.stored.insert(key);
@@ -1729,18 +1828,31 @@ impl LockerItemForm {
                 .trim()
                 .to_owned();
         match &self.address {
-            Some((id, before)) if *before != address => {
+            Some((id, before))
+                if *before != address || self.url_match_mode != self.was_url_match_mode =>
+            {
                 if address.is_empty() {
                     removes.push(id.clone());
                 } else {
-                    writes.push(json!({ "field_id": id, "field_key": "url", "value": address }));
+                    writes.push(json!({
+                        "field_id": id,
+                        "field_key": "url",
+                        "value": address,
+                        "match_mode": self.url_match_mode,
+                    }));
                 }
             }
-            None if !address.is_empty() => writes.push(json!({
-                "field_id": mint_uuid_v7(e.door.now_ms()),
-                "field_key": "url",
-                "value": address,
-            })),
+            None if !address.is_empty() => {
+                let mut entry = json!({
+                    "field_id": mint_uuid_v7(e.door.now_ms()),
+                    "field_key": "url",
+                    "value": address,
+                });
+                if let Some(mode) = &self.url_match_mode {
+                    entry["match_mode"] = json!(mode);
+                }
+                writes.push(entry);
+            }
             _ => {}
         }
         Ok((writes, removes))
@@ -1848,6 +1960,16 @@ impl RoomScreen for LockerItemForm {
                 &words::item_address(EN),
                 wire::RoomTextKind::Url,
             ));
+            entries.push(
+                form::choice(
+                    &mut b.sel,
+                    "url_match_mode",
+                    &words::item_field_match_mode(EN),
+                    wire::RoomChoiceStyle::Menu,
+                    match_mode_options(self.url_match_mode.as_deref()),
+                )
+                .build(),
+            );
         }
         for field in &codes {
             entries.push(entry(b, field, field.label, wire::RoomTextKind::Line));
@@ -1881,6 +2003,15 @@ impl RoomScreen for LockerItemForm {
                 "compromised",
                 &words::editor_compromised(EN),
                 self.compromised,
+            )
+            .build(),
+        );
+        entries.push(
+            form::toggle(
+                &mut b.sel,
+                "reprompt",
+                &words::editor_reprompt(EN),
+                self.reprompt,
             )
             .build(),
         );
@@ -1924,9 +2055,19 @@ impl RoomScreen for LockerItemForm {
             }
             return Outcome::default();
         }
+        if tag == "url_match_mode" {
+            if let Input::Option(mode) = input {
+                self.url_match_mode = (!mode.is_empty()).then(|| mode.clone());
+                self.dirty = true;
+            }
+            return Outcome::default();
+        }
         if let Input::Flag(on) = input {
             if tag == "compromised" {
                 self.compromised = *on;
+                self.dirty = true;
+            } else if tag == "reprompt" {
+                self.reprompt = *on;
                 self.dirty = true;
             }
             return Outcome::default();
@@ -1983,6 +2124,9 @@ impl RoomScreen for LockerItemForm {
             if self.compromised != self.was_compromised {
                 obj.insert("compromised".to_owned(), Value::Bool(self.compromised));
             }
+            if self.reprompt != self.was_reprompt {
+                obj.insert("reprompt".to_owned(), Value::Bool(self.reprompt));
+            }
             if !writes.is_empty() {
                 obj.insert("fields".to_owned(), Value::Array(writes));
             }
@@ -2001,6 +2145,7 @@ impl RoomScreen for LockerItemForm {
                     "type": self.item_type,
                     "title": title,
                     "compromised": self.compromised,
+                    "reprompt": self.reprompt,
                     "fields": writes,
                 }),
             )
@@ -2196,6 +2341,7 @@ struct AddFieldForm {
     original_kind: Option<String>,
     label: String,
     value: String,
+    match_mode: Option<String>,
     loaded: bool,
     dirty: bool,
 }
@@ -2209,6 +2355,7 @@ impl AddFieldForm {
             original_kind: None,
             label: String::new(),
             value: String::new(),
+            match_mode: None,
             loaded: true,
             dirty: false,
         }
@@ -2222,6 +2369,7 @@ impl AddFieldForm {
             original_kind: None,
             label: String::new(),
             value: String::new(),
+            match_mode: None,
             loaded: false,
             dirty: false,
         }
@@ -2249,6 +2397,7 @@ impl RoomScreen for AddFieldForm {
                 self.kind = field.kind;
                 self.original_kind = Some(self.kind.clone());
                 self.label = field.label;
+                self.match_mode = field.match_mode;
                 if !matches!(self.kind.as_str(), "sealed" | "otp") {
                     self.value = field.value_text.unwrap_or_default();
                 }
@@ -2321,7 +2470,20 @@ impl RoomScreen for AddFieldForm {
                 drafted: false,
             },
         );
-        let form_block = form::form(vec![label, value], Vec::new(), Save::Explicit(save));
+        let mut form_fields = vec![label, value];
+        if self.kind == "url" {
+            form_fields.push(
+                form::choice(
+                    &mut b.sel,
+                    "match_mode",
+                    &words::item_field_match_mode(EN),
+                    wire::RoomChoiceStyle::Menu,
+                    match_mode_options(self.match_mode.as_deref()),
+                )
+                .build(),
+            );
+        }
+        let form_block = form::form(form_fields, Vec::new(), Save::Explicit(save));
         let title = if self.field_id.is_some() {
             words::item_field_edit(EN)
         } else {
@@ -2339,8 +2501,18 @@ impl RoomScreen for AddFieldForm {
             if let Input::Option(kind) = input {
                 if kind != &self.kind {
                     e.ui.fields.reset("value", "");
+                    if kind != "url" {
+                        self.match_mode = None;
+                    }
                 }
                 self.kind = kind.clone();
+                self.dirty = true;
+            }
+            return Outcome::default();
+        }
+        if tag == "match_mode" {
+            if let Input::Option(mode) = input {
+                self.match_mode = (!mode.is_empty()).then(|| mode.clone());
                 self.dirty = true;
             }
             return Outcome::default();
@@ -2406,6 +2578,12 @@ impl RoomScreen for AddFieldForm {
             input["changed"] = Value::Bool(true);
         } else {
             input["value"] = Value::String(value.to_string());
+        }
+        if self.kind == "url" {
+            input["match_mode"] = self
+                .match_mode
+                .as_deref()
+                .map_or(Value::Null, |mode| Value::String(mode.to_owned()));
         }
         match e.door.act(&Act::new("locker.set_field", input)) {
             Ok(done) => committed_pop(done, &words::item_field_saved(EN)),

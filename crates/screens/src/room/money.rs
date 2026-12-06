@@ -2313,6 +2313,20 @@ impl RoomScreen for TxnDetailRoom {
                 wire::RoomFactKind::Text,
             ));
         }
+        if let Some(check) = txn.check_number.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            facts.push(blocks::fact(
+                &words::field_check_number(EN),
+                check,
+                wire::RoomFactKind::Mono,
+            ));
+        }
+        if let Some(value_date) = txn.value_date.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            facts.push(blocks::fact(
+                &words::field_value_date(EN),
+                &crate::kit::civil::short_date(EN, value_date),
+                wire::RoomFactKind::Date,
+            ));
+        }
         blocks_out.push(blocks::facts(facts));
 
         if splits.len() > 1 {
@@ -2847,6 +2861,7 @@ struct TxnForm {
     confirm_discard: bool,
     error: Option<String>,
     date_error: Option<String>,
+    value_date_error: Option<String>,
 }
 
 impl TxnForm {
@@ -2869,6 +2884,7 @@ impl TxnForm {
             confirm_discard: false,
             error: None,
             date_error: None,
+            value_date_error: None,
         }
     }
 
@@ -2913,6 +2929,14 @@ impl TxnForm {
         map.insert(
             "memo".to_owned(),
             json!(self.fields.get_or("memo", "").value()),
+        );
+        map.insert(
+            "check_number".to_owned(),
+            json!(self.fields.get_or("check_number", "").value()),
+        );
+        map.insert(
+            "value_date".to_owned(),
+            json!(self.fields.get_or("value_date", "").value()),
         );
         map.insert("splits".to_owned(), Value::Array(splits_json));
         map.insert("route".to_owned(), json!(NEW_TXN));
@@ -2962,7 +2986,7 @@ impl TxnForm {
         if let Some(st) = fields.get("status").and_then(Value::as_str) {
             self.status = st.to_owned();
         }
-        for name in ["title", "date", "memo"] {
+        for name in ["title", "date", "memo", "check_number", "value_date"] {
             if let Some(val) = fields.get(name).and_then(Value::as_str) {
                 self.fields.set_str(name, val);
             }
@@ -3074,6 +3098,12 @@ impl RoomScreen for TxnForm {
                 self.fields.set_str("date", &txn.posted_on);
                 self.fields
                     .set_str("memo", txn.memo.as_deref().unwrap_or_default());
+                self.fields.set_str(
+                    "check_number",
+                    txn.check_number.as_deref().unwrap_or_default(),
+                );
+                self.fields
+                    .set_str("value_date", txn.value_date.as_deref().unwrap_or_default());
                 self.splits = splits
                     .into_iter()
                     .map(|s| {
@@ -3238,6 +3268,34 @@ impl RoomScreen for TxnForm {
             MAX_TEXT,
         )
         .mentions(memo_sheet);
+        let check_field = form::text(
+            &mut b.sel,
+            &mut self.fields,
+            "check_number",
+            &words::field_check_number(EN),
+            wire::RoomTextKind::Line,
+            "",
+            100,
+        );
+        let value_date_value = self.fields.get_or("value_date", "").value().to_owned();
+        let mut value_date_field = form::moment(
+            &mut b.sel,
+            "value_date",
+            &words::field_value_date(EN),
+            wire::RoomMoment {
+                kind: wire::RoomMomentKind::Day as i32,
+                value: value_date_value.clone(),
+                display: if value_date_value.is_empty() {
+                    String::new()
+                } else {
+                    crate::kit::civil::short_day(EN, &value_date_value)
+                },
+                ..wire::RoomMoment::default()
+            },
+        );
+        if let Some(err) = &self.value_date_error {
+            value_date_field = value_date_field.error(err);
+        }
         let status_field = form::choice(
             &mut b.sel,
             "status",
@@ -3327,6 +3385,8 @@ impl RoomScreen for TxnForm {
                 title_field.build(),
                 date_field.build(),
                 memo_field.build(),
+                check_field.build(),
+                value_date_field.build(),
                 status_field.build(),
             ],
             vec![splits_repeat],
@@ -3420,7 +3480,20 @@ impl RoomScreen for TxnForm {
                 self.persist_draft(e.door);
                 Outcome::default()
             }
-            "title" | "memo" => {
+            "value_date" => {
+                let value = match input {
+                    Input::Moment(value) | Input::Text(value) => value.trim(),
+                    _ => return Outcome::default(),
+                };
+                self.fields.set_str("value_date", value);
+                self.value_date_error =
+                    (!value.is_empty() && !valid_civil_day(value)).then(|| shared::date_invalid(EN));
+                self.dirty = true;
+                self.error = None;
+                self.persist_draft(e.door);
+                Outcome::default()
+            }
+            "title" | "memo" | "check_number" => {
                 if let Input::Text(text) = input {
                     self.fields.set_str(tag, text);
                     self.fields.read_trigger(tag);
@@ -3504,6 +3577,12 @@ impl TxnForm {
             return Outcome::default();
         }
         self.date_error = None;
+        let value_date = self.fields.get_or("value_date", "").value().trim().to_owned();
+        if !value_date.is_empty() && !valid_civil_day(&value_date) {
+            self.value_date_error = Some(shared::date_invalid(EN));
+            return Outcome::default();
+        }
+        self.value_date_error = None;
         if self.invalid_amount_input {
             return Outcome::default();
         }
@@ -3574,6 +3653,12 @@ impl TxnForm {
         let title = self.fields.get_or("title", "").value().trim().to_owned();
         let date = self.fields.get_or("date", "").value().trim().to_owned();
         let memo = self.fields.get_or("memo", "").value().trim().to_owned();
+        let check_number = self
+            .fields
+            .get_or("check_number", "")
+            .value()
+            .trim()
+            .to_owned();
 
         if let Some(id) = &self.editing_id {
             let Some(expected_rev) = self.expected_rev else {
@@ -3596,6 +3681,22 @@ impl TxnForm {
                 if !memo.is_empty() {
                     obj.insert("memo".to_owned(), json!(memo));
                 }
+                obj.insert(
+                    "check_number".to_owned(),
+                    if check_number.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(check_number)
+                    },
+                );
+                obj.insert(
+                    "value_date".to_owned(),
+                    if value_date.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(value_date)
+                    },
+                );
                 if self.splits_edited {
                     obj.insert("splits".to_owned(), Value::Array(splits_json));
                 }
@@ -3631,6 +3732,12 @@ impl TxnForm {
                 obj.insert("mentions".to_owned(), self.fields.pins("memo"));
                 if !memo.is_empty() {
                     obj.insert("memo".to_owned(), json!(memo));
+                }
+                if !check_number.is_empty() {
+                    obj.insert("check_number".to_owned(), json!(check_number));
+                }
+                if !value_date.is_empty() {
+                    obj.insert("value_date".to_owned(), json!(value_date));
                 }
                 if !splits_json.is_empty() {
                     obj.insert("splits".to_owned(), Value::Array(splits_json));

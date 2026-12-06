@@ -2748,7 +2748,7 @@ fn cards_of(
     let list_bytes = crate::id::parse_opt_id_bytes(list)?;
     let person_bytes = crate::id::parse_opt_id_bytes(person)?;
     let mut people = connection.prepare_cached(
-        "SELECT e.id, e.title, p.prefix, p.given, p.middle, p.family, p.suffix, p.phonetic, p.nickname, p.org, p.role, p.met, p.avatar
+        "SELECT e.id, e.title, p.prefix, p.given, p.middle, p.family, p.suffix, p.phonetic, p.nickname, p.org, p.role, p.department, p.met, p.notes, p.avatar
            FROM entity e JOIN person p ON p.id = e.id
           WHERE e.kind = 'person' AND e.deleted_at IS NULL
             AND (?3 OR e.id IS NOT (SELECT self_id FROM vault))
@@ -2761,7 +2761,7 @@ fn cards_of(
             rusqlite::params![list_bytes, person_bytes, include_owner],
             |row| {
                 let id = crate::id::get_id(row, 0)?;
-                let avatar_raw: Option<Vec<u8>> = row.get(12)?;
+                let avatar_raw: Option<Vec<u8>> = row.get(14)?;
                 let avatar_hash = avatar_raw
                     .as_deref()
                     .and_then(|b| <[u8; 32]>::try_from(b).ok())
@@ -2775,6 +2775,17 @@ fn cards_of(
                     );
                     Some((kind, encoded))
                 });
+                let met: Option<String> = row.get(12)?;
+                let notes: Option<String> = row.get(13)?;
+                let note = match (
+                    notes.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                    met.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                ) {
+                    (Some(n), Some(m)) if n != m => Some(format!("{n}\n{m}")),
+                    (Some(n), _) => Some(n.to_owned()),
+                    (None, Some(m)) => Some(m.to_owned()),
+                    (None, None) => None,
+                };
                 Ok((
                     id.clone(),
                     Card {
@@ -2788,8 +2799,9 @@ fn cards_of(
                         phonetic: row.get(7)?,
                         nickname: row.get(8)?,
                         org: row.get(9)?,
+                        department: row.get(11)?,
                         role: row.get(10)?,
-                        note: row.get(11)?,
+                        note,
                         photo_base64,
                         ..Card::default()
                     },
@@ -2801,7 +2813,7 @@ fn cards_of(
         "SELECT kind, value, label FROM contact_point WHERE person_id = ?1 ORDER BY position",
     )?;
     let mut orgs = connection.prepare_cached(
-        "SELECT org, role FROM person_org WHERE person_id = ?1 ORDER BY position, id",
+        "SELECT org, role, department FROM person_org WHERE person_id = ?1 ORDER BY position, id",
     )?;
     let mut cards = Vec::with_capacity(rows.len());
     for (id, mut card) in rows {
@@ -2820,13 +2832,14 @@ fn cards_of(
             &mut card.phonetic,
             &mut card.nickname,
             &mut card.org,
+            &mut card.department,
             &mut card.role,
             &mut card.note,
         ] {
             blank(field);
         }
         card.extra_orgs = orgs
-            .query_map([id_bytes], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .query_map([id_bytes], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         card.dates = person_date::of_person(connection, &id)?
             .into_iter()

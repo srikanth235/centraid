@@ -35,7 +35,10 @@ struct Event {
     status: String,
     busy: bool,
     place: Option<String>,
+    lat: Option<f64>,
+    lon: Option<f64>,
     url: Option<String>,
+    conference_url: Option<String>,
     reminders: Vec<i64>,
     description: Option<String>,
     travel_min: Option<i64>,
@@ -171,7 +174,10 @@ struct Day<'a> {
     title: &'a str,
     description: Option<&'a str>,
     url: Option<&'a str>,
+    conference_url: Option<&'a str>,
     place: Option<&'a str>,
+    lat: Option<f64>,
+    lon: Option<f64>,
     series: bool,
 }
 
@@ -207,11 +213,20 @@ fn write_day(writer: &mut Writer, exdates: &[(String, String)], day: &Day<'_>) {
     if let Some(place) = day.place {
         writer.text("LOCATION", place);
     }
+    if let (Some(lat), Some(lon)) = (day.lat, day.lon) {
+        writer.line(&format!("GEO:{lat};{lon}"));
+    }
     if let Some(notes) = day.description.filter(|d| !d.is_empty()) {
         writer.text("DESCRIPTION", notes);
     }
     if let Some(url) = day.url.filter(|u| !u.trim().is_empty()) {
         writer.line(&format!("URL:{}", ical::escape_uri(url)));
+    }
+    if let Some(conf) = day.conference_url.filter(|u| !u.trim().is_empty()) {
+        writer.line(&format!(
+            "X-CENTRAID-CONFERENCE-URL:{}",
+            ical::escape_uri(conf.trim())
+        ));
     }
     writer.line(&format!(
         "STATUS:{}",
@@ -275,7 +290,8 @@ fn events(
 ) -> Result<Vec<Event>> {
     let mut statement = connection.prepare_cached(
         "SELECT e.id, e.title, e.updated_at, v.starts, v.ends, v.timing, v.zone, v.rule, v.status,
-                v.busy, v.location, v.place_id, v.url, v.description, v.travel_min
+                v.busy, v.location, v.place_id, v.url, v.description, v.travel_min,
+                v.conference_url, v.lat, v.lon
            FROM event v JOIN entity e ON e.id = v.id
           WHERE e.kind = 'event' AND e.deleted_at IS NULL
             AND (?1 IS NULL OR e.parent_id = ?1)
@@ -302,7 +318,10 @@ fn events(
                         status: row.get(8)?,
                         busy: row.get::<_, i64>(9)? != 0,
                         place: row.get(10)?,
+                        lat: row.get(16)?,
+                        lon: row.get(17)?,
                         url: row.get(12)?,
+                        conference_url: row.get(15)?,
                         reminders: Vec::new(),
                         description: row.get(13)?,
                         travel_min: row.get(14)?,
@@ -340,13 +359,16 @@ struct Occurrence {
     title: Option<String>,
     description: Option<String>,
     url: Option<String>,
+    conference_url: Option<String>,
     place: Option<String>,
+    lat: Option<f64>,
+    lon: Option<f64>,
 }
 
 fn occurrences(connection: &Connection, series: &str) -> Result<Vec<Occurrence>> {
     let mut statement = connection.prepare_cached(
         "SELECT original_start, cancelled, starts, ends, timing, zone, title, description, url,
-                location, place_id
+                location, place_id, conference_url, lat, lon
            FROM occurrence WHERE series_id = ?1 ORDER BY original_start",
     )?;
     let rows = statement
@@ -362,7 +384,10 @@ fn occurrences(connection: &Connection, series: &str) -> Result<Vec<Occurrence>>
                     title: row.get(6)?,
                     description: row.get(7)?,
                     url: row.get(8)?,
+                    conference_url: row.get(11)?,
                     place: row.get(9)?,
+                    lat: row.get(12)?,
+                    lon: row.get(13)?,
                 },
                 crate::id::get_opt_id(row, 10)?,
             ))
@@ -407,7 +432,10 @@ fn file(connection: &Connection, events: &[Event]) -> Result<String> {
                 title: &event.title,
                 description: event.description.as_deref(),
                 url: event.url.as_deref(),
+                conference_url: event.conference_url.as_deref(),
                 place: event.place.as_deref(),
+                lat: event.lat,
+                lon: event.lon,
                 series: true,
             },
         );
@@ -418,7 +446,10 @@ fn file(connection: &Connection, events: &[Event]) -> Result<String> {
                 || day.title.is_some()
                 || day.description.is_some()
                 || day.url.is_some()
-                || day.place.is_some();
+                || day.conference_url.is_some()
+                || day.place.is_some()
+                || day.lat.is_some()
+                || day.lon.is_some();
             let Some(recurrence_id) = series_key(&event.timing, zone, &day.original_start) else {
                 continue;
             };
@@ -468,7 +499,13 @@ fn file(connection: &Connection, events: &[Event]) -> Result<String> {
                     title: day.title.as_deref().unwrap_or(&event.title),
                     description: day.description.as_deref().or(event.description.as_deref()),
                     url: day.url.as_deref().or(event.url.as_deref()),
+                    conference_url: day
+                        .conference_url
+                        .as_deref()
+                        .or(event.conference_url.as_deref()),
                     place: day.place.as_deref().or(event.place.as_deref()),
+                    lat: day.lat.or(event.lat),
+                    lon: day.lon.or(event.lon),
                     series: false,
                 },
             );

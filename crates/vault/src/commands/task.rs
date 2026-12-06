@@ -1816,6 +1816,7 @@ pub const PHONE_REMINDERS: SystemMap = SystemMap {
         "due_timing",
         "zone",
         "priority",
+        "scheduled_on",
         "rule",
         "url",
         "location_name",

@@ -328,18 +328,23 @@ impl RecentTouch {
 pub const ROSTER: Read<RosterPerson> = read(
     ReadDecl {
         name: "people.roster",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT e.id AS id, e.title AS title, p.role AS role, e.starred_at AS starred_at, \
                      p.cadence_days AS cadence_days, e.created_at AS created_at, \
                      p.last_touch_at AS last_touch \
               FROM entity e INDEXED BY entity_by_title_nocase JOIN person p ON p.id = e.id \
               WHERE e.kind = 'person' AND e.deleted_at IS NULL \
-              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT 201",
+                AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
         params: &[],
         reads: &["person"],
         across: &["entity"],
         bound: 200,
-        cursor: &[],
+        cursor: &[
+            asc("title", "a"),
+            asc_int("created_at", "b"),
+            asc_id("id", "c"),
+        ],
     },
     RosterPerson::of,
 );
@@ -373,8 +378,8 @@ impl DerivedContact {
 pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
     ReadDecl {
         name: "people.derived_contacts",
-        shape: Shape::BoundedChild,
-        sql: "SELECT e.id AS id, \
+        shape: Shape::PagedList,
+        sql: "SELECT e.id AS id, e.title AS title, e.created_at AS created_at, \
                      (SELECT MAX(v.starts) \
                         FROM event_guest g INDEXED BY event_guest_by_person \
                         JOIN event v ON v.id = g.event_id \
@@ -396,7 +401,8 @@ pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
                          AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at \
               FROM entity e INDEXED BY entity_by_title_nocase \
               WHERE e.kind = 'person' AND e.deleted_at IS NULL \
-              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT 201",
+                AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
         params: &[
             param("now", ParamTy::Int),
             param("now_text", ParamTy::Text),
@@ -405,7 +411,11 @@ pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
         reads: &["event_guest", "edge"],
         across: &["entity", "event", "txn", "photo"],
         bound: 200,
-        cursor: &[],
+        cursor: &[
+            asc("title", "a"),
+            asc_int("created_at", "b"),
+            asc_id("id", "c"),
+        ],
     },
     DerivedContact::of,
 );

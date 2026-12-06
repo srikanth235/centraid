@@ -437,3 +437,294 @@ fn rung_that_breaks_foreign_keys_rolls_back_atomically() {
         .expect("notes");
     assert_eq!(notes, 0);
 }
+
+#[test]
+fn foreign_key_check_reports_actionable_table_rowid_parent_and_columns() {
+    let sv = SpikeVault::new("spike_fk_diag");
+    let (_dir, db_path) = sv.close();
+
+    // 1. Rowid table (`note`) violation reports table, rowid, parent, fk index, and columns
+    //    without leaking row payload text (`TOP-SECRET-BODY` must not appear in diagnostic).
+    let rowid_ladder = [
+        LADDER[0],
+        Migration {
+            version: 2,
+            name: "orphan note",
+            sql: "INSERT INTO note (id, body)
+                  VALUES (X'02020202020202020202020202020202', 'TOP-SECRET-BODY');",
+            step: None,
+        },
+    ];
+    let connection = Connection::open(&db_path).expect("opens");
+    connection
+        .pragma_update(None, "foreign_keys", "OFF")
+        .expect("fks off");
+    let err = run_rungs(&connection, &rowid_ladder, 1).expect_err("orphan note must fail");
+    let msg = err.to_string();
+    assert!(msg.contains("table `note`"), "{msg}");
+    assert!(msg.contains("rowid "), "{msg}");
+    assert!(msg.contains("-> `entity`"), "{msg}");
+    assert!(msg.contains("fk #"), "{msg}");
+    assert!(msg.contains("id -> entity.id"), "{msg}");
+    assert!(!msg.contains("TOP-SECRET-BODY"), "must not leak row data: {msg}");
+
+    // 2. WITHOUT ROWID table (`revision_blob`) violation reports `without rowid` cleanly.
+    let without_rowid_ladder = [
+        LADDER[0],
+        Migration {
+            version: 2,
+            name: "orphan revision_blob",
+            sql: "INSERT INTO revision_blob (entity_id, seq, slot, blob)
+                  VALUES (X'03030303030303030303030303030303', 1, 'blob', X'0404040404040404040404040404040404040404040404040404040404040404');",
+            step: None,
+        },
+    ];
+    let err = run_rungs(&connection, &without_rowid_ladder, 1)
+        .expect_err("orphan revision_blob must fail");
+    let msg = err.to_string();
+    assert!(msg.contains("table `revision_blob`"), "{msg}");
+    assert!(msg.contains("without rowid"), "{msg}");
+    assert!(msg.contains("fk #"), "{msg}");
+    assert_eq!(
+        connection
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn populated_sqlcipher_multi_rung_drill_handles_disk_full_rollback_index_parity_and_schema_digest()
+{
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use centraid_vault::VaultError;
+    use centraid_vault::index::index_file_for;
+    use centraid_vault::stage::{self, Stage};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("vault.db");
+    let db_key: [u8; 32] = [0x5a; 32];
+    let clock = Arc::new(FixedClock::frozen());
+    let store = ByteStore::open(dir.path().join("blobs")).expect("byte store");
+    let vault = Vault::create_with_key(
+        &db_path,
+        Box::new(Arc::clone(&clock)),
+        Box::new(SeededIds::new("cipher_migration_drill")),
+        Some(db_key),
+    )
+    .expect("creates encrypted vault")
+    .with_blobs(Box::new(ContentBytes::new(store)));
+    vault.found("EncryptedHome", "Owner").expect("founds");
+    let registry = Registry::with_system_commands().expect("registry");
+
+    let exec = |cmd: &str, input: Value| -> Value {
+        clock.advance_ms(1_000);
+        let out = vault
+            .execute(&registry, &Principal::owner("phone"), &Command::new(cmd, input))
+            .unwrap_or_else(|e| panic!("{cmd}: {e}"));
+        assert_eq!(out.status, CommandStatus::Executed, "{cmd}: {:?}", out.reason);
+        out.output
+    };
+
+    let alice = exec("person.add", json!({ "title": "Alice Cipher" }))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let note = exec(
+        "note.create",
+        json!({ "title": "Migration Canary", "body": "ENCRYPTED-DRILL-TOKEN alpha" }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    exec(
+        "note.edit",
+        json!({ "id": &note, "body": "ENCRYPTED-DRILL-TOKEN beta" }),
+    );
+    exec(
+        "edge.add",
+        json!({ "from": &note, "rel": "about", "to": &alice }),
+    );
+
+    let hits_before: i64 = vault
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM search WHERE search MATCH 'ENCRYPTED'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .expect("search before");
+    assert!(hits_before >= 1);
+    vault.finish().expect("checkpoints encrypted vault");
+
+    // 1. Mid-climb DiskFull drill across two synthetic rungs on the populated SQLCipher DB:
+    //    rung 2 commits; rung 3 hits StorageFull at Stage::RungWritten and rolls back atomically.
+    let hex_key = format!(
+        "x'{}'",
+        db_key
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
+    let ladder = [
+        LADDER[0],
+        Migration {
+            version: 2,
+            name: "add note digest column",
+            sql: "ALTER TABLE note ADD COLUMN summary TEXT;",
+            step: Some(|c| {
+                c.execute(
+                    "UPDATE note SET summary = COALESCE(substr(body, 1, 16), '')",
+                    [],
+                )?;
+                Ok(())
+            }),
+        },
+        Migration {
+            version: 3,
+            name: "add encrypted drill cache",
+            sql: "CREATE TABLE drill_cache (
+                    id BLOB PRIMARY KEY CHECK (length(id) = 16),
+                    item_count INTEGER NOT NULL DEFAULT 0 CHECK (item_count >= 0)
+                  ) STRICT;",
+            step: Some(|c| {
+                c.execute(
+                    "INSERT INTO drill_cache (id, item_count)
+                     SELECT id, 1 FROM entity WHERE kind = 'note'",
+                    [],
+                )?;
+                Ok(())
+            }),
+        },
+    ];
+
+    static SEEN_RUNGS: AtomicUsize = AtomicUsize::new(0);
+    SEEN_RUNGS.store(0, Ordering::SeqCst);
+    fn fail_second_rung(stage: Stage) -> std::io::Result<()> {
+        if stage == Stage::RungWritten && SEEN_RUNGS.fetch_add(1, Ordering::SeqCst) == 1 {
+            return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
+        }
+        Ok(())
+    }
+
+    let conn = Connection::open(&db_path).expect("opens encrypted sqlite");
+    conn.pragma_update(None, "key", &hex_key).expect("applies key");
+    conn.pragma_update(None, "foreign_keys", "OFF")
+        .expect("fks off");
+
+    stage::set_hook(Some(fail_second_rung));
+    let mid_err = run_rungs(&conn, &ladder, 1).expect_err("rung 3 must fail with DiskFull");
+    stage::set_hook(None);
+    assert!(
+        matches!(mid_err, VaultError::DiskFull { .. }),
+        "expected DiskFull, got {mid_err}"
+    );
+    assert_eq!(
+        conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2,
+        "rung 2 committed before rung 3 rolled back"
+    );
+    assert_eq!(
+        conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'drill_cache'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap(),
+        0,
+        "rolled-back rung 3 left no partial table"
+    );
+
+    // Resume from rung 2 -> reaches rung 3 cleanly and matches fresh v3 schema_digest.
+    let reached = run_rungs(&conn, &ladder, 2).expect("resumes to rung 3");
+    assert_eq!(reached, 3);
+    conn.pragma_update(None, "foreign_keys", "ON")
+        .expect("fks on");
+    check_clean(&conn);
+    assert_eq!(
+        conn.query_row("SELECT COUNT(*) FROM drill_cache", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+
+    let fresh = Connection::open_in_memory().expect("fresh in-memory");
+    fresh
+        .pragma_update(None, "foreign_keys", "OFF")
+        .expect("fks off");
+    assert_eq!(run_rungs(&fresh, &ladder, 0).expect("founds fresh v3"), 3);
+    fresh
+        .pragma_update(None, "foreign_keys", "ON")
+        .expect("fks on");
+    assert_eq!(
+        schema_digest(&conn).expect("migrated encrypted digest"),
+        schema_digest(&fresh).expect("fresh v3 digest")
+    );
+    drop(conn);
+
+    // 2. Also verify encrypted Vault::open_encrypted + vault.index.db parity & SCHEMA_DIGEST on a
+    //    separate encrypted vault whose `note` summary column wasn't permanently added.
+    let dir2 = tempfile::tempdir().expect("tempdir2");
+    let db2 = dir2.path().join("vault.db");
+    let vault2 = Vault::create_with_key(
+        &db2,
+        Box::new(Arc::clone(&clock)),
+        Box::new(SeededIds::new("cipher_parity")),
+        Some(db_key),
+    )
+    .expect("creates vault2");
+    vault2.found("ParityHome", "Owner").expect("founds vault2");
+    clock.advance_ms(1_000);
+    let out = vault2
+        .execute(
+            &registry,
+            &Principal::owner("phone"),
+            &Command::new(
+                "note.create",
+                json!({ "title": "Parity Note", "body": "PARITY-INDEX-WORD" }),
+            ),
+        )
+        .expect("creates note");
+    assert_eq!(out.status, CommandStatus::Executed);
+    vault2.finish().expect("finishes vault2");
+
+    // Delete index.db to force cold index re-founding & drain on encrypted reopen, then verify parity.
+    let idx2 = index_file_for(&db2);
+    std::fs::remove_file(&idx2).expect("removes index");
+    let reopened = Vault::open_encrypted(&db2, db_key).expect("reopens encrypted vault");
+    assert_eq!(
+        reopened.read(|c| Ok(schema_digest(c)?)).expect("digest"),
+        SCHEMA_DIGEST
+    );
+    reopened.reindex_owed().expect("drains owed index rows");
+    let hits_incremental: i64 = reopened
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM search WHERE search MATCH 'PARITY'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .expect("search incremental");
+    reopened.rebuild_index().expect("rebuilds index");
+    let hits_rebuilt: i64 = reopened
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM search WHERE search MATCH 'PARITY'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .expect("search rebuilt");
+    assert_eq!(hits_incremental, 1);
+    assert_eq!(hits_rebuilt, hits_incremental);
+    reopened.finish().expect("closes reopened vault");
+
+    let raw_idx2 = std::fs::read(&idx2).expect("reads encrypted index bytes");
+    assert!(
+        !raw_idx2.starts_with(b"SQLite format 3\0"),
+        "rebuilt vault.index.db must stay SQLCipher-encrypted"
+    );
+}

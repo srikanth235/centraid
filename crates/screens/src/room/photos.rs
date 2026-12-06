@@ -663,6 +663,13 @@ fn format_name(media_type: &str) -> String {
     match sub {
         "quicktime" => "MOV".to_owned(),
         "x-adobe-dng" => "DNG".to_owned(),
+        "x-canon-cr2" => "CR2".to_owned(),
+        "x-canon-cr3" => "CR3".to_owned(),
+        "x-nikon-nef" => "NEF".to_owned(),
+        "x-sony-arw" => "ARW".to_owned(),
+        "x-fuji-raf" => "RAF".to_owned(),
+        "x-olympus-orf" => "ORF".to_owned(),
+        "x-panasonic-rw2" => "RW2".to_owned(),
         other => other.trim_start_matches("x-").to_uppercase(),
     }
 }
@@ -1665,6 +1672,23 @@ impl RoomScreen for PhotoViewer {
             kept_in.push(blocks::fact(
                 &words::fact_albums(EN),
                 &titles.join(" · "),
+                wire::RoomFactKind::Text,
+            ));
+        }
+        if photo
+            .companion_blob
+            .as_deref()
+            .is_some_and(|blob| !blob.is_empty())
+        {
+            let paired = photo
+                .companion_media_type
+                .as_deref()
+                .filter(|m| !m.is_empty())
+                .map(format_name)
+                .unwrap_or_else(|| words::kind_photo(EN));
+            kept_in.push(blocks::fact(
+                &words::fact_paired_copy(EN),
+                &paired,
                 wire::RoomFactKind::Text,
             ));
         }

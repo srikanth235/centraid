@@ -98,4 +98,34 @@ class CameraRollFollowReaderTest {
         val fields = json.getJSONArray("records").getJSONObject(0).getJSONObject("fields")
         assertEquals("photo", fields.getString("form"))
     }
+
+    @Test
+    fun motionPhotoAndCompanionEmitStage2MetadataFields() {
+        val shot = RollAssetRecord(
+            after = "after-2", video = false, byteSize = 4096, title = "IMG_001_BURST01.JPG",
+            capturedAt = "2025-07-01T10:00:00Z", offsetMinutes = 330, captureGroup = "burst-group",
+            changedInPlace = false, ref = "image:10", width = 4032, height = 3024,
+            durationSeconds = 0.0, latitude = null, longitude = null,
+            mediaType = "image/jpeg", versionToken = "volume:31:4096",
+            starred = true, albums = listOf("Favorites", "Trips"), caption = "Sunset ridge",
+            burstId = "IMG_001_BURST01", exif = JSONObject().put("Make", "Google"),
+            hasMotion = true, motionByteSize = 1024, motionDurationSeconds = 2.4,
+            companionRef = "image:11", companionByteSize = 16_384, hasOffset = true,
+        )
+        val json = JSONObject(CameraRollFollowReader.snapshotJson(RollPageResult(listOf(shot), "next", exhausted = true)))
+        val fields = json.getJSONArray("records").getJSONObject(0).getJSONObject("fields")
+        assertEquals(330, fields.getInt("offset_min"))
+        assertTrue(fields.getBoolean("starred"))
+        assertEquals("Sunset ridge", fields.getString("caption"))
+        assertEquals("IMG_001_BURST01", fields.getString("burst"))
+        assertEquals("Google", fields.getJSONObject("exif").getString("Make"))
+        assertEquals(2.4, fields.getDouble("motion_duration_s"), 0.001)
+        assertEquals(listOf("Favorites", "Trips"), (0 until fields.getJSONArray("albums").length()).map { fields.getJSONArray("albums").getString(it) })
+        val roles = fields.getJSONArray("paired_roles")
+        assertEquals(3, roles.length())
+        assertEquals("original", roles.getJSONObject(0).getString("role"))
+        assertEquals("motion", roles.getJSONObject(1).getString("role"))
+        assertEquals("companion", roles.getJSONObject(2).getString("role"))
+        assertEquals("image:11", roles.getJSONObject(2).getString("os_ref"))
+    }
 }

@@ -357,3 +357,50 @@ fn the_detail_reads_as_the_details_board() {
         render(&starred)
     );
 }
+
+#[test]
+fn editor_and_detail_surface_task_location_and_validate_coords() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let form = open(&handle, &format!("reminders/task/{TASK}/edit"));
+
+    let expanded = render(&send(&handle, form.instance, flag("more", true)).remove(0));
+    for field in [
+        "#field/location_name",
+        "#field/location_lat",
+        "#field/location_lon",
+        "#field/location_radius_m",
+        "#field/location_proximity",
+    ] {
+        assert!(expanded.contains(field), "missing {field}\n{expanded}");
+    }
+
+    send(
+        &handle,
+        form.instance,
+        text("location_name", 1, "Hardware Store"),
+    );
+    send(&handle, form.instance, text("location_lat", 2, "37.7749"));
+    let invalid = render(&send(&handle, form.instance, tap("form/save")).remove(0));
+    assert!(
+        invalid.contains("Enter both latitude and longitude."),
+        "{invalid}"
+    );
+
+    send(&handle, form.instance, text("location_lon", 3, "-122.4194"));
+    send(&handle, form.instance, text("location_radius_m", 4, "150"));
+    send(&handle, form.instance, option("location_proximity", "enter"));
+    send(&handle, form.instance, tap("form/save"));
+
+    let saved = task(&handle, TASK);
+    assert_eq!(saved.location_name.as_deref(), Some("Hardware Store"));
+    assert_eq!(saved.location_proximity.as_deref(), Some("enter"));
+    assert_eq!(saved.location_radius_m, Some(150.0));
+
+    let detail = render(&open(&handle, &format!("reminders/task/{TASK}")));
+    assert!(detail.contains("#when/location \"Place\""), "{detail}");
+    assert!(
+        detail.contains("Hardware Store · Arriving · 150 m"),
+        "{detail}"
+    );
+}

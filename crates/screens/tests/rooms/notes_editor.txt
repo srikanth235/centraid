@@ -8,6 +8,7 @@ room editor key="notes/note/01900000-0000-7000-8000-000000001020"
           item "Attachments" secondary="2" sym="Paperclip" chevron #header/menu/attachments
           item "Linked to" sym="Link" chevron #header/menu/linked
           item "Tags" secondary="1" sym="Tag" chevron #header/menu/tags
+          item "Properties" sym="List" chevron #header/menu/properties
           item "History" secondary="1" sym="History" chevron #header/menu/versions
         section
           item "Share" sym="Share" #header/menu/share

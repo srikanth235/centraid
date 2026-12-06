@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{calendar as reads, entity as entity_reads, reminders as task_reads};
 use centraid_domain::read::{Args, Read};
@@ -106,6 +108,7 @@ pub fn registry() -> Registry {
                         expected_rev: None,
                         reply_to: None,
                         reply_failed: String::new(),
+                        attachment_urls: BTreeMap::new(),
                     }));
                 }
                 if let Some(page) =
@@ -122,6 +125,7 @@ pub fn registry() -> Registry {
                     expected_rev: None,
                     reply_to: None,
                     reply_failed: String::new(),
+                    attachment_urls: BTreeMap::new(),
                 }));
             }
             None
@@ -2564,6 +2568,7 @@ struct EventDetailRoom {
     reply_to: Option<String>,
     /// What the status line says when the phone cannot open it.
     reply_failed: String,
+    attachment_urls: BTreeMap<String, String>,
 }
 
 impl RoomScreen for EventDetailRoom {
@@ -2633,6 +2638,13 @@ impl RoomScreen for EventDetailRoom {
                 if let Some(url) = row.url {
                     event.url = Some(url);
                 }
+                if let Some(conference_url) = row.conference_url {
+                    event.conference_url = Some(conference_url);
+                }
+                if row.lat.is_some() && row.lon.is_some() {
+                    event.lat = row.lat;
+                    event.lon = row.lon;
+                }
                 if let Some(description) = row.description {
                     event.description = Some(description);
                 }
@@ -2669,6 +2681,17 @@ impl RoomScreen for EventDetailRoom {
             Ok(answer) => answer.rows,
             Err(error) => return event_detail_failed(b, &self.key(), &error.0),
         };
+        let url_attachments = match b.run(
+            &reads::ATTACHMENTS,
+            &Args::new().text("event_id", &self.id),
+        ) {
+            Ok(answer) => answer.rows,
+            Err(error) => return event_detail_failed(b, &self.key(), &error.0),
+        };
+        self.attachment_urls = url_attachments
+            .iter()
+            .map(|att| (att.id.clone(), att.url.clone()))
+            .collect();
         let rev_head = match b.run(
             &entity_reads::REVISION_HEAD,
             &Args::new().text("id", &self.id),
@@ -2871,6 +2894,20 @@ impl RoomScreen for EventDetailRoom {
                 wire::RoomFactKind::Address,
             ));
         }
+        if let (Some(lat), Some(lon)) = (event.lat, event.lon) {
+            facts.push(blocks::fact(
+                &words::field_coordinates(EN),
+                &format!("{lat:.5}, {lon:.5}"),
+                wire::RoomFactKind::Text,
+            ));
+        }
+        if let Some(conf) = event.conference_url.as_deref().filter(|s| !s.is_empty()) {
+            facts.push(blocks::fact(
+                &words::field_conference_url(EN),
+                conf,
+                wire::RoomFactKind::Link,
+            ));
+        }
         if let Some(url) = event.url.as_deref().filter(|s| !s.is_empty()) {
             facts.push(blocks::fact(
                 &words::field_joining_link(EN),
@@ -3018,6 +3055,47 @@ impl RoomScreen for EventDetailRoom {
                     .trailing(snooze_btn)
                     .blocks(alert_rows)
                     .into_block(),
+            );
+        }
+
+        if !url_attachments.is_empty() {
+            let rows: Vec<wire::RoomBlock> = url_attachments
+                .iter()
+                .map(|att| {
+                    let title = att
+                        .title
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&att.url);
+                    let meta: Vec<&str> = [
+                        att.media_type.as_deref(),
+                        att.title.as_deref().filter(|s| !s.trim().is_empty()).map(|_| att.url.as_str()),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                    let mut row = blocks::row(
+                        &mut b.sel,
+                        &format!("att_url/{}", att.id),
+                        title,
+                        Handler::Tag(format!("att_url:{}", att.id)),
+                    );
+                    if !meta.is_empty() {
+                        row = row.meta(&meta.join(" · "));
+                    }
+                    row.into_block()
+                })
+                .collect();
+            content.push(
+                blocks::section(
+                    &mut b.sel,
+                    "section/attachments",
+                    &words::section_attachments(EN),
+                )
+                .blocks(rows)
+                .into_block(),
             );
         }
 
@@ -3197,6 +3275,14 @@ impl RoomScreen for EventDetailRoom {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
+        if let Some(att_id) = tag.strip_prefix("att_url:")
+            && let Some(url) = self.attachment_urls.get(att_id).cloned()
+        {
+            return Outcome::effect(
+                "event:replied",
+                wire::shell_effect::Kind::OpenUrl(wire::ShellOpenUrl { url }),
+            );
+        }
         if tag == "event:reply"
             && let Some(url) = self.reply_to.clone()
         {
@@ -3373,6 +3459,38 @@ fn zone_label(name: &str) -> String {
     }
 }
 
+struct AttachmentDraft {
+    slot: usize,
+    url: String,
+    title: String,
+    media_type: Option<String>,
+}
+
+fn parse_coords(lat_raw: &str, lon_raw: &str) -> Result<Option<(f64, f64)>, ()> {
+    let lat_s = lat_raw.trim();
+    let lon_s = lon_raw.trim();
+    if lat_s.is_empty() && lon_s.is_empty() {
+        return Ok(None);
+    }
+    if lat_s.is_empty() || lon_s.is_empty() {
+        return Err(());
+    }
+    let Ok(lat) = lat_s.parse::<f64>() else {
+        return Err(());
+    };
+    let Ok(lon) = lon_s.parse::<f64>() else {
+        return Err(());
+    };
+    if !lat.is_finite()
+        || !lon.is_finite()
+        || !(-90.0..=90.0).contains(&lat)
+        || !(-180.0..=180.0).contains(&lon)
+    {
+        return Err(());
+    }
+    Ok(Some((lat, lon)))
+}
+
 struct EventForm {
     editing_id: Option<String>,
     recurring_edit: bool,
@@ -3388,10 +3506,13 @@ struct EventForm {
     starts_changed: bool,
     ends_changed: bool,
     location_changed: bool,
+    coords_changed: bool,
     url_changed: bool,
+    conference_url_changed: bool,
     notes_changed: bool,
     repeat_changed: bool,
     reminders_changed: bool,
+    attachments_changed: bool,
     calendar_id: String,
     guest_person_id: Option<String>,
     guest_person_title: Option<String>,
@@ -3407,12 +3528,15 @@ struct EventForm {
     busy: bool,
     travel: String,
     zone: String,
+    attachments: Vec<AttachmentDraft>,
+    next_att_slot: usize,
     /// The Custom repeat sheet, shown in place of the editor while it is open.
     sheet: Option<RepeatSheet>,
     drafted: bool,
     title_error: Option<String>,
     starts_error: Option<String>,
     ends_error: Option<String>,
+    coords_error: Option<String>,
     confirm_discard: bool,
     loaded_values: Vec<String>,
     /// The saved title, which heads an edit as the board draws it.
@@ -3433,8 +3557,11 @@ struct OccurrenceTimeForm {
     loaded_values: Vec<String>,
     starts_before: String,
     ends_changed: bool,
+    conference_url_changed: bool,
+    coords_changed: bool,
     starts_error: Option<String>,
     ends_error: Option<String>,
+    coords_error: Option<String>,
 }
 
 impl OccurrenceTimeForm {
@@ -3453,15 +3580,18 @@ impl OccurrenceTimeForm {
             loaded_values: Vec::new(),
             starts_before: String::new(),
             ends_changed: false,
+            conference_url_changed: false,
+            coords_changed: false,
             starts_error: None,
             ends_error: None,
+            coords_error: None,
         }
     }
 }
 
 impl OccurrenceTimeForm {
     fn values(&self, fields: &super::field::Fields) -> Vec<String> {
-        let mut values = fields.values(&["starts", "ends"]);
+        let mut values = fields.values(&["starts", "ends", "conference_url", "lat", "lon"]);
         values.push(self.all_day.to_string());
         values
     }
@@ -3546,6 +3676,24 @@ impl RoomScreen for OccurrenceTimeForm {
             self.all_day = self.timing == "all-day";
             b.ui.fields.reset("starts", &starts);
             b.ui.fields.reset("ends", &ends);
+            let conf = exception
+                .as_ref()
+                .and_then(|row| row.conference_url.as_deref())
+                .or(event.conference_url.as_deref())
+                .unwrap_or("");
+            let lat = exception
+                .as_ref()
+                .and_then(|row| row.lat)
+                .or(event.lat)
+                .map_or(String::new(), |v| v.to_string());
+            let lon = exception
+                .as_ref()
+                .and_then(|row| row.lon)
+                .or(event.lon)
+                .map_or(String::new(), |v| v.to_string());
+            b.ui.fields.reset("conference_url", conf);
+            b.ui.fields.reset("lat", &lat);
+            b.ui.fields.reset("lon", &lon);
             self.starts_before.clone_from(&starts);
             self.loaded_values = self.values(&b.ui.fields);
             self.loaded = true;
@@ -3622,6 +3770,37 @@ impl RoomScreen for OccurrenceTimeForm {
         if let Some(error) = &self.ends_error {
             ends = ends.error(error);
         }
+        let conference_url = form::text(
+            &mut b.sel,
+            &mut b.ui.fields,
+            "conference_url",
+            &words::field_conference_url(EN),
+            wire::RoomTextKind::Url,
+            "",
+            2048,
+        )
+        .hint(&words::conference_url_hint(EN));
+        let mut lat = form::text(
+            &mut b.sel,
+            &mut b.ui.fields,
+            "lat",
+            &words::field_lat(EN),
+            wire::RoomTextKind::Line,
+            "",
+            32,
+        );
+        if let Some(error) = &self.coords_error {
+            lat = lat.error(error);
+        }
+        let lon = form::text(
+            &mut b.sel,
+            &mut b.ui.fields,
+            "lon",
+            &words::field_lon(EN),
+            wire::RoomTextKind::Line,
+            "",
+            32,
+        );
         let dirty = self.values(&b.ui.fields) != self.loaded_values;
         let save = form::explicit(
             &mut b.sel,
@@ -3636,7 +3815,14 @@ impl RoomScreen for OccurrenceTimeForm {
             },
         );
         let block = form::form(
-            vec![all_day.build(), starts.build(), ends.build()],
+            vec![
+                all_day.build(),
+                starts.build(),
+                ends.build(),
+                conference_url.build(),
+                lat.build(),
+                lon.build(),
+            ],
             Vec::new(),
             Save::Explicit(save),
         );
@@ -3762,6 +3948,15 @@ impl RoomScreen for OccurrenceTimeForm {
                 }
                 Outcome::default()
             }
+            "conference_url" => {
+                self.conference_url_changed = true;
+                Outcome::default()
+            }
+            "lat" | "lon" => {
+                self.coords_changed = true;
+                self.coords_error = None;
+                Outcome::default()
+            }
             "occurrence:cancel" => Outcome::pop(),
             "occurrence:save" => {
                 let starts = e.ui.fields.value("starts").unwrap_or("").trim();
@@ -3793,8 +3988,22 @@ impl RoomScreen for OccurrenceTimeForm {
                     self.ends_error = Some(shared::date_invalid(EN));
                     return Outcome::default();
                 }
+                let parsed_coords = if self.coords_changed {
+                    let lat_raw = e.ui.fields.value("lat").unwrap_or("");
+                    let lon_raw = e.ui.fields.value("lon").unwrap_or("");
+                    match parse_coords(lat_raw, lon_raw) {
+                        Ok(coords) => coords,
+                        Err(()) => {
+                            self.coords_error = Some(words::error_coordinates_invalid(EN));
+                            return Outcome::default();
+                        }
+                    }
+                } else {
+                    None
+                };
                 self.starts_error = None;
                 self.ends_error = None;
+                self.coords_error = None;
                 let mut payload = json!({
                     "id": self.id,
                     "original_start": self.original_start,
@@ -3810,9 +4019,38 @@ impl RoomScreen for OccurrenceTimeForm {
                 if payload["expected_rev"].is_null() || payload["expected_current"].is_null() {
                     return Outcome::refuse(&shared::read_failed(EN));
                 }
-                for name in ["title", "description", "url", "location", "place_id"] {
+                for name in [
+                    "title",
+                    "description",
+                    "url",
+                    "conference_url",
+                    "location",
+                    "lat",
+                    "lon",
+                    "place_id",
+                ] {
                     if let Some(value) = self.expected_current.get(name).filter(|v| !v.is_null()) {
                         payload[name] = value.clone();
+                    }
+                }
+                if self.conference_url_changed {
+                    let conf = e.ui.fields.value("conference_url").unwrap_or("").trim();
+                    payload["conference_url"] = if conf.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::String(conf.to_owned())
+                    };
+                }
+                if self.coords_changed {
+                    match parsed_coords {
+                        Some((lat, lon)) => {
+                            payload["lat"] = json!(lat);
+                            payload["lon"] = json!(lon);
+                        }
+                        None => {
+                            payload["lat"] = Value::Null;
+                            payload["lon"] = Value::Null;
+                        }
                     }
                 }
                 match e
@@ -4126,10 +4364,13 @@ impl EventForm {
             starts_changed: false,
             ends_changed: false,
             location_changed: false,
+            coords_changed: false,
             url_changed: false,
+            conference_url_changed: false,
             notes_changed: false,
             repeat_changed: false,
             reminders_changed: false,
+            attachments_changed: false,
             calendar_id: String::new(),
             guest_person_id: None,
             guest_person_title: None,
@@ -4144,11 +4385,14 @@ impl EventForm {
             busy: true,
             travel: "none".to_owned(),
             zone: String::new(),
+            attachments: Vec::new(),
+            next_att_slot: 1,
             sheet: None,
             drafted: false,
             title_error: None,
             starts_error: None,
             ends_error: None,
+            coords_error: None,
             confirm_discard: false,
             loaded_values: Vec::new(),
             heading: None,
@@ -4217,7 +4461,10 @@ impl EventForm {
             "starts": e.ui.fields.value("starts").unwrap_or(""),
             "ends": e.ui.fields.value("ends").unwrap_or(""),
             "location": e.ui.fields.value("location").unwrap_or(""),
+            "lat": e.ui.fields.value("lat").unwrap_or(""),
+            "lon": e.ui.fields.value("lon").unwrap_or(""),
             "url": e.ui.fields.value("url").unwrap_or(""),
+            "conference_url": e.ui.fields.value("conference_url").unwrap_or(""),
             "guest": e.ui.fields.value("guest").unwrap_or(""),
             "guest_person_id": self.guest_person_id,
             "guest_person_title": self.guest_person_title,
@@ -4242,7 +4489,16 @@ impl EventForm {
 
     fn values(&self, fields: &super::field::Fields) -> Vec<String> {
         let mut values = fields.values(&[
-            "title", "starts", "ends", "location", "url", "guest", "notes",
+            "title",
+            "starts",
+            "ends",
+            "location",
+            "lat",
+            "lon",
+            "url",
+            "conference_url",
+            "guest",
+            "notes",
         ]);
         values.extend([
             self.all_day.to_string(),
@@ -4256,6 +4512,18 @@ impl EventForm {
             self.zone.clone(),
             self.guest_person_id.clone().unwrap_or_default(),
         ]);
+        for att in &self.attachments {
+            values.push(
+                fields
+                    .value(&format!("att_{}_url", att.slot))
+                    .map_or_else(|| att.url.clone(), str::to_owned),
+            );
+            values.push(
+                fields
+                    .value(&format!("att_{}_title", att.slot))
+                    .map_or_else(|| att.title.clone(), str::to_owned),
+            );
+        }
         values
     }
 
@@ -4363,6 +4631,16 @@ impl RoomScreen for EventForm {
                             .build();
                     }
                 };
+                let url_attachments =
+                    match b.run(&reads::ATTACHMENTS, &Args::new().text("event_id", id)) {
+                        Ok(answer) => answer.rows,
+                        Err(error) => {
+                            return room(wire::RoomKind::Editor, &self.key())
+                                .title(&words::edit_event(EN))
+                                .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
+                                .build();
+                        }
+                    };
                 {
                     self.original_timing = Some(ev.timing.clone());
                     self.original_zone = ev.zone.clone();
@@ -4390,9 +4668,31 @@ impl RoomScreen for EventForm {
                         .reset("ends", ends.flatten().unwrap_or_default());
                     b.ui.fields
                         .reset("location", ev.location.as_deref().unwrap_or(""));
+                    b.ui.fields
+                        .reset("lat", ev.lat.map_or(String::new(), |v| v.to_string()));
+                    b.ui.fields
+                        .reset("lon", ev.lon.map_or(String::new(), |v| v.to_string()));
                     b.ui.fields.reset("url", ev.url.as_deref().unwrap_or(""));
+                    b.ui.fields.reset(
+                        "conference_url",
+                        ev.conference_url.as_deref().unwrap_or(""),
+                    );
                     b.ui.fields
                         .reset("notes", ev.description.as_deref().unwrap_or(""));
+                    self.attachments.clear();
+                    for att in url_attachments {
+                        let slot = self.next_att_slot;
+                        self.next_att_slot += 1;
+                        let title = att.title.unwrap_or_default();
+                        b.ui.fields.reset(&format!("att_{slot}_url"), &att.url);
+                        b.ui.fields.reset(&format!("att_{slot}_title"), &title);
+                        self.attachments.push(AttachmentDraft {
+                            slot,
+                            url: att.url,
+                            title,
+                            media_type: att.media_type,
+                        });
+                    }
                     self.all_day = ev.timing == "all-day";
                     self.calendar_id = ev.calendar_id.unwrap_or_default();
                     self.repeat = rule_to_choice(ev.rule.as_deref()).to_owned();
@@ -4429,7 +4729,16 @@ impl RoomScreen for EventForm {
                 {
                     self.drafted = true;
                     for name in [
-                        "title", "starts", "ends", "location", "url", "guest", "notes",
+                        "title",
+                        "starts",
+                        "ends",
+                        "location",
+                        "lat",
+                        "lon",
+                        "url",
+                        "conference_url",
+                        "guest",
+                        "notes",
                     ] {
                         if let Some(v) = fields.get(name).and_then(Value::as_str) {
                             b.ui.fields.get_or(name, v);
@@ -4745,6 +5054,31 @@ impl RoomScreen for EventForm {
             .mentions(location_sheet)
             .build(),
         );
+        let mut lat_field = form::text(
+            &mut b.sel,
+            &mut b.ui.fields,
+            "lat",
+            &words::field_lat(EN),
+            wire::RoomTextKind::Line,
+            "",
+            32,
+        );
+        if let Some(err) = &self.coords_error {
+            lat_field = lat_field.error(err);
+        }
+        fields.push(lat_field.build());
+        fields.push(
+            form::text(
+                &mut b.sel,
+                &mut b.ui.fields,
+                "lon",
+                &words::field_lon(EN),
+                wire::RoomTextKind::Line,
+                "",
+                32,
+            )
+            .build(),
+        );
         let mut reminder = form::choice(
             &mut b.sel,
             "alert",
@@ -4817,6 +5151,19 @@ impl RoomScreen for EventForm {
             .hint(&words::joining_link_hint(EN))
             .build(),
         );
+        fields.push(
+            form::text(
+                &mut b.sel,
+                &mut b.ui.fields,
+                "conference_url",
+                &words::field_conference_url(EN),
+                wire::RoomTextKind::Url,
+                "",
+                2048,
+            )
+            .hint(&words::conference_url_hint(EN))
+            .build(),
+        );
         b.ui.fields.takes_mentions("notes");
         let notes_sheet = super::mention::field_sheet(b, "notes");
         fields.push(
@@ -4846,7 +5193,48 @@ impl RoomScreen for EventForm {
                 drafted: self.drafted,
             },
         );
-        let form_block = form::form(fields, Vec::new(), Save::Explicit(save_spec));
+        let att_groups: Vec<wire::RoomFieldGroup> = self
+            .attachments
+            .iter()
+            .map(|att| {
+                let slot = att.slot;
+                let url_f = form::text(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    &format!("att_{slot}_url"),
+                    &words::field_attachment_url(EN),
+                    wire::RoomTextKind::Url,
+                    &att.url,
+                    2048,
+                )
+                .build();
+                let title_f = form::text(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    &format!("att_{slot}_title"),
+                    &words::field_attachment_title(EN),
+                    wire::RoomTextKind::Line,
+                    &att.title,
+                    MAX_TEXT,
+                )
+                .build();
+                form::group(
+                    &format!("repeat/att/{slot}"),
+                    vec![url_f, title_f],
+                    Handler::Tag(format!("att:rm:{slot}")),
+                    &mut b.sel,
+                )
+            })
+            .collect();
+        let att_repeat = form::repeat(
+            &mut b.sel,
+            "repeat/attachments",
+            &words::repeat_attachments(EN),
+            att_groups,
+            &words::add_attachment(EN),
+            Handler::Tag("att:add".to_owned()),
+        );
+        let form_block = form::form(fields, vec![att_repeat], Save::Explicit(save_spec));
         let title_str = match &self.heading {
             Some(title) => title.clone(),
             None if self.editing_id.is_some() => words::edit_event(EN),
@@ -5083,10 +5471,15 @@ impl RoomScreen for EventForm {
                 self.save_draft(e);
                 Outcome::default()
             }
-            "title" | "location" | "url" | "guest" | "notes" => {
+            "title" | "location" | "lat" | "lon" | "url" | "conference_url" | "guest" | "notes" => {
                 match tag {
                     "location" => self.location_changed = true,
+                    "lat" | "lon" => {
+                        self.coords_changed = true;
+                        self.coords_error = None;
+                    }
                     "url" => self.url_changed = true,
+                    "conference_url" => self.conference_url_changed = true,
                     "notes" => self.notes_changed = true,
                     "guest" => {
                         self.guest_person_id = None;
@@ -5095,6 +5488,31 @@ impl RoomScreen for EventForm {
                     _ => {}
                 }
                 self.save_draft(e);
+                Outcome::default()
+            }
+            "att:add" => {
+                let slot = self.next_att_slot;
+                self.next_att_slot += 1;
+                self.attachments.push(AttachmentDraft {
+                    slot,
+                    url: String::new(),
+                    title: String::new(),
+                    media_type: None,
+                });
+                self.attachments_changed = true;
+                Outcome::default()
+            }
+            tag if tag.starts_with("att:rm:") => {
+                if let Ok(slot) = tag["att:rm:".len()..].parse::<usize>()
+                    && let Some(pos) = self.attachments.iter().position(|a| a.slot == slot)
+                {
+                    self.attachments.remove(pos);
+                    self.attachments_changed = true;
+                }
+                Outcome::default()
+            }
+            tag if tag.starts_with("att_") => {
+                self.attachments_changed = true;
                 Outcome::default()
             }
             "form:cancel" => {
@@ -5148,6 +5566,20 @@ impl RoomScreen for EventForm {
                     return Outcome::default();
                 }
                 self.ends_error = None;
+                let parsed_coords = if self.editing_id.is_none() || self.coords_changed {
+                    let lat_raw = e.ui.fields.value("lat").unwrap_or("");
+                    let lon_raw = e.ui.fields.value("lon").unwrap_or("");
+                    match parse_coords(lat_raw, lon_raw) {
+                        Ok(coords) => coords,
+                        Err(()) => {
+                            self.coords_error = Some(words::error_coordinates_invalid(EN));
+                            return Outcome::default();
+                        }
+                    }
+                } else {
+                    None
+                };
+                self.coords_error = None;
 
                 let mut payload = Map::new();
                 payload.insert("title".to_owned(), Value::String(title));
@@ -5242,6 +5674,70 @@ impl RoomScreen for EventForm {
                             Value::String(url.to_owned())
                         },
                     );
+                }
+                let conf = e.ui.fields.value("conference_url").unwrap_or("").trim();
+                if self.editing_id.is_none() && !conf.is_empty() {
+                    payload.insert("conference_url".to_owned(), Value::String(conf.to_owned()));
+                } else if self.conference_url_changed {
+                    payload.insert(
+                        "conference_url".to_owned(),
+                        if conf.is_empty() {
+                            Value::Null
+                        } else {
+                            Value::String(conf.to_owned())
+                        },
+                    );
+                }
+                if self.editing_id.is_none() {
+                    if let Some((lat, lon)) = parsed_coords {
+                        payload.insert("lat".to_owned(), json!(lat));
+                        payload.insert("lon".to_owned(), json!(lon));
+                    }
+                } else if self.coords_changed {
+                    match parsed_coords {
+                        Some((lat, lon)) => {
+                            payload.insert("lat".to_owned(), json!(lat));
+                            payload.insert("lon".to_owned(), json!(lon));
+                        }
+                        None => {
+                            payload.insert("lat".to_owned(), Value::Null);
+                            payload.insert("lon".to_owned(), Value::Null);
+                        }
+                    }
+                }
+                if self.editing_id.is_none() || self.attachments_changed {
+                    let atts: Vec<Value> = self
+                        .attachments
+                        .iter()
+                        .filter_map(|att| {
+                            let url = e
+                                .ui
+                                .fields
+                                .value(&format!("att_{}_url", att.slot))
+                                .unwrap_or(att.url.as_str())
+                                .trim();
+                            if url.is_empty() {
+                                return None;
+                            }
+                            let title = e
+                                .ui
+                                .fields
+                                .value(&format!("att_{}_title", att.slot))
+                                .unwrap_or(att.title.as_str())
+                                .trim();
+                            let mut obj = json!({ "url": url });
+                            if !title.is_empty() {
+                                obj["title"] = Value::String(title.to_owned());
+                            }
+                            if let Some(mt) = &att.media_type {
+                                obj["media_type"] = Value::String(mt.clone());
+                            }
+                            Some(obj)
+                        })
+                        .collect();
+                    if self.editing_id.is_some() || !atts.is_empty() {
+                        payload.insert("attachments".to_owned(), Value::Array(atts));
+                    }
                 }
                 payload.insert(
                     "mentions".to_owned(),

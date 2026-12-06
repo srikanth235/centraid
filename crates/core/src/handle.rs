@@ -570,6 +570,7 @@ impl Core {
         });
         handle.start_trash_tidy();
         handle.start_index_drain();
+        handle.start_revision_tidy();
         Ok(handle)
     }
 
@@ -655,6 +656,9 @@ const TIDY_PAUSE: Duration = Duration::from_millis(5);
 /// them cost a search its latency (#1146).
 const TIDY_IDLE: Duration = Duration::from_millis(300);
 
+/// How many entities one batch of the launch revision compaction inspects.
+const REVISION_BATCH: usize = centraid_vault::history::DEFAULT_ENTITY_BATCH;
+
 /// Which launch pass a batch belongs to.
 #[derive(Clone, Copy)]
 enum Tidy {
@@ -662,6 +666,8 @@ enum Tidy {
     Files,
     /// The search rows a commit left owed (a label of thousands, trashed or restored).
     Index,
+    /// Bounded keyframe compaction of older entity revisions.
+    Revisions,
 }
 
 fn tidy_all_by(
@@ -774,12 +780,25 @@ impl HandleState {
                 let left = vault.reindex_owed()?;
                 (usize::from(owed), (left > 0).then(String::new))
             }
+            Tidy::Revisions => {
+                let cursor = (!after.is_empty()).then_some(after);
+                let batch = vault.compact_revisions_step(cursor, REVISION_BATCH)?;
+                (batch.compacted, batch.next)
+            }
         }))
     }
 
     /// Run a pass to its end on this thread, a batch at a time.
     fn tidy_all(&self, which: Tidy) -> Result<usize> {
         tidy_all_by(which, |after| self.tidy_step(which, after))
+    }
+
+    /// Compact redundant older revisions into bounded keyframes across all entities.
+    ///
+    /// # Errors
+    /// A closed or poisoned core, or the pass's failure.
+    pub fn tidy_revisions(&self) -> Result<usize> {
+        self.tidy_all(Tidy::Revisions)
     }
 
     /// **DELETE THE FILES NO ROW CLAIMS** (#1146): the bytes of a command that
@@ -868,6 +887,10 @@ impl HandleState {
 
     fn start_trash_tidy(&self) {
         self.tidy_in_background("centraid-tidy-trash", Tidy::Trash);
+    }
+
+    fn start_revision_tidy(&self) {
+        self.tidy_in_background("centraid-tidy-revisions", Tidy::Revisions);
     }
 
     /// The event queue, so a producer (sync, the applier) can push to it.
@@ -3652,6 +3675,20 @@ impl HandleState {
             fields.insert("motion_blob".to_owned(), json!(motion.to_hex()));
             fields.insert("motion_size".to_owned(), json!(size));
         }
+        if let Some((_, companion, size)) = parts.iter().find(|(role, _, _)| role == "companion") {
+            fields.insert("companion_blob".to_owned(), json!(companion.to_hex()));
+            fields.insert("companion_size".to_owned(), json!(size));
+            let media_type = roles
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| r["role"] == "companion")
+                .and_then(|r| r.get("media_type"))
+                .and_then(Value::as_str)
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or("image/jpeg");
+            fields.insert("companion_media_type".to_owned(), json!(media_type));
+        }
         record["size"] = json!(size);
         record["device_id"] = json!(self.follow_install());
         if let Some(object) = record.as_object_mut() {
@@ -3687,6 +3724,9 @@ impl HandleState {
                 fields.remove("motion_blob");
                 fields.remove("motion_size");
                 fields.remove("motion_duration_s");
+                fields.remove("companion_blob");
+                fields.remove("companion_size");
+                fields.remove("companion_media_type");
             }
             records.insert(0, camera);
         }
@@ -4176,22 +4216,86 @@ fn request_kind(request: &wire::Request) -> RequestKind {
     }
 }
 
+const MAX_SHELF_SCAN_DIRS: usize = 64;
+const MAX_SIBLING_SHELF_PROBES: usize = 4;
+
 /// **A DAMAGED VAULT ON A SHELF WITH NONE THAT OPENS IS THE OPEN'S ANSWER** (#1214, S-1): the
 /// shelf skips a file that will not open, and a shelf with nothing on it is first run, which would
 /// found a new vault over the member's. So the door answers `Damaged`, the shell draws the damaged
 /// screen, and `without_vault` is the handle its restore asks for. A shelf holding a vault that
 /// opens launches as before.
+///
+/// Cold-start watchdog mitigation: when `shelf.foreground` names the active vault, inspect that
+/// active vault thoroughly and return immediately on success without running `quick_check` or
+/// full `Vault::open` on non-active siblings; non-active sibling probes use the lightweight
+/// read-only header check and are strictly bounded.
 fn refuse_a_damaged_shelf(dir: &std::path::Path) -> Result<()> {
     let Ok(listing) = std::fs::read_dir(dir) else {
         return Ok(());
     };
+    let mut files: Vec<std::path::PathBuf> = listing
+        .flatten()
+        .take(MAX_SHELF_SCAN_DIRS)
+        .map(|entry| entry.path().join("vault.db"))
+        .filter(|file| file.is_file())
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        return Ok(());
+    }
+
+    let foreground_id = std::fs::read_to_string(dir.join("shelf.foreground"))
+        .ok()
+        .map(|text| text.trim().to_owned())
+        .filter(|id| !id.is_empty());
+
     let mut damaged = None;
-    for home in listing.flatten() {
-        let file = home.path().join("vault.db");
-        if !file.is_file() {
+
+    if let Some(active_id) = foreground_id.as_deref() {
+        let mut sibling_probes = 0usize;
+        for file in &files {
+            match centraid_vault::Vault::probe_shelf_entry(file) {
+                Ok(Some(id)) if id == active_id => {
+                    return match centraid_vault::Vault::open(file) {
+                        Ok(_) => Ok(()),
+                        Err(error @ centraid_vault::VaultError::Damaged { .. }) => {
+                            Err(CoreError::Vault(error))
+                        }
+                        Err(_) => Ok(()),
+                    };
+                }
+                Ok(_) => {
+                    sibling_probes = sibling_probes.saturating_add(1);
+                }
+                Err(error @ centraid_vault::VaultError::Damaged { .. }) => {
+                    if sibling_probes < MAX_SIBLING_SHELF_PROBES {
+                        damaged.get_or_insert(error);
+                        sibling_probes += 1;
+                    }
+                }
+                Err(_) => {
+                    sibling_probes = sibling_probes.saturating_add(1);
+                }
+            }
+        }
+        return damaged.map_or(Ok(()), |error| Err(CoreError::Vault(error)));
+    }
+
+    for (idx, file) in files.iter().enumerate() {
+        if idx == 0 {
+            match centraid_vault::Vault::open(file) {
+                Ok(_) => return Ok(()),
+                Err(error @ centraid_vault::VaultError::Damaged { .. }) => {
+                    damaged.get_or_insert(error);
+                }
+                Err(_) => {}
+            }
             continue;
         }
-        match centraid_vault::Vault::open(&file) {
+        if idx > MAX_SIBLING_SHELF_PROBES {
+            break;
+        }
+        match centraid_vault::Vault::probe_shelf_entry(file) {
             Ok(_) => return Ok(()),
             Err(error @ centraid_vault::VaultError::Damaged { .. }) => {
                 damaged.get_or_insert(error);
@@ -6315,5 +6419,73 @@ mod tests {
             matches!(refused, Err(CoreError::InvalidRequest { .. })),
             "{refused:?}"
         );
+    }
+
+    #[test]
+    fn damaged_active_shelf_is_refused_while_healthy_active_skips_sibling_opens() {
+        let dir = centraid_ontology::scratch::scratch_dir().join("shelf-watchdog");
+        std::fs::create_dir_all(&dir).expect("shelf dir");
+
+        let active_dir = dir.join("01-active");
+        std::fs::create_dir_all(&active_dir).expect("active dir");
+        let active_path = active_dir.join("vault.db");
+        let active_vault =
+            centraid_vault::Vault::create(&active_path).expect("creates active vault");
+        active_vault
+            .found("Active", "Owner")
+            .expect("founds active");
+        let active_id = active_vault
+            .self_id()
+            .expect("self_id")
+            .expect("founded self_id");
+        active_vault.finish().expect("finishes active");
+
+        let sibling_dir = dir.join("02-sibling");
+        std::fs::create_dir_all(&sibling_dir).expect("sibling dir");
+        let sibling_path = sibling_dir.join("vault.db");
+        let sibling_vault =
+            centraid_vault::Vault::create(&sibling_path).expect("creates sibling vault");
+        sibling_vault
+            .found("Sibling", "Owner")
+            .expect("founds sibling");
+        sibling_vault.finish().expect("finishes sibling");
+
+        // Corrupt a non-active sibling and add more sibling directories than the cap.
+        let mut sibling_bytes = std::fs::read(&sibling_path).expect("reads sibling");
+        sibling_bytes[..16 * 1024].fill(0xa5);
+        std::fs::write(&sibling_path, &sibling_bytes).expect("damages sibling");
+        for i in 3..12 {
+            let extra_dir = dir.join(format!("{i:02}-extra"));
+            std::fs::create_dir_all(&extra_dir).expect("extra dir");
+            std::fs::write(extra_dir.join("vault.db"), b"not a sqlite file").expect("dummy");
+        }
+
+        // With `shelf.foreground` pointing at the healthy active vault, cold launch succeeds
+        // immediately without failing on the damaged siblings.
+        std::fs::write(dir.join("shelf.foreground"), &active_id).expect("writes foreground");
+        refuse_a_damaged_shelf(&dir).expect("healthy active vault skips damaged siblings");
+
+        // Corrupting the active vault itself must be refused even when a healthy sibling exists.
+        std::fs::remove_dir_all(&sibling_dir).expect("removes damaged sibling");
+        let healthy_sibling_dir = dir.join("00-healthy-sibling");
+        std::fs::create_dir_all(&healthy_sibling_dir).expect("healthy sibling dir");
+        let healthy_sibling =
+            centraid_vault::Vault::create(healthy_sibling_dir.join("vault.db")).expect("creates");
+        healthy_sibling.found("Healthy", "Owner").expect("founds");
+        healthy_sibling.finish().expect("finishes");
+
+        let mut active_bytes = std::fs::read(&active_path).expect("reads active");
+        active_bytes[..16 * 1024].fill(0xa5);
+        std::fs::write(&active_path, &active_bytes).expect("damages active");
+
+        let err = refuse_a_damaged_shelf(&dir).expect_err("damaged active vault must be refused");
+        assert!(
+            matches!(
+                err,
+                CoreError::Vault(centraid_vault::VaultError::Damaged { .. })
+            ),
+            "{err:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

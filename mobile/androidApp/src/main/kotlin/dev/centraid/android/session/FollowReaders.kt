@@ -1,8 +1,10 @@
 package dev.centraid.android.session
 
+import android.content.ContentUris
 import android.content.Context
 import android.database.Cursor
 import android.content.Intent
+import android.media.ExifInterface
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -19,12 +21,20 @@ import centraid.core.v1.DevicePut
 import centraid.core.v1.DeviceRequest
 import centraid.core.v1.Envelope
 import centraid.core.v1.Request
+import java.io.ByteArrayInputStream
 import java.time.Instant
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cbrt
+import kotlin.math.hypot
+import kotlin.math.pow
 import dev.centraid.core.CentraidCore
 import java.io.File
 import java.io.FileOutputStream
@@ -53,6 +63,10 @@ internal object FollowReaders {
         ContactsContract.CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE,
         ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE,
         ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE,
+        ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE,
+        ContactsContract.CommonDataKinds.Im.CONTENT_ITEM_TYPE,
+        ContactsContract.CommonDataKinds.Relation.CONTENT_ITEM_TYPE,
+        ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE,
     )
 
     suspend fun files(context: Context, core: CentraidCore, read: ShellStoreRead, refs: List<String>): String = withContext(Dispatchers.IO) {
@@ -172,19 +186,31 @@ internal object FollowReaders {
             }
 
             val uri = DocumentsContract.buildDocumentUriUsingTree(tree, entry.documentId)
+            var sniffedMediaType = entry.mediaType
+            var fileCreatedAt: String? = null
             val staged = try {
                 val stream = context.contentResolver.openInputStream(uri) ?: throw IllegalStateException("folder file could not be read")
                 stream.use { input ->
-                    var consumed = 0L
-                    Stage.stage(core, entry.mediaType, entry.size, read = { max ->
-                        if (consumed >= available) {
-                            if (input.read() < 0) return@stage ByteArray(0)
-                            throw FilePageBudgetExceeded()
+                    val prefixLimit = minOf(4096L, available).toInt()
+                    val prefix = readLeadingBytes(input, prefixLimit)
+                    sniffedMediaType = sniffMimeType(prefix, entry.mediaType, entry.name)
+                    fileCreatedAt = resolveFileCreatedAt(prefix, sniffedMediaType)
+                    var prefixOffset = 0
+                    var consumed = prefix.size.toLong()
+                    Stage.stage(core, sniffedMediaType, entry.size, read = { max ->
+                        if (prefixOffset < prefix.size) {
+                            val end = minOf(prefixOffset + max, prefix.size)
+                            prefix.copyOfRange(prefixOffset, end).also { prefixOffset = end }
+                        } else {
+                            if (consumed >= available) {
+                                if (input.read() < 0) return@stage ByteArray(0)
+                                throw FilePageBudgetExceeded()
+                            }
+                            val count = minOf(max.toLong(), available - consumed).toInt().coerceAtLeast(1)
+                            val bytes = ByteArray(count)
+                            val readCount = input.read(bytes)
+                            if (readCount < 0) ByteArray(0) else bytes.copyOf(readCount).also { consumed += readCount }
                         }
-                        val count = minOf(max.toLong(), available - consumed).toInt().coerceAtLeast(1)
-                        val bytes = ByteArray(count)
-                        val readCount = input.read(bytes)
-                        if (readCount < 0) ByteArray(0) else bytes.copyOf(readCount).also { consumed += readCount }
                     }) to consumed
                 }
             } catch (cancelled: CancellationException) {
@@ -210,14 +236,17 @@ internal object FollowReaders {
                 cursorAfter = entry.externalId
                 continue
             }
+            val fields = JSONObject()
+                .put("title", entry.name)
+                .put("blob", handle.content_hash)
+                .put("media_type", sniffedMediaType)
+                .put("stat", "${entry.size}:${entry.lastModified}")
+                .put("folder_path", entry.folderPath)
+            fileCreatedAt?.let { fields.put("file_created_at", it) }
             records.put(JSONObject()
                 .put("external_id", entry.externalId)
                 .put("size", actualBytes)
-                .put("fields", JSONObject()
-                    .put("title", entry.name)
-                    .put("blob", handle.content_hash)
-                    .put("media_type", entry.mediaType)
-                    .put("stat", entry.lastModified.toString())))
+                .put("fields", fields))
             spentBytes += actualBytes
             stagedCount++
             cursorAfter = entry.externalId
@@ -307,13 +336,46 @@ internal object FollowReaders {
 
     private class FilePageBudgetExceeded : IllegalStateException("files page exceeded its byte budget")
 
-    fun contacts(context: Context): String = contacts(context) { uri, projection, selection, args, sort ->
-        context.contentResolver.query(uri, projection, selection, args, sort)
+    suspend fun contacts(context: Context, core: CentraidCore? = null): String = contacts(
+        context,
+        query = { uri, projection, selection, args, sort ->
+            context.contentResolver.query(uri, projection, selection, args, sort)
+        },
+        stageAvatar = { contactId, photoUri ->
+            if (core == null) null else stageContactAvatar(context, core, contactId, photoUri)
+        },
+    )
+
+    internal fun contacts(context: Context, query: PhoneStoreQuery): String =
+        buildContactsSnapshot(context, query).snapshot.toString()
+
+    internal suspend fun contacts(
+        context: Context,
+        query: PhoneStoreQuery,
+        stageAvatar: suspend (contactId: Long, photoUri: String?) -> Pair<String, Long>?,
+    ): String {
+        val built = buildContactsSnapshot(context, query)
+        for ((contactId, photoRef) in built.photoRefs) {
+            val fields = built.byId[contactId]?.getJSONObject("fields") ?: continue
+            val staged = stageAvatar(contactId, photoRef)
+            if (staged != null) {
+                fields.put("avatar", staged.first)
+                fields.put("avatar_size", staged.second)
+            }
+        }
+        return built.snapshot.toString()
     }
 
-    internal fun contacts(context: Context, query: PhoneStoreQuery): String {
+    private data class ContactsBuild(
+        val snapshot: JSONObject,
+        val byId: Map<Long, JSONObject>,
+        val photoRefs: List<Pair<Long, String?>>,
+    )
+
+    private fun buildContactsSnapshot(context: Context, query: PhoneStoreQuery): ContactsBuild {
         val contacts = linkedMapOf<Long, JSONObject>()
         val data = linkedMapOf<Long, MutableList<ContactData>>()
+        val photoRefs = mutableListOf<Pair<Long, String?>>()
         readQuery(query,
             ContactsContract.Contacts.CONTENT_URI,
             arrayOf(
@@ -322,6 +384,9 @@ internal object FollowReaders {
                 ContactsContract.Contacts.DISPLAY_NAME,
                 ContactsContract.Contacts.DISPLAY_NAME_ALTERNATIVE,
                 ContactsContract.Contacts.PHONETIC_NAME,
+                ContactsContract.Contacts.STARRED,
+                ContactsContract.Contacts.PHOTO_URI,
+                ContactsContract.Contacts.PHOTO_ID,
             ),
             null,
             null,
@@ -330,23 +395,59 @@ internal object FollowReaders {
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
                 val title = cursor.string(2).orEmpty()
+                val starred = !cursor.isNull(5) && cursor.getInt(5) != 0
+                val photoUri = cursor.string(6)?.trim()?.takeIf { it.isNotEmpty() }
+                val hasPhotoId = !cursor.isNull(7) && cursor.getLong(7) > 0L
+                val fields = JSONObject()
+                    .put("title", title.ifBlank { cursor.string(3).orEmpty() })
+                    .put("sort_name", cursor.string(3).jsonValue())
+                    .put("prefix", JSONObject.NULL)
+                    .put("given", JSONObject.NULL)
+                    .put("middle", JSONObject.NULL)
+                    .put("family", JSONObject.NULL)
+                    .put("suffix", JSONObject.NULL)
+                    .put("phonetic", cursor.string(4).jsonValue())
+                    .put("nickname", JSONObject.NULL)
+                    .put("role", JSONObject.NULL)
+                    .put("department", JSONObject.NULL)
+                    .put("org", JSONObject.NULL)
+                    .put("notes", JSONObject.NULL)
+                    .put("avatar", JSONObject.NULL)
+                    .put("starred", starred)
+                    .put("points", JSONArray())
+                    .put("dates", JSONArray())
+                    .put("orgs", JSONArray())
+                    .put("lists", JSONArray())
+                    .put("relationships", JSONArray())
                 contacts[id] = JSONObject()
                     .put("external_id", PhoneOrigins.contactId(cursor.string(1), id))
-                    .put("fields", JSONObject()
-                        .put("title", title.ifBlank { cursor.string(3).orEmpty() })
-                        .put("sort_name", cursor.string(3).jsonValue())
-                        .put("given", JSONObject.NULL)
-                        .put("family", JSONObject.NULL)
-                        .put("phonetic", cursor.string(4).jsonValue())
-                        .put("nickname", JSONObject.NULL)
-                        .put("role", JSONObject.NULL)
-                        .put("org", JSONObject.NULL)
-                        .put("points", JSONArray())
-                        .put("dates", JSONArray()))
+                    .put("fields", fields)
                 data[id] = mutableListOf()
+                if (photoUri != null || hasPhotoId) {
+                    photoRefs += id to photoUri
+                }
             }
         }
+        val groupTitles = linkedMapOf<Long, String>()
         if (contacts.isNotEmpty()) {
+            runCatching {
+                readQuery(
+                    query,
+                    ContactsContract.Groups.CONTENT_URI,
+                    arrayOf(ContactsContract.Groups._ID, ContactsContract.Groups.TITLE),
+                    "${ContactsContract.Groups.DELETED} = 0",
+                    null,
+                    null,
+                ).use { groups ->
+                    while (groups.moveToNext()) {
+                        val groupId = groups.getLong(0)
+                        val groupTitle = groups.string(1)?.trim().orEmpty()
+                        if (groupTitle.isNotEmpty()) {
+                            groupTitles[groupId] = groupTitle
+                        }
+                    }
+                }
+            }
             readQuery(query,
                 ContactsContract.Data.CONTENT_URI,
                 arrayOf(
@@ -389,17 +490,39 @@ internal object FollowReaders {
             val values = fields.getJSONObject("fields")
             val points = values.getJSONArray("points")
             val dates = values.getJSONArray("dates")
+            val orgs = values.getJSONArray("orgs")
+            val lists = values.getJSONArray("lists")
+            val relationships = values.getJSONArray("relationships")
+            val seenLists = linkedSetOf<String>()
+            var primaryOrgSet = false
             for (row in data[id].orEmpty()) {
                 when (row.mime) {
                     ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE -> {
+                        values.put("prefix", row.four.jsonValue())
                         values.put("given", row.two.jsonValue())
+                        values.put("middle", row.five.jsonValue())
                         values.put("family", row.three.jsonValue())
+                        values.put("suffix", row.six.jsonValue())
                         values.put("phonetic", listOfNotNull(row.seven, row.eight, row.nine).joinToString(" ").jsonValue())
                     }
                     ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE -> values.put("nickname", row.one.jsonValue())
+                    ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE -> values.put("notes", row.one.jsonValue())
                     ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE -> {
-                        values.put("org", row.one.jsonValue())
-                        values.put("role", row.four.jsonValue())
+                        val orgName = row.one?.trim()?.takeIf { it.isNotEmpty() }
+                        val roleName = row.four?.trim()?.takeIf { it.isNotEmpty() }
+                        val deptName = row.five?.trim()?.takeIf { it.isNotEmpty() }
+                        if (!primaryOrgSet) {
+                            values.put("org", orgName.jsonValue())
+                            values.put("role", roleName.jsonValue())
+                            values.put("department", deptName.jsonValue())
+                            primaryOrgSet = true
+                        }
+                        if (orgName != null) {
+                            val orgObj = JSONObject().put("org", orgName)
+                            roleName?.let { orgObj.put("role", it) }
+                            deptName?.let { orgObj.put("department", it) }
+                            orgs.put(orgObj)
+                        }
                     }
                     ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE -> points.put(
                         point("phone", row.one, phoneLabel(context, row.two, row.three)),
@@ -410,15 +533,39 @@ internal object FollowReaders {
                     ContactsContract.CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE -> points.put(
                         point("address", row.one, postalLabel(context, row.two, row.three)),
                     )
-                    ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE -> points.put(point("link", row.one, null))
-                    ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE -> {
-                        val kind = when (row.two?.toIntOrNull()) {
-                            ContactsContract.CommonDataKinds.Event.TYPE_BIRTHDAY -> "birthday"
-                            ContactsContract.CommonDataKinds.Event.TYPE_ANNIVERSARY -> "anniversary"
-                            else -> null
+                    ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE -> points.put(
+                        point("url", row.one, websiteLabel(row.two, row.three)),
+                    )
+                    ContactsContract.CommonDataKinds.Im.CONTENT_ITEM_TYPE -> {
+                        val handle = row.one?.trim()?.takeIf { it.isNotEmpty() }
+                        if (handle != null) {
+                            val (kind, label) = imKindAndLabel(context, row.five, row.six, row.two, row.three)
+                            points.put(point(kind, handle, label))
                         }
-                        if (kind != null && row.one != null) {
-                            dates.put(JSONObject().put("kind", kind).put("date", row.one).put("label", ""))
+                    }
+                    ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE -> {
+                        val eventType = row.two?.toIntOrNull()
+                        val (kind, label) = when (eventType) {
+                            ContactsContract.CommonDataKinds.Event.TYPE_BIRTHDAY -> "birthday" to ""
+                            ContactsContract.CommonDataKinds.Event.TYPE_ANNIVERSARY -> "anniversary" to ""
+                            else -> "other" to row.three.orEmpty().trim()
+                        }
+                        if (!row.one.isNullOrBlank()) {
+                            dates.put(JSONObject().put("kind", kind).put("date", row.one).put("label", label))
+                        }
+                    }
+                    ContactsContract.CommonDataKinds.Relation.CONTENT_ITEM_TYPE -> {
+                        val relName = row.one?.trim()?.takeIf { it.isNotEmpty() }
+                        if (relName != null) {
+                            val relKind = relationKind(context, row.two, row.three)
+                            relationships.put(JSONObject().put("name", relName).put("kind", relKind))
+                        }
+                    }
+                    ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE -> {
+                        val groupId = row.one?.toLongOrNull()
+                        val groupTitle = groupId?.let(groupTitles::get)
+                        if (groupTitle != null && seenLists.add(groupTitle.lowercase())) {
+                            lists.put(groupTitle)
                         }
                     }
                 }
@@ -440,11 +587,47 @@ internal object FollowReaders {
             check(values.optString("title").isNotBlank()) { "a Contacts record has no usable name" }
         }
         val records = JSONArray().also { out -> contacts.values.forEach(out::put) }
-        return JSONObject()
+        val snapshot = JSONObject()
             .put("origin", JSONObject().put("ref", "android:contacts").put("label", KitWords.CONTACTS_LABEL))
             .put("records", records)
             .put("complete", true)
-            .toString()
+        return ContactsBuild(snapshot, contacts, photoRefs)
+    }
+
+    private suspend fun stageContactAvatar(
+        context: Context,
+        core: CentraidCore,
+        contactId: Long,
+        photoUri: String?,
+    ): Pair<String, Long>? {
+        val stream = runCatching {
+            val contactUri = ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, contactId)
+            ContactsContract.Contacts.openContactPhotoInputStream(context.contentResolver, contactUri, true)
+                ?: photoUri?.let(Uri::parse)?.let(context.contentResolver::openInputStream)
+        }.getOrNull() ?: return null
+        val bytes = stream.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (total < MAX_AVATAR_BYTES) {
+                val n = input.read(buf, 0, minOf(buf.size, MAX_AVATAR_BYTES - total))
+                if (n <= 0) break
+                out.write(buf, 0, n)
+                total += n
+            }
+            out.toByteArray()
+        }
+        if (bytes.isEmpty()) return null
+        val mediaType = sniffMimeType(bytes, "image/jpeg", "avatar.jpg")
+        var offset = 0
+        val staged = Stage.stage(core, mediaType, bytes.size.toLong()) { max ->
+            if (offset >= bytes.size) ByteArray(0)
+            else bytes.copyOfRange(offset, minOf(offset + max, bytes.size)).also { offset = minOf(offset + max, bytes.size) }
+        }
+        return when (staged) {
+            is Stage.Outcome.Staged -> staged.handle.content_hash to staged.handle.byte_size
+            is Stage.Outcome.Refused -> null
+        }
     }
 
     fun calendar(context: Context, read: ShellStoreRead, zone: ZoneId): String = calendar(context, read, zone) { uri, projection, selection, args, sort ->
@@ -458,6 +641,8 @@ internal object FollowReaders {
         val start = sinceDay.atStartOfDay(zone).toInstant().toEpochMilli()
         val end = throughDay.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val since = sinceDay.atStartOfDay().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+        val fromIso = Instant.ofEpochMilli(start).toString()
+        val toIso = Instant.ofEpochMilli(end).toString()
         val snapshots = JSONArray()
         readQuery(query,
             CalendarContract.Calendars.CONTENT_URI,
@@ -467,6 +652,7 @@ internal object FollowReaders {
                 CalendarContract.Calendars.ACCOUNT_TYPE,
                 CalendarContract.Calendars.ACCOUNT_NAME,
                 CalendarContractSyncId,
+                CalendarContract.Calendars.CALENDAR_COLOR,
             ),
             null,
             null,
@@ -479,12 +665,17 @@ internal object FollowReaders {
                 val accountName = calendars.string(3)
                 val syncId = calendars.string(4)
                 if (PhoneBirthdays.isBirthdays(accountType, syncId)) continue
+                val paletteColor = if (calendars.isNull(5)) null else paletteColorOfArgb(calendars.getInt(5))
                 val originRef = "calendar:" + PhoneOrigins.calendarKey(accountType, accountName, null, calendarId)
-                val records = JSONArray()
                 val recurring = "${CalendarContract.Events.RRULE} IS NOT NULL"
+                val exceptionRow = "(${CalendarContract.Events.ORIGINAL_ID} IS NOT NULL OR ${CalendarContract.Events.ORIGINAL_SYNC_ID} IS NOT NULL)"
                 val window = "${CalendarContract.Events.DTSTART} >= ? AND ${CalendarContract.Events.DTSTART} < ?"
-                val selection = "${CalendarContract.Events.CALENDAR_ID} = ? AND (${window} OR $recurring) AND ${CalendarContract.Events.DELETED} = 0"
-                val args = arrayOf(calendarId.toString(), start.toString(), end.toString())
+                val origWindow = "${CalendarContract.Events.ORIGINAL_INSTANCE_TIME} >= ? AND ${CalendarContract.Events.ORIGINAL_INSTANCE_TIME} < ?"
+                val selection = "${CalendarContract.Events.CALENDAR_ID} = ? AND ($window OR $recurring OR ($exceptionRow AND $origWindow)) AND ${CalendarContract.Events.DELETED} = 0"
+                val args = arrayOf(calendarId.toString(), start.toString(), end.toString(), start.toString(), end.toString())
+                val masters = mutableListOf<CalendarEventRow>()
+                val byOriginalId = linkedMapOf<Long, MutableList<CalendarEventRow>>()
+                val byOriginalSyncId = linkedMapOf<String, MutableList<CalendarEventRow>>()
                 readQuery(query,
                     CalendarContract.Events.CONTENT_URI,
                     arrayOf(
@@ -502,43 +693,113 @@ internal object FollowReaders {
                         CalendarContract.Events.UID_2445,
                         CalendarContract.Events.HAS_ATTENDEE_DATA,
                         CalendarContract.Events.ORGANIZER,
+                        CalendarContract.Events.HAS_ALARM,
+                        CalendarContract.Events.STATUS,
+                        CalendarContract.Events.CUSTOM_APP_URI,
+                        CalendarContract.Events.ORIGINAL_ID,
+                        CalendarContract.Events.ORIGINAL_SYNC_ID,
+                        CalendarContract.Events.ORIGINAL_INSTANCE_TIME,
+                        CalendarContractSyncId,
                     ),
                     selection,
                     args,
                     null,
                 ).use { events ->
                     while (events.moveToNext()) {
-                        val eventId = events.getLong(0)
-                        val eventTitle = events.string(1).orEmpty()
-                        val startsMs = events.getLong(2)
-                        val providerEnd = if (events.isNull(3)) null else events.getLong(3)
-                        val duration = events.string(4)
-                        val eventZone = events.string(5)
-                        val allDay = events.getInt(6) != 0
-                        val endsMs = calendarEventEnd(startsMs, providerEnd, duration)
-                        val startText = eventTime(startsMs, eventZone, allDay, zone)
-                        val endText = eventTime(endsMs, eventZone, allDay, zone)
-                        val fields = JSONObject()
-                            .put("title", eventTitle)
-                            .put("starts", startText)
-                            .put("ends", endText)
-                            .put("timing", if (allDay) "all-day" else if (eventZone.isNullOrBlank()) "floating" else "zoned")
-                            .put("zone", eventZone.jsonValue())
-                            .put("rule", events.string(9).jsonValue())
-                            .put("description", events.string(7).jsonValue())
-                            .put("location", events.string(8).jsonValue())
-                            .put("busy", if (events.getInt(10) == CalendarContract.Events.AVAILABILITY_FREE) 0 else 1)
-                        val uid = events.string(11)
-                        if (events.getInt(12) != 0) {
-                            fields.put("attendees", calendarAttendees(query, eventId, events.string(13)))
+                        val row = CalendarEventRow(
+                            eventId = events.getLong(0),
+                            title = events.string(1).orEmpty(),
+                            startsMs = events.getLong(2),
+                            providerEndMs = if (events.isNull(3)) null else events.getLong(3),
+                            duration = events.string(4),
+                            eventZone = events.string(5),
+                            allDay = events.getInt(6) != 0,
+                            description = events.string(7),
+                            location = events.string(8),
+                            rule = events.string(9),
+                            availability = events.getInt(10),
+                            uid = events.string(11),
+                            hasAttendeeData = events.getInt(12) != 0,
+                            organizer = events.string(13),
+                            hasAlarm = !events.isNull(14) && events.getInt(14) != 0,
+                            status = if (events.isNull(15)) CalendarContract.Events.STATUS_CONFIRMED else events.getInt(15),
+                            customAppUri = events.string(16),
+                            originalId = if (events.isNull(17)) null else events.getLong(17),
+                            originalSyncId = events.string(18)?.trim()?.takeIf { it.isNotEmpty() },
+                            originalInstanceTime = if (events.isNull(19)) null else events.getLong(19),
+                            syncId = events.string(20)?.trim()?.takeIf { it.isNotEmpty() },
+                        )
+                        if (row.originalId != null || row.originalSyncId != null) {
+                            row.originalId?.let { byOriginalId.getOrPut(it) { mutableListOf() }.add(row) }
+                            row.originalSyncId?.let { byOriginalSyncId.getOrPut(it) { mutableListOf() }.add(row) }
+                        } else {
+                            masters += row
                         }
-                        records.put(JSONObject()
-                            .put("external_id", PhoneOrigins.eventId(uid, eventId))
-                            .put("fields", fields))
                     }
                 }
+                val instancesByEvent = if (masters.any { !it.rule.isNullOrBlank() }) {
+                    calendarInstances(query, calendarId, start, end)
+                } else null
+                val records = JSONArray()
+                for (row in masters) {
+                    val endsMs = calendarEventEnd(row.startsMs, row.providerEndMs, row.duration)
+                    val startText = eventTime(row.startsMs, row.eventZone, row.allDay, zone)
+                    val endText = eventTime(endsMs, row.eventZone, row.allDay, zone)
+                    val availability = when (row.availability) {
+                        CalendarContract.Events.AVAILABILITY_FREE -> "free"
+                        CalendarContract.Events.AVAILABILITY_TENTATIVE -> "tentative"
+                        else -> "busy"
+                    }
+                    val status = when (row.status) {
+                        CalendarContract.Events.STATUS_TENTATIVE -> "tentative"
+                        CalendarContract.Events.STATUS_CANCELED -> "cancelled"
+                        else -> "confirmed"
+                    }
+                    val conferenceUrl = conferenceUrlOf(row.customAppUri, row.location, row.description)
+                    val fields = JSONObject()
+                        .put("title", row.title)
+                        .put("starts", startText)
+                        .put("ends", endText)
+                        .put("timing", if (row.allDay) "all-day" else if (row.eventZone.isNullOrBlank()) "floating" else "zoned")
+                        .put("zone", row.eventZone.jsonValue())
+                        .put("rule", row.rule.jsonValue())
+                        .put("description", row.description.jsonValue())
+                        .put("location", row.location.jsonValue())
+                        .put("availability", availability)
+                        .put("status", status)
+                        .put("conference_url", conferenceUrl.jsonValue())
+                    if (row.hasAlarm) {
+                        fields.put("reminders", calendarReminders(query, row.eventId))
+                    } else {
+                        fields.put("reminders", JSONArray())
+                    }
+                    if (row.hasAttendeeData) {
+                        fields.put("attendees", calendarAttendees(query, row.eventId, row.organizer))
+                    }
+                    if (!row.rule.isNullOrBlank() && instancesByEvent != null) {
+                        val exceptions = buildList {
+                            addAll(byOriginalId[row.eventId].orEmpty())
+                            row.syncId?.let { sync ->
+                                byOriginalSyncId[sync].orEmpty().forEach { candidate ->
+                                    if (none { it.eventId == candidate.eventId }) add(candidate)
+                                }
+                            }
+                        }
+                        val overrides = buildOverrides(
+                            row, exceptions, instancesByEvent[row.eventId].orEmpty(), fromIso, toIso, zone,
+                        )
+                        if (overrides != null) {
+                            fields.put("overrides", overrides)
+                        }
+                    }
+                    records.put(JSONObject()
+                        .put("external_id", PhoneOrigins.eventId(row.uid, row.eventId))
+                        .put("fields", fields))
+                }
+                val origin = JSONObject().put("ref", originRef).put("label", label)
+                paletteColor?.let { origin.put("color", it) }
                 val snapshot = JSONObject()
-                    .put("origin", JSONObject().put("ref", originRef).put("label", label))
+                    .put("origin", origin)
                     .put("records", records)
                     .put("complete", false)
                     .put("since", since)
@@ -546,6 +807,95 @@ internal object FollowReaders {
             }
         }
         return JSONObject().put("snapshots", snapshots).toString()
+    }
+
+    private fun calendarInstances(
+        query: PhoneStoreQuery,
+        calendarId: Long,
+        startMs: Long,
+        endMs: Long,
+    ): Map<Long, List<Long>>? {
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().apply {
+            ContentUris.appendId(this, startMs)
+            ContentUris.appendId(this, endMs)
+        }.build()
+        val cursor = query(
+            uri,
+            arrayOf(CalendarContract.Instances.EVENT_ID, CalendarContract.Instances.BEGIN),
+            "${CalendarContract.Instances.CALENDAR_ID} = ?",
+            arrayOf(calendarId.toString()),
+            null,
+        ) ?: return null
+        val byEvent = linkedMapOf<Long, MutableList<Long>>()
+        cursor.use {
+            while (it.moveToNext()) {
+                val eventId = it.getLong(0)
+                val begin = it.getLong(1)
+                byEvent.getOrPut(eventId) { mutableListOf() }.add(begin)
+            }
+        }
+        return byEvent
+    }
+
+    private fun buildOverrides(
+        master: CalendarEventRow,
+        exceptions: List<CalendarEventRow>,
+        instanceBegins: List<Long>,
+        fromIso: String,
+        toIso: String,
+        zone: ZoneId,
+    ): JSONObject? {
+        if (instanceBegins.isEmpty() && exceptions.isEmpty()) return null
+        val overriddenTimes = exceptions.mapNotNull { it.originalInstanceTime }.toSet()
+        val shown = JSONArray()
+        for (begin in instanceBegins.sorted()) {
+            if (begin !in overriddenTimes) {
+                shown.put(eventTime(begin, master.eventZone, master.allDay, zone))
+            }
+        }
+        val moved = JSONArray()
+        for (exception in exceptions) {
+            val origMs = exception.originalInstanceTime ?: continue
+            if (exception.status == CalendarContract.Events.STATUS_CANCELED) continue
+            val exEndMs = calendarEventEnd(exception.startsMs, exception.providerEndMs, exception.duration)
+            val exTiming = if (exception.allDay) "all-day" else if (exception.eventZone.isNullOrBlank()) "floating" else "zoned"
+            val entry = JSONObject()
+                .put("original_start", eventTime(origMs, master.eventZone, master.allDay, zone))
+                .put("starts", eventTime(exception.startsMs, exception.eventZone, exception.allDay, zone))
+                .put("ends", eventTime(exEndMs, exception.eventZone, exception.allDay, zone))
+                .put("timing", exTiming)
+                .put("title", exception.title)
+            exception.eventZone?.takeIf { it.isNotBlank() }?.let { entry.put("zone", it) }
+            exception.description?.takeIf { it.isNotBlank() }?.let { entry.put("description", it) }
+            exception.location?.takeIf { it.isNotBlank() }?.let { entry.put("location", it) }
+            conferenceUrlOf(exception.customAppUri, exception.location, exception.description)?.let { entry.put("url", it) }
+            moved.put(entry)
+        }
+        return JSONObject()
+            .put("from", fromIso)
+            .put("to", toIso)
+            .put("shown", shown)
+            .put("moved", moved)
+    }
+
+    private fun calendarReminders(query: PhoneStoreQuery, eventId: Long): JSONArray {
+        val minutes = sortedSetOf<Int>()
+        readQuery(
+            query,
+            CalendarContract.Reminders.CONTENT_URI,
+            arrayOf(CalendarContract.Reminders.MINUTES),
+            "${CalendarContract.Reminders.EVENT_ID} = ?",
+            arrayOf(eventId.toString()),
+            null,
+        ).use { reminders ->
+            while (reminders.moveToNext()) {
+                val min = reminders.getInt(0)
+                if (min in 0..MAX_REMINDER_OFFSET_MIN) {
+                    minutes += min
+                }
+            }
+        }
+        return JSONArray().apply { minutes.forEach(::put) }
     }
 
     private fun calendarAttendees(query: PhoneStoreQuery, eventId: Long, organizerEmail: String?): JSONArray {
@@ -559,6 +909,7 @@ internal object FollowReaders {
                 CalendarContract.Attendees.ATTENDEE_EMAIL,
                 CalendarContract.Attendees.ATTENDEE_STATUS,
                 CalendarContract.Attendees.ATTENDEE_RELATIONSHIP,
+                CalendarContract.Attendees.ATTENDEE_TYPE,
             ),
             "${CalendarContract.Attendees.EVENT_ID} = ?",
             arrayOf(eventId.toString()),
@@ -567,7 +918,11 @@ internal object FollowReaders {
             while (attendees.moveToNext()) {
                 val email = attendees.string(1)?.trim().orEmpty()
                 if (email.isEmpty()) continue
-                val guest = JSONObject().put("email", email).put("state", attendeeState(attendees.getInt(2)))
+                val role = if (attendees.isNull(4)) "required" else attendeeRole(attendees.getInt(4))
+                val guest = JSONObject()
+                    .put("email", email)
+                    .put("state", attendeeState(attendees.getInt(2)))
+                    .put("role", role)
                 attendees.string(0)?.takeIf(String::isNotBlank)?.let { guest.put("name", it) }
                 val organizes = attendees.getInt(3) == CalendarContract.Attendees.RELATIONSHIP_ORGANIZER ||
                     email.equals(organizerEmail?.trim(), ignoreCase = true)
@@ -579,6 +934,12 @@ internal object FollowReaders {
             }
         }
         return guests
+    }
+
+    private fun attendeeRole(type: Int): String = when (type) {
+        CalendarContract.Attendees.TYPE_OPTIONAL -> "optional"
+        CalendarContract.Attendees.TYPE_RESOURCE -> "non-participant"
+        else -> "required"
     }
 
     private fun attendeeState(status: Int): String = when (status) {
@@ -609,6 +970,30 @@ internal object FollowReaders {
             ?.takeIf { it >= 0L } ?: return startMillis
         return runCatching { Math.addExact(startMillis, delta) }.getOrDefault(startMillis)
     }
+
+    private data class CalendarEventRow(
+        val eventId: Long,
+        val title: String,
+        val startsMs: Long,
+        val providerEndMs: Long?,
+        val duration: String?,
+        val eventZone: String?,
+        val allDay: Boolean,
+        val description: String?,
+        val location: String?,
+        val rule: String?,
+        val availability: Int,
+        val uid: String?,
+        val hasAttendeeData: Boolean,
+        val organizer: String?,
+        val hasAlarm: Boolean,
+        val status: Int,
+        val customAppUri: String?,
+        val originalId: Long?,
+        val originalSyncId: String?,
+        val originalInstanceTime: Long?,
+        val syncId: String?,
+    )
 
     private data class ContactData(
         val mime: String,
@@ -663,6 +1048,253 @@ internal object FollowReaders {
         ContactsContract.CommonDataKinds.StructuredPostal.getTypeLabel(context.resources, it, custom).toString()
     }.orEmpty()
 
+    private fun websiteLabel(type: String?, custom: String?): String = when (type?.toIntOrNull()) {
+        ContactsContract.CommonDataKinds.Website.TYPE_HOMEPAGE -> "Home Page"
+        ContactsContract.CommonDataKinds.Website.TYPE_BLOG -> "Blog"
+        ContactsContract.CommonDataKinds.Website.TYPE_PROFILE -> "Profile"
+        ContactsContract.CommonDataKinds.Website.TYPE_HOME -> "Home"
+        ContactsContract.CommonDataKinds.Website.TYPE_WORK -> "Work"
+        ContactsContract.CommonDataKinds.Website.TYPE_FTP -> "FTP"
+        ContactsContract.CommonDataKinds.Website.TYPE_CUSTOM -> custom.orEmpty().trim()
+        else -> ""
+    }
+
+    private fun imKindAndLabel(
+        context: Context,
+        protocol: String?,
+        customProtocol: String?,
+        type: String?,
+        customType: String?,
+    ): Pair<String, String> {
+        val protoInt = protocol?.toIntOrNull()
+        val customProto = customProtocol?.trim().orEmpty()
+        val kind = if (protoInt == ContactsContract.CommonDataKinds.Im.PROTOCOL_CUSTOM &&
+            customProto.lowercase() in SOCIAL_IM_PROTOCOLS
+        ) {
+            "social"
+        } else {
+            "im"
+        }
+        val label = when {
+            protoInt != null -> ContactsContract.CommonDataKinds.Im
+                .getProtocolLabel(context.resources, protoInt, customProto)
+                .toString()
+                .trim()
+            customProto.isNotEmpty() -> customProto
+            else -> type?.toIntOrNull()?.let {
+                ContactsContract.CommonDataKinds.Im.getTypeLabel(context.resources, it, customType).toString()
+            }.orEmpty()
+        }
+        return kind to label
+    }
+
+    private fun relationKind(context: Context, type: String?, custom: String?): String = when (type?.toIntOrNull()) {
+        ContactsContract.CommonDataKinds.Relation.TYPE_SPOUSE -> "spouse"
+        ContactsContract.CommonDataKinds.Relation.TYPE_PARTNER,
+        ContactsContract.CommonDataKinds.Relation.TYPE_DOMESTIC_PARTNER -> "partner"
+        ContactsContract.CommonDataKinds.Relation.TYPE_PARENT,
+        ContactsContract.CommonDataKinds.Relation.TYPE_FATHER,
+        ContactsContract.CommonDataKinds.Relation.TYPE_MOTHER -> "parent"
+        ContactsContract.CommonDataKinds.Relation.TYPE_CHILD -> "child"
+        ContactsContract.CommonDataKinds.Relation.TYPE_BROTHER,
+        ContactsContract.CommonDataKinds.Relation.TYPE_SISTER -> "sibling"
+        ContactsContract.CommonDataKinds.Relation.TYPE_FRIEND -> "friend"
+        ContactsContract.CommonDataKinds.Relation.TYPE_MANAGER -> "manager"
+        ContactsContract.CommonDataKinds.Relation.TYPE_ASSISTANT -> "assistant"
+        ContactsContract.CommonDataKinds.Relation.TYPE_RELATIVE -> "relative"
+        ContactsContract.CommonDataKinds.Relation.TYPE_CUSTOM -> custom?.trim()?.takeIf { it.isNotEmpty() }?.lowercase() ?: "other"
+        else -> type?.toIntOrNull()?.let {
+            ContactsContract.CommonDataKinds.Relation.getTypeLabel(context.resources, it, custom).toString().trim().lowercase()
+        }?.takeIf { it.isNotEmpty() } ?: "other"
+    }
+
+    /** Maps an Android ARGB color integer to the nearest OKLCH hue key in `vocab('palette')`. */
+    internal fun paletteColorOfArgb(argb: Int): String {
+        fun linear(channel: Int): Double {
+            val v = (channel and 0xFF) / 255.0
+            return if (v <= 0.04045) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
+        }
+        val r = linear(argb ushr 16)
+        val g = linear(argb ushr 8)
+        val b = linear(argb)
+        val l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+        val m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+        val s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+        val a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+        val c = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+        if (hypot(a, c) < 0.03) return "graphite"
+        val hue = ((Math.toDegrees(atan2(c, a)) % 360.0) + 360.0) % 360.0
+        var bestKey = "graphite"
+        var bestGap = Double.MAX_VALUE
+        for ((key, angle) in PALETTE_ANGLES) {
+            val rawGap = abs(hue - angle)
+            val gap = minOf(rawGap, 360.0 - rawGap)
+            if (gap < bestGap) {
+                bestGap = gap
+                bestKey = key
+            }
+        }
+        return bestKey
+    }
+
+    internal fun conferenceUrlOf(customAppUri: String?, location: String?, description: String?): String? {
+        val appUri = customAppUri?.trim()?.takeIf {
+            it.startsWith("https://", ignoreCase = true) ||
+                it.startsWith("http://", ignoreCase = true) ||
+                it.startsWith("zoommtg://", ignoreCase = true) ||
+                it.startsWith("msteams://", ignoreCase = true)
+        }
+        if (appUri != null) return appUri
+        for (text in listOfNotNull(location, description)) {
+            val match = URL_REGEX.findAll(text).firstOrNull { result ->
+                val host = runCatching { Uri.parse(result.value).host?.lowercase() }.getOrNull().orEmpty()
+                CONFERENCE_HOSTS.any { domain -> host == domain || host.endsWith(".$domain") }
+            }
+            if (match != null) return match.value.trimEnd('.', ',', ';', ')', '>', ']')
+        }
+        return null
+    }
+
+    internal fun sniffMimeType(prefix: ByteArray, declared: String, fileName: String): String {
+        val cleanDeclared = declared.trim().lowercase()
+        val magic = when {
+            prefix.size >= 5 && prefix[0] == 0x25.toByte() && prefix[1] == 0x50.toByte() &&
+                prefix[2] == 0x44.toByte() && prefix[3] == 0x46.toByte() && prefix[4] == 0x2D.toByte() -> "application/pdf"
+            prefix.size >= 8 && prefix[0] == 0x89.toByte() && prefix[1] == 0x50.toByte() &&
+                prefix[2] == 0x4E.toByte() && prefix[3] == 0x47.toByte() && prefix[4] == 0x0D.toByte() &&
+                prefix[5] == 0x0A.toByte() && prefix[6] == 0x1A.toByte() && prefix[7] == 0x0A.toByte() -> "image/png"
+            prefix.size >= 3 && prefix[0] == 0xFF.toByte() && prefix[1] == 0xD8.toByte() &&
+                prefix[2] == 0xFF.toByte() -> "image/jpeg"
+            prefix.size >= 6 && (asciiMatch(prefix, 0, "GIF87a") || asciiMatch(prefix, 0, "GIF89a")) -> "image/gif"
+            prefix.size >= 12 && asciiMatch(prefix, 0, "RIFF") && asciiMatch(prefix, 8, "WEBP") -> "image/webp"
+            prefix.size >= 12 && asciiMatch(prefix, 0, "RIFF") && asciiMatch(prefix, 8, "WAVE") -> "audio/wav"
+            prefix.size >= 12 && asciiMatch(prefix, 4, "ftyp") -> when {
+                asciiMatch(prefix, 8, "heic") || asciiMatch(prefix, 8, "heix") ||
+                    asciiMatch(prefix, 8, "mif1") || asciiMatch(prefix, 8, "msf1") -> "image/heic"
+                asciiMatch(prefix, 8, "avif") -> "image/avif"
+                asciiMatch(prefix, 8, "qt  ") -> "video/quicktime"
+                else -> "video/mp4"
+            }
+            prefix.size >= 4 && prefix[0] == 0x50.toByte() && prefix[1] == 0x4B.toByte() &&
+                prefix[2] == 0x03.toByte() && prefix[3] == 0x04.toByte() -> when (fileName.substringAfterLast('.', "").lowercase()) {
+                "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                "epub" -> "application/epub+zip"
+                else -> "application/zip"
+            }
+            prefix.size >= 2 && prefix[0] == 0x1F.toByte() && prefix[1] == 0x8B.toByte() -> "application/gzip"
+            prefix.size >= 4 && asciiMatch(prefix, 0, "OggS") -> "audio/ogg"
+            prefix.size >= 4 && asciiMatch(prefix, 0, "fLaC") -> "audio/flac"
+            prefix.size >= 3 && asciiMatch(prefix, 0, "ID3") -> "audio/mpeg"
+            prefix.size >= 2 && prefix[0] == 0x42.toByte() && prefix[1] == 0x4D.toByte() -> "image/bmp"
+            prefix.size >= 4 && ((prefix[0] == 0x49.toByte() && prefix[1] == 0x49.toByte() && prefix[2] == 0x2A.toByte() && prefix[3] == 0x00.toByte()) ||
+                (prefix[0] == 0x4D.toByte() && prefix[1] == 0x4D.toByte() && prefix[2] == 0x00.toByte() && prefix[3] == 0x2A.toByte())) -> {
+                if (fileName.lowercase().endsWith(".dng")) "image/x-adobe-dng" else "image/tiff"
+            }
+            else -> null
+        }
+        if (magic != null) return magic
+        if (cleanDeclared.isNotEmpty() && cleanDeclared != "application/octet-stream") return cleanDeclared
+        return when (fileName.substringAfterLast('.', "").lowercase()) {
+            "md", "markdown" -> "text/markdown"
+            "txt", "log" -> "text/plain"
+            "csv" -> "text/csv"
+            "json" -> "application/json"
+            "html", "htm" -> "text/html"
+            "ics" -> "text/calendar"
+            "vcf" -> "text/vcard"
+            else -> "application/octet-stream"
+        }
+    }
+
+    internal fun resolveFileCreatedAt(prefix: ByteArray, mediaType: String): String? {
+        if (prefix.isEmpty()) return null
+        if (mediaType.startsWith("image/")) {
+            runCatching {
+                val exif = ExifInterface(ByteArrayInputStream(prefix))
+                val raw = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                    ?: exif.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
+                    ?: return@runCatching null
+                val local = LocalDateTime.parse(raw.trim(), EXIF_DATE_TIME_FORMAT)
+                val offset = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
+                    ?.let { ZoneOffset.ofTotalSeconds(LibraryRoll.offsetMinutes(it) * 60) }
+                    ?: ZoneOffset.UTC
+                return local.atOffset(offset).toInstant().toString()
+            }
+        }
+        if (mediaType == "application/pdf") {
+            val head = String(prefix, Charsets.ISO_8859_1)
+            val match = PDF_CREATION_DATE_REGEX.find(head) ?: return null
+            return runCatching {
+                val year = match.groupValues[1].toInt()
+                val month = match.groupValues[2].toInt()
+                val day = match.groupValues[3].toInt()
+                val hour = match.groupValues[4].toIntOrNull() ?: 0
+                val minute = match.groupValues[5].toIntOrNull() ?: 0
+                val second = match.groupValues[6].toIntOrNull() ?: 0
+                val zoneRaw = match.groupValues[7].trim()
+                val offset = when {
+                    zoneRaw.isEmpty() || zoneRaw.equals("Z", ignoreCase = true) -> ZoneOffset.UTC
+                    else -> {
+                        val cleaned = zoneRaw.replace("'", "")
+                        val sign = if (cleaned.startsWith('-')) -1 else 1
+                        val digits = cleaned.trimStart('+', '-')
+                        val oh = digits.take(2).toIntOrNull() ?: 0
+                        val om = digits.drop(2).take(2).toIntOrNull() ?: 0
+                        ZoneOffset.ofTotalSeconds(sign * (oh * 3600 + om * 60))
+                    }
+                }
+                OffsetDateTime.of(year, month, day, hour, minute, second, 0, offset).toInstant().toString()
+            }.getOrNull()
+        }
+        return null
+    }
+
+    private fun readLeadingBytes(input: java.io.InputStream, maxBytes: Int): ByteArray {
+        if (maxBytes <= 0) return ByteArray(0)
+        val buffer = ByteArray(maxBytes)
+        var filled = 0
+        while (filled < maxBytes) {
+            val count = input.read(buffer, filled, maxBytes - filled)
+            if (count <= 0) break
+            filled += count
+        }
+        return if (filled == buffer.size) buffer else buffer.copyOf(filled)
+    }
+
+    private fun asciiMatch(bytes: ByteArray, offset: Int, text: String): Boolean {
+        if (offset + text.length > bytes.size) return false
+        for (i in text.indices) {
+            if (bytes[offset + i] != text[i].code.toByte()) return false
+        }
+        return true
+    }
+
+    private val SOCIAL_IM_PROTOCOLS = setOf(
+        "twitter", "x", "instagram", "mastodon", "bluesky", "linkedin",
+        "github", "facebook", "threads", "tiktok", "youtube", "snapchat",
+    )
+    private val PALETTE_ANGLES = listOf(
+        "raspberry" to 5.0,
+        "mustard" to 70.0,
+        "petrol" to 205.0,
+        "blue" to 250.0,
+        "indigo" to 275.0,
+        "violet" to 305.0,
+        "orchid" to 340.0,
+    )
+    private val CONFERENCE_HOSTS = setOf(
+        "meet.google.com", "zoom.us", "us02web.zoom.us", "us04web.zoom.us", "us05web.zoom.us",
+        "us06web.zoom.us", "teams.microsoft.com", "teams.live.com", "webex.com",
+        "gotomeeting.com", "meet.goto.com", "whereby.com", "meet.jit.si", "chime.aws",
+        "bluejeans.com", "facetime.apple.com", "discord.gg", "gather.town",
+    )
+    private val URL_REGEX = Regex("""https?://[^\s<>")\]']+""", RegexOption.IGNORE_CASE)
+    private val EXIF_DATE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")
+    private val PDF_CREATION_DATE_REGEX = Regex("""/CreationDate\s*\(D:(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?(\d{2})?([^)]*)\)""")
+    private const val MAX_REMINDER_OFFSET_MIN = 525_600
+    private const val MAX_AVATAR_BYTES = 8 * 1024 * 1024
     private const val MAX_FOLLOW_FILES_PER_PAGE = 64
     private const val MAX_FOLLOW_FILE_PAGE_BYTES = 448L * 1024L * 1024L
 }

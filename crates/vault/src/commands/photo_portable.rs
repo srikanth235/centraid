@@ -74,6 +74,11 @@ pub(crate) fn extension_of(media_type: &str) -> &'static str {
         "image/bmp" => "bmp",
         "image/svg+xml" => "svg",
         "image/x-adobe-dng" | "image/dng" => "dng",
+        "image/x-canon-cr2" => "cr2",
+        "image/x-nikon-nef" => "nef",
+        "image/x-sony-arw" => "arw",
+        "image/x-fuji-raf" => "raf",
+        "image/x-raw" => "raw",
         "video/mp4" => "mp4",
         "video/quicktime" => "mov",
         "video/webm" => "webm",
@@ -94,45 +99,83 @@ pub struct Item {
     pub stamp: Option<String>,
 }
 
-/// Every live photograph (or one album's) in the order it was taken.
+/// Every live photograph (or one album's) in the order it was taken, including Live Photo
+/// motion clips (`motion_blob`) and RAW+JPEG companions (`companion_blob`).
 pub fn live_photos(connection: &Connection, album: Option<&str>) -> Result<Vec<Item>> {
     let album_bytes = crate::id::parse_opt_id_bytes(album)?;
     // The capture time on the clock where it was taken, else the day the photograph was imported.
     let mut statement = connection.prepare_cached(
         "SELECT COALESCE(p.taken_at, e.created_at), e.n, p.id, p.blob, b.size, p.media_type,
-                CASE WHEN p.taken_at IS NULL THEN 0 ELSE COALESCE(p.offset_min, 0) END
-           FROM entity e JOIN photo p ON p.id = e.id JOIN blob b ON b.hash = p.blob
+                CASE WHEN p.taken_at IS NULL THEN 0 ELSE COALESCE(p.offset_min, 0) END,
+                p.motion_blob, bm.size, p.companion_blob, bc.size, p.companion_media_type
+           FROM entity e
+           JOIN photo p ON p.id = e.id
+           JOIN blob b ON b.hash = p.blob
+           LEFT JOIN blob bm ON bm.hash = p.motion_blob
+           LEFT JOIN blob bc ON bc.hash = p.companion_blob
           WHERE e.kind = 'photo' AND e.deleted_at IS NULL
             AND (?1 IS NULL OR EXISTS (SELECT 1 FROM edge m
                                         WHERE m.from_id = ?1 AND m.rel = 'contains'
                                           AND m.to_id = p.id))",
     )?;
     // Read through the entity index by kind, ordered here: the file keeps the order taken.
-    let mut found = statement
-        .query_map([album_bytes], |row| {
-            let at_ms: i64 = row.get(0)?;
-            let offset_min: i64 = row.get(6)?;
-            let local = crate::clock::format_iso_ms(at_ms + offset_min * 60_000);
-            // `YYYY-MM-DDTHH:MM:SS.mmmZ` -> `YYYY-MM-DD HHMMSS`
-            let stamp = format!(
-                "{} {}{}{}",
-                &local[0..10],
-                &local[11..13],
-                &local[14..16],
-                &local[17..19],
-            );
-            Ok((
-                (at_ms, row.get::<_, i64>(1)?),
+    let mut found = Vec::new();
+    let mut rows = statement.query([album_bytes])?;
+    while let Some(row) = rows.next()? {
+        let at_ms: i64 = row.get(0)?;
+        let n: i64 = row.get(1)?;
+        let id = crate::id::get_id(row, 2)?;
+        let offset_min: i64 = row.get(6)?;
+        let local = crate::clock::format_iso_ms(at_ms + offset_min * 60_000);
+        // `YYYY-MM-DDTHH:MM:SS.mmmZ` -> `YYYY-MM-DD HHMMSS`
+        let stamp = format!(
+            "{} {}{}{}",
+            &local[0..10],
+            &local[11..13],
+            &local[14..16],
+            &local[17..19],
+        );
+        found.push((
+            (at_ms, n, 0_u8),
+            Item {
+                id: id.clone(),
+                blob: crate::blob::encode_hash(&row.get::<_, Vec<u8>>(3)?),
+                size: u64::try_from(row.get::<_, i64>(4)?).unwrap_or_default(),
+                media_type: row.get(5)?,
+                stamp: Some(stamp.clone()),
+            },
+        ));
+        if let (Some(motion_raw), Some(motion_size)) =
+            (row.get::<_, Option<Vec<u8>>>(7)?, row.get::<_, Option<i64>>(8)?)
+        {
+            found.push((
+                (at_ms, n, 1_u8),
                 Item {
-                    id: crate::id::get_id(row, 2)?,
-                    blob: crate::blob::encode_hash(&row.get::<_, Vec<u8>>(3)?),
-                    size: u64::try_from(row.get::<_, i64>(4)?).unwrap_or_default(),
-                    media_type: row.get(5)?,
+                    id: id.clone(),
+                    blob: crate::blob::encode_hash(&motion_raw),
+                    size: u64::try_from(motion_size).unwrap_or_default(),
+                    media_type: "video/quicktime".to_owned(),
+                    stamp: Some(stamp.clone()),
+                },
+            ));
+        }
+        if let (Some(companion_raw), Some(companion_size), Some(companion_mt)) = (
+            row.get::<_, Option<Vec<u8>>>(9)?,
+            row.get::<_, Option<i64>>(10)?,
+            row.get::<_, Option<String>>(11)?,
+        ) {
+            found.push((
+                (at_ms, n, 2_u8),
+                Item {
+                    id,
+                    blob: crate::blob::encode_hash(&companion_raw),
+                    size: u64::try_from(companion_size).unwrap_or_default(),
+                    media_type: companion_mt,
                     stamp: Some(stamp),
                 },
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+            ));
+        }
+    }
     found.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(found.into_iter().map(|(_, item)| item).collect())
 }

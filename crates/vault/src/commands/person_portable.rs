@@ -52,8 +52,9 @@ pub struct Card {
     pub phonetic: Option<String>,
     pub nickname: Option<String>,
     pub org: Option<String>,
+    pub department: Option<String>,
     pub role: Option<String>,
-    pub extra_orgs: Vec<(String, Option<String>)>,
+    pub extra_orgs: Vec<(String, Option<String>, Option<String>)>,
     pub note: Option<String>,
     pub photo_base64: Option<(String, String)>,
     pub dates: Vec<CardDate>,
@@ -339,16 +340,21 @@ pub fn parse(text: &str) -> Vec<Card> {
                 card.role = Some(unescape(value).trim().to_owned()).filter(|role| !role.is_empty());
             }
             "ORG" => {
-                if let Some(org_name) = split_unescaped(value, ';')
+                let parts: Vec<String> = split_unescaped(value, ';')
                     .into_iter()
-                    .find(|part| !part.trim().is_empty())
                     .map(|part| part.trim().to_owned())
-                {
-                    if card.org.is_none() {
-                        card.org = Some(org_name);
-                    } else {
-                        card.extra_orgs.push((org_name, None));
+                    .collect();
+                if card.org.is_none() && card.department.is_none() {
+                    let org = parts.first().filter(|p| !p.is_empty()).cloned();
+                    let dept = parts.get(1).filter(|p| !p.is_empty()).cloned();
+                    if org.is_some() || dept.is_some() {
+                        card.org = org;
+                        card.department = dept;
                     }
+                } else if let Some(org_name) = parts.iter().find(|part| !part.is_empty()).cloned() {
+                    let second = parts.get(1).filter(|p| !p.is_empty()).cloned();
+                    let third = parts.get(2).filter(|p| !p.is_empty()).cloned();
+                    card.extra_orgs.push((org_name, second, third));
                 }
             }
             "X-PHONETIC-FIRST-NAME" => sound.0 = Some(unescape(value).trim().to_owned()),
@@ -468,17 +474,37 @@ pub fn write(card: &Card) -> String {
     if let Some(nick) = &card.nickname {
         out.push_str(&fold(&format!("NICKNAME:{}", escape(nick))));
     }
-    if let Some(org) = &card.org {
-        out.push_str(&fold(&format!("ORG:{}", escape(org))));
+    if card.org.is_some() || card.department.as_deref().is_some_and(|d| !d.trim().is_empty()) {
+        let org = card.org.as_deref().unwrap_or_default();
+        match card.department.as_deref().filter(|d| !d.trim().is_empty()) {
+            Some(dept) => out.push_str(&fold(&format!("ORG:{};{}", escape(org), escape(dept)))),
+            None => out.push_str(&fold(&format!("ORG:{}", escape(org)))),
+        }
     }
     if let Some(role) = &card.role {
         out.push_str(&fold(&format!("TITLE:{}", escape(role))));
     }
-    for (org, role) in &card.extra_orgs {
+    for (org, role, dept) in &card.extra_orgs {
         let mut line = format!("ORG:{}", escape(org));
-        if let Some(r) = role.as_deref().filter(|s| !s.trim().is_empty()) {
-            line.push(';');
-            line.push_str(&escape(r));
+        match (
+            dept.as_deref().filter(|s| !s.trim().is_empty()),
+            role.as_deref().filter(|s| !s.trim().is_empty()),
+        ) {
+            (Some(d), Some(r)) => {
+                line.push(';');
+                line.push_str(&escape(d));
+                line.push(';');
+                line.push_str(&escape(r));
+            }
+            (Some(d), None) => {
+                line.push(';');
+                line.push_str(&escape(d));
+            }
+            (None, Some(r)) => {
+                line.push(';');
+                line.push_str(&escape(r));
+            }
+            (None, None) => {}
         }
         out.push_str(&fold(&line));
     }
@@ -530,7 +556,7 @@ pub fn write(card: &Card) -> String {
 // ---------------------------------------------------------------------------
 
 /// The columns an export writes, in order. A header the importer does not know is left alone.
-pub const CSV_HEADER: [&str; 17] = [
+pub const CSV_HEADER: [&str; 20] = [
     "Name",
     "Given name",
     "Family name",
@@ -548,6 +574,9 @@ pub const CSV_HEADER: [&str; 17] = [
     "Email",
     "Address",
     "URL",
+    "Department",
+    "Notes",
+    "Extra organizations",
 ];
 
 /// What a cell holding several values is split at.
@@ -603,6 +632,21 @@ pub fn csv_write(cards: &[Card]) -> String {
             })
             .collect::<Vec<_>>()
             .join(MANY);
+        let extra_orgs = card
+            .extra_orgs
+            .iter()
+            .map(|(org, role, dept)| {
+                let mut parts = vec![org.as_str()];
+                if let Some(d) = dept.as_deref().filter(|s| !s.trim().is_empty()) {
+                    parts.push(d);
+                }
+                if let Some(r) = role.as_deref().filter(|s| !s.trim().is_empty()) {
+                    parts.push(r);
+                }
+                parts.join("; ")
+            })
+            .collect::<Vec<_>>()
+            .join(MANY);
         out.push_str(&csv_row(&[
             card.name.clone(),
             card.given.clone().unwrap_or_default(),
@@ -621,6 +665,9 @@ pub fn csv_write(cards: &[Card]) -> String {
             points("email"),
             points("address"),
             points("url"),
+            card.department.clone().unwrap_or_default(),
+            card.note.clone().unwrap_or_default(),
+            extra_orgs,
         ]));
     }
     out
@@ -692,6 +739,9 @@ fn csv_field(header: &str) -> Option<&'static str> {
         "nickname" => "nickname",
         "organization" | "organisation" | "company" | "organization name" => "org",
         "title" | "job title" | "organization title" => "role",
+        "department" => "department",
+        "notes" | "note" => "note",
+        "extra organizations" | "extra organisations" | "other organizations" => "extra_orgs",
         "birthday" | "birthdate" => "birthday",
         "anniversary" => "anniversary",
         "other dates" => "other",
@@ -738,6 +788,18 @@ pub fn csv_parse(text: &str) -> Vec<Card> {
                 "nickname" => card.nickname = Some(cell.to_owned()),
                 "org" => card.org = Some(cell.to_owned()),
                 "role" => card.role = Some(cell.to_owned()),
+                "department" => card.department = Some(cell.to_owned()),
+                "note" => card.note = Some(cell.to_owned()),
+                "extra_orgs" => {
+                    for value in many() {
+                        let mut parts = value.split(';').map(str::trim).filter(|s| !s.is_empty());
+                        if let Some(org) = parts.next() {
+                            let second = parts.next().map(str::to_owned);
+                            let third = parts.next().map(str::to_owned);
+                            card.extra_orgs.push((org.to_owned(), third, second));
+                        }
+                    }
+                }
                 "birthday" => {
                     if let Some(date) =
                         day_of(cell).or_else(|| crate::commands::person_date::normalize(cell))

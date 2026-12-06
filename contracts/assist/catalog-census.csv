@@ -21,6 +21,7 @@ txn.unlink_transfer,txn,unlink_transfer,,txn.unlink_transfer,one,,pair:txn.link_
 txn.confirm_match,txn,confirm_match,,txn.confirm_match,one,,restore,none,handoff:open
 txn.dismiss_match,txn,dismiss_match,,txn.dismiss_match,one,,restore,none,handoff:open
 txn.export_csv,txn,export_csv,,txn.export_csv,one,,none,owner,handoff:owner_check
+txn.export_json,txn,export_json,,txn.export_json,one,,none,owner,handoff:owner_check
 container.create,container,create,,container.create,one,home,pair:entity.trash,none,direct:create
 container.move,container,move,,container.move,one,,restore,none,direct:edit:position
 container.style,container,style,,container.style,one,,restore,none,direct:edit:color
@@ -112,6 +113,9 @@ person.add_relationship,person,add_relationship,,person.add_relationship,one,,pa
 person.save_contact_point,person,save_contact_point,,person.save_contact_point,one,,restore,none,handoff:open
 person.remove_contact_point,person,remove_contact_point,,person.remove_contact_point,one,,restore,none,handoff:open
 person.prefer_contact_point,person,prefer_contact_point,,person.prefer_contact_point,one,,restore,none,handoff:open
+person.add_org,person,add_org,,person.add_org,one,,restore,none,handoff:open
+person.edit_org,person,edit_org,,person.edit_org,one,,restore,none,handoff:open
+person.remove_org,person,remove_org,,person.remove_org,one,,restore,none,handoff:open
 person.reorder_contact_points,person,reorder_contact_points,,person.reorder_contact_points,one,,restore,none,handoff:open
 person.set_avatar,person,set_avatar,,person.set_avatar,one,,restore,none,handoff:open
 person.move,person,move,,person.move,one,,restore,none,direct:add_to
@@ -129,6 +133,7 @@ reading.edit,reading,edit,,reading.edit,one,,restore,none,handoff:open
 measurement.log,measurement,log,,measurement.log,one,day,pair:measurement.clear,none,direct:create
 measurement.clear,measurement,clear,,measurement.clear,one,,pair:measurement.log,none,direct:delete
 health.export_csv,health,export_csv,,health.export_csv,one,,none,owner,handoff:owner_check
+health.import_apple_xml,health,import_apple_xml,,health.import_apple_xml,one,,pair:entity.trash,none,handoff:pick_file
 locker.add_item,locker,add_item,,locker.add_item,one,,pair:entity.trash,none,direct:create
 locker.edit_item,locker,edit_item,,locker.edit_item,one,,restore,owner,direct:edit
 locker.duplicate_item,locker,duplicate_item,,locker.duplicate_item,one,,pair:entity.trash,none,handoff:open

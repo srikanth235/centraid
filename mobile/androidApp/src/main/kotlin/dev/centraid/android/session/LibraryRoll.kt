@@ -28,6 +28,7 @@ import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.time.Instant
+import java.time.ZoneId
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import okio.ByteString
@@ -50,6 +51,19 @@ internal data class RollAssetRecord(
     val longitude: Double?,
     val mediaType: String = "",
     val versionToken: String = "",
+    val starred: Boolean = false,
+    val albums: List<String> = emptyList(),
+    val caption: String = "",
+    val burstId: String? = null,
+    val exif: JSONObject? = null,
+    val hasMotion: Boolean = false,
+    val motionByteSize: Long = 0L,
+    val motionDurationSeconds: Double = 0.0,
+    val companionRef: String? = null,
+    val companionMediaType: String? = null,
+    val companionByteSize: Long = 0L,
+    val relativePath: String = "",
+    val hasOffset: Boolean = false,
 )
 
 internal data class RollPageResult(
@@ -163,7 +177,7 @@ internal object LibraryRoll {
         if (!more) {
             next = Position(Long.MAX_VALUE, if (position.initial) position.modified else ceiling, initial = false, ceiling = 0)
         }
-        return RollPageResult(assets, cursorOf(version, next), exhausted = !more)
+        return RollPageResult(pairRawCompanions(assets), cursorOf(version, next), exhausted = !more)
     }
 
     private fun legacyMetadataPage(context: Context, position: Position, limit: Int, version: String, now: Long, volume: String): RollPageResult {
@@ -200,7 +214,7 @@ internal object LibraryRoll {
         if (!more) {
             next = Position(0, (ceiling - 1).coerceAtLeast(0), false, 0, maxOf(position.added, next.id))
         }
-        return RollPageResult(assets, cursorOf(version, next), exhausted = !more)
+        return RollPageResult(pairRawCompanions(assets), cursorOf(version, next), exhausted = !more)
     }
 
     /** Re-reads metadata for deferred assets without changing the MediaStore scan cursor. */
@@ -231,27 +245,63 @@ internal object LibraryRoll {
         val video = cursor.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
         val taken = cursor.getLong(3).takeIf { it > 0L } ?: (cursor.getLong(4) * 1_000L)
         val ref = LibraryRefs.of(video, id, volume)
+        val title = if (cursor.isNull(9)) "" else cursor.getString(9).orEmpty()
+        val mediaType = cursor.getString(10).orEmpty()
+        val width = cursor.getInt(6).coerceAtLeast(0)
+        val height = cursor.getInt(7).coerceAtLeast(0)
+        val offsetMinutes = if (taken > 0L) {
+            ZoneId.systemDefault().rules.getOffset(Instant.ofEpochMilli(taken)).totalSeconds / 60
+        } else 0
+        val bucket = cursor.optionalString("bucket_display_name")?.trim()?.takeIf { it.isNotEmpty() }
+        val orientation = cursor.optionalInt("orientation")
+        val caption = cursor.optionalString("description")?.trim().orEmpty()
+        val starred = (cursor.optionalInt("is_favorite") ?: 0) != 0
+        val relativePath = cursor.optionalString("relative_path").orEmpty()
+        val xmpMotion = cursor.optionalBlob("xmp")?.let(::parseMotionXmp)
+        val hasMotion = !video && (xmpMotion != null || isMotionFilename(title))
+        val exif = JSONObject().apply {
+            if (width > 0) put("ImageWidth", width)
+            if (height > 0) put("ImageLength", height)
+            if (orientation != null && orientation != 0) put("Orientation", orientation)
+            if (taken > 0L) put("DateTimeOriginal", Instant.ofEpochMilli(taken).toString())
+        }.takeIf { it.length() > 0 }
         return RollAssetRecord(
             after = after,
             video = video,
             byteSize = cursor.getLong(2).coerceAtLeast(0L),
-            title = if (cursor.isNull(9)) "" else cursor.getString(9).orEmpty(),
+            title = title,
             capturedAt = Instant.ofEpochMilli(taken).toString(),
-            offsetMinutes = 0,
+            offsetMinutes = offsetMinutes,
             captureGroup = if (changed) ref else "",
             changedInPlace = changed,
             ref = ref,
-            width = cursor.getInt(6).coerceAtLeast(0),
-            height = cursor.getInt(7).coerceAtLeast(0),
+            width = width,
+            height = height,
             durationSeconds = if (video) cursor.getLong(8).coerceAtLeast(0L) / 1_000.0 else 0.0,
             latitude = null,
             longitude = null,
-            mediaType = cursor.getString(10).orEmpty(),
+            mediaType = mediaType,
             versionToken = "$version:${cursor.getLong(5)}:${cursor.getLong(2)}",
+            starred = starred,
+            albums = listOfNotNull(bucket),
+            caption = caption,
+            burstId = extractBurstId(title),
+            exif = exif,
+            hasMotion = hasMotion,
+            motionByteSize = xmpMotion?.lengthBytes ?: 0L,
+            motionDurationSeconds = xmpMotion?.durationSeconds ?: 0.0,
+            relativePath = relativePath,
+            hasOffset = taken > 0L,
         )
     }
 
     private data class ExifFacts(val latitude: Double?, val longitude: Double?, val offsetMinutes: Int?)
+
+    internal data class MotionXmpInfo(
+        val lengthBytes: Long,
+        val presentationTimestampUs: Long? = null,
+        val durationSeconds: Double? = null,
+    )
 
     private fun exifMetadata(prefix: ByteArray, allowLocation: Boolean): ExifFacts? {
         if (prefix.isEmpty()) return null
@@ -259,12 +309,38 @@ internal object LibraryRoll {
             val exif = android.media.ExifInterface(ByteArrayInputStream(prefix))
             val location = FloatArray(2)
             val located = allowLocation && exif.getLatLong(location)
+            val rawOffset = exif.getAttribute(android.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
+                ?.trim { it.isWhitespace() || it == '\u0000' }
+                ?.takeIf { it.isNotEmpty() }
             ExifFacts(
                 if (located) location[0].toDouble() else null,
                 if (located) location[1].toDouble() else null,
-                exif.getAttribute(android.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL)?.let(::offsetMinutes),
+                rawOffset?.let(::offsetMinutes),
             )
         } catch (_: IOException) { null }
+    }
+
+    internal fun exifJson(prefix: ByteArray, allowLocation: Boolean): JSONObject? {
+        if (prefix.isEmpty()) return null
+        return try {
+            val exif = android.media.ExifInterface(ByteArrayInputStream(prefix))
+            val obj = JSONObject()
+            for (tag in EXIF_STRING_TAGS) {
+                exif.getAttribute(tag)?.trim { it.isWhitespace() || it == '\u0000' }
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { obj.put(tag, it) }
+            }
+            if (allowLocation) {
+                val latLon = FloatArray(2)
+                if (exif.getLatLong(latLon)) {
+                    obj.put("GPSLatitude", latLon[0].toDouble())
+                    obj.put("GPSLongitude", latLon[1].toDouble())
+                }
+            }
+            obj.takeIf { it.length() > 0 }
+        } catch (_: IOException) {
+            null
+        }
     }
 
     internal fun offsetMinutes(tag: String?): Int {
@@ -295,7 +371,8 @@ internal object LibraryRoll {
         }
         val uri = uriOf(ask.ref) ?: return LibraryStageOutcome(ready = false, gone = true)
         val resolver = context.contentResolver
-        val type = ask.media_type.ifEmpty { resolver.getType(uri) ?: OCTET_STREAM }
+        val isMotionRole = ask.paired_role == "motion"
+        val type = if (isMotionRole) "video/mp4" else ask.media_type.ifEmpty { resolver.getType(uri) ?: OCTET_STREAM }
         val readable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && keepsLocation(context)) {
             MediaStore.setRequireOriginal(uri)
         } else {
@@ -312,15 +389,22 @@ internal object LibraryRoll {
         } catch (_: IOException) {
             null
         } ?: return LibraryStageOutcome(ready = false, gone = true)
-        val size = if (ask.byte_size > 0) ask.byte_size else descriptor.statSize.coerceAtLeast(0L)
         val outcome = try {
             ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
-                val proof = if (ask.resume_offset > 0 && ask.resume_offset <= size) {
+                val motionRange = if (isMotionRole) {
+                    motionRangeInChannel(input.channel) ?: return LibraryStageOutcome(ready = false)
+                } else null
+                val size = motionRange?.length ?: if (ask.byte_size > 0) ask.byte_size else descriptor.statSize.coerceAtLeast(0L)
+                if (motionRange != null) {
+                    input.channel.position(motionRange.startOffset)
+                }
+                val proof = if (!isMotionRole && ask.resume_offset > 0 && ask.resume_offset <= size) {
                     resumeProof(input.channel, ask.resume_offset)
                 } else null
-                val prefix = if (proof == null && type.startsWith("image/")) Stage.slices(input)(64 * 1024) else ByteArray(0)
-                val facts = exifMetadata(proof?.first?.toByteArray() ?: prefix, keepsLocation(context))
+                val prefix = if (!isMotionRole && proof == null && type.startsWith("image/")) Stage.slices(input)(64 * 1024) else ByteArray(0)
+                val facts = if (!isMotionRole) exifMetadata(proof?.first?.toByteArray() ?: prefix, keepsLocation(context)) else null
                 var prefixOffset = 0
+                var motionRemaining = motionRange?.length ?: Long.MAX_VALUE
                 val slices = Stage.slices(input)
                 Stage.stage(
                     core, type, size, osLibrary = true, osRef = ask.ref, ownerVaultId = ownerVaultId,
@@ -335,8 +419,12 @@ internal object LibraryRoll {
                         if (prefixOffset < prefix.size) {
                             val end = minOf(prefixOffset + max, prefix.size)
                             prefix.copyOfRange(prefixOffset, end).also { prefixOffset = end }
+                        } else if (motionRemaining <= 0L) {
+                            ByteArray(0)
                         } else {
-                            slices(max).also { bytes ->
+                            val askMax = minOf(max.toLong(), motionRemaining).toInt()
+                            slices(askMax).also { bytes ->
+                                if (motionRange != null) motionRemaining -= bytes.size
                                 if (bytes.isEmpty() && ask.version_token.isNotEmpty() &&
                                     assetsForRefs(context, listOf(ask.ref)).singleOrNull()?.versionToken != ask.version_token
                                 ) throw IOException("The library item changed while it was read")
@@ -398,16 +486,27 @@ internal object LibraryRoll {
         if (!current()) return null
         val uri = uriOf(ask.ref) ?: return null
         val resolver = context.contentResolver
-        val type = ask.media_type.ifEmpty { resolver.getType(uri) ?: OCTET_STREAM }
+        val isMotionRole = ask.paired_role == "motion"
+        val type = if (isMotionRole) "video/mp4" else ask.media_type.ifEmpty { resolver.getType(uri) ?: OCTET_STREAM }
         val readable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && keepsLocation(context)) MediaStore.setRequireOriginal(uri) else uri
         val descriptor = try { resolver.openFileDescriptor(readable, "r") } catch (_: Exception) { null } ?: return null
         val input = ParcelFileDescriptor.AutoCloseInputStream(descriptor)
         try {
-            val size = if (ask.byte_size > 0) ask.byte_size else descriptor.statSize.coerceAtLeast(0L)
-            val proof = if (ask.resume_offset > 0 && ask.resume_offset <= size) resumeProof(input.channel, ask.resume_offset) else null
-            var prefix = if (proof == null && type.startsWith("image/")) Stage.slices(input)(64 * 1024) else ByteArray(0)
-            val facts = exifMetadata(proof?.first?.toByteArray() ?: prefix, keepsLocation(context))
+            val motionRange = if (isMotionRole) {
+                motionRangeInChannel(input.channel) ?: run {
+                    input.close()
+                    return null
+                }
+            } else null
+            val size = motionRange?.length ?: if (ask.byte_size > 0) ask.byte_size else descriptor.statSize.coerceAtLeast(0L)
+            if (motionRange != null) {
+                input.channel.position(motionRange.startOffset)
+            }
+            val proof = if (!isMotionRole && ask.resume_offset > 0 && ask.resume_offset <= size) resumeProof(input.channel, ask.resume_offset) else null
+            var prefix = if (!isMotionRole && proof == null && type.startsWith("image/")) Stage.slices(input)(64 * 1024) else ByteArray(0)
+            val facts = if (!isMotionRole) exifMetadata(proof?.first?.toByteArray() ?: prefix, keepsLocation(context)) else null
             var prefixOffset = 0
+            var motionRemaining = motionRange?.length ?: Long.MAX_VALUE
             val slices = Stage.slices(input)
             return StageCursor.open(
                 send = { request -> core.call(Envelope(request = Request(stage = request.copy(owner_vault_id = ownerVaultId)))) },
@@ -426,7 +525,12 @@ internal object LibraryRoll {
                         prefixOffset = end
                         if (prefixOffset == prefix.size) prefix = ByteArray(0)
                         bytes
-                    } else slices(max)
+                    } else if (motionRemaining <= 0L) {
+                        ByteArray(0)
+                    } else {
+                        val askMax = minOf(max.toLong(), motionRemaining).toInt()
+                        slices(askMax).also { bytes -> if (motionRange != null) motionRemaining -= bytes.size }
+                    }
                 },
                 closeSource = { input.close() }, current = ::current,
                 seek = if (proof != null) { offset -> input.channel.position(offset) } else null,
@@ -621,24 +725,168 @@ internal object LibraryRoll {
         return Position(id, modified, parts[2] == "0", ceiling, added)
     }
 
+    internal data class MotionRange(val startOffset: Long, val length: Long)
+
+    internal fun motionRangeInChannel(channel: FileChannel): MotionRange? {
+        val totalSize = runCatching { channel.size() }.getOrNull()?.takeIf { it > 0L } ?: return null
+        val savedPosition = runCatching { channel.position() }.getOrDefault(0L)
+        return try {
+            val headerLen = minOf(256 * 1024L, totalSize).toInt()
+            val buf = ByteBuffer.allocate(headerLen)
+            var pos = 0L
+            while (buf.hasRemaining()) {
+                val n = channel.read(buf, pos)
+                if (n <= 0) break
+                pos += n
+            }
+            val info = parseMotionXmp(buf.array().copyOf(pos.toInt())) ?: return null
+            if (info.lengthBytes <= 0L || info.lengthBytes >= totalSize) return null
+            MotionRange(totalSize - info.lengthBytes, info.lengthBytes)
+        } finally {
+            runCatching { channel.position(savedPosition) }
+        }
+    }
+
+    internal fun parseMotionXmp(xmpBytes: ByteArray): MotionXmpInfo? {
+        if (xmpBytes.isEmpty()) return null
+        val text = String(xmpBytes, Charsets.UTF_8)
+        val isMotionPhoto = MOTION_PHOTO_FLAG_REGEX.containsMatchIn(text)
+        val isMicroVideo = MICRO_VIDEO_FLAG_REGEX.containsMatchIn(text)
+        if (!isMotionPhoto && !isMicroVideo) return null
+        val length = ITEM_MOTION_LENGTH_REGEX.find(text)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            ?: ITEM_MOTION_LENGTH_ALT_REGEX.find(text)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            ?: MICRO_VIDEO_OFFSET_REGEX.find(text)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            ?: return null
+        if (length <= 0L) return null
+        val ptsUs = PRESENTATION_TS_REGEX.find(text)?.groupValues?.getOrNull(1)?.toLongOrNull()
+        val durationS = MOTION_DURATION_REGEX.find(text)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        return MotionXmpInfo(length, ptsUs, durationS)
+    }
+
+    internal fun extractBurstId(displayName: String): String? {
+        val name = displayName.trim()
+        if (name.isEmpty()) return null
+        val match = BURST_NAME_REGEX.find(name) ?: return null
+        return match.groupValues[1].trim('.', '_', '-').takeIf { it.isNotEmpty() }
+    }
+
+    private fun isMotionFilename(displayName: String): Boolean {
+        val upper = displayName.uppercase()
+        return upper.startsWith("MVIMG_") || upper.contains(".MP.")
+    }
+
+    internal fun pairRawCompanions(assets: List<RollAssetRecord>): List<RollAssetRecord> {
+        if (assets.size < 2) return assets
+        fun stemOf(asset: RollAssetRecord): String {
+            val dot = asset.title.lastIndexOf('.')
+            val stem = if (dot > 0) asset.title.substring(0, dot) else asset.title
+            val folder = asset.relativePath.ifBlank { asset.albums.firstOrNull().orEmpty() }
+            return "${folder.lowercase()}/${stem.lowercase()}"
+        }
+        fun isRaw(asset: RollAssetRecord): Boolean {
+            if (asset.video) return false
+            val lower = asset.title.lowercase()
+            val mime = asset.mediaType.lowercase()
+            return mime == "image/x-adobe-dng" || RAW_EXTENSIONS.any { lower.endsWith(it) }
+        }
+        fun isRaster(asset: RollAssetRecord): Boolean = !asset.video && !isRaw(asset)
+        val rawByStem = linkedMapOf<String, RollAssetRecord>()
+        for (asset in assets) {
+            if (isRaw(asset)) {
+                rawByStem.putIfAbsent(stemOf(asset), asset)
+            }
+        }
+        if (rawByStem.isEmpty()) return assets
+        val pairedRawRefs = mutableSetOf<String>()
+        val updated = assets.map { asset ->
+            if (!isRaster(asset)) {
+                asset
+            } else {
+                val raw = rawByStem[stemOf(asset)]
+                if (raw == null) asset else {
+                    pairedRawRefs += raw.ref
+                    val companionType = raw.mediaType.ifBlank { "image/x-adobe-dng" }
+                    asset.copy(
+                        companionRef = raw.ref,
+                        companionMediaType = companionType,
+                        companionByteSize = raw.byteSize,
+                    )
+                }
+            }
+        }
+        return updated.filter { it.ref !in pairedRawRefs }
+    }
+
+    private fun Cursor.optionalString(column: String): String? {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getString(idx) else null
+    }
+
+    private fun Cursor.optionalInt(column: String): Int? {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getInt(idx) else null
+    }
+
+    private fun Cursor.optionalBlob(column: String): ByteArray? {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getBlob(idx) else null
+    }
+
     private val MODIFIED_COLUMN: String get() =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) MediaStore.MediaColumns.GENERATION_MODIFIED
         else MediaStore.MediaColumns.DATE_MODIFIED
 
     private const val VOLUME_CURSOR = "volumes4:"
-    private val PROJECTION get() = arrayOf(
-        MediaStore.Files.FileColumns._ID,
-        MediaStore.Files.FileColumns.MEDIA_TYPE,
-        MediaStore.MediaColumns.SIZE,
-        "datetaken",
-        MediaStore.MediaColumns.DATE_ADDED,
-        MODIFIED_COLUMN,
-        MediaStore.MediaColumns.WIDTH,
-        MediaStore.MediaColumns.HEIGHT,
-        "duration",
-        MediaStore.MediaColumns.DISPLAY_NAME,
-        MediaStore.MediaColumns.MIME_TYPE,
+    private val PROJECTION get() = buildList {
+        add(MediaStore.Files.FileColumns._ID)
+        add(MediaStore.Files.FileColumns.MEDIA_TYPE)
+        add(MediaStore.MediaColumns.SIZE)
+        add("datetaken")
+        add(MediaStore.MediaColumns.DATE_ADDED)
+        add(MODIFIED_COLUMN)
+        add(MediaStore.MediaColumns.WIDTH)
+        add(MediaStore.MediaColumns.HEIGHT)
+        add("duration")
+        add(MediaStore.MediaColumns.DISPLAY_NAME)
+        add(MediaStore.MediaColumns.MIME_TYPE)
+        add("bucket_display_name")
+        add("orientation")
+        add("description")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            add(MediaStore.MediaColumns.IS_FAVORITE)
+            add(MediaStore.MediaColumns.XMP)
+            add(MediaStore.MediaColumns.RELATIVE_PATH)
+        }
+    }.toTypedArray()
+    private val EXIF_STRING_TAGS = listOf(
+        android.media.ExifInterface.TAG_MAKE,
+        android.media.ExifInterface.TAG_MODEL,
+        android.media.ExifInterface.TAG_SOFTWARE,
+        android.media.ExifInterface.TAG_F_NUMBER,
+        android.media.ExifInterface.TAG_EXPOSURE_TIME,
+        android.media.ExifInterface.TAG_ISO_SPEED_RATINGS,
+        android.media.ExifInterface.TAG_FOCAL_LENGTH,
+        android.media.ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
+        android.media.ExifInterface.TAG_FLASH,
+        android.media.ExifInterface.TAG_WHITE_BALANCE,
+        android.media.ExifInterface.TAG_ORIENTATION,
+        android.media.ExifInterface.TAG_DATETIME_ORIGINAL,
+        android.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
+        android.media.ExifInterface.TAG_COLOR_SPACE,
+        android.media.ExifInterface.TAG_IMAGE_WIDTH,
+        android.media.ExifInterface.TAG_IMAGE_LENGTH,
+        "LensMake",
+        "LensModel",
     )
+    private val MOTION_PHOTO_FLAG_REGEX = Regex("""Camera:MotionPhoto\s*=\s*["']1["']""")
+    private val MICRO_VIDEO_FLAG_REGEX = Regex("""GCamera:MicroVideo\s*=\s*["']1["']""")
+    private val ITEM_MOTION_LENGTH_REGEX = Regex("""Item:Semantic\s*=\s*["']MotionPhoto["'][^>]*Item:Length\s*=\s*["'](\d+)["']""")
+    private val ITEM_MOTION_LENGTH_ALT_REGEX = Regex("""Item:Length\s*=\s*["'](\d+)["'][^>]*Item:Semantic\s*=\s*["']MotionPhoto["']""")
+    private val MICRO_VIDEO_OFFSET_REGEX = Regex("""GCamera:MicroVideoOffset\s*=\s*["'](\d+)["']""")
+    private val PRESENTATION_TS_REGEX = Regex("""(?:Camera:MotionPhoto|GCamera:MicroVideo)PresentationTimestampUs\s*=\s*["'](-?\d+)["']""")
+    private val MOTION_DURATION_REGEX = Regex("""MotionDurationSeconds\s*=\s*["']([0-9]+(?:\.[0-9]+)?)["']""")
+    private val BURST_NAME_REGEX = Regex("""^(.+?)[._]BURST[-_]?[A-Za-z0-9-]+""", RegexOption.IGNORE_CASE)
+    private val RAW_EXTENSIONS = setOf(".dng", ".cr2", ".cr3", ".nef", ".arw", ".orf", ".rw2", ".raf")
     private val TYPED = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN " +
         "(${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE}, ${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO})"
     private const val VERSIONED = "g4"

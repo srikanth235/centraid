@@ -246,6 +246,7 @@ fn every_app_has_its_folder_the_text_is_each_apps_own_export_and_the_originals_a
             "Health/Readings.csv",
             "Health/Workouts.csv",
             "Left out.txt",
+            "Money/ledger.json",
             "Money/transactions.csv",
             "Notes/Grateful.md",
             "Notes/Ideas/Boat.md",
@@ -257,7 +258,7 @@ fn every_app_has_its_folder_the_text_is_each_apps_own_export_and_the_originals_a
         ]
     );
     assert_eq!(
-        out["count"], 12,
+        out["count"], 13,
         "every file but the README and the left-out note"
     );
 
@@ -345,6 +346,11 @@ fn every_app_has_its_folder_the_text_is_each_apps_own_export_and_the_originals_a
     let readme = String::from_utf8_lossy(find(&entries, "README.txt")).into_owned();
     assert!(readme.contains("Locker is not here"));
     assert!(readme.contains("Left out.txt"));
+    assert!(readme.contains("ledger.json"));
+    let ledger: Value = serde_json::from_slice(find(&entries, "Money/ledger.json")).expect("json");
+    assert_eq!(ledger["schema"], "centraid.money.v1");
+    assert_eq!(ledger["accounts"].as_array().map(Vec::len), Some(1));
+    assert_eq!(ledger["transactions"].as_array().map(Vec::len), Some(1));
     assert_eq!(
         String::from_utf8_lossy(find(&entries, "Left out.txt")),
         "These originals could not be included in this archive.\n\nPhotos/2025/2025-07-02 100000.jpg (not on this phone)\n"
@@ -429,7 +435,7 @@ fn the_export_reads_no_locker_table() {
 fn an_empty_vault_still_makes_an_archive_and_a_second_export_replaces_the_first() {
     let w = World::new();
     let (first, entries) = w.all();
-    assert_eq!(first["count"], 7);
+    assert_eq!(first["count"], 8);
     assert!(entries.iter().any(|(name, _)| name == "README.txt"));
     let (second, _) = w.all();
     assert_eq!(first["path"], second["path"]);
@@ -499,4 +505,247 @@ fn a_notes_image_whose_bytes_are_gone_is_named_not_dropped() {
         find(&entries, "Left out.txt"),
         b"Notes/Trip.assets/view.png"
     ));
+}
+
+#[test]
+fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and_tasks() {
+    let w = World::new();
+
+    // Money: category, budget, checkpoint, rule, split, and transfer.
+    let acct1 = w.id(
+        "account.add",
+        json!({ "title": "Checking", "type": "checking", "currency": "USD" }),
+    );
+    let acct2 = w.id(
+        "account.add",
+        json!({ "title": "Savings", "type": "savings", "currency": "USD" }),
+    );
+    w.ok(
+        "checkpoint.record",
+        json!({ "account_id": &acct1, "day": "2026-03-01", "balance_minor": 100_000 }),
+    );
+    w.ok(
+        "budget.set",
+        json!({ "month": "2026-03", "category_id": "category:food.groceries", "amount_minor": 50_000, "carry": true }),
+    );
+    w.ok(
+        "rule.add",
+        json!({ "match": "contains", "text": "market", "category_id": "category:food.groceries" }),
+    );
+    w.ok(
+        "txn.add",
+        json!({
+            "account_id": &acct1,
+            "posted_on": "2026-03-02",
+            "amount_minor": -2500,
+            "title": "Green Market",
+            "splits": [
+                { "category_id": "category:food.groceries", "amount_minor": -2000 },
+                { "category_id": "category:food", "amount_minor": -500 }
+            ]
+        }),
+    );
+    let outflow = w.id(
+        "txn.add",
+        json!({
+            "account_id": &acct1,
+            "posted_on": "2026-03-03",
+            "amount_minor": -10_000,
+            "title": "Transfer out"
+        }),
+    );
+    let inflow = w.id(
+        "txn.add",
+        json!({
+            "account_id": &acct2,
+            "posted_on": "2026-03-03",
+            "amount_minor": 10_000,
+            "title": "Transfer in"
+        }),
+    );
+    w.ok(
+        "txn.link_transfer",
+        json!({ "id": &outflow, "other_id": &inflow }),
+    );
+
+    // Photos: Live Photo motion clip (`motion_blob`) + RAW+JPEG companion (`companion_blob`).
+    let live_still = b"live-still-heic";
+    let live_motion = b"live-motion-mov";
+    let live_still_hash = w.stage(live_still);
+    let live_motion_hash = w.stage(live_motion);
+    w.ok(
+        "photo.add",
+        json!({
+            "blob": live_still_hash,
+            "media_type": "image/heic",
+            "motion_blob": live_motion_hash,
+            "motion_duration_s": 1.5,
+            "taken_at": "2025-08-01T12:00:00.000Z",
+            "offset_min": 0
+        }),
+    );
+    let raw_bytes = b"raw-dng-bytes";
+    let jpeg_companion = b"jpeg-companion-bytes";
+    let raw_hash = w.stage(raw_bytes);
+    let jpeg_hash = w.stage(jpeg_companion);
+    w.ok(
+        "photo.add",
+        json!({
+            "blob": raw_hash,
+            "media_type": "image/x-adobe-dng",
+            "companion_blob": jpeg_hash,
+            "companion_media_type": "image/jpeg",
+            "taken_at": "2025-08-02T12:00:00.000Z",
+            "offset_min": 0
+        }),
+    );
+
+    // People: department, notes, and extra org with department.
+    let person_id = w.id(
+        "person.add",
+        json!({
+            "title": "Nadia Lin",
+            "org": "Helios",
+            "department": "Optics",
+            "role": "Lead",
+            "notes": "Works on lenses"
+        }),
+    );
+    w.ok(
+        "person.add_org",
+        json!({
+            "id": &person_id,
+            "org": "Photonics Guild",
+            "department": "Standards",
+            "role": "Chair"
+        }),
+    );
+
+    // Events: conference_url + lat/lon on event and on an occurrence override.
+    let series_id = w.id(
+        "event.propose",
+        json!({
+            "title": "Optics Sync",
+            "starts": "2026-04-06T09:00",
+            "ends": "2026-04-06T10:00",
+            "zone": "UTC",
+            "rule": "FREQ=WEEKLY",
+            "conference_url": "https://meet.example.test/sync",
+            "lat": 37.7749,
+            "lon": -122.4194
+        }),
+    );
+    w.ok(
+        "event.edit_occurrence",
+        json!({
+            "id": &series_id,
+            "original_start": "2026-04-13T09:00:00",
+            "action": "override",
+            "conference_url": "https://meet.example.test/override",
+            "lat": 48.8566,
+            "lon": 2.3522
+        }),
+    );
+
+    // Tasks: location_name, lat, lon, radius_m, proximity.
+    w.ok(
+        "task.add",
+        json!({
+            "title": "Pick up film",
+            "location_name": "Corner Lab",
+            "location_lat": 51.5074,
+            "location_lon": -0.1278,
+            "location_radius_m": 150.0,
+            "location_proximity": "enter"
+        }),
+    );
+
+    let (out, entries) = w.all();
+    assert_eq!(out["missing"], 0);
+
+    // Verify Money/ledger.json completeness.
+    let ledger: Value = serde_json::from_slice(find(&entries, "Money/ledger.json")).expect("json");
+    assert_eq!(ledger["schema"], "centraid.money.v1");
+    assert_eq!(ledger["accounts"].as_array().map(Vec::len), Some(2));
+    assert_eq!(ledger["budgets"].as_array().map(Vec::len), Some(1));
+    assert_eq!(ledger["checkpoints"].as_array().map(Vec::len), Some(1));
+    assert_eq!(ledger["rules"].as_array().map(Vec::len), Some(1));
+    assert_eq!(ledger["transfers"].as_array().map(Vec::len), Some(1));
+    assert!(
+        ledger["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["splits"].as_array().map(Vec::len) == Some(2))
+    );
+
+    // Verify Live Photo motion clip and RAW+JPEG companion in Photos/.
+    assert_eq!(
+        find(&entries, "Photos/2025/2025-08-01 120000.heic"),
+        live_still
+    );
+    assert_eq!(
+        find(&entries, "Photos/2025/2025-08-01 120000.mov"),
+        live_motion
+    );
+    assert_eq!(
+        find(&entries, "Photos/2025/2025-08-02 120000.dng"),
+        raw_bytes
+    );
+    assert_eq!(
+        find(&entries, "Photos/2025/2025-08-02 120000.jpg"),
+        jpeg_companion
+    );
+    let (_, photo_zip_entries) = {
+        let zip_out = w.ok("photo.export_zip", json!({}));
+        let bytes = std::fs::read(zip_out["path"].as_str().unwrap()).unwrap();
+        (zip_out, stored_entries(&bytes).unwrap())
+    };
+    assert_eq!(
+        find(&photo_zip_entries, "2025/2025-08-01 120000.mov"),
+        live_motion
+    );
+    assert_eq!(
+        find(&photo_zip_entries, "2025/2025-08-02 120000.jpg"),
+        jpeg_companion
+    );
+
+    // Verify People vCard and CSV preserve department, notes, and extra orgs.
+    let vcf = String::from_utf8_lossy(find(&entries, "People/people.vcf")).replace("\r\n ", "");
+    assert!(vcf.contains("ORG:Helios;Optics"), "{vcf}");
+    assert!(vcf.contains("NOTE:Works on lenses"), "{vcf}");
+    assert!(vcf.contains("ORG:Photonics Guild;Standards;Chair"), "{vcf}");
+    let csv = String::from_utf8(w.content("person.export_csv", json!({}))).expect("utf-8");
+    assert!(csv.contains("Department,Notes,Extra organizations"), "{csv}");
+    assert!(csv.contains("Optics"), "{csv}");
+    assert!(csv.contains("Works on lenses"), "{csv}");
+    assert!(csv.contains("Photonics Guild; Standards; Chair"), "{csv}");
+
+    // Verify Calendar ICS preserves GEO and X-CENTRAID-CONFERENCE-URL on event + override.
+    let cal = String::from_utf8_lossy(find(&entries, "Calendar/calendar.ics")).replace("\r\n ", "");
+    assert!(cal.contains("GEO:37.7749;-122.4194"), "{cal}");
+    assert!(
+        cal.contains("X-CENTRAID-CONFERENCE-URL:https://meet.example.test/sync"),
+        "{cal}"
+    );
+    assert!(cal.contains("GEO:48.8566;2.3522"), "{cal}");
+    assert!(
+        cal.contains("X-CENTRAID-CONFERENCE-URL:https://meet.example.test/override"),
+        "{cal}"
+    );
+
+    // Verify Reminders ICS preserves structured location and X-CENTRAID-LOCATION-*.
+    let rem =
+        String::from_utf8_lossy(find(&entries, "Reminders/reminders.ics")).replace("\r\n ", "");
+    assert!(rem.contains("X-CENTRAID-LOCATION-NAME:Corner Lab"), "{rem}");
+    assert!(rem.contains("X-CENTRAID-LOCATION-LAT:51.5074"), "{rem}");
+    assert!(rem.contains("X-CENTRAID-LOCATION-LON:-0.1278"), "{rem}");
+    assert!(rem.contains("X-CENTRAID-LOCATION-RADIUS-M:150"), "{rem}");
+    assert!(rem.contains("X-CENTRAID-LOCATION-PROXIMITY:enter"), "{rem}");
+    assert!(
+        rem.contains(
+            "X-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-APPLE-RADIUS=150;X-TITLE=\"Corner Lab\":geo:51.5074,-0.1278"
+        ),
+        "{rem}"
+    );
 }

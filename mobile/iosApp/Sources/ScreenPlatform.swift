@@ -2,6 +2,7 @@ import Foundation
 import LocalAuthentication
 
 #if os(iOS)
+import PDFKit
 import UIKit
 import UniformTypeIdentifiers
 @preconcurrency import PhotosUI
@@ -348,6 +349,16 @@ enum FilePerformer {
         }
     }
 
+    static func combinedScanPDF(images: [UIImage]) -> Data? {
+        guard !images.isEmpty else { return nil }
+        let document = PDFDocument()
+        for (index, image) in images.enumerated() {
+            guard let page = PDFPage(image: image) else { return nil }
+            document.insert(page, at: index)
+        }
+        return document.dataRepresentation()
+    }
+
     @MainActor
     private final class DocumentScannerHolder: NSObject, @MainActor VNDocumentCameraViewControllerDelegate {
         let done: (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void
@@ -361,23 +372,24 @@ enum FilePerformer {
             controller.dismiss(animated: true) { self.finish(.failure(.reason(EffectReason.failed))) }
         }
         func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
+            guard scan.pageCount > 0 else {
+                controller.dismiss(animated: true) { self.finish(.failure(.reason(EffectReason.cancelled))) }
+                return
+            }
             do {
+                let images = (0..<scan.pageCount).map { scan.imageOfPage(at: $0) }
+                guard let data = FilePerformer.combinedScanPDF(images: images) else { throw CocoaError(.fileWriteUnknown) }
                 let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-scans", isDirectory: true)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                var items: [Centraid_Core_V1_ShellPickedItem] = []
-                for index in 0..<scan.pageCount {
-                    guard let data = scan.imageOfPage(at: index).jpegData(compressionQuality: 0.9) else { throw CocoaError(.fileWriteUnknown) }
-                    let destination = directory.appendingPathComponent("\(UUID().uuidString).jpg")
-                    try data.write(to: destination, options: .atomic)
-                    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: destination.path)
-                    var item = Centraid_Core_V1_ShellPickedItem()
-                    item.path = destination.path
-                    item.name = "\(KitWords.PHOTO_KIND_SCAN) \(index + 1).jpg"
-                    item.mediaType = "image/jpeg"
-                    item.size = UInt64(data.count)
-                    items.append(item)
-                }
-                controller.dismiss(animated: true) { self.finish(.success(items)) }
+                let destination = directory.appendingPathComponent("\(UUID().uuidString).pdf")
+                try data.write(to: destination, options: .atomic)
+                try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: destination.path)
+                var item = Centraid_Core_V1_ShellPickedItem()
+                item.path = destination.path
+                item.name = KitWords.DOC_SCAN_DEFAULT_FILENAME
+                item.mediaType = "application/pdf"
+                item.size = UInt64(data.count)
+                controller.dismiss(animated: true) { self.finish(.success([item])) }
             } catch { controller.dismiss(animated: true) { self.finish(.failure(.reason(EffectReason.unwritable))) } }
         }
     }

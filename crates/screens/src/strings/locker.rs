@@ -55,6 +55,7 @@ catalog! {
 
     plain filter_compromised = ("Compromised", "Compromised");
     plain chip_compromised = ("Compromised", "Compromised");
+    plain chip_reprompt = ("Ask before showing", "Ask before showing");
     plain chip_starred = ("Starred", "Starred");
 
     plain item_add = ("Add item", "Add item");
@@ -81,6 +82,15 @@ catalog! {
     plain item_field_label = ("Field label", "Field label");
     plain item_field_value = ("Value", "Value");
     plain item_field_kind = ("Field kind", "Field kind");
+    plain item_field_match_mode = ("Website matching", "Website matching");
+    plain match_mode_default = ("Default (domain)", "Default (domain)");
+    plain match_mode_domain = ("Domain", "Domain");
+    plain match_mode_host = ("Exact host", "Exact host");
+    plain match_mode_starts_with = ("Starts with", "Starts with");
+    plain match_mode_exact = ("Exact", "Exact");
+    plain match_mode_regex = ("Regular expression", "Regular expression");
+    plain match_mode_never = ("Never", "Never");
+    plain item_url_match_label = ("{label} · {mode}", "{label} · {mode}");
     plain item_field_saved = ("Field saved", "Field saved");
     plain item_field_remove = ("Remove field", "Remove field");
     plain item_field_removed = ("Field removed", "Field removed");
@@ -114,6 +124,8 @@ catalog! {
     plain editor_notes = ("Notes", "Notes");
     plain editor_tags_hint = ("Separate tags with commas.", "Separate tags with commas.");
     plain editor_compromised = ("Mark as compromised", "Mark as compromised");
+    plain editor_reprompt = ("Ask before showing", "Ask before showing");
+    plain reprompt_reason = ("Confirm it's you to view or copy this item.", "Confirm it's you to view or copy this item.");
     plain code_label = ("Verification code", "Verification code");
     plain code_copy = ("Copy", "Copy");
     plain code_said = ("{label} {digits}, {seconds} seconds left", "{label} {digits}, {seconds} seconds left");

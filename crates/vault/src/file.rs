@@ -103,19 +103,15 @@ fn climb_and_record_write(
     connection.pragma_update(None, "foreign_keys", "OFF")?;
     let climbed = crate::migrations::run_rungs(connection, ladder, found);
     let broken = match &climbed {
-        Ok(_) => connection
-            .prepare("PRAGMA foreign_key_check")?
-            .query([])?
-            .next()?
-            .is_some(),
-        Err(_) => false,
+        Ok(_) => crate::migrations::first_foreign_key_violation(connection)?,
+        Err(_) => None,
     };
     let fk_on = connection.pragma_update(None, "foreign_keys", "ON");
     let reached = climbed?;
     fk_on?;
-    if broken {
+    if let Some(violation) = broken {
         return Err(VaultError::Invariant {
-            context: "a migration left rows that break a foreign key".to_owned(),
+            context: format!("a migration left rows that break a foreign key ({violation})"),
         });
     }
     if found > 0 && reached > found {
@@ -717,6 +713,55 @@ impl Vault {
         vault.attach_index()?;
         remove_pre_migration_copies(vault.path());
         Ok(vault)
+    }
+
+    /// Lightweight read-only shelf probe: verifies the SQLite header, Centraid `application_id`,
+    /// schema `user_version`, and `vault.self_id` without running `quick_check`, migrations,
+    /// index attachment, or `PRAGMA optimize`.
+    ///
+    /// # Errors
+    /// Returns [`VaultError::Damaged`] if the file header or `vault` root is corrupt, or other
+    /// opener refusals (`NotAVault`, `EarlierModel`, `DowngradeRefused`).
+    pub fn probe_shelf_entry(path: impl AsRef<Path>) -> Result<Option<String>> {
+        let path = path.as_ref().to_path_buf();
+        if !path.exists() {
+            return Err(VaultError::Missing { path });
+        }
+        let connection = Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let application_id: i64 = connection
+            .query_row("PRAGMA application_id", [], |row| row.get(0))
+            .map_err(VaultError::from)?;
+        if application_id == EARLIER_APPLICATION_ID {
+            return Err(VaultError::EarlierModel { path });
+        }
+        if application_id != APPLICATION_ID {
+            return Err(VaultError::NotAVault {
+                path,
+                found: application_id,
+                expected: APPLICATION_ID,
+            });
+        }
+        let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if found > head_version() {
+            return Err(VaultError::DowngradeRefused {
+                path,
+                found,
+                expected: head_version(),
+            });
+        }
+        if found == 0 {
+            return Ok(None);
+        }
+        let self_id: Option<String> = connection
+            .query_row("SELECT self_id FROM vault WHERE id = 1", [], |row| {
+                crate::id::get_id(row, 0)
+            })
+            .optional()
+            .map_err(VaultError::from)?;
+        Ok(self_id)
     }
 
     /// ATTACH THE INDEX FILE (#1214, A15), `<stem>.index.db`, as schema `ix`: the search indexes, the

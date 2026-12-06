@@ -203,18 +203,56 @@ fn run_rungs_inner(connection: &Connection, ladder: &[Migration], from: i64) -> 
     Ok(at)
 }
 
-fn first_foreign_key_violation(connection: &Connection) -> Result<Option<String>> {
+pub(crate) fn first_foreign_key_violation(connection: &Connection) -> Result<Option<String>> {
     let mut statement = connection.prepare("PRAGMA foreign_key_check")?;
     let mut rows = statement.query([])?;
     let Some(row) = rows.next()? else {
         return Ok(None);
     };
     let table: String = row.get(0)?;
-    let rowid: i64 = row.get(1)?;
+    let rowid: Option<i64> = row.get(1)?;
     let parent: String = row.get(2)?;
     let fkid: i64 = row.get(3)?;
+    drop(rows);
+    drop(statement);
+
+    let mut columns = Vec::new();
+    let fk_sql = format!("PRAGMA foreign_key_list({})", crate::log::quoted(&table));
+    if let Ok(mut fk_stmt) = connection.prepare(&fk_sql)
+        && let Ok(fk_rows) = fk_stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
+        })
+    {
+        let mut matched: Vec<(i64, String, Option<String>)> = fk_rows
+            .filter_map(std::result::Result::ok)
+            .filter(|(id, _, _, _)| *id == fkid)
+            .map(|(_, seq, from, to)| (seq, from, to))
+            .collect();
+        matched.sort_by_key(|(seq, _, _)| *seq);
+        for (_, from, to) in matched {
+            match to {
+                Some(to) => columns.push(format!("{from} -> {parent}.{to}")),
+                None => columns.push(from),
+            }
+        }
+    }
+
+    let row_desc = match rowid {
+        Some(id) => format!("rowid {id}"),
+        None => "without rowid".to_owned(),
+    };
+    let col_desc = if columns.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", columns.join(", "))
+    };
     Ok(Some(format!(
-        "table `{table}` rowid {rowid} -> `{parent}` fk #{fkid}"
+        "table `{table}` {row_desc} -> `{parent}` fk #{fkid}{col_desc}"
     )))
 }
 

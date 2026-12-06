@@ -62,6 +62,7 @@ pub mod health_portable;
 pub mod history;
 pub mod ical;
 pub mod locker;
+pub mod locker_portable;
 pub mod measurement;
 pub mod mention;
 pub mod money;

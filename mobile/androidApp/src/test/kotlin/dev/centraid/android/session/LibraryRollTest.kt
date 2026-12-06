@@ -144,4 +144,46 @@ class LibraryRollTest {
         assertTrue(bounds.outHeight <= 360)
         assertTrue(original.isRecycled)
     }
+
+    @Test
+    fun motionXmpAndBurstAndRawJpegCompanionsAreParsedCleanly() {
+        val xmp = """
+            <x:xmpmeta xmlns:GCamera="http://ns.google.com/photos/1.0/camera/">
+              <rdf:RDF>
+                <rdf:Description GCamera:MicroVideo="1" GCamera:MicroVideoOffset="12345" GCamera:MicroVideoPresentationTimestampUs="1500000" />
+              </rdf:RDF>
+            </x:xmpmeta>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val parsed = LibraryRoll.parseMotionXmp(xmp)
+        assertNotNull(parsed)
+        assertEquals(12345L, parsed!!.lengthBytes)
+        assertEquals(1.5, parsed.durationSeconds ?: 0.0, 0.001)
+        assertEquals(10_000L - 12_345L, (LibraryRoll.motionRangeInChannel(20_000L, parsed)?.first ?: 0L) - 10_000L + 12_345L)
+        val range = LibraryRoll.motionRangeInChannel(20_000L, parsed)
+        assertEquals(7655L, range?.first)
+        assertEquals(12345L, range?.second)
+
+        assertEquals("20250701_100000", LibraryRoll.extractBurstId("20250701_100000_BURST003.jpg"))
+        assertEquals("IMG_4242", LibraryRoll.extractBurstId("IMG_4242_BURST01.HEIC"))
+
+        val jpeg = RollAssetRecord(
+            after = "1", video = false, byteSize = 2000, title = "PXL_100.jpg",
+            capturedAt = "2025-07-01T10:00:00Z", offsetMinutes = 0, captureGroup = "",
+            changedInPlace = false, ref = "image:1", width = 4000, height = 3000,
+            durationSeconds = 0.0, latitude = null, longitude = null,
+            mediaType = "image/jpeg", versionToken = "v:1", relativePath = "DCIM/Camera/",
+        )
+        val dng = RollAssetRecord(
+            after = "2", video = false, byteSize = 18_000, title = "PXL_100.dng",
+            capturedAt = "2025-07-01T10:00:00Z", offsetMinutes = 0, captureGroup = "",
+            changedInPlace = false, ref = "image:2", width = 4000, height = 3000,
+            durationSeconds = 0.0, latitude = null, longitude = null,
+            mediaType = "image/x-adobe-dng", versionToken = "v:2", relativePath = "DCIM/Camera/",
+        )
+        val paired = LibraryRoll.pairRawCompanions(listOf(dng, jpeg))
+        assertEquals(1, paired.size)
+        assertEquals("image:1", paired[0].ref)
+        assertEquals("image:2", paired[0].companionRef)
+        assertEquals(18_000L, paired[0].companionByteSize)
+    }
 }

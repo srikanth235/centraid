@@ -1349,3 +1349,82 @@ fn a_list_renames_in_its_own_sheet() {
         .unwrap();
     assert_eq!(list.title, "Family");
 }
+
+#[test]
+fn person_detail_and_form_surface_tier2_fields_and_multi_org() {
+    const TIER2_ID: &str = "01900000-0000-7000-8000-0000000000a2";
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+    cmd(
+        &handle,
+        "person.add",
+        json!({
+            "id": TIER2_ID,
+            "title": "Dr. Ada Maria Lindell, PhD",
+            "prefix": "Dr.",
+            "middle": "Maria",
+            "suffix": "PhD",
+            "org": "Brightwater",
+            "department": "Platform",
+            "notes": "Met at the Brighton systems summit."
+        }),
+        "seed-ada-tier2",
+    );
+
+    let detail = open(&handle, &format!("person/{TIER2_ID}"), "home", true);
+    let rendered = snapshot::render(detail.room.as_ref().unwrap());
+    assert!(
+        rendered.contains("Dr. Ada Maria Lindell, PhD"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("Platform · Brightwater"), "{rendered}");
+    assert!(
+        rendered.contains("Met at the Brighton systems summit."),
+        "{rendered}"
+    );
+
+    let form = open(&handle, &format!("person/{TIER2_ID}/edit"), "home", true);
+    let form_text = snapshot::render(form.room.as_ref().unwrap());
+    assert!(
+        form_text.contains("#field/more \"More details\" on"),
+        "tier-2 fields expand #field/more automatically:\n{form_text}"
+    );
+    for field in [
+        "#field/prefix",
+        "#field/middle",
+        "#field/suffix",
+        "#field/department",
+        "#field/notes",
+    ] {
+        assert!(form_text.contains(field), "missing {field} in:\n{form_text}");
+    }
+    send(
+        &handle,
+        form.instance,
+        text_change("field/department", 1, "Research"),
+    );
+    send(
+        &handle,
+        form.instance,
+        text_change("field/notes", 2, "Keynote speaker."),
+    );
+    let saved = send(&handle, form.instance, tap("form/save")).remove(0);
+    assert!(
+        !saved.room.as_ref().unwrap().status_line.as_ref().unwrap().refused
+    );
+
+    let updated = Reader::open(handle.path())
+        .unwrap()
+        .run(&people_reads::BY_ID, &Args::new().text("id", TIER2_ID))
+        .unwrap()
+        .rows
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(updated.department.as_deref(), Some("Research"));
+    assert_eq!(updated.notes.as_deref(), Some("Keynote speaker."));
+    assert_eq!(updated.prefix.as_deref(), Some("Dr."));
+    assert_eq!(updated.middle.as_deref(), Some("Maria"));
+    assert_eq!(updated.suffix.as_deref(), Some("PhD"));
+}

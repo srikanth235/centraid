@@ -3277,3 +3277,83 @@ fn a_budget_row_tap_opens_the_budget_and_leaves_carry_over_alone() {
         "{text}"
     );
 }
+
+#[test]
+fn txn_form_and_detail_surface_check_number_and_value_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+
+    let new_form = open(&handle, "money/new", "money", false);
+    let drawn = snapshot::render(new_form.room.as_ref().unwrap());
+    assert!(drawn.contains("#field/check_number"), "{drawn}");
+    assert!(drawn.contains("#field/value_date"), "{drawn}");
+
+    send(&handle, new_form.instance, int_change("field/amount", 1, 5000));
+    send(
+        &handle,
+        new_form.instance,
+        text_change("field/title", 2, "City Water"),
+    );
+    send(
+        &handle,
+        new_form.instance,
+        text_change("field/check_number", 3, "1042"),
+    );
+    send(
+        &handle,
+        new_form.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/value_date".to_owned(),
+            seq: 4,
+            value: Some(wire::room_change::Value::Moment("2026-11-28".to_owned())),
+        }),
+    );
+    let saved = send(&handle, new_form.instance, tap("form/save"));
+    let _ = saved;
+
+    let created = Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &money_reads::TXN_BY_ACCOUNT,
+            &Args::new().text("account", CHECKING_ID),
+        )
+        .unwrap()
+        .rows
+        .into_iter()
+        .find(|row| row.title == "City Water")
+        .expect("saved transaction");
+    let detail = open(
+        &handle,
+        &format!("money/txn/{}", created.id),
+        "money",
+        false,
+    );
+    let detail_text = snapshot::render(detail.room.as_ref().unwrap());
+    assert!(
+        detail_text.contains("fact \"Check number\" \"1042\""),
+        "{detail_text}"
+    );
+    assert!(
+        detail_text.contains("fact \"Value date\" \"Sat 28 Nov\"")
+            || detail_text.contains("fact \"Value date\" \"28 Nov\""),
+        "{detail_text}"
+    );
+
+    let edit = open(
+        &handle,
+        &format!("money/txn/{TXN_GROCERY_ID}/edit"),
+        "money",
+        false,
+    );
+    send(
+        &handle,
+        edit.instance,
+        text_change("field/check_number", 1, "999"),
+    );
+    send(&handle, edit.instance, tap("form/save"));
+    assert_eq!(
+        txn_row(&handle, TXN_GROCERY_ID).check_number.as_deref(),
+        Some("999")
+    );
+}
