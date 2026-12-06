@@ -37,11 +37,8 @@ fn count(vault: &Vault, table: &str) -> usize {
         .expect("reads")
 }
 
-#[test]
-fn the_world_has_what_its_boards_draw_and_opens() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let path = seeded(dir.path(), "2026-11-04");
-    let vault = Vault::open(&path).expect("the seeded vault opens");
+fn the_world_has_what_its_boards_draw_and_opens(path: &Path) {
+    let vault = Vault::open(path).expect("the seeded vault opens");
 
     for (table, at_least) in [
         ("person", 20),
@@ -64,11 +61,10 @@ fn the_world_has_what_its_boards_draw_and_opens() {
     }
 }
 
-#[test]
-fn every_person_but_the_owner_and_the_duplicate_contact_has_a_birthday_and_the_world_is_invented() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let path = seeded(dir.path(), "2026-11-04");
-    let vault = Vault::open(&path).expect("opens");
+fn every_person_but_the_owner_and_the_duplicate_contact_has_a_birthday_and_the_world_is_invented(
+    path: &Path,
+) {
+    let vault = Vault::open(path).expect("opens");
     let without = vault
         .read(|connection| Ok(testdoor::people_without_birthday(connection)))
         .expect("reads");
@@ -101,11 +97,8 @@ fn the_world_moves_with_the_day_it_is_seeded() {
     assert!(starts.iter().all(|s| s.as_str() >= "2027-"), "{starts:?}");
 }
 
-#[test]
-fn every_locker_secret_opens_under_the_demo_key_and_not_the_seeders() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let path = seeded(dir.path(), "2026-11-04");
-    let vault = Vault::open(&path).expect("opens");
+fn every_locker_secret_opens_under_the_demo_key_and_not_the_seeders(path: &Path) {
+    let vault = Vault::open(path).expect("opens");
     let seed = RecoveryPhrase::parse(DEMO_WORDS)
         .expect("the demo words parse")
         .seed();
@@ -135,12 +128,9 @@ fn the_demo_words_are_twenty_four() {
     );
 }
 
-#[test]
-fn every_photograph_has_bytes_where_the_apps_own_store_looks() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let path = seeded(dir.path(), "2026-11-04");
-    let store = ByteStore::open(dir.path().join("vault.bytes")).expect("the app's store opens");
-    let vault = Vault::open(&path)
+fn every_photograph_has_bytes_where_the_apps_own_store_looks(dir: &Path) {
+    let store = ByteStore::open(dir.join("vault.bytes")).expect("the app's store opens");
+    let vault = Vault::open(dir.join("vault.db"))
         .expect("opens")
         .with_blobs(Box::new(ContentBytes::new(store)));
     let photos = vault
@@ -155,4 +145,16 @@ fn every_photograph_has_bytes_where_the_apps_own_store_looks() {
         assert!(found.exists(), "{}", found.display());
         assert!(location.embeddable && location.media_type.starts_with("image/"));
     }
+}
+
+#[test]
+fn the_world_seeded_on_the_boards_day_is_complete_invented_and_opens() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = seeded(dir.path(), "2026-11-04");
+    the_world_has_what_its_boards_draw_and_opens(&path);
+    every_person_but_the_owner_and_the_duplicate_contact_has_a_birthday_and_the_world_is_invented(
+        &path,
+    );
+    every_locker_secret_opens_under_the_demo_key_and_not_the_seeders(&path);
+    every_photograph_has_bytes_where_the_apps_own_store_looks(dir.path());
 }

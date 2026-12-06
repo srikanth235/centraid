@@ -31,7 +31,7 @@ Profiles share the common checks without repeating focused test suites in a full
 | --- | --- | --- |
 | `local` | `fmt`, `clippy`, narrowed `test`, `rules`, `doc-links`, `restore-drill`, `registry`, `prompt-injection`, `model-record` | edit loop |
 | `pr` | `fmt`, `clippy`, full workspace `test` and doctests, `rules`, `doc-links`, `buf`, `deny`, `ci-policy`, `sites`, `design`, `design-render`, `fault-door` | every PR and push to main |
-| `nightly` | `pr` plus `release-build` and `backup-volume` | nightly workflow; `release-build` also on `main` pushes (`--profile nightly --lane release-build`) |
+| `nightly` | `pr` plus `release-build`, `backup-volume` and `backup-sim` | nightly workflow; `release-build` also on `main` pushes (`--profile nightly --lane release-build`) |
 | `mobile-jvm` | builds FFI, shared Kotlin JVM tests, design drift | nightly and on demand |
 
 The full workspace test covers the focused local suites once. Adapter bytes are verified before the test step. `release-build` (`nightly` only, and a `main`-push step of `gate.yml`) builds `centraid-core-ffi` and checks linked outputs for debug-only loaders.

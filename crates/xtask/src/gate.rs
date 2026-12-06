@@ -115,6 +115,7 @@ pub fn steps(profile: Profile) -> Vec<Step> {
     if profile == Profile::Nightly {
         selected.push(step("release-build", run_release_build));
         selected.push(step("backup-volume", run_backup_volume));
+        selected.push(step("backup-sim", run_backup_sim));
     }
     selected
 }
@@ -481,6 +482,23 @@ fn run_backup_volume(ctx: &Ctx) -> Result<Outcome> {
             "--",
             "--ignored",
             "--test-threads=1",
+        ],
+    )
+}
+
+fn run_backup_sim(ctx: &Ctx) -> Result<Outcome> {
+    process(
+        ctx,
+        "backup-sim",
+        "cargo",
+        &[
+            "test",
+            "-p",
+            "centraid-vault",
+            "--test",
+            "backup_sim",
+            "--",
+            "--ignored",
         ],
     )
 }
@@ -1820,6 +1838,18 @@ INSTALL
                     profile.name()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn backup_sim_selects_only_the_nightly_step() {
+        let selected = select(Profile::Nightly, Some("backup-sim")).expect("sim lane");
+        assert_eq!(
+            selected.iter().map(|step| step.name).collect::<Vec<_>>(),
+            ["backup-sim"]
+        );
+        for profile in [Profile::Local, Profile::Pr, Profile::MobileJvm] {
+            assert!(select(profile, Some("backup-sim")).is_err());
         }
     }
 
