@@ -1822,6 +1822,44 @@ pub const ACTIONS: &[ActionDecl] = &[
     .hand(Handoff::Open),
     act(
         "person",
+        "add_org",
+        "person.add_org",
+        &[
+            req("id", Ty::Text),
+            req("org", Ty::Text),
+            opt("org_id", Ty::Text),
+            opt("position", Ty::Num),
+            opt("role", Ty::NullableText),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
+        "person",
+        "edit_org",
+        "person.edit_org",
+        &[
+            opt("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+            opt("org", Ty::Text),
+            req("org_id", Ty::Text),
+            opt("position", Ty::Num),
+            opt("role", Ty::NullableText),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
+        "person",
+        "remove_org",
+        "person.remove_org",
+        &[
+            opt("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+            req("org_id", Ty::Text),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
+        "person",
         "reorder_contact_points",
         "person.reorder_contact_points",
         &[req("id", Ty::Text), req("order", Ty::List)],

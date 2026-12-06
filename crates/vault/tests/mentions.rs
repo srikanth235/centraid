@@ -57,7 +57,7 @@ fn every_text_field_compiles_its_wikilinks() {
     assert_eq!(rows(&w, &event)[0].1, "Ana");
     assert_eq!(rows(&w, &event)[0].2.as_deref(), Some(ana.as_str()));
 
-    let key = "2026-03-09T18:00:00.000Z";
+    let key = "2026-03-09T19:00:00";
     w.ok(
         "event.edit_occurrence",
         json!({ "id": &event, "original_start": key, "action": "override",
@@ -241,7 +241,7 @@ fn removing_a_mention_writes_the_title_back_in_whichever_field_holds_it() {
         ),
         "id",
     );
-    let key = "2026-03-09T18:00:00.000Z";
+    let key = "2026-03-09T19:00:00";
     w.ok(
         "event.edit_occurrence",
         json!({ "id": &event, "original_start": key, "action": "override",
@@ -516,4 +516,34 @@ fn every_prose_field_of_an_item_takes_a_pin_in_its_own_slot() {
         .is_empty()
     );
     let _ = first;
+}
+
+#[test]
+fn hand_typed_wikilink_is_pinned_when_target_is_renamed_without_touching_note() {
+    let w = World::new("mention_pin_on_rename");
+    let alex = person(&w, "Alex");
+    let note = id_of(
+        &w.ok(
+            "note.create",
+            json!({ "title": "Meetup", "body": "Met with [[Alex]] today" }),
+        ),
+        "id",
+    );
+    let updated_before: i64 = w.one("SELECT updated_at FROM entity WHERE id = ?1", &[&note]);
+    assert_eq!(rows(&w, &note)[0].2.as_deref(), Some(alex.as_str()));
+    assert_eq!(rows(&w, &note)[0].3, None);
+
+    w.ok("entity.retitle", json!({ "id": &alex, "title": "Alex Rivera" }));
+    let updated_after: i64 = w.one("SELECT updated_at FROM entity WHERE id = ?1", &[&note]);
+    assert_eq!(updated_before, updated_after, "rename must not rewrite note");
+    assert_eq!(rows(&w, &note)[0].2.as_deref(), Some(alex.as_str()));
+    assert_eq!(rows(&w, &note)[0].3.as_deref(), Some(alex.as_str()));
+
+    // Editing the note later still preserves the pin to `alex` for `[[Alex]]`.
+    w.ok(
+        "note.edit",
+        json!({ "id": &note, "body": "Met with [[Alex]] today for coffee" }),
+    );
+    assert_eq!(rows(&w, &note)[0].2.as_deref(), Some(alex.as_str()));
+    assert_eq!(rows(&w, &note)[0].3.as_deref(), Some(alex.as_str()));
 }

@@ -1156,6 +1156,7 @@ pub(crate) fn rename(ctx: &CommandCtx<'_, '_>, id: &str, title: &str) -> Result<
         if kind.as_deref() == Some(Kind::Note.as_str()) {
             crate::commands::note::sync_sort_title(ctx.connection(), id)?;
         }
+        crate::commands::mention::pin_on_rename(ctx, id)?;
         crate::commands::mention::resolve_waiting(ctx, id)?;
         let note: bool = ctx.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND teaching_starter = 1)",

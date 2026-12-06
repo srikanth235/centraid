@@ -42,6 +42,7 @@ pub struct CardDate {
 /// One card, read.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Card {
+    pub uid: Option<String>,
     pub name: String,
     pub given: Option<String>,
     pub family: Option<String>,
@@ -49,6 +50,9 @@ pub struct Card {
     pub nickname: Option<String>,
     pub org: Option<String>,
     pub role: Option<String>,
+    pub extra_orgs: Vec<(String, Option<String>)>,
+    pub note: Option<String>,
+    pub photo_base64: Option<(String, String)>,
     pub dates: Vec<CardDate>,
     pub points: Vec<Point>,
 }
@@ -316,6 +320,12 @@ pub fn parse(text: &str) -> Vec<Card> {
         match property.as_str() {
             "FN" => card.name = unescape(value).trim().to_owned(),
             "N" => structured = Some(split_unescaped(value, ';')),
+            "UID" => {
+                card.uid = Some(unescape(value).trim().to_owned()).filter(|u| !u.is_empty());
+            }
+            "NOTE" => {
+                card.note = Some(unescape(value).trim().to_owned()).filter(|n| !n.is_empty());
+            }
             "NICKNAME" => {
                 card.nickname = Some(unescape(value).trim().to_owned()).filter(|n| !n.is_empty());
             }
@@ -323,10 +333,17 @@ pub fn parse(text: &str) -> Vec<Card> {
                 card.role = Some(unescape(value).trim().to_owned()).filter(|role| !role.is_empty());
             }
             "ORG" => {
-                card.org = split_unescaped(value, ';')
+                if let Some(org_name) = split_unescaped(value, ';')
                     .into_iter()
                     .find(|part| !part.trim().is_empty())
-                    .map(|part| part.trim().to_owned());
+                    .map(|part| part.trim().to_owned())
+                {
+                    if card.org.is_none() {
+                        card.org = Some(org_name);
+                    } else {
+                        card.extra_orgs.push((org_name, None));
+                    }
+                }
             }
             "X-PHONETIC-FIRST-NAME" => sound.0 = Some(unescape(value).trim().to_owned()),
             "X-PHONETIC-LAST-NAME" => sound.1 = Some(unescape(value).trim().to_owned()),
@@ -415,6 +432,9 @@ fn fold(line: &str) -> String {
 #[must_use]
 pub fn write(card: &Card) -> String {
     let mut out = String::from("BEGIN:VCARD\r\nVERSION:3.0\r\n");
+    if let Some(uid) = &card.uid {
+        out.push_str(&fold(&format!("UID:{}", escape(uid))));
+    }
     out.push_str(&fold(&format!("FN:{}", escape(&card.name))));
     if card.given.is_some() || card.family.is_some() {
         out.push_str(&fold(&format!(
@@ -439,6 +459,20 @@ pub fn write(card: &Card) -> String {
     }
     if let Some(role) = &card.role {
         out.push_str(&fold(&format!("TITLE:{}", escape(role))));
+    }
+    for (org, role) in &card.extra_orgs {
+        let mut line = format!("ORG:{}", escape(org));
+        if let Some(r) = role.as_deref().filter(|s| !s.trim().is_empty()) {
+            line.push(';');
+            line.push_str(&escape(r));
+        }
+        out.push_str(&fold(&line));
+    }
+    if let Some(note) = &card.note {
+        out.push_str(&fold(&format!("NOTE:{}", escape(note))));
+    }
+    if let Some((kind, data)) = &card.photo_base64 {
+        out.push_str(&fold(&format!("PHOTO;ENCODING=b;TYPE={kind}:{data}")));
     }
     for date in &card.dates {
         let property = match date.kind {

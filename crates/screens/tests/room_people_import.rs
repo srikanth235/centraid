@@ -9,9 +9,9 @@ const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon aba
                      abandon abandon abandon abandon abandon abandon abandon abandon \
                      abandon abandon abandon abandon abandon abandon abandon art";
 const NOW: i64 = 1_795_687_200_000;
-const VCARD: &[u8] = b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Existing Contact\r\nTITLE:Designer\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nFN:Imported Contact\r\nN:Contact;Imported;;;\r\nEND:VCARD\r\n";
+const VCARD: &[u8] = b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Existing Contact\r\nEMAIL:existing@example.com\r\nTITLE:Designer\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nFN:Imported Contact\r\nN:Contact;Imported;;;\r\nEND:VCARD\r\n";
 const UPDATE_ONLY_VCARD: &[u8] =
-    b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Existing Contact\r\nTITLE:Researcher\r\nEND:VCARD\r\n";
+    b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Existing Contact\r\nEMAIL:existing@example.com\r\nTITLE:Researcher\r\nEND:VCARD\r\n";
 
 fn phone(dir: &std::path::Path) -> Handle {
     let seed = centraid_identity::RecoveryPhrase::parse(WORDS)
@@ -204,13 +204,25 @@ fn preview_vcard(handle: &Handle, instance: u64, bytes: &[u8]) -> wire::RoomResp
 fn staged_vcard_is_previewed_before_confirmed_import() {
     let dir = tempfile::tempdir().expect("temp directory");
     let handle = phone(dir.path());
-    handle
+    let seeded = handle
         .command(
             "person.add",
             &serde_json::json!({ "title": "Existing Contact" }),
             "seed-existing-contact",
         )
         .expect("existing contact is created for the merge fixture");
+    let existing_id = seeded.output["id"].as_str().expect("existing id");
+    handle
+        .command(
+            "person.save_contact_point",
+            &serde_json::json!({
+                "id": existing_id,
+                "kind": "email",
+                "value": "existing@example.com"
+            }),
+            "seed-existing-contact-email",
+        )
+        .expect("existing contact email");
     let opened = call(
         &handle,
         wire::room_request::Kind::Open(wire::RoomOpen {

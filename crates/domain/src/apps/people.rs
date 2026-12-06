@@ -159,6 +159,25 @@ impl Relation {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct PersonOrg {
+    pub id: String,
+    pub org: String,
+    pub role: Option<String>,
+    pub position: f64,
+}
+
+impl PersonOrg {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            org: row.get("org")?,
+            role: row.get("role")?,
+            position: row.get("position")?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeopleList {
     pub id: String,
@@ -593,6 +612,23 @@ pub const RELATIONS: Read<Relation> = read(
     Relation::of,
 );
 
+pub const ORGS: Read<PersonOrg> = read(
+    ReadDecl {
+        name: "people.orgs",
+        shape: Shape::BoundedChild,
+        sql: "SELECT id, org, role, position \
+              FROM person_org INDEXED BY person_org_by_person \
+              WHERE person_id = :person \
+              ORDER BY position ASC, id ASC LIMIT 51",
+        params: PERSON,
+        reads: &["person_org"],
+        across: &[],
+        bound: 50,
+        cursor: &[],
+    },
+    PersonOrg::of,
+);
+
 pub const LISTS: Read<PeopleList> = read(
     ReadDecl {
         name: "people.lists",
@@ -842,6 +878,7 @@ pub const READS: &[ReadDecl] = &[
     DATES.decl,
     DATE_REMINDERS.decl,
     RELATIONS.decl,
+    ORGS.decl,
     LISTS.decl,
     LIST_BY_ID.decl,
     LIST_MEMBERS.decl,

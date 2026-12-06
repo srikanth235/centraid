@@ -32,7 +32,7 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
     let (body, facets) = match kind {
         Kind::Person => (
             "SELECT met FROM person WHERE id=?1",
-            "SELECT given FROM person WHERE id=?1 UNION ALL SELECT family FROM person WHERE id=?1 UNION ALL SELECT nickname FROM person WHERE id=?1 UNION ALL SELECT phonetic FROM person WHERE id=?1 UNION ALL SELECT org FROM person WHERE id=?1 UNION ALL SELECT role FROM person WHERE id=?1 UNION ALL SELECT label FROM person_date WHERE person_id=?1 UNION ALL SELECT value FROM contact_point WHERE person_id=?1 UNION ALL SELECT label FROM contact_point WHERE person_id=?1 UNION ALL SELECT r.title FROM edge l JOIN entity r ON r.id=l.label_id AND r.deleted_at IS NULL WHERE l.from_id=?1 AND l.rel='related'",
+            "SELECT given FROM person WHERE id=?1 UNION ALL SELECT family FROM person WHERE id=?1 UNION ALL SELECT nickname FROM person WHERE id=?1 UNION ALL SELECT phonetic FROM person WHERE id=?1 UNION ALL SELECT org FROM person WHERE id=?1 UNION ALL SELECT role FROM person WHERE id=?1 UNION ALL SELECT org FROM person_org WHERE person_id=?1 UNION ALL SELECT role FROM person_org WHERE person_id=?1 UNION ALL SELECT label FROM person_date WHERE person_id=?1 UNION ALL SELECT value FROM contact_point WHERE person_id=?1 UNION ALL SELECT label FROM contact_point WHERE person_id=?1 UNION ALL SELECT r.title FROM edge l JOIN entity r ON r.id=l.label_id AND r.deleted_at IS NULL WHERE l.from_id=?1 AND l.rel='related'",
         ),
         Kind::Place => (
             "SELECT address FROM place WHERE id=?1",

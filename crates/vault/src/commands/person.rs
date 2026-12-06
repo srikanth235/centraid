@@ -30,14 +30,15 @@ use serde_json::{Value as Json, json};
 
 use crate::commands::contact_point::{self, reach_key};
 use crate::commands::edge::{self, Extras};
-use crate::commands::entity::{self, find, lookup_live, purge_one};
+use crate::commands::entity::{self, find, lookup_live, purge_one, with_rev};
 use crate::commands::follow::{self, Child, Gone, Match, SystemMap};
 use crate::commands::note::{self, Founding};
 use crate::commands::person_date;
 use crate::commands::person_portable::{self as portable, Card, CardDate, Point};
 use crate::commands::tag::ensure_concept;
 use crate::commands::{
-    CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk, arrival, reminder,
+    CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk, arrival,
+    deserialize_patch, reminder,
 };
 use crate::error::{Result, VaultError};
 use crate::links;
@@ -988,16 +989,13 @@ struct AddRelationshipInput {
     pet: Option<String>,
 }
 
-fn reciprocal_relation(kind: &str) -> &str {
-    match kind.trim().to_ascii_lowercase().as_str() {
-        "parent" => "child",
-        "child" => "parent",
-        "manager" => "report",
-        "report" => "manager",
-        "mentor" => "mentee",
-        "mentee" => "mentor",
-        _ => kind,
-    }
+fn reciprocal_relation(connection: &Connection, kind: &str) -> Result<String> {
+    let key = kind.trim().to_ascii_lowercase();
+    let found: Option<String> = connection
+        .prepare_cached("SELECT inverse FROM relation_inverse WHERE code = ?1")?
+        .query_row([key.as_str()], |row| row.get(0))
+        .optional()?;
+    Ok(found.unwrap_or_else(|| kind.to_owned()))
 }
 
 /// A `related` edge from the person to a relative, labelled by what the relative is to them,
@@ -1020,11 +1018,11 @@ fn add_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         )?,
     };
     let label = ensure_concept(ctx, Kind::Relation, &input.kind)?;
-    let reciprocal_kind = reciprocal_relation(&input.kind);
+    let reciprocal_kind = reciprocal_relation(ctx.connection(), &input.kind)?;
     let reciprocal_label = if reciprocal_kind.eq_ignore_ascii_case(input.kind.trim()) {
         label.clone()
     } else {
-        ensure_concept(ctx, Kind::Relation, reciprocal_kind)?
+        ensure_concept(ctx, Kind::Relation, &reciprocal_kind)?
     };
     edge::put(
         ctx,
@@ -1289,6 +1287,34 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         "UPDATE OR IGNORE measurement SET person_id = ?2 WHERE person_id = ?1",
         rusqlite::params![loser_bytes, winner_bytes],
     )?;
+    // Copy additional organisations not already held by the survivor.
+    let extra_orgs: Vec<(String, Option<String>, f64)> = connection
+        .prepare_cached(
+            "SELECT org, role, position FROM person_org WHERE person_id = ?1 ORDER BY position, id",
+        )?
+        .query_map([loser_bytes], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (org, role, pos) in extra_orgs {
+        let already: bool = connection.query_row(
+            "SELECT EXISTS (
+               SELECT 1 FROM person_org
+                WHERE person_id = ?1
+                  AND lower(trim(org)) = lower(trim(?2))
+                  AND lower(trim(coalesce(role, ''))) = lower(trim(coalesce(?3, '')))
+             )",
+            rusqlite::params![winner_bytes, org, role],
+            |row| row.get(0),
+        )?;
+        if !already {
+            let new_id = crate::id::parse_id_bytes(&ctx.next_id())?;
+            connection.execute(
+                "INSERT INTO person_org (id, person_id, org, role, position) VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![new_id, winner_bytes, org, role, pos],
+            )?;
+        }
+    }
 
     let mut purged = Vec::new();
     purge_one(ctx, loser, &mut purged)?;
@@ -1335,7 +1361,8 @@ struct Fields {
 /// What the vault already holds of the people a file may name: their names and the points they
 /// are reached at, folded to the keys two spellings share.
 struct Known {
-    by_name: BTreeMap<String, String>,
+    /// Folded name of each person for disambiguating shared contact points (e.g., household phone).
+    names: BTreeMap<String, String>,
     /// A person's own name, for saying whom a card would merge into.
     titles: BTreeMap<String, String>,
     by_point: BTreeMap<(String, String), String>,
@@ -1350,7 +1377,7 @@ struct Known {
 fn known_people(ctx: &CommandCtx<'_, '_>) -> Result<Known> {
     let c = ctx.connection();
     let mut known = Known {
-        by_name: BTreeMap::new(),
+        names: BTreeMap::new(),
         titles: BTreeMap::new(),
         by_point: BTreeMap::new(),
         fields: BTreeMap::new(),
@@ -1384,9 +1411,8 @@ fn known_people(ctx: &CommandCtx<'_, '_>) -> Result<Known> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (id, title, fields) in rows {
         known
-            .by_name
-            .entry(crate::model::fold_label(&title))
-            .or_insert_with(|| id.clone());
+            .names
+            .insert(id.clone(), crate::model::fold_label(&title));
         known.titles.insert(id.clone(), title);
         known.fields.insert(id, fields);
     }
@@ -1429,23 +1455,31 @@ fn known_people(ctx: &CommandCtx<'_, '_>) -> Result<Known> {
     Ok(known)
 }
 
-/// The person a card is: one with its name, else one reached at a number or an address of it.
+/// Match by normalized phone or email contact point only (never by bare name alone).
+/// When multiple people share contact points with the card (for example, a household landline),
+/// prefer a candidate whose folded name also matches; otherwise require a unique point match.
 fn match_of(known: &Known, card: &Card) -> Option<String> {
-    known
-        .by_name
-        .get(&crate::model::fold_label(&card.name))
-        .cloned()
-        .or_else(|| {
-            card.points
-                .iter()
-                .filter(|point| matches!(point.kind, "phone" | "email"))
-                .find_map(|point| {
-                    known
-                        .by_point
-                        .get(&(point.kind.to_owned(), reach_key(point.kind, &point.value)))
-                        .cloned()
-                })
+    let matches: Vec<String> = card
+        .points
+        .iter()
+        .filter(|point| matches!(point.kind, "phone" | "email"))
+        .filter_map(|point| {
+            known
+                .by_point
+                .get(&(point.kind.to_owned(), reach_key(point.kind, &point.value)))
+                .cloned()
         })
+        .collect();
+    let card_name = crate::model::fold_label(&card.name);
+    if !card_name.is_empty()
+        && let Some(named) = matches
+            .iter()
+            .find(|id| known.names.get(*id).is_some_and(|n| n == &card_name))
+    {
+        return Some(named.clone());
+    }
+    let first = matches.first()?;
+    matches.iter().all(|id| id == first).then(|| first.clone())
 }
 
 /// What a card would add to the person it matches: the fields they leave blank, the dates and the
@@ -1528,14 +1562,30 @@ fn adds_of(known: &Known, person: &str, card: &Card) -> Adds {
 /// the dates and points it lacks are added (capped), so a second number is not lost with the card
 /// that carried it. A shared number alone is not a repeat (a household's landline is two people).
 /// Each card is looked up by hash, so a file of thousands is one pass.
+/// Merge repeated cards within the same import file only when both folded name AND at least one
+/// normalized phone or email contact point match, so two distinct people sharing a name stay separate.
 fn merge_repeats(cards: Vec<Card>) -> (Vec<Card>, usize) {
     let mut kept: Vec<Card> = Vec::new();
-    let mut by_name: HashMap<String, usize> = HashMap::new();
+    let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
     let mut repeated = 0;
     for card in cards {
         let name_key = crate::model::fold_label(&card.name);
-        let Some(&index) = by_name.get(&name_key) else {
-            by_name.insert(name_key, kept.len());
+        let card_keys: BTreeSet<(&'static str, String)> = card
+            .points
+            .iter()
+            .filter(|point| matches!(point.kind, "phone" | "email"))
+            .map(|point| (point.kind, reach_key(point.kind, &point.value)))
+            .collect();
+        let matched_idx = by_name.get(&name_key).and_then(|indices| {
+            indices.iter().copied().find(|&idx| {
+                kept[idx].points.iter().any(|pt| {
+                    matches!(pt.kind, "phone" | "email")
+                        && card_keys.contains(&(pt.kind, reach_key(pt.kind, &pt.value)))
+                })
+            })
+        });
+        let Some(index) = matched_idx else {
+            by_name.entry(name_key).or_default().push(kept.len());
             kept.push(card);
             continue;
         };
@@ -1812,7 +1862,7 @@ fn export(ctx: &CommandCtx<'_, '_>, csv: bool) -> Result<Json> {
             .ok();
         file_name = title.map_or_else(|| "People".to_owned(), |t| file_stem(&t));
     }
-    let cards = cards_of(ctx.connection(), list, person, false)?;
+    let cards = cards_of(ctx.connection(), ctx.blobs(), list, person, false)?;
     let (text, extension, media_type) = if csv {
         (portable::csv_write(&cards), "csv", "text/csv")
     } else {
@@ -1839,14 +1889,27 @@ fn export_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 }
 
 /// The aggregate's People folder includes the member's own saved card too.
-pub fn vcard_file_for_vault(connection: &Connection) -> Result<(String, usize)> {
-    let cards = cards_of(connection, None, None, true)?;
+pub fn vcard_file_for_vault(
+    connection: &Connection,
+    blobs: &(dyn crate::bytes::BlobStore + Send + Sync),
+) -> Result<(String, usize)> {
+    let cards = cards_of(connection, Some(blobs), None, None, true)?;
     Ok((cards.iter().map(portable::write).collect(), cards.len()))
+}
+
+fn photo_type_of(bytes: &[u8]) -> &'static str {
+    match crate::blob::sniff_media_type(bytes) {
+        Some("image/png") => "PNG",
+        Some("image/webp") => "WEBP",
+        Some("image/gif") => "GIF",
+        _ => "JPEG",
+    }
 }
 
 /// The cards of the people asked for, in name order.
 fn cards_of(
     connection: &Connection,
+    blobs: Option<&(dyn crate::bytes::BlobStore + Send + Sync)>,
     list: Option<&str>,
     person: Option<&str>,
     include_owner: bool,
@@ -1854,7 +1917,7 @@ fn cards_of(
     let list_bytes = crate::id::parse_opt_id_bytes(list)?;
     let person_bytes = crate::id::parse_opt_id_bytes(person)?;
     let mut people = connection.prepare_cached(
-        "SELECT e.id, e.title, p.given, p.family, p.phonetic, p.nickname, p.org, p.role
+        "SELECT e.id, e.title, p.given, p.family, p.phonetic, p.nickname, p.org, p.role, p.met, p.avatar
            FROM entity e JOIN person p ON p.id = e.id
           WHERE e.kind = 'person' AND e.deleted_at IS NULL
             AND (?3 OR e.id IS NOT (SELECT self_id FROM vault))
@@ -1866,9 +1929,25 @@ fn cards_of(
         .query_map(
             rusqlite::params![list_bytes, person_bytes, include_owner],
             |row| {
+                let id = crate::id::get_id(row, 0)?;
+                let avatar_raw: Option<Vec<u8>> = row.get(9)?;
+                let avatar_hash = avatar_raw
+                    .as_deref()
+                    .and_then(|b| <[u8; 32]>::try_from(b).ok())
+                    .map(|arr| crate::blob::encode_hash(&arr));
+                let photo_base64 = avatar_hash.and_then(|hash| {
+                    let bytes = blobs?.get(&hash).ok()?;
+                    let kind = photo_type_of(&bytes).to_owned();
+                    let encoded = base64::Engine::encode(
+                        &base64::engine::general_purpose::STANDARD,
+                        bytes,
+                    );
+                    Some((kind, encoded))
+                });
                 Ok((
-                    crate::id::get_id(row, 0)?,
+                    id.clone(),
                     Card {
+                        uid: Some(id),
                         name: row.get(1)?,
                         given: row.get(2)?,
                         family: row.get(3)?,
@@ -1876,6 +1955,8 @@ fn cards_of(
                         nickname: row.get(5)?,
                         org: row.get(6)?,
                         role: row.get(7)?,
+                        note: row.get(8)?,
+                        photo_base64,
                         ..Card::default()
                     },
                 ))
@@ -1884,6 +1965,9 @@ fn cards_of(
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut points = connection.prepare_cached(
         "SELECT kind, value, label FROM contact_point WHERE person_id = ?1 ORDER BY position",
+    )?;
+    let mut orgs = connection.prepare_cached(
+        "SELECT org, role FROM person_org WHERE person_id = ?1 ORDER BY position, id",
     )?;
     let mut cards = Vec::with_capacity(rows.len());
     for (id, mut card) in rows {
@@ -1900,9 +1984,13 @@ fn cards_of(
             &mut card.nickname,
             &mut card.org,
             &mut card.role,
+            &mut card.note,
         ] {
             blank(field);
         }
+        card.extra_orgs = orgs
+            .query_map([id_bytes], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         card.dates = person_date::of_person(connection, &id)?
             .into_iter()
             .map(|date| CardDate {
@@ -2265,5 +2353,213 @@ pub fn definitions() -> Vec<CommandDefinition> {
             }],
             merge,
         )),
+        CommandDefinition::plain(
+            "person.add_org",
+            "person",
+            ADD_ORG,
+            Idempotency::Once,
+            &[CommandCondition {
+                predicate: "person_is_live_and_org_valid",
+                check: pre_add_org,
+            }],
+            add_org,
+        ),
+        CommandDefinition::plain(
+            "person.edit_org",
+            "person",
+            EDIT_ORG,
+            Idempotency::Idempotent,
+            &[
+                entity::STALE_GUARD[0],
+                entity::STALE_GUARD[1],
+                CommandCondition {
+                    predicate: "org_row_belongs_to_person",
+                    check: pre_edit_org,
+                },
+            ],
+            edit_org,
+        ),
+        CommandDefinition::plain(
+            "person.remove_org",
+            "person",
+            REMOVE_ORG,
+            Idempotency::Idempotent,
+            &[
+                entity::STALE_GUARD[0],
+                entity::STALE_GUARD[1],
+                CommandCondition {
+                    predicate: "org_row_belongs_to_person",
+                    check: pre_remove_org,
+                },
+            ],
+            remove_org,
+        ),
     ]
+}
+
+const ADD_ORG: &str = r#"{
+  "type": "object",
+  "required": ["id", "org"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "org_id": { "type": "string", "minLength": 1 },
+    "org": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "role": { "type": ["string", "null"], "maxLength": 200 },
+    "position": { "type": "number" }
+  }
+}"#;
+
+const EDIT_ORG: &str = r#"{
+  "type": "object",
+  "required": ["id", "org_id"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "org_id": { "type": "string", "minLength": 1 },
+    "expected_rev": { "type": "integer", "minimum": 0 },
+    "org": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "role": { "type": ["string", "null"], "maxLength": 200 },
+    "position": { "type": "number" }
+  }
+}"#;
+
+const REMOVE_ORG: &str = r#"{
+  "type": "object",
+  "required": ["id", "org_id"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "org_id": { "type": "string", "minLength": 1 },
+    "expected_rev": { "type": "integer", "minimum": 0 }
+  }
+}"#;
+
+fn pre_add_org(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if let Some(sentence) = pre_live_person(ctx)? {
+        return Ok(Some(sentence));
+    }
+    Ok(ctx
+        .required_str("org")?
+        .trim()
+        .is_empty()
+        .then(|| "an organisation needs a name".to_owned()))
+}
+
+fn pre_edit_org(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if let Some(sentence) = pre_remove_org(ctx)? {
+        return Ok(Some(sentence));
+    }
+    Ok(ctx
+        .optional_str("org")
+        .is_some_and(|s| s.trim().is_empty())
+        .then(|| "an organisation needs a name".to_owned()))
+}
+
+fn pre_remove_org(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if let Some(sentence) = pre_live_person(ctx)? {
+        return Ok(Some(sentence));
+    }
+    let person_bytes = crate::id::parse_id_bytes(ctx.required_str("id")?)?;
+    let owned: bool = match crate::id::try_parse_id_bytes(ctx.required_str("org_id")?) {
+        Some(org_bytes) => ctx.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM person_org WHERE id = ?1 AND person_id = ?2)",
+            [org_bytes, person_bytes],
+            |row| row.get(0),
+        )?,
+        None => false,
+    };
+    Ok((!owned).then(|| "that organisation does not belong to this person".to_owned()))
+}
+
+#[derive(serde::Deserialize)]
+struct AddOrgInput {
+    id: String,
+    org_id: Option<String>,
+    org: String,
+    role: Option<String>,
+    position: Option<f64>,
+}
+
+fn add_org(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let input: AddOrgInput = ctx.parse_input()?;
+    let person_bytes = crate::id::parse_id_bytes(&input.id)?;
+    let org_id = input.org_id.unwrap_or_else(|| ctx.next_id());
+    let org_bytes = crate::id::parse_id_bytes(&org_id)?;
+    let role = input
+        .role
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let pos = match input.position {
+        Some(p) => p,
+        None => ctx.connection().query_row(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM person_org WHERE person_id = ?1",
+            [person_bytes],
+            |row| row.get(0),
+        )?,
+    };
+    ctx.connection().execute(
+        "INSERT INTO person_org (id, person_id, org, role, position) VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![org_bytes, person_bytes, input.org.trim(), role, pos],
+    )?;
+    ctx.touch(&input.id)?;
+    ctx.mark_for_index(&input.id);
+    with_rev(ctx, &input.id, json!({ "id": org_id }))
+}
+
+#[derive(serde::Deserialize)]
+struct EditOrgInput {
+    id: String,
+    org_id: String,
+    org: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    role: Option<Option<String>>,
+    position: Option<f64>,
+}
+
+fn edit_org(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let input: EditOrgInput = ctx.parse_input()?;
+    let org_bytes = crate::id::parse_id_bytes(&input.org_id)?;
+    if let Some(org) = input.org.as_deref() {
+        ctx.connection().execute(
+            "UPDATE person_org SET org = ?2 WHERE id = ?1",
+            rusqlite::params![org_bytes, org.trim()],
+        )?;
+    }
+    if let Some(role) = input.role {
+        let trimmed = role
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        ctx.connection().execute(
+            "UPDATE person_org SET role = ?2 WHERE id = ?1",
+            rusqlite::params![org_bytes, trimmed],
+        )?;
+    }
+    if let Some(position) = input.position {
+        ctx.connection().execute(
+            "UPDATE person_org SET position = ?2 WHERE id = ?1",
+            rusqlite::params![org_bytes, position],
+        )?;
+    }
+    ctx.touch(&input.id)?;
+    ctx.mark_for_index(&input.id);
+    with_rev(ctx, &input.id, json!({ "id": input.org_id }))
+}
+
+#[derive(serde::Deserialize)]
+struct RemoveOrgInput {
+    id: String,
+    org_id: String,
+}
+
+fn remove_org(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let input: RemoveOrgInput = ctx.parse_input()?;
+    let org_bytes = crate::id::parse_id_bytes(&input.org_id)?;
+    ctx.connection()
+        .execute("DELETE FROM person_org WHERE id = ?1", [org_bytes])?;
+    ctx.touch(&input.id)?;
+    ctx.mark_for_index(&input.id);
+    with_rev(ctx, &input.id, json!({ "id": input.org_id }))
 }

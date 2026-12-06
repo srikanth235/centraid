@@ -80,6 +80,11 @@ CREATE TABLE person_date_kind (
   single INTEGER NOT NULL CHECK (single IN (0,1))
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE relation_inverse (
+  code    TEXT PRIMARY KEY CHECK (length(trim(code)) > 0),
+  inverse TEXT NOT NULL CHECK (length(trim(inverse)) > 0)
+) STRICT, WITHOUT ROWID;
+
 -- via_child: the reminder must name a dated child row (a person's date, a Locker date field) when 1, and none when 0.
 CREATE TABLE reminder_target (
   kind      TEXT NOT NULL REFERENCES entity_kind(code) ON DELETE NO ACTION,
@@ -592,6 +597,15 @@ CREATE INDEX person_by_form ON person(form, id);
 CREATE INDEX person_by_avatar ON person(avatar) WHERE avatar IS NOT NULL;
 CREATE INDEX person_by_cadence ON person(cadence_days, id) WHERE cadence_days IS NOT NULL;
 
+CREATE TABLE person_org (
+  id        BLOB PRIMARY KEY CHECK (length(id) = 16),
+  person_id BLOB NOT NULL REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16),
+  org       TEXT NOT NULL CHECK (length(trim(org)) > 0),
+  role      TEXT CHECK (role IS NULL OR length(trim(role)) > 0),
+  position  REAL NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX person_org_by_person ON person_org(person_id, position, id);
+
 -- G3: EVERY date of a person, the birthday included; anniversaries are no longer yearly events
 -- `about` the person. `date` is a full date or a yearless vCard `--MM-DD`. Each row has its own id
 -- so a reminder can name it (D2). Calendar shows them derived from these rows; a reminder is optional.
@@ -1066,12 +1080,14 @@ CREATE TABLE note (
   sort_title    TEXT NOT NULL DEFAULT 'Untitled',
   -- O-18: a journal entry's mood, the member's own word; only an entry has one.
   mood          TEXT CHECK (mood IS NULL OR (length(trim(mood)) > 0 AND journal_on IS NOT NULL)),
+  import_key    TEXT CHECK (import_key IS NULL OR length(trim(import_key)) > 0),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (format, format_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
 CREATE INDEX note_by_format ON note(format, id);
 CREATE INDEX note_by_journal    ON note(journal_on, id) WHERE journal_on IS NOT NULL;
 CREATE INDEX note_by_sort_title ON note(sort_title COLLATE NOCASE, id);
+CREATE UNIQUE INDEX note_by_import_key ON note(import_key) WHERE import_key IS NOT NULL;
 
 -- H2: an image or file placed inside a note's body is a CHILD of the note, not an item: in no list,
 -- search result or trash, cascading with the note, its earlier versions kept through `revision_blob`
@@ -1640,6 +1656,11 @@ INSERT INTO derivative_variant (code, has_out) VALUES
   ('thumb',1), ('preview',1), ('poster',1), ('text',0), ('caption',0), ('phash',0), ('thumbhash',0);
 
 INSERT INTO person_date_kind (code, single) VALUES ('birthday', 1), ('anniversary', 0), ('other', 0);
+INSERT INTO relation_inverse (code, inverse) VALUES
+  ('parent', 'child'), ('child', 'parent'),
+  ('manager', 'report'), ('report', 'manager'),
+  ('mentor', 'mentee'), ('mentee', 'mentor'),
+  ('partner', 'partner'), ('spouse', 'spouse'), ('sibling', 'sibling'), ('friend', 'friend');
 INSERT INTO reminder_target (kind, via_child) VALUES ('event', 0), ('task', 0), ('document', 0), ('person', 1), ('locker_item', 1);
 
 INSERT INTO health_metric (code, cadence, has_value2, unit, min_value, max_value) VALUES

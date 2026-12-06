@@ -478,6 +478,24 @@ pub(crate) fn resolve_waiting(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> 
     Ok(())
 }
 
+/// Pin every resolved unpinned `[[title]]` pointing at `id` before `id`'s title changes, so
+/// hand-typed `[[OldTitle]]` links keep pointing to the renamed item without editing the note.
+pub(crate) fn pin_on_rename(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    ctx.connection().execute(
+        "INSERT OR IGNORE INTO mention_pin (source_id, slot, title, pin_id)
+         SELECT source_id, slot, lower(trim(wikilink)), ?1
+           FROM mention
+          WHERE to_id = ?1 AND pin_id IS NULL",
+        [id_bytes.as_slice()],
+    )?;
+    ctx.connection().execute(
+        "UPDATE mention SET pin_id = ?1 WHERE to_id = ?1 AND pin_id IS NULL",
+        [id_bytes.as_slice()],
+    )?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // `link.remove_mention`
 // ---------------------------------------------------------------------------

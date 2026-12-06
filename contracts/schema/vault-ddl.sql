@@ -235,6 +235,9 @@ CREATE INDEX note_asset_by_note ON note_asset(note_id, position, id);
 -- index note_by_format on note
 CREATE INDEX note_by_format ON note(format, id);
 
+-- index note_by_import_key on note
+CREATE UNIQUE INDEX note_by_import_key ON note(import_key) WHERE import_key IS NOT NULL;
+
 -- index note_by_journal on note
 CREATE INDEX note_by_journal    ON note(journal_on, id) WHERE journal_on IS NOT NULL;
 
@@ -270,6 +273,9 @@ CREATE INDEX person_date_by_kind ON person_date(kind, person_id);
 
 -- index person_date_by_person on person_date
 CREATE INDEX person_date_by_person ON person_date(person_id, position, id);
+
+-- index person_org_by_person on person_org
+CREATE INDEX person_org_by_person ON person_org(person_id, position, id);
 
 -- index photo_by_blob on photo
 CREATE INDEX photo_by_blob        ON photo(blob);
@@ -895,6 +901,7 @@ CREATE TABLE note (
   sort_title    TEXT NOT NULL DEFAULT 'Untitled',
   -- O-18: a journal entry's mood, the member's own word; only an entry has one.
   mood          TEXT CHECK (mood IS NULL OR (length(trim(mood)) > 0 AND journal_on IS NOT NULL)),
+  import_key    TEXT CHECK (import_key IS NULL OR length(trim(import_key)) > 0),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (format, format_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
@@ -1020,6 +1027,15 @@ CREATE TABLE person_date_kind (
   single INTEGER NOT NULL CHECK (single IN (0,1))
 ) STRICT, WITHOUT ROWID;
 
+-- table person_org on person_org
+CREATE TABLE person_org (
+  id        BLOB PRIMARY KEY CHECK (length(id) = 16),
+  person_id BLOB NOT NULL REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16),
+  org       TEXT NOT NULL CHECK (length(trim(org)) > 0),
+  role      TEXT CHECK (role IS NULL OR length(trim(role)) > 0),
+  position  REAL NOT NULL DEFAULT 0
+) STRICT;
+
 -- table photo on photo
 CREATE TABLE photo (
   id          BLOB PRIMARY KEY CHECK (length(id) = 16),
@@ -1081,6 +1097,12 @@ CREATE TABLE reading (
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (metric, cadence, has_value2) REFERENCES health_metric(code, cadence, has_value2) ON DELETE NO ACTION
 ) STRICT;
+
+-- table relation_inverse on relation_inverse
+CREATE TABLE relation_inverse (
+  code    TEXT PRIMARY KEY CHECK (length(trim(code)) > 0),
+  inverse TEXT NOT NULL CHECK (length(trim(inverse)) > 0)
+) STRICT, WITHOUT ROWID;
 
 -- table reminder on reminder
 CREATE TABLE reminder (

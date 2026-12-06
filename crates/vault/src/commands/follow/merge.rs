@@ -795,26 +795,14 @@ fn vault_match_secret(connection: &Connection) -> Result<[u8; 32]> {
 }
 
 fn normalize_contact_point(kind: &str, value: &str) -> Option<String> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
+    if !matches!(kind, "email" | "phone") {
         return None;
     }
-    match kind {
-        "email" => Some(format!("email:{}", trimmed.to_lowercase())),
-        "phone" => {
-            let plus = trimmed.starts_with('+');
-            let digits: String = trimmed.chars().filter(char::is_ascii_digit).collect();
-            if digits.is_empty() {
-                return None;
-            }
-            if plus {
-                Some(format!("phone:+{digits}"))
-            } else {
-                Some(format!("phone:{digits}"))
-            }
-        }
-        _ => None,
+    let norm = crate::commands::contact_point::reach_key(kind, value);
+    if norm.is_empty() || crate::commands::contact_point::invalid_value(kind, &norm).is_some() {
+        return None;
     }
+    Some(format!("{kind}:{norm}"))
 }
 
 /// Extract normalized `(kind:value)` qualifying contact points (phone or email) from a JSON

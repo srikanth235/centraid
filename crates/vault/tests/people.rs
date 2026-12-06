@@ -1081,3 +1081,57 @@ fn in_your_vault_lists_what_a_person_is_linked_to_a_locker_item_like_any_other()
     assert_eq!(back.len(), 1);
     assert_eq!(back[0].id, ada);
 }
+
+#[test]
+fn multi_org_relation_inverse_and_e164_phone_reach_key() {
+    let w = World::new("people_lane_d");
+    assert_eq!(
+        centraid_vault::commands::contact_point::reach_key("phone", "tel:+1 (555) 010-0100"),
+        "+15550100100"
+    );
+    assert_eq!(
+        centraid_vault::commands::contact_point::reach_key("phone", "+44\u{00a0}20/7946-0921"),
+        "+442079460921"
+    );
+
+    let ada = add(&w, "Ada");
+    let org_id = w.ok(
+        "person.add_org",
+        json!({ "id": &ada, "org": "Analytical Labs", "role": "Fellow" }),
+    )["id"]
+        .as_str()
+        .expect("org id")
+        .to_owned();
+    assert_eq!(
+        w.one::<String>("SELECT org FROM person_org WHERE id = ?1", &[&org_id]),
+        "Analytical Labs"
+    );
+    w.ok(
+        "person.edit_org",
+        json!({ "id": &ada, "org_id": &org_id, "role": "Lead Fellow", "expected_rev": 1 }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT role FROM person_org WHERE id = ?1", &[&org_id])
+            .as_deref(),
+        Some("Lead Fellow")
+    );
+    w.ok(
+        "person.remove_org",
+        json!({ "id": &ada, "org_id": &org_id, "expected_rev": 2 }),
+    );
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM person_org", &[]), 0);
+
+    let mentor = add(&w, "Babbage");
+    w.ok(
+        "person.add_relationship",
+        json!({ "id": &ada, "related_id": &mentor, "name": "Babbage", "kind": "mentor" }),
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT c.title FROM edge e JOIN entity c ON c.id = e.label_id
+              WHERE e.from_id = ?1 AND e.to_id = ?2 AND e.rel = 'related'",
+            &[&mentor, &ada],
+        ),
+        "mentee"
+    );
+}

@@ -82,6 +82,13 @@ pub const TABLES: &[(&str, Role)] = &[
         },
     ),
     (
+        "person_org",
+        Role::Child {
+            hosts: &["person"],
+            via: "person_id",
+        },
+    ),
+    (
         "event_guest",
         Role::Child {
             hosts: &["event"],
@@ -233,6 +240,7 @@ pub const TABLES: &[(&str, Role)] = &[
     ("source_shape", LOOKUP),
     ("derivative_variant", LOOKUP),
     ("person_date_kind", LOOKUP),
+    ("relation_inverse", LOOKUP),
     ("reminder_target", LOOKUP),
     ("health_metric", LOOKUP),
     ("edge_shape", LOOKUP),
@@ -293,6 +301,11 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
         "note",
         "sort_title",
         "derived from title/body for single-index title sort",
+    ),
+    (
+        "note",
+        "import_key",
+        "import provenance: normalized source path is not a note edit",
     ),
     (
         "reminder",

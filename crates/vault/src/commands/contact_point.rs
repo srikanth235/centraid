@@ -31,12 +31,35 @@ pub fn reach_key(kind: &str, raw: &str) -> String {
     match kind {
         "email" => value.to_lowercase(),
         "phone" => {
-            let digits: String = value
+            let stripped = value
+                .strip_prefix("tel:")
+                .or_else(|| value.strip_prefix("TEL:"))
+                .or_else(|| {
+                    value
+                        .get(..4)
+                        .filter(|p| p.eq_ignore_ascii_case("tel:"))
+                        .map(|_| &value[4..])
+                })
+                .unwrap_or(value)
+                .trim();
+            let plus = stripped.starts_with('+');
+            let digits: String = stripped
                 .chars()
-                .filter(|c| !matches!(c, ' ' | '(' | ')' | '.' | '-'))
+                .filter(|c| {
+                    !matches!(
+                        c,
+                        ' ' | '\t' | '\u{00a0}' | '(' | ')' | '.' | '-' | '/'
+                    )
+                })
+                .filter(char::is_ascii_digit)
                 .collect();
-            let plus = if value.starts_with('+') { "+" } else { "" };
-            format!("{plus}{}", digits.trim_start_matches('+'))
+            if digits.is_empty() {
+                String::new()
+            } else if plus {
+                format!("+{digits}")
+            } else {
+                digits
+            }
         }
         "handle" => value.trim_start_matches('@').to_lowercase(),
         // An address and a link: runs of whitespace fold to one space.

@@ -300,3 +300,35 @@ fn an_export_of_one_notebook_holds_its_notes_and_a_file_too_big_for_a_note_is_le
     );
     assert_eq!((&done["notes"], &done["ignored"]), (&json!(1), &json!(1)));
 }
+
+#[test]
+fn note_import_key_prevents_duplicating_edited_imported_notes() {
+    let w = world("portable_import_key");
+    let first = w.ok(
+        "note.import",
+        json!({ "files": [{ "path": "/Work/roadmap.md", "text": "# Roadmap\nInitial v1" }] }),
+    );
+    assert_eq!(first["notes"], 1);
+    let id = first["ids"][0].as_str().expect("id").to_owned();
+    assert_eq!(
+        w.one::<Option<String>>("SELECT import_key FROM note WHERE id = ?1", &[&id])
+            .as_deref(),
+        Some("Work/roadmap.md")
+    );
+
+    w.ok(
+        "note.edit",
+        json!({ "id": &id, "title": "Q4 Roadmap", "body": "Edited inside Centraid" }),
+    );
+
+    let second = w.ok(
+        "note.import",
+        json!({ "files": [{ "path": "Work/roadmap.md", "text": "# Roadmap\nInitial v1" }] }),
+    );
+    assert_eq!(second["notes"], 0);
+    assert_eq!(second["skipped"], 1);
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM entity WHERE kind = 'note'", &[]),
+        1
+    );
+}

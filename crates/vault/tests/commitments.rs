@@ -1018,7 +1018,14 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("person", "role", Text::Found),
     ("person", "org", Text::Found),
     ("person", "met", Text::Found),
+    ("person_org", "org", Text::Found),
+    ("person_org", "role", Text::Found),
     ("person_date", "label", Text::Found),
+    (
+        "relation_inverse",
+        "inverse",
+        Text::Not("relationship lookup code for reciprocal edges"),
+    ),
     ("contact_point", "value", Text::Found),
     ("contact_point", "label", Text::Found),
     (
@@ -1047,6 +1054,11 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("task", "zone", Text::Not("a time zone name")),
     ("note", "body", Text::Found),
     ("note", "mood", Text::Found),
+    (
+        "note",
+        "import_key",
+        Text::Not("normalized source path kept for re-import deduplication"),
+    ),
     (
         "note",
         "sort_title",

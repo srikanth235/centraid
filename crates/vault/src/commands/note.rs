@@ -191,6 +191,8 @@ pub struct Founding<'a> {
     pub journal_on: Option<&'a str>,
     /// An entry's mood, the member's own word; only with `journal_on`.
     pub mood: Option<&'a str>,
+    /// Normalized source path from `note.import` to avoid duplicating edited imports.
+    pub import_key: Option<&'a str>,
 }
 
 /// Derive a note's `sort_title`: its title if non-empty, else the first line of its body
@@ -244,8 +246,8 @@ pub fn found(ctx: &CommandCtx<'_, '_>, new: &Founding<'_>) -> Result<String> {
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     let sort_title = compute_sort_title(title, new.body);
     ctx.connection().execute(
-        "INSERT INTO note (id, body, format, teaching_starter, journal_on, sort_title, mood)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO note (id, body, format, teaching_starter, journal_on, sort_title, mood, import_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         rusqlite::params![
             id_bytes,
             new.body,
@@ -254,6 +256,7 @@ pub fn found(ctx: &CommandCtx<'_, '_>, new: &Founding<'_>) -> Result<String> {
             new.journal_on,
             sort_title,
             new.mood.map(str::trim),
+            new.import_key,
         ],
     )?;
     crate::commands::mention::stage_item_pins(ctx, &id, Kind::Note)?;
@@ -283,6 +286,7 @@ fn create(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             notebook: input.notebook_id.as_deref(),
             journal_on: input.journal_on.as_deref(),
             mood: input.mood.as_deref(),
+            ..Founding::default()
         },
     )?;
     Ok(serde_json::json!({ "id": id }))
@@ -609,6 +613,17 @@ fn source_files(ctx: &CommandCtx<'_, '_>) -> Vec<SourceFile> {
 /// title folded as SQLite's `lower` does (ASCII). ONE SCAN of the vault's notes per command, not
 /// one per imported note (#1202): only a note whose title an imported one carries is kept, so what
 /// is held is bounded by the import, not the vault.
+fn normalize_import_key(path: &str) -> Option<String> {
+    let key = path
+        .trim()
+        .replace('\\', "/")
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect::<Vec<_>>()
+        .join("/");
+    (!key.is_empty()).then_some(key)
+}
+
 fn notes_held(
     ctx: &CommandCtx<'_, '_>,
     wanted: &BTreeSet<String>,
@@ -717,50 +732,64 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let total = files.len();
     // A file longer than a note may be is not imported, and is counted with the files that are not
     // notes: one big file never costs a folder its other notes.
-    let parsed: Vec<(Parsed, Option<NoteKey>)> = files
+    let mut assets = assets_by_note(ctx, &files);
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut seen_keys: HashSet<String> = HashSet::new();
+    let mut by_key_stmt = ctx.connection().prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM note INDEXED BY note_by_import_key WHERE import_key = ?1)",
+    )?;
+    let mut skipped = 0_usize;
+    // THE VAULT IS READ ONCE, and a file's twin is found by hash: the work is bounded by
+    // construction.
+    let parsed: Vec<(Parsed, Option<NoteKey>, Option<String>)> = files
         .iter()
         .filter(|file| file.text.len() <= BODY_BUDGET_BYTES)
         .filter_map(|file| {
-            portable::parse(file).map(|note| (note, portable::owner_key(&file.path)))
+            portable::parse(file).map(|note| {
+                let import_key = normalize_import_key(&file.path);
+                (note, portable::owner_key(&file.path), import_key)
+            })
         })
         .collect();
-    let mut assets = assets_by_note(ctx, &files);
-    // THE VAULT IS READ ONCE, and a file's twin is found by hash: the work is bounded by
-    // construction.
     let held = notes_held(
         ctx,
         &parsed
             .iter()
-            .map(|(note, _)| note.title.to_ascii_lowercase())
+            .map(|(note, _, _)| note.title.to_ascii_lowercase())
             .collect(),
     )?;
-    let mut fresh: Vec<(Parsed, Option<NoteKey>)> = Vec::new();
-    let mut seen: HashSet<(String, String)> = HashSet::new();
-    let mut skipped = 0_usize;
-    for (note, key) in parsed {
+    let mut fresh: Vec<(Parsed, Option<NoteKey>, Option<String>)> = Vec::new();
+    for (note, key, import_key) in parsed {
         let twin = (note.title.to_ascii_lowercase(), note.body.clone());
-        if held.contains(&twin) || !seen.insert(twin) {
+        let known_key = match import_key.as_deref() {
+            Some(k) => {
+                by_key_stmt.query_row([k], |r| r.get::<_, bool>(0))?
+                    || !seen_keys.insert(k.to_owned())
+            }
+            None => false,
+        };
+        if known_key || held.contains(&twin) || !seen.insert(twin) {
             skipped += 1;
         } else {
-            fresh.push((note, key));
+            fresh.push((note, key, import_key));
         }
     }
     let tags: BTreeSet<String> = fresh
         .iter()
-        .flat_map(|(note, _)| note.tags.iter().map(|tag| tag.to_lowercase()))
+        .flat_map(|(note, _, _)| note.tags.iter().map(|tag| tag.to_lowercase()))
         .collect();
     let notebooks: BTreeSet<String> = fresh
         .iter()
-        .filter_map(|(note, _)| note.notebook.as_ref().map(|name| name.to_lowercase()))
+        .filter_map(|(note, _, _)| note.notebook.as_ref().map(|name| name.to_lowercase()))
         .collect();
     let imported_titles: BTreeSet<String> = fresh
         .iter()
-        .map(|(note, _)| note.title.to_lowercase())
+        .map(|(note, _, _)| note.title.to_lowercase())
         .collect();
     let (mut links, mut unresolved) = (0_usize, 0_usize);
     let said: Vec<Vec<String>> = fresh
         .iter()
-        .map(|(note, _)| wikilinks(&note.body))
+        .map(|(note, _, _)| wikilinks(&note.body))
         .collect();
     let named = named_titles(ctx, &said.iter().flatten().cloned().collect::<Vec<_>>())?;
     for title in said.iter().flatten() {
@@ -771,7 +800,8 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             unresolved += 1;
         }
     }
-    let asset_keys: BTreeSet<NoteKey> = fresh.iter().filter_map(|(_, key)| key.clone()).collect();
+    let asset_keys: BTreeSet<NoteKey> =
+        fresh.iter().filter_map(|(_, key, _)| key.clone()).collect();
     let taken = asset_keys
         .iter()
         .filter_map(|key| assets.get(key))
@@ -811,7 +841,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let mut books: BTreeMap<String, String> = BTreeMap::new();
     let mut created_books = BTreeSet::new();
     let mut made: Vec<String> = Vec::new();
-    for (note, key) in &fresh {
+    for (note, key, import_key) in &fresh {
         let notebook = match &note.notebook {
             Some(name) => {
                 let folded = name.to_lowercase();
@@ -840,6 +870,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 notebook: notebook.as_deref(),
                 journal_on: day,
                 mood: day.and(note.mood.as_deref().map(str::trim)),
+                import_key: import_key.as_deref(),
                 ..Founding::default()
             },
         )?;

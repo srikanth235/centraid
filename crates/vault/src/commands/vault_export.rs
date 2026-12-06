@@ -126,7 +126,7 @@ impl VaultExportSnapshot {
                 .into_iter()
                 .map(|entry| (format!("Notes/{}", entry.path), entry.bytes)),
         );
-        let (people, _) = person::vcard_file_for_vault(connection)?;
+        let (people, _) = person::vcard_file_for_vault(connection, blobs)?;
         entries.push(("People/people.vcf".to_owned(), people.into_bytes()));
         let (calendar, _) = event_portable::calendar_text(connection, None, None)?;
         entries.push(("Calendar/calendar.ics".to_owned(), calendar.into_bytes()));
