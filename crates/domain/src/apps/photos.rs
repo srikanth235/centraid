@@ -851,7 +851,6 @@ pub const KINDS: &[KindDecl] = &[
         "photos",
         Trash::Listed("photos.trash"),
     )
-    .sits_in(&["txn", "event", "workout", "note", "task", "person"])
     .footers(&[
         Footer::Linked,
         Footer::MentionedIn,

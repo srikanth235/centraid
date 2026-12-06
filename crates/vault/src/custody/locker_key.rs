@@ -39,12 +39,20 @@ use base64::engine::general_purpose::STANDARD;
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305};
 use rusqlite::OptionalExtension;
+use zeroize::Zeroize as _;
 
 /// `K` is 32 bytes. Anything else is not a Locker key.
 pub const LOCKER_KEY_BYTES: usize = 32;
 
 /// Wire prefix of a value encrypted under `K`.
 pub const LOCKER_CIPHERTEXT_PREFIX: &str = "lk1:";
+
+/// Schema identifier and version of exported Locker bundles.
+pub const LOCKER_EXPORT_SCHEMA: &str = "centraid.locker.v2";
+pub const LOCKER_EXPORT_VERSION: u32 = 2;
+const LOCKER_EXPORT_KDF_ALG: &str = "blake3-iter";
+const LOCKER_EXPORT_KDF_ITERATIONS: u32 = 100_000;
+const EXPORT_SALT_BYTES: usize = 16;
 
 const NONCE_BYTES: usize = 24;
 const TAG_BYTES: usize = 16;
@@ -96,6 +104,8 @@ pub enum LockerKeyError {
     NotUtf8,
     #[error("locker key is {0} bytes, expected {LOCKER_KEY_BYTES}")]
     KeyLength(usize),
+    #[error("locker export envelope is invalid: {0}")]
+    ExportEnvelope(&'static str),
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
 }
@@ -233,6 +243,138 @@ pub fn decrypt_under_locker_key(
         )
         .map_err(|_| LockerKeyError::Authentication { aad })?;
     String::from_utf8(plain).map_err(|_| LockerKeyError::NotUtf8)
+}
+
+fn derive_locker_export_key(
+    passphrase: &str,
+    salt: &[u8; EXPORT_SALT_BYTES],
+    iterations: u32,
+) -> [u8; LOCKER_KEY_BYTES] {
+    let mut seed = Vec::with_capacity(salt.len() + passphrase.len());
+    seed.extend_from_slice(salt);
+    seed.extend_from_slice(passphrase.as_bytes());
+    let mut key = blake3::derive_key("centraid locker export v2 kdf", &seed);
+    seed.zeroize();
+    let domain_key = key;
+    for round in 0..iterations {
+        let mut h = blake3::Hasher::new_keyed(&domain_key);
+        h.update(&key);
+        h.update(&round.to_be_bytes());
+        key = *h.finalize().as_bytes();
+    }
+    key
+}
+
+/// Encrypt a serialized Locker export payload (`centraid.locker.v2`) under a passphrase.
+pub fn seal_locker_export(passphrase: &str, plaintext_json: &[u8]) -> Result<serde_json::Value> {
+    if passphrase.is_empty() {
+        return Err(LockerKeyError::ExportEnvelope("passphrase must be non-empty"));
+    }
+    let salt = super::random_bytes::<EXPORT_SALT_BYTES>();
+    let nonce = super::random_bytes::<NONCE_BYTES>();
+    let mut key = derive_locker_export_key(passphrase, &salt, LOCKER_EXPORT_KDF_ITERATIONS);
+    let cipher = XChaCha20Poly1305::new((&key).into());
+    key.zeroize();
+    let ciphertext = cipher
+        .encrypt(
+            (&nonce).into(),
+            Payload {
+                msg: plaintext_json,
+                aad: LOCKER_EXPORT_SCHEMA.as_bytes(),
+            },
+        )
+        .map_err(|_| LockerKeyError::Authentication {
+            aad: LOCKER_EXPORT_SCHEMA.to_owned(),
+        })?;
+    Ok(serde_json::json!({
+        "schema": LOCKER_EXPORT_SCHEMA,
+        "version": LOCKER_EXPORT_VERSION,
+        "encrypted": true,
+        "cipher": "xchacha20-poly1305",
+        "kdf": {
+            "alg": LOCKER_EXPORT_KDF_ALG,
+            "iterations": LOCKER_EXPORT_KDF_ITERATIONS,
+            "salt_b64": STANDARD.encode(salt),
+        },
+        "nonce_b64": STANDARD.encode(nonce),
+        "ciphertext_b64": STANDARD.encode(ciphertext),
+    }))
+}
+
+/// Decrypt a `centraid.locker.v2` encrypted export envelope under a passphrase.
+pub fn open_locker_export(passphrase: &str, envelope: &serde_json::Value) -> Result<Vec<u8>> {
+    if envelope.get("schema").and_then(serde_json::Value::as_str) != Some(LOCKER_EXPORT_SCHEMA) {
+        return Err(LockerKeyError::ExportEnvelope("unexpected schema"));
+    }
+    if envelope.get("version").and_then(serde_json::Value::as_u64)
+        != Some(u64::from(LOCKER_EXPORT_VERSION))
+    {
+        return Err(LockerKeyError::ExportEnvelope("unexpected version"));
+    }
+    if envelope.get("encrypted").and_then(serde_json::Value::as_bool) != Some(true) {
+        return Err(LockerKeyError::ExportEnvelope("envelope is not encrypted"));
+    }
+    if envelope.get("cipher").and_then(serde_json::Value::as_str) != Some("xchacha20-poly1305") {
+        return Err(LockerKeyError::ExportEnvelope("unsupported cipher"));
+    }
+    let kdf = envelope
+        .get("kdf")
+        .ok_or(LockerKeyError::ExportEnvelope("missing kdf object"))?;
+    if kdf.get("alg").and_then(serde_json::Value::as_str) != Some(LOCKER_EXPORT_KDF_ALG) {
+        return Err(LockerKeyError::ExportEnvelope("unsupported kdf"));
+    }
+    let iterations = kdf
+        .get("iterations")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|&v| v >= LOCKER_EXPORT_KDF_ITERATIONS)
+        .ok_or(LockerKeyError::ExportEnvelope("insufficient kdf iterations"))?;
+    let salt_b64 = kdf
+        .get("salt_b64")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(LockerKeyError::ExportEnvelope("missing salt_b64"))?;
+    let nonce_b64 = envelope
+        .get("nonce_b64")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(LockerKeyError::ExportEnvelope("missing nonce_b64"))?;
+    let ct_b64 = envelope
+        .get("ciphertext_b64")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(LockerKeyError::ExportEnvelope("missing ciphertext_b64"))?;
+
+    let salt_vec = STANDARD
+        .decode(salt_b64)
+        .map_err(|_| LockerKeyError::ExportEnvelope("invalid salt_b64"))?;
+    let salt: [u8; EXPORT_SALT_BYTES] = salt_vec
+        .try_into()
+        .map_err(|_| LockerKeyError::ExportEnvelope("invalid salt length"))?;
+    let nonce_vec = STANDARD
+        .decode(nonce_b64)
+        .map_err(|_| LockerKeyError::ExportEnvelope("invalid nonce_b64"))?;
+    let nonce: [u8; NONCE_BYTES] = nonce_vec
+        .try_into()
+        .map_err(|_| LockerKeyError::ExportEnvelope("invalid nonce length"))?;
+    let ct = STANDARD
+        .decode(ct_b64)
+        .map_err(|_| LockerKeyError::ExportEnvelope("invalid ciphertext_b64"))?;
+    if ct.len() < TAG_BYTES {
+        return Err(LockerKeyError::Truncated);
+    }
+
+    let mut key = derive_locker_export_key(passphrase, &salt, iterations);
+    let cipher = XChaCha20Poly1305::new((&key).into());
+    key.zeroize();
+    cipher
+        .decrypt(
+            (&nonce).into(),
+            Payload {
+                msg: &ct,
+                aad: LOCKER_EXPORT_SCHEMA.as_bytes(),
+            },
+        )
+        .map_err(|_| LockerKeyError::Authentication {
+            aad: LOCKER_EXPORT_SCHEMA.to_owned(),
+        })
 }
 
 /// Refuse a write that names a key generation other than the vault's live one.
@@ -929,5 +1071,32 @@ mod tests {
                 "the vault file's bytes must not contain {plaintext}"
             );
         }
+    }
+
+    #[test]
+    fn locker_export_v2_round_trips_and_refuses_wrong_passphrase_or_tamper() {
+        let payload = br#"{"schema":"centraid.locker.v2","items":[{"title":"Bank","password":"correct-horse-battery"}]}"#;
+        let envelope = seal_locker_export("amber-river-quartz", payload).expect("seals export");
+        assert_eq!(envelope["schema"], LOCKER_EXPORT_SCHEMA);
+        assert_eq!(envelope["version"], LOCKER_EXPORT_VERSION);
+        assert_eq!(envelope["encrypted"], true);
+        let wire = envelope.to_string();
+        assert!(!wire.contains("correct-horse-battery"));
+
+        let opened = open_locker_export("amber-river-quartz", &envelope).expect("opens export");
+        assert_eq!(opened, payload);
+
+        assert!(open_locker_export("wrong-passphrase", &envelope).is_err());
+
+        let mut tampered = envelope.clone();
+        let ct = tampered["ciphertext_b64"].as_str().unwrap().as_bytes().to_vec();
+        let mut decoded = STANDARD.decode(ct).unwrap();
+        decoded[0] ^= 0xff;
+        tampered["ciphertext_b64"] = serde_json::Value::String(STANDARD.encode(decoded));
+        assert!(open_locker_export("amber-river-quartz", &tampered).is_err());
+
+        let mut wrong_schema = envelope;
+        wrong_schema["schema"] = serde_json::Value::String("centraid.locker.v1".to_owned());
+        assert!(open_locker_export("amber-river-quartz", &wrong_schema).is_err());
     }
 }

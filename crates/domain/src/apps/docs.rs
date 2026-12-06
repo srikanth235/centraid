@@ -435,9 +435,7 @@ pub const KINDS: &[KindDecl] = &[
         "documents",
         Trash::Listed("docs.trash"),
     )
-    .sits_in(&[
-        "folder", "txn", "event", "workout", "note", "task", "person",
-    ])
+    .sits_in(&["folder"])
     .footers(&[
         Footer::Linked,
         Footer::MentionedIn,

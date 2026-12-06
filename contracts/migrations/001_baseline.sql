@@ -1481,7 +1481,11 @@ CREATE TABLE locker_item_field (
   CHECK ((kind IN ('sealed','otp','file')) = (value_set_at IS NOT NULL)),
   CHECK ((kind = 'file') = (value_blob IS NOT NULL)),
   CHECK (kind NOT IN ('sealed','otp','file') OR value_text IS NULL),
-  CHECK (kind <> 'date' OR date(value_text) IS value_text),
+  CHECK (
+    kind <> 'date'
+    OR date(value_text) IS value_text
+    OR (length(value_text) = 7 AND date(value_text || '-01') IS value_text || '-01')
+  ),
   CHECK (single = 0 OR field_key IS NOT NULL),
   CHECK (claimed = 0 OR (kind = 'text' AND value_text IS NOT NULL))
 ) STRICT;

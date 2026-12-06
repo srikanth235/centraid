@@ -705,7 +705,7 @@ fn a_cards_expiry_is_the_last_day_of_its_month_takes_a_reminder_and_notifies_wit
             "SELECT value_text FROM locker_item_field WHERE id = ?1",
             &[&expiry]
         ),
-        "2027-08-31"
+        "2027-08"
     );
     // It reads back as MM/YY.
     let shown = w.vault().read(|c| reads::fields_of(c, &card)).unwrap();
@@ -714,12 +714,12 @@ fn a_cards_expiry_is_the_last_day_of_its_month_takes_a_reminder_and_notifies_wit
         .find(|f| f.field_key.as_deref() == Some("expiry"))
         .unwrap();
     assert_eq!(view.display.as_deref(), Some("08/27"));
-    assert_eq!(view.value.as_deref(), Some("2027-08-31"));
+    assert_eq!(view.value.as_deref(), Some("2027-08"));
     assert!(
         shown.iter().any(|f| f.sealed && f.value.is_none()),
         "a secret is a bit, not a value"
     );
-    // The month, the year and a whole date all land on the same day.
+    // The month, the year and a whole date all normalise to YYYY-MM without inventing a day.
     for given in ["8/2027", "2027-08", "2027-08-05"] {
         w.ok(
             "locker.edit_item",
@@ -730,15 +730,15 @@ fn a_cards_expiry_is_the_last_day_of_its_month_takes_a_reminder_and_notifies_wit
                 "SELECT value_text FROM locker_item_field WHERE id = ?1",
                 &[&expiry]
             ),
-            "2027-08-31",
+            "2027-08",
             "{given}"
         );
     }
     // February of a leap and of a common year.
     for (given, last) in [
-        ("02/28", "2028-02-29"),
-        ("02/27", "2027-02-28"),
-        ("02/2100", "2100-02-28"),
+        ("02/28", "2028-02"),
+        ("02/27", "2027-02"),
+        ("02/2100", "2100-02"),
     ] {
         w.ok(
             "locker.edit_item",

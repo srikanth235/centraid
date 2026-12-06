@@ -113,8 +113,8 @@ const LOGIN: [BuiltIn; 4] = [
 const CARD: [BuiltIn; 5] = [
     one("cardholder", "", "Cardholder", "text"),
     one("card_number", "", "Card number", "sealed"),
-    // Held as the LAST day of the expiry month (`2027-08-31` for 08/27), so it is a date a
-    // reminder can name; a screen shows it as `MM/YY` ([`expiry_display`]).
+    // Held as `YYYY-MM` (`2027-08` for 08/27) without an invented day, so alerts resolve to the
+    // month's last day while screens show `MM/YY` ([`expiry_display`]).
     one("expiry", "", "Expiry", "date"),
     one("cvv", "", "CVV", "sealed"),
     one("brand", "", "Brand", "text"),
@@ -336,7 +336,7 @@ pub fn secret_keys_of(item_type: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Whether a built-in key's date is a month ([`normalise_date`] widens it to the month's last day).
+/// Whether a built-in key's date is a month ([`normalise_date`] normalises it to `YYYY-MM`).
 #[must_use]
 pub fn is_month_key(item_type: &str, key: &str) -> bool {
     item_type == "card" && key == "expiry"
@@ -351,8 +351,26 @@ fn last_day(year: i32, month: u32) -> u32 {
     }
 }
 
-/// A card's expiry as the date the vault keeps: `MM/YY`, `MM/YYYY` (a space or hyphen may stand
-/// for the slash), `YYYY-MM` or a whole `YYYY-MM-DD`, all become the last day of that month.
+/// Resolve a `YYYY-MM` month string into `(year, month, last_day_of_month)` for alerts.
+#[must_use]
+pub fn month_last_day(ym: &str) -> Option<(i32, u32, u32)> {
+    let (y, m) = ym.split_once('-')?;
+    if y.len() != 4
+        || m.len() != 2
+        || !y.bytes().all(|b| b.is_ascii_digit())
+        || !m.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let year: i32 = y.parse().ok()?;
+    let month: u32 = m.parse().ok()?;
+    (1..=12)
+        .contains(&month)
+        .then(|| (year, month, last_day(year, month)))
+}
+
+/// A card's expiry as `YYYY-MM` without an invented day: `MM/YY`, `MM/YYYY` (a space or hyphen may
+/// stand for the slash), `YYYY-MM` or `YYYY-MM-DD`, all normalise to `YYYY-MM`.
 /// `None` for anything it cannot read.
 #[must_use]
 pub fn normalise_date(value: &str) -> Option<String> {
@@ -373,7 +391,7 @@ pub fn normalise_date(value: &str) -> Option<String> {
         _ => return None,
     };
     let month = u32::try_from(month).ok().filter(|m| (1..=12).contains(m))?;
-    Some(format!("{year:04}-{month:02}-{:02}", last_day(year, month)))
+    Some(format!("{year:04}-{month:02}"))
 }
 
 /// A stored expiry date as the card shows it, `MM/YY`.
@@ -454,17 +472,19 @@ mod tests {
     }
 
     #[test]
-    fn a_card_expiry_is_the_last_day_of_its_month() {
-        assert_eq!(normalise_date("08/27").as_deref(), Some("2027-08-31"));
-        assert_eq!(normalise_date("8 / 2027").as_deref(), Some("2027-08-31"));
-        assert_eq!(normalise_date("2027-08").as_deref(), Some("2027-08-31"));
-        assert_eq!(normalise_date("2027-08-05").as_deref(), Some("2027-08-31"));
-        assert_eq!(normalise_date("02/28").as_deref(), Some("2028-02-29"));
-        assert_eq!(normalise_date("02/27").as_deref(), Some("2027-02-28"));
-        assert_eq!(normalise_date("02/00").as_deref(), Some("2000-02-29"));
+    fn a_card_expiry_keeps_month_precision_without_inventing_a_day() {
+        assert_eq!(normalise_date("08/27").as_deref(), Some("2027-08"));
+        assert_eq!(normalise_date("8 / 2027").as_deref(), Some("2027-08"));
+        assert_eq!(normalise_date("2027-08").as_deref(), Some("2027-08"));
+        assert_eq!(normalise_date("2027-08-05").as_deref(), Some("2027-08"));
+        assert_eq!(normalise_date("02/28").as_deref(), Some("2028-02"));
+        assert_eq!(normalise_date("02/27").as_deref(), Some("2027-02"));
+        assert_eq!(normalise_date("02/00").as_deref(), Some("2000-02"));
         assert_eq!(normalise_date("13/27"), None);
         assert_eq!(normalise_date("soon"), None);
-        assert_eq!(expiry_display("2027-08-31").as_deref(), Some("08/27"));
+        assert_eq!(month_last_day("2028-02"), Some((2028, 2, 29)));
+        assert_eq!(month_last_day("2027-02"), Some((2027, 2, 28)));
+        assert_eq!(expiry_display("2027-08").as_deref(), Some("08/27"));
     }
 
     #[test]

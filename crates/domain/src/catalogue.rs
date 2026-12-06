@@ -2252,6 +2252,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("confirm", Ty::Bool),
             req("device_passcode", Ty::Bool),
             opt("include_trashed", Ty::Bool),
+            opt("passphrase", Ty::Text),
         ],
     )
     .irreversible()

@@ -168,14 +168,21 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             Err(_) => return Some(Outcome::refuse(&shared::export_unavailable(EN))),
         };
         let (name, media_type, path) = if command == "locker.export"
-            && result.get("items").is_some()
+            && (result.get("encrypted") == Some(&Value::Bool(true))
+                || result.get("items").is_some())
         {
-            let envelope = serde_json::json!({
-                "schema": "centraid.locker.v1",
-                "exported_at": result.get("exported_at").cloned().unwrap_or(Value::Null),
-                "item_count": result.get("item_count").cloned().unwrap_or(Value::Null),
-                "items": result.get("items").cloned().unwrap_or_else(|| Value::Array(Vec::new())),
-            });
+            let envelope = if result.get("encrypted") == Some(&Value::Bool(true)) {
+                result.clone()
+            } else {
+                serde_json::json!({
+                    "schema": "centraid.locker.v2",
+                    "version": 2,
+                    "encrypted": false,
+                    "exported_at": result.get("exported_at").cloned().unwrap_or(Value::Null),
+                    "item_count": result.get("item_count").cloned().unwrap_or(Value::Null),
+                    "items": result.get("items").cloned().unwrap_or_else(|| Value::Array(Vec::new())),
+                })
+            };
             let Ok(bytes) = serde_json::to_vec_pretty(&envelope) else {
                 return Some(Outcome::refuse(&shared::export_prepare_failed(EN)));
             };

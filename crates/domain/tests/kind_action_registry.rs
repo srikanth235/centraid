@@ -57,7 +57,7 @@ fn facts(world: &World) -> Facts {
     for (kind, home) in words("SELECT kind, home_kind FROM home_shape") {
         homes.entry(kind).or_default().insert(home);
     }
-    let captured = words("SELECT kind, home_kind FROM home_shape WHERE kind = 'photo'")
+    let captured = words("SELECT from_kind, to_kind FROM edge_shape WHERE rel = 'captured_in' AND from_kind = 'photo'")
         .into_iter()
         .map(|(_, home)| home)
         .collect();
@@ -292,6 +292,7 @@ fn every_kind_keeps_every_promise_its_row_declares() {
         .map(String::as_str)
         .filter(|home| !matches!(*home, "tag" | "category" | "workout_kind" | "touch_kind"))
         .collect();
+    expected.extend(facts.captured.iter().map(String::as_str));
     expected.extend(["account", "person"]);
     assert_eq!(holders, expected, "a delete names what it takes with it");
     for kind in KINDS {
@@ -1060,7 +1061,7 @@ fn the_flag_tag_edge_and_task_pairs_run_both_ways() {
     let done = || -> bool {
         connection()
             .query_row(
-                "SELECT done_at IS NOT NULL FROM task WHERE id = ?1",
+                "SELECT status = 'done' FROM task WHERE id = ?1",
                 [centraid_vault::id::parse_id_bytes(&task)
                     .expect("id")
                     .as_slice()],

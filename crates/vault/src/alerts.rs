@@ -787,13 +787,18 @@ fn day_at_nine(year: i64, month: i64, day: i64) -> i64 {
     })
 }
 
-/// A person's date or a Locker date as (origin year, month, day): `YYYY-MM-DD`, or the yearless
-/// vCard `--MM-DD`.
+/// A person's date or a Locker date as (origin year, month, day): `YYYY-MM-DD`, `YYYY-MM`
+/// (resolved to the month's last day), or the yearless vCard `--MM-DD`.
 fn parse_date(text: &str) -> Option<(Option<i64>, i64, i64)> {
     if let Some(rest) = text.strip_prefix("--") {
         let month: i64 = rest.get(..2)?.parse().ok()?;
         let day: i64 = rest.get(3..5)?.parse().ok()?;
         return Some((None, month, day));
+    }
+    if text.len() == 7
+        && let Some((year, month, day)) = crate::commands::locker::schema::month_last_day(text)
+    {
+        return Some((Some(i64::from(year)), i64::from(month), i64::from(day)));
     }
     let wall = parse_wall_iso(text)?;
     Some((Some(wall.year), wall.month, wall.day))

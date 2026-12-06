@@ -458,7 +458,8 @@ pub(super) fn export() -> CommandDefinition {
           "properties": {
             "confirm": { "type": "boolean", "const": true },
             "device_passcode": { "type": "boolean" },
-            "include_trashed": { "type": "boolean" }
+            "include_trashed": { "type": "boolean" },
+            "passphrase": { "type": "string", "minLength": 1 }
           }
         }"#,
         Idempotency::RetrySafe,

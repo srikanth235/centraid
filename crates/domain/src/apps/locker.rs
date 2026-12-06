@@ -417,7 +417,7 @@ pub const KINDS: &[KindDecl] = &[KindDecl::new(
 )
 .footers(&[Footer::Linked, Footer::MentionedIn, Footer::Origin])
 .exports(Export::File {
-    header: "centraid.locker.v1",
+    header: "centraid.locker.v2",
     format: exported,
 })
 .shares(Share::Never(
