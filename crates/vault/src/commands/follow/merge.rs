@@ -1064,7 +1064,52 @@ fn match_existing(
             eligible.push(id);
         }
     }
-    Ok((eligible.len() == 1).then(|| eligible.remove(0)))
+    if eligible.len() == 1 {
+        return Ok(Some(eligible.remove(0)));
+    }
+    // Cross-device fallback for edited photos whose blob hash changed: match unique live
+    // same-origin photo from a prior device sharing exact taken_at + width + height.
+    if map.kind == crate::model::Kind::Photo
+        && eligible.is_empty()
+        && let Some(device_id) = record.device_id.as_deref()
+        && let Some(taken_raw) = record.fields.get("taken_at").filter(|v| !v.is_null())
+        && let Some(width) = record.fields.get("width").and_then(Json::as_i64)
+        && let Some(height) = record.fields.get("height").and_then(Json::as_i64)
+    {
+        let taken_sql = to_sql_for("photo", "taken_at", taken_raw);
+        let origin_bytes = crate::id::parse_id_bytes(&origin.id)?;
+        let candidates: Vec<String> = connection
+            .prepare_cached(
+                "SELECT DISTINCT e.id
+                   FROM entity e
+                   JOIN photo p INDEXED BY photo_by_taken_dims ON p.id = e.id
+                   JOIN source s ON s.entity_id = e.id
+                  WHERE p.taken_at = ?1 AND p.width = ?2 AND p.height = ?3
+                    AND e.kind = 'photo' AND e.deleted_at IS NULL
+                    AND s.origin_id = ?4
+                    AND s.device_id IS NOT NULL AND s.device_id <> ?5
+                    AND NOT EXISTS (
+                        SELECT 1 FROM source s2
+                         WHERE s2.entity_id = e.id
+                           AND s2.origin_id = ?4
+                           AND s2.device_id = ?5
+                    )
+                  ORDER BY e.created_at, e.id",
+            )?
+            .query_map(
+                rusqlite::params![taken_sql, width, height, origin_bytes.as_slice(), device_id],
+                |row| crate::id::get_id(row, 0),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut fallback = Vec::new();
+        for id in candidates {
+            if !entity::is_self(connection, &id)? {
+                fallback.push(id);
+            }
+        }
+        return Ok((fallback.len() == 1).then(|| fallback.remove(0)));
+    }
+    Ok(None)
 }
 
 /// Match a replacement phone's record against a purged source tombstone using vault-keyed

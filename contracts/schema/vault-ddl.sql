@@ -61,6 +61,9 @@ CREATE INDEX derivative_by_variant ON derivative(variant, blob);
 -- index document_by_blob on document
 CREATE INDEX document_by_blob ON document(blob);
 
+-- index document_by_expires_on on document
+CREATE INDEX document_by_expires_on ON document(expires_on, id) WHERE expires_on IS NOT NULL;
+
 -- index edge_label on edge
 CREATE INDEX edge_label   ON edge(label_id) WHERE label_id <> x'';
 
@@ -288,6 +291,9 @@ CREATE INDEX photo_by_motion      ON photo(motion_blob) WHERE motion_blob IS NOT
 
 -- index photo_by_place on photo
 CREATE INDEX photo_by_place       ON photo(place_id, effective_at DESC, id DESC) WHERE place_id IS NOT NULL;
+
+-- index photo_by_taken_dims on photo
+CREATE INDEX photo_by_taken_dims  ON photo(taken_at, width, height) WHERE taken_at IS NOT NULL AND width IS NOT NULL AND height IS NOT NULL;
 
 -- index reading_by_metric on reading
 CREATE INDEX reading_by_metric ON reading(metric, person_id, at, id);
@@ -544,6 +550,8 @@ CREATE TABLE document (
   kind           TEXT GENERATED ALWAYS AS ('document') VIRTUAL,
   blob           BLOB NOT NULL REFERENCES blob(hash) ON DELETE NO ACTION CHECK (length(blob) = 32),
   media_type     TEXT NOT NULL CHECK (length(trim(media_type)) > 0),
+  original_name  TEXT,
+  expires_on     TEXT CHECK (expires_on IS NULL OR date(expires_on) IS expires_on),
   library_hidden INTEGER NOT NULL DEFAULT 0 CHECK (library_hidden IN (0, 1)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
@@ -1031,6 +1039,7 @@ CREATE TABLE photo (
   motion_blob BLOB REFERENCES blob(hash) ON DELETE NO ACTION CHECK (motion_blob IS NULL OR length(motion_blob) = 32),
   motion_duration_s REAL CHECK (motion_duration_s IS NULL OR motion_duration_s >= 0),
   exif        TEXT CHECK (exif IS NULL OR json_valid(exif)),
+  edit_params TEXT CHECK (edit_params IS NULL OR json_valid(edit_params)),
   burst       TEXT,
   edited_from BLOB REFERENCES photo(id) ON DELETE NO ACTION CHECK (edited_from IS NULL OR length(edited_from) = 16),
   place_id    BLOB REFERENCES place(id) ON DELETE NO ACTION CHECK (place_id IS NULL OR length(place_id) = 16),
@@ -1377,6 +1386,16 @@ CREATE TRIGGER container_cover_is_album_member_on_update BEFORE UPDATE OF cover_
    AND NOT EXISTS (SELECT 1 FROM edge WHERE from_id = new.id AND rel = 'contains' AND to_id = new.cover_photo_id)
   BEGIN SELECT RAISE(ABORT, 'an album cover must be a photograph in that album'); END;
 
+-- trigger document_edit_clears_its_snooze on document
+CREATE TRIGGER document_edit_clears_its_snooze AFTER UPDATE OF expires_on ON document
+  WHEN new.expires_on IS NOT old.expires_on
+  BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.id AND snoozed_until IS NOT NULL; END;
+
+-- trigger document_without_an_expiry_has_no_reminders on document
+CREATE TRIGGER document_without_an_expiry_has_no_reminders AFTER UPDATE OF expires_on ON document
+  WHEN new.expires_on IS NULL
+  BEGIN DELETE FROM reminder WHERE entity_id = new.id; END;
+
 -- trigger edge_anchor_needs_an_anchored_shape on edge
 CREATE TRIGGER edge_anchor_needs_an_anchored_shape BEFORE UPDATE OF anchor ON edge
   WHEN new.anchor IS NOT NULL AND NOT EXISTS (
@@ -1690,6 +1709,11 @@ CREATE TRIGGER reminder_lead_removal_clears_the_snooze AFTER DELETE ON reminder
 CREATE TRIGGER reminder_needs_a_due BEFORE INSERT ON reminder
   WHEN EXISTS (SELECT 1 FROM task WHERE id = new.entity_id AND due IS NULL)
   BEGIN SELECT RAISE(ABORT, 'a reminder counts back from a due date: this task has none'); END;
+
+-- trigger reminder_needs_an_expiry on reminder
+CREATE TRIGGER reminder_needs_an_expiry BEFORE INSERT ON reminder
+  WHEN EXISTS (SELECT 1 FROM document WHERE id = new.entity_id AND expires_on IS NULL)
+  BEGIN SELECT RAISE(ABORT, 'a reminder counts back from an expiry date: this document has none'); END;
 
 -- trigger revision_blob_is_history on revision_blob
 CREATE TRIGGER revision_blob_is_history BEFORE UPDATE ON revision_blob

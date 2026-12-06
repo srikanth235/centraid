@@ -49,7 +49,9 @@ use crate::commands::edge::{self, Extras};
 use crate::commands::entity::{self, STALE_GUARD, home_refusal, lookup_live, with_rev};
 use crate::commands::follow::{Child, Gone, Match, OriginRow, SystemMap};
 use crate::commands::note::BODY_BUDGET_BYTES;
-use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency, arrival};
+use crate::commands::{
+    CommandCondition, CommandCtx, CommandDefinition, Idempotency, arrival, deserialize_patch,
+};
 use crate::error::{Result, VaultError};
 use crate::model::{Kind, Rel};
 
@@ -178,9 +180,43 @@ fn words_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
     })
 }
 
+fn expires_on_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
+    let raw = ctx.optional_str("expires_on")?;
+    (!valid_iso_day(raw)).then(|| "an expiry date must be YYYY-MM-DD".to_owned())
+}
+
+fn valid_iso_day(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let (Ok(y), Ok(m), Ok(d)) = (
+        text[0..4].parse::<i32>(),
+        text[5..7].parse::<u32>(),
+        text[8..10].parse::<u32>(),
+    ) else {
+        return false;
+    };
+    if !(1..=12).contains(&m) || d == 0 {
+        return false;
+    }
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let max_d = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    d <= max_d
+}
+
 fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.required_str("title")?.trim().is_empty() {
         return Ok(Some("a document needs a name".to_owned()));
+    }
+    if let Some(sentence) = expires_on_refusal(ctx) {
+        return Ok(Some(sentence));
     }
     if let Some(sentence) = pre_claimable(ctx, "blob", "size")? {
         return Ok(Some(sentence));
@@ -229,11 +265,17 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some(sentence));
     }
+    if let Some(sentence) = expires_on_refusal(ctx) {
+        return Ok(Some(sentence));
+    }
     Ok(title_refusal(ctx))
 }
 
 fn pre_replace(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = live_document(ctx)? {
+        return Ok(Some(sentence));
+    }
+    if let Some(sentence) = expires_on_refusal(ctx) {
         return Ok(Some(sentence));
     }
     if let Some(sentence) = pre_claimable(ctx, "blob", "size")? {
@@ -267,6 +309,20 @@ pub fn found(
     media_type: &str,
     folder: Option<&str>,
 ) -> Result<String> {
+    found_with_meta(ctx, id, title, blob, media_type, folder, None, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn found_with_meta(
+    ctx: &CommandCtx<'_, '_>,
+    id: Option<&str>,
+    title: &str,
+    blob: &str,
+    media_type: &str,
+    folder: Option<&str>,
+    original_name: Option<&str>,
+    expires_on: Option<&str>,
+) -> Result<String> {
     let title = title.trim();
     let capture_target = match folder {
         Some(target_id) => {
@@ -290,9 +346,18 @@ pub fn found(
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     let blob_bytes = crate::blob::require_hash("blob", blob)?;
     let library_hidden = i64::from(capture_target.is_some());
+    let original_name = original_name.map(str::trim).filter(|s| !s.is_empty());
     ctx.connection().execute(
-        "INSERT INTO document (id, blob, media_type, library_hidden) VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![id_bytes, blob_bytes.as_slice(), media_type, library_hidden],
+        "INSERT INTO document (id, blob, media_type, original_name, expires_on, library_hidden)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![
+            id_bytes,
+            blob_bytes.as_slice(),
+            media_type,
+            original_name,
+            expires_on,
+            library_hidden,
+        ],
     )?;
     if let Some(target_id) = capture_target {
         edge::put(ctx, &id, Rel::CapturedIn, target_id, None, &Extras::default())?;
@@ -336,9 +401,57 @@ pub(crate) fn write_words(ctx: &CommandCtx<'_, '_>, words: &str) -> Result<Strin
 /// The words the phone read out of the bytes (a PDF's text, a scan's OCR), when it sent them with
 /// the file: they are the blob's `text` derivative, so the document is found by them from the
 /// first moment.
-fn keep_extracted_text(ctx: &CommandCtx<'_, '_>, blob: &str, text: Option<&str>) -> Result<()> {
-    if let Some(text) = text.filter(|text| !text.is_empty()) {
-        crate::blob::write_derivative(ctx.connection(), &ctx.now, blob, "text", None, Some(text))?;
+fn sync_extracted_text(
+    ctx: &CommandCtx<'_, '_>,
+    blob: &str,
+    media_type: &str,
+    text: Option<&str>,
+    auto_extract_text: bool,
+) -> Result<()> {
+    match text {
+        Some("") => {
+            let blob_bytes = crate::blob::require_hash("blob", blob)?;
+            ctx.connection().execute(
+                "DELETE FROM derivative WHERE blob = ?1 AND variant = 'text'",
+                [blob_bytes.as_slice()],
+            )?;
+        }
+        Some(words) => {
+            crate::blob::write_derivative(
+                ctx.connection(),
+                &ctx.now,
+                blob,
+                "text",
+                None,
+                Some(words),
+            )?;
+        }
+        None if auto_extract_text => {
+            if crate::blob::base_media_type(media_type).starts_with("text/")
+                && let Some(store) = ctx.blobs()
+                && let Ok(bytes) = store.get(blob)
+                && bytes.len() <= BODY_BUDGET_BYTES
+                && let Ok(words) = std::str::from_utf8(&bytes)
+            {
+                let blob_bytes = crate::blob::require_hash("blob", blob)?;
+                let has_text: bool = ctx.connection().query_row(
+                    "SELECT EXISTS (SELECT 1 FROM derivative WHERE blob = ?1 AND variant = 'text')",
+                    [blob_bytes.as_slice()],
+                    |row| row.get(0),
+                )?;
+                if !has_text {
+                    crate::blob::write_derivative(
+                        ctx.connection(),
+                        &ctx.now,
+                        blob,
+                        "text",
+                        None,
+                        Some(words),
+                    )?;
+                }
+            }
+        }
+        None => {}
     }
     Ok(())
 }
@@ -352,19 +465,25 @@ struct AddDocumentInput {
     folder_id: Option<String>,
     home: Option<String>,
     text: Option<String>,
+    original_name: Option<String>,
+    expires_on: Option<String>,
 }
 
 fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: AddDocumentInput = ctx.parse_input()?;
     claim(ctx, "blob", "size")?;
-    keep_extracted_text(ctx, &input.blob, input.text.as_deref())?;
-    let id = found(
+    let media_type = crate::blob::resolve_media_type(ctx.blobs(), &input.blob, &input.media_type);
+    sync_extracted_text(ctx, &input.blob, &media_type, input.text.as_deref(), false)?;
+    let original_name = input.original_name.as_deref();
+    let id = found_with_meta(
         ctx,
         input.id.as_deref(),
         &input.title,
         &input.blob,
-        &input.media_type,
+        &media_type,
         input.home.as_deref().or(input.folder_id.as_deref()),
+        original_name,
+        input.expires_on.as_deref(),
     )?;
     arrival::record(ctx, &id, Kind::Document)?;
     Ok(serde_json::json!({ "id": id }))
@@ -399,6 +518,8 @@ struct EditDocumentInput {
     id: String,
     body_text: Option<String>,
     title: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    expires_on: Option<Option<String>>,
 }
 
 /// A text document's words written anew, keeping its media type. Whether they changed.
@@ -418,6 +539,14 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     if let Some(title) = input.title.as_deref() {
         changed |= entity::rename(ctx, &input.id, title.trim())?;
     }
+    if let Some(expires_on) = input.expires_on {
+        let id_bytes = crate::id::parse_id_bytes(&input.id)?;
+        let updated = ctx.connection().execute(
+            "UPDATE document SET expires_on = ?2 WHERE id = ?1 AND expires_on IS NOT ?2",
+            rusqlite::params![id_bytes, expires_on],
+        )?;
+        changed |= updated > 0;
+    }
     with_rev(
         ctx,
         &input.id,
@@ -432,17 +561,26 @@ struct ReplaceDocumentInput {
     media_type: Option<String>,
     title: Option<String>,
     text: Option<String>,
+    expires_on: Option<String>,
 }
 
 fn replace(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: ReplaceDocumentInput = ctx.parse_input()?;
-    let media_type = match input.media_type {
+    let declared = match input.media_type {
         Some(media_type) => media_type,
         None => media_type_of(ctx, &input.id)?.unwrap_or_default(),
     };
     claim(ctx, "blob", "size")?;
-    keep_extracted_text(ctx, &input.blob, input.text.as_deref())?;
-    let replaced = set_content(ctx, &input.id, &input.blob, &media_type)?;
+    let media_type = crate::blob::resolve_media_type(ctx.blobs(), &input.blob, &declared);
+    sync_extracted_text(ctx, &input.blob, &media_type, input.text.as_deref(), true)?;
+    let mut replaced = set_content(ctx, &input.id, &input.blob, &media_type)?;
+    if let Some(expires_on) = input.expires_on.as_deref() {
+        let id_bytes = crate::id::parse_id_bytes(&input.id)?;
+        replaced |= ctx.connection().execute(
+            "UPDATE document SET expires_on = ?2 WHERE id = ?1 AND expires_on IS NOT ?2",
+            rusqlite::params![id_bytes, expires_on],
+        )? > 0;
+    }
     if let Some(title) = input.title.as_deref() {
         entity::rename(ctx, &input.id, title.trim())?;
     }
@@ -533,14 +671,43 @@ fn file_defaults(
     )])
 }
 
-fn as_stated(
-    _: &CommandCtx<'_, '_>,
-    _: &mut serde_json::Map<String, Json>,
+fn file_shape(
+    ctx: &CommandCtx<'_, '_>,
+    fields: &mut serde_json::Map<String, Json>,
 ) -> std::result::Result<(), String> {
+    if let Some(blob) = fields.get("blob").and_then(Json::as_str).map(str::to_owned) {
+        let declared = fields
+            .get("media_type")
+            .and_then(Json::as_str)
+            .unwrap_or(UNKNOWN_TYPE);
+        let sniffed = crate::blob::resolve_media_type(ctx.blobs(), &blob, declared);
+        fields.insert("media_type".to_owned(), Json::String(sniffed));
+    }
+    if !fields.contains_key("original_name")
+        && let Some(title) = fields.get("title").and_then(Json::as_str).map(str::trim)
+        && !title.is_empty()
+    {
+        fields.insert("original_name".to_owned(), Json::String(title.to_owned()));
+    }
     Ok(())
 }
 
-fn nothing_to_settle(_: &CommandCtx<'_, '_>, _: &str) -> Result<()> {
+fn settle_file(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let row: Option<(Vec<u8>, String)> = ctx
+        .connection()
+        .query_row(
+            "SELECT blob, media_type FROM document WHERE id = ?1",
+            [id_bytes.as_slice()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((hash_bytes, media_type)) = row
+        && let Ok(arr) = <[u8; 32]>::try_from(hash_bytes.as_slice())
+    {
+        let blob = crate::blob::encode_hash(&arr);
+        sync_extracted_text(ctx, &blob, &media_type, None, true)?;
+    }
     Ok(())
 }
 
@@ -552,7 +719,7 @@ pub const FILES: SystemMap = SystemMap {
     command: "follow.files",
     kind: Kind::Document,
     claims: Some("blob"),
-    fields: &["blob", "media_type"],
+    fields: &["blob", "media_type", "original_name"],
     fixed: &[],
     children: &[STAT],
     match_on: &[Match::Title],
@@ -560,9 +727,9 @@ pub const FILES: SystemMap = SystemMap {
     window: None,
     defaults: file_defaults,
     founds: None,
-    shape: as_stated,
-    settle: nothing_to_settle,
-    named: nothing_to_settle,
+    shape: file_shape,
+    settle: settle_file,
+    named: settle_file,
 };
 
 #[must_use]
@@ -610,6 +777,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "home": { "type": ["string", "null"],
                   "description": "The item a capture is filed inside (a payment, an event, a workout, a note, a task, a person): it stays out of the top level and goes with the item." },
                 "text": { "type": "string", "maxLength": 200000 },
+                "original_name": { "type": ["string", "null"], "maxLength": 1000 },
+                "expires_on": { "type": ["string", "null"] },
                 "#,
                 crate::commands::arrival::arrived_property!(),
                 r#"
@@ -656,6 +825,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "id": { "type": "string", "minLength": 1 },
                 "body_text": { "type": "string" },
                 "title": { "type": "string", "maxLength": 1000 },
+                "expires_on": { "type": ["string", "null"] },
                 "expected_rev": { "type": "integer", "minimum": 0 },
                 "#,
                 crate::commands::mention::pins_property!(),
@@ -680,7 +850,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "size": { "type": "integer", "minimum": 0 },
                 "media_type": { "type": "string", "minLength": 1 },
                 "title": { "type": "string", "maxLength": 1000 },
-                "text": { "type": "string", "maxLength": 200000 }
+                "text": { "type": "string", "maxLength": 200000 },
+                "expires_on": { "type": ["string", "null"] }
               }
             }"#,
             Idempotency::Idempotent,

@@ -1112,7 +1112,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say_q(
         "reschedule",
-        &["task", "event", "person", "locker_item"],
+        &["task", "event", "document", "person", "locker_item"],
         "snooze",
     ),
     act(
@@ -1129,7 +1129,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("reminder.remove")
     .say_q(
         "edit",
-        &["task", "event", "person", "locker_item"],
+        &["task", "event", "document", "person", "locker_item"],
         "reminder",
     ),
     act(
@@ -1141,7 +1141,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("reminder.add")
     .say_q(
         "edit",
-        &["task", "event", "person", "locker_item"],
+        &["task", "event", "document", "person", "locker_item"],
         "no_reminder",
     ),
     act(
@@ -1418,10 +1418,12 @@ pub const ACTIONS: &[ActionDecl] = &[
                 ]),
             ),
             req("blob", Ty::Text),
+            opt("expires_on", Ty::NullableText),
             opt("folder_id", Ty::NullableText),
             opt("home", Ty::NullableText),
             mint("id"),
             req("media_type", Ty::Text),
+            opt("original_name", Ty::NullableText),
             opt("size", Ty::Int),
             opt("text", Ty::Text),
             req("title", Ty::Text),
@@ -1459,6 +1461,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("body_text", Ty::Text),
             opt("expected_rev", Ty::Int),
+            opt("expires_on", Ty::NullableText),
             req("id", Ty::Text),
             opt("title", Ty::Text),
         ],
@@ -1471,6 +1474,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "document.replace",
         &[
             req("blob", Ty::Text),
+            opt("expires_on", Ty::NullableText),
             req("id", Ty::Text),
             opt("media_type", Ty::Text),
             opt("size", Ty::Int),
@@ -1510,6 +1514,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("blob", Ty::Text),
             opt("burst", Ty::NullableText),
             opt("duration_s", Ty::Num),
+            opt("edit_params", Ty::Object),
             opt("edited_from", Ty::NullableText),
             opt("exif", Ty::Object),
             opt("form", Ty::Text),
@@ -1541,6 +1546,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "photo.edit",
         &[
+            opt("edit_params", Ty::Object),
             opt("edited_from", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             req("id", Ty::Text),

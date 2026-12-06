@@ -713,3 +713,110 @@ fn a_stopped_roll_keeps_every_photograph_and_one_picked_is_a_different_thing() {
     );
     assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM origin", &[]), 1);
 }
+
+#[test]
+fn cross_device_photo_matches_by_blob_and_fallback_taken_dims_without_duplicating() {
+    let w = world("dpf_photo_xdev");
+    roll(
+        &w,
+        None,
+        true,
+        vec![
+            shot("A1", "exact-raw", json!({ "width": 3000, "height": 2000 })),
+            shot(
+                "A2",
+                "orig-before-edit",
+                json!({ "taken_at": "2025-07-02T11:22:33.000Z", "width": 4032, "height": 3024 }),
+            ),
+        ],
+    );
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM photo", &[]), 2);
+    let a1_id = entity_of(&w, "A1");
+    let a2_id = entity_of(&w, "A2");
+
+    // Replacement phone has exact A1 bytes AND an edited A2 (different blob, same taken_at/width/height).
+    let store = w.vault().blobs().expect("store");
+    let exact_bytes = "exact-raw";
+    let edited_bytes = "recompressed-edit-after-switch";
+    let _ = store.put(exact_bytes.as_bytes()).expect("put exact");
+    let edited_blob = store.put(edited_bytes.as_bytes()).expect("put edited");
+    let tally = w.ok(
+        "follow.camera_roll",
+        json!({
+            "origin": { "ref": "camera-roll", "label": "Camera roll", "device_id": "phone-b" },
+            "records": [
+                {
+                    "external_id": "B1",
+                    "device_id": "phone-b",
+                    "size": exact_bytes.len(),
+                    "fields": {
+                        "blob": hash(exact_bytes),
+                        "media_type": "image/jpeg",
+                        "taken_at": "2025-07-01T10:00:00.000Z",
+                        "width": 3000,
+                        "height": 2000
+                    }
+                },
+                {
+                    "external_id": "B2",
+                    "device_id": "phone-b",
+                    "size": edited_bytes.len(),
+                    "fields": {
+                        "blob": edited_blob,
+                        "media_type": "image/jpeg",
+                        "taken_at": "2025-07-02T11:22:33.000Z",
+                        "width": 4032,
+                        "height": 3024
+                    }
+                }
+            ],
+            "complete": true
+        }),
+    );
+    assert_eq!(tally["matched"], json!(2));
+    assert_eq!(tally["added"], json!(0));
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM photo", &[]), 2);
+    assert_eq!(entity_of(&w, "B1"), a1_id);
+    assert_eq!(entity_of(&w, "B2"), a2_id);
+}
+
+#[test]
+fn follow_files_sniffs_media_type_and_preserves_original_name() {
+    let w = world("dpf_files_sniff");
+    let folder_id = folder(&w, "Inbox");
+    let png_magic = "\u{0089}PNG\r\n\u{001a}\nrawpng";
+    // Write raw invalid-UTF8 PNG bytes directly into store rather than through &str helper.
+    let raw = b"\x89PNG\r\n\x1a\nfollowed-scan";
+    let blob = w.vault().blobs().expect("store").put(raw).expect("put");
+    let _ = png_magic;
+    let tally = w.ok(
+        "follow.files",
+        json!({
+            "origin": { "ref": "/Documents/Inbox", "label": "Inbox", "fills": folder_id,
+                        "device_id": "phone-a" },
+            "records": [{
+                "external_id": "/Documents/Inbox/receipt.bin",
+                "device_id": "phone-a",
+                "size": raw.len(),
+                "fields": {
+                    "title": "receipt.bin",
+                    "blob": blob,
+                    "media_type": "application/octet-stream",
+                    "stat": format!("{}:1", raw.len())
+                }
+            }],
+            "complete": true
+        }),
+    );
+    assert_eq!(tally["added"], json!(1));
+    let id = entity_of(&w, "/Documents/Inbox/receipt.bin");
+    assert_eq!(
+        w.one::<String>("SELECT media_type FROM document WHERE id = ?1", &[&id]),
+        "image/png"
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT original_name FROM document WHERE id = ?1", &[&id])
+            .as_deref(),
+        Some("receipt.bin")
+    );
+}

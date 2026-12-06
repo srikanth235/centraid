@@ -126,7 +126,7 @@ pub const TABLES: &[(&str, Role)] = &[
     (
         "reminder",
         Role::Child {
-            hosts: &["event", "task", "person", "locker_item"],
+            hosts: &["event", "task", "document", "person", "locker_item"],
             via: "entity_id",
         },
     ),
@@ -314,6 +314,11 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
     ("photo", "exif", "immutable: the file"),
     ("photo", "burst", "immutable: the camera's"),
     ("photo", "edited_from", "immutable: how it was made"),
+    (
+        "document",
+        "original_name",
+        "import provenance: raw source filename is not a document edit",
+    ),
     // A line's origin is not an edit: the one change it ever makes (a hand line confirmed as a
     // statement line) is the command's, and a restore must not undo it (the table refuses it).
     ("txn", "entered", "a line's origin is not an edit"),

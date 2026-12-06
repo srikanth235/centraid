@@ -1095,10 +1095,22 @@ CREATE TABLE document (
   kind           TEXT GENERATED ALWAYS AS ('document') VIRTUAL,
   blob           BLOB NOT NULL REFERENCES blob(hash) ON DELETE NO ACTION CHECK (length(blob) = 32),
   media_type     TEXT NOT NULL CHECK (length(trim(media_type)) > 0),
+  original_name  TEXT,
+  expires_on     TEXT CHECK (expires_on IS NULL OR date(expires_on) IS expires_on),
   library_hidden INTEGER NOT NULL DEFAULT 0 CHECK (library_hidden IN (0, 1)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX document_by_blob ON document(blob);
+CREATE INDEX document_by_expires_on ON document(expires_on, id) WHERE expires_on IS NOT NULL;
+CREATE TRIGGER document_edit_clears_its_snooze AFTER UPDATE OF expires_on ON document
+  WHEN new.expires_on IS NOT old.expires_on
+  BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.id AND snoozed_until IS NOT NULL; END;
+CREATE TRIGGER reminder_needs_an_expiry BEFORE INSERT ON reminder
+  WHEN EXISTS (SELECT 1 FROM document WHERE id = new.entity_id AND expires_on IS NULL)
+  BEGIN SELECT RAISE(ABORT, 'a reminder counts back from an expiry date: this document has none'); END;
+CREATE TRIGGER document_without_an_expiry_has_no_reminders AFTER UPDATE OF expires_on ON document
+  WHEN new.expires_on IS NULL
+  BEGIN DELETE FROM reminder WHERE entity_id = new.id; END;
 
 -- A11, H1, H3: a photo. `blob` is no longer UNIQUE (identity is never taken from a value; "a
 -- re-offered photograph commits once" is the command's, by the blob's hash read through the index
@@ -1123,6 +1135,7 @@ CREATE TABLE photo (
   motion_blob BLOB REFERENCES blob(hash) ON DELETE NO ACTION CHECK (motion_blob IS NULL OR length(motion_blob) = 32),
   motion_duration_s REAL CHECK (motion_duration_s IS NULL OR motion_duration_s >= 0),
   exif        TEXT CHECK (exif IS NULL OR json_valid(exif)),
+  edit_params TEXT CHECK (edit_params IS NULL OR json_valid(edit_params)),
   burst       TEXT,
   edited_from BLOB REFERENCES photo(id) ON DELETE NO ACTION CHECK (edited_from IS NULL OR length(edited_from) = 16),
   place_id    BLOB REFERENCES place(id) ON DELETE NO ACTION CHECK (place_id IS NULL OR length(place_id) = 16),
@@ -1140,6 +1153,7 @@ CREATE INDEX photo_by_motion      ON photo(motion_blob) WHERE motion_blob IS NOT
 CREATE INDEX photo_by_place       ON photo(place_id, effective_at DESC, id DESC) WHERE place_id IS NOT NULL;
 CREATE INDEX photo_by_edited_from ON photo(edited_from) WHERE edited_from IS NOT NULL;
 CREATE INDEX photo_by_burst       ON photo(burst, effective_at, id) WHERE burst IS NOT NULL;
+CREATE INDEX photo_by_taken_dims  ON photo(taken_at, width, height) WHERE taken_at IS NOT NULL AND width IS NOT NULL AND height IS NOT NULL;
 -- A photograph is never an edit of its own edit: lineage has no loops, as a home has none
 -- (`entity_home_is_acyclic`). A new row cannot close a loop (nothing names it yet).
 CREATE TRIGGER photo_lineage_is_acyclic BEFORE UPDATE OF edited_from ON photo
@@ -1626,7 +1640,7 @@ INSERT INTO derivative_variant (code, has_out) VALUES
   ('thumb',1), ('preview',1), ('poster',1), ('text',0), ('caption',0), ('phash',0), ('thumbhash',0);
 
 INSERT INTO person_date_kind (code, single) VALUES ('birthday', 1), ('anniversary', 0), ('other', 0);
-INSERT INTO reminder_target (kind, via_child) VALUES ('event', 0), ('task', 0), ('person', 1), ('locker_item', 1);
+INSERT INTO reminder_target (kind, via_child) VALUES ('event', 0), ('task', 0), ('document', 0), ('person', 1), ('locker_item', 1);
 
 INSERT INTO health_metric (code, cadence, has_value2, unit, min_value, max_value) VALUES
   ('steps',              'total',   0, 'count',  0,    NULL),

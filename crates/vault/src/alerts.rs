@@ -59,7 +59,7 @@ const EXPAND_AT_MOST: usize = 4_000;
 pub const ADVANCE_BATCH: usize = 200;
 
 /// The kinds a reminder may be on, and the other half of what `reminder_target` holds.
-pub const TARGET_KINDS: [&str; 4] = ["event", "task", "person", "locker_item"];
+pub const TARGET_KINDS: [&str; 5] = ["event", "task", "document", "person", "locker_item"];
 
 /// An event's alerts as the member meets them: the LONGEST lead first, so the first alert is the
 /// one that fires first (1440 then 60; 30 then 10). Every reader that hands an event's alerts on
@@ -262,6 +262,7 @@ pub fn sync(connection: &Connection, n: i64, now: i64) -> Result<()> {
     let fires = match kind.as_str() {
         "event" => event_fires(connection, &id, &reminders, refs)?,
         "task" => task_fires(connection, &id, &reminders, refs)?,
+        "document" => date_fires(connection, &reminders, refs, DateOf::Document)?,
         "person" => date_fires(connection, &reminders, refs, DateOf::Person)?,
         _ => date_fires(connection, &reminders, refs, DateOf::Field)?,
     };
@@ -771,6 +772,7 @@ fn task_fires(
 enum DateOf {
     Person,
     Field,
+    Document,
 }
 
 fn is_leap(year: i64) -> bool {
@@ -841,6 +843,10 @@ fn date_fires(
             DateOf::Field => (
                 reminder.field_id.as_deref(),
                 "SELECT value_text FROM locker_item_field WHERE id = ?1 AND kind = 'date'",
+            ),
+            DateOf::Document => (
+                Some(reminder.entity_id.as_str()),
+                "SELECT expires_on FROM document WHERE id = ?1",
             ),
         };
         let Some(child) = child else { continue };
@@ -1166,6 +1172,11 @@ pub fn notice(connection: &Connection, reminder_id: &str) -> Result<Option<Notic
                 label,
             )
         }
+        "document" => (
+            shifted.map(|text| text[..10].to_owned()),
+            "date".to_owned(),
+            Some("expiry".to_owned()),
+        ),
         "event" => {
             let timing: String = connection
                 .prepare_cached("SELECT timing FROM event WHERE id = ?1")?
@@ -1415,6 +1426,11 @@ pub fn notices_for(
                 shifted.map(|text| text.get(..10).unwrap_or(&text).to_owned()),
                 "date".to_owned(),
                 row.locker_field_label,
+            ),
+            "document" => (
+                shifted.map(|text| text.get(..10).unwrap_or(&text).to_owned()),
+                "date".to_owned(),
+                Some("expiry".to_owned()),
             ),
             "event" => {
                 let Some(timing) = row.event_timing else {

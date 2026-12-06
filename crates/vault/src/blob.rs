@@ -103,6 +103,101 @@ pub fn may_serve_inline(media_type: &str) -> bool {
     !media_type.is_empty() && !NEVER_INLINE.contains(&base_media_type(media_type).as_str())
 }
 
+/// Sniff a media type from a bounded leading byte prefix (`<= 4 KiB`), catching binary magic and
+/// HTML/SVG anti-spoofing payloads. Returns `None` when the prefix is ambiguous or empty.
+#[must_use]
+pub fn sniff_media_type(bytes: &[u8]) -> Option<&'static str> {
+    let prefix = &bytes[..bytes.len().min(4096)];
+    if prefix.is_empty() {
+        return None;
+    }
+    if prefix.starts_with(b"%PDF-") {
+        return Some("application/pdf");
+    }
+    if prefix.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("image/png");
+    }
+    if prefix.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if prefix.len() >= 12 && &prefix[..4] == b"RIFF" && &prefix[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if prefix.starts_with(b"GIF87a") || prefix.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if prefix.starts_with(b"PK\x03\x04") {
+        return Some("application/zip");
+    }
+    if let Ok(text) = std::str::from_utf8(prefix) {
+        let trimmed = text.trim_start().to_ascii_lowercase();
+        if trimmed.starts_with("<svg")
+            || (trimmed.starts_with("<?xml") && trimmed.contains("<svg"))
+        {
+            return Some("image/svg+xml");
+        }
+        if trimmed.starts_with("<!doctype html")
+            || trimmed.starts_with("<html")
+            || trimmed.starts_with("<script")
+        {
+            return Some("text/html");
+        }
+        let printable = prefix
+            .iter()
+            .all(|&b| b == b'\n' || b == b'\r' || b == b'\t' || (b >= 0x20 && b != 0x7F));
+        if printable {
+            return Some("text/plain");
+        }
+    }
+    None
+}
+
+/// Resolve the stored media type using content sniffing over at most 4 KiB from `blobs` when the
+/// bytes are available. Always overrides `application/octet-stream` / empty declarations, and
+/// rejects spoofed declarations contradicted by binary magic or HTML/SVG markup.
+#[must_use]
+pub fn resolve_media_type(
+    blobs: Option<&(dyn crate::bytes::BlobStore + Send + Sync)>,
+    hash: &str,
+    declared: &str,
+) -> String {
+    let base = base_media_type(declared);
+    let Some(store) = blobs else {
+        return if base.is_empty() {
+            "application/octet-stream".to_owned()
+        } else {
+            declared.trim().to_owned()
+        };
+    };
+    let Some(sniffed) = store.get(hash).ok().and_then(|b| sniff_media_type(&b)) else {
+        return if base.is_empty() {
+            "application/octet-stream".to_owned()
+        } else {
+            declared.trim().to_owned()
+        };
+    };
+    if base.is_empty() || base == "application/octet-stream" {
+        return sniffed.to_owned();
+    }
+    if NEVER_INLINE.contains(&sniffed) && sniffed != base {
+        return sniffed.to_owned();
+    }
+    let sniffed_binary = matches!(
+        sniffed,
+        "application/pdf" | "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+    );
+    if sniffed_binary && sniffed != base {
+        return sniffed.to_owned();
+    }
+    if sniffed == "application/zip"
+        && !base.starts_with("application/vnd.openxmlformats-officedocument.")
+        && base != "application/zip"
+    {
+        return sniffed.to_owned();
+    }
+    declared.trim().to_owned()
+}
+
 /// Bytes this device holds, declared by whoever is staging them: the hash is
 /// verified absolutely by the store that wrote them, the size is the caller's
 /// reading of its own bytes.

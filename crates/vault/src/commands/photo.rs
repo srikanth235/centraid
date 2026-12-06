@@ -57,7 +57,7 @@ use serde_json::Value as Json;
 use crate::commands::document::{claim, pre_claimable};
 use crate::commands::edge::{self, Extras};
 use crate::commands::entity::{STALE_GUARD, lookup_live, with_rev};
-use crate::commands::follow::{Gone, OriginRow, SystemMap};
+use crate::commands::follow::{Gone, Match, OriginRow, SystemMap};
 use crate::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, arrival, deserialize_patch,
 };
@@ -297,6 +297,7 @@ struct AddPhotoInput {
     height: Option<i64>,
     duration_s: Option<f64>,
     exif: Option<serde_json::Value>,
+    edit_params: Option<serde_json::Value>,
     burst: Option<String>,
     edited_from: Option<String>,
     lat: Option<f64>,
@@ -351,6 +352,10 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         .exif
         .filter(Json::is_object)
         .map(|value| value.to_string());
+    let edit_params = input
+        .edit_params
+        .filter(Json::is_object)
+        .map(|value| value.to_string());
     let taken_at_ms = match input.taken_at.as_deref() {
         Some(stated) => Some(instant_ms(stated)?),
         None => source
@@ -370,9 +375,9 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         .transpose()?;
     ctx.connection().execute(
         "INSERT INTO photo (id, blob, media_type, form, taken_at, effective_at, offset_min, width, height,
-                            duration_s, lat, lon, motion_blob, motion_duration_s, exif, burst,
+                            duration_s, lat, lon, motion_blob, motion_duration_s, exif, edit_params, burst,
                             edited_from, place_id, library_hidden)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         rusqlite::params![
             id_bytes,
             blob_bytes.as_slice(),
@@ -389,6 +394,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             motion_bytes.as_ref().map(<[u8; 32]>::as_slice),
             input.motion_duration_s,
             exif,
+            edit_params,
             input.burst,
             edited_from_bytes,
             place_id_bytes,
@@ -507,6 +513,8 @@ struct EditPhotoInput {
     lon: Option<Option<f64>>,
     #[serde(default, deserialize_with = "deserialize_patch")]
     edited_from: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    edit_params: Option<Option<serde_json::Value>>,
 }
 
 /// Set the capture facts that were named; a name given as `null` clears its fact.
@@ -541,6 +549,15 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         ctx.connection().execute(
             "UPDATE photo SET edited_from = ?2 WHERE id = ?1",
             rusqlite::params![id_bytes, edited_from_bytes],
+        )?;
+    }
+    if let Some(edit_params) = input.edit_params {
+        let raw = edit_params
+            .filter(Json::is_object)
+            .map(|value| value.to_string());
+        ctx.connection().execute(
+            "UPDATE photo SET edit_params = ?2 WHERE id = ?1",
+            rusqlite::params![id_bytes, raw],
         )?;
     }
     ctx.touch(&input.id)?;
@@ -753,7 +770,7 @@ pub const ROLL: SystemMap = SystemMap {
         "exif",
     ],
     children: &[],
-    match_on: &[],
+    match_on: &[Match::Column("blob")],
     gone: Gone::Mark,
     window: Some("taken_at"),
     defaults: no_defaults,
@@ -821,6 +838,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "height": { "type": ["integer", "null"], "minimum": 1 },
                 "duration_s": { "type": ["number", "null"], "minimum": 0 },
                 "exif": { "type": ["object", "null"] },
+                "edit_params": { "type": ["object", "null"] },
                 "burst": { "type": ["string", "null"] },
                 "edited_from": { "type": ["string", "null"] },
                 "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
@@ -857,7 +875,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
                 "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
                 "lon": { "type": ["number", "null"], "minimum": -180, "maximum": 180 },
-                "edited_from": { "type": ["string", "null"] }
+                "edited_from": { "type": ["string", "null"] },
+                "edit_params": { "type": ["object", "null"] }
               }
             }"#,
             Idempotency::Idempotent,

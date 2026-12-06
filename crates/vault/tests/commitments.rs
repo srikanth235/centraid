@@ -1071,6 +1071,11 @@ const TEXT: &[(&str, &str, Text)] = &[
         Text::Not("the title in a note's `[[words]]`: a copy of `note.body`, which is found"),
     ),
     ("document", "media_type", Text::Not("a MIME type")),
+    (
+        "document",
+        "original_name",
+        Text::Not("raw phone or import filename kept alongside entity.title"),
+    ),
     ("photo", "media_type", Text::Not("a MIME type")),
     ("photo", "burst", Text::Not("a group key the camera minted")),
     ("account", "currency", Text::Not("an ISO code")),

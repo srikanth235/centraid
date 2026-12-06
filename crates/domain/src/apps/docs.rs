@@ -68,6 +68,8 @@ pub struct DocDetail {
     pub arrived_label: Option<String>,
     pub blob: String,
     pub media_type: String,
+    pub original_name: Option<String>,
+    pub expires_on: Option<String>,
     pub size: i64,
     pub body_text: Option<String>,
 }
@@ -85,8 +87,35 @@ impl DocDetail {
             arrived_label: row.get("arrived_label")?,
             blob: blob_hash(row, "blob")?,
             media_type: row.get("media_type")?,
+            original_name: row.get("original_name")?,
+            expires_on: row.get("expires_on")?,
             size: row.get("size")?,
             body_text: row.get("body_text")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpiringDocRow {
+    pub id: String,
+    pub title: String,
+    pub parent_id: Option<String>,
+    pub expires_on: String,
+    pub blob: String,
+    pub media_type: String,
+    pub size: i64,
+}
+
+impl ExpiringDocRow {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            parent_id: opt_id(row, "parent_id")?,
+            expires_on: row.get("expires_on")?,
+            blob: blob_hash(row, "blob")?,
+            media_type: row.get("media_type")?,
+            size: row.get("size")?,
         })
     }
 }
@@ -379,7 +408,7 @@ pub const BY_ID: Read<DocDetail> = read(
         shape: Shape::ByKey,
         sql: "SELECT entity.id, entity.title, entity.parent_id, entity.created_at, entity.updated_at, \
                      entity.starred_at IS NOT NULL AS starred, entity.arrived_via, entity.arrived_label, \
-                     document.blob, document.media_type, blob.size, \
+                     document.blob, document.media_type, document.original_name, document.expires_on, blob.size, \
                      (SELECT text FROM derivative WHERE blob = document.blob AND variant = 'text') AS body_text \
               FROM entity JOIN document ON document.id = entity.id JOIN blob ON blob.hash = document.blob \
               WHERE entity.id = :id AND entity.deleted_at IS NULL",
@@ -390,6 +419,26 @@ pub const BY_ID: Read<DocDetail> = read(
         cursor: &[],
     },
     DocDetail::of,
+);
+
+pub const EXPIRING: Read<ExpiringDocRow> = read(
+    ReadDecl {
+        name: "docs.expiring",
+        shape: Shape::PagedList,
+        sql: "SELECT d.id, e.title, e.parent_id, d.expires_on, d.blob, d.media_type, b.size \
+              FROM document d INDEXED BY document_by_expires_on \
+              JOIN entity e ON e.id = d.id JOIN blob b ON b.hash = d.blob \
+              WHERE d.expires_on IS NOT NULL AND e.deleted_at IS NULL \
+                AND d.expires_on >= :from_day \
+                AND (d.expires_on, d.id) > (:a, :b) \
+              ORDER BY d.expires_on ASC, d.id ASC LIMIT :n",
+        params: &[param("from_day", ParamTy::Text)],
+        reads: &["document", "entity", "blob"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("expires_on", "a"), asc_id("id", "b")],
+    },
+    ExpiringDocRow::of,
 );
 
 pub const FOLLOWED_FOLDERS: Read<FollowedFolder> = read(
@@ -423,6 +472,7 @@ pub const READS: &[ReadDecl] = &[
     FOLDERS.decl,
     SUBFOLDERS.decl,
     BY_ID.decl,
+    EXPIRING.decl,
     FOLLOWED_FOLDERS.decl,
     TRASH.decl,
 ];

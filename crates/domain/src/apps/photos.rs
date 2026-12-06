@@ -78,6 +78,8 @@ pub struct PhotoDetail {
     pub offset_min: Option<i64>,
     /// The file's EXIF bag as JSON, when it carried one.
     pub exif: Option<String>,
+    /// Non-destructive edit recipe JSON, when saved.
+    pub edit_params: Option<String>,
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub duration_s: Option<f64>,
@@ -107,6 +109,7 @@ impl PhotoDetail {
             taken_at: opt_instant(row, "taken_at")?,
             offset_min: row.get("offset_min")?,
             exif: row.get("exif")?,
+            edit_params: row.get("edit_params")?,
             width: row.get("width")?,
             height: row.get("height")?,
             duration_s: row.get("duration_s")?,
@@ -440,7 +443,7 @@ pub const BY_ID: Read<PhotoDetail> = read(
                      entity.archived_at IS NOT NULL AS archived, \
                      entity.arrived_via, entity.arrived_label, photo.blob, photo.motion_blob, photo.media_type, photo.form, \
                      photo.taken_at, photo.offset_min, photo.width, photo.height, photo.duration_s, \
-                     photo.lat, photo.lon, photo.exif, \
+                     photo.lat, photo.lon, photo.exif, photo.edit_params, \
                      photo.place_id, photo.edited_from, \
                      (SELECT title FROM entity WHERE id = photo.place_id AND deleted_at IS NULL) AS place_title, \
                      (SELECT title FROM entity WHERE id = photo.edited_from AND deleted_at IS NULL) AS edited_from_title, \
