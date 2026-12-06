@@ -373,7 +373,7 @@ pub fn take_streaming_with_vault_slot(
                 return Err(invariant("a snapshot needs a vault between commits"));
             }
             let prior = previous(state, keys)?;
-            let pinned = PinnedPages::begin(vault.path())?;
+            let pinned = PinnedPages::begin_with_key(vault.path(), vault.db_key())?;
             let mark = disk_mark(vault.path())?;
             let tail = super::wal::frames_after(vault.path(), state.wal_position()?)?;
             let full = options.force_full

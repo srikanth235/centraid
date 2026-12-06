@@ -5,6 +5,12 @@ use centraid_media::sealed::{self, BackupKeys, Name, PlaintextHash, RecordsRef a
 use super::{PlaneError, Result, invariant};
 
 pub const TREE_VERSION: u8 = 7;
+pub const MIN_TREE_VERSION: u8 = TREE_VERSION;
+
+#[must_use]
+pub const fn is_supported_tree_version(version: u8) -> bool {
+    version >= MIN_TREE_VERSION && version <= TREE_VERSION
+}
 pub const LEAF_RANGES: usize = 1024;
 pub const LEAF_ENTRIES: usize = 256;
 pub const RANGE_BYTES: usize = 64 * 1024;
@@ -330,9 +336,16 @@ impl Node {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         let mut r = Reader(bytes);
         let tag = r.byte()?;
-        if r.byte()? != TREE_VERSION {
-            return Err(invariant("unsupported tree version"));
-        }
+        let version = r.byte()?;
+        let node = match version {
+            TREE_VERSION => Self::decode_v7(&mut r, tag)?,
+            _ => return Err(invariant("unsupported tree version")),
+        };
+        r.finish()?;
+        Ok(node)
+    }
+
+    fn decode_v7(r: &mut Reader<'_>, tag: u8) -> Result<Self> {
         let node = match tag {
             1 => {
                 let writes = r.int()?;
@@ -446,7 +459,6 @@ impl Node {
             }
             _ => return Err(invariant("unknown tree node kind")),
         };
-        r.finish()?;
         Ok(node)
     }
     pub fn seal(&self, keys: &BackupKeys) -> Result<Sealed> {
@@ -1407,4 +1419,26 @@ pub fn expand_records_diff(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tree_decode_dispatches_supported_version_and_refuses_others() {
+        assert!(is_supported_tree_version(TREE_VERSION));
+        assert!(!is_supported_tree_version(TREE_VERSION - 1));
+        assert!(!is_supported_tree_version(TREE_VERSION + 1));
+
+        let branch = Node::Branch(RangeBranch { leaves: Vec::new() });
+        let encoded = branch.encode();
+        assert_eq!(Node::decode(&encoded).expect("decodes current"), branch);
+
+        for bad_version in [TREE_VERSION - 1, TREE_VERSION + 1] {
+            let mut bad = encoded.clone();
+            bad[1] = bad_version;
+            assert!(Node::decode(&bad).is_err());
+        }
+    }
 }

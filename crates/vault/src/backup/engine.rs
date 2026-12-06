@@ -154,6 +154,7 @@ pub struct Env<'a> {
     pub now_ms: u64,
     pub bugs: Bugs,
     records_path: &'a Path,
+    db_key: Option<crate::file::DbKey>,
     blobs: Option<&'a dyn crate::bytes::BlobStore>,
     source_reads: std::sync::Arc<std::sync::atomic::AtomicU64>,
     source_bytes: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -166,14 +167,18 @@ impl<'a> Env<'a> {
         policy: Policy,
         now_ms: u64,
     ) -> Self {
-        Self::from_sources(
-            vault.path(),
-            vault.blobs().map(|s| s as &dyn crate::bytes::BlobStore),
+        Self {
             keys,
             state,
             policy,
             now_ms,
-        )
+            bugs: Bugs::none(),
+            records_path: vault.path(),
+            db_key: vault.db_key().copied().map(crate::file::DbKey),
+            blobs: vault.blobs().map(|s| s as &dyn crate::bytes::BlobStore),
+            source_reads: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            source_bytes: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        }
     }
     pub fn from_sources(
         records_path: &'a Path,
@@ -190,6 +195,7 @@ impl<'a> Env<'a> {
             now_ms,
             bugs: Bugs::none(),
             records_path,
+            db_key: None,
             blobs,
             source_reads: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             source_bytes: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -668,7 +674,10 @@ impl<'e, 's> GatewayPass<'e, 's> {
                 let Some(index) = self.env.state.range_index_for_name(&reference.name)? else {
                     return Err(super::PlaneError::SnapshotRestart);
                 };
-                let mut pin = crate::pagesource::PinnedPages::begin(self.env.records_path)?;
+                let mut pin = crate::pagesource::PinnedPages::begin_with_key(
+                    self.env.records_path,
+                    self.env.db_key.as_ref().map(|k| &k.0),
+                )?;
                 if index >= pin.range_count() {
                     pin.end()?;
                     return Err(super::PlaneError::SnapshotRestart);

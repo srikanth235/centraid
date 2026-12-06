@@ -224,6 +224,7 @@ pub(crate) fn open_snapshot(connection: &Connection) -> Result<Option<Connection
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
+    crate::file::apply_snapshot_key_for_path(&snapshot, path)?;
     snapshot.pragma_update(None, "query_only", "ON")?;
     snapshot.pragma_update(None, "wal_autocheckpoint", 0)?;
     snapshot.busy_timeout(std::time::Duration::from_secs(5))?;
