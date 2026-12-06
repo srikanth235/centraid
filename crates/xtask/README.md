@@ -30,11 +30,11 @@ Profiles share the common checks without repeating focused test suites in a full
 | Profile | Steps | Where it runs |
 | --- | --- | --- |
 | `local` | `fmt`, `clippy`, narrowed `test`, `rules`, `doc-links`, `restore-drill`, `registry`, `prompt-injection`, `model-record` | edit loop |
-| `pr` | `fmt`, `clippy`, full workspace `test` and doctests, `rules`, `doc-links`, `buf`, `deny`, `ci-policy`, `release-build`, `sites`, `design`, `design-render`, `fault-door` | every PR and push to main |
-| `nightly` | `pr` plus `backup-volume` | nightly workflow |
+| `pr` | `fmt`, `clippy`, full workspace `test` and doctests, `rules`, `doc-links`, `buf`, `deny`, `ci-policy`, `sites`, `design`, `design-render`, `fault-door` | every PR and push to main |
+| `nightly` | `pr` plus `release-build` and `backup-volume` | nightly workflow; `release-build` also on `main` pushes (`--profile nightly --lane release-build`) |
 | `mobile-jvm` | builds FFI, shared Kotlin JVM tests, design drift | nightly and on demand |
 
-The full workspace test covers the focused local suites once. Adapter bytes are verified before the test step. `release-build` builds `centraid-core-ffi` and checks linked outputs for debug-only loaders.
+The full workspace test covers the focused local suites once. Adapter bytes are verified before the test step. `release-build` (`nightly` only, and a `main`-push step of `gate.yml`) builds `centraid-core-ffi` and checks linked outputs for debug-only loaders.
 
 **`local`'s `test` step runs the crates the change touches, and the crates that depend on them; every other profile runs the whole workspace** (hand-off 6.5, the owner's ruling of 2026-10-15). The loop took 290 to 500 s and `cargo nextest run --workspace` was nearly all of it, so the step now asks [`src/select.rs`](src/select.rs) which crates a change can affect:
 

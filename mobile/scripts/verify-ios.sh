@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Run after ios-core.sh for this Mac's simulator architecture. Saves diagnostic artifacts.
+# Usage: verify-ios.sh [unit|ui|all]   (default all)
+#   unit  compile the app and run the XCTest unit tests (`-skip-testing:CentraidUITests`).
+#   ui    the accessibility audit UI tests on the demo vault, then the Reduce Motion pass.
+#   all   unit, then ui.
 set -euo pipefail
+mode="${1:-all}"
+case "$mode" in unit | ui | all) ;; *) echo "usage: verify-ios.sh [unit|ui|all]" >&2; exit 2 ;; esac
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 artifacts="${CENTRAID_IOS_ARTIFACTS:-$root/target/ios-verification}"
 mkdir -p "$artifacts"
@@ -54,11 +60,20 @@ fi
 # ON THE DEMO VAULT (#1202, S4). `UITests/` drives the real app through
 # `performAccessibilityAudit()`, and an audit of a Home with nothing on it proves
 # nothing, so the vault is seeded between the two runs.
-xcodebuild -project Centraid.xcodeproj -scheme Centraid \
-  -destination "$destination" -derivedDataPath "$artifacts/app-derived-data" \
-  -resultBundlePath "$artifacts/CentraidTests.xcresult" \
-  -skip-testing:CentraidUITests test \
-  2>&1 | tee "$artifacts/centraid-tests.log"
+if [ "$mode" = ui ]; then
+  # The UI run installs the built app, so it is built here without running a test.
+  xcodebuild -project Centraid.xcodeproj -scheme Centraid \
+    -destination "$destination" -derivedDataPath "$artifacts/app-derived-data" \
+    build-for-testing \
+    2>&1 | tee "$artifacts/centraid-build.log"
+else
+  xcodebuild -project Centraid.xcodeproj -scheme Centraid \
+    -destination "$destination" -derivedDataPath "$artifacts/app-derived-data" \
+    -resultBundlePath "$artifacts/CentraidTests.xcresult" \
+    -skip-testing:CentraidUITests test \
+    2>&1 | tee "$artifacts/centraid-tests.log"
+fi
+if [ "$mode" = unit ]; then exit 0; fi
 # A CLEAN INSTALL FIRST: the unit tests launched the app, and whichever vault it
 # opened is the one it would open again, so the demo vault would be placed beside
 # a foreground vault that is not it.

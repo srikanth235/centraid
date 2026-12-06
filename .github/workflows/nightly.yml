@@ -7,10 +7,15 @@ name: nightly
 #   mobile-jvm     `cargo xtask gate --profile mobile-jvm`: the Kotlin binding
 #                  specs over the real cdylib, then the generated design tables
 #                  regenerated and diffed.
+#   ios-ui         the iOS accessibility audit UI tests and the Reduce Motion
+#                  pass (`mobile/scripts/verify-ios.sh ui`), which pull requests
+#                  skip; gate.yml also runs them on `main` pushes.
 #   prebuilt-core  the release binaries for all six triples, so a
 #                  cross-compilation break surfaces before a tag does.
 #
-# All three green moves `refs/candidates/latest`, which is what `release.yml`
+# The nightly profile also carries `release-build`, which pull requests skip.
+#
+# All four green moves `refs/candidates/latest`, which is what `release.yml`
 # requires a tag to point at.
 
 on:
@@ -74,12 +79,47 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  ios-ui:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select pinned Xcode (fail if unavailable)
+        run: bash mobile/scripts/select-xcode.sh
+      - uses: ./.github/actions/setup
+        with:
+          rust: "true"
+          rust-targets: aarch64-apple-ios-sim
+          cargo-cache: ios-simulator
+      - name: Install the native generators
+        run: brew install xcodegen protobuf swift-protobuf
+      - name: Build the simulator core with llama
+        run: |
+          set -euo pipefail
+          mkdir -p target/ios-verification
+          IPHONEOS_DEPLOYMENT_TARGET="$(cat mobile/ios-deployment-target)"
+          export IPHONEOS_DEPLOYMENT_TARGET
+          mobile/scripts/ios-core.sh aarch64-apple-ios-sim 2>&1 | tee target/ios-verification/rust-core.log
+      - name: Run the accessibility audit and Reduce Motion UI tests
+        run: bash mobile/scripts/verify-ios.sh ui
+      - name: Upload iOS UI evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nightly-ios-ui-verification
+          path: |
+            target/ios-verification/*.log
+            target/ios-verification/*.xcresult
+            target/ios-verification/screenshots/**
+          retention-days: 7
+          if-no-files-found: warn
+
   prebuilt-core:
     uses: ./.github/workflows/lane-prebuilt-core.yml
 
   # The candidate pointer `release.yml` and `cargo xtask release prepare` check.
   promote-candidate:
-    needs: [gate, mobile-jvm, prebuilt-core]
+    needs: [gate, mobile-jvm, ios-ui, prebuilt-core]
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5

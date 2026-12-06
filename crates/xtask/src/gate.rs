@@ -107,13 +107,13 @@ pub fn steps(profile: Profile) -> Vec<Step> {
         step("buf", run_buf),
         step("deny", run_deny),
         step("ci-policy", run_ci_policy),
-        step("release-build", run_release_build),
         step("sites", run_sites),
         step("design", run_design),
         step("design-render", run_design_render),
         step("fault-door", run_fault_door),
     ]);
     if profile == Profile::Nightly {
+        selected.push(step("release-build", run_release_build));
         selected.push(step("backup-volume", run_backup_volume));
     }
     selected
@@ -2082,6 +2082,17 @@ INSTALL
         assert!(pr.contains(&"design"), "{pr:?}");
         assert!(!pr.contains(&"emitters"), "{pr:?}");
         assert!(names(Profile::Nightly).contains(&"design"));
+    }
+
+    #[test]
+    fn release_build_is_a_nightly_step_and_not_a_pull_request_one() {
+        assert!(!names(Profile::Pr).contains(&"release-build"));
+        assert!(!names(Profile::Local).contains(&"release-build"));
+        let selected = select(Profile::Nightly, Some("release-build")).expect("nightly lane");
+        assert_eq!(
+            selected.iter().map(|step| step.name).collect::<Vec<_>>(),
+            ["release-build"]
+        );
     }
 
     #[test]
