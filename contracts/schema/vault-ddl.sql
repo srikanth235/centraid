@@ -533,10 +533,11 @@ CREATE TABLE derivative_variant (
 
 -- table document on document
 CREATE TABLE document (
-  id         BLOB PRIMARY KEY CHECK (length(id) = 16),
-  kind       TEXT GENERATED ALWAYS AS ('document') VIRTUAL,
-  blob       BLOB NOT NULL REFERENCES blob(hash) ON DELETE NO ACTION CHECK (length(blob) = 32),
-  media_type TEXT NOT NULL CHECK (length(trim(media_type)) > 0),
+  id             BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind           TEXT GENERATED ALWAYS AS ('document') VIRTUAL,
+  blob           BLOB NOT NULL REFERENCES blob(hash) ON DELETE NO ACTION CHECK (length(blob) = 32),
+  media_type     TEXT NOT NULL CHECK (length(trim(media_type)) > 0),
+  library_hidden INTEGER NOT NULL DEFAULT 0 CHECK (library_hidden IN (0, 1)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 
@@ -1019,6 +1020,7 @@ CREATE TABLE photo (
   burst       TEXT,
   edited_from BLOB REFERENCES photo(id) ON DELETE NO ACTION CHECK (edited_from IS NULL OR length(edited_from) = 16),
   place_id    BLOB REFERENCES place(id) ON DELETE NO ACTION CHECK (place_id IS NULL OR length(place_id) = 16),
+  library_hidden INTEGER NOT NULL DEFAULT 0 CHECK (library_hidden IN (0, 1)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   CHECK ((lat IS NULL) = (lon IS NULL)),
   CHECK (motion_duration_s IS NULL OR motion_blob IS NOT NULL),

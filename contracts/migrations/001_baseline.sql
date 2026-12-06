@@ -1079,10 +1079,11 @@ CREATE INDEX note_asset_by_blob ON note_asset(blob);
 -- A document sits in one folder, inside one item as its capture, or at the top level (`entity.parent_id`);
 -- trashing a folder takes its contents with it (`trashed_by`). Sibling folders may repeat a name.
 CREATE TABLE document (
-  id         BLOB PRIMARY KEY CHECK (length(id) = 16),
-  kind       TEXT GENERATED ALWAYS AS ('document') VIRTUAL,
-  blob       BLOB NOT NULL REFERENCES blob(hash) ON DELETE NO ACTION CHECK (length(blob) = 32),
-  media_type TEXT NOT NULL CHECK (length(trim(media_type)) > 0),
+  id             BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind           TEXT GENERATED ALWAYS AS ('document') VIRTUAL,
+  blob           BLOB NOT NULL REFERENCES blob(hash) ON DELETE NO ACTION CHECK (length(blob) = 32),
+  media_type     TEXT NOT NULL CHECK (length(trim(media_type)) > 0),
+  library_hidden INTEGER NOT NULL DEFAULT 0 CHECK (library_hidden IN (0, 1)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX document_by_blob ON document(blob);
@@ -1113,6 +1114,7 @@ CREATE TABLE photo (
   burst       TEXT,
   edited_from BLOB REFERENCES photo(id) ON DELETE NO ACTION CHECK (edited_from IS NULL OR length(edited_from) = 16),
   place_id    BLOB REFERENCES place(id) ON DELETE NO ACTION CHECK (place_id IS NULL OR length(place_id) = 16),
+  library_hidden INTEGER NOT NULL DEFAULT 0 CHECK (library_hidden IN (0, 1)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   CHECK ((lat IS NULL) = (lon IS NULL)),
   CHECK (motion_duration_s IS NULL OR motion_blob IS NOT NULL),
@@ -1531,13 +1533,10 @@ INSERT INTO entity_kind (code, linkable, may_be_top, may_be_named, may_be_unname
   ('notebook',0,1,1,1), ('folder',0,1,1,0), ('album',0,1,1,0), ('list',0,1,1,1), ('task_list',0,1,1,1),
   ('calendar',0,1,1,1);
 
--- Where each kind may sit. A concept's parent is of its own kind; a photo or a document captured inside an item takes it as its home.
+-- Where each kind may sit. A concept's parent is of its own kind; captures inside items use `captured_in` edges.
 INSERT INTO home_shape (kind, home_kind, shallow) VALUES
   ('folder','folder',0), ('notebook','notebook',0), ('document','folder',0), ('note','notebook',0),
-  ('event','calendar',0), ('task','task_list',0), ('task','task',1), ('photo','txn',0),
-  ('photo','event',0), ('photo','workout',0), ('photo','note',0), ('photo','task',0),
-  ('photo','person',0), ('document','txn',0), ('document','event',0), ('document','workout',0),
-  ('document','note',0), ('document','task',0), ('document','person',0), ('tag','tag',0),
+  ('event','calendar',0), ('task','task_list',0), ('task','task',1), ('tag','tag',0),
   ('category','category',0), ('workout_kind','workout_kind',0), ('touch_kind','touch_kind',0);
 
 INSERT INTO concept_kind (code, takes_color) VALUES
@@ -1624,8 +1623,20 @@ INSERT INTO edge_shape (rel, from_kind, to_kind, label_kind, ordered, anchored) 
   ('about',    'task',        '*',        NULL,       0, 0),
   ('about',    'document',    'person',   NULL,       0, 0),
   ('about',    'locker_item', '*',        NULL,       0, 0),
-  ('attached', '*',           'document', NULL,       0, 0),
-  ('attached', '*',           'photo',    NULL,       0, 0),
+  ('attached',    '*',           'document', NULL,       0, 0),
+  ('attached',    '*',           'photo',    NULL,       0, 0),
+  ('captured_in', 'photo',       'txn',      NULL,       0, 0),
+  ('captured_in', 'photo',       'event',    NULL,       0, 0),
+  ('captured_in', 'photo',       'workout',  NULL,       0, 0),
+  ('captured_in', 'photo',       'note',     NULL,       0, 0),
+  ('captured_in', 'photo',       'task',     NULL,       0, 0),
+  ('captured_in', 'photo',       'person',   NULL,       0, 0),
+  ('captured_in', 'document',    'txn',      NULL,       0, 0),
+  ('captured_in', 'document',    'event',    NULL,       0, 0),
+  ('captured_in', 'document',    'workout',  NULL,       0, 0),
+  ('captured_in', 'document',    'note',     NULL,       0, 0),
+  ('captured_in', 'document',    'task',     NULL,       0, 0),
+  ('captured_in', 'document',    'person',   NULL,       0, 0),
   ('with',     'workout',     'person',   NULL,       0, 0),
   ('with',     'touch',       'person',   NULL,       0, 0),
   ('with',     'txn',         'person',   NULL,       0, 0),

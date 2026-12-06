@@ -45,12 +45,13 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value as Json;
 
+use crate::commands::edge::{self, Extras};
 use crate::commands::entity::{self, STALE_GUARD, home_refusal, lookup_live, with_rev};
 use crate::commands::follow::{Child, Gone, Match, OriginRow, SystemMap};
 use crate::commands::note::BODY_BUDGET_BYTES;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency, arrival};
 use crate::error::{Result, VaultError};
-use crate::model::Kind;
+use crate::model::{Kind, Rel};
 
 /// A sentence when the home the command names (`folder_id`, or `home` for a capture inside an item)
 /// cannot hold a document: it is not there, it is in the trash, or it is not a folder or an item a
@@ -61,12 +62,26 @@ pub(crate) fn folder_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>>
             "a document is in a folder or inside an item, not both".to_owned(),
         ));
     }
-    home_refusal(
-        ctx.connection(),
-        Kind::Document,
-        None,
-        ctx.optional_str("home").or(ctx.optional_str("folder_id")),
-    )
+    if let Some(folder_id) = ctx.optional_str("folder_id") {
+        return home_refusal(ctx.connection(), Kind::Document, None, Some(folder_id));
+    }
+    let Some(home) = ctx.optional_str("home") else {
+        return Ok(None);
+    };
+    let target = match lookup_live(ctx.connection(), home)? {
+        Ok(found) => found,
+        Err(sentence) => return Ok(Some(sentence)),
+    };
+    if target.kind == Kind::Folder
+        || edge::shape_of(ctx.connection(), Rel::CapturedIn, Kind::Document, target.kind)?
+            .is_some()
+    {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "a document does not go inside a {}",
+        target.kind.noun()
+    )))
 }
 
 /// A sentence when the bytes `key` names cannot be claimed: they are not claimed yet and the
@@ -253,19 +268,35 @@ pub fn found(
     folder: Option<&str>,
 ) -> Result<String> {
     let title = title.trim();
+    let capture_target = match folder {
+        Some(target_id) => {
+            let target = entity::require(ctx.connection(), target_id)?;
+            (target.kind != Kind::Folder).then_some(target_id)
+        }
+        None => None,
+    };
+    let parent = if capture_target.is_some() {
+        None
+    } else {
+        folder
+    };
     let id = match id {
         Some(id) => {
-            ctx.insert_entity_in(id, Kind::Document, title, folder)?;
+            ctx.insert_entity_in(id, Kind::Document, title, parent)?;
             id.to_owned()
         }
-        None => ctx.insert_entity_under(Kind::Document, title, folder)?,
+        None => ctx.insert_entity_under(Kind::Document, title, parent)?,
     };
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     let blob_bytes = crate::blob::require_hash("blob", blob)?;
+    let library_hidden = i64::from(capture_target.is_some());
     ctx.connection().execute(
-        "INSERT INTO document (id, blob, media_type) VALUES (?1, ?2, ?3)",
-        rusqlite::params![id_bytes, blob_bytes.as_slice(), media_type],
+        "INSERT INTO document (id, blob, media_type, library_hidden) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![id_bytes, blob_bytes.as_slice(), media_type, library_hidden],
     )?;
+    if let Some(target_id) = capture_target {
+        edge::put(ctx, &id, Rel::CapturedIn, target_id, None, &Extras::default())?;
+    }
     Ok(id)
 }
 

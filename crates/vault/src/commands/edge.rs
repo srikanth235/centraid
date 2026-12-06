@@ -450,7 +450,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "properties": {
                 "from": { "type": "string", "minLength": 1 },
                 "rel": { "type": "string",
-                         "enum": ["contains", "tagged", "about", "attached", "with", "related", "depicts"] },
+                         "enum": ["contains", "tagged", "about", "attached", "captured_in", "with", "related", "depicts"] },
                 "to": { "type": "string", "minLength": 1 },
                 "label": { "type": ["string", "null"], "maxLength": 200 },
                 "position": { "type": ["number", "null"] },
@@ -474,7 +474,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "properties": {
                 "from": { "type": "string", "minLength": 1 },
                 "rel": { "type": "string",
-                         "enum": ["contains", "tagged", "about", "attached", "with", "related", "depicts"] },
+                         "enum": ["contains", "tagged", "about", "attached", "captured_in", "with", "related", "depicts"] },
                 "to": { "type": "string", "minLength": 1 },
                 "label": { "type": ["string", "null"], "maxLength": 200 }
               }

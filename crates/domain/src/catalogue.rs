@@ -669,7 +669,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req(
                 "rel",
                 Ty::OneOf(&[
-                    "contains", "tagged", "about", "attached", "with", "related", "depicts",
+                    "contains", "tagged", "about", "attached", "captured_in", "with", "related", "depicts",
                 ]),
             ),
             req("to", Ty::Text),
@@ -689,7 +689,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req(
                 "rel",
                 Ty::OneOf(&[
-                    "contains", "tagged", "about", "attached", "with", "related", "depicts",
+                    "contains", "tagged", "about", "attached", "captured_in", "with", "related", "depicts",
                 ]),
             ),
             req("to", Ty::Text),
@@ -710,7 +710,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req(
                 "rel",
                 Ty::OneOf(&[
-                    "contains", "tagged", "about", "attached", "with", "related", "depicts",
+                    "contains", "tagged", "about", "attached", "captured_in", "with", "related", "depicts",
                 ]),
             ),
             req("to", Ty::Text),
@@ -728,7 +728,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req(
                 "rel",
                 Ty::OneOf(&[
-                    "contains", "tagged", "about", "attached", "with", "related", "depicts",
+                    "contains", "tagged", "about", "attached", "captured_in", "with", "related", "depicts",
                 ]),
             ),
             req("to", Ty::Text),

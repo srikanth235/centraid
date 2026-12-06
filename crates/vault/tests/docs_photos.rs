@@ -1305,3 +1305,114 @@ fn derive_image_tiers_respects_existing_blob_derivatives_without_re_deriving() {
         .expect("variants");
     assert_eq!(variants, vec![("thumb".to_owned(), custom_thumb)]);
 }
+
+#[test]
+fn captures_use_captured_in_edges_and_preserve_provenance_when_filed_or_albumed() {
+    let w = world("dp_unified_containment");
+    let txn = w.bare(centraid_vault::model::Kind::Txn, "Coffee", None);
+    let docs_folder = folder(&w, "Receipts", None);
+    let album = w.container("album", "Spending");
+
+    let captured_doc = id_of(&w.ok(
+        "document.add",
+        json!({
+            "title": "Coffee Invoice",
+            "blob": bytes(&w, "invoice-pdf"),
+            "media_type": "application/pdf",
+            "home": &txn,
+        }),
+    ));
+    let captured_photo = id_of(&w.ok(
+        "photo.add",
+        json!({
+            "blob": bytes(&w, "receipt-jpg"),
+            "media_type": "image/jpeg",
+            "home": &txn,
+        }),
+    ));
+
+    assert_eq!(
+        w.one::<Option<String>>("SELECT parent_id FROM entity WHERE id = ?1", &[&captured_doc]),
+        None
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT library_hidden FROM document WHERE id = ?1", &[&captured_doc]),
+        1
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'captured_in'",
+            &[&captured_doc],
+        ),
+        txn
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT parent_id FROM entity WHERE id = ?1", &[&captured_photo]),
+        None
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT library_hidden FROM photo WHERE id = ?1", &[&captured_photo]),
+        1
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'captured_in'",
+            &[&captured_photo],
+        ),
+        txn
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM document WHERE id = ?1 AND library_hidden = 0",
+            &[&captured_doc],
+        ),
+        0,
+        "hidden capture excluded from Docs library filter"
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM photo WHERE id = ?1 AND library_hidden = 0",
+            &[&captured_photo],
+        ),
+        0,
+        "hidden capture excluded from Photos library filter"
+    );
+
+    w.ok(
+        "entity.move",
+        json!({ "id": &captured_doc, "parent": &docs_folder }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT parent_id FROM entity WHERE id = ?1", &[&captured_doc])
+            .as_deref(),
+        Some(docs_folder.as_str())
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'captured_in'",
+            &[&captured_doc],
+        ),
+        txn,
+        "filing a captured document into a folder preserves its captured_in edge"
+    );
+
+    w.ok(
+        "edge.add",
+        json!({ "from": &album, "rel": "contains", "to": &captured_photo }),
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'contains' AND to_id = ?2",
+            &[&album, &captured_photo],
+        ),
+        captured_photo
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'captured_in'",
+            &[&captured_photo],
+        ),
+        txn,
+        "adding a captured photo to an album preserves its captured_in edge"
+    );
+}

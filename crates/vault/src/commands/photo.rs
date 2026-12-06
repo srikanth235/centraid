@@ -55,13 +55,14 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value as Json;
 
 use crate::commands::document::{claim, pre_claimable};
-use crate::commands::entity::{STALE_GUARD, home_refusal, lookup_live, with_rev};
+use crate::commands::edge::{self, Extras};
+use crate::commands::entity::{STALE_GUARD, lookup_live, with_rev};
 use crate::commands::follow::{Gone, OriginRow, SystemMap};
 use crate::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, arrival, deserialize_patch,
 };
 use crate::error::Result;
-use crate::model::Kind;
+use crate::model::{Kind, Rel};
 
 /// What the bytes are, as the library draws them: the `photo_form` lookup's rows, held equal to
 /// the table by `tests/lookups.rs`. Whether a value is one is the table's (the column's key); this
@@ -180,13 +181,17 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = together_refusal(ctx) {
         return Ok(Some(sentence));
     }
-    if let Some(sentence) = home_refusal(
-        ctx.connection(),
-        Kind::Photo,
-        None,
-        ctx.optional_str("home"),
-    )? {
-        return Ok(Some(sentence));
+    if let Some(target_id) = ctx.optional_str("home") {
+        let target = match lookup_live(ctx.connection(), target_id)? {
+            Ok(found) => found,
+            Err(sentence) => return Ok(Some(sentence)),
+        };
+        if edge::shape_of(ctx.connection(), Rel::CapturedIn, Kind::Photo, target.kind)?.is_none() {
+            return Ok(Some(format!(
+                "a photograph does not go inside a {}",
+                target.kind.noun()
+            )));
+        }
     }
     if let Some(source) = ctx.optional_str("edited_from")
         && let Err(sentence) = is_photo(ctx.connection(), source)?
@@ -243,16 +248,30 @@ fn photograph_over(
         return Ok(None);
     };
     let home_bytes = crate::id::parse_opt_id_bytes(home)?;
-    Ok(ctx
-        .connection()
-        .query_row(
-            "SELECT p.id, e.deleted_at IS NOT NULL
-               FROM photo p JOIN entity e ON e.id = p.id
-              WHERE p.blob = ?1 AND e.parent_id IS ?2 ORDER BY e.n LIMIT 1",
-            rusqlite::params![blob_bytes.as_slice(), home_bytes],
-            |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
-        )
-        .optional()?)
+    match home_bytes {
+        Some(target_bytes) => Ok(ctx
+            .connection()
+            .query_row(
+                "SELECT p.id, e.deleted_at IS NOT NULL
+                   FROM photo p
+                   JOIN entity e ON e.id = p.id
+                   JOIN edge x ON x.from_id = p.id AND x.rel = 'captured_in' AND x.to_id = ?2
+                  WHERE p.blob = ?1 ORDER BY e.n LIMIT 1",
+                rusqlite::params![blob_bytes.as_slice(), target_bytes],
+                |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
+            )
+            .optional()?),
+        None => Ok(ctx
+            .connection()
+            .query_row(
+                "SELECT p.id, e.deleted_at IS NOT NULL
+                   FROM photo p JOIN entity e ON e.id = p.id
+                  WHERE p.blob = ?1 AND p.library_hidden = 0 ORDER BY e.n LIMIT 1",
+                [blob_bytes.as_slice()],
+                |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
+            )
+            .optional()?),
+    }
 }
 
 /// A photo's time is an instant: a stated date or wall clock is read as UTC.
@@ -317,11 +336,12 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let title = input.title.as_deref().unwrap_or(&source.title).trim();
     let id = match input.id.as_deref() {
         Some(id) => {
-            ctx.insert_entity_in(id, Kind::Photo, title, input.home.as_deref())?;
+            ctx.insert_entity_in(id, Kind::Photo, title, None)?;
             id.to_owned()
         }
-        None => ctx.insert_entity_under(Kind::Photo, title, input.home.as_deref())?,
+        None => ctx.insert_entity_under(Kind::Photo, title, None)?,
     };
+    let library_hidden = i64::from(input.home.is_some());
     let form = input
         .form
         .as_deref()
@@ -351,8 +371,8 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     ctx.connection().execute(
         "INSERT INTO photo (id, blob, media_type, form, taken_at, effective_at, offset_min, width, height,
                             duration_s, lat, lon, motion_blob, motion_duration_s, exif, burst,
-                            edited_from, place_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                            edited_from, place_id, library_hidden)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         rusqlite::params![
             id_bytes,
             blob_bytes.as_slice(),
@@ -372,8 +392,12 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             input.burst,
             edited_from_bytes,
             place_id_bytes,
+            library_hidden,
         ],
     )?;
+    if let Some(target) = input.home.as_deref() {
+        edge::put(ctx, &id, Rel::CapturedIn, target, None, &Extras::default())?;
+    }
     // What the phone worked out about the picture rides with it: two small values, so a library of
     // thousands is one command each, not three.
     for (variant, value) in [
