@@ -3,14 +3,15 @@ name: nightly
 # Beat 3 nightly gate on `main`:
 #
 #   gate           `cargo xtask gate --profile nightly` (full suite + design-render +
-#                  backup-volume + full restore_drill + the ignored backup_sim sweep: 24 seeds
-#                  clean, and every planted bug over 60 seeds; PRs run three fixed seeds).
+#                  backup-volume + full restore_drill + 24-seed backup_sim).
 #   mobile-jvm     `cargo xtask gate --profile mobile-jvm`.
 #   engine         `centraid-assist-llama` + `centraid-core-ffi/llama` (llama.cpp build).
 #   ios            Swift 6 XCTest unit suite + unsigned generic-device build.
 #   ios-a11y       The 4-pass accessibility tour on the seeded demo vault. Its findings are a
 #                  nightly backlog, not a v0 blocker (owner, 2026-12-06), so it does not hold
 #                  the candidate back.
+#   android-emulator  Every instrumented Android test on an API 34 emulator: what only a real
+#                  Android framework can prove (MediaStore deletions, the platform PDF writer).
 #   prebuilt-core  Release binaries for all six triples.
 #   promote-candidate  Moves `refs/candidates/latest` when every lane but `ios-a11y` is green.
 
@@ -176,11 +177,66 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  android-emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            mobile/gradle/libs.versions.toml
+            mobile/**/*.gradle.kts
+            mobile/gradle/wrapper/gradle-wrapper.properties
+      - uses: ./.github/actions/setup
+        with:
+          rust: "true"
+          rust-targets: x86_64-linux-android
+          cargo-cache: android-emulator
+      - name: Accept the Android SDK licences and install the NDK the core build needs
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" > /dev/null
+      - name: Build the x86_64 core the emulator loads
+        run: mobile/scripts/android-core.sh x86_64
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Create and boot an API 34 emulator
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME}/cmdline-tools/latest/bin"
+          (yes || true) | "$sdk/sdkmanager" "system-images;android-34;google_apis;x86_64" "emulator" "platform-tools" > /dev/null
+          echo no | "$sdk/avdmanager" create avd -n photo -k "system-images;android-34;google_apis;x86_64" --force
+          nohup "${ANDROID_HOME}/emulator/emulator" -avd photo -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > emulator.log 2>&1 &
+          "${ANDROID_HOME}/platform-tools/adb" wait-for-device
+          for _ in $(seq 1 120); do
+            [ "$("${ANDROID_HOME}/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && exit 0
+            sleep 5
+          done
+          echo "::error::the emulator did not finish booting"; exit 1
+      - name: Run every instrumented test
+        working-directory: mobile
+        run: ./gradlew -Pcentraid.android=true :androidApp:connectedDebugAndroidTest --no-daemon --stacktrace
+      - name: Keep the emulator log
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nightly-android-emulator-log
+          path: emulator.log
+          if-no-files-found: ignore
+          retention-days: 14
+
   prebuilt-core:
     uses: ./.github/workflows/lane-prebuilt-core.yml
 
   promote-candidate:
-    needs: [gate, mobile-jvm, engine, ios, prebuilt-core]
+    needs: [gate, mobile-jvm, engine, ios, android-emulator, prebuilt-core]
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
