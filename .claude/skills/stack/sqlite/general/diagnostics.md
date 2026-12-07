@@ -36,10 +36,10 @@ reproduce -> measure at realistic volume -> read the plan -> fix -> measure agai
 | Symptom | Tool |
 | --- | --- |
 | Query slow | `EXPLAIN QUERY PLAN <sql>` (SQLite shell or `Vault::explain_query_plan`); run `ANALYZE` first if plans vary with database size. |
-| App page may scan a growing table | The read registry's plan gate (`crates/domain/tests/read_registry.rs`) plans every registered read and refuses a scan of a growing table. |
+| App page may scan a growing table | The read registry's plan gate (`crates/domain/tests/suite/read_registry.rs`) plans every registered read and refuses a scan of a growing table. |
 | Writes slow | Batch related statements in one `BEGIN IMMEDIATE`; check `synchronous` and avoid a checkpoint after every commit. |
 | Search slow | Read `EXPLAIN QUERY PLAN` for the search statement; the FTS door's bounds are in `crates/search`; use the named year-three corpus for domain read coverage, and report timing separately only when measured. |
-| Whole app read path | Year-three app rigs are a target; use the registered-read plan tests in `crates/domain/tests/read_registry.rs`. |
+| Whole app read path | Year-three app rigs are a target; use the registered-read plan tests in `crates/domain/tests/suite/read_registry.rs`. |
 
 A database file is data: do not attach a user's vault to a bug report. Delete profiler output (`perf` data, flamegraph SVGs, traces) after reading, because it can contain environment details and inherited tokens.
 

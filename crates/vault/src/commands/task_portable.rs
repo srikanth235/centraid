@@ -294,7 +294,9 @@ fn file(tasks: &[Task]) -> String {
                     .collect();
                 params.push_str(&format!(";X-TITLE=\"{clean}\""));
             }
-            writer.line(&format!("X-APPLE-STRUCTURED-LOCATION{params}:geo:{lat},{lon}"));
+            writer.line(&format!(
+                "X-APPLE-STRUCTURED-LOCATION{params}:geo:{lat},{lon}"
+            ));
             writer.line(&format!("X-CENTRAID-LOCATION-LAT:{lat}"));
             writer.line(&format!("X-CENTRAID-LOCATION-LON:{lon}"));
             if let Some(radius) = task.location_radius_m {

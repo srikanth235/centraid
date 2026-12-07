@@ -2681,13 +2681,11 @@ impl RoomScreen for EventDetailRoom {
             Ok(answer) => answer.rows,
             Err(error) => return event_detail_failed(b, &self.key(), &error.0),
         };
-        let url_attachments = match b.run(
-            &reads::ATTACHMENTS,
-            &Args::new().text("event_id", &self.id),
-        ) {
-            Ok(answer) => answer.rows,
-            Err(error) => return event_detail_failed(b, &self.key(), &error.0),
-        };
+        let url_attachments =
+            match b.run(&reads::ATTACHMENTS, &Args::new().text("event_id", &self.id)) {
+                Ok(answer) => answer.rows,
+                Err(error) => return event_detail_failed(b, &self.key(), &error.0),
+            };
         self.attachment_urls = url_attachments
             .iter()
             .map(|att| (att.id.clone(), att.url.clone()))
@@ -3070,7 +3068,10 @@ impl RoomScreen for EventDetailRoom {
                         .unwrap_or(&att.url);
                     let meta: Vec<&str> = [
                         att.media_type.as_deref(),
-                        att.title.as_deref().filter(|s| !s.trim().is_empty()).map(|_| att.url.as_str()),
+                        att.title
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|_| att.url.as_str()),
                     ]
                     .into_iter()
                     .flatten()
@@ -4673,10 +4674,8 @@ impl RoomScreen for EventForm {
                     b.ui.fields
                         .reset("lon", ev.lon.map_or(String::new(), |v| v.to_string()));
                     b.ui.fields.reset("url", ev.url.as_deref().unwrap_or(""));
-                    b.ui.fields.reset(
-                        "conference_url",
-                        ev.conference_url.as_deref().unwrap_or(""),
-                    );
+                    b.ui.fields
+                        .reset("conference_url", ev.conference_url.as_deref().unwrap_or(""));
                     b.ui.fields
                         .reset("notes", ev.description.as_deref().unwrap_or(""));
                     self.attachments.clear();
@@ -5710,21 +5709,19 @@ impl RoomScreen for EventForm {
                         .attachments
                         .iter()
                         .filter_map(|att| {
-                            let url = e
-                                .ui
-                                .fields
-                                .value(&format!("att_{}_url", att.slot))
-                                .unwrap_or(att.url.as_str())
-                                .trim();
+                            let url =
+                                e.ui.fields
+                                    .value(&format!("att_{}_url", att.slot))
+                                    .unwrap_or(att.url.as_str())
+                                    .trim();
                             if url.is_empty() {
                                 return None;
                             }
-                            let title = e
-                                .ui
-                                .fields
-                                .value(&format!("att_{}_title", att.slot))
-                                .unwrap_or(att.title.as_str())
-                                .trim();
+                            let title =
+                                e.ui.fields
+                                    .value(&format!("att_{}_title", att.slot))
+                                    .unwrap_or(att.title.as_str())
+                                    .trim();
                             let mut obj = json!({ "url": url });
                             if !title.is_empty() {
                                 obj["title"] = Value::String(title.to_owned());

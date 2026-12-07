@@ -7,8 +7,7 @@ use centraid_vault::backup::snapshot::{self, Options, Taken};
 use centraid_vault::backup::state::{DeviceState, Gateway};
 use centraid_vault::backup::store::{MemoryStore, Store as _};
 
-#[path = "../common/mod.rs"]
-pub mod common;
+pub use crate::common;
 
 pub struct Rig {
     pub scratch: common::Scratch,

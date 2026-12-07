@@ -2313,14 +2313,24 @@ impl RoomScreen for TxnDetailRoom {
                 wire::RoomFactKind::Text,
             ));
         }
-        if let Some(check) = txn.check_number.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(check) = txn
+            .check_number
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             facts.push(blocks::fact(
                 &words::field_check_number(EN),
                 check,
                 wire::RoomFactKind::Mono,
             ));
         }
-        if let Some(value_date) = txn.value_date.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(value_date) = txn
+            .value_date
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             facts.push(blocks::fact(
                 &words::field_value_date(EN),
                 &crate::kit::civil::short_date(EN, value_date),
@@ -3486,8 +3496,8 @@ impl RoomScreen for TxnForm {
                     _ => return Outcome::default(),
                 };
                 self.fields.set_str("value_date", value);
-                self.value_date_error =
-                    (!value.is_empty() && !valid_civil_day(value)).then(|| shared::date_invalid(EN));
+                self.value_date_error = (!value.is_empty() && !valid_civil_day(value))
+                    .then(|| shared::date_invalid(EN));
                 self.dirty = true;
                 self.error = None;
                 self.persist_draft(e.door);
@@ -3577,7 +3587,12 @@ impl TxnForm {
             return Outcome::default();
         }
         self.date_error = None;
-        let value_date = self.fields.get_or("value_date", "").value().trim().to_owned();
+        let value_date = self
+            .fields
+            .get_or("value_date", "")
+            .value()
+            .trim()
+            .to_owned();
         if !value_date.is_empty() && !valid_civil_day(&value_date) {
             self.value_date_error = Some(shared::date_invalid(EN));
             return Outcome::default();

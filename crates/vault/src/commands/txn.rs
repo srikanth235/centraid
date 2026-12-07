@@ -1044,7 +1044,17 @@ fn confirm(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             })
         },
     )?;
-    let (day, amount, status, original_amount, original_currency, memo, check_number, value_date, title) = (
+    let (
+        day,
+        amount,
+        status,
+        original_amount,
+        original_currency,
+        memo,
+        check_number,
+        value_date,
+        title,
+    ) = (
         st.day,
         st.amount,
         st.status,

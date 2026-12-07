@@ -42,8 +42,7 @@ pub const SEALED_PLACEHOLDER: &str = "«sealed»";
 pub const FIELD_KINDS: [&str; 6] = ["text", "sealed", "url", "date", "otp", "file"];
 
 /// The address matching rules a `url` field may carry (`locker_item_field.match_mode`).
-pub const URL_MATCH_MODES: [&str; 6] =
-    ["domain", "host", "starts_with", "exact", "regex", "never"];
+pub const URL_MATCH_MODES: [&str; 6] = ["domain", "host", "starts_with", "exact", "regex", "never"];
 
 /// Whether a kind keeps its value sealed under `K`: the ones the file gives `value_sealed` and
 /// `key_id` (a one-time-code seed and a sealed file's name and media type included).

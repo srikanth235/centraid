@@ -1893,9 +1893,7 @@ impl RoomScreen for NoteEditor {
             if !props.is_empty() {
                 let facts: Vec<_> = props
                     .iter()
-                    .map(|(k, v)| {
-                        blocks::fact(k, &property_display(v), wire::RoomFactKind::Text)
-                    })
+                    .map(|(k, v)| blocks::fact(k, &property_display(v), wire::RoomFactKind::Text))
                     .collect();
                 footer_blocks.push(
                     blocks::section(
@@ -3255,8 +3253,10 @@ impl RoomScreen for NotePropertiesSheet {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         if !self.loaded {
-            if let Ok(head) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", &self.id))
-                && let Some(row) = head.rows.first()
+            if let Ok(head) = b.run(
+                &entity_reads::REVISION_HEAD,
+                &Args::new().text("id", &self.id),
+            ) && let Some(row) = head.rows.first()
             {
                 self.expected_rev = Some(row.seq);
             }

@@ -45,7 +45,11 @@ mod tests {
     #[test]
     fn pq_provider_prefers_x25519mlkem768_with_classical_fallbacks() {
         let provider = super::pq_crypto_provider();
-        let names: Vec<_> = provider.kx_groups.iter().map(|group| group.name()).collect();
+        let names: Vec<_> = provider
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect();
         assert_eq!(
             names,
             vec![

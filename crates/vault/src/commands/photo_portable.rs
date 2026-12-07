@@ -145,9 +145,10 @@ pub fn live_photos(connection: &Connection, album: Option<&str>) -> Result<Vec<I
                 stamp: Some(stamp.clone()),
             },
         ));
-        if let (Some(motion_raw), Some(motion_size)) =
-            (row.get::<_, Option<Vec<u8>>>(7)?, row.get::<_, Option<i64>>(8)?)
-        {
+        if let (Some(motion_raw), Some(motion_size)) = (
+            row.get::<_, Option<Vec<u8>>>(7)?,
+            row.get::<_, Option<i64>>(8)?,
+        ) {
             found.push((
                 (at_ms, n, 1_u8),
                 Item {

@@ -131,8 +131,7 @@ pub fn sniff_media_type(bytes: &[u8]) -> Option<&'static str> {
     }
     if let Ok(text) = std::str::from_utf8(prefix) {
         let trimmed = text.trim_start().to_ascii_lowercase();
-        if trimmed.starts_with("<svg")
-            || (trimmed.starts_with("<?xml") && trimmed.contains("<svg"))
+        if trimmed.starts_with("<svg") || (trimmed.starts_with("<?xml") && trimmed.contains("<svg"))
         {
             return Some("image/svg+xml");
         }

@@ -640,7 +640,9 @@ pub fn changed_since(connection: &Connection, id: &str, seq: i64) -> Result<bool
     };
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let later_seqs: Vec<i64> = connection
-        .prepare_cached("SELECT seq FROM revision WHERE entity_id = ?1 AND seq > ?2 ORDER BY seq ASC")?
+        .prepare_cached(
+            "SELECT seq FROM revision WHERE entity_id = ?1 AND seq > ?2 ORDER BY seq ASC",
+        )?
         .query_map(rusqlite::params![id_bytes, seq], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for later in later_seqs {

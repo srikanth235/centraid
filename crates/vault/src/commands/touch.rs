@@ -107,7 +107,9 @@ fn shared_refusal(ctx: &CommandCtx<'_, '_>, starts: Option<&str>) -> Result<Opti
             .as_i64()
             .is_none_or(|minutes| !(-1080..=1080).contains(&minutes))
     {
-        return Ok(Some("Timezone offset must be between -1080 and 1080 minutes.".to_owned()));
+        return Ok(Some(
+            "Timezone offset must be between -1080 and 1080 minutes.".to_owned(),
+        ));
     }
     Ok(None)
 }

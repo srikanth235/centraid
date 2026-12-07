@@ -97,7 +97,7 @@ impl World {
         let dir = centraid_ontology::scratch::scratch_dir();
         std::fs::create_dir_all(&dir).expect("a scratch directory");
         let clock = Arc::new(FixedClock::frozen());
-        let vault = Vault::create_with(
+        let vault = centraid_vault::testdoor::open_template_copy(
             dir.join("vault.db"),
             Box::new(Arc::clone(&clock)),
             Box::new(SeededIds::new(seed)),

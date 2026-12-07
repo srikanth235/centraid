@@ -1,16 +1,19 @@
 # CI
 
-`.github/workflows/gate.yml` is the required PR gate. `android-photo-delete.yml` also runs on pull requests, with path filters for its instrumented Android test. The gate also runs on every push to `main` and on `workflow_dispatch`. Nothing in it is path-filtered, because a filtered-out job reports no status and a required check that never reports blocks the PR. For the profiles themselves see [gate](gate.md).
+`.github/workflows/gate.yml` is the pull request gate, with `ci-pass` as its required aggregator check. It also runs on every push to `main` and on `workflow_dispatch`. Native mobile jobs (`android`, `ios`) and `mobile-jvm` are path-filtered by the `changes` job; `ci-pass` always runs and fails if any non-skipped upstream job failed, so branch protection only needs `ci-pass`. For the profiles themselves see [gate](gate.md).
 
 ## The jobs
 
-- **`gate`**: ubuntu, 120 minutes. Full history is fetched, because `buf breaking` compares against `main` and the released tags. It installs the gate's tools, runs `sh .githooks/pre-commit --all`, then runs `cargo xtask gate --profile pr`. The pins (nextest with a SHA-256 check, actionlint, buf, and `cargo-deny` if absent) are in `.github/actions/gate-tools` only; `nightly.yml`'s `gate` job uses the same action. The cargo cache (key `gate`) is saved from pull requests as well as `main`; see below.
-- **`engine`**: the on-device chat's llama.cpp build is too slow for the `pr` profile, so this job runs `clippy` and `cargo test` over `centraid-assist-llama` and `centraid-core-ffi` with the `llama` feature on. The real-model tests are `#[ignore]`d because they need a GGUF file the repo does not carry.
-- **`ios`**: macOS, 90 minutes. It builds the simulator and device cores with llama, compiles the Swift app, runs XCTest and the accessibility audit UI tests (`mobile/iosApp/UITests`) on the seeded demo vault, exports the required light/dark screenshot attachments, and builds the generic iPhone app without signing. The generic-device build runs when the Rust core step succeeded, including after simulator verification fails; simulator failures retain their failed job outcome.
-- **`android`**: ubuntu, 45 minutes. It runs `compileDebugKotlin` on the runner's SDK, which type-checks the Compose shell without packaging the native libraries, then runs the whole `testDebugUnitTest` suite, including the shared-fixture `BackupCheckControlsTest`. It saves those JUnit results before a filtered, opt-in `RustRoomReviewCaptureTest` run records full-room Robolectric/Compose previews from real Rust Room fixtures. The latter are uploaded as review artifacts with a provenance receipt; they are not committed goldens or device screenshots.
-- **`dependency-review`**: pull requests only. It reads the PR's dependency diff and fails on high severity or an AGPL or GPL-3.0 licence in a new dependency.
-- **`pr-title`**: pull requests, except Dependabot. It runs `.githooks/commit-msg` over the title, because a squash merge's subject is the PR title. The form is `type(scope): subject (#N)`.
-- `crates/xtask/README.md` names `gate`, `engine`, `dependency-review` and `pr-title` as the required checks. Branch protection is set outside the repository, so renaming a job is an owner change.
+- **`changes`**: inspects changed paths on pull requests so non-mobile edits skip Android and iOS builds. On `main` and `workflow_dispatch`, mobile jobs run unconditionally.
+- **`gate`**: ubuntu, 120 minutes. It installs the gate's tools, runs `sh .githooks/pre-commit --all`, then runs `cargo xtask gate --profile pr`. The pins (nextest with a SHA-256 check, actionlint, buf, and `cargo-deny` if absent) are in `.github/actions/gate-tools` only; `nightly.yml`'s `gate` job uses the same action. The cargo cache (key `gate`) is saved from pull requests as well as `main`; see below.
+- **`mobile-jvm`**: ubuntu, runs `cargo xtask gate --profile mobile-jvm` when mobile/core/contract inputs change.
+- **`android`**: ubuntu, 45 minutes, path-gated. Runs `compileDebugKotlin` and `testDebugUnitTest` (including `BackupCheckControlsTest`), and saves JUnit results and `RustRoomReviewCaptureTest` review artifacts (`android-room-review-<run-id>`).
+- **`ios`**: macOS, 90 minutes, path-gated. On pull requests, sets `CENTRAID_IOS_UNIT_ONLY=1` for fast unit verification without launching the UI accessibility suite or generic device archive; full UI/accessibility tests and generic device archive build run in `nightly.yml`.
+- **`dependency-review`**: pull requests only. Reads the PR's dependency diff and fails on high severity or an AGPL or GPL-3.0 licence in a new dependency.
+- **`pr-title`**: pull requests, except Dependabot. Runs `.githooks/commit-msg` over the title (`type(scope): subject (#N)`).
+- **`ci-pass`**: `if: always()`, aggregates `gate`, `mobile-jvm`, `android`, `ios`, `dependency-review` and `pr-title` into one required status check.
+
+`crates/xtask/README.md` names `ci-pass` as the required branch-protection check. Branch protection is set outside the repository, so renaming a required check is an owner change.
 
 ## The cargo cache
 
@@ -36,6 +39,6 @@ The workflow has `concurrency: group: gate-<PR number, or the ref>` with `cancel
 
 ## Other workflows
 
-`nightly.yml` runs at 05:30 UTC: `gate --profile nightly`, `gate --profile mobile-jvm` and the prebuilt-core lane. Its artifacts are `nightly-gate-artifacts` and `nightly-mobile-jvm-artifacts`. When all three pass it moves `refs/candidates/latest`, which `release.yml` requires a tag to point at. `codeql.yml`, `trainer.yml` and the `lane-*.yml` and `release.yml` files are separate and are not part of the PR gate.
+`nightly.yml` runs at 05:30 UTC: `gate --profile nightly` (`CENTRAID_SIM_SEEDS=24`, including `design-render`, `backup-volume`, `nightly-drills`), `mobile-jvm`, `engine` (the `llama`-enabled check over `centraid-assist-llama` and `centraid-core-ffi`), full `ios` verification (unit + accessibility UI tests + generic device archive on `macos-26`), and `prebuilt-core`. Its artifacts are `nightly-gate-artifacts`, `nightly-mobile-jvm-artifacts`, `ios-review` and `ios-verification`. When all pass, `promote-candidate` moves `refs/candidates/latest`, which `release.yml` requires a tag to point at. `codeql.yml`, `trainer.yml` and the `lane-*.yml` and `release.yml` files are separate and are not part of the PR gate.
 
 `lane-prebuilt-core.yml` builds six CLI binary triples and gateway binaries on Linux and macOS, with required triples and identity/checksum verification. The mobile release lane is an explicitly dispatched, unsigned iOS device archive. It uploads `release-ios-archive`, receives no signing secrets, and does not submit to a store.

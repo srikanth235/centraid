@@ -213,7 +213,9 @@ pub fn live_folders(connection: &Connection) -> Result<BTreeMap<String, Folder>>
 /// Every live document: its title, its blob, its folder and its media type, in the order it was made.
 pub fn live_documents(connection: &Connection) -> Result<Vec<DocumentRow>> {
     let mut statement = connection.prepare_cached(
-        "SELECT e.n, e.title, d.blob, e.parent_id, d.media_type
+        "SELECT e.n, e.title, d.blob,
+                coalesce(e.parent_id, (SELECT c.to_id FROM edge c WHERE c.from_id = e.id AND c.rel = 'captured_in' LIMIT 1)),
+                d.media_type
            FROM entity e JOIN document d ON d.id = e.id
           WHERE e.kind = 'document' AND e.deleted_at IS NULL",
     )?;

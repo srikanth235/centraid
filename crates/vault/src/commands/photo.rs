@@ -839,12 +839,7 @@ fn albums_keyed(value: &Json) -> BTreeMap<String, String> {
 }
 
 fn albums_canon(value: &Json) -> Json {
-    Json::Array(
-        albums_keyed(value)
-            .into_keys()
-            .map(Json::String)
-            .collect(),
-    )
+    Json::Array(albums_keyed(value).into_keys().map(Json::String).collect())
 }
 
 fn albums_items(value: &Json) -> BTreeMap<String, Json> {
@@ -881,10 +876,22 @@ fn ensure_album(ctx: &CommandCtx<'_, '_>, title: &str) -> Result<String> {
     Ok(id)
 }
 
-fn set_album_member(ctx: &CommandCtx<'_, '_>, photo_id: &str, title: &str, on: bool) -> Result<bool> {
+fn set_album_member(
+    ctx: &CommandCtx<'_, '_>,
+    photo_id: &str,
+    title: &str,
+    on: bool,
+) -> Result<bool> {
     if on {
         let album_id = ensure_album(ctx, title)?;
-        edge::put(ctx, &album_id, Rel::Contains, photo_id, None, &Extras::default())
+        edge::put(
+            ctx,
+            &album_id,
+            Rel::Contains,
+            photo_id,
+            None,
+            &Extras::default(),
+        )
     } else {
         let photo_bytes = crate::id::parse_id_bytes(photo_id)?;
         let removed = ctx.connection().execute(
@@ -989,12 +996,16 @@ fn roll_shape(
     {
         crate::blob::stage(ctx.connection(), hash, size).map_err(|error| error.to_string())?;
     }
-    if let Some(size) = fields.remove("companion_size").and_then(|size| size.as_i64())
+    if let Some(size) = fields
+        .remove("companion_size")
+        .and_then(|size| size.as_i64())
         && let Some(hash) = fields.get("companion_blob").and_then(Json::as_str)
     {
         crate::blob::stage(ctx.connection(), hash, size).map_err(|error| error.to_string())?;
     }
-    let companion_blob = fields.get("companion_blob").filter(|value| !value.is_null());
+    let companion_blob = fields
+        .get("companion_blob")
+        .filter(|value| !value.is_null());
     let companion_media_type = fields
         .get("companion_media_type")
         .filter(|value| !value.is_null());

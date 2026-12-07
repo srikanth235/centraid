@@ -444,6 +444,7 @@ impl Core {
             shelf: shelf_config,
             without_vault,
             pkarr_relays,
+            fast_test,
         } = config;
         // BEFORE THE FILE IS TOUCHED. A stale core that opened the vault and
         // then refused would have already run whatever migration its own
@@ -493,12 +494,13 @@ impl Core {
         let vault = if without_vault || (!founded && !create) {
             None
         } else {
-            Some(Self::open_vault(
+            Some(Self::open_vault_with_mode(
                 &path,
                 founded,
                 create,
                 stamp.as_ref(),
                 None,
+                fast_test,
             )?)
         };
         // THE VAULT KEYS, IF THE SHELL HAD THEM (#1029 W15). Derived here and
@@ -586,6 +588,17 @@ impl Core {
         stamp: Option<&Stamp>,
         bytes: Option<&centraid_blobs::ContentBytes>,
     ) -> Result<Vault> {
+        Self::open_vault_with_mode(path, founded, create, stamp, bytes, false)
+    }
+
+    pub(crate) fn open_vault_with_mode(
+        path: &std::path::Path,
+        founded: bool,
+        create: bool,
+        stamp: Option<&Stamp>,
+        bytes: Option<&centraid_blobs::ContentBytes>,
+        fast_test: bool,
+    ) -> Result<Vault> {
         let path = path.to_path_buf();
         let vault = match stamp {
             // An injected clock stamps BOTH the create and every later write: a
@@ -597,6 +610,8 @@ impl Core {
                 let ids: Box<dyn centraid_vault::Ids> = Box::new(std::sync::Arc::clone(ids));
                 if founded {
                     Vault::open_with(&path, clock, ids)?
+                } else if create && fast_test {
+                    centraid_vault::testdoor::open_template_copy(&path, clock, ids)?
                 } else if create {
                     Vault::create_with(&path, clock, ids)?
                 } else {
@@ -606,6 +621,12 @@ impl Core {
             None => {
                 if founded {
                     Vault::open(&path)?
+                } else if create && fast_test {
+                    centraid_vault::testdoor::open_template_copy(
+                        &path,
+                        Box::new(centraid_vault::clock::SystemClock),
+                        Box::new(centraid_vault::clock::ClockIds::system()),
+                    )?
                 } else if create {
                     Vault::create(&path)?
                 } else {

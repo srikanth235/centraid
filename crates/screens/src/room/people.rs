@@ -464,10 +464,8 @@ fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) 
     else {
         return;
     };
-    let derived: BTreeMap<String, reads::DerivedContact> = rows
-        .into_iter()
-        .map(|row| (row.id.clone(), row))
-        .collect();
+    let derived: BTreeMap<String, reads::DerivedContact> =
+        rows.into_iter().map(|row| (row.id.clone(), row)).collect();
     for person in people {
         let Some(found) = derived.get(&person.id) else {
             continue;
@@ -1911,8 +1909,14 @@ impl RoomScreen for PersonDetail {
         .flatten()
         .any(|s| !s.trim().is_empty())
         {
-            let parts: Vec<&str> = if person.given.as_deref().is_some_and(|s| !s.trim().is_empty())
-                || person.family.as_deref().is_some_and(|s| !s.trim().is_empty())
+            let parts: Vec<&str> = if person
+                .given
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+                || person
+                    .family
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty())
             {
                 [
                     person.prefix.as_deref(),
@@ -1947,7 +1951,12 @@ impl RoomScreen for PersonDetail {
                 );
             }
         }
-        if let Some(dept) = person.department.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(dept) = person
+            .department
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             about_rows.push(
                 blocks::still_row(&mut b.sel, "about/department", &words::field_department(EN))
                     .meta(dept)
@@ -2089,7 +2098,12 @@ impl RoomScreen for PersonDetail {
         let mut notes_section =
             blocks::section(&mut b.sel, "with/notes", &words::section_notes(EN));
         let mut note_rows = Vec::new();
-        if let Some(notes_text) = person.notes.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(notes_text) = person
+            .notes
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             note_rows.push(blocks::prose(notes_text));
         }
         if let Ok(notes) = b.run(&reads::NOTES, &person_arg) {
@@ -2649,9 +2663,12 @@ impl PersonForm {
             self.expected_rev = Some(head.seq);
             {
                 b.ui.fields.get_or("name", &p.title);
-                b.ui.fields.get_or("prefix", p.prefix.as_deref().unwrap_or(""));
-                b.ui.fields.get_or("middle", p.middle.as_deref().unwrap_or(""));
-                b.ui.fields.get_or("suffix", p.suffix.as_deref().unwrap_or(""));
+                b.ui.fields
+                    .get_or("prefix", p.prefix.as_deref().unwrap_or(""));
+                b.ui.fields
+                    .get_or("middle", p.middle.as_deref().unwrap_or(""));
+                b.ui.fields
+                    .get_or("suffix", p.suffix.as_deref().unwrap_or(""));
                 b.ui.fields.get_or("role", p.role.as_deref().unwrap_or(""));
                 b.ui.fields
                     .get_or("department", p.department.as_deref().unwrap_or(""));
@@ -2660,7 +2677,8 @@ impl PersonForm {
                 b.ui.fields
                     .get_or("nickname", p.nickname.as_deref().unwrap_or(""));
                 b.ui.fields.get_or("met", p.met.as_deref().unwrap_or(""));
-                b.ui.fields.get_or("notes", p.notes.as_deref().unwrap_or(""));
+                b.ui.fields
+                    .get_or("notes", p.notes.as_deref().unwrap_or(""));
                 let cadence = p.cadence_days.map_or_else(String::new, |d| d.to_string());
                 b.ui.fields.get_or("cadence", &cadence);
                 self.more = [

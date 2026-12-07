@@ -1,17 +1,14 @@
 name: nightly
 
-# What is too slow or too wide for every pull request, once a day on `main`:
+# Beat 3 nightly gate on `main`:
 #
-#   gate           `cargo xtask gate --profile nightly` (the `pr` profile plus
-#                  the device lanes, which skip loudly on a hosted runner).
-#   mobile-jvm     `cargo xtask gate --profile mobile-jvm`: the Kotlin binding
-#                  specs over the real cdylib, then the generated design tables
-#                  regenerated and diffed.
-#   prebuilt-core  the release binaries for all six triples, so a
-#                  cross-compilation break surfaces before a tag does.
-#
-# All three green moves `refs/candidates/latest`, which is what `release.yml`
-# requires a tag to point at.
+#   gate           `cargo xtask gate --profile nightly` (full suite + design-render +
+#                  backup-volume + full restore_drill + 24-seed backup_sim).
+#   mobile-jvm     `cargo xtask gate --profile mobile-jvm`.
+#   engine         `centraid-assist-llama` + `centraid-core-ffi/llama` (llama.cpp build).
+#   ios            Full Swift 6 XCTest + 4-pass accessibility tour + unsigned device build.
+#   prebuilt-core  Release binaries for all six triples.
+#   promote-candidate  Moves `refs/candidates/latest` when every Beat 3 lane is green.
 
 on:
   schedule:
@@ -28,7 +25,9 @@ permissions:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
+    env:
+      CENTRAID_SIM_SEEDS: "24"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,7 +38,6 @@ jobs:
           bun: "true"
           rust: "true"
           cargo-cache: gate
-      # The same tools and pins as gate.yml's `gate` job: one action states them.
       - uses: ./.github/actions/gate-tools
       - run: cargo xtask gate --profile nightly
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -74,12 +72,73 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          rust: "true"
+          cargo-cache: engine
+      - run: cargo clippy -p centraid-assist-llama -p centraid-core-ffi --all-targets --features centraid-core-ffi/llama -- -D warnings
+      - run: cargo test -p centraid-assist-llama -p centraid-core-ffi --features centraid-core-ffi/llama
+
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select pinned Xcode (fail if unavailable)
+        run: bash mobile/scripts/select-xcode.sh
+      - uses: ./.github/actions/setup
+        with:
+          rust: "true"
+          rust-targets: aarch64-apple-ios aarch64-apple-ios-sim
+          cargo-cache: ios-simulator
+      - name: Install the native generators
+        run: brew install xcodegen protobuf swift-protobuf
+      - name: Build the actual simulator and device cores with llama
+        id: ios_core
+        run: |
+          set -euo pipefail
+          mkdir -p target/ios-verification
+          IPHONEOS_DEPLOYMENT_TARGET="$(cat mobile/ios-deployment-target)"
+          export IPHONEOS_DEPLOYMENT_TARGET
+          mobile/scripts/ios-core.sh aarch64-apple-ios-sim aarch64-apple-ios 2>&1 | tee target/ios-verification/rust-core.log
+      - name: Run full iOS XCTest and 4-pass accessibility tour
+        run: bash mobile/scripts/verify-ios.sh
+      - name: Build unsigned iPhone app for a generic device
+        if: ${{ !cancelled() && steps.ios_core.outcome == 'success' }}
+        working-directory: mobile/iosApp
+        run: |
+          set -euo pipefail
+          IPHONEOS_DEPLOYMENT_TARGET="$(cat ../ios-deployment-target)"
+          export IPHONEOS_DEPLOYMENT_TARGET
+          mkdir -p ../../target/ios-verification
+          xcodebuild -project Centraid.xcodeproj -scheme Centraid \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ../../target/ios-verification/device-derived-data \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build \
+            2>&1 | tee ../../target/ios-verification/centraid-device-build.log
+      - name: Upload iOS nightly logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ios-nightly-verification
+          path: |
+            target/ios-verification/*.log
+            target/ios-verification/*.xcresult
+            target/ios-verification/screenshots/**
+            mobile/iosApp/Sources/Generated
+          retention-days: 7
+          if-no-files-found: warn
+
   prebuilt-core:
     uses: ./.github/workflows/lane-prebuilt-core.yml
 
-  # The candidate pointer `release.yml` and `cargo xtask release prepare` check.
   promote-candidate:
-    needs: [gate, mobile-jvm, prebuilt-core]
+    needs: [gate, mobile-jvm, engine, ios, prebuilt-core]
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -268,7 +268,9 @@ fn derive_locker_export_key(
 /// Encrypt a serialized Locker export payload (`centraid.locker.v2`) under a passphrase.
 pub fn seal_locker_export(passphrase: &str, plaintext_json: &[u8]) -> Result<serde_json::Value> {
     if passphrase.is_empty() {
-        return Err(LockerKeyError::ExportEnvelope("passphrase must be non-empty"));
+        return Err(LockerKeyError::ExportEnvelope(
+            "passphrase must be non-empty",
+        ));
     }
     let salt = super::random_bytes::<EXPORT_SALT_BYTES>();
     let nonce = super::random_bytes::<NONCE_BYTES>();
@@ -311,7 +313,11 @@ pub fn open_locker_export(passphrase: &str, envelope: &serde_json::Value) -> Res
     {
         return Err(LockerKeyError::ExportEnvelope("unexpected version"));
     }
-    if envelope.get("encrypted").and_then(serde_json::Value::as_bool) != Some(true) {
+    if envelope
+        .get("encrypted")
+        .and_then(serde_json::Value::as_bool)
+        != Some(true)
+    {
         return Err(LockerKeyError::ExportEnvelope("envelope is not encrypted"));
     }
     if envelope.get("cipher").and_then(serde_json::Value::as_str) != Some("xchacha20-poly1305") {
@@ -328,7 +334,9 @@ pub fn open_locker_export(passphrase: &str, envelope: &serde_json::Value) -> Res
         .and_then(serde_json::Value::as_u64)
         .and_then(|v| u32::try_from(v).ok())
         .filter(|&v| v >= LOCKER_EXPORT_KDF_ITERATIONS)
-        .ok_or(LockerKeyError::ExportEnvelope("insufficient kdf iterations"))?;
+        .ok_or(LockerKeyError::ExportEnvelope(
+            "insufficient kdf iterations",
+        ))?;
     let salt_b64 = kdf
         .get("salt_b64")
         .and_then(serde_json::Value::as_str)
@@ -1089,7 +1097,11 @@ mod tests {
         assert!(open_locker_export("wrong-passphrase", &envelope).is_err());
 
         let mut tampered = envelope.clone();
-        let ct = tampered["ciphertext_b64"].as_str().unwrap().as_bytes().to_vec();
+        let ct = tampered["ciphertext_b64"]
+            .as_str()
+            .unwrap()
+            .as_bytes()
+            .to_vec();
         let mut decoded = STANDARD.decode(ct).unwrap();
         decoded[0] ^= 0xff;
         tampered["ciphertext_b64"] = serde_json::Value::String(STANDARD.encode(decoded));

@@ -59,6 +59,9 @@ xcodebuild -project Centraid.xcodeproj -scheme Centraid \
   -resultBundlePath "$artifacts/CentraidTests.xcresult" \
   -skip-testing:CentraidUITests test \
   2>&1 | tee "$artifacts/centraid-tests.log"
+if [ "${CENTRAID_IOS_UNIT_ONLY:-0}" = "1" ]; then
+  exit 0
+fi
 # A CLEAN INSTALL FIRST: the unit tests launched the app, and whichever vault it
 # opened is the one it would open again, so the demo vault would be placed beside
 # a foreground vault that is not it.

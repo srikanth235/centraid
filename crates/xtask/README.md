@@ -8,11 +8,10 @@ cargo xtask gate --profile pr        # what every pull request satisfies
 cargo xtask gate --profile nightly   # pr + backup volume tests
 cargo xtask gate --profile nightly --lane <name>   # one step
 cargo xtask gate --profile mobile-jvm  # the Kotlin half, on its own
-cargo xtask rules [copy|skills] # the structural rules (all, or one named rule)
+cargo xtask rules                    # the 16 structural rules
 cargo xtask release <subcommand>     # classify, matrix, prepare, publish, restamp, sync-versions, verify-secrets, notes
 cargo xtask design [--check]         # every design artifact from design/tokens.toml (shells, sites, tokens.css, parts, dark mockups); --check fails on any stale file, board finding or site-lint finding
 cargo xtask doc-links                # every relative markdown link and in-repo anchor resolves
-cargo xtask test-plan                # which crates `local`'s `test` step would run, and why (--reads: the table it trusts)
 cargo xtask repo-root                # which tree the path-based rules will scan
 cargo xtask artifact-key --triple <t>  # the prebuilt core's cache key
 ```
@@ -25,42 +24,24 @@ A root baked in at compile time (`env!("CARGO_MANIFEST_DIR")`) would be wrong un
 
 ## The profiles
 
-Profiles share the common checks without repeating focused test suites in a full workspace run. The source is `src/gate.rs`.
+Profiles share the common checks in four beats (`local`, `pr`, `nightly`, `mobile-jvm`). The source is `src/gate.rs`.
 
 | Profile | Steps | Where it runs |
 | --- | --- | --- |
-| `local` | `fmt`, `clippy`, narrowed `test`, `rules`, `doc-links`, `restore-drill`, `registry`, `prompt-injection`, `model-record` | edit loop |
-| `pr` | `fmt`, `clippy`, full workspace `test` and doctests, `rules`, `doc-links`, `buf`, `deny`, `ci-policy`, `release-build`, `sites`, `design`, `design-render`, `fault-door` | every PR and push to main |
-| `nightly` | `pr` plus `backup-volume` | nightly workflow |
-| `mobile-jvm` | builds FFI, shared Kotlin JVM tests, design drift | nightly and on demand |
+| `local` | `fmt`, `clippy`, workspace `test` (and doctests with nextest), `rules`, `doc-links` | edit loop |
+| `pr` | `local` plus `buf`, `deny`, `ci-policy`, `release-build`, `sites`, `design`, `fault-door` | every PR and push to `main` |
+| `nightly` | `pr` plus `design-render`, `backup-volume`, `nightly-drills` | nightly workflow |
+| `mobile-jvm` | builds FFI, shared Kotlin JVM tests, design drift | PR (when mobile/core changes), nightly and on demand |
 
-The full workspace test covers the focused local suites once. Adapter bytes are verified before the test step. `release-build` builds `centraid-core-ffi` and checks linked outputs for debug-only loaders.
+Adapter bytes are verified before the test step. `release-build` builds `centraid-core-ffi` and checks linked outputs for debug-only loaders. Most crates collapse integration tests into a single `tests/suite/main.rs` harness (`single-test-harness`), keeping only a short allowlist (`crates/vault/tests/durability.rs`, `crates/core-ffi/tests/contract.rs`, `crates/centraid/tests/restore_drill.rs`) as standalone binaries so test link times stay low without sacrificing coverage. `buf breaking` stays deferred until a `v*` git tag exists; `buf lint` runs on every `pr` run.
 
-**`local`'s `test` step runs the crates the change touches, and the crates that depend on them; every other profile runs the whole workspace** (hand-off 6.5, the owner's ruling of 2026-10-15). The loop took 290 to 500 s and `cargo nextest run --workspace` was nearly all of it, so the step now asks [`src/select.rs`](src/select.rs) which crates a change can affect:
-
-- **The changed files** are those that differ from the merge base with `origin/main` (then `main`): committed, staged, unstaged and untracked. `CENTRAID_GATE_BASE=<commit or tree>` names a different base (a commit is compared at its merge base with `HEAD`; a tree is taken exactly, and an untracked file identical to the tree's copy is not a change).
-- **A path inside a crate** selects that crate. **A path some crate reads from outside its own directory** selects the crates whose sources name it — `contracts/`, `copy/`, `design/`, `experiments/`, the one Swift file the assistant embeds. That table is _derived_ by scanning every crate's string literals (comments skipped, since doc comments name paths freely), never listed, and `cargo xtask test-plan --reads` prints it. It over-approximates on purpose: a missed read skips a test, an extra one costs seconds.
-- **Every selected crate pulls in its dependents**, through Cargo (every dependency kind, so a dev-dependency counts) and through a source that `include_str!`s another crate's file.
-- **A guidance or site edit selects no Rust crate**: no crate reads repository guidance, site sources or workflow files, and the step says `NARROWED to 0` and is a loud `SKIP` rather than a pass. Site changes have their own `sites` check.
-- **The whole workspace runs** when a changed path is the root `Cargo.toml` or `Cargo.lock`, the toolchain pin, `.cargo/`, `.config/`, **any** crate manifest (a manifest can move a feature on a crate that does not depend on it, because one `--workspace` build unifies features), `crates/xtask`'s code (the runner decides this selection; its README does not), or when no base can be found — narrowing against nothing would be a guess.
-
-The step says so in three places: a banner before its line naming every crate and why it is in, a `NARROWED to N of M crates (…)` prefix on the line itself (which is the `evidence.json` row), and `target/xtask/local/test/selection.txt`. `CENTRAID_GATE_TESTS=all` widens a local run to the whole workspace.
-
-**The narrowing is a nextest filter over `--workspace`, not `-p`.** `cargo nextest run --workspace -E 'package(=a) | package(=b)'` builds the same units `clippy` and `restore-drill` build; `-p a -p b` resolves features for those packages alone, which is a different feature set, and alternating the two is the 162 to 186 s each way measured in [Why `--workspace --test` and not `-p`](#why---workspace---test-and-not--p). So the saving is in what runs, not in what compiles, and without `cargo-nextest` the step runs the whole workspace and says why.
-
-**The drills run once per loop.** `restore_drill` is an ordinary integration test of `centraid-vault` and `centraid`, so a narrowed selection that reaches either would run both drills in `test` and again in the `restore-drill` step that follows (about a minute and a half of CPU each time). A narrowed `test` therefore filters the `restore_drill` binaries out and says so in its line, and `restore-drill` still runs both by name in the same gate run, so the promise is proved on every loop as before. `--lane test` keeps them, and `pr` and the whole-workspace fallback are unchanged.
-
-**What narrowing does not prove.** A change to a crate runs that crate's tests and its dependents', not the other crates'. A read the derivation did not see — a path assembled at run time from pieces no literal names — is caught only by `pr`, which CI runs over every crate on every pull request.
+`centraid-vault` and `centraid` keep their restore drills tested in `test`: `centraid-vault`'s snapshot-plane drill runs under `suite::restore_drill` against the in-memory store, and `crates/centraid/tests/restore_drill.rs` runs the phone core against the real gateway harness (with heavy night-scale cases marked `#[ignore]` and run by `nightly`'s `nightly-drills` step, [#1080](https://github.com/srikanth235/centraid/issues/1080)). `crates/domain`'s `kind_action_registry`, `census`, and `read_registry` tests run in `centraid-domain`'s `suite` binary.
 
 **No profile fails for taking long** (owner ruling 2026-11-04). The wall-clock budgets that used to be enforced here — a per-profile ceiling in `gate-budgets.json`, the warm/cold `local` scoring against `coldLocalProfileSeconds`, the compile-time ceilings (`releaseBuildSeconds` and the rest of `compile-time.json`), the `call-budget` and `search-budget` p95 steps and `cargo xtask measure` — are removed: they flaked on a shared or loaded machine (a `search-budget` p95, a `write_costs` call ceiling and the `pr` profile's 1500 s all failed in one afternoon while several gates ran at once) and blocked unrelated changes. `cargo xtask gate` still prints each step's seconds and a total, as information. What stays is a hang backstop, not a budget: each CI job's `timeout-minutes`. Work that must stay bounded is bounded by construction (keyset pages, `LIMIT`s) and by tests that **count** work — statements, calls, rows — never seconds.
 
-`mobile-jvm` is the Kotlin half, and it is **not** a superset of anything. Its one step builds `centraid-core-ffi` (without the `llama` feature: no Kotlin spec loads a model, and llama.cpp's cold build is too slow for this profile), runs `./gradlew -p mobile mobileJvm` (`:core:jvmTest` — a real ABI round trip against the real cdylib), then runs the design drift check (`cargo xtask design --check`, in process) and fails on drift. It is kept out of `pr` because Kotlin/Gradle is a different toolchain with a different cold cost (D-1020-B2-3).
+`mobile-jvm` is the Kotlin half, and it is **not** a superset of anything. Its one step builds `centraid-core-ffi` (without the `llama` feature: no Kotlin spec loads a model, and llama.cpp's cold build is too slow for this profile), runs `./gradlew -p mobile mobileJvm` (`:core:jvmTest` — a real ABI round trip against the real cdylib), then runs the design drift check (`cargo xtask design --check`, in process) and fails on drift. On PRs, `gate.yml` runs it when mobile, core, or contract paths change; `nightly.yml` runs it unconditionally.
 
-**A missing mobile tree fails.** This profile does not compile Compose or run simulators or devices. The PR workflow builds and tests both native apps; physical-device verification is described in [mobile/README.md](../../mobile/README.md).
-
-`registry` runs `cargo test --workspace --test kind_action_registry --test read_registry`: `crates/domain`'s kind registry, action catalogue and read registry held to the vault's own tables ([app-plane](../../.claude/skills/change/app-plane.md#8-the-kind-registry-and-the-promise-charter)); it took the place of the `promises` register. It is a `local` step; full workspace runs cover those tests in `test`.
-
-`restore-drill` runs `cargo test --workspace --test restore_drill` — `centraid-vault`'s drill of the snapshot plane against the in-memory store, and `centraid`'s drill of the phone's core against the real gateway harness: back up a real library, lose the phone, restore from the 24 words at writer epoch 2, compare every row, and see the old phone refused `VAULT_MOVED` ([#1080](https://github.com/srikanth235/centraid/issues/1080)). It is a `local` step; full workspace runs cover those tests in `test`.
+**A missing mobile tree fails.** This profile does not compile Compose or run simulators or devices. The PR workflow runs Android and fast unit iOS checks when their paths change (and full iOS verification in nightly); physical-device verification is described in [mobile/README.md](../../mobile/README.md).
 
 ### The `design` step
 
@@ -92,7 +73,7 @@ A failing step writes its whole output under `target/xtask/<profile>/<step>/` �
 
 `cargo-deny` is a separate binary. When it is absent the step **loud-skips with the install command locally** and **fails in CI**, where the workflow installs it and a missing binary is therefore an infrastructure failure. The contract exists because a guarded skip that could be mistaken for a pass is worse than no lane at all. The policy is the repo's one shared [`deny.toml`](../../deny.toml); there is no per-crate copy to drift.
 
-`cargo nextest` gets the same treatment in the other direction: `test` uses `cargo nextest run --workspace` (with the filter above on `local`; the whole-workspace run adds `--no-fail-fast`, so a red run names every failing test) when the binary is on PATH and `cargo test --workspace` when it is not, and the step's line says which one ran. nextest never runs doctests, so its branch is followed by `cargo test --workspace --doc` over the libraries it just built: the two branches run the same tests, and a doctest written tomorrow is not silently skipped because the runner changed. `.github/actions/gate-tools` (used by `gate.yml` and `nightly.yml`) installs a pinned, checksum-verified nextest release binary, because it runs the ~150 test binaries concurrently rather than back to back — the one part of the `test` step that is not compilation ([#1047](https://github.com/srikanth235/centraid/issues/1047)).
+`cargo nextest` gets the same treatment in the other direction: `test` uses `cargo nextest run --workspace --no-fail-fast` when the binary is on PATH and `cargo test --workspace --no-fail-fast` when it is not, and the step's line says which one ran. nextest never runs doctests, so its branch is followed by `cargo test --workspace --doc` over the libraries it just built: the two branches run the same tests, and a doctest written tomorrow is not silently skipped because the runner changed. `.github/actions/gate-tools` (used by `gate.yml` and `nightly.yml`) installs a pinned, checksum-verified nextest release binary ([#1047](https://github.com/srikanth235/centraid/issues/1047)).
 
 ### The `ci-policy` step
 
@@ -104,7 +85,7 @@ Standing checks over `.github/**`, run on every pull request. Cargo dependency s
 
 **Inherited red is named, never hidden** (D-1020-B1): a step whose target is red today stays on the gate and red, rather than leaving it.
 
-`engine` is its own job in `gate.yml` for the opposite reason: it is a command over the tree, but a cold llama.cpp build (about five minutes) is too slow for the `pr` profile, so `centraid-core-ffi`'s `llama` feature is off in every step above and the job checks the engine with it on: `cargo clippy -p centraid-assist-llama -p centraid-core-ffi --all-targets --features centraid-core-ffi/llama -- -D warnings` and `cargo test` over the same. The `mobile-jvm` step builds the cdylib without the feature too.
+`engine` runs in `nightly.yml` because a cold llama.cpp build (about five minutes) is too slow for the PR profile, so `centraid-core-ffi`'s `llama` feature is off in `gate` and `mobile-jvm`. `nightly.yml`'s `engine` job checks the engine with it on: `cargo clippy -p centraid-assist-llama -p centraid-core-ffi --all-targets --features centraid-core-ffi/llama -- -D warnings` and `cargo test` over the same.
 
 `dependency-review` is its own job in `gate.yml`: it is a GitHub Action reading the PR's dependency diff through the API rather than a command over the tree, so it cannot be a step of `cargo xtask gate`.
 
@@ -120,7 +101,7 @@ What it does not inspect is the append-only record, where a finding could never 
 
 ## Required checks
 
-Branch protection's required checks are **`gate`**, **`engine`**, **`dependency-review`** and **`pr-title`**, the jobs in [`gate.yml`](../../.github/workflows/gate.yml). Branch protection is configured outside the repository, the same way the code-owner review requirement is; a required check that never reports blocks every pull request, which is the failure #557 was written about, so renaming any of them is an owner change to branch protection in the same breath. (`native-python`, the trainer's CPU suite, was removed from this list when the Python data tooling was retired, #1171; the suite now runs from `.github/workflows/trainer.yml`, not on pull requests.)
+Branch protection's single required check is **`ci-pass`**, the aggregator job in [`gate.yml`](../../.github/workflows/gate.yml) (`if: always()`), which fails if any non-skipped upstream job (`gate`, `mobile-jvm`, `android`, `ios`, `dependency-review`, `pr-title`) fails. Branch protection is configured outside the repository, the same way the code-owner review requirement is; renaming `ci-pass` is an owner change to branch protection in the same breath. (`native-python`, the trainer's CPU suite, was removed from this list when the Python data tooling was retired, #1171; the suite now runs from `.github/workflows/trainer.yml`, not on pull requests.)
 
 ## `cargo xtask artifact-key` (#1020, D-1020-G2)
 
@@ -149,25 +130,17 @@ One command, one crate, nothing committed. Do not put it in a script — a profi
 | `commonmain-no-platform-import` | Common Kotlin sources import no platform APIs. |
 | `gateway-harness-out-of-release` | The gateway test harness stays out of release dependencies. |
 | `vault-connections-do-not-checkpoint` | Only the vault owner controls WAL checkpoints. |
+| `single-test-harness` | Crates collapse integration tests into `tests/suite/main.rs` outside the explicit allowlist. |
 | `sqlite-page-flag` | Every SQLite build enables the page virtual table. |
-| `native-accessibility` | Native controls carry accessibility labels. |
-| `native-room-accessibility-labels` | Room actions use catalogued labels without duplicates. |
 | `native-spells-no-screen-id` | Native shells draw routes rather than hard-code screen IDs. |
 | `native-names-no-command` | Native shells do not name vault commands. |
 | `walker-platform-law` | Platform walkers preserve source and permission boundaries. |
-| `native-effect-reasons` | Effect reasons stay consistent across shells. |
-| `native-room-confirmation` | Destructive Room actions use shared confirmation sheets. |
-| `health-read-only` | Health integrations request read access only. |
-| `native-shell-parity` | Every screens/assist field is read by both shells or classified with its actual consumer; stale entries and missing Room dispatch arms fail. Empty inputs fail; there is no numeric census floor. |
+| `health-read-only` | Health manifests/entitlements and HealthKit/Health Connect sources request read access only. |
 | `no-host-clock-in-ddl` | DDL uses the vault clock. |
 | `every-database-has-an-id-and-a-ladder` | Each database has its own identity and migration ladder. |
 | `no-key-value-state-table` | State belongs in typed schema columns. |
 | `phone-authority-needs-verify` | Phone authority changes require verification. |
 | `generated-lists-are-fresh` | Committed schema-derived lists match their inputs. |
-| `page-state` | Room page state follows the shared model. |
-| `room-promises` | Room routes keep their member-facing promises. |
-| `copy` | Banned words, dot joins and word caps have no accepted debt. |
-| `skills` | Skill frontmatter, links and routers remain valid. |
 
 The query-plan allowlist is [contracts/query-plan-allowlist.json](../../contracts/query-plan-allowlist.json), read by domain tests. It has no exceptions today. There are no generic measurement ledgers.
 

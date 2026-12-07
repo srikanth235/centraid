@@ -1,22 +1,20 @@
 name: gate
 
-# The required pull-request gate.
-# Nothing here is path-filtered: a filtered-out job reports no status, and a
-# required check that never reports blocks the PR forever (#557).
+# Beat 2 pull-request gate (4-beat testing rhythm).
+# Require the single `ci-pass` aggregator check in branch protection so
+# path-gated mobile jobs never stall a PR when skipped.
 #
-#   gate               `cargo xtask gate --profile pr` — every step a PR must
-#                      pass, Rust, protobuf, sites and CI policy alike
-#                      (crates/xtask/README.md). Its cargo cache is saved from
-#                      pull requests too, so a PR's second push starts warm
-#                      (.github/actions/setup, `cargo-cache-save-pr`).
-#   engine             the on-device chat's llama.cpp build, too slow for the
-#                      `pr` profile (R-CHAT-10).
-#   ios                Swift 6 app/XCTest and the Rust simulator and unsigned device cores.
-#   android            the Compose shell compiled against the Android SDK, the Robolectric
-#                      unit tests, and opt-in Robolectric review captures from Rust Core Rooms.
-#                      It does not package the Android JNI libraries or run on a device.
-#   dependency-review  the PR's dependency diff, read through the API.
-#   pr-title           the squash subject, checked by `.githooks/commit-msg`.
+#   changes            Computes which native mobile surfaces changed.
+#   gate               `cargo xtask gate --profile pr` (all Rust suites, rules,
+#                      buf lint, deny, ci-policy, release-build, sites, design,
+#                      fault-door).
+#   mobile-jvm         `cargo xtask gate --profile mobile-jvm` (Kotlin/JVM ABI
+#                      binding specs over real cdylib).
+#   android            Path-gated fast Compose compile + Robolectric unit tests.
+#   ios                Path-gated fast simulator build + Swift 6 XCTest suite.
+#   dependency-review  PR dependency diff check.
+#   pr-title           PR squash subject check via `.githooks/commit-msg`.
+#   ci-pass            Always-reporting aggregator over all gate jobs.
 
 on:
   pull_request:
@@ -32,97 +30,63 @@ permissions:
   contents: read
 
 jobs:
-  # UIKit needs a real Apple SDK; Linux's JVM gate cannot compile the shell.
-  ios:
-    runs-on: macos-26
-    # Cold Apple SDK builds plus simulator, full accessibility tour, Reduce Motion,
-    # and generic-device verification can exceed the default 90-minute window.
-    timeout-minutes: 120
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.filter.outputs.android }}
+      ios: ${{ steps.filter.outputs.ios }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Select pinned Xcode (fail if unavailable)
-        run: bash mobile/scripts/select-xcode.sh
-      - uses: ./.github/actions/setup
         with:
-          rust: "true"
-          rust-targets: aarch64-apple-ios aarch64-apple-ios-sim
-          cargo-cache: ios-simulator
-      - name: Install the native generators
-        run: brew install xcodegen protobuf swift-protobuf
-      - name: Build the actual simulator and device cores with llama
-        id: ios_core
+          fetch-depth: 0
+      - id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          mkdir -p target/ios-verification
-          IPHONEOS_DEPLOYMENT_TARGET="$(cat mobile/ios-deployment-target)"
-          export IPHONEOS_DEPLOYMENT_TARGET
-          mobile/scripts/ios-core.sh aarch64-apple-ios-sim aarch64-apple-ios 2>&1 | tee target/ios-verification/rust-core.log
-      - name: Compile Swift 6 app and run XCTest
-        run: bash mobile/scripts/verify-ios.sh
-      - name: Build unsigned iPhone app for a generic device
-        if: ${{ !cancelled() && steps.ios_core.outcome == 'success' }}
-        working-directory: mobile/iosApp
-        run: |
-          set -euo pipefail
-          IPHONEOS_DEPLOYMENT_TARGET="$(cat ../ios-deployment-target)"
-          export IPHONEOS_DEPLOYMENT_TARGET
-          mkdir -p ../../target/ios-verification
-          xcodebuild -project Centraid.xcodeproj -scheme Centraid \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath ../../target/ios-verification/device-derived-data \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build \
-            2>&1 | tee ../../target/ios-verification/centraid-device-build.log
-      - name: Upload iOS screenshots and readable logs
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ios-review
-          path: |
-            target/ios-verification/*.log
-            target/ios-verification/screenshots/**/*.png
-            target/ios-verification/screenshots/manifest.json
-          retention-days: 7
-          if-no-files-found: warn
-      - name: Upload iOS compiler and test evidence
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ios-verification
-          path: |
-            target/ios-verification/*.log
-            target/ios-verification/*.xcresult
-            target/ios-verification/screenshots/**
-            mobile/iosApp/Sources/Generated
-          retention-days: 7
-          if-no-files-found: warn
+          if [ "$EVENT_NAME" != "pull_request" ] || [ -z "$BASE_SHA" ]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
+          android=false
+          ios=false
+          while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            case "$path" in
+              crates/core/*|crates/core-ffi/*|crates/screens/*|design/*|.github/workflows/gate.yml|.github/actions/*)
+                android=true
+                ios=true
+                ;;
+              mobile/androidApp/*|mobile/core/*|mobile/gradle/*|mobile/scripts/android*)
+                android=true
+                ;;
+              mobile/iosApp/*|mobile/ios-deployment-target|mobile/scripts/*ios*|mobile/scripts/select-xcode.sh)
+                ios=true
+                ;;
+            esac
+          done <<< "$changed"
+          echo "android=$android" >> "$GITHUB_OUTPUT"
+          echo "ios=$ios" >> "$GITHUB_OUTPUT"
 
   gate:
     runs-on: ubuntu-latest
-    # A backstop against a hung job, not a performance budget: the gate does not
-    # fail a profile for taking long (owner ruling 2026-11-04), so this sits well
-    # above a cold `pr` run on a loaded runner.
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # `buf breaking` compares against `main` and the released tags, read
-          # out of the local clone.
           fetch-depth: 0
-      # buf reads `.git#branch=main` as a LOCAL branch; a PR checkout is a
-      # detached merge commit with only `origin/main` (#1047).
       - run: git show-ref --verify --quiet refs/heads/main || git branch main origin/main
       - uses: ./.github/actions/setup
         with:
           bun: "true"
           rust: "true"
           cargo-cache: gate
-          # A cold compile is what made PR runs take 50 to 70 minutes against
-          # about 24 warm. Saved from the PR too, so its second push is warm;
-          # GitHub scopes a PR's cache to its ref, and `main`'s stays the
-          # restore fallback and is never replaced.
           cargo-cache-save-pr: "true"
-      # The profile's external tools, pinned in the action and nowhere else.
-      # Under CI each step FAILS rather than skips when its binary is missing.
       - uses: ./.github/actions/gate-tools
       - name: Pre-commit hygiene over tracked files
         run: sh .githooks/pre-commit --all
@@ -135,44 +99,52 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  # llama.cpp is a ~5 minute cmake build, so `centraid-assist-llama/engine`
-  # and `centraid-core-ffi/llama` are off in the workspace build and this job
-  # builds, lints and tests the two crates with the engine on. A phone's
-  # cross-compile of the engine is `lane-prebuilt-core.yml`'s.
-  # THE COMPOSE SHELL COMPILED, which nothing else in a pull request does: the JVM gate
-  # (`mobile-jvm`) proves the binding, and Linux has no Android SDK in the `gate` job. This is
-  # `compileDebugKotlin`, not `assembleDebug`: it type-checks every Kotlin file of `:androidApp`
-  # and `:core`'s Android target without packaging the native libraries the release lane owns.
-  # A job of its own so `gate` is no longer for it (#1188, B13).
-  android:
+  mobile-jvm:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          rust: "true"
+          cargo-cache: mobile-jvm
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: cargo xtask gate --profile mobile-jvm
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure()
+        with:
+          name: gate-mobile-jvm-artifacts
+          path: |
+            target/xtask/**
+            mobile/**/build/reports/**
+          retention-days: 7
+          if-no-files-found: warn
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
         with:
           distribution: temurin
-          # AGP 9 requires JDK 17+; `mobile/*/build.gradle.kts` declares `jvmToolchain(21)`.
           java-version: "21"
           cache: gradle
           cache-dependency-path: |
             mobile/gradle/libs.versions.toml
             mobile/**/*.gradle.kts
             mobile/gradle/wrapper/gradle-wrapper.properties
-      # ROBOLECTRIC'S ANDROID-ALL JARS (and its native runtime) are fetched from Maven Central by the first
-      # Robolectric test of a run, into ~/.m2/repository/org/robolectric. Four runs in an hour failed on that
-      # download, not on code. Cached on the version pin, so a run after the first reads them locally; a miss
-      # still downloads, under `gradle-retry.sh`. The Gradle caches and wrapper are `setup-java`'s `cache: gradle`
-      # above, saved under the same dependency files.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-${{ runner.os }}-${{ hashFiles('mobile/gradle/libs.versions.toml', 'mobile/androidApp/build.gradle.kts') }}
           restore-keys: |
             robolectric-${{ runner.os }}-
-      # THE RUNNER'S OWN SDK (ANDROID_HOME, /usr/local/lib/android/sdk): `android-actions/setup-android`
-      # failed in sdkmanager ("Failed to find package 'tools'") on top of it. Licences are accepted here
-      # so AGP can fetch the platform and build-tools it names.
       - name: Accept the Android SDK licences
         run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Compile the Android shell's Kotlin
@@ -181,87 +153,55 @@ jobs:
       - name: Run the Android unit tests
         working-directory: mobile
         run: bash ../.github/scripts/gradle-retry.sh -Pcentraid.android=true :androidApp:testDebugUnitTest --no-daemon --stacktrace
-      # Save the full unit-test reports before the filtered review-capture run replaces this task's test-results directory.
-      - name: Preserve unit-test results
-        if: always()
-        run: |
-          set -euo pipefail
-          results=mobile/androidApp/build/test-results/testDebugUnitTest
-          if [ -d "$results" ]; then
-            mkdir -p mobile/androidApp/build/review/unit-test-results
-            cp -R "$results"/. mobile/androidApp/build/review/unit-test-results/
-          fi
-      - uses: ./.github/actions/setup
-        with:
-          rust: "true"
-          cargo-cache: android-review
-      - name: Build real-Core Android review fixtures
-        id: review_fixtures
-        env:
-          CENTRAID_REVIEW_CAPTURE: "1"
-        run: cargo test -p centraid-screens --test review_room_artifacts -- --ignored --nocapture
-      - name: Capture opt-in Rust Room review renderings
-        id: review_capture
-        working-directory: mobile
-        env:
-          CENTRAID_REVIEW_CAPTURE: "1"
-        run: bash ../.github/scripts/gradle-retry.sh -Pcentraid.android=true :androidApp:testDebugUnitTest --tests 'dev.centraid.android.room.RustRoomReviewCaptureTest' -Droborazzi.test.record=true --no-daemon --stacktrace
-      - name: Write review capture provenance
-        if: always()
-        env:
-          FIXTURE_OUTCOME: ${{ steps.review_fixtures.outcome }}
-          CAPTURE_OUTCOME: ${{ steps.review_capture.outcome }}
-        run: |
-          set -euo pipefail
-          report=mobile/androidApp/build/reports/review
-          mkdir -p "$report"
-          {
-            echo "Android real-Core Room review artifacts"
-            echo "source=${GITHUB_SHA}"
-            echo "run_id=${GITHUB_RUN_ID}"
-            echo "fixtures= cargo test -p centraid-screens --test review_room_artifacts -- --ignored --nocapture (CENTRAID_REVIEW_CAPTURE=1)"
-            echo "capture= :androidApp:testDebugUnitTest --tests dev.centraid.android.room.RustRoomReviewCaptureTest -Droborazzi.test.record=true (CENTRAID_REVIEW_CAPTURE=1)"
-            echo "fixture_step=${FIXTURE_OUTCOME:-not-run}"
-            echo "capture_step=${CAPTURE_OUTCOME:-not-run}"
-            echo "rendering=Robolectric/Compose; not a device screenshot"
-            echo "native_owner_or_save_effects=not-performed"
-          } > "$report/CI-RECEIPT.txt"
-      - name: Upload real-Core Room review artifacts and test results
-        if: always()
+      - name: Upload Android test results
+        if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: android-room-review-${{ github.run_id }}
+          name: android-test-results-${{ github.run_id }}
           path: |
-            mobile/androidApp/build/review/rooms/**
-            mobile/androidApp/build/review/unit-test-results/**
-            mobile/androidApp/build/reports/review/**
             mobile/androidApp/build/test-results/testDebugUnitTest/**
             mobile/androidApp/build/reports/tests/testDebugUnitTest/**
           retention-days: 7
           if-no-files-found: warn
-      - name: Remove generated review files from the runner
-        if: always()
-        run: |
-          rm -rf mobile/androidApp/build/review/rooms mobile/androidApp/build/reports/review
 
-  engine:
-    runs-on: ubuntu-latest
+  ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select pinned Xcode (fail if unavailable)
+        run: bash mobile/scripts/select-xcode.sh
       - uses: ./.github/actions/setup
         with:
           rust: "true"
-          # Its own key: an engine-flavoured `target/` restored into `gate`
-          # would be a cold release build inside the `pr` job.
-          cargo-cache: engine
-      - run: cargo clippy -p centraid-assist-llama -p centraid-core-ffi --all-targets --features centraid-core-ffi/llama -- -D warnings
-      # The real-model suites are `#[ignore]`d: they need a GGUF file the
-      # repository does not carry.
-      - run: cargo test -p centraid-assist-llama -p centraid-core-ffi --features centraid-core-ffi/llama
+          rust-targets: aarch64-apple-ios-sim
+          cargo-cache: ios-simulator
+      - name: Install the native generators
+        run: brew install xcodegen protobuf swift-protobuf
+      - name: Build the simulator core
+        run: |
+          set -euo pipefail
+          mkdir -p target/ios-verification
+          IPHONEOS_DEPLOYMENT_TARGET="$(cat mobile/ios-deployment-target)"
+          export IPHONEOS_DEPLOYMENT_TARGET
+          mobile/scripts/ios-core.sh aarch64-apple-ios-sim 2>&1 | tee target/ios-verification/rust-core.log
+      - name: Compile Swift 6 app and run unit XCTest suite
+        env:
+          CENTRAID_IOS_UNIT_ONLY: "1"
+        run: bash mobile/scripts/verify-ios.sh
+      - name: Upload iOS failure logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ios-pr-verification-${{ github.run_id }}
+          path: |
+            target/ios-verification/*.log
+            target/ios-verification/*.xcresult
+          retention-days: 7
+          if-no-files-found: warn
 
-  # Its own job so `pull-requests: write` is not handed to the job that
-  # compiles third-party crates.
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -275,11 +215,8 @@ jobs:
         with:
           fail-on-severity: high
           comment-summary-in-pr: on-failure
-          # New dependencies only; existing ones cannot red an unrelated PR.
           deny-licenses: AGPL-3.0, AGPL-3.0-only, AGPL-3.0-or-later, GPL-3.0, GPL-3.0-only, GPL-3.0-or-later
 
-  # A squash merge's subject is the PR title, and the commit-msg hook never
-  # sees it. Dependabot cannot append an issue number.
   pr-title:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
@@ -291,3 +228,30 @@ jobs:
         run: |
           printf '%s\n' "$TITLE" > "${RUNNER_TEMP}/title"
           bash .githooks/commit-msg "${RUNNER_TEMP}/title"
+
+  ci-pass:
+    if: always()
+    needs: [changes, gate, mobile-jvm, android, ios, dependency-review, pr-title]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RES_CHANGES: ${{ needs.changes.result }}
+      RES_GATE: ${{ needs.gate.result }}
+      RES_MOBILE_JVM: ${{ needs.mobile-jvm.result }}
+      RES_ANDROID: ${{ needs.android.result }}
+      RES_IOS: ${{ needs.ios.result }}
+      RES_DEP: ${{ needs.dependency-review.result }}
+      RES_TITLE: ${{ needs.pr-title.result }}
+    steps:
+      - name: Verify all required and triggered gate jobs succeeded
+        run: |
+          set -euo pipefail
+          for req in "$RES_CHANGES" "$RES_GATE" "$RES_MOBILE_JVM"; do
+            [ "$req" = "success" ] || { echo "required job state: $req"; exit 1; }
+          done
+          for opt in "$RES_ANDROID" "$RES_IOS" "$RES_DEP" "$RES_TITLE"; do
+            case "$opt" in
+              success|skipped) ;;
+              *) echo "optional/gated job state: $opt"; exit 1 ;;
+            esac
+          done

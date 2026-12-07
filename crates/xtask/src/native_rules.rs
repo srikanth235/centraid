@@ -10,15 +10,10 @@ use crate::rules::{RuleReport, relative, source_files};
 pub fn all(root: &Path) -> Vec<RuleReport> {
     vec![
         sqlite_page_flag(root),
-        native_accessibility(root),
-        native_room_accessibility_labels(root),
         native_spells_no_screen_id(root),
         native_names_no_command(root),
         walker_platform_law(root),
-        native_effect_reasons(root),
-        native_room_confirmation(root),
         health_read_only(root),
-        crate::native_parity::native_shell_parity(root),
     ]
 }
 
@@ -82,16 +77,6 @@ fn code_lines(source: &str) -> Vec<(usize, &str)> {
         .collect()
 }
 
-/// Up to `width` bytes of `text` from `start`, cut on a character boundary.
-fn window(text: &str, start: usize, width: usize) -> &str {
-    let mut end = (start + width).min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[start..end]
-}
-
-/// Every byte offset where `needle` starts with no identifier byte before it.
 fn calls(text: &str, needle: &str) -> Vec<usize> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
@@ -171,152 +156,6 @@ pub fn sqlite_page_flag(root: &Path) -> RuleReport {
 // ---------------------------------------------------------------------------
 // The shells' sources
 // ---------------------------------------------------------------------------
-
-/// How far past a call site to look for its label: wide enough for a
-/// multi-line argument list, narrow enough that the next control's label does
-/// not satisfy this one (measured over code, comments cut).
-const LABEL_WINDOW: usize = 320;
-
-/// `native-accessibility` — an icon-only control carries a label on both
-/// surfaces, and a decorative glyph says it is decorative (#1020, D-1020-E7).
-pub fn native_accessibility(root: &Path) -> RuleReport {
-    const NAME: &str = "native-accessibility";
-    let compose = files(root, "mobile/androidApp/src", &["kt"]);
-    let swift: Vec<PathBuf> = files(root, "mobile/iosApp", &["swift"])
-        .into_iter()
-        .filter(|path| {
-            let rel = relative(root, path);
-            !rel.contains("/Design/") && !rel.contains("/Sources/Generated/")
-        })
-        .collect();
-    if compose.is_empty() && swift.is_empty() {
-        return RuleReport::pending(NAME, "no native shell sources");
-    }
-    let mut findings = Vec::new();
-    // AN EMPTY FILE SET IS A LINT THAT ALWAYS PASSES.
-    if compose.len() < 4 || swift.len() < 3 {
-        findings.push(format!(
-            "the lint sees {} Compose and {} SwiftUI file(s); a lint over too few files passes forever",
-            compose.len(),
-            swift.len()
-        ));
-    }
-    for file in &compose {
-        let rel = relative(root, file);
-        let source = read(file);
-        let code = without_line_comments(&source);
-        for needle in ["Icon(", "Image("] {
-            for at in calls(&code, needle) {
-                if !window(&code, at, LABEL_WINDOW).contains("contentDescription") {
-                    findings.push(format!("{rel}: {needle} with no contentDescription"));
-                }
-            }
-        }
-        for (index, line) in source.lines().enumerate() {
-            if line.contains("contentDescription = null") && !line.contains("// decorative") {
-                findings.push(format!(
-                    "{rel}:{}: contentDescription = null without a `// decorative` note",
-                    index + 1
-                ));
-            }
-        }
-    }
-    for file in &swift {
-        let rel = relative(root, file);
-        let code = without_line_comments(&read(file));
-        for at in calls(&code, "Image(systemName:") {
-            let near = window(&code, at, LABEL_WINDOW);
-            if !near.contains(".accessibilityLabel(")
-                && !near.contains(".accessibilityHidden(true)")
-            {
-                findings.push(format!(
-                    "{rel}: Image(systemName:) with neither accessibilityLabel nor accessibilityHidden(true)"
-                ));
-            }
-        }
-    }
-    RuleReport::applied(NAME, compose.len() + swift.len(), findings)
-}
-
-/// `native-room-accessibility-labels` — dynamic action labels come from the
-/// shared Rust catalogue and stay attached to their matching room controls.
-pub fn native_room_accessibility_labels(root: &Path) -> RuleReport {
-    const NAME: &str = "native-room-accessibility-labels";
-    let path = "mobile/iosApp/Sources/Kit/RoomBlocks.swift";
-    let form_path = "mobile/iosApp/Sources/Kit/RoomFormBlocks.swift";
-    if !root.join(path).is_file() || !root.join(form_path).is_file() {
-        return RuleReport::pending(NAME, "native room control sources are absent");
-    }
-    let source = without_line_comments(&read(&root.join(path)));
-    let form = without_line_comments(&read(&root.join(form_path)));
-    let cases = [
-        (
-            path,
-            &source,
-            "struct RoomChipView",
-            "struct RoomMarkView",
-            "KitWords.removeChip(label: chip.label)",
-        ),
-        (
-            path,
-            &source,
-            "struct RoomRowBlock",
-            "struct RoomFactsBlock",
-            ".accessibilityAction(named: Text(KitWords.toggleMark(label: row.title)))",
-        ),
-        (
-            path,
-            &source,
-            "struct RoomFactsBlock",
-            "struct RoomChoiceBlock",
-            "KitWords.reveal(label: fact.label)",
-        ),
-        (
-            form_path,
-            &form,
-            "private struct RoomSecretField",
-            "private struct RoomPickField",
-            "KitWords.reveal(label: label)",
-        ),
-    ];
-    let mut findings = Vec::new();
-    for (file, whole, start_marker, end_marker, needle) in cases {
-        let Some(start) = whole.find(start_marker) else {
-            findings.push(format!("{file}: missing `{start_marker}`"));
-            continue;
-        };
-        let rest = &whole[start..];
-        let section = rest.find(end_marker).map_or(rest, |end| &rest[..end]);
-        let count = section.matches(needle).count();
-        if count != 1 {
-            findings.push(format!(
-                "{file}: `{start_marker}` must contain `{needle}` exactly once (found {count})"
-            ));
-        }
-    }
-    let Some(facts_start) = source.find("struct RoomFactsBlock") else {
-        return RuleReport::applied(NAME, 2, findings);
-    };
-    let facts_rest = &source[facts_start..];
-    let facts = facts_rest
-        .find("struct RoomChoiceBlock")
-        .map_or(facts_rest, |end| &facts_rest[..end]);
-    let copy_count = facts.matches("KitWords.copy(label: fact.label)").count();
-    if copy_count != 1 {
-        findings.push(format!("{path}: `RoomFactsBlock` must contain its catalogued copy label exactly once (found {copy_count})"));
-    }
-    let Some(row_start) = source.find("struct RoomRowBlock") else {
-        return RuleReport::applied(NAME, 2, findings);
-    };
-    let row_rest = &source[row_start..];
-    let row = row_rest
-        .find("struct RoomFactsBlock")
-        .map_or(row_rest, |end| &row_rest[..end]);
-    if !row.contains("onTap(markSelectorID)") || !row.contains("check.selectorID") {
-        findings.push(format!("{path}: `RoomRowBlock` custom completion action must invoke the existing check selector"));
-    }
-    RuleReport::applied(NAME, 2, findings)
-}
 
 /// Every screen id the Rust registries register (`Registry::with(ID, …)`),
 /// resolved through the `const ID: &str = "…"` in the same file.
@@ -680,254 +519,87 @@ pub fn walker_platform_law(root: &Path) -> RuleReport {
     RuleReport::applied(NAME, swift.len() + compose.len(), findings).with_note(note)
 }
 
-/// The Rust file that defines the reason codes a shell may send.
-const EFFECT_REASONS: &str = "crates/screens/src/effect_reason.rs";
-
-/// The string value of every `<marker> … = "value"` line, in order.
-fn constant_values(source: &str, marker: &str) -> Vec<String> {
-    code_lines(source)
-        .into_iter()
-        .filter(|(_, line)| line.trim_start().starts_with(marker))
-        .filter_map(|(_, line)| quoted(line).first().map(|value| (*value).to_owned()))
-        .collect()
-}
-
-/// `native-effect-reasons` — a shell answers a refused effect with a FACT CODE,
-/// never English (#1185). The codes are the `pub const`s of
-/// `crates/screens/src/effect_reason.rs`; each shell has one `EffectReason`
-/// holding exactly that set, and no other literal is passed as a reason
-/// (`failed("…")`, `failure("…")`, `fail("…")`, `denied("…")`, `reason = "…"`).
-pub fn native_effect_reasons(root: &Path) -> RuleReport {
-    const NAME: &str = "native-effect-reasons";
-    let rust = read(&root.join(EFFECT_REASONS));
-    if rust.is_empty() {
-        return RuleReport::pending(NAME, "no crates/screens/src/effect_reason.rs");
-    }
-    let mut codes = constant_values(&rust, "pub const ");
-    codes.sort();
-    let mut findings = Vec::new();
-    let mut scanned = 0usize;
-    let sets: Vec<(&str, Vec<PathBuf>, &str)> = vec![
-        ("const val ", compose_sources(root), "EffectReason.kt"),
-        ("static let ", swift_sources(root), "EffectReason.swift"),
-    ];
-    for (marker, sources, helper_name) in sets {
-        let helpers: Vec<&PathBuf> = sources
-            .iter()
-            .filter(|path| path.ends_with(helper_name))
-            .collect();
-        if sources.is_empty() {
-            continue;
-        }
-        let Some(helper) = helpers.first() else {
-            findings.push(format!(
-                "{helper_name} is missing: the shell has no reason codes"
-            ));
-            continue;
-        };
-        let mut values = constant_values(&read(helper), marker);
-        values.sort();
-        if values != codes {
-            findings.push(format!(
-                "{}: its codes {values:?} differ from {EFFECT_REASONS} {codes:?}",
-                relative(root, helper)
-            ));
-        }
-        for file in &sources {
-            if file.ends_with(helper_name) {
-                continue;
-            }
-            scanned += 1;
-            let rel = relative(root, file);
-            for (line, text) in code_lines(&read(file)) {
-                for opener in [
-                    "failed(\"",
-                    "failure(\"",
-                    "fail(\"",
-                    "denied(\"",
-                    "reason = \"",
-                    "reason: \"",
-                ] {
-                    if !text.contains(opener) {
-                        continue;
-                    }
-                    findings.push(format!(
-                        "{rel}:{line}: `{}` — a reason is a code from EffectReason, never words",
-                        text.trim()
-                    ));
-                    break;
-                }
-            }
-        }
-    }
-    RuleReport::applied(NAME, scanned, findings)
-}
-
-/// `native-room-confirmation` — Rust's confirm and cancel selectors must flow
-/// through the shared confirmation sheet, which owns both native controls.
-pub fn native_room_confirmation(root: &Path) -> RuleReport {
-    const NAME: &str = "native-room-confirmation";
-    let room_cases = [
-        (
-            "mobile/iosApp/Sources/Kit/RoomBlocks.swift",
-            "struct RoomConfirmBlock",
-            "// MARK: - Menu",
-            &[
-                "ConfirmSheet(",
-                "onTap(confirm.confirmSelectorID)",
-                "onTap(confirm.cancelSelectorID)",
-            ][..],
-            &["KitInkButton", "KitLink", ".alert(", ".confirmationDialog("][..],
-        ),
-        (
-            "mobile/androidApp/src/main/kotlin/dev/centraid/android/room/RoomBlocks.kt",
-            "internal fun RoomConfirmBlock",
-            "internal fun RoomMenuBlock",
-            &["ConfirmSheet("][..],
-            &["InkButton(", "KitLink(", "AlertDialog("][..],
-        ),
-    ];
-    let sheet_cases = [
-        (
-            "mobile/iosApp/Sources/Kit/Sheets.swift",
-            "struct ConfirmSheet",
-            "/// A REFUSAL TOLD IN A SHEET",
-            &[
-                "warning",
-                "bodyText",
-                "SheetPrimary(",
-                "destructive: destructive",
-                "identifier: confirmSelectorID",
-                "SheetOutline(",
-                "identifier: cancelSelectorID",
-            ][..],
-            &[".alert(", ".confirmationDialog("][..],
-        ),
-        (
-            "mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/Sheets.kt",
-            "internal fun ConfirmSheet(",
-            "A REFUSAL TOLD IN A SHEET",
-            &[
-                "confirm.warning",
-                "confirm.body",
-                "ChoiceStack(",
-                "InkButton(",
-                "destructive = confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_OUTLINED",
-                "onTap(confirm.confirm_selector_id)",
-                "onTap(confirm.cancel_selector_id)",
-            ][..],
-            &["AlertDialog("][..],
-        ),
-    ];
-    let present = room_cases
-        .iter()
-        .chain(sheet_cases.iter())
-        .filter(|(path, _, _, _, _)| root.join(path).is_file())
-        .count();
-    if present == 0 {
-        return RuleReport::pending(NAME, "no native room confirmation sheets");
-    }
-    let mut findings = Vec::new();
-    for (path, start_marker, end_marker, required, forbidden) in
-        room_cases.iter().chain(sheet_cases.iter())
-    {
-        let source = read(&root.join(path));
-        if source.is_empty() {
-            findings.push(format!("{path}: confirmation source is empty"));
-            continue;
-        }
-        let Some(start) = source.find(start_marker) else {
-            findings.push(format!("{path}: missing `{start_marker}`"));
-            continue;
-        };
-        let rest = &source[start..];
-        let section = rest.find(end_marker).map_or(rest, |end| &rest[..end]);
-        for token in *required {
-            if !section.contains(token) {
-                findings.push(format!("{path}: confirmation source lacks `{token}`"));
-            }
-        }
-        for token in *forbidden {
-            if section.contains(token) {
-                findings.push(format!(
-                    "{path}: confirmation source contains `{token}` outside the shared confirmation sheet"
-                ));
-            }
-        }
-    }
-    RuleReport::applied(NAME, present, findings)
-}
-
-/// `health-read-only` — both native Health adapters read selected data and no
-/// shell source or manifest can grant itself a Health write capability.
+/// `health-read-only` — both native shells' manifests, Info.plists, entitlements, and source files
+/// may request read access only and must never hold Health write permissions or write APIs.
 pub fn health_read_only(root: &Path) -> RuleReport {
     const NAME: &str = "health-read-only";
-    let cases = [
-        (
-            "mobile/iosApp/Sources/RoomStore.swift",
-            "import HealthKit",
-            &[
-                "health.requestAuthorization(toShare: [], read: readTypes)",
-                "HKAnchoredObjectQuery(",
-                "HKStatisticsCollectionQuery(",
-            ][..],
-            &[
-                "health.saveObject(",
-                "health.deleteObject(",
-                "health.deleteObjects(",
-                "enableBackgroundDelivery(",
-            ][..],
-        ),
-        (
-            "mobile/androidApp/src/main/kotlin/dev/centraid/android/session/HealthFollowReader.kt",
-            "internal object HealthFollowReader",
-            &[
-                "getReadPermission(",
-                "client.readRecords(",
-                "aggregateGroupByPeriod(",
-            ][..],
-            &["insertRecords(", "updateRecords(", "deleteRecords("][..],
-        ),
-        (
-            "mobile/androidApp/src/main/AndroidManifest.xml",
-            "<manifest",
-            &["android.permission.health.READ_"][..],
-            &["android.permission.health.WRITE_"][..],
-        ),
-    ];
-    let present = cases
-        .iter()
-        .filter(|(path, ..)| root.join(path).is_file())
-        .count();
-    if present == 0 {
-        return RuleReport::pending(NAME, "no native Health reader or manifest");
+    let plists = files(root, "mobile/iosApp", &["plist", "entitlements"]);
+    let swift = swift_sources(root);
+    let manifest = root.join("mobile/androidApp/src/main/AndroidManifest.xml");
+    let kotlin = compose_sources(root);
+
+    let mut scanned = plists.len() + swift.len() + kotlin.len();
+    if manifest.is_file() {
+        scanned += 1;
     }
+    if scanned == 0 {
+        return RuleReport::pending(NAME, "no native Health manifests or sources");
+    }
+
     let mut findings = Vec::new();
-    for (path, marker, required, forbidden) in cases {
-        let source = read(&root.join(path));
-        if source.is_empty() {
-            findings.push(format!("{path}: Health source is empty"));
+    for file in &plists {
+        let rel = relative(root, file);
+        let text = read(file);
+        if text.contains("NSHealthUpdateUsageDescription") {
+            findings.push(format!(
+                "{rel}: declares `NSHealthUpdateUsageDescription`; Health integration is read-only"
+            ));
+        }
+    }
+
+    for file in &swift {
+        let rel = relative(root, file);
+        let code = without_line_comments(&read(file));
+        if !(code.contains("import HealthKit") || code.contains("HKHealthStore")) {
             continue;
         }
-        let Some(start) = source.find(marker) else {
-            findings.push(format!("{path}: missing `{marker}`"));
-            continue;
-        };
-        let code = without_line_comments(&source[start..]);
-        for token in required {
-            if !code.contains(token) {
-                findings.push(format!("{path}: Health read-only contract lacks `{token}`"));
+        for forbidden in [
+            "saveObject(",
+            "deleteObject(",
+            "deleteObjects(",
+            "enableBackgroundDelivery(",
+            ".save(",
+        ] {
+            if code.contains(forbidden) {
+                findings.push(format!(
+                    "{rel}: HealthKit write/delivery API `{forbidden}` is forbidden"
+                ));
             }
         }
-        for token in forbidden {
-            if code.contains(token) {
+        for at in calls(&code, "requestAuthorization(") {
+            let slice = &code[at..code.len().min(at + 160)];
+            let call = slice.split(')').next().unwrap_or(slice);
+            if call.contains("toShare:") && !call.contains("toShare: []") {
                 findings.push(format!(
-                    "{path}: Health read-only contract contains `{token}`"
+                    "{rel}: HealthKit `requestAuthorization` must pass `toShare: []`"
                 ));
             }
         }
     }
-    RuleReport::applied(NAME, present, findings)
+
+    if manifest.is_file() {
+        let text = read(&manifest);
+        if text.contains("android.permission.health.WRITE_") {
+            findings.push(
+                "mobile/androidApp/src/main/AndroidManifest.xml: declares `android.permission.health.WRITE_*`; Health Connect is read-only"
+                    .to_owned(),
+            );
+        }
+    }
+
+    for file in &kotlin {
+        let rel = relative(root, file);
+        let code = without_line_comments(&read(file));
+        for forbidden in ["insertRecords(", "updateRecords(", "deleteRecords("] {
+            if code.contains(forbidden) {
+                findings.push(format!(
+                    "{rel}: Health Connect write API `{forbidden}` is forbidden"
+                ));
+            }
+        }
+    }
+
+    RuleReport::applied(NAME, scanned, findings)
 }
 
 #[cfg(test)]

@@ -19,6 +19,42 @@ use std::sync::Arc;
 use centraid_vault::clock::{FixedClock, SeededIds};
 use centraid_vault::{Result, Vault};
 
+static MEMORY_POOL_GATE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+std::thread_local! {
+    static MEMORY_EXCLUSIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub struct MemoryLockGuard(Option<std::sync::RwLockWriteGuard<'static, ()>>);
+
+impl Drop for MemoryLockGuard {
+    fn drop(&mut self) {
+        self.0.take();
+        MEMORY_EXCLUSIVE.with(|flag| flag.set(false));
+    }
+}
+
+/// Exclusive process-wide gate for tests asserting on the 16 MiB `MemoryBudget`
+/// (or running multi-step backup simulations that reserve multiple MiB at once).
+pub fn backup_memory_exclusive() -> MemoryLockGuard {
+    let guard = MEMORY_POOL_GATE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    MEMORY_EXCLUSIVE.with(|flag| flag.set(true));
+    MemoryLockGuard(Some(guard))
+}
+
+pub fn backup_memory_shared() -> Option<std::sync::RwLockReadGuard<'static, ()>> {
+    if MEMORY_EXCLUSIVE.with(std::cell::Cell::get) {
+        None
+    } else {
+        Some(
+            MEMORY_POOL_GATE
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+}
+
 pub fn hex_id(id: &str) -> String {
     hex::encode_upper(centraid_vault::id::parse_id_bytes(id).expect("an id"))
 }
@@ -402,8 +438,22 @@ pub struct Scratch {
 }
 
 impl Scratch {
-    /// A vault with the schema and nothing else.
+    /// A vault with the schema and nothing else (cloned from the fast template, zero `fsync`).
     pub fn empty(seed: &str) -> Result<Self> {
+        let dir = centraid_ontology::scratch::scratch_dir();
+        std::fs::create_dir_all(&dir)?;
+        let clock = Arc::new(FixedClock::frozen());
+        let vault = centraid_vault::testdoor::open_template_copy(
+            dir.join("vault.db"),
+            Box::new(Arc::clone(&clock)),
+            Box::new(SeededIds::new(seed)),
+        )?;
+        Ok(Self { dir, vault, clock })
+    }
+
+    /// A real on-disk vault founded through the production path (`synchronous = FULL`, `fsync`),
+    /// reserved for durability and pragma tests.
+    pub fn durable_founded(seed: &str) -> Result<Self> {
         let dir = centraid_ontology::scratch::scratch_dir();
         std::fs::create_dir_all(&dir)?;
         let clock = Arc::new(FixedClock::frozen());
@@ -412,6 +462,7 @@ impl Scratch {
             Box::new(Arc::clone(&clock)),
             Box::new(SeededIds::new(seed)),
         )?;
+        vault.found("Test", "Test Owner")?;
         Ok(Self { dir, vault, clock })
     }
 
@@ -442,7 +493,7 @@ impl Scratch {
         let store = centraid_blobs::ByteStore::open(file.with_extension("bytes"))
             .expect("a content store opens");
         let blobs = centraid_blobs::ContentBytes::new(store);
-        let vault = Vault::create_with(
+        let vault = centraid_vault::testdoor::open_template_copy(
             file,
             Box::new(Arc::clone(&clock)),
             Box::new(SeededIds::new(seed)),
@@ -472,7 +523,7 @@ impl Scratch {
                 .expect("the device state opens"),
         ));
         let blobs = centraid_blobs::ContentBytes::new(store).with_state(Arc::clone(&ledger));
-        let vault = Vault::create_with(
+        let vault = centraid_vault::testdoor::open_template_copy(
             file,
             Box::new(Arc::clone(&clock)),
             Box::new(SeededIds::new(seed)),

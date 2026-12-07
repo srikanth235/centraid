@@ -19,73 +19,9 @@ name = "centraid-gateway"
 path = "src/bin/centraid-gateway.rs"
 required-features = ["server"]
 
-# The suites that need a real gateway on a real socket.
 [[test]]
-name = "conformance_wire"
-required-features = ["server"]
-
-[[test]]
-name = "tls"
-required-features = ["server"]
-
-[[test]]
-name = "pair_from_payload"
-required-features = ["server"]
-
-[[test]]
-name = "store_client"
-required-features = ["server"]
-
-[[test]]
-name = "revoke"
-required-features = ["server"]
-
-[[test]]
-name = "data_dir"
-required-features = ["server"]
-
-[[test]]
-name = "operator"
-required-features = ["server"]
-
-[[test]]
-name = "head_state"
-required-features = ["server"]
-
-[[test]]
-name = "older_gateway"
-required-features = ["server"]
-
-[[test]]
-name = "plans"
-required-features = ["server"]
-
-[[test]]
-name = "bundle_commit"
-required-features = ["server"]
-
-[[test]]
-name = "frames"
-required-features = ["server"]
-
-[[test]]
-name = "delete_rollback"
-required-features = ["server"]
-
-[[test]]
-name = "transport"
-required-features = ["server"]
-
-[[test]]
-name = "pack_compaction"
-required-features = ["server"]
-
-[[test]]
-name = "catalog_recovery"
-required-features = ["server"]
-
-[[test]]
-name = "discovery_and_retry"
+name = "suite"
+path = "tests/suite/main.rs"
 required-features = ["server"]
 
 # TWO FEATURES, SO THE PHONE LINKS NO SERVER (#1080). `rules` is always built

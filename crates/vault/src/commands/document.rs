@@ -78,8 +78,13 @@ pub(crate) fn folder_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>>
         Err(sentence) => return Ok(Some(sentence)),
     };
     if target.kind == Kind::Folder
-        || edge::shape_of(ctx.connection(), Rel::CapturedIn, Kind::Document, target.kind)?
-            .is_some()
+        || edge::shape_of(
+            ctx.connection(),
+            Rel::CapturedIn,
+            Kind::Document,
+            target.kind,
+        )?
+        .is_some()
     {
         return Ok(None);
     }
@@ -381,7 +386,14 @@ fn found_with_meta(
         ],
     )?;
     if let Some(target_id) = capture_target {
-        edge::put(ctx, &id, Rel::CapturedIn, target_id, None, &Extras::default())?;
+        edge::put(
+            ctx,
+            &id,
+            Rel::CapturedIn,
+            target_id,
+            None,
+            &Extras::default(),
+        )?;
     }
     Ok(id)
 }

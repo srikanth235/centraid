@@ -229,9 +229,18 @@ mod tests {
             self.clock.advance_ms(1_000);
             let out = self
                 .vault
-                .execute(&self.registry, &Principal::owner("phone"), &Command::new(name, input))
+                .execute(
+                    &self.registry,
+                    &Principal::owner("phone"),
+                    &Command::new(name, input),
+                )
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert_eq!(out.status, CommandStatus::Executed, "{name}: {:?}", out.reason);
+            assert_eq!(
+                out.status,
+                CommandStatus::Executed,
+                "{name}: {:?}",
+                out.reason
+            );
             out.output
         }
 
@@ -315,7 +324,10 @@ mod tests {
             .vault
             .read(|c| Ok(c.query_row("SELECT writes FROM vault", [], |r| r.get(0))?))
             .unwrap();
-        let step3 = tv.vault.compact_revisions_step(None, 10).expect("noop step");
+        let step3 = tv
+            .vault
+            .compact_revisions_step(None, 10)
+            .expect("noop step");
         assert_eq!(step3.compacted, 0);
         let writes_after: i64 = tv
             .vault
@@ -376,7 +388,10 @@ mod tests {
         assert_eq!(restored_title, "Title 29");
 
         // Restoring the oldest keyframe (`seq = 1`) works via `history.restore_version`.
-        tv.ok("history.restore_version", json!({ "id": &note_id, "seq": 1 }));
+        tv.ok(
+            "history.restore_version",
+            json!({ "id": &note_id, "seq": 1 }),
+        );
         let note_now = tv
             .vault
             .read(|c| history::current_state(c, &note_id))
@@ -391,9 +406,15 @@ mod tests {
         assert!(total_released > 0, "expected intermediate blobs collected");
         let blobs = tv.vault.blobs().unwrap();
         for gone in step1.released_blobs.iter().chain(&step2.released_blobs) {
-            assert!(blobs.get(gone).is_err(), "released blob {gone} must be removed from store");
+            assert!(
+                blobs.get(gone).is_err(),
+                "released blob {gone} must be removed from store"
+            );
         }
-        assert!(blobs.get(&all_blobs[0]).is_ok(), "oldest keyframe blob must survive");
+        assert!(
+            blobs.get(&all_blobs[0]).is_ok(),
+            "oldest keyframe blob must survive"
+        );
         assert!(
             blobs.get(all_blobs.last().unwrap()).is_ok(),
             "live blob must survive"

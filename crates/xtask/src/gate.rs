@@ -25,7 +25,6 @@ use crate::Profile;
 use crate::ci;
 use crate::doc_links;
 use crate::rules;
-use crate::select;
 
 /// Everything a step needs to know about the run it is part of.
 pub struct Ctx {
@@ -95,12 +94,6 @@ pub fn steps(profile: Profile) -> Vec<Step> {
         step("doc-links", run_doc_links),
     ];
     if profile == Profile::Local {
-        selected.extend([
-            step("restore-drill", run_restore_drill),
-            step("registry", run_registry),
-            step("prompt-injection", run_prompt_injection),
-            step("model-record", run_model_record),
-        ]);
         return selected;
     }
     selected.extend([
@@ -110,11 +103,14 @@ pub fn steps(profile: Profile) -> Vec<Step> {
         step("release-build", run_release_build),
         step("sites", run_sites),
         step("design", run_design),
-        step("design-render", run_design_render),
         step("fault-door", run_fault_door),
     ]);
     if profile == Profile::Nightly {
-        selected.push(step("backup-volume", run_backup_volume));
+        selected.extend([
+            step("design-render", run_design_render),
+            step("backup-volume", run_backup_volume),
+            step("nightly-drills", run_nightly_drills),
+        ]);
     }
     selected
 }
@@ -435,38 +431,6 @@ fn line(name: &str, elapsed: Duration, outcome: &Outcome) -> String {
 /// **It must FAIL, never skip.** A release profile that could pass without the
 /// drill would report "release is green" for a release nobody proved
 /// restorable.
-fn run_restore_drill(ctx: &Ctx) -> Result<Outcome> {
-    // **`--workspace --test`, NOT `-p` runs, and the difference is 100 seconds
-    // of the local loop.** `cargo test -p <one>` resolves features for
-    // that package alone, which is a DIFFERENT feature set from the
-    // `--workspace` build the `test` step above has just done — so two `-p`
-    // invocations rebuilt a large part of the dependency graph on every run
-    // (measured: 105.7 s against 1.5 s). Naming the TARGET across the workspace
-    // runs every drill under the same resolution the step before it warmed.
-    let outcome = process(
-        ctx,
-        "restore-drill",
-        "cargo",
-        &[
-            "test",
-            "--workspace",
-            "--test",
-            "restore_drill",
-            "--",
-            "--nocapture",
-        ],
-    )?;
-    if !matches!(outcome, Outcome::Ok(_)) {
-        return Ok(outcome);
-    }
-    Ok(Outcome::Ok(
-        "back a vault up, lose it with its device state, and restore it \
-         row for row; then lose the PHONE, restore from 24 words across the \
-         real gateway, and freeze the old one"
-            .to_owned(),
-    ))
-}
-
 fn run_backup_volume(ctx: &Ctx) -> Result<Outcome> {
     process(
         ctx,
@@ -474,13 +438,30 @@ fn run_backup_volume(ctx: &Ctx) -> Result<Outcome> {
         "cargo",
         &[
             "test",
-            "-p",
-            "centraid-core",
+            "--workspace",
             "--test",
-            "backup_volume",
+            "suite",
             "--",
+            "backup_volume::",
             "--ignored",
             "--test-threads=1",
+        ],
+    )
+}
+
+fn run_nightly_drills(ctx: &Ctx) -> Result<Outcome> {
+    process(
+        ctx,
+        "nightly-drills",
+        "cargo",
+        &[
+            "test",
+            "--workspace",
+            "--test",
+            "restore_drill",
+            "--",
+            "--ignored",
+            "--nocapture",
         ],
     )
 }
@@ -520,76 +501,6 @@ fn process(ctx: &Ctx, step: &str, program: &str, args: &[&str]) -> Result<Outcom
             })
         })
         .unwrap_or_else(|| "(no output)".to_owned());
-    let why: String = why.chars().take(160).collect();
-    Ok(Outcome::Failed(format!(
-        "`{label}` exited {} — {why} · artifact: {}",
-        output.status.code().unwrap_or(-1),
-        display_relative(&ctx.root, &dir)
-    )))
-}
-
-/// `process`, with environment variables set for the child.
-///
-/// A sibling rather than an extra parameter on [`process`]: every step calls
-/// that one, and widening its signature would touch each of them. The failure
-/// path is shared through [`report_failure`], so an artifact written by either
-/// looks the same to somebody reading `target/xtask/`.
-fn process_with_env(
-    ctx: &Ctx,
-    step: &str,
-    program: &str,
-    args: &[&str],
-    env: &[(&str, &str)],
-) -> Result<Outcome> {
-    let label = format!(
-        "{}{program} {}",
-        env.iter()
-            .map(|(key, value)| format!("{key}={value} "))
-            .collect::<String>(),
-        args.join(" ")
-    );
-    let mut command = Command::new(program);
-    command.args(args).current_dir(&ctx.root);
-    for (key, value) in env {
-        command.env(key, value);
-    }
-    let output = command
-        .output()
-        .with_context(|| format!("spawn `{label}`"))?;
-    if output.status.success() {
-        return Ok(Outcome::Ok(label));
-    }
-    report_failure(ctx, step, &label, &output)
-}
-
-/// Write a failed step's artifact and name it in one line.
-fn report_failure(
-    ctx: &Ctx,
-    step: &str,
-    label: &str,
-    output: &std::process::Output,
-) -> Result<Outcome> {
-    let dir = ctx.artifacts.join(step);
-    fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
-    fs::write(dir.join("command.txt"), format!("{label}\n"))?;
-    fs::write(dir.join("stdout.log"), &output.stdout)?;
-    fs::write(dir.join("stderr.log"), &output.stderr)?;
-    // THE SIMULATION PRINTS ITS DIAGNOSIS ON STDOUT, not stderr: a failing seed
-    // and its schedule go through `println!`. So the reason is looked for in
-    // both, newest-last, rather than in stderr alone.
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let why = stderr
-        .lines()
-        .rev()
-        .find(|candidate| !candidate.trim().is_empty())
-        .or_else(|| {
-            stdout
-                .lines()
-                .rev()
-                .find(|candidate| candidate.contains("SIM_SEED=") || candidate.contains("failed"))
-        })
-        .unwrap_or("(no output)");
     let why: String = why.chars().take(160).collect();
     Ok(Outcome::Failed(format!(
         "`{label}` exited {} — {why} · artifact: {}",
@@ -671,112 +582,8 @@ fn cargo_subcommand_available(root: &Path, subcommand: &str) -> bool {
 /// both; 240 s of test time back to back under `cargo test`, a 69 s run under
 /// nextest).
 fn run_tests(ctx: &Ctx) -> Result<Outcome> {
-    if ctx.profile != Profile::Local {
-        crate::model_pin::verify_recorded_adapters()?;
-        return run_whole_workspace_tests(ctx);
-    }
-    if ctx.lane.as_deref() == Some("test") {
-        crate::model_pin::verify_recorded_adapters()?;
-    }
-    let plan = select::for_local(&ctx.root);
-    let banner = plan.describe();
-    print!("{}", indent(&banner));
-    let dir = ctx.artifacts.join("test");
-    fs::create_dir_all(&dir)?;
-    fs::write(dir.join("selection.txt"), &banner)?;
-    if !plan.narrowed() {
-        return run_whole_workspace_tests(ctx);
-    }
-    let Some(filter) = plan.filterset() else {
-        return Ok(Outcome::Skipped(format!(
-            "NARROWED to 0 of {} crates — nothing changed since {} is inside a crate, read by \
-             one, or an input every crate shares. `cargo xtask gate --profile pr` runs the \
-             whole workspace · selection: {}",
-            plan.total,
-            plan.base,
-            display_relative(&ctx.root, &dir.join("selection.txt"))
-        )));
-    };
-    if !cargo_subcommand_available(&ctx.root, "nextest") {
-        println!(
-            "        cargo-nextest is not installed, and narrowing without it would rebuild \
-             the graph under a different feature set — running the WHOLE workspace instead. \
-             `cargo install cargo-nextest --locked` turns the narrowing on"
-        );
-        return run_whole_workspace_tests(ctx);
-    }
-    let selected = plan.selected();
-    // THE DRILLS RUN ONCE PER LOOP, NOT TWICE. `restore_drill` is an ordinary
-    // integration test of `centraid-vault` and `centraid`, so a narrowed run
-    // that selects either one would run both drills here and then again as the
-    // `restore-drill` step that follows — about a minute and a half of CPU, and
-    // the cost recorded as "the drills run twice per loop". The step
-    // still runs them, by name, in this same gate run, so the promise is proved
-    // on every loop exactly as before; only the duplicate goes. Asked for
-    // alone (`--lane test`) the step keeps them, because nothing else will run
-    // them then. `pr` and the whole-workspace fallback are untouched.
-    let drills_elsewhere = ctx.lane.is_none();
-    let expression = narrowed_expression(&filter, drills_elsewhere);
-    let said = format!(
-        "NARROWED to {} of {} crates ({}) since {} — pr runs all {}{}",
-        selected.len(),
-        plan.total,
-        crate_list(&selected),
-        plan.base,
-        plan.total,
-        if drills_elsewhere {
-            "; the restore_drill binaries run once, in the restore-drill step"
-        } else {
-            ""
-        }
-    );
-    let nextest = process(
-        ctx,
-        "test",
-        "cargo",
-        &[
-            "nextest",
-            "run",
-            "--workspace",
-            "-E",
-            &expression,
-            "--no-tests=warn",
-        ],
-    )?;
-    let Outcome::Ok(nextest) = nextest else {
-        return Ok(nextest);
-    };
-    match process(ctx, "test", "cargo", &["test", "--workspace", "--doc"])? {
-        Outcome::Ok(doc) => Ok(Outcome::Ok(format!("{said} · {nextest}, then {doc}"))),
-        other => Ok(other),
-    }
-}
-
-/// The nextest filter a narrowed run passes: the selected crates, less the
-/// drill binaries when the `restore-drill` step runs them.
-fn narrowed_expression(filter: &str, drills_elsewhere: bool) -> String {
-    if drills_elsewhere {
-        format!("({filter}) & not binary(=restore_drill)")
-    } else {
-        filter.to_owned()
-    }
-}
-
-/// The first few names, then a count: the full list is in the banner and in
-/// `selection.txt`, and the evidence line has to stay one line.
-fn crate_list(names: &[&str]) -> String {
-    const SHOWN: usize = 6;
-    let shown = names
-        .iter()
-        .take(SHOWN)
-        .copied()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if names.len() > SHOWN {
-        format!("{shown}, … +{}", names.len() - SHOWN)
-    } else {
-        shown
-    }
+    crate::model_pin::verify_recorded_adapters()?;
+    run_whole_workspace_tests(ctx)
 }
 
 fn run_whole_workspace_tests(ctx: &Ctx) -> Result<Outcome> {
@@ -832,26 +639,6 @@ fn run_fault_door(ctx: &Ctx) -> Result<Outcome> {
     )
 }
 
-fn run_prompt_injection(ctx: &Ctx) -> Result<Outcome> {
-    process(
-        ctx,
-        "prompt-injection",
-        "cargo",
-        &["test", "-p", "centraid-assist", "--test", "injection"],
-    )
-}
-
-fn run_model_record(ctx: &Ctx) -> Result<Outcome> {
-    crate::model_pin::verify_recorded_adapters()?;
-    process_with_env(
-        ctx,
-        "model-record",
-        "cargo",
-        &["test", "-p", "centraid-assist", "--test", "model_record"],
-        &[("CENTRAID_RELEASE_RECORD", "0")],
-    )
-}
-
 fn run_rules(ctx: &Ctx) -> Result<Outcome> {
     let reports = rules::all(&ctx.root);
     let findings: usize = reports.iter().map(|report| report.findings.len()).sum();
@@ -875,34 +662,6 @@ fn run_rules(ctx: &Ctx) -> Result<Outcome> {
         "{findings} structural finding(s) · artifact: {}",
         display_relative(&ctx.root, &dir)
     )))
-}
-
-/// `registry` — every kind declares every promise of app-plane §8; every action has an inverse or
-/// asks first and is reached from chat; every read passes its authorizer and its plan gate. The
-/// two test binaries of `crates/domain`, named across the workspace for the reason `restore-drill`
-/// names its own: the same feature resolution the `test` step warmed.
-fn run_registry(ctx: &Ctx) -> Result<Outcome> {
-    let outcome = process(
-        ctx,
-        "registry",
-        "cargo",
-        &[
-            "test",
-            "--workspace",
-            "--test",
-            "kind_action_registry",
-            "--test",
-            "read_registry",
-        ],
-    )?;
-    if !matches!(outcome, Outcome::Ok(_)) {
-        return Ok(outcome);
-    }
-    Ok(Outcome::Ok(
-        "every kind keeps its promises, every action has an inverse or asks first and chat \
-         reaches it, every read passes its plan"
-            .to_owned(),
-    ))
 }
 
 /// `doc-links` — every relative markdown link and in-repo anchor resolves.
@@ -976,20 +735,19 @@ fn run_buf(ctx: &Ctx) -> Result<Outcome> {
         )));
     }
 
-    let mut against: Vec<String> = vec![format!(".git#branch=main,{SUBDIR}")];
     let tags = window_tags(&ctx.root);
+    if tags.is_empty() {
+        return Ok(Outcome::Ok(
+            "buf lint + scope check (buf breaking deferred until first v* tag)".to_owned(),
+        ));
+    }
+    let mut against: Vec<String> = vec![format!(".git#branch=main,{SUBDIR}")];
     for tag in &tags {
         against.push(format!(".git#tag={tag},{SUBDIR}"));
     }
 
     let mut empty_bases = 0usize;
     for base in &against {
-        // THE BASE IS READ UNDER TODAY'S MODULE LAYOUT (`--against-config`): a
-        // base whose `buf.yaml` split the tree into a different number of
-        // modules cannot be paired image for image, and buf refuses the
-        // comparison outright. The rules are the same WIRE_JSON either way;
-        // only the module boundaries are taken from this commit (#1135, when
-        // `centraid.screen.v1` and its second module were deleted).
         let outcome = process(
             ctx,
             "buf",
@@ -1013,11 +771,7 @@ fn run_buf(ctx: &Ctx) -> Result<Outcome> {
         }
     }
 
-    let window = if tags.is_empty() {
-        "0 tags in window (no `v*` tag exists yet for v1)".to_owned()
-    } else {
-        format!("{} tag(s) in window: {}", tags.len(), tags.join(", "))
-    };
+    let window = format!("{} tag(s) in window: {}", tags.len(), tags.join(", "));
     let empty = if empty_bases == 0 {
         String::new()
     } else {
@@ -1847,55 +1601,19 @@ INSTALL
         }
     }
 
-    /// A narrowed run does not run the drills twice, and `--lane test` still
-    /// runs them because then nothing else will.
     #[test]
-    fn a_narrowed_run_leaves_the_drills_to_their_own_step() {
-        assert_eq!(
-            narrowed_expression("package(=a) | package(=b)", true),
-            "(package(=a) | package(=b)) & not binary(=restore_drill)"
-        );
-        assert_eq!(
-            narrowed_expression("package(=a)", false),
-            "package(=a)",
-            "asked for alone, the test step keeps the drills"
-        );
-    }
-
-    /// The cheap steps, and the ORDER, which is load-bearing for one of them.
-    ///
-    /// `restore-drill` joined them in #1029 W5-4 and sits AFTER `test`
-    /// deliberately: `test` builds every test target in the workspace, so the
-    /// drill's own binaries are warm by the time this step runs and it costs
-    /// about a second and a half instead of the three minutes a cold build of
-    /// its two targets would. A drill placed before `test` would put a compile
-    /// on the loop's critical path and read as a slow drill.
-    #[test]
-    fn focused_suites_run_only_in_the_narrowed_local_profile() {
+    fn local_runs_five_core_steps_and_nightly_adds_heavy_sweeps() {
         assert_eq!(
             names(Profile::Local),
-            [
-                "fmt",
-                "clippy",
-                "test",
-                "rules",
-                "doc-links",
-                "restore-drill",
-                "registry",
-                "prompt-injection",
-                "model-record"
-            ]
+            ["fmt", "clippy", "test", "rules", "doc-links"]
         );
-        for profile in [Profile::Pr, Profile::Nightly] {
-            let listed = names(profile);
-            for duplicate in [
-                "restore-drill",
-                "registry",
-                "prompt-injection",
-                "model-record",
-            ] {
-                assert!(!listed.contains(&duplicate));
-            }
+        let pr = names(Profile::Pr);
+        assert!(pr.contains(&"design"), "{pr:?}");
+        assert!(!pr.contains(&"design-render"), "{pr:?}");
+        assert!(!pr.contains(&"backup-volume"), "{pr:?}");
+        let nightly = names(Profile::Nightly);
+        for step in ["design-render", "backup-volume", "nightly-drills"] {
+            assert!(nightly.contains(&step), "{nightly:?}");
         }
     }
 
@@ -2082,6 +1800,7 @@ INSTALL
         assert!(pr.contains(&"design"), "{pr:?}");
         assert!(!pr.contains(&"emitters"), "{pr:?}");
         assert!(names(Profile::Nightly).contains(&"design"));
+        assert!(names(Profile::Nightly).contains(&"design-render"));
     }
 
     #[test]

@@ -37,7 +37,7 @@ A read is a `const` declaration in the app's module of [`crates/domain/src/apps`
 
 **Authorizer.** Every prepared statement runs under SQLite's authorizer (`read::authorizer`, installed for as long as the read-only `Reader` connection lives): read-only, a function allowlist, and denial of `locker_item_field.value_sealed`, `locker_item_field.value_blob` and `locker_item_passkey.private_key` for **every** module, Locker's included; only `core::locker` reads them. A statement touching a table not in `reads ∪ across` fails to prepare.
 
-**Plan gate.** Each read passes `EXPLAIN QUERY PLAN` at test time; a plan outside its shape fails, and the only exceptions are rows in the query-plan allowlist (a count that only shrinks, [`contracts/query-plan-allowlist.json`](../../../contracts/query-plan-allowlist.json), `pages`, a row per read with its reason; it holds none today). The gate is [`crates/domain/tests/read_registry.rs`](../../../crates/domain/tests/read_registry.rs).
+**Plan gate.** Each read passes `EXPLAIN QUERY PLAN` at test time; a plan outside its shape fails, and the only exceptions are rows in the query-plan allowlist (a count that only shrinks, [`contracts/query-plan-allowlist.json`](../../../contracts/query-plan-allowlist.json), `pages`, a row per read with its reason; it holds none today). The gate is [`crates/domain/tests/suite/read_registry.rs`](../../../crates/domain/tests/suite/read_registry.rs).
 
 | Shape | Plan rules |
 | --- | --- |
@@ -119,7 +119,7 @@ An action is `(kind, verb, qualifier)` and wraps **one vault command** (or the s
 
 The table is [`crates/domain/src/catalogue.rs`](../../../crates/domain/src/catalogue.rs): 137 declared action intents. An action is named `kind.verb`, or `kind.verb/qualifier` when its qualifier tells it from another; Undo and the census use that name. Each row's `input` is held to the command's own schema by the registry test.
 
-**Closed verb list.** [`command_list.rs`](../../../crates/vault/tests/command_list.rs) holds the vault's 100 verbs. The catalogue classifies 78 as action verbs for member or assistant intents; the 23 below are system verbs called by core services and followers, never by a screen or chat. A test holds `ACTION_VERBS ∪ SYSTEM_VERBS` equal to the vault's `VERBS`, so a new vault verb must be classified.
+**Closed verb list.** [`command_list.rs`](../../../crates/vault/tests/suite/command_list.rs) holds the vault's 100 verbs. The catalogue classifies 78 as action verbs for member or assistant intents; the 23 below are system verbs called by core services and followers, never by a screen or chat. A test holds `ACTION_VERBS ∪ SYSTEM_VERBS` equal to the vault's `VERBS`, so a new vault verb must be classified.
 
 | Set | Verbs |
 | --- | --- |
@@ -311,13 +311,13 @@ The shell reports scroll as `RoomScrolled{anchor_selector_id, anchor_fraction_mi
 | `Handoff(Destructive)` | `entity.purge`, `entity.empty_trash`, every `merge`, a currency change, `thread.clear` | The card opens the confirm sheet, filled |
 | `Handoff(OwnerCheck)` | every `export*` | The card opens the screen; the OS owner check comes first, which a model's call cannot pass |
 
-The **census** ([`catalog-census.csv`](../../../contracts/assist/catalog-census.csv), held by [`census.rs`](../../../crates/domain/tests/census.rs), regenerated with `cargo run -p centraid-domain --bin export-census`) lists every action with how chat reaches it, and fails a build that adds an action neither surface covers. The assistant's micro-cards and `CATALOG_HASH` are generated directly from `ACTIONS` and the model's kinds ([`chat.rs`](../../../crates/domain/src/chat.rs), [`manifest.rs`](../../../crates/assist/src/manifest.rs)). Run `cargo xtask assist-drift` to check live `CATALOG_HASH` against [`model.json`](../../../crates/assist/model.json), and `cargo xtask model-pin` when pinning a new unified bundle ([contract](../assistant/contract.md)).
+The **census** ([`catalog-census.csv`](../../../contracts/assist/catalog-census.csv), held by [`census.rs`](../../../crates/domain/tests/suite/census.rs), regenerated with `cargo run -p centraid-domain --bin export-census`) lists every action with how chat reaches it, and fails a build that adds an action neither surface covers. The assistant's micro-cards and `CATALOG_HASH` are generated directly from `ACTIONS` and the model's kinds ([`chat.rs`](../../../crates/domain/src/chat.rs), [`manifest.rs`](../../../crates/assist/src/manifest.rs)). Run `cargo xtask assist-drift` to check live `CATALOG_HASH` against [`model.json`](../../../crates/assist/model.json), and `cargo xtask model-pin` when pinning a new unified bundle ([contract](../assistant/contract.md)).
 
 A chat card holds no words of the item: it names an entity id and a short `qualifier` code (`due`, `balance`); a thread resolves titles when it opens, and a purged item draws "An item you deleted" (S1, S2).
 
 ## 8. The kind registry and the promise charter
 
-Each kind declares in `crates/domain` one `KINDS` row ([`kind.rs`](../../../crates/domain/src/kind.rs), the rows in each app's module); the registry test (L7, [`kind_action_registry.rs`](../../../crates/domain/tests/kind_action_registry.rs)) took the place of `promises.rs` and fails a kind missing any of them, or whose row differs from the vault's own `entity_kind`, `home_shape` and `source_shape`. A promise that does not apply to a kind says so, with its reason (`Trash::Purged`, `Share::Never`, `Export::Within`):
+Each kind declares in `crates/domain` one `KINDS` row ([`kind.rs`](../../../crates/domain/src/kind.rs), the rows in each app's module); the registry test (L7, [`kind_action_registry.rs`](../../../crates/domain/tests/suite/kind_action_registry.rs)) took the place of `promises.rs` and fails a kind missing any of them, or whose row differs from the vault's own `entity_kind`, `home_shape` and `source_shape`. A promise that does not apply to a kind says so, with its reason (`Trash::Purged`, `Share::Never`, `Export::Within`):
 
 | Declared | Keeps promise |
 | --- | --- |

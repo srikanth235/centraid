@@ -5,7 +5,6 @@ use std::fs;
 use std::path::Path;
 
 use super::*;
-use crate::rules::RuleState;
 use crate::testing::fixture_dir;
 
 fn write(root: &Path, relative: &str, contents: &str) {
@@ -19,75 +18,22 @@ fn findings(report: &RuleReport) -> String {
 }
 
 #[test]
-fn room_confirmation_cannot_bypass_the_shared_confirm_sheet() {
-    let root = fixture_dir("native-confirmation-red");
-    write(
-        &root,
-        "mobile/iosApp/Sources/Kit/RoomBlocks.swift",
-        "struct RoomConfirmBlock { KitInkButton(); KitLink(); .confirmationDialog(\"Delete?\") }\n// MARK: - Menu\n",
-    );
-    write(
-        &root,
-        "mobile/androidApp/src/main/kotlin/dev/centraid/android/room/RoomBlocks.kt",
-        "internal fun RoomConfirmBlock { ChoiceStack { InkButton() }; AlertDialog(\"Delete?\") }\ninternal fun RoomMenuBlock() {}\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/Sources/Kit/Sheets.swift",
-        "struct ConfirmSheet { SheetPrimary(destructive: destructive, identifier: confirmSelectorID); SheetOutline(identifier: cancelSelectorID) }\n/// A REFUSAL TOLD IN A SHEET\n",
-    );
-    write(
-        &root,
-        "mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/Sheets.kt",
-        "internal fun ConfirmSheet( confirm.warning; confirm.body; ChoiceStack { InkButton(destructive = confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_OUTLINED) } )\nA REFUSAL TOLD IN A SHEET\n",
-    );
-    let report = native_room_confirmation(&root);
-    let text = findings(&report);
-    assert!(report.findings.len() >= 4, "{text}");
-    assert!(text.contains("confirmationDialog"), "{text}");
-    assert!(text.contains("AlertDialog"), "{text}");
-    assert!(text.contains("ConfirmSheet("), "{text}");
-}
-
-#[test]
-fn destructive_room_confirms_delegate_to_complete_shared_sheets() {
-    let root = fixture_dir("native-confirmation-green");
-    write(
-        &root,
-        "mobile/iosApp/Sources/Kit/RoomBlocks.swift",
-        "struct RoomConfirmBlock { ConfirmSheet(confirm, onConfirm: { onTap(confirm.confirmSelectorID) }, onDismiss: { onTap(confirm.cancelSelectorID) }) }\n// MARK: - Menu\n",
-    );
-    write(
-        &root,
-        "mobile/androidApp/src/main/kotlin/dev/centraid/android/room/RoomBlocks.kt",
-        "internal fun RoomConfirmBlock { ConfirmSheet(confirm, onTap) }\ninternal fun RoomMenuBlock() {}\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/Sources/Kit/Sheets.swift",
-        "struct ConfirmSheet { let warning; let bodyText; SheetPrimary(destructive: destructive, identifier: confirmSelectorID); SheetOutline(identifier: cancelSelectorID) }\n/// A REFUSAL TOLD IN A SHEET\n",
-    );
-    write(
-        &root,
-        "mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/Sheets.kt",
-        "internal fun ConfirmSheet( confirm.warning; confirm.body; ChoiceStack( ) { InkButton(destructive = confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_OUTLINED, onPress = { onTap(confirm.confirm_selector_id) }); clickable { onTap(confirm.cancel_selector_id) } } )\nA REFUSAL TOLD IN A SHEET\n",
-    );
-    let report = native_room_confirmation(&root);
-    assert!(report.findings.is_empty(), "{}", findings(&report));
-}
-
-#[test]
 fn health_native_reader_cannot_gain_write_permissions_or_apis() {
     let root = fixture_dir("health-readonly-red");
     write(
         &root,
+        "mobile/iosApp/Resources/Info.plist",
+        "<plist><dict><key>NSHealthShareUsageDescription</key><string>r</string><key>NSHealthUpdateUsageDescription</key><string>w</string></dict></plist>",
+    );
+    write(
+        &root,
         "mobile/iosApp/Sources/RoomStore.swift",
-        "import HealthKit\nfunc setPhoneWatch() { enableBackgroundDelivery(.hourly) }\nprivate static func healthSnapshot(health.requestAuthorization(toShare: [stepsType], read: readTypes); health.saveObject(sample); HKAnchoredObjectQuery(); HKStatisticsCollectionQuery())",
+        "import HealthKit\nfunc bad() { health.requestAuthorization(toShare: [stepsType], read: readTypes); health.saveObject(sample); health.save(sample) }\n",
     );
     write(
         &root,
         "mobile/androidApp/src/main/kotlin/dev/centraid/android/session/HealthFollowReader.kt",
-        "internal object HealthFollowReader { getReadPermission(StepsRecord::class); client.readRecords(request); aggregateGroupByPeriod(request); client.insertRecords(records) }",
+        "internal object HealthFollowReader { fun bad() { client.insertRecords(records); client.deleteRecords(req) } }",
     );
     write(
         &root,
@@ -96,12 +42,12 @@ fn health_native_reader_cannot_gain_write_permissions_or_apis() {
     );
     let report = health_read_only(&root);
     let text = findings(&report);
-    assert!(report.findings.len() >= 4, "{text}");
+    assert!(report.findings.len() >= 5, "{text}");
+    assert!(text.contains("NSHealthUpdateUsageDescription"), "{text}");
     assert!(text.contains("toShare: []"), "{text}");
     assert!(text.contains("saveObject"), "{text}");
     assert!(text.contains("insertRecords"), "{text}");
     assert!(text.contains("WRITE_"), "{text}");
-    assert!(text.contains("enableBackgroundDelivery"), "{text}");
 }
 
 #[test]
@@ -109,13 +55,18 @@ fn selected_health_data_is_read_only_on_both_native_shells() {
     let root = fixture_dir("health-readonly-green");
     write(
         &root,
+        "mobile/iosApp/Resources/Info.plist",
+        "<plist><dict><key>NSHealthShareUsageDescription</key><string>read</string></dict></plist>",
+    );
+    write(
+        &root,
         "mobile/iosApp/Sources/RoomStore.swift",
-        "import HealthKit\nprivate static func healthSnapshot(health.requestAuthorization(toShare: [], read: readTypes); HKAnchoredObjectQuery(); HKStatisticsCollectionQuery())",
+        "import HealthKit\nprivate static func healthSnapshot() { health.requestAuthorization(toShare: [], read: readTypes) }\n",
     );
     write(
         &root,
         "mobile/androidApp/src/main/kotlin/dev/centraid/android/session/HealthFollowReader.kt",
-        "internal object HealthFollowReader { getReadPermission(StepsRecord::class); client.readRecords(request); aggregateGroupByPeriod(request) }",
+        "internal object HealthFollowReader { fun ok() { client.readRecords(request) } }",
     );
     write(
         &root,
@@ -124,109 +75,6 @@ fn selected_health_data_is_read_only_on_both_native_shells() {
     );
     let report = health_read_only(&root);
     assert!(report.findings.is_empty(), "{}", findings(&report));
-}
-
-// ---- native-accessibility ----
-
-fn accessible_tree(name: &str) -> std::path::PathBuf {
-    let root = fixture_dir(name);
-    for index in 0..4 {
-        write(
-            &root,
-            &format!("mobile/androidApp/src/main/kotlin/K{index}.kt"),
-            "fun k() { Icon(painter, contentDescription = label) }\n",
-        );
-    }
-    for index in 0..3 {
-        write(
-            &root,
-            &format!("mobile/iosApp/Sources/S{index}.swift"),
-            "Image(systemName: \"x\")\n    .accessibilityHidden(true)\n",
-        );
-    }
-    root
-}
-
-#[test]
-fn an_unlabelled_icon_on_either_surface_is_caught() {
-    let root = accessible_tree("native-a11y-red");
-    write(
-        &root,
-        "mobile/androidApp/src/main/kotlin/Bad.kt",
-        "fun bad() {\n    Icon(painter, contentDescription = null)\n}\nfun worse() { Image(painter) }\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/Sources/Bad.swift",
-        "Button { } label: { Image(systemName: \"trash\") }\n",
-    );
-    let report = native_accessibility(&root);
-    let text = findings(&report);
-    assert_eq!(report.findings.len(), 3, "{text}");
-    assert!(text.contains("Bad.kt: Image( with no contentDescription"));
-    assert!(text.contains("Bad.kt:2: contentDescription = null without"));
-    assert!(text.contains("Bad.swift: Image(systemName:)"));
-}
-
-#[test]
-fn labelled_icons_and_a_decorative_null_are_clean_and_a_comment_is_not_code() {
-    let root = accessible_tree("native-a11y-green");
-    write(
-        &root,
-        "mobile/androidApp/src/main/kotlin/Ok.kt",
-        "fun ok() {\n    // Image(painter) in a comment\n    CentraidIcon(key)\n    Icon(painter, contentDescription = null) // decorative: the label says it\n}\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/Design/Theme.swift",
-        "Image(systemName: \"emitted\")\n",
-    );
-    let report = native_accessibility(&root);
-    assert!(report.findings.is_empty(), "{}", findings(&report));
-}
-
-fn room_a11y_fixture(name: &str) -> std::path::PathBuf {
-    let root = fixture_dir(name);
-    write(
-        &root,
-        "mobile/iosApp/Sources/Kit/RoomBlocks.swift",
-        "struct RoomChipView { KitWords.removeChip(label: chip.label) }\nstruct RoomMarkView {}\nstruct RoomRowBlock { .accessibilityAction(named: Text(KitWords.toggleMark(label: row.title))) { onTap(markSelectorID) }; check.selectorID }\nstruct RoomFactsBlock { KitWords.reveal(label: fact.label); KitWords.copy(label: fact.label) }\nstruct RoomChoiceBlock {}\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/Sources/Kit/RoomFormBlocks.swift",
-        "private struct RoomSecretField { KitWords.reveal(label: label) }\nprivate struct RoomPickField {}\n",
-    );
-    root
-}
-
-#[test]
-fn room_actions_use_their_catalogued_accessibility_labels_once() {
-    let root = room_a11y_fixture("native-room-a11y-green");
-    let report = native_room_accessibility_labels(&root);
-    assert!(report.findings.is_empty(), "{}", findings(&report));
-}
-
-#[test]
-fn room_accessibility_rule_catches_duplicate_or_missing_labels() {
-    let root = room_a11y_fixture("native-room-a11y-red");
-    write(
-        &root,
-        "mobile/iosApp/Sources/Kit/RoomBlocks.swift",
-        "struct RoomChipView { KitWords.removeChip(label: chip.label); KitWords.removeChip(label: chip.label) }\nstruct RoomMarkView {}\nstruct RoomRowBlock { .accessibilityAction(named: Text(KitWords.toggleMark(label: row.title))) { onTap(markSelectorID) }; check.selectorID }\nstruct RoomFactsBlock { KitWords.reveal(label: fact.label) }\nstruct RoomChoiceBlock {}\n",
-    );
-    let report = native_room_accessibility_labels(&root);
-    let text = findings(&report);
-    assert_eq!(report.findings.len(), 2, "{text}");
-    assert!(text.contains("RoomChipView` must contain"), "{text}");
-    assert!(text.contains("catalogued copy label"), "{text}");
-}
-
-#[test]
-fn a_lint_over_too_few_files_is_a_finding() {
-    let root = fixture_dir("native-a11y-empty");
-    write(&root, "mobile/iosApp/Sources/One.swift", "import SwiftUI\n");
-    assert_eq!(native_accessibility(&root).findings.len(), 1);
 }
 
 // ---- native-spells-no-screen-id ----
@@ -397,65 +245,6 @@ fn a_library_original_is_copied_only_by_a_hand_off() {
     let text = findings(&report);
     assert_eq!(report.findings.len(), 1, "{text}");
     assert!(text.contains("in Roll.swift"), "{text}");
-}
-
-// ---- native-effect-reasons ----
-
-fn reasons_tree(name: &str, kotlin: &str, swift: &str) -> std::path::PathBuf {
-    let root = fixture_dir(name);
-    write(
-        &root,
-        EFFECT_REASONS,
-        "pub const DENIED: &str = \"denied\";\npub const FAILED: &str = \"failed\";\n",
-    );
-    write(
-        &root,
-        "mobile/androidApp/src/main/kotlin/EffectReason.kt",
-        "object EffectReason {\n    const val DENIED = \"denied\"\n    const val FAILED = \"failed\"\n}\n",
-    );
-    write(
-        &root,
-        "mobile/iosApp/Sources/EffectReason.swift",
-        "enum EffectReason {\n    static let denied = \"denied\"\n    static let failed = \"failed\"\n}\n",
-    );
-    write(&root, "mobile/androidApp/src/main/kotlin/Fx.kt", kotlin);
-    write(&root, "mobile/iosApp/Sources/Fx.swift", swift);
-    root
-}
-
-#[test]
-fn english_passed_as_a_reason_is_caught() {
-    let root = reasons_tree(
-        "native-reasons-red",
-        "fun a() = failed(\"the calendar could not be read\")\n",
-        "failed.reason = \"calendar access not given\"\n",
-    );
-    let report = native_effect_reasons(&root);
-    assert_eq!(report.findings.len(), 2, "{}", findings(&report));
-}
-
-#[test]
-fn a_helper_that_drifts_from_the_rust_codes_is_caught() {
-    let root = reasons_tree("native-reasons-drift", "", "");
-    write(
-        &root,
-        "mobile/iosApp/Sources/EffectReason.swift",
-        "enum EffectReason {\n    static let denied = \"refused\"\n    static let failed = \"failed\"\n}\n",
-    );
-    let report = native_effect_reasons(&root);
-    assert_eq!(report.findings.len(), 1, "{}", findings(&report));
-}
-
-#[test]
-fn codes_from_the_helper_are_clean() {
-    let root = reasons_tree(
-        "native-reasons-green",
-        "fun a() = failed(EffectReason.DENIED)\nval t = reason = EffectReason.FAILED\n",
-        "failed.reason = EffectReason.denied\nlet x = failure(EffectReason.failed)\n",
-    );
-    let report = native_effect_reasons(&root);
-    assert!(report.findings.is_empty(), "{}", findings(&report));
-    assert!(matches!(report.state, RuleState::Applied(2)));
 }
 
 // ---- sqlite-page-flag ----

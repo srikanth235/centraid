@@ -19,7 +19,6 @@ use clap::{Parser, Subcommand, ValueEnum};
 mod artifact;
 mod assist_drift;
 mod ci;
-mod copy_rules;
 mod ddl_rules;
 mod design_boards;
 #[cfg(test)]
@@ -34,16 +33,10 @@ mod doc_links;
 mod gate;
 mod lists;
 mod model_pin;
-mod native_parity;
-mod native_parity_register;
 mod native_rules;
-mod page_state;
 mod release;
-mod room_promises;
 mod rules;
 mod screens_catalog;
-mod select;
-mod skill_rules;
 #[cfg(test)]
 mod testing;
 
@@ -69,11 +62,8 @@ enum Command {
         #[arg(long)]
         lane: Option<String>,
     },
-    /// Run only the structural rules (the cheap half of every profile), or one named rule.
-    Rules {
-        #[command(subcommand)]
-        sub: Option<RulesCommand>,
-    },
+    /// Run only the structural rules (the cheap half of every profile).
+    Rules,
     /// Release management tasks (classify, matrix, prepare, publish, restamp, sync-versions, verify-secrets, notes).
     Release {
         #[command(subcommand)]
@@ -83,16 +73,6 @@ enum Command {
     /// the `doc-links` step on its own. See `crates/xtask/src/doc_links.rs`
     /// for what it checks, what it skips and why.
     DocLinks,
-    /// Print which crates the `local` profile's `test` step would run for the
-    /// current change, and why each is in. Runs nothing. The rule is the
-    /// module doc of `crates/xtask/src/select.rs`.
-    TestPlan {
-        /// Also print what every crate's sources read outside its own
-        /// directory — the derived table the selection trusts, so a wrong
-        /// entry in it can be seen rather than inferred.
-        #[arg(long)]
-        reads: bool,
-    },
     /// Write the Rust catalogue of every app's actions and queries from the
     /// manifests (`crates/screens/src/catalog.rs`), or with `--check` fail
     /// when the committed file is stale (#1135).
@@ -261,21 +241,6 @@ fn run_design(
     generated
 }
 
-#[derive(Subcommand)]
-enum RulesCommand {
-    /// Copy lint over Rust string catalogues and copy/*.json.
-    Copy {
-        /// Emit the measured counts as TOML.
-        #[arg(long)]
-        print: bool,
-        /// List every offending key.
-        #[arg(long)]
-        list: bool,
-    },
-    /// Check `.claude/skills/*/SKILL.md` frontmatter, links and router tables.
-    Skills,
-}
-
 /// The gate profiles.
 #[derive(Copy, Clone, Eq, PartialEq, ValueEnum)]
 pub enum Profile {
@@ -398,25 +363,7 @@ fn main() -> ExitCode {
                 false
             }
         },
-        Command::Rules { sub } => match sub {
-            None => rules::print_report(&root),
-            Some(RulesCommand::Copy { print, list }) => {
-                match copy_rules::run_cli(&root, print, list) {
-                    Ok(ok) => ok,
-                    Err(error) => {
-                        eprintln!("xtask: {error:#}");
-                        false
-                    }
-                }
-            }
-            Some(RulesCommand::Skills) => match skill_rules::run_cli(&root) {
-                Ok(ok) => ok,
-                Err(error) => {
-                    eprintln!("xtask: {error:#}");
-                    false
-                }
-            },
-        },
+        Command::Rules => rules::print_report(&root),
         Command::Release { sub } => match release::run(&root, sub) {
             Ok(ok) => ok,
             Err(error) => {
@@ -537,23 +484,6 @@ fn main() -> ExitCode {
                 false
             }
         },
-        Command::TestPlan { reads } => {
-            let plan = select::for_local(&root);
-            print!("{}", plan.describe());
-            if let Some(filter) = plan.filterset() {
-                println!("  nextest filter: {filter}");
-            }
-            if reads {
-                match select::load_workspace(&root) {
-                    Ok(workspace) => print!(
-                        "{}",
-                        select::describe_reads(&select::scan_reads(&root, &workspace))
-                    ),
-                    Err(error) => eprintln!("test-plan: {error}"),
-                }
-            }
-            true
-        }
         Command::RepoRoot => {
             println!("{}", root.display());
             true

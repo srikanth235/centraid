@@ -33,7 +33,10 @@ pub const EARLIER_COLUMNS: &[(&str, &[&str])] = &[
     ("touch", &["notes"]),
     ("txn", &["memo", "check_number"]),
     ("txn_split", &["memo"]),
-    ("event", &["description", "url", "conference_url", "location"]),
+    (
+        "event",
+        &["description", "url", "conference_url", "location"],
+    ),
     ("event_attachment", &["url", "title"]),
     // Guest names and addresses belong to their event. They are ordinary text, but still pass the
     // common ciphertext-prefix gate in `plain` before tokenisation.

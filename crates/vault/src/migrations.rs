@@ -166,7 +166,10 @@ fn run_rungs_inner(connection: &Connection, ladder: &[Migration], from: i64) -> 
             .map_err(|error| VaultError::from_sqlite("opening a migration", error))?;
         let outcome = (|| -> Result<()> {
             connection.execute_batch(rung.sql).map_err(|error| {
-                VaultError::from_sqlite(&format!("migration {} `{}`", rung.version, rung.name), error)
+                VaultError::from_sqlite(
+                    &format!("migration {} `{}`", rung.version, rung.name),
+                    error,
+                )
             })?;
             if let Some(step) = rung.step {
                 step(connection)?;

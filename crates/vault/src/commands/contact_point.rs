@@ -45,12 +45,7 @@ pub fn reach_key(kind: &str, raw: &str) -> String {
             let plus = stripped.starts_with('+');
             let digits: String = stripped
                 .chars()
-                .filter(|c| {
-                    !matches!(
-                        c,
-                        ' ' | '\t' | '\u{00a0}' | '(' | ')' | '.' | '-' | '/'
-                    )
-                })
+                .filter(|c| !matches!(c, ' ' | '\t' | '\u{00a0}' | '(' | ')' | '.' | '-' | '/'))
                 .filter(char::is_ascii_digit)
                 .collect();
             if digits.is_empty() {

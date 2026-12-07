@@ -206,7 +206,8 @@ pub fn phone_with(dir: &Path, configure: impl FnOnce(CoreConfig) -> CoreConfig) 
     let handle = Core::open(configure(
         CoreConfig::new(dir.join("vault.db"))
             .with_seed(seed(), 0)
-            .with_pkarr_relays(Vec::new()),
+            .with_pkarr_relays(Vec::new())
+            .for_fast_test(),
     ))
     .expect("the core opens");
     handle
@@ -285,6 +286,7 @@ pub fn try_ask(
     handle: &Handle,
     kind: wire::request::Kind,
 ) -> centraid_core::Result<wire::response::Kind> {
+    let _pool = enter_memory_pool();
     writer::with_writer_credentials(kind, |request| {
         handle
             .call(&wire::Request {
@@ -390,6 +392,7 @@ pub fn stage_frame(handle: &Handle, kind: wire::stage_request::Kind) -> wire::st
 }
 
 pub fn stage(handle: &Handle, begin: wire::StageBegin, bytes: &[u8]) -> wire::StageHandle {
+    let _pool = enter_memory_pool();
     let send = |kind| stage_frame(handle, kind);
     let wire::stage_response::Kind::Begun(begun) =
         send(wire::stage_request::Kind::Begin(begin.into()))
@@ -542,6 +545,7 @@ pub fn try_drain(
     handle: &Handle,
     request: wire::DrainRequest,
 ) -> centraid_core::Result<wire::DrainResponse> {
+    let _pool = enter_memory_pool();
     try_ask(handle, wire::request::Kind::Drain(request)).map(|kind| {
         let wire::response::Kind::Drain(drained) = kind else {
             panic!("a drain answers as a drain");
@@ -643,6 +647,7 @@ pub fn shelf(dir: &Path) -> Handle {
 }
 
 pub fn try_restore(dir: &Path, payload: &str) -> centraid_core::Result<wire::RestoreResponse> {
+    let _pool = enter_memory_pool();
     try_ask(
         &shelf(dir),
         wire::request::Kind::Restore(wire::RestoreRequest {
@@ -746,6 +751,54 @@ pub fn chunk_of(
         .expect("the chunk is there");
     let name = centraid_media::sealed::name_of(&keys().backup, class, chunk);
     centraid_gateway::rules::ids::Name::from_bytes(*name.as_bytes())
+}
+
+static POOL_GATE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+std::thread_local! {
+    static EXCLUSIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static READ_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub struct MemoryLockGuard(Option<std::sync::RwLockWriteGuard<'static, ()>>);
+
+impl Drop for MemoryLockGuard {
+    fn drop(&mut self) {
+        self.0.take();
+        EXCLUSIVE.with(|flag| flag.set(false));
+    }
+}
+
+pub struct MemoryPoolReadGuard(Option<std::sync::RwLockReadGuard<'static, ()>>);
+
+impl Drop for MemoryPoolReadGuard {
+    fn drop(&mut self) {
+        if self.0.take().is_some() {
+            READ_DEPTH.with(|depth| depth.set(0));
+        }
+    }
+}
+
+/// Serializes `core` backup tests whose assertions depend on uncontended access
+/// to the process-global 16 MiB backup `MemoryPool` (`drain`/`restore`/`stage`/`ask` helpers hold a shared
+/// read lock, while exclusive tests take the write lock without re-entrant deadlock).
+pub fn backup_memory_lock() -> MemoryLockGuard {
+    let guard = POOL_GATE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    EXCLUSIVE.with(|flag| flag.set(true));
+    MemoryLockGuard(Some(guard))
+}
+
+fn enter_memory_pool() -> MemoryPoolReadGuard {
+    if EXCLUSIVE.with(std::cell::Cell::get) || READ_DEPTH.with(std::cell::Cell::get) > 0 {
+        MemoryPoolReadGuard(None)
+    } else {
+        let guard = POOL_GATE
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        READ_DEPTH.with(|depth| depth.set(1));
+        MemoryPoolReadGuard(Some(guard))
+    }
 }
 
 /// The root the phone last confirmed at `id`: the head it set there.

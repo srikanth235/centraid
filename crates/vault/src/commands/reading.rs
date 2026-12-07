@@ -52,7 +52,15 @@ pub const MAP: SystemMap = SystemMap {
     command: "follow.health_readings",
     kind: Kind::Reading,
     claims: None,
-    fields: &["metric", "at", "offset_min", "sleep_on", "value", "value2", "context"],
+    fields: &[
+        "metric",
+        "at",
+        "offset_min",
+        "sleep_on",
+        "value",
+        "value2",
+        "context",
+    ],
     fixed: &[],
     children: &[],
     match_on: &[Match::Column("metric"), Match::Second("at")],
@@ -468,8 +476,7 @@ pub struct ReadingRow {
     pub shown: String,
 }
 
-const COLUMNS: &str =
-    "r.id, r.person_id, r.metric, r.at, r.offset_min, r.sleep_on, r.value, r.value2, r.context, h.unit";
+const COLUMNS: &str = "r.id, r.person_id, r.metric, r.at, r.offset_min, r.sleep_on, r.value, r.value2, r.context, h.unit";
 
 fn row_of(row: &rusqlite::Row<'_>, units: Units) -> rusqlite::Result<ReadingRow> {
     let (value, value2, unit): (f64, Option<f64>, String) = (row.get(6)?, row.get(7)?, row.get(9)?);

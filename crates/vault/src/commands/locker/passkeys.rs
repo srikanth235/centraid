@@ -185,9 +185,9 @@ pub(super) fn set_passkey() -> CommandDefinition {
             // The placeholder, or no key, keeps the key and the generation it was sealed under
             // (a rename sends no `key_id`: a caller that never held the key has none to name).
             let (stored, stored_key_id) = match input.private_key.as_deref() {
-                Some(SEALED_PLACEHOLDER) | None => existing
-                    .as_ref()
-                    .map_or((None, None), |row| (row.private_key.clone(), row.key_id.clone())),
+                Some(SEALED_PLACEHOLDER) | None => existing.as_ref().map_or((None, None), |row| {
+                    (row.private_key.clone(), row.key_id.clone())
+                }),
                 Some("") => (None, None),
                 Some(key) => (Some(key.to_owned()), input.key_id.clone()),
             };

@@ -8,7 +8,7 @@ A test says what must stay true, on counts and data, the same on every machine. 
 - A test that needs "now" is handed one. Rust vault tests use `FixedClock` and `SeededIds` from `centraid_vault::clock`. The screens `Driver` takes the instant it seeds at.
 - Pure machines take instants as arguments and hold no timer. `crates/core/src/follow/mod.rs` is the model.
 - Write the attacker and the fault. A rule is tested by writing the bad row with raw SQL and watching the database refuse it, not by calling the command that refuses it; a durability promise by causing the fault for real: a child process killed with SIGKILL mid-founding, a page of the file overwritten, a lower-rung file opened through `Vault::open_with`, a clock moved years. A test that only calls the happy path proves the sentence, not the guarantee.
-- A plan is checked in place of a timing. `every_declared_read_passes_its_authorizer_and_its_plan_gate` in `crates/domain/tests/read_registry.rs` plans every registered read and applies the `contracts/query-plan-allowlist.json` exceptions. `every_index_has_a_reader` checks that each schema index has an app-read or vault-statement consumer; `crates/vault/tests/index_walks.rs` checks selected vault statements using their real SQL constants.
+- A plan is checked in place of a timing. `every_declared_read_passes_its_authorizer_and_its_plan_gate` in `crates/domain/tests/suite/read_registry.rs` plans every registered read and applies the `contracts/query-plan-allowlist.json` exceptions. `every_index_has_a_reader` checks that each schema index has an app-read or vault-statement consumer; `crates/vault/tests/suite/index_walks.rs` checks selected vault statements using their real SQL constants.
 - `named_year3_shape_walks_bounded_hot_reads_for_every_domain_app` in the same file seeds the 27,600-row `Year3Shape` and asserts bounded, complete walks for representative reads across all domain apps. It asserts counts, not elapsed time. A dedicated year-three write stress test remains a target.
 
 ## Shared fixtures in `contracts/`
@@ -27,9 +27,9 @@ A test says what must stay true, on counts and data, the same on every machine. 
 
 - `centraid_screens::testing::Driver` runs the real core through the door a shell uses. The test plays the shell.
 - Call `start()`, `send(instance, event)`, `nav(..)` and `answer_effect(..)`. Assert on `driver.views`, `driver.effects` and `driver.navigation`. `serve` answers the secrets plumbing, and `pump` drains pushed events and returns how many arrived.
-- `crates/screens/tests/runtime_navigation.rs` is the model. Cover loading, data, a failed read, empty, a refusal sentence and each effect answer. The steps are in [app-plane](../change/app-plane.md).
-- `crates/screens/tests/room_follow.rs` covers room-level follow behavior. Core follow state and read counts are tested under `crates/core/tests/follow.rs`.
-- Shared test helpers currently include `vault_support` and `words_support`; other fixtures are local to their test files.
+- `crates/screens/tests/suite/runtime_navigation.rs` is the model. Cover loading, data, a failed read, empty, a refusal sentence and each effect answer. The steps are in [app-plane](../change/app-plane.md).
+- `crates/screens/tests/suite/room_follow.rs` covers room-level follow behavior, and `crates/screens/tests/suite/golden_apps.rs` covers golden cross-app journeys. Core follow state and read counts are tested under `crates/core/tests/suite/follow.rs`.
+- Each workspace crate with integration tests uses a single harness entrypoint `tests/suite/main.rs`, enforced by `cargo xtask rules` (`single-test-harness`), with only `crates/vault/tests/durability.rs`, `crates/core-ffi/tests/contract.rs` and `crates/centraid/tests/restore_drill.rs` outside `suite/`. Shared helpers such as `vault_support` and `words_support` live beside the suite.
 
 ## Vault and app tests
 
