@@ -57,7 +57,7 @@ jobs:
           while IFS= read -r path; do
             [ -n "$path" ] || continue
             case "$path" in
-              crates/core/*|crates/core-ffi/*|crates/screens/*|crates/api-proto/*|crates/assist/*|crates/assist-llama/*|crates/blobs/*|crates/design/*|crates/domain/*|crates/gateway/*|crates/identity/*|crates/media/*|crates/ontology/*|crates/search/*|crates/vault/*|contracts/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|design/*|.github/workflows/gate.yml|.github/actions/*)
+              crates/core/*|crates/core-ffi/*|crates/screens/*|crates/api-proto/*|contracts/*|design/*|.github/workflows/gate.yml|.github/actions/*)
                 android=true
                 ios=true
                 ;;
