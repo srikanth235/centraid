@@ -882,6 +882,7 @@ struct Shared {
     clock_ms: Option<u64>,
     counts: Counts,
     relayed: bool,
+    restarts: u64,
 }
 
 impl Shared {
@@ -986,12 +987,12 @@ pub struct MemoryStore {
     epoch: u64,
 }
 
-fn memory_incarnation() -> Incarnation {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let value = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let digest = blake3::hash(&value.to_be_bytes());
+fn memory_incarnation(gateway_id: &GatewayId, restarts: u64) -> Incarnation {
+    let mut hasher = blake3::Hasher::new_derive_key("centraid memory store incarnation");
+    hasher.update(gateway_id.as_bytes());
+    hasher.update(&restarts.to_be_bytes());
     let mut bytes = [0; 16];
-    bytes.copy_from_slice(&digest.as_bytes()[..16]);
+    bytes.copy_from_slice(&hasher.finalize().as_bytes()[..16]);
     Incarnation::from_bytes(bytes)
 }
 
@@ -1004,7 +1005,12 @@ impl MemoryStore {
         let id_bytes = blake3::derive_key("centraid memory store identity", gateway_id.as_bytes());
         let identity = SigningKey::from_bytes(&id_bytes);
         let mut shared = Shared {
-            gateway: Gateway::new(MemoryState::default(), gid, nonce_key, memory_incarnation()),
+            gateway: Gateway::new(
+                MemoryState::default(),
+                gid,
+                nonce_key,
+                memory_incarnation(&gid, 0),
+            ),
             gateway_id: gid,
             nonce_key,
             bytes: BTreeMap::new(),
@@ -1013,6 +1019,7 @@ impl MemoryStore {
             clock_ms: None,
             counts: Counts::default(),
             relayed: false,
+            restarts: 0,
         };
         let (vault, token) = shared.pair_vault(&identity, "memory");
         Self {
@@ -1212,8 +1219,10 @@ impl MemoryStore {
     /// `checkpoint` is forgotten. What the phone remembers is not.
     pub fn roll_back(&self, checkpoint: &Checkpoint) {
         let mut shared = self.lock();
-        let (gid, key) = (shared.gateway_id, shared.nonce_key);
-        shared.gateway = Gateway::new(checkpoint.state.clone(), gid, key, memory_incarnation());
+        shared.restarts += 1;
+        let (gid, key, restarts) = (shared.gateway_id, shared.nonce_key, shared.restarts);
+        let incarnation = memory_incarnation(&gid, restarts);
+        shared.gateway = Gateway::new(checkpoint.state.clone(), gid, key, incarnation);
         shared.bytes = checkpoint.bytes.clone();
     }
 

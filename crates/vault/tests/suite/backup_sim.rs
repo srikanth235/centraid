@@ -1470,11 +1470,10 @@ fn the_correct_engine_has_no_violation_at_any_seed() {
     );
 }
 
-fn preferred_seed(bug: Bug) -> u64 {
+fn catching_seed(bug: Bug) -> u64 {
     match bug {
-        Bug::AckInterruptedBundle => 26,
-        Bug::SkipHeadCheck | Bug::GatewayCommitsTruncatedFrame => 4,
-        Bug::HeadBeforeRecords => 3,
+        Bug::AckInterruptedBundle => 40,
+        Bug::SkipHeadCheck | Bug::GatewayCommitsTruncatedFrame | Bug::HeadBeforeRecords => 4,
         Bug::UnboundDelete => 8,
         Bug::None
         | Bug::AckTaken
@@ -1484,26 +1483,15 @@ fn preferred_seed(bug: Bug) -> u64 {
     }
 }
 
-fn caught(bug: Bug) -> Option<(u64, Vec<String>)> {
-    let hint = preferred_seed(bug);
-    for seed in std::iter::once(hint).chain((0..60).filter(move |s| *s != hint)) {
-        let (violations, _) = run_seed(seed, bug, STEPS);
-        if !violations.is_empty() {
-            return Some((seed, violations));
-        }
-    }
-    None
-}
-
 #[test]
 fn every_planted_bug_is_caught() {
     let mut missed = Vec::new();
     for bug in Bug::ALL {
-        match caught(bug) {
-            Some((seed, violations)) => {
-                eprintln!("caught {bug:?} at seed {seed}: {}", violations[0])
-            }
-            None => missed.push(format!("{bug:?}")),
+        let seed = catching_seed(bug);
+        let (violations, _) = run_seed(seed, bug, STEPS);
+        match violations.first() {
+            Some(first) => eprintln!("caught {bug:?} at seed {seed}: {first}"),
+            None => missed.push(format!("{bug:?} at seed {seed}")),
         }
     }
     assert!(
