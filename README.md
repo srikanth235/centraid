@@ -73,7 +73,7 @@ Scan the QR from a phone build, then compare the safety number the phone shows w
 | `mobile/` | The C ABI binding, the Jetpack Compose shell, the SwiftUI shell, and the Maestro flows. **The only shell.** |
 | `scripts/` | The static landing site, blank docs route, gateway installer, and small maintenance scripts. |
 | `design/` | The design source: `tokens.toml` (every value), `icons.toml`, the fonts and the mockups. `cargo xtask design` generates the shells' tables, the sites' sheet and the dark mockups from it, and the gate fails on drift. |
-| `copy/` | Emitted artifacts: one copy leaf per app, written by one command and gated against drift. |
+| `copy/` | `chat.json`, the assistant's turn sentences; no code reads it yet. |
 | `deploy/` | The container images, the OS service units and the installer. |
 
 ## Gateway install

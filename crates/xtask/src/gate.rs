@@ -100,13 +100,13 @@ pub fn steps(profile: Profile) -> Vec<Step> {
         step("buf", run_buf),
         step("deny", run_deny),
         step("ci-policy", run_ci_policy),
-        step("release-build", run_release_build),
         step("sites", run_sites),
         step("design", run_design),
         step("fault-door", run_fault_door),
     ]);
     if profile == Profile::Nightly {
         selected.extend([
+            step("release-build", run_release_build),
             step("design-render", run_design_render),
             step("backup-volume", run_backup_volume),
             step("nightly-drills", run_nightly_drills),
@@ -1578,6 +1578,16 @@ INSTALL
     }
 
     #[test]
+    fn release_build_is_selectable_only_under_nightly() {
+        let selected = select(Profile::Nightly, Some("release-build")).expect("release lane");
+        assert_eq!(
+            selected.iter().map(|step| step.name).collect::<Vec<_>>(),
+            ["release-build"]
+        );
+        assert!(select(Profile::Pr, Some("release-build")).is_err());
+    }
+
+    #[test]
     fn backup_volume_selects_only_the_nightly_step() {
         let selected = select(Profile::Nightly, Some("backup-volume")).expect("volume lane");
         assert_eq!(
@@ -1611,8 +1621,14 @@ INSTALL
         assert!(pr.contains(&"design"), "{pr:?}");
         assert!(!pr.contains(&"design-render"), "{pr:?}");
         assert!(!pr.contains(&"backup-volume"), "{pr:?}");
+        assert!(!pr.contains(&"release-build"), "{pr:?}");
         let nightly = names(Profile::Nightly);
-        for step in ["design-render", "backup-volume", "nightly-drills"] {
+        for step in [
+            "release-build",
+            "design-render",
+            "backup-volume",
+            "nightly-drills",
+        ] {
             assert!(nightly.contains(&step), "{nightly:?}");
         }
     }
