@@ -1489,7 +1489,7 @@ final class RoomStoreTests: XCTestCase {
             CNLabeledValue(label: CNLabelHome, value: "https://example.test/grace" as NSString),
         ]
         contact.socialProfiles = [
-            CNLabeledValue(label: "GitHub", value: CNSocialProfile(urlString: nil, username: "ghopper", userIdentifier: nil, service: CNSocialProfileServiceGitHub)),
+            CNLabeledValue(label: "GitHub", value: CNSocialProfile(urlString: nil, username: "ghopper", userIdentifier: nil, service: "GitHub")),
         ]
         contact.instantMessageAddresses = [
             CNLabeledValue(label: "Signal", value: CNInstantMessageAddress(username: "@grace", service: "Signal")),
