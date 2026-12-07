@@ -1574,7 +1574,12 @@ final class RoomStoreTests: XCTestCase {
         let floating = DateFormatter()
         floating.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
         let fields = RoomStore.calendarEventFields(event, rule: NSNull(), overrides: NSNull(), iso: iso, day: day, floating: floating)
-        XCTAssertEqual(fields["availability"] as? String, "tentative")
+        XCTAssertEqual(RoomStore.eventAvailability(.tentative), "tentative")
+        XCTAssertEqual(RoomStore.eventAvailability(.free), "free")
+        XCTAssertEqual(RoomStore.eventAvailability(.busy), "busy")
+        // An event in no calendar keeps no availability of its own, so the field is checked
+        // against the mapping of what EventKit reports.
+        XCTAssertEqual(fields["availability"] as? String, RoomStore.eventAvailability(event.availability))
         XCTAssertEqual(fields["conference_url"] as? String, "https://meet.google.com/abc-defg-hij")
         let structured = try XCTUnwrap(fields["structured_location"] as? [String: Any])
         XCTAssertEqual(structured["title"] as? String, "Studio")

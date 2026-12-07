@@ -2121,6 +2121,19 @@ final class RoomStore: ObservableObject {
         case .yearly: frequency = "YEARLY"
         @unknown default: frequency = "DAILY"
         }
+        // EventKit hands a reminder's rules back in no fixed order; sort so one reminder always
+        // reads as one rule and a re-read is not mistaken for an edit.
+        let weekOrder = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+        func dayKey(_ token: String) -> (Int, Int) {
+            let name = String(token.suffix(2))
+            return (Int(token.dropLast(2)) ?? 0, weekOrder.firstIndex(of: name) ?? weekOrder.count)
+        }
+        byDay.sort { dayKey($0) < dayKey($1) }
+        byMonthDay.sort()
+        byYearDay.sort()
+        byWeekNo.sort()
+        byMonth.sort()
+        bySetPos.sort()
         var parts = ["FREQ=\(frequency)"]
         if first.interval > 1 { parts.append("INTERVAL=\(first.interval)") }
         if !byDay.isEmpty { parts.append("BYDAY=\(byDay.joined(separator: ","))") }
