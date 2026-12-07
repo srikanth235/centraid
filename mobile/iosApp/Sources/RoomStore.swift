@@ -1779,12 +1779,16 @@ final class RoomStore: ObservableObject {
     }
 
     private static func fileWalkWeight(_ walk: FileFollowWalk) -> Int {
-        walk.entries.reduce(0) {
-            let tagBytes = $1.tags.reduce(0) { $0 + $1.utf8.count }
-            return $0 + $1.externalID.utf8.count + $1.path.utf8.count + $1.title.utf8.count
-                + $1.mediaType.utf8.count + $1.modified.utf8.count + $1.folderPath.utf8.count
-                + ($1.fileCreatedAt?.utf8.count ?? 0) + tagBytes + 64
-        }
+        walk.entries.reduce(0) { total, entry in total + fileEntryWeight(entry) }
+    }
+
+    private nonisolated static func fileEntryWeight(_ entry: FileFollowEntry) -> Int {
+        let tagBytes = entry.tags.reduce(0) { $0 + $1.utf8.count }
+        var bytes = entry.externalID.utf8.count + entry.path.utf8.count
+        bytes += entry.title.utf8.count + entry.mediaType.utf8.count
+        bytes += entry.modified.utf8.count + entry.folderPath.utf8.count
+        bytes += entry.fileCreatedAt?.utf8.count ?? 0
+        return bytes + tagBytes + 64
     }
 
     private static func reminderTasks(in store: EKEventStore, list: EKCalendar) async -> Data? {
@@ -1863,7 +1867,7 @@ final class RoomStore: ObservableObject {
     private nonisolated static func enumerateRoomFiles(at root: URL, status: RoomDirectoryEnumerationStatus) -> [FileFollowEntry]? {
         let resourceKeys: Set<URLResourceKey> = [
             .isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey, .isPackageKey,
-            .fileSizeKey, .contentModificationDateKey, .creationDateKey, .tagNamesKey,
+            .fileSizeKey, .contentModificationDateKey, .creationDateKey,
         ]
         guard let enumerator = FileManager.default.enumerator(
             at: root,
@@ -1906,7 +1910,6 @@ final class RoomStore: ObservableObject {
             let fileCreatedAt = values.creationDate.flatMap { date -> String? in
                 date.timeIntervalSince1970 >= 0 ? iso.string(from: date) : nil
             }
-            let tags = (values.tagNames ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             let entry = FileFollowEntry(
                 externalID: relative,
                 path: url.path,
@@ -1915,13 +1918,9 @@ final class RoomStore: ObservableObject {
                 size: values.fileSize.map(Int64.init),
                 modified: stat,
                 folderPath: folderPath,
-                fileCreatedAt: fileCreatedAt,
-                tags: tags
+                fileCreatedAt: fileCreatedAt
             )
-            let tagBytes = tags.reduce(0) { $0 + $1.utf8.count }
-            let entryBytes = relative.utf8.count + url.path.utf8.count + url.lastPathComponent.utf8.count
-                + mediaType.utf8.count + stat.utf8.count + folderPath.utf8.count
-                + (fileCreatedAt?.utf8.count ?? 0) + tagBytes + 64
+            let entryBytes = Self.fileEntryWeight(entry)
             guard cacheBytes + entryBytes <= 8 * 1024 * 1024 else { status.markPartial(); break }
             cacheBytes += entryBytes
             entries.append(entry)
