@@ -206,7 +206,8 @@ pub fn phone_with(dir: &Path, configure: impl FnOnce(CoreConfig) -> CoreConfig) 
     let handle = Core::open(configure(
         CoreConfig::new(dir.join("vault.db"))
             .with_seed(seed(), 0)
-            .with_pkarr_relays(Vec::new()),
+            .with_pkarr_relays(Vec::new())
+            .for_fast_test(),
     ))
     .expect("the core opens");
     handle
@@ -542,6 +543,7 @@ pub fn try_drain(
     handle: &Handle,
     request: wire::DrainRequest,
 ) -> centraid_core::Result<wire::DrainResponse> {
+    let _pool = enter_memory_pool();
     try_ask(handle, wire::request::Kind::Drain(request)).map(|kind| {
         let wire::response::Kind::Drain(drained) = kind else {
             panic!("a drain answers as a drain");
@@ -643,6 +645,7 @@ pub fn shelf(dir: &Path) -> Handle {
 }
 
 pub fn try_restore(dir: &Path, payload: &str) -> centraid_core::Result<wire::RestoreResponse> {
+    let _pool = enter_memory_pool();
     try_ask(
         &shelf(dir),
         wire::request::Kind::Restore(wire::RestoreRequest {
@@ -746,6 +749,43 @@ pub fn chunk_of(
         .expect("the chunk is there");
     let name = centraid_media::sealed::name_of(&keys().backup, class, chunk);
     centraid_gateway::rules::ids::Name::from_bytes(*name.as_bytes())
+}
+
+static POOL_GATE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+std::thread_local! {
+    static EXCLUSIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub struct MemoryLockGuard(Option<std::sync::RwLockWriteGuard<'static, ()>>);
+
+impl Drop for MemoryLockGuard {
+    fn drop(&mut self) {
+        self.0.take();
+        EXCLUSIVE.with(|flag| flag.set(false));
+    }
+}
+
+/// Serializes `core` backup tests whose assertions depend on uncontended access
+/// to the process-global 16 MiB backup `MemoryPool` (`drain`/`restore` helpers hold a shared
+/// read lock, while exclusive tests take the write lock without re-entrant deadlock).
+pub fn backup_memory_lock() -> MemoryLockGuard {
+    let guard = POOL_GATE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    EXCLUSIVE.with(|flag| flag.set(true));
+    MemoryLockGuard(Some(guard))
+}
+
+fn enter_memory_pool() -> Option<std::sync::RwLockReadGuard<'static, ()>> {
+    if EXCLUSIVE.with(std::cell::Cell::get) {
+        None
+    } else {
+        Some(
+            POOL_GATE
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
 }
 
 /// The root the phone last confirmed at `id`: the head it set there.

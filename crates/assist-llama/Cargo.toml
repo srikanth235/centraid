@@ -62,13 +62,8 @@ path = "src/bin/assist-step.rs"
 required-features = ["engine"]
 
 [[test]]
-name = "real_model"
-path = "tests/real_model.rs"
-required-features = ["engine"]
-
-[[test]]
-name = "real_vision"
-path = "tests/real_vision.rs"
+name = "suite"
+path = "tests/suite/main.rs"
 required-features = ["engine"]
 
 [dev-dependencies]

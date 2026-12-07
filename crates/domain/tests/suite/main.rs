@@ -1,0 +1,14 @@
+#![allow(dead_code)]
+
+#[path = "../common/mod.rs"]
+mod common;
+
+mod attachment_reads;
+mod census;
+mod chat_catalogue;
+mod chat_query_plans;
+mod home_live_counts;
+mod kind_action_registry;
+mod money_by_id;
+mod read_registry;
+mod read_registry_populated_pages;

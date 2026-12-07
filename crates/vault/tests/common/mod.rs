@@ -19,6 +19,42 @@ use std::sync::Arc;
 use centraid_vault::clock::{FixedClock, SeededIds};
 use centraid_vault::{Result, Vault};
 
+static MEMORY_POOL_GATE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+std::thread_local! {
+    static MEMORY_EXCLUSIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub struct MemoryLockGuard(Option<std::sync::RwLockWriteGuard<'static, ()>>);
+
+impl Drop for MemoryLockGuard {
+    fn drop(&mut self) {
+        self.0.take();
+        MEMORY_EXCLUSIVE.with(|flag| flag.set(false));
+    }
+}
+
+/// Exclusive process-wide gate for tests asserting on the 16 MiB `MemoryBudget`
+/// (or running multi-step backup simulations that reserve multiple MiB at once).
+pub fn backup_memory_exclusive() -> MemoryLockGuard {
+    let guard = MEMORY_POOL_GATE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    MEMORY_EXCLUSIVE.with(|flag| flag.set(true));
+    MemoryLockGuard(Some(guard))
+}
+
+pub fn backup_memory_shared() -> Option<std::sync::RwLockReadGuard<'static, ()>> {
+    if MEMORY_EXCLUSIVE.with(std::cell::Cell::get) {
+        None
+    } else {
+        Some(
+            MEMORY_POOL_GATE
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+}
+
 pub fn hex_id(id: &str) -> String {
     hex::encode_upper(centraid_vault::id::parse_id_bytes(id).expect("an id"))
 }
