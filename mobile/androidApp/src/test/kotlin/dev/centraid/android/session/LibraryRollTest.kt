@@ -158,10 +158,18 @@ class LibraryRollTest {
         assertNotNull(parsed)
         assertEquals(12345L, parsed!!.lengthBytes)
         assertEquals(1.5, parsed.durationSeconds ?: 0.0, 0.001)
-        assertEquals(10_000L - 12_345L, (LibraryRoll.motionRangeInChannel(20_000L, parsed)?.first ?: 0L) - 10_000L + 12_345L)
-        val range = LibraryRoll.motionRangeInChannel(20_000L, parsed)
-        assertEquals(7655L, range?.first)
-        assertEquals(12345L, range?.second)
+        val still = java.io.File.createTempFile("motion", ".jpg")
+        try {
+            still.writeBytes(xmp + ByteArray(20_000 - xmp.size))
+            java.io.RandomAccessFile(still, "r").use { file ->
+                val range = LibraryRoll.motionRangeInChannel(file.channel)
+                assertEquals(7655L, range?.startOffset)
+                assertEquals(12345L, range?.length)
+                assertEquals("the read leaves the channel where it was", 0L, file.channel.position())
+            }
+        } finally {
+            still.delete()
+        }
 
         assertEquals("20250701_100000", LibraryRoll.extractBurstId("20250701_100000_BURST003.jpg"))
         assertEquals("IMG_4242", LibraryRoll.extractBurstId("IMG_4242_BURST01.HEIC"))
