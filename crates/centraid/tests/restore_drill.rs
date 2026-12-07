@@ -30,7 +30,8 @@
 //!    first (every row of every table equals the lost vault's, the vault
 //!    opens), then every derivative (fetched by the restore), then the
 //!    originals, which are not there when the vault opens and arrive with the
-//!    passes after, newest first, each verifying against its hash.
+//!    passes after, newest first, each verifying against its hash. A note written before the
+//!    first backup is found by search over the restored vault once its index has drained.
 //! 5. **The lost phone freezes**: its next pass is refused `VAULT_MOVED`.
 //!
 //! The lost phone is kept rather than deleted, because #1029 F1 is about a
@@ -639,6 +640,31 @@ fn run_restore_drill(
             file.media_type
         );
     }
+    for _ in 0..1_000 {
+        let owed = phone
+            .with_vault(|vault| Ok(vault.reindex_owed()?))
+            .expect("the index drains");
+        if owed == 0 {
+            break;
+        }
+    }
+    let found = phone
+        .with_vault(|vault| {
+            Ok(vault.read(|connection| {
+                use centraid_search::Search as _;
+                let door = centraid_search::SqliteDoor::open(connection, vault.words())
+                    .expect("the restored vault opens for search");
+                let request = centraid_search::EachRequest::new(["note".to_owned()], "marker", 10);
+                Ok(door
+                    .query_each(&centraid_search::Principal::Owner, &request)
+                    .expect("the restored vault searches"))
+            })?)
+        })
+        .expect("the restored vault reads");
+    assert!(
+        found.iter().any(|hit| hit.title == "A teaching note"),
+        "search finds the note written before the backup: {found:?}"
+    );
     let wire::response::Kind::FetchOriginal(fetched) = ask(
         &phone,
         wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {

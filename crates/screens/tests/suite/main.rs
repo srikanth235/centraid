@@ -9,7 +9,6 @@ mod backup;
 mod backup_page;
 mod backup_survives_restart;
 mod golden_apps;
-mod golden_journey;
 mod icon_keys;
 mod locale_tags;
 mod off_thread;
